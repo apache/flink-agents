@@ -267,6 +267,23 @@ public class CompileUtilsTest {
                 .isNotNull();
     }
 
+    @Test
+    void connectToAgentRejectsAContextManagementOptionOutOfRange() throws Exception {
+        AgentConfiguration config = new AgentConfiguration();
+        config.set(AgentExecutionOptions.CONTEXT_MANAGEMENT_TOOL_RESULTS_MAX_CHARS, 10);
+        String json =
+                new ObjectMapper()
+                        .writeValueAsString(
+                                new AgentPlan(new HashMap<>(), new HashMap<>(), config));
+        KeyedStream<Row, Row> input = pickledPythonInput();
+
+        // The agent's default policy is checked when the job is submitted.
+        assertThatThrownBy(() -> CompileUtils.connectToAgent(input, json))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("context-management.tool-results.max-chars")
+                .hasMessageContaining("at least 100");
+    }
+
     /**
      * A pickled key and value, with the key type declared. The shared helper leaves the key type
      * generic, which the JSON overload rejects only after the plan parses.

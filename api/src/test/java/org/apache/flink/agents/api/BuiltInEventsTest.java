@@ -20,6 +20,7 @@ package org.apache.flink.agents.api;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.agents.ReActLoopBudget;
+import org.apache.flink.agents.api.chat.contextmanagement.ContextManagementPolicy;
 import org.apache.flink.agents.api.chat.messages.ChatMessage;
 import org.apache.flink.agents.api.chat.messages.ChatResult;
 import org.apache.flink.agents.api.chat.messages.MessageRole;
@@ -644,6 +645,58 @@ class BuiltInEventsTest {
                                                 + "{\"model\":123,\"messages\":[]}}"))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Malformed built-in event of type '_chat_request_event'");
+    }
+
+    @Test
+    void aChatRequestCarriesItsContextManagementPolicyAsItsMapForm() throws Exception {
+        ContextManagementPolicy limit =
+                ContextManagementPolicy.builder().toolResultMaxChars(2000).build();
+        // A disabled policy is an empty map. That is not a request without a policy: the restored
+        // request still switches the agent's default policy off.
+        for (ContextManagementPolicy policy : List.of(limit, ContextManagementPolicy.disabled())) {
+            ChatRequestEvent request = chatRequest().withContextManagement(policy);
+
+            assertThat(request.getAttr("context_management")).isEqualTo(policy.toMap());
+            Event restored = Event.fromJson(MAPPER.writeValueAsString(request));
+            assertThat(((ChatRequestEvent) restored).getContextManagement()).isEqualTo(policy);
+        }
+
+        // A request without a policy has no such attribute.
+        ChatRequestEvent request =
+                chatRequest().withContextManagement(limit).withContextManagement(null);
+        assertThat(request.getContextManagement()).isNull();
+        assertThat(request.getAttributes()).doesNotContainKey("context_management");
+    }
+
+    @Test
+    void fromJsonRejectsChatRequestWithAContextManagementThatIsNotAPolicy() {
+        Map<String, String> reasons =
+                Map.of(
+                        "\"off\"", "Attribute 'context_management'",
+                        "{\"tool_result_max_chars\":50}", "must be at least 100, got 50",
+                        "{\"max_chars\":2000}", "Unknown context management policy field");
+        reasons.forEach(
+                (notAPolicy, reason) ->
+                        assertThatThrownBy(
+                                        () ->
+                                                Event.fromJson(
+                                                        "{\"type\":\"_chat_request_event\","
+                                                                + "\"attributes\":{\"model\":\"m\","
+                                                                + "\"messages\":[],"
+                                                                + "\"context_management\":"
+                                                                + notAPolicy
+                                                                + "}}"))
+                                .isInstanceOf(IllegalArgumentException.class)
+                                .hasMessageContaining(
+                                        "Malformed built-in event of type '_chat_request_event'")
+                                .hasStackTraceContaining(reason));
+
+        // Set in process as something else than the map form, it is rejected where it is read.
+        ChatRequestEvent request = chatRequest();
+        request.setAttr("context_management", ContextManagementPolicy.disabled());
+        assertThatThrownBy(request::getContextManagement)
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("must be the map form of a ContextManagementPolicy");
     }
 
     @Test

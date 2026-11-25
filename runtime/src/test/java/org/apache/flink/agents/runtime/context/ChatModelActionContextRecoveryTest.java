@@ -20,6 +20,7 @@ package org.apache.flink.agents.runtime.context;
 
 import org.apache.flink.agents.api.Event;
 import org.apache.flink.agents.api.agents.AgentExecutionOptions;
+import org.apache.flink.agents.api.chat.contextmanagement.ContextManagementPolicy;
 import org.apache.flink.agents.api.chat.messages.ChatMessage;
 import org.apache.flink.agents.api.chat.messages.ChatResult;
 import org.apache.flink.agents.api.chat.messages.ToolCallBlock;
@@ -93,7 +94,9 @@ class ChatModelActionContextRecoveryTest {
 
         ChatRequestEvent request =
                 new ChatRequestEvent(
-                        "test-model", List.of(ChatMessage.user("hi")), null, null, context);
+                                "test-model", List.of(ChatMessage.user("hi")), null, null, context)
+                        .withContextManagement(
+                                ContextManagementPolicy.builder().toolResultMaxChars(500).build());
         ChatModelAction.processChatRequestOrToolResponse(request, ctx);
 
         ToolRequestEvent toolRequest = ToolRequestEvent.fromEvent(sentEvents.get(0));
@@ -114,6 +117,10 @@ class ChatModelActionContextRecoveryTest {
                         .orElseThrow();
         assertThat(parked.getValue()).isEqualTo(liveParked);
         assertThat(parked.getValue()).isNotSameAs(liveParked);
+        // The request's policy is restored as the map it was parked as.
+        Map<?, ?> parkedContext = (Map<?, ?>) parked.getValue();
+        assertThat(((Map<?, ?>) parkedContext.get(toolRequest.getId())).get("context_management"))
+                .isEqualTo(Map.of("tool_result_max_chars", 500));
 
         MemoryObject recovered = newMemory(new ArrayList<>());
         MemoryUpdateReplayer.replay(recovered, restored.getSensoryMemoryUpdates());

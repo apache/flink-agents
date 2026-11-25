@@ -245,6 +245,14 @@ for cross-language async requirements.
 The `ErrorHandlingStrategy` API and `error-handling-strategy` option have been
 removed. Configure retries with `max-retries`; see Chat for terminal failure handling.
 
+### Context management
+
+See [Context Management]({{< ref "docs/development/calling-llms/context_management" >}}).
+
+| Key | Default | Type | Description |
+| --- | --- | --- | --- |
+| `context-management.tool-results.max-chars` | none | int | Maximum characters of one tool result that are sent to the model. A longer result is cut in the middle. At least `100`; an invalid value fails the job when it is submitted. Applied by the built-in chat Action of Java Agents. |
+
 ### Runtime and async execution
 
 See [Execution Requirements]({{< ref "docs/development/create-agent/actions#execution-requirements" >}})

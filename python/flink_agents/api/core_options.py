@@ -396,6 +396,17 @@ class AgentExecutionOptions:
         default=ShortTermMemoryTtlVisibility.NEVER_RETURN_EXPIRED,
     )
 
+    # The most characters of one tool result that the built-in chat action sends to
+    # the model; a longer result is cut in the middle. At least 100. Unset by default:
+    # tool results are sent in full. The built-in chat action of Java agents applies
+    # it. The one of Python agents does not yet; the option is declared here to keep
+    # the Java and Python options the same.
+    CONTEXT_MANAGEMENT_TOOL_RESULTS_MAX_CHARS = ConfigOption(
+        key="context-management.tool-results.max-chars",
+        config_type=int,
+        default=None,
+    )
+
 
 class ReActLoopBudgetOptions:
     """Job-level defaults for per-chat loop budgets."""
