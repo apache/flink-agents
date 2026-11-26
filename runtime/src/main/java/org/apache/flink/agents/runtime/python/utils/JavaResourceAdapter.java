@@ -38,6 +38,7 @@ import org.apache.flink.agents.runtime.skill.repository.SkillMaterializer;
 
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -177,6 +178,15 @@ public class JavaResourceAdapter {
             List<Tool> tools,
             Map<String, Object> modelParams) {
         return model.chat(messages, tools, modelParams, null);
+    }
+
+    /** Restore a batch of data blocks in one call from Python, preserving input order. */
+    public List<DataContentBlock> fromPythonDataContentBlocks(List<Map<String, Object>> blocks) {
+        List<DataContentBlock> result = new ArrayList<>(blocks.size());
+        for (Map<String, Object> block : blocks) {
+            result.add(fromPythonDataContentBlock(block));
+        }
+        return result;
     }
 
     public ChatResult fromPythonChatResult(Map<String, Object> response) {
