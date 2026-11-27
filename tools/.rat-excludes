@@ -25,6 +25,7 @@ skills/*
 flink-agents-dev
 .*\.yaml$
 AGENTS.md
+API.md
 code_review.md
 CLAUDE.md
 review-guides/*
