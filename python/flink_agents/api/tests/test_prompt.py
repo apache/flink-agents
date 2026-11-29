@@ -227,3 +227,32 @@ def test_tool_calls_and_reasoning_in_templates_remain_literal() -> None:
     formatted = prompt.format_messages(city="Paris")[0]
     assert formatted.blocks == (TextBlock(text="checking Paris"), reasoning, call)
     assert prompt.format_string(city="Paris") == "assistant: checking Paris"
+
+
+def test_role_template_variable_in_text_prompt() -> None:
+    prompt = Prompt.from_text("You are {role}. Answer: {q}")
+
+    assert prompt.format_messages(MessageRole.USER, role="a pirate", q="hi") == [
+        ChatMessage.of(MessageRole.USER, "You are a pirate. Answer: hi")
+    ]
+    assert prompt.format_messages(role="a pirate", q="hi") == [
+        ChatMessage.of(MessageRole.SYSTEM, "You are a pirate. Answer: hi")
+    ]
+
+
+def test_role_template_variable_in_messages_prompt() -> None:
+    prompt = Prompt.from_messages(
+        [ChatMessage.system("You are {role}."), ChatMessage.user("{q}")]
+    )
+
+    assert prompt.format_messages(role="a pirate", q="hi") == [
+        ChatMessage.system("You are a pirate."),
+        ChatMessage.user("hi"),
+    ]
+
+
+def test_message_role_passed_by_keyword_fails() -> None:
+    prompt = Prompt.from_text("{q}")
+
+    with pytest.raises(TypeError, match="first positional argument"):
+        prompt.format_messages(role=MessageRole.USER, q="hi")
