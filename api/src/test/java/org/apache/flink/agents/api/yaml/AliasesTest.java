@@ -111,6 +111,12 @@ class AliasesTest {
     }
 
     @Test
+    void clazzAliasCoversJavaMCPServerPlaceholder() {
+        String fqn = Aliases.resolveClazz("mcp", ResourceType.MCP_SERVER, Language.JAVA);
+        assertThat(fqn).isEqualTo(ResourceName.MCP_SERVER);
+    }
+
+    @Test
     void clazzAliasCoversChatModelJavaGeminiAndAzureOpenAI() {
         String geminiConn =
                 Aliases.resolveClazz("gemini", ResourceType.CHAT_MODEL_CONNECTION, Language.JAVA);

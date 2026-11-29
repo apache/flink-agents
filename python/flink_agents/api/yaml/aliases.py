@@ -33,9 +33,9 @@ classes in the default package are not supported.
 For Java resources, the loader resolves the alias to the Java FQN and
 creates a JavaResourceDescriptor. Plan selects the execution wrapper.
 
-The Java ``router`` alias is the one entry that is not a class path: a Java
-model router declaration carries a placeholder, and the Java plan names the
-class.
+The Java ``router`` and ``mcp`` aliases are the entries that are not class
+paths: a Java model router or MCP server declaration carries a placeholder,
+and the plan names the class.
 """
 
 from typing import Dict
@@ -172,6 +172,11 @@ CLAZZ_ALIASES: Dict[ResourceType, Dict[str, Dict[str, str]]] = {
         "python": {
             "mcp": ResourceName.MCP_SERVER,
         },
+        "java": {
+            # A declaration placeholder, like the Java `router` alias: the plan
+            # names the default implementation class when it builds the agent plan.
+            "mcp": ResourceName.JAVA_MCP_SERVER_PLACEHOLDER,
+        },
     },
     ResourceType.MODEL_ROUTER: {
         "python": {
@@ -220,8 +225,8 @@ def resolve_clazz(
     short alias registered only for the other language. Java classes in the
     default package are not supported.
 
-    The Java ``router`` alias returns the declaration placeholder instead of a
-    class path; see the module docstring.
+    The Java ``router`` and ``mcp`` aliases return the declaration placeholder
+    instead of a class path; see the module docstring.
     """
     bucket = CLAZZ_ALIASES.get(resource_type, {}).get(language, {})
     resolved = bucket.get(name)

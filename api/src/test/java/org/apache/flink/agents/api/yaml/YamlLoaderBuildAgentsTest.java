@@ -27,6 +27,7 @@ import org.apache.flink.agents.api.function.PythonFunction;
 import org.apache.flink.agents.api.prompt.Prompt;
 import org.apache.flink.agents.api.resource.PythonResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
+import org.apache.flink.agents.api.resource.ResourceName;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.skills.SkillSourceSpec;
 import org.apache.flink.agents.api.skills.Skills;
@@ -402,6 +403,44 @@ class YamlLoaderBuildAgentsTest {
             assertThat(descriptor).isInstanceOf(PythonResourceDescriptor.class);
             assertThat(descriptor.getModule()).isEqualTo("flink_agents.integrations.mcp.mcp");
             assertThat(descriptor.getClazz()).isEqualTo("MCPServer");
+        }
+    }
+
+    @Test
+    void mcpServersSupportAgentAndSharedJavaResources(@TempDir Path tmp) throws Exception {
+        Path file = tmp.resolve("mcp-java.yaml");
+        Files.writeString(
+                file,
+                "mcp_servers:\n"
+                        + "  - name: shared_mcp\n"
+                        + "    clazz: mcp\n"
+                        + "    type: java\n"
+                        + "    endpoint: http://127.0.0.1:8000/mcp\n"
+                        + "agents:\n"
+                        + "  - name: a\n"
+                        + "    mcp_servers:\n"
+                        + "      - name: local_mcp\n"
+                        + "        clazz: mcp\n"
+                        + "        type: java\n"
+                        + "        endpoint: http://127.0.0.1:8001/mcp\n");
+
+        LoadedFile out = YamlLoader.buildAgents(file);
+        for (ResourceDescriptor descriptor :
+                new ResourceDescriptor[] {
+                    (ResourceDescriptor)
+                            out.getSharedResources().get(ResourceType.MCP_SERVER).get("shared_mcp"),
+                    (ResourceDescriptor)
+                            out.getAgents()
+                                    .get("a")
+                                    .getResources()
+                                    .get(ResourceType.MCP_SERVER)
+                                    .get("local_mcp")
+                }) {
+            // The loader resolves the alias to the declaration placeholder; the plan
+            // names the implementation class when it builds the providers.
+            assertThat(descriptor.getLanguage()).isEqualTo("java");
+            assertThat(descriptor.getModule()).isEmpty();
+            assertThat(descriptor.getClazz()).isEqualTo(ResourceName.MCP_SERVER);
         }
     }
 
