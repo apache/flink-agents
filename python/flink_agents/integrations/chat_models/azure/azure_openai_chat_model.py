@@ -54,7 +54,13 @@ MAX_OPENAI_TIMEOUT_SECONDS = 2_147_483.647
 MAX_OPENAI_RETRIES = 2_147_483_647
 
 _RESERVED_KWARG_KEYS = frozenset(
-    {"model", "model_of_azure_deployment", "temperature", "max_tokens", "logprobs"}
+    {
+        "model",
+        "model_of_azure_deployment",
+        "temperature",
+        "max_completion_tokens",
+        "logprobs",
+    }
 )
 
 # Models that both have documented json_schema strict Structured Outputs support and are
@@ -357,7 +363,7 @@ class AzureOpenAIChatModelConnection(BaseChatModelConnection):
             ``response_format`` conflicts with it and raises ``ValueError``.
         **kwargs : Any
             Additional parameters passed to the model service (e.g., temperature,
-            max_tokens, etc.)
+            max_completion_tokens, etc.)
 
         Returns:
         -------
@@ -471,10 +477,12 @@ class AzureOpenAIChatModelSetup(BaseChatModelSetup):
         will make the output more random, while lower values like 0.2 will make it
         more focused and deterministic.
         Not supported by reasoning models (e.g. gpt-5, o-series).
-    max_tokens : Optional[int]
-        The maximum number of tokens that can be generated in the chat completion.
-        The total length of input tokens and generated tokens is limited by the
-        model's context length.
+    max_completion_tokens : Optional[int]
+        An upper bound for the number of tokens that can be generated for a
+        completion, including visible output tokens and reasoning tokens. Sent as
+        ``max_completion_tokens``. For a deployment that only accepts
+        ``max_tokens``, leave this unset and pass ``max_tokens`` in
+        ``additional_kwargs``.
     logprobs : Optional[bool]
         Whether to return log probabilities of the output tokens or not. If true,
         returns the log probabilities of each output token returned in the content
@@ -498,10 +506,11 @@ class AzureOpenAIChatModelSetup(BaseChatModelSetup):
         ge=0.0,
         le=2.0,
     )
-    max_tokens: int | None = Field(
+    max_completion_tokens: int | None = Field(
         default=None,
-        description="The maximum number of tokens that can be generated in the chat completion. The total length of "
-        "input tokens and generated tokens is limited by the model's context length.",
+        description="An upper bound for the number of tokens that can be generated for a completion, including "
+        "visible output tokens and reasoning tokens. For a deployment that only accepts max_tokens, leave this "
+        "unset and pass max_tokens in additional_kwargs.",
         gt=0,
     )
     logprobs: bool | None = Field(
@@ -519,7 +528,7 @@ class AzureOpenAIChatModelSetup(BaseChatModelSetup):
         model: str,
         model_of_azure_deployment: str | None = None,
         temperature: float | None = None,
-        max_tokens: int | None = None,
+        max_completion_tokens: int | None = None,
         logprobs: bool | None = False,
         additional_kwargs: Dict[str, Any] | None = None,
         **kwargs: Any,
@@ -536,7 +545,7 @@ class AzureOpenAIChatModelSetup(BaseChatModelSetup):
             model=model,
             model_of_azure_deployment=model_of_azure_deployment,
             temperature=temperature,
-            max_tokens=max_tokens,
+            max_completion_tokens=max_completion_tokens,
             logprobs=logprobs,
             additional_kwargs=additional_kwargs,
             **kwargs,
@@ -552,8 +561,8 @@ class AzureOpenAIChatModelSetup(BaseChatModelSetup):
         }
         if self.temperature is not None:
             base_kwargs["temperature"] = self.temperature
-        if self.max_tokens is not None:
-            base_kwargs["max_tokens"] = self.max_tokens
+        if self.max_completion_tokens is not None:
+            base_kwargs["max_completion_tokens"] = self.max_completion_tokens
         if self.additional_kwargs:
             base_kwargs["additional_kwargs"] = self.additional_kwargs
         return base_kwargs
