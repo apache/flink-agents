@@ -809,7 +809,7 @@ MCP-server aliases:
 
 | Alias | `type: python` | `type: java` |
 | ----- | -------------- | ------------ |
-| `mcp` | MCP Server     | —            |
+| `mcp` | MCP Server     | MCP Server (JDK 17+) |
 
 Model-router alias:
 
@@ -882,8 +882,8 @@ Application payloads must use the supported
 
 Cross-language support varies by component:
 
-- `actions`, `tools`, `chat_model_connections`, `chat_model_setups`, `embedding_model_connections`, `embedding_model_setups`, and `vector_stores` support both directions: `type: python` when loaded from Java, and `type: java` when loaded from Python.
-- `decision_model_connections`, `decision_model_setups`, `media_model_connections`, `media_model_setups`, `rerank_models`, and `mcp_servers` support only Java-to-Python cross-language use: Java-loaded YAML can use Python implementations, but Python-loaded YAML cannot use Java implementations.
+- `actions`, `tools`, `chat_model_connections`, `chat_model_setups`, `embedding_model_connections`, `embedding_model_setups`, `vector_stores`, and `mcp_servers` support both directions: `type: python` when loaded from Java, and `type: java` when loaded from Python. The bundled Java MCP implementation (selected with `clazz: mcp` and `type: java`) requires JDK 17+ at runtime; custom Java implementations pass a fully-qualified class path.
+- `decision_model_connections`, `decision_model_setups`, `media_model_connections`, `media_model_setups`, and `rerank_models` support only Java-to-Python cross-language use: Java-loaded YAML can use Python implementations, but Python-loaded YAML cannot use Java implementations.
 - `model_routers` do not support cross-language use. Java YAML sets `type: java`. Python YAML uses the default Python implementation. Declaring the other language fails when the file is loaded.
 - Other components, including external `subagents`, do not support cross-language use.
 

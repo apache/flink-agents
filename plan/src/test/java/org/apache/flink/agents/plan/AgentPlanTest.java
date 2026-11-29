@@ -54,6 +54,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /** Test for {@link AgentPlan} constructor that takes an Agent. */
 public class AgentPlanTest {
@@ -753,17 +754,67 @@ public class AgentPlanTest {
     }
 
     @Test
-    public void testAddResourceMCPServerRejectedWithGuidance() {
+    public void testYamlJavaMCPServerUsesJavaResourceProvider(@TempDir Path tmp) throws Exception {
+        assumeTrue(
+                Runtime.version().feature() >= 17, "the bundled Java MCP server requires JDK 17+");
+        Path file = tmp.resolve("mcp-java.yaml");
+        Files.writeString(
+                file,
+                "agents:\n"
+                        + "  - name: a\n"
+                        + "    mcp_servers:\n"
+                        + "      - name: yamlJavaMcpServer\n"
+                        + "        clazz: mcp\n"
+                        + "        type: java\n"
+                        + "        endpoint: http://127.0.0.1:8000/mcp\n");
+        Agent agent = YamlLoader.buildAgents(file).getAgents().get("a");
+
+        AgentPlan plan = new AgentPlan(agent);
+
+        ResourceProvider provider =
+                plan.getResourceProviders().get(ResourceType.MCP_SERVER).get("yamlJavaMcpServer");
+        assertThat(provider).isInstanceOf(JavaResourceProvider.class);
+        assertThat(((JavaResourceProvider) provider).getDescriptor().getClazz())
+                .isEqualTo(ResourceName.JAVA_MCP_SERVER);
+    }
+
+    @Test
+    public void testAddResourceDefaultJavaMCPServerNamesImplementation() throws Exception {
+        assumeTrue(
+                Runtime.version().feature() >= 17, "the bundled Java MCP server requires JDK 17+");
         Agent agent = new Agent();
         ResourceDescriptor descriptor =
-                ResourceDescriptor.Builder.newBuilder("dummy.MCPServer")
-                        .addInitialArgument("endpoint", "http://127.0.0.1:0/mcp")
+                ResourceDescriptor.Builder.newBuilder(ResourceName.MCP_SERVER)
+                        .addInitialArgument("endpoint", "http://127.0.0.1:8000/mcp")
                         .build();
         agent.addResource("addedMcpServer", ResourceType.MCP_SERVER, descriptor);
 
-        UnsupportedOperationException ex =
-                Assertions.assertThrows(
-                        UnsupportedOperationException.class, () -> new AgentPlan(agent));
-        assertThat(ex.getMessage()).contains("@MCPServer");
+        AgentPlan plan = new AgentPlan(agent);
+
+        ResourceProvider provider =
+                plan.getResourceProviders().get(ResourceType.MCP_SERVER).get("addedMcpServer");
+        assertThat(provider).isInstanceOf(JavaResourceProvider.class);
+        assertThat(((JavaResourceProvider) provider).getDescriptor().getClazz())
+                .isEqualTo(ResourceName.JAVA_MCP_SERVER);
+    }
+
+    @Test
+    public void testAddResourceCustomJavaMCPServerKeepsImplementation() throws Exception {
+        Agent agent = new Agent();
+        ResourceDescriptor descriptor =
+                ResourceDescriptor.Builder.newBuilder("com.example.CustomMCPServer")
+                        .addInitialArgument("endpoint", "http://127.0.0.1:8000/mcp")
+                        .build();
+        agent.addResource("addedMcpServer", ResourceType.MCP_SERVER, descriptor);
+
+        AgentPlan plan = new AgentPlan(agent);
+
+        // The declaration placeholder names the bundled server; a custom fully-qualified
+        // implementation passes through unchanged and owns its own compatibility.
+        ResourceProvider provider =
+                plan.getResourceProviders().get(ResourceType.MCP_SERVER).get("addedMcpServer");
+        assertThat(provider).isInstanceOf(JavaResourceProvider.class);
+        assertThat(((JavaResourceProvider) provider).getDescriptor().getClazz())
+                .isEqualTo("com.example.CustomMCPServer");
     }
 }

@@ -25,7 +25,9 @@ from flink_agents.api.function import Function as ApiFunction
 from flink_agents.api.function import JavaFunction as ApiJavaFunction
 from flink_agents.api.function import PythonFunction as ApiPythonFunction
 from flink_agents.api.resource import (
+    JavaResourceDescriptor,
     ResourceDescriptor,
+    ResourceName,
     ResourceType,
 )
 from flink_agents.api.skills import (
@@ -561,10 +563,25 @@ def _add_mcp_server(
 
     The server is not contacted here. Its tools and prompts are discovered when
     the operator starts, see ``flink_agents.runtime.mcp_resource_discovery``.
+
+    A Java declaration is carried by a ``JavaResourceProvider`` for the Java
+    runtime, which owns its discovery; the Python runtime never provides it.
+    The ``mcp`` alias resolves to a declaration placeholder, and the default
+    implementation is named here, mirroring the Java plan.
     """
-    resource_providers.append(
-        PythonResourceProvider.get(name=name, descriptor=descriptor)
-    )
+    if descriptor.language == "java":
+        if descriptor.target_clazz == ResourceName.JAVA_MCP_SERVER_PLACEHOLDER:
+            descriptor = JavaResourceDescriptor(
+                clazz=ResourceName.JAVA_MCP_SERVER,
+                **descriptor.arguments,
+            )
+        resource_providers.append(
+            JavaResourceProvider.get(name, descriptor, ResourceType.MCP_SERVER)
+        )
+    else:
+        resource_providers.append(
+            PythonResourceProvider.get(name=name, descriptor=descriptor)
+        )
 
 
 SKILLS_CONFIG = "_skills_config"

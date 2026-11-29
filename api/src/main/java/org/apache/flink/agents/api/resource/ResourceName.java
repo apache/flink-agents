@@ -317,5 +317,10 @@ public final class ResourceName {
     }
 
     // ==================== MCP ====================
+    /** Declaration placeholder for the default Java MCP server; the plan names the class. */
     public static final String MCP_SERVER = "MCP_SERVER_PLACEHOLDER";
+
+    /** Default Java MCP server implementation, named by the plan when it builds providers. */
+    public static final String JAVA_MCP_SERVER =
+            "org.apache.flink.agents.integrations.mcp.MCPServer";
 }
