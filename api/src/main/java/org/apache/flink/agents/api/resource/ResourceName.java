@@ -407,4 +407,8 @@ public final class ResourceName {
     /** Placeholder for the implementation selected by the MCP server annotation. */
     @Stable(since = ApiVersions.V1_0_0)
     public static final String MCP_SERVER = "MCP_SERVER_PLACEHOLDER";
+
+    /** Default Java MCP server implementation, named by the plan when it builds providers. */
+    public static final String JAVA_MCP_SERVER =
+            "org.apache.flink.agents.integrations.mcp.MCPServer";
 }

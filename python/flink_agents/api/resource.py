@@ -587,6 +587,12 @@ class ResourceName:
         "flink_agents.integrations.mcp.mcp.MCPServer"
     )
 
+    # Java-side names behind the YAML `mcp` alias: the declaration placeholder, as in
+    # the Java API (`ResourceName.MCP_SERVER`), plus the default implementation that
+    # the plan names when it builds the agent plan.
+    JAVA_MCP_SERVER_PLACEHOLDER = "MCP_SERVER_PLACEHOLDER"
+    JAVA_MCP_SERVER = "org.apache.flink.agents.integrations.mcp.MCPServer"
+
 
 # Framework-owned resources can be declared without an implementation module.
 _PLACEHOLDERS = frozenset(

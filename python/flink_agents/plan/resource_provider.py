@@ -251,12 +251,16 @@ class JavaResourceProvider(ResourceProvider):
         if descriptor.language != "java":
             msg = "JavaResourceProvider requires a Java descriptor"
             raise ValueError(msg)
+        # AGENT descriptors are compiled into subagent plans. A Java MCP server
+        # declaration is carried for the Java runtime only: its tools and prompts
+        # are discovered by the Java resource cache, so the Python runtime never
+        # provides it and no JAVA_RESOURCE_MAPPING entry exists.
         if resource_type == ResourceType.TOOL:
             if descriptor.target_clazz not in _BUILT_IN_TOOLS:
                 raise ValueError(_unsupported_java_tool(name, descriptor.target_clazz))
         elif (
             resource_type not in JAVA_RESOURCE_MAPPING
-            and resource_type != ResourceType.AGENT
+            and resource_type not in {ResourceType.AGENT, ResourceType.MCP_SERVER}
         ):
             msg = f"Unsupported Java resource type: {resource_type}"
             raise ValueError(msg)
