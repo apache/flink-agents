@@ -21,7 +21,7 @@ package org.apache.flink.agents.integrations.mcp;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import org.apache.flink.agents.api.chat.messages.DataContentBlock;
 import org.apache.flink.agents.api.tools.Tool;
 import org.apache.flink.agents.api.tools.ToolExecutionMetadataProvider;
 import org.apache.flink.agents.api.tools.ToolMetadata;
@@ -102,15 +102,11 @@ public class MCPTool extends Tool implements ToolExecutionMetadataProvider {
                 arguments.put(paramName, parameters.getParameter(paramName));
             }
 
-            List<Object> result = mcpServer.callTool(metadata.getName(), arguments);
+            List<DataContentBlock> blocks = mcpServer.callTool(metadata.getName(), arguments);
 
             long executionTime = System.currentTimeMillis() - startTime;
 
-            // Preserve the existing textual MCP result representation.
-            return ToolResponse.text(
-                    new ObjectMapper().writeValueAsString(result),
-                    executionTime,
-                    metadata.getName());
+            return ToolResponse.success(blocks, executionTime, metadata.getName());
 
         } catch (Exception e) {
             long executionTime = System.currentTimeMillis() - startTime;
