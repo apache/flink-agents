@@ -17,9 +17,12 @@
  */
 package org.apache.flink.agents.integrations.chatmodels.openai;
 
+import org.apache.flink.agents.api.chat.messages.ChatMessage;
+import org.apache.flink.agents.api.chat.messages.ChatResult;
 import org.apache.flink.agents.api.chat.model.BaseChatModelSetup;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
+import org.apache.flink.agents.api.tools.Tool;
 
 import java.util.HashMap;
 import java.util.List;
@@ -37,10 +40,11 @@ import java.util.Set;
  * <p>{@code reasoning_effort} accepts {@code none}, {@code low}, {@code medium} or {@code high} and
  * is unset by default. One exception: OpenAI documents some models as calling functions through
  * Chat Completions only with {@code reasoning_effort} set to {@code none} ({@code gpt-6-luna} and
- * {@code gpt-6-sol}). For a setup on one of these models that binds at least one tool, counting the
- * tools added for skills and sub-agents, {@link #open()} sets {@code reasoning_effort} to {@code
- * none} unless it is configured, either directly or as an {@code additional_kwargs} entry. A
- * configured value is always sent as given.
+ * {@code gpt-6-sol}). A request to one of these models that carries at least one tool, counting the
+ * tools added for skills and sub-agents, is sent with {@code reasoning_effort} set to {@code none}
+ * unless it is configured, directly, as an {@code additional_kwargs} entry, or in the call's
+ * parameters. The model and the tools are the request's own, so a per-call {@code model} or tool
+ * list decides. A configured value is always sent as given.
  *
  * <p>Example usage:
  *
@@ -93,9 +97,6 @@ public class OpenAICompletionsSetup extends BaseChatModelSetup {
     private final Boolean strict;
     private final String reasoningEffort;
     private final Map<String, Object> additionalArguments;
-
-    /** The effort {@link #open()} chose because none was configured, or null. */
-    private String defaultReasoningEffort;
 
     public OpenAICompletionsSetup(ResourceDescriptor descriptor, ResourceContext resourceContext) {
         super(descriptor, resourceContext);
@@ -174,20 +175,42 @@ public class OpenAICompletionsSetup extends BaseChatModelSetup {
     }
 
     /**
-     * Resolves the connection, prompt and tools, then picks the default {@code reasoning_effort}
-     * described on this class. The default depends on the resolved tools, so it is chosen here
-     * rather than in the constructor.
+     * Sends the request as {@link BaseChatModelSetup#chat(List, List, Map, Object)} does, adding
+     * the default {@code reasoning_effort} described on this class when the request needs it. The
+     * default is chosen for each request from its tools and from its model after {@code
+     * modelParams} is applied. {@link #chat(List, Map, Map)} sends through this method too.
      */
     @Override
-    public void open() throws Exception {
-        super.open();
-        boolean configured =
-                reasoningEffort != null || additionalArguments.containsKey(REASONING_EFFORT_KEY);
-        if (!configured
-                && !tools.isEmpty()
-                && MODELS_CALLING_TOOLS_ONLY_WITHOUT_REASONING.contains(model)) {
-            defaultReasoningEffort = NO_REASONING_EFFORT;
+    public ChatResult chat(
+            List<ChatMessage> messages,
+            List<Tool> tools,
+            Map<String, Object> modelParams,
+            Object outputSchema) {
+        return super.chat(
+                messages, tools, withDefaultReasoningEffort(tools, modelParams), outputSchema);
+    }
+
+    /** {@code modelParams}, or a copy with the default added when the request needs it. */
+    private Map<String, Object> withDefaultReasoningEffort(
+            List<Tool> tools, Map<String, Object> modelParams) {
+        Map<String, Object> request = getParameters();
+        if (modelParams != null) {
+            request.putAll(modelParams);
         }
+        Object additional = request.get("additional_kwargs");
+        boolean configured =
+                request.containsKey(REASONING_EFFORT_KEY)
+                        || (additional instanceof Map
+                                && ((Map<?, ?>) additional).containsKey(REASONING_EFFORT_KEY));
+        if (configured
+                || tools.isEmpty()
+                || !MODELS_CALLING_TOOLS_ONLY_WITHOUT_REASONING.contains(request.get("model"))) {
+            return modelParams;
+        }
+        Map<String, Object> withDefault =
+                modelParams != null ? new HashMap<>(modelParams) : new HashMap<>();
+        withDefault.put(REASONING_EFFORT_KEY, NO_REASONING_EFFORT);
+        return withDefault;
     }
 
     @Override
@@ -207,10 +230,8 @@ public class OpenAICompletionsSetup extends BaseChatModelSetup {
         if (strict) {
             parameters.put("strict", strict);
         }
-        String effectiveReasoningEffort =
-                reasoningEffort != null ? reasoningEffort : defaultReasoningEffort;
-        if (effectiveReasoningEffort != null) {
-            parameters.put(REASONING_EFFORT_KEY, effectiveReasoningEffort);
+        if (reasoningEffort != null) {
+            parameters.put(REASONING_EFFORT_KEY, reasoningEffort);
         }
         if (additionalArguments != null && !additionalArguments.isEmpty()) {
             parameters.put("additional_kwargs", additionalArguments);

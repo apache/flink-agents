@@ -1033,7 +1033,7 @@ OpenAI provides cloud-based chat models with state-of-the-art performance for a 
 {{< /tabs >}}
 
 {{< hint info >}}
-`gpt-6-luna` and `gpt-6-sol` support function calling in Chat Completions only with `reasoning_effort` set to `"none"`. On these two models, the setup sends `"none"` when at least one tool is configured, counting the tools added for skills and sub-agents, and `reasoning_effort` is not set, either directly or in `additional_kwargs`. A value you set is sent as given.
+`gpt-6-luna` and `gpt-6-sol` support function calling in Chat Completions only with `reasoning_effort` set to `"none"`. The setup sends `"none"` on a request to one of these two models that carries at least one tool, counting the tools added for skills and sub-agents, when `reasoning_effort` is not set directly, in `additional_kwargs` or for the call. The request's own model and tools decide, so a call that switches `model` to another model gets no default. A value you set is sent as given.
 {{< /hint >}}
 
 ##### Usage Example

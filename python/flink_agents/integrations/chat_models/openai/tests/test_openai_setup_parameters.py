@@ -118,12 +118,17 @@ def _opened(**setup_args: Any) -> OpenAIChatModelSetup:
 
 def _opened_request(**setup_args: Any) -> dict:
     """Open a setup, send one chat through it and return the request kwargs."""
+    return _call_request(setup_args)
+
+
+def _call_request(setup_args: dict, **chat_args: Any) -> dict:
+    """Open a setup, send one chat with ``chat_args`` and return the request kwargs."""
     conn = _recording_connection()
     setup = OpenAIChatModelSetup(
         connection="conn", resource_context=_Context(conn), **setup_args
     )
     setup.open()
-    setup.chat([ChatMessage.user("hi")])
+    setup.chat([ChatMessage.user("hi")], **chat_args)
     return _sent(conn)
 
 
@@ -187,13 +192,13 @@ def test_known_model_with_tool_sends_none(model: str) -> None:
 
 
 def test_skill_and_subagent_tools_count() -> None:
-    with_skill = _opened(skills=["my-skill"])
-    with_subagent = _opened(subagents=["child"])
+    with_skill = _opened_request(skills=["my-skill"])
+    with_subagent = _opened_request(subagents=["child"])
 
-    assert len(with_skill.tools) == 1
-    assert with_skill.model_kwargs["reasoning_effort"] == "none"
-    assert len(with_subagent.tools) == 1
-    assert with_subagent.model_kwargs["reasoning_effort"] == "none"
+    assert len(with_skill["tools"]) == 1
+    assert with_skill["reasoning_effort"] == "none"
+    assert len(with_subagent["tools"]) == 1
+    assert with_subagent["reasoning_effort"] == "none"
 
 
 @pytest.mark.parametrize("model", ["gpt-6-luna", "gpt-6-sol"])
@@ -252,6 +257,41 @@ def test_no_default_before_open() -> None:
 def test_default_stays_out_of_the_dump() -> None:
     setup = _opened(tools=["add"])
 
-    assert setup.model_kwargs["reasoning_effort"] == "none"
+    assert "reasoning_effort" not in setup.model_kwargs
     assert setup.reasoning_effort is None
     assert setup.model_dump()["reasoning_effort"] is None
+    assert _opened_request(tools=["add"])["reasoning_effort"] == "none"
+
+
+def test_call_model_outside_the_list_gets_no_default() -> None:
+    request = _call_request({"tools": ["add"]}, model="gpt-6.2-sol")
+
+    assert request["model"] == "gpt-6.2-sol"
+    assert len(request["tools"]) == 1
+    assert "reasoning_effort" not in request
+
+
+def test_call_model_in_the_list_gets_none() -> None:
+    request = _call_request(
+        {"model": "gpt-4o-mini", "tools": ["add"]}, model="gpt-6-luna"
+    )
+
+    assert request["model"] == "gpt-6-luna"
+    assert request["reasoning_effort"] == "none"
+
+
+def test_call_reasoning_effort_kept() -> None:
+    request = _call_request({"tools": ["add"]}, reasoning_effort="low")
+
+    assert request["reasoning_effort"] == "low"
+
+
+def test_call_tools_decide() -> None:
+    add_tool = FunctionTool(func=PythonFunction.from_callable(add))
+    tools_given = _call_request({}, tools=[add_tool])
+    no_tools = _call_request({"tools": ["add"]}, tools=[])
+
+    assert len(tools_given["tools"]) == 1
+    assert tools_given["reasoning_effort"] == "none"
+    assert no_tools["tools"] is NOT_GIVEN
+    assert "reasoning_effort" not in no_tools

@@ -431,10 +431,12 @@ class OpenAIChatModelSetup(BaseChatModelSetup):
         The effort to use for reasoning models. Unset by default, with one
         exception: OpenAI documents some models as calling functions through Chat
         Completions only with ``reasoning_effort`` set to ``"none"`` (``gpt-6-luna``
-        and ``gpt-6-sol``). For a setup on one of these models that binds at least
-        one tool, counting the tools added for skills and sub-agents, ``open()``
-        sends ``"none"`` unless ``reasoning_effort`` is configured, either here or as
-        an ``additional_kwargs`` entry. A configured value is always sent as given.
+        and ``gpt-6-sol``). ``chat`` sends ``"none"`` on a request to one of these
+        models that carries at least one tool, counting the tools added for skills
+        and sub-agents, unless ``reasoning_effort`` is configured here, as an
+        ``additional_kwargs`` entry, or for the call. The model and the tools are the
+        request's own, so a per-call ``model`` or ``tools`` decides. A configured
+        value is always sent as given.
     """
 
     temperature: float = Field(
@@ -468,8 +470,6 @@ class OpenAIChatModelSetup(BaseChatModelSetup):
         default=None,
         description="The effort to use for reasoning models.",
     )
-    # The effort open() chose because none was configured, or None.
-    _default_reasoning_effort: _ReasoningEffort | None = PrivateAttr(default=None)
 
     def __init__(
         self,
@@ -495,24 +495,33 @@ class OpenAIChatModelSetup(BaseChatModelSetup):
         )
 
     @override
-    def open(self) -> None:
-        """Resolve the connection, prompt and tools, then pick the default
-        ``reasoning_effort`` described on this class.
+    def chat(
+        self,
+        messages: Sequence[ChatMessage],
+        prompt_args: Mapping[str, Any] | None = None,
+        *,
+        tools: List[Tool] | None = None,
+        output_schema: OutputSchema | None = None,
+        **kwargs: Any,
+    ) -> ChatResult:
+        """Send a chat request, adding the default ``reasoning_effort`` described
+        on this class when the request needs it.
 
-        The default depends on the resolved tools, so it is chosen here rather than
-        at construction.
+        The default is chosen for each request from the model and the tools that
+        request carries, after the per-call ``model``, ``tools`` and keyword
+        arguments are applied.
         """
-        super().open()
-        configured = (
-            self.reasoning_effort is not None
-            or "reasoning_effort" in self.additional_kwargs
-        )
+        request_tools = self.tools if tools is None else tools
+        request = {**self.model_kwargs, **kwargs}
         if (
-            not configured
-            and self.tools
-            and self.model in _MODELS_CALLING_TOOLS_ONLY_WITHOUT_REASONING
+            request_tools
+            and "reasoning_effort" not in request
+            and request.get("model") in _MODELS_CALLING_TOOLS_ONLY_WITHOUT_REASONING
         ):
-            self._default_reasoning_effort = "none"
+            kwargs["reasoning_effort"] = "none"
+        return super().chat(
+            messages, prompt_args, tools=tools, output_schema=output_schema, **kwargs
+        )
 
     @property
     def model_kwargs(self) -> Dict[str, Any]:
@@ -525,13 +534,8 @@ class OpenAIChatModelSetup(BaseChatModelSetup):
             base_kwargs["top_logprobs"] = self.top_logprobs
         if self.strict:
             base_kwargs["strict"] = self.strict
-        reasoning_effort = (
-            self.reasoning_effort
-            if self.reasoning_effort is not None
-            else self._default_reasoning_effort
-        )
-        if reasoning_effort is not None:
-            base_kwargs["reasoning_effort"] = reasoning_effort
+        if self.reasoning_effort is not None:
+            base_kwargs["reasoning_effort"] = self.reasoning_effort
 
         all_kwargs = {**base_kwargs, **self.additional_kwargs}
         return all_kwargs

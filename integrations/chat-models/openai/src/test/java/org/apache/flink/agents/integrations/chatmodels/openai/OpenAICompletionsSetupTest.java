@@ -40,6 +40,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -159,46 +160,45 @@ class OpenAICompletionsSetupTest {
     }
 
     @Test
-    @DisplayName("The default model with a tool gets reasoning_effort none after open()")
+    @DisplayName("The default model with a tool is sent reasoning_effort none")
     void testDefaultModelWithToolGetsNone() throws Exception {
-        assertThat(opened(withTool().build()).getParameters())
-                .containsEntry("model", "gpt-6-luna")
-                .containsEntry("reasoning_effort", "none");
+        JsonNode body = requestBody(withTool().build());
+
+        assertThat(body.path("model").asText()).isEqualTo("gpt-6-luna");
+        assertThat(body.path("reasoning_effort").asText()).isEqualTo("none");
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"gpt-6-luna", "gpt-6-sol"})
     @DisplayName("A model that calls tools only without reasoning gets none when it has a tool")
     void testKnownModelWithToolGetsNone(String model) throws Exception {
-        OpenAICompletionsSetup setup =
-                opened(withTool().addInitialArgument("model", model).build());
+        JsonNode body = requestBody(withTool().addInitialArgument("model", model).build());
 
-        assertThat(setup.getParameters()).containsEntry("reasoning_effort", "none");
+        assertThat(body.path("reasoning_effort").asText()).isEqualTo("none");
     }
 
     @Test
     @DisplayName("Tools added for skills and for sub-agents count as tools")
     void testSkillAndSubagentToolsCount() throws Exception {
-        OpenAICompletionsSetup withSkill =
-                opened(base().addInitialArgument("skills", List.of("my-skill")).build());
-        OpenAICompletionsSetup withSubagent =
-                opened(base().addInitialArgument("subagents", List.of("child")).build());
+        JsonNode withSkill =
+                requestBody(base().addInitialArgument("skills", List.of("my-skill")).build());
+        JsonNode withSubagent =
+                requestBody(base().addInitialArgument("subagents", List.of("child")).build());
 
-        assertThat(withSkill.getTools()).hasSize(1);
-        assertThat(withSkill.getParameters()).containsEntry("reasoning_effort", "none");
-        assertThat(withSubagent.getTools()).hasSize(1);
-        assertThat(withSubagent.getParameters()).containsEntry("reasoning_effort", "none");
+        assertThat(withSkill.path("tools").size()).isEqualTo(1);
+        assertThat(withSkill.path("reasoning_effort").asText()).isEqualTo("none");
+        assertThat(withSubagent.path("tools").size()).isEqualTo(1);
+        assertThat(withSubagent.path("reasoning_effort").asText()).isEqualTo("none");
     }
 
     @Test
     @DisplayName("No reasoning_effort is sent for a known model without tools")
     void testNoDefaultWithoutTools() throws Exception {
         for (String model : List.of("gpt-6-luna", "gpt-6-sol")) {
-            OpenAICompletionsSetup setup =
-                    opened(base().addInitialArgument("model", model).build());
+            JsonNode body = requestBody(base().addInitialArgument("model", model).build());
 
-            assertThat(setup.getTools()).as(model).isEmpty();
-            assertThat(setup.getParameters()).as(model).doesNotContainKey("reasoning_effort");
+            assertThat(body.has("tools")).as(model).isFalse();
+            assertThat(body.has("reasoning_effort")).as(model).isFalse();
         }
     }
 
@@ -216,80 +216,130 @@ class OpenAICompletionsSetupTest {
             })
     @DisplayName("No reasoning_effort is sent for other models, even with a tool")
     void testNoDefaultForOtherModels(String model) throws Exception {
-        OpenAICompletionsSetup setup =
-                opened(withTool().addInitialArgument("model", model).build());
+        JsonNode body = requestBody(withTool().addInitialArgument("model", model).build());
 
-        assertThat(setup.getParameters()).doesNotContainKey("reasoning_effort");
+        assertThat(body.path("tools").size()).isEqualTo(1);
+        assertThat(body.has("reasoning_effort")).isFalse();
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"low", "medium", "high"})
     @DisplayName("A configured reasoning_effort is kept on a known model with a tool")
     void testConfiguredReasoningEffortKept(String effort) throws Exception {
-        OpenAICompletionsSetup setup =
-                opened(withTool().addInitialArgument("reasoning_effort", effort).build());
+        JsonNode body =
+                requestBody(withTool().addInitialArgument("reasoning_effort", effort).build());
 
-        assertThat(setup.getParameters()).containsEntry("reasoning_effort", effort);
+        assertThat(body.path("reasoning_effort").asText()).isEqualTo(effort);
     }
 
     @Test
     @DisplayName("A reasoning_effort in additional_kwargs is kept and no default is added")
     void testReasoningEffortInAdditionalKwargsKept() throws Exception {
-        OpenAICompletionsSetup setup =
-                opened(
-                        withTool()
-                                .addInitialArgument(
-                                        "additional_kwargs", Map.of("reasoning_effort", "high"))
-                                .build());
+        ResourceDescriptor desc =
+                withTool()
+                        .addInitialArgument("additional_kwargs", Map.of("reasoning_effort", "high"))
+                        .build();
 
-        assertThat(setup.getParameters())
+        assertThat(opened(desc).getParameters())
                 .doesNotContainKey("reasoning_effort")
                 .containsEntry("additional_kwargs", Map.of("reasoning_effort", "high"));
+        assertThat(requestBody(desc).path("reasoning_effort").asText()).isEqualTo("high");
     }
 
     @Test
-    @DisplayName("The constructor sets no default; open() chooses it from the resolved tools")
-    void testNoDefaultBeforeOpen() {
-        OpenAICompletionsSetup setup = new OpenAICompletionsSetup(withTool().build(), NOOP);
-
-        assertThat(setup.getParameters()).doesNotContainKey("reasoning_effort");
+    @DisplayName("The default goes on the request only, never into getParameters()")
+    void testDefaultStaysOutOfParameters() throws Exception {
+        assertThat(new OpenAICompletionsSetup(withTool().build(), NOOP).getParameters())
+                .doesNotContainKey("reasoning_effort");
+        assertThat(opened(withTool().build()).getParameters())
+                .doesNotContainKey("reasoning_effort");
     }
 
     @Test
-    @DisplayName("The reasoning_effort chosen by the setup is the one the request body carries")
-    void testReasoningEffortReachesRequestBody() throws Exception {
-        assertThat(requestBody(withTool().build()).path("reasoning_effort").asText())
-                .isEqualTo("none");
-        assertThat(
-                        requestBody(
-                                        withTool()
-                                                .addInitialArgument("reasoning_effort", "medium")
-                                                .build())
-                                .path("reasoning_effort")
-                                .asText())
-                .isEqualTo("medium");
-        assertThat(
-                        requestBody(
-                                        withTool()
-                                                .addInitialArgument(
-                                                        "additional_kwargs",
-                                                        Map.of("reasoning_effort", "high"))
-                                                .build())
-                                .path("reasoning_effort")
-                                .asText())
-                .isEqualTo("high");
-        assertThat(requestBody(base().build()).has("reasoning_effort")).isFalse();
-        assertThat(
-                        requestBody(withTool().addInitialArgument("model", "gpt-6.2-astra").build())
-                                .has("reasoning_effort"))
-                .isFalse();
+    @DisplayName("A call that switches to a model outside the list gets no default")
+    void testCallModelOutsideTheListGetsNoDefault() throws Exception {
+        JsonNode body =
+                requestBody(
+                        withTool().build(),
+                        setup ->
+                                setup.chat(
+                                        List.of(new ChatMessage(MessageRole.USER, "hi")),
+                                        Map.of(),
+                                        Map.of("model", "gpt-6.2-sol")));
+
+        assertThat(body.path("model").asText()).isEqualTo("gpt-6.2-sol");
+        assertThat(body.path("tools").size()).isEqualTo(1);
+        assertThat(body.has("reasoning_effort")).isFalse();
+    }
+
+    @Test
+    @DisplayName("A call that switches to a model in the list gets none")
+    void testCallModelInTheListGetsNone() throws Exception {
+        JsonNode body =
+                requestBody(
+                        withTool().addInitialArgument("model", "gpt-4o-mini").build(),
+                        setup ->
+                                setup.chat(
+                                        List.of(new ChatMessage(MessageRole.USER, "hi")),
+                                        Map.of(),
+                                        Map.of("model", "gpt-6-luna")));
+
+        assertThat(body.path("model").asText()).isEqualTo("gpt-6-luna");
+        assertThat(body.path("reasoning_effort").asText()).isEqualTo("none");
+    }
+
+    @Test
+    @DisplayName("A reasoning_effort passed for the call is kept and no default is added")
+    void testCallReasoningEffortKept() throws Exception {
+        JsonNode body =
+                requestBody(
+                        withTool().build(),
+                        setup ->
+                                setup.chat(
+                                        List.of(new ChatMessage(MessageRole.USER, "hi")),
+                                        Map.of(),
+                                        Map.of("reasoning_effort", "low")));
+
+        assertThat(body.path("reasoning_effort").asText()).isEqualTo("low");
+    }
+
+    @Test
+    @DisplayName("The tools a call sends decide, not the tools the setup binds")
+    void testCallToolsDecide() throws Exception {
+        List<ChatMessage> hi = List.of(new ChatMessage(MessageRole.USER, "hi"));
+        JsonNode toolsGiven =
+                requestBody(
+                        base().build(),
+                        setup -> setup.chat(hi, List.of(new StubTool("add")), null, null));
+        JsonNode noTools =
+                requestBody(withTool().build(), setup -> setup.chat(hi, List.of(), null, null));
+
+        assertThat(toolsGiven.path("tools").size()).isEqualTo(1);
+        assertThat(toolsGiven.path("reasoning_effort").asText()).isEqualTo("none");
+        assertThat(noTools.has("tools")).isFalse();
+        assertThat(noTools.has("reasoning_effort")).isFalse();
     }
 
     /**
-     * Opens a setup on a connection to a loopback endpoint, sends one chat through the setup and
-     * returns the Chat Completions request body the endpoint received.
+     * Opens a setup on a connection to a loopback endpoint, sends one chat through the setup with
+     * its bound tools and returns the Chat Completions request body the endpoint received.
      */
     private static JsonNode requestBody(ResourceDescriptor setupDescriptor) throws Exception {
+        return requestBody(
+                setupDescriptor,
+                setup -> {
+                    setup.chat(List.of(new ChatMessage(MessageRole.USER, "hi")));
+                    return setup.getTools().size();
+                });
+    }
+
+    /**
+     * Opens a setup on a connection to a loopback endpoint, sends what {@code send} sends through
+     * the setup and returns the Chat Completions request body the endpoint received.
+     */
+    private static JsonNode requestBody(
+            ResourceDescriptor setupDescriptor, Function<OpenAICompletionsSetup, Object> send)
+            throws Exception {
         try (FakeOpenAICompletionsEndpoint endpoint =
                 FakeOpenAICompletionsEndpoint.servingFinishReason("stop")) {
             OpenAICompletionsConnection connection =
@@ -304,9 +354,11 @@ class OpenAICompletionsSetupTest {
                 OpenAICompletionsSetup setup =
                         new OpenAICompletionsSetup(setupDescriptor, context(connection));
                 setup.open();
-                setup.chat(List.of(new ChatMessage(MessageRole.USER, "hi")));
+                Object boundTools = send.apply(setup);
                 JsonNode body = MAPPER.readTree(endpoint.lastRequestBody());
-                assertThat(body.has("tools")).isEqualTo(!setup.getTools().isEmpty());
+                if (boundTools instanceof Integer) {
+                    assertThat(body.has("tools")).isEqualTo((Integer) boundTools > 0);
+                }
                 return body;
             } finally {
                 connection.close();
