@@ -122,12 +122,14 @@ class AgentConfiguration(BaseModel, Configuration):
     @override
     def get(self, option: ConfigOption) -> Any:
         if option.get_key() == _TRACE_LOG_TARGETS_KEY:
-            return _parse_targets(
+            value = _parse_targets(
                 self.conf_data.get(option.get_key(), option.get_default_value())
             )
-        return self.get_value_with_type(
-            option.get_key(), option.get_type(), option.get_default_value()
-        )
+        else:
+            value = self.get_value_with_type(
+                option.get_key(), option.get_type(), option.get_default_value()
+            )
+        return option.validate(value)
 
     @override
     def set_str(self, key: str, value: str) -> None:

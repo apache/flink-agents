@@ -21,7 +21,7 @@ from enum import Enum
 
 import pytest
 
-from flink_agents.api.configuration import ConfigOption
+from flink_agents.api.configuration import AllowedValues, ConfigOption, NumericRange
 from flink_agents.api.core_options import (
     AgentConfigOptions,
     AgentExecutionOptions,
@@ -31,6 +31,34 @@ from flink_agents.api.duration import is_positive
 from flink_agents.api.trace_log import TraceLogLevel, TraceLogScope, TraceLogTarget
 from flink_agents.plan.agent_plan import AgentPlan
 from flink_agents.plan.configuration import AgentConfiguration
+
+
+def test_get_checks_enum_subset_after_parsing() -> None:
+    option = ConfigOption(
+        "logger", LoggerType, constraint=AllowedValues([LoggerType.FILE])
+    )
+    config = AgentConfiguration({"logger": "file"})
+    assert config.get(option) is LoggerType.FILE
+    config.set_str("logger", "slf4j")
+    with pytest.raises(ValueError, match="logger: value is not in allowed values"):
+        config.get(option)
+
+
+def test_get_validates_converted_and_absent_values() -> None:
+    count = ConfigOption("count", int, 1, constraint=NumericRange(1, 3))
+    mode = ConfigOption("mode", int, required=True, constraint=AllowedValues([1, 3]))
+    config = AgentConfiguration()
+    assert config.get(count) == 1
+    with pytest.raises(ValueError, match="mode: required"):
+        config.get(mode)
+    config.set_str("count", "3")
+    assert config.get(count) == 3
+    config.set_str("count", "0")
+    with pytest.raises(ValueError, match="count: value is below minimum"):
+        config.get(count)
+    config.set_str("mode", "2")
+    with pytest.raises(ValueError, match="mode: value is not in allowed"):
+        config.get(mode)
 
 
 def test_map_values_remain_intact_through_plan_json() -> None:
@@ -378,7 +406,9 @@ def test_duration_options_round_trip_through_plan_json() -> None:
     assert restored.config.get_conf_data() == config.get_conf_data()
 
 
-def test_duration_strings_keep_disable_sentinels_and_reject_floating_point_values() -> None:
+def test_duration_strings_keep_disable_sentinels_and_reject_floating_point_values() -> (
+    None
+):
     disabled = AgentConfiguration(
         {
             "async.batch.timeout": "-1 ms",
