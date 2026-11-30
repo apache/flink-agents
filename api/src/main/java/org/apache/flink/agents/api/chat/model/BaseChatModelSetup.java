@@ -269,10 +269,6 @@ public abstract class BaseChatModelSetup extends Resource {
         return messages;
     }
 
-    public ChatResult chat(List<ChatMessage> messages) {
-        return this.chat(messages, Collections.emptyMap(), Collections.emptyMap());
-    }
-
     public ChatResult chat(
             List<ChatMessage> messages,
             Map<String, Object> promptArgs,

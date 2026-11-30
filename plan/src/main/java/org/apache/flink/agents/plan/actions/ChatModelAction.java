@@ -319,38 +319,6 @@ public class ChatModelAction {
         return structuredOutput;
     }
 
-    /**
-     * Chat with chat model.
-     *
-     * <p>If there is no tool calls in chat model response, send the chat response event. Otherwise,
-     * generate tool request event and save the tool call context in memory.
-     *
-     * @param initialRequestId The request id of the initial chat request event.
-     * @param messages The chat messages as llm input.
-     * @param ctx The runner context this function executed in.
-     */
-    public static void chat(
-            UUID initialRequestId,
-            String model,
-            List<ChatMessage> messages,
-            Map<String, Object> promptArgs,
-            @Nullable Object outputSchema,
-            RunnerContext ctx)
-            throws Exception {
-        String reason = ReActLoopBudgetUtils.tryStartTurn(ctx, initialRequestId);
-        if (handleHardLimitExceeded(initialRequestId, reason, null, ctx)) return;
-        chat(
-                initialRequestId,
-                ResolvedModelRoute.direct(model),
-                messages,
-                promptArgs,
-                outputSchema,
-                null,
-                null,
-                ctx,
-                reason);
-    }
-
     private static boolean handleHardLimitExceeded(
             UUID requestId,
             @Nullable String reason,

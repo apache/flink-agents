@@ -54,7 +54,6 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -78,7 +77,8 @@ import static org.mockito.Mockito.when;
 
 /** Exercises action admission with real serialized durable results and memory update journals. */
 class ReActLoopBudgetRecoveryTest {
-    private final UUID requestId = UUID.randomUUID();
+    private final ChatRequestEvent request =
+            new ChatRequestEvent("model", List.of(ChatMessage.user("hello")));
     private final BaseChatModelSetup model = mock(BaseChatModelSetup.class);
     private final List<Event> events = new ArrayList<>();
     private final List<Map<String, Object>> chargedStates = new ArrayList<>();
@@ -143,17 +143,18 @@ class ReActLoopBudgetRecoveryTest {
                         i -> {
                             if (ReActLoopBudgetUtils.LOOP_BUDGET_CONTEXT.equals(i.getArgument(0))) {
                                 Map<?, ?> contexts = i.getArgument(1);
-                                if (contexts.containsKey(requestId)) {
+                                if (contexts.containsKey(request.getId())) {
                                     chargedStates.add(
                                             new HashMap<>(
-                                                    (Map<String, Object>) contexts.get(requestId)));
+                                                    (Map<String, Object>)
+                                                            contexts.get(request.getId())));
                                 }
                             }
                             return i.callRealMethod();
                         })
                 .when(memory)
                 .set(anyString(), any());
-        if (state != null) ReActLoopBudgetUtils.saveBudgetState(memory, requestId, state);
+        if (state != null) ReActLoopBudgetUtils.saveBudgetState(memory, request.getId(), state);
         ctx.setDurableExecutionContext(
                 new RunnerContextImpl.DurableExecutionContext(
                         "key",
@@ -176,8 +177,7 @@ class ReActLoopBudgetRecoveryTest {
     }
 
     private void run(RunnerContextImpl ctx) throws Exception {
-        ChatModelAction.chat(
-                requestId, "model", List.of(ChatMessage.user("hello")), Map.of(), null, ctx);
+        ChatModelAction.processChatRequestOrToolResponse(request, ctx);
     }
 
     private Map<String, Object> state(boolean expired, String mode) {
@@ -225,7 +225,8 @@ class ReActLoopBudgetRecoveryTest {
             // A new action has no recorded admission and must observe the elapsed deadline.
             assertThat(
                             ReActLoopBudgetUtils.tryStartTurn(
-                                    context(new ActionState(null), initial, false), requestId))
+                                    context(new ActionState(null), initial, false),
+                                    request.getId()))
                     .isEqualTo("TIME_BUDGET_EXCEEDED");
         }
     }
@@ -519,7 +520,8 @@ class ReActLoopBudgetRecoveryTest {
                     .containsExactly("react-loop:budget-admission", "chat");
             assertThat(
                             ReActLoopBudgetUtils.tryStartTurn(
-                                    asyncContext(new ActionState(null), initial, false), requestId))
+                                    asyncContext(new ActionState(null), initial, false),
+                                    request.getId()))
                     .isEqualTo("TIME_BUDGET_EXCEEDED");
         }
     }

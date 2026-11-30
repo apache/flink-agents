@@ -89,8 +89,8 @@ import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.withSettings;
 
 /**
- * Tests for {@link ChatModelAction#chat} driven end to end: retry behavior, execution reporting,
- * the finish-reason gate, and tool-response handling.
+ * Tests for {@link ChatModelAction#processChatRequestOrToolResponse} driven end to end: retry
+ * behavior, execution reporting, the finish-reason gate, and tool-response handling.
  */
 class ChatModelActionRetryTest {
 
@@ -228,17 +228,17 @@ class ChatModelActionRetryTest {
     @ValueSource(booleans = {false, true})
     void finalTurnToolCallsFailWithoutAnotherConversion(boolean nativeConversion) throws Exception {
         configureRetryStrategy(3, 0);
-        UUID id = UUID.randomUUID();
+        ChatRequestEvent request =
+                new ChatRequestEvent("test-model", List.of(ChatMessage.user("hi")), Map.class);
         ReActLoopBudgetUtils.saveBudgetState(
-                sensoryMemory, id, Map.of("turns_left", 0L, "mode", "SOFT"));
+                sensoryMemory, request.getId(), Map.of("turns_left", 0L, "mode", "SOFT"));
         ChatResult toolReply =
                 new ChatResult(
                         ChatMessage.assistant(
                                 List.of(new ToolCallBlock("unexpected", "lookup", Map.of()))));
         when(mockChatModel.willApplyNativeStructuredOutput(Map.class)).thenReturn(nativeConversion);
         when(mockChatModel.chat(any(), eq(List.of()), any(), any())).thenReturn(toolReply);
-        ChatModelAction.chat(
-                id, "test-model", List.of(ChatMessage.user("hi")), Map.of(), Map.class, mockCtx);
+        ChatModelAction.processChatRequestOrToolResponse(request, mockCtx);
         assertThat(sentEvents).hasSize(1);
         ChatResponseEvent response = ChatResponseEvent.fromEvent(sentEvents.get(0));
         assertThat(response.isFailed()).isTrue();
@@ -247,7 +247,7 @@ class ChatModelActionRetryTest {
         verify(mockChatModel)
                 .chat(any(), eq(List.of()), any(), nativeConversion ? eq(Map.class) : isNull());
         verify(mockChatModel, never()).chat(any(), any(), any());
-        assertThat(ReActLoopBudgetUtils.getBudgetState(sensoryMemory, id)).isNull();
+        assertThat(ReActLoopBudgetUtils.getBudgetState(sensoryMemory, request.getId())).isNull();
     }
 
     @Test
@@ -312,11 +312,12 @@ class ChatModelActionRetryTest {
         configureRetryStrategy(1, 0);
         ((AgentConfiguration) mockCtx.getConfig())
                 .set(AgentExecutionOptions.RETRY_WAIT_INTERVAL, Duration.ofMillis(100));
-        UUID id = UUID.randomUUID();
+        ChatRequestEvent request =
+                new ChatRequestEvent("test-model", List.of(ChatMessage.user("hi")), Map.class);
         var now = new java.util.concurrent.atomic.AtomicLong(0);
         ReActLoopBudgetUtils.saveBudgetState(
                 sensoryMemory,
-                id,
+                request.getId(),
                 Map.of("max_time_ms", 60L, "started_at_ms", 0L, "mode", soft ? "SOFT" : "HARD"));
         when(mockChatModel.willApplyNativeStructuredOutput(Map.class)).thenReturn(true);
         when(mockChatModel.chat(any(), any(), any(), eq(Map.class)))
@@ -339,13 +340,7 @@ class ChatModelActionRetryTest {
                                             ((RunnerContext) inv.getArgument(0)).getSensoryMemory(),
                                             inv.getArgument(1),
                                             now.get()));
-            ChatModelAction.chat(
-                    id,
-                    "test-model",
-                    List.of(ChatMessage.user("hi")),
-                    Map.of(),
-                    Map.class,
-                    mockCtx);
+            ChatModelAction.processChatRequestOrToolResponse(request, mockCtx);
             assertThat(sentEvents).hasSize(1);
             assertThat(ChatResponseEvent.fromEvent(sentEvents.get(0)).isSuccess()).isTrue();
             assertThat(ChatResponseEvent.fromEvent(sentEvents.get(0)).getTotalRetryWaitMs())
@@ -447,9 +442,6 @@ class ChatModelActionRetryTest {
     @ValueSource(booleans = {true, false})
     void softClosingUsesNormalStructuredOutputValidation(boolean rowSchema) throws Exception {
         configureRetryStrategy(3, 0);
-        UUID id = UUID.randomUUID();
-        ReActLoopBudgetUtils.saveBudgetState(
-                sensoryMemory, id, Map.of("turns_left", 0, "mode", "SOFT"));
         Object schema =
                 rowSchema
                         ? new OutputSchema(
@@ -457,11 +449,14 @@ class ChatModelActionRetryTest {
                                         new TypeInformation[] {BasicTypeInfo.STRING_TYPE_INFO},
                                         new String[] {"answer"}))
                         : Map.class;
+        ChatRequestEvent request =
+                new ChatRequestEvent("test-model", List.of(ChatMessage.user("finish")), schema);
+        ReActLoopBudgetUtils.saveBudgetState(
+                sensoryMemory, request.getId(), Map.of("turns_left", 0, "mode", "SOFT"));
         ChatResult response = ChatFixtures.response(rowSchema ? "{}" : "null");
         when(mockChatModel.chat(any(), eq(List.of()), any(), any())).thenReturn(response);
 
-        ChatModelAction.chat(
-                id, "test-model", List.of(ChatMessage.user("finish")), Map.of(), schema, mockCtx);
+        ChatModelAction.processChatRequestOrToolResponse(request, mockCtx);
 
         assertThat(sentEvents).hasSize(1);
         var completed = ChatResponseEvent.fromEvent(sentEvents.get(0));
@@ -481,10 +476,11 @@ class ChatModelActionRetryTest {
     @Test
     void softTurnLimitUsesStructuredClosingRound() throws Exception {
         configureRetryStrategy(3, 0);
-        UUID requestId = UUID.randomUUID();
+        ChatRequestEvent request =
+                new ChatRequestEvent("test-model", List.of(ChatMessage.user("hi")), Map.class);
         ReActLoopBudgetUtils.saveBudgetState(
                 sensoryMemory,
-                requestId,
+                request.getId(),
                 Map.of("turns_left", 1, "tokens_left", 1L, "mode", "SOFT"));
         when(mockChatModel.willApplyNativeStructuredOutput(Map.class)).thenReturn(true);
         when(mockChatModel.chat(any(), any(), any()))
@@ -501,13 +497,7 @@ class ChatModelActionRetryTest {
                 .thenReturn(
                         ChatFixtures.response("invalid"),
                         ChatFixtures.response("{\"answer\":\"42\"}"));
-        ChatModelAction.chat(
-                requestId,
-                "test-model",
-                List.of(ChatMessage.user("hi")),
-                Map.of(),
-                Map.class,
-                mockCtx);
+        ChatModelAction.processChatRequestOrToolResponse(request, mockCtx);
         ToolRequestEvent batch = ToolRequestEvent.fromEvent(sentEvents.get(0));
         ChatModelAction.processChatRequestOrToolResponse(
                 new ToolResponseEvent(
@@ -527,15 +517,15 @@ class ChatModelActionRetryTest {
     @Test
     void hardTurnLimitAllowsLastToolBatchButStopsNextNormalTurn() throws Exception {
         configureRetryStrategy(3, 0);
-        UUID requestId = UUID.randomUUID();
+        ChatRequestEvent request =
+                new ChatRequestEvent("test-model", List.of(ChatMessage.user("hi")));
         ReActLoopBudgetUtils.saveBudgetState(
-                sensoryMemory, requestId, Map.of("turns_left", 1, "mode", "HARD"));
+                sensoryMemory, request.getId(), Map.of("turns_left", 1, "mode", "HARD"));
         ToolCallBlock first = new ToolCallBlock("a", "lookup", Map.of());
         ToolCallBlock second = new ToolCallBlock("b", "lookup", Map.of());
         when(mockChatModel.chat(any(), any(), any()))
                 .thenReturn(new ChatResult(ChatMessage.assistant(List.of(first, second))));
-        ChatModelAction.chat(
-                requestId, "test-model", List.of(ChatMessage.user("hi")), Map.of(), null, mockCtx);
+        ChatModelAction.processChatRequestOrToolResponse(request, mockCtx);
         ToolRequestEvent batch = ToolRequestEvent.fromEvent(sentEvents.get(0));
         assertThat(batch.getToolCalls()).containsExactly(first, second);
         ChatModelAction.processChatRequestOrToolResponse(
@@ -547,7 +537,7 @@ class ChatModelActionRetryTest {
                 mockCtx);
         assertThat(sentEvents).hasSize(2);
         ChatResponseEvent end = ChatResponseEvent.fromEvent(sentEvents.get(1));
-        assertThat(end.getRequestId()).isEqualTo(requestId);
+        assertThat(end.getRequestId()).isEqualTo(request.getId());
         assertThat(end.getError()).contains("TURN_BUDGET_EXCEEDED");
         verify(mockChatModel).chat(any(), any(), any());
     }
@@ -570,15 +560,15 @@ class ChatModelActionRetryTest {
                         "tool_calls",
                         Map.of("provider_only", "opaque"));
         when(mockChatModel.chat(any(), any(), any())).thenReturn(response);
-        UUID requestId = UUID.randomUUID();
         ChatMessage user = ChatMessage.user("hi");
+        ChatRequestEvent request = new ChatRequestEvent("test-model", List.of(user));
 
-        ChatModelAction.chat(requestId, "test-model", List.of(user), Map.of(), null, mockCtx);
+        ChatModelAction.processChatRequestOrToolResponse(request, mockCtx);
 
         Map<UUID, List<ChatMessage>> context =
                 (Map<UUID, List<ChatMessage>>) sensoryMemory.get("_TOOL_CALL_CONTEXT").getValue();
-        assertThat(context.get(requestId)).containsExactly(user, response.getMessage());
-        ChatMessage assistant = context.get(requestId).get(1);
+        assertThat(context.get(request.getId())).containsExactly(user, response.getMessage());
+        ChatMessage assistant = context.get(request.getId()).get(1);
         assertThat(assistant.getMetadata())
                 .containsExactlyEntriesOf(Map.of("message_key", "value"));
         assertThat(assistant.getToolCalls()).containsExactly(call);
@@ -592,13 +582,9 @@ class ChatModelActionRetryTest {
         configureRetryStrategy(3, 1);
         when(mockChatModel.chat(any(), any(), any())).thenReturn(ChatFixtures.response("hello"));
 
-        UUID requestId = UUID.randomUUID();
-        ChatModelAction.chat(
-                requestId,
-                "test-model",
-                List.of(new ChatMessage(MessageRole.USER, "hi")),
-                Map.of(),
-                null,
+        ChatModelAction.processChatRequestOrToolResponse(
+                new ChatRequestEvent(
+                        "test-model", List.of(new ChatMessage(MessageRole.USER, "hi"))),
                 mockCtx);
 
         assertThat(sentEvents).hasSize(1);
@@ -626,12 +612,9 @@ class ChatModelActionRetryTest {
                                 "completionTokens", 50L));
         when(mockChatModel.chat(any(), any(), any())).thenReturn(response);
 
-        ChatModelAction.chat(
-                UUID.randomUUID(),
-                "test-model",
-                List.of(new ChatMessage(MessageRole.USER, "hi")),
-                Map.of(),
-                null,
+        ChatModelAction.processChatRequestOrToolResponse(
+                new ChatRequestEvent(
+                        "test-model", List.of(new ChatMessage(MessageRole.USER, "hi"))),
                 mockCtx);
 
         verify(mockChatModel).recordTokenMetrics(actionA, "provider-model", 100L, 50L);
@@ -644,12 +627,9 @@ class ChatModelActionRetryTest {
         BaseChatModelSetup chatModel = configureReportingChatContext(reportingCtx);
         when(chatModel.chat(any(), any(), any())).thenReturn(ChatFixtures.response("hello"));
 
-        ChatModelAction.chat(
-                UUID.randomUUID(),
-                "test-model",
-                List.of(new ChatMessage(MessageRole.USER, "hi")),
-                Map.of(),
-                null,
+        ChatModelAction.processChatRequestOrToolResponse(
+                new ChatRequestEvent(
+                        "test-model", List.of(new ChatMessage(MessageRole.USER, "hi"))),
                 reportingCtx);
 
         ExecutionReporter reporter = (ExecutionReporter) reportingCtx;
@@ -692,8 +672,8 @@ class ChatModelActionRetryTest {
                                 null,
                                 Map.of()));
 
-        ChatModelAction.chat(
-                UUID.randomUUID(), "test-model", List.of(), Map.of(), null, reportingCtx);
+        ChatModelAction.processChatRequestOrToolResponse(
+                new ChatRequestEvent("test-model", List.of()), reportingCtx);
 
         Map<String, Object> expectedMetadata = new HashMap<>(LLM_METADATA);
         if (!expectedUsage.isEmpty()) {
@@ -793,12 +773,9 @@ class ChatModelActionRetryTest {
         when(chatModel.chat(any(), any(), any()))
                 .thenReturn(ChatFixtures.response("{\"answer\":\"42\"}"));
 
-        ChatModelAction.chat(
-                UUID.randomUUID(),
-                "test-model",
-                List.of(new ChatMessage(MessageRole.USER, "hi")),
-                Map.of(),
-                Map.class,
+        ChatModelAction.processChatRequestOrToolResponse(
+                new ChatRequestEvent(
+                        "test-model", List.of(new ChatMessage(MessageRole.USER, "hi")), Map.class),
                 reportingCtx);
 
         ExecutionReporter reporter = (ExecutionReporter) reportingCtx;
@@ -828,12 +805,9 @@ class ChatModelActionRetryTest {
                         ChatFixtures.response(
                                 "{\"answer\":\"42\"}", Map.of("completionTokens", 0L)));
 
-        ChatModelAction.chat(
-                UUID.randomUUID(),
-                "test-model",
-                List.of(new ChatMessage(MessageRole.USER, "hi")),
-                Map.of(),
-                Map.class,
+        ChatModelAction.processChatRequestOrToolResponse(
+                new ChatRequestEvent(
+                        "test-model", List.of(new ChatMessage(MessageRole.USER, "hi")), Map.class),
                 reportingCtx);
 
         verify(chatModel, times(2)).chat(any(), any(), any());
@@ -896,12 +870,9 @@ class ChatModelActionRetryTest {
                 .thenThrow(new RuntimeException("transient error"))
                 .thenReturn(ChatFixtures.response("success", Map.of("completionTokens", 0L)));
 
-        ChatModelAction.chat(
-                UUID.randomUUID(),
-                "test-model",
-                List.of(new ChatMessage(MessageRole.USER, "hi")),
-                Map.of(),
-                null,
+        ChatModelAction.processChatRequestOrToolResponse(
+                new ChatRequestEvent(
+                        "test-model", List.of(new ChatMessage(MessageRole.USER, "hi"))),
                 reportingCtx);
 
         ExecutionReporter reporter = (ExecutionReporter) reportingCtx;
@@ -949,15 +920,10 @@ class ChatModelActionRetryTest {
                             return ChatFixtures.response("success");
                         });
 
-        UUID requestId = UUID.randomUUID();
-
         long startTime = System.currentTimeMillis();
-        ChatModelAction.chat(
-                requestId,
-                "test-model",
-                List.of(new ChatMessage(MessageRole.USER, "hi")),
-                Map.of(),
-                null,
+        ChatModelAction.processChatRequestOrToolResponse(
+                new ChatRequestEvent(
+                        "test-model", List.of(new ChatMessage(MessageRole.USER, "hi"))),
                 mockCtx);
         long elapsed = System.currentTimeMillis() - startTime;
 
@@ -993,12 +959,9 @@ class ChatModelActionRetryTest {
                         });
 
         long startTime = System.currentTimeMillis();
-        ChatModelAction.chat(
-                UUID.randomUUID(),
-                "test-model",
-                List.of(new ChatMessage(MessageRole.USER, "hi")),
-                Map.of(),
-                null,
+        ChatModelAction.processChatRequestOrToolResponse(
+                new ChatRequestEvent(
+                        "test-model", List.of(new ChatMessage(MessageRole.USER, "hi"))),
                 mockCtx);
         long elapsed = System.currentTimeMillis() - startTime;
 
@@ -1017,14 +980,9 @@ class ChatModelActionRetryTest {
         when(mockChatModel.chat(any(), any(), any()))
                 .thenThrow(new RuntimeException("persistent error"));
 
-        UUID requestId = UUID.randomUUID();
-
-        ChatModelAction.chat(
-                requestId,
-                "test-model",
-                List.of(new ChatMessage(MessageRole.USER, "hi")),
-                Map.of(),
-                null,
+        ChatModelAction.processChatRequestOrToolResponse(
+                new ChatRequestEvent(
+                        "test-model", List.of(new ChatMessage(MessageRole.USER, "hi"))),
                 mockCtx);
         assertThat(sentEvents).hasSize(1);
         assertThat(ChatResponseEvent.fromEvent(sentEvents.get(0)).isFailed()).isTrue();
@@ -1118,12 +1076,9 @@ class ChatModelActionRetryTest {
                 .thenReturn(
                         ChatFixtures.response("partial answ", Map.of("finish_reason", "length")));
 
-        ChatModelAction.chat(
-                UUID.randomUUID(),
-                "test-model",
-                List.of(new ChatMessage(MessageRole.USER, "hi")),
-                Map.of(),
-                null,
+        ChatModelAction.processChatRequestOrToolResponse(
+                new ChatRequestEvent(
+                        "test-model", List.of(new ChatMessage(MessageRole.USER, "hi"))),
                 reportingCtx);
         assertThat(sentEvents).hasSize(1);
         assertThat(ChatResponseEvent.fromEvent(sentEvents.get(0)).isFailed()).isTrue();
@@ -1144,12 +1099,9 @@ class ChatModelActionRetryTest {
         // Both rejection messages interpolate the finish reason, so the literal
         // content_filter appears in either one and cannot tell them apart. These
         // match prose unique to the filtering message.
-        ChatModelAction.chat(
-                UUID.randomUUID(),
-                "test-model",
-                List.of(new ChatMessage(MessageRole.USER, "hi")),
-                Map.of(),
-                null,
+        ChatModelAction.processChatRequestOrToolResponse(
+                new ChatRequestEvent(
+                        "test-model", List.of(new ChatMessage(MessageRole.USER, "hi"))),
                 reportingCtx);
         assertThat(sentEvents).hasSize(1);
         assertThat(ChatResponseEvent.fromEvent(sentEvents.get(0)).isFailed()).isTrue();
@@ -1177,12 +1129,9 @@ class ChatModelActionRetryTest {
                                                 Map.of("name", "f", "arguments", Map.of()))),
                                 Map.of("finish_reason", "length")));
 
-        ChatModelAction.chat(
-                UUID.randomUUID(),
-                "test-model",
-                List.of(new ChatMessage(MessageRole.USER, "hi")),
-                Map.of(),
-                null,
+        ChatModelAction.processChatRequestOrToolResponse(
+                new ChatRequestEvent(
+                        "test-model", List.of(new ChatMessage(MessageRole.USER, "hi"))),
                 reportingCtx);
         assertThat(sentEvents).hasSize(1);
         assertThat(ChatResponseEvent.fromEvent(sentEvents.get(0)).isFailed()).isTrue();
@@ -1213,12 +1162,9 @@ class ChatModelActionRetryTest {
                                         "completionTokens",
                                         50L)));
 
-        ChatModelAction.chat(
-                UUID.randomUUID(),
-                "test-model",
-                List.of(new ChatMessage(MessageRole.USER, "hi")),
-                Map.of(),
-                Map.class,
+        ChatModelAction.processChatRequestOrToolResponse(
+                new ChatRequestEvent(
+                        "test-model", List.of(new ChatMessage(MessageRole.USER, "hi")), Map.class),
                 reportingCtx);
         assertThat(sentEvents).hasSize(1);
         assertThat(ChatResponseEvent.fromEvent(sentEvents.get(0)).isFailed()).isTrue();
@@ -1263,12 +1209,9 @@ class ChatModelActionRetryTest {
                         ChatFixtures.response("partial answ", Map.of("finish_reason", "length")));
 
         // A zero retry budget produces a failed event without forwarding the truncated content.
-        ChatModelAction.chat(
-                UUID.randomUUID(),
-                "test-model",
-                List.of(new ChatMessage(MessageRole.USER, "hi")),
-                Map.of(),
-                null,
+        ChatModelAction.processChatRequestOrToolResponse(
+                new ChatRequestEvent(
+                        "test-model", List.of(new ChatMessage(MessageRole.USER, "hi"))),
                 reportingCtx);
 
         assertThat(sentEvents).hasSize(1);
@@ -1292,12 +1235,9 @@ class ChatModelActionRetryTest {
         when(chatModel.chat(any(), any(), any()))
                 .thenReturn(ChatFixtures.response("hello", extraArgs));
 
-        ChatModelAction.chat(
-                UUID.randomUUID(),
-                "test-model",
-                List.of(new ChatMessage(MessageRole.USER, "hi")),
-                Map.of(),
-                null,
+        ChatModelAction.processChatRequestOrToolResponse(
+                new ChatRequestEvent(
+                        "test-model", List.of(new ChatMessage(MessageRole.USER, "hi"))),
                 reportingCtx);
 
         assertThat(sentEvents).hasSize(1);
@@ -1334,12 +1274,9 @@ class ChatModelActionRetryTest {
         when(chatModel.chat(any(), any(), any(), any()))
                 .thenReturn(ChatFixtures.response("{\"answer\":\"42\"}"));
 
-        ChatModelAction.chat(
-                UUID.randomUUID(),
-                "test-model",
-                List.of(new ChatMessage(MessageRole.USER, "hi")),
-                Map.of(),
-                Map.class,
+        ChatModelAction.processChatRequestOrToolResponse(
+                new ChatRequestEvent(
+                        "test-model", List.of(new ChatMessage(MessageRole.USER, "hi")), Map.class),
                 reportingCtx);
 
         ArgumentCaptor<List<ChatMessage>> messages = ArgumentCaptor.forClass(List.class);
@@ -1389,12 +1326,9 @@ class ChatModelActionRetryTest {
         when(chatModel.willApplyNativeStructuredOutput(any())).thenReturn(false);
         OutputSchema schema = rowTypeSchema();
 
-        ChatModelAction.chat(
-                UUID.randomUUID(),
-                "test-model",
-                List.of(new ChatMessage(MessageRole.USER, "hi")),
-                Map.of(),
-                schema,
+        ChatModelAction.processChatRequestOrToolResponse(
+                new ChatRequestEvent(
+                        "test-model", List.of(new ChatMessage(MessageRole.USER, "hi")), schema),
                 reportingCtx);
 
         // Consulted and answered no: without this the test cannot tell a suppressed
@@ -1425,12 +1359,9 @@ class ChatModelActionRetryTest {
         BaseChatModelSetup chatModel = configureReportingChatContext(reportingCtx);
         when(chatModel.chat(any(), any(), any())).thenReturn(ChatFixtures.response("hello"));
 
-        ChatModelAction.chat(
-                UUID.randomUUID(),
-                "test-model",
-                List.of(new ChatMessage(MessageRole.USER, "hi")),
-                Map.of(),
-                null,
+        ChatModelAction.processChatRequestOrToolResponse(
+                new ChatRequestEvent(
+                        "test-model", List.of(new ChatMessage(MessageRole.USER, "hi"))),
                 reportingCtx);
 
         verify(chatModel, never()).willApplyNativeStructuredOutput(any());
@@ -1455,12 +1386,9 @@ class ChatModelActionRetryTest {
                                                 Map.of("name", "lookup", "arguments", Map.of())))));
         when(chatModel.willApplyNativeStructuredOutput(any())).thenReturn(true);
 
-        ChatModelAction.chat(
-                UUID.randomUUID(),
-                "test-model",
-                List.of(new ChatMessage(MessageRole.USER, "hi")),
-                Map.of(),
-                Map.class,
+        ChatModelAction.processChatRequestOrToolResponse(
+                new ChatRequestEvent(
+                        "test-model", List.of(new ChatMessage(MessageRole.USER, "hi")), Map.class),
                 reportingCtx);
 
         verify(chatModel).willApplyNativeStructuredOutput(Map.class);
@@ -1481,12 +1409,9 @@ class ChatModelActionRetryTest {
         when(chatModel.chat(any(), any(), any(), any()))
                 .thenThrow(new RuntimeException("conversion call exploded"));
 
-        ChatModelAction.chat(
-                UUID.randomUUID(),
-                "test-model",
-                List.of(new ChatMessage(MessageRole.USER, "hi")),
-                Map.of(),
-                Map.class,
+        ChatModelAction.processChatRequestOrToolResponse(
+                new ChatRequestEvent(
+                        "test-model", List.of(new ChatMessage(MessageRole.USER, "hi")), Map.class),
                 reportingCtx);
 
         // The retry repeats the whole attempt, loop call included.
@@ -1536,12 +1461,9 @@ class ChatModelActionRetryTest {
                         ChatFixtures.response("not-json"),
                         ChatFixtures.response("{\"answer\":\"42\"}"));
 
-        ChatModelAction.chat(
-                UUID.randomUUID(),
-                "test-model",
-                List.of(new ChatMessage(MessageRole.USER, "hi")),
-                Map.of(),
-                Map.class,
+        ChatModelAction.processChatRequestOrToolResponse(
+                new ChatRequestEvent(
+                        "test-model", List.of(new ChatMessage(MessageRole.USER, "hi")), Map.class),
                 reportingCtx);
 
         verify(chatModel, times(2)).chat(any(), any(), any());
@@ -1573,12 +1495,9 @@ class ChatModelActionRetryTest {
                 .thenReturn(ChatFixtures.response("{\"answer\":\"42\"}"));
         when(chatModel.willApplyNativeStructuredOutput(any())).thenReturn(false);
 
-        ChatModelAction.chat(
-                UUID.randomUUID(),
-                "test-model",
-                List.of(new ChatMessage(MessageRole.USER, "hi")),
-                Map.of(),
-                Map.class,
+        ChatModelAction.processChatRequestOrToolResponse(
+                new ChatRequestEvent(
+                        "test-model", List.of(new ChatMessage(MessageRole.USER, "hi")), Map.class),
                 reportingCtx);
 
         verify(chatModel, times(3)).chat(any(), any(), any());
@@ -1595,12 +1514,9 @@ class ChatModelActionRetryTest {
                 .thenThrow(new IllegalArgumentException("NATIVE cannot apply this schema"));
 
         // The action completes the request with a failed response instead of throwing.
-        ChatModelAction.chat(
-                UUID.randomUUID(),
-                "test-model",
-                List.of(new ChatMessage(MessageRole.USER, "hi")),
-                Map.of(),
-                Map.class,
+        ChatModelAction.processChatRequestOrToolResponse(
+                new ChatRequestEvent(
+                        "test-model", List.of(new ChatMessage(MessageRole.USER, "hi")), Map.class),
                 reportingCtx);
 
         verify(chatModel, never()).chat(any(), any(), any());
@@ -1640,12 +1556,9 @@ class ChatModelActionRetryTest {
                                         "promptTokens", 100L,
                                         "completionTokens", 50L)));
 
-        ChatModelAction.chat(
-                UUID.randomUUID(),
-                "test-model",
-                List.of(new ChatMessage(MessageRole.USER, "hi")),
-                Map.of(),
-                Map.class,
+        ChatModelAction.processChatRequestOrToolResponse(
+                new ChatRequestEvent(
+                        "test-model", List.of(new ChatMessage(MessageRole.USER, "hi")), Map.class),
                 reportingCtx);
 
         verify(chatModel).recordTokenMetrics(mockActionMetricGroup, "provider-model", 10L, 5L);
@@ -1697,12 +1610,9 @@ class ChatModelActionRetryTest {
                                         "model_name",
                                         "provider-model")));
 
-        ChatModelAction.chat(
-                UUID.randomUUID(),
-                "test-model",
-                List.of(new ChatMessage(MessageRole.USER, "hi")),
-                Map.of(),
-                Map.class,
+        ChatModelAction.processChatRequestOrToolResponse(
+                new ChatRequestEvent(
+                        "test-model", List.of(new ChatMessage(MessageRole.USER, "hi")), Map.class),
                 reportingCtx);
 
         ChatResponseEvent event = ChatResponseEvent.fromEvent(sentEvents.get(0));
