@@ -94,10 +94,11 @@ public class YamlJavaMCPServerDiscoveryTest {
     }
 
     @Test
-    void yamlBundledJavaMCPServerRejectsExecutionBelowJava17(@TempDir Path tmp) throws Exception {
+    void yamlBundledJavaMCPServerRejectedAtPlanBuildBelowJava17(@TempDir Path tmp)
+            throws Exception {
         assumeTrue(
                 Runtime.version().feature() < 17,
-                "this test simulates a JDK 11 runtime executing a Python-built plan");
+                "this test verifies the plan-build fail-fast on a JDK 11 entry point");
         Path file = tmp.resolve("mcp-java.yaml");
         Files.writeString(
                 file,
@@ -110,17 +111,13 @@ public class YamlJavaMCPServerDiscoveryTest {
                         + "        endpoint: http://127.0.0.1:8000/mcp\n");
 
         Agent agent = YamlLoader.buildAgents(file).getAgents().get("a");
-        AgentPlan plan = new AgentPlan(agent);
 
-        ResourceCache cache = new ResourceCache(plan.getResourceProviders());
-        assertThatThrownBy(
-                        () ->
-                                JavaMCPResourceDiscovery.discoverJavaMCPResources(
-                                        plan.getResourceProviders(), cache))
+        // A Java entry point building the plan below JDK 17 fails fast. The Python-built plan
+        // bypasses this constructor path; that scenario is guarded at discovery time instead
+        // (see JavaMCPResourceDiscoveryJdkTest).
+        assertThatThrownBy(() -> new AgentPlan(agent))
                 .isInstanceOf(UnsupportedOperationException.class)
-                .hasMessageContaining("requires JDK 17+")
-                .hasMessageContaining("bundled Java MCP implementation")
-                .hasMessageContaining("bundled");
+                .hasMessageContaining("Java version is less than 17");
     }
 
     @Test
