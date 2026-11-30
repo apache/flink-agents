@@ -165,7 +165,10 @@ class BaseChatModelTest {
                 Prompt.fromMessages(simplePrompt.formatMessages(MessageRole.SYSTEM, variables));
 
         ChatResult response =
-                chatModel.chat(formattedPrompt.formatMessages(MessageRole.USER, new HashMap<>()));
+                chatModel.chat(
+                        formattedPrompt.formatMessages(MessageRole.USER, new HashMap<>()),
+                        Map.of(),
+                        Map.of());
 
         assertNotNull(response);
         assertFalse(response.getMessage().getBlocks().isEmpty());
@@ -183,7 +186,10 @@ class BaseChatModelTest {
                         conversationPrompt.formatMessages(MessageRole.SYSTEM, variables));
 
         ChatResult response =
-                chatModel.chat(formattedPrompt.formatMessages(MessageRole.USER, new HashMap<>()));
+                chatModel.chat(
+                        formattedPrompt.formatMessages(MessageRole.USER, new HashMap<>()),
+                        Map.of(),
+                        Map.of());
 
         assertNotNull(response);
         assertFalse(response.getMessage().getBlocks().isEmpty());
@@ -196,7 +202,10 @@ class BaseChatModelTest {
         Prompt emptyPrompt = Prompt.fromText("");
 
         ChatResult response =
-                chatModel.chat(emptyPrompt.formatMessages(MessageRole.USER, new HashMap<>()));
+                chatModel.chat(
+                        emptyPrompt.formatMessages(MessageRole.USER, new HashMap<>()),
+                        Map.of(),
+                        Map.of());
 
         assertNotNull(response);
         assertFalse(response.getMessage().getBlocks().isEmpty());
@@ -217,7 +226,10 @@ class BaseChatModelTest {
         Prompt multiPrompt = Prompt.fromMessages(multipleMessages);
 
         ChatResult response =
-                chatModel.chat(multiPrompt.formatMessages(MessageRole.USER, new HashMap<>()));
+                chatModel.chat(
+                        multiPrompt.formatMessages(MessageRole.USER, new HashMap<>()),
+                        Map.of(),
+                        Map.of());
 
         assertNotNull(response);
         assertTrue(response.getText().contains("Second message - this should be the response"));
@@ -235,7 +247,10 @@ class BaseChatModelTest {
                 Prompt.fromMessages(simplePrompt.formatMessages(MessageRole.SYSTEM, variables));
 
         ChatResult response =
-                chatModel.chat(formattedPrompt.formatMessages(MessageRole.USER, new HashMap<>()));
+                chatModel.chat(
+                        formattedPrompt.formatMessages(MessageRole.USER, new HashMap<>()),
+                        Map.of(),
+                        Map.of());
 
         assertTrue(response.getText().startsWith("Custom Response:"));
     }
@@ -249,7 +264,10 @@ class BaseChatModelTest {
                                 new ChatMessage(MessageRole.SYSTEM, "System instruction only")));
 
         ChatResult response =
-                chatModel.chat(systemOnlyPrompt.formatMessages(MessageRole.USER, new HashMap<>()));
+                chatModel.chat(
+                        systemOnlyPrompt.formatMessages(MessageRole.USER, new HashMap<>()),
+                        Map.of(),
+                        Map.of());
 
         assertNotNull(response);
         assertFalse(response.getMessage().getBlocks().isEmpty());
@@ -266,7 +284,10 @@ class BaseChatModelTest {
                 Prompt.fromMessages(simplePrompt.formatMessages(MessageRole.SYSTEM, variables));
 
         ChatResult response =
-                chatModel.chat(formattedPrompt.formatMessages(MessageRole.USER, new HashMap<>()));
+                chatModel.chat(
+                        formattedPrompt.formatMessages(MessageRole.USER, new HashMap<>()),
+                        Map.of(),
+                        Map.of());
 
         // Verify response structure
         assertNotNull(response.getMessage().getBlocks());
@@ -1040,7 +1061,10 @@ class BaseChatModelTest {
                 Prompt.fromMessages(simplePrompt.formatMessages(MessageRole.SYSTEM, variables));
 
         ChatResult response =
-                chatModel.chat(formattedPrompt.formatMessages(MessageRole.USER, new HashMap<>()));
+                chatModel.chat(
+                        formattedPrompt.formatMessages(MessageRole.USER, new HashMap<>()),
+                        Map.of(),
+                        Map.of());
 
         assertNotNull(response);
         assertTrue(response.getText().length() > 0);

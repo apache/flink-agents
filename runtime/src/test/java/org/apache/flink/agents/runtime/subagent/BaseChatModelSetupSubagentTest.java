@@ -278,7 +278,7 @@ class BaseChatModelSetupSubagentTest {
                 setupWith(Map.of("tools", List.of("lookup"), "subagents", List.of("reviewer")));
 
         setup.open();
-        setup.chat(new ArrayList<>());
+        setup.chat(new ArrayList<>(), Map.of(), Map.of());
 
         assertThat(connection.capturedTools).hasSize(2);
         assertThat(connection.capturedTools.get(0).getMetadata().getName()).isEqualTo("lookup");
@@ -419,7 +419,9 @@ class BaseChatModelSetupSubagentTest {
                 new ArrayList<>(
                         List.of(
                                 new ChatMessage(MessageRole.SYSTEM, "You are helpful."),
-                                new ChatMessage(MessageRole.USER, "review it"))));
+                                new ChatMessage(MessageRole.USER, "review it"))),
+                Map.of(),
+                Map.of());
 
         assertThat(connection.capturedMessages).hasSize(2);
         assertThat(connection.capturedMessages.get(0).getText()).isEqualTo("You are helpful.");
@@ -438,7 +440,10 @@ class BaseChatModelSetupSubagentTest {
                                 "skills", List.of("github")));
         setup.open();
 
-        setup.chat(new ArrayList<>(List.of(new ChatMessage(MessageRole.USER, "review it"))));
+        setup.chat(
+                new ArrayList<>(List.of(new ChatMessage(MessageRole.USER, "review it"))),
+                Map.of(),
+                Map.of());
 
         assertThat(connection.capturedMessages).hasSize(2);
         assertThat(connection.capturedMessages.get(0).getText()).startsWith("<available_skills>");
@@ -450,7 +455,10 @@ class BaseChatModelSetupSubagentTest {
         StubChatSetup setup = setupWith(Map.of());
         setup.open();
 
-        setup.chat(new ArrayList<>(List.of(new ChatMessage(MessageRole.USER, "hi"))));
+        setup.chat(
+                new ArrayList<>(List.of(new ChatMessage(MessageRole.USER, "hi"))),
+                Map.of(),
+                Map.of());
 
         assertThat(connection.capturedMessages).hasSize(1);
         assertThat(connection.capturedTools).isEmpty();
