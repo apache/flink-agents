@@ -51,9 +51,7 @@ class JavaMCPResourceDiscoveryJdkTest {
                         .addInitialArgument("endpoint", "http://127.0.0.1:8000/mcp")
                         .build();
         ResourceCache cache =
-                cache(
-                        new JavaResourceProvider(
-                                "bundled", ResourceType.MCP_SERVER, descriptor));
+                cache(new JavaResourceProvider("bundled", ResourceType.MCP_SERVER, descriptor));
 
         // On JDK 17+ discovery may proceed to connect; below 17 it must fail before class
         // loading, even when the Python-built plan named the bundled implementation.
@@ -83,9 +81,7 @@ class JavaMCPResourceDiscoveryJdkTest {
                         .addInitialArgument("endpoint", "http://127.0.0.1:8000/mcp")
                         .build();
         ResourceCache cache =
-                cache(
-                        new JavaResourceProvider(
-                                "custom", ResourceType.MCP_SERVER, descriptor));
+                cache(new JavaResourceProvider("custom", ResourceType.MCP_SERVER, descriptor));
 
         // The guard must not reject a custom implementation before its own class is loaded.
         assertThatThrownBy(
