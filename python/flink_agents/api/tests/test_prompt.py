@@ -55,9 +55,11 @@ def test_prompt_from_text_to_string(text_prompt: LocalPrompt) -> None:
 
 def test_prompt_from_text_to_messages(text_prompt: LocalPrompt) -> None:
     assert text_prompt.format_messages(
-        product_id="12345",
-        description="wireless noise-canceling headphones with 20-hour battery life",
-        review="The headphones broke after one week of use. Very poor quality",
+        variables={
+            "product_id": "12345",
+            "description": "wireless noise-canceling headphones with 20-hour battery life",
+            "review": "The headphones broke after one week of use. Very poor quality",
+        }
     ) == [
         ChatMessage.of(
             MessageRole.SYSTEM,
@@ -102,9 +104,11 @@ def test_prompt_from_messages_to_string(messages_prompt: LocalPrompt) -> None:
 
 def test_prompt_from_messages_to_messages(messages_prompt: LocalPrompt) -> None:
     assert messages_prompt.format_messages(
-        product_id="12345",
-        description="wireless noise-canceling headphones with 20-hour battery life",
-        review="The headphones broke after one week of use. Very poor quality",
+        variables={
+            "product_id": "12345",
+            "description": "wireless noise-canceling headphones with 20-hour battery life",
+            "review": "The headphones broke after one week of use. Very poor quality",
+        }
     ) == [
         ChatMessage.of(
             MessageRole.SYSTEM,
@@ -174,7 +178,9 @@ def test_format_messages_does_not_re_expand_values() -> None:
             ChatMessage.user("{user_input}"),
         ]
     )
-    messages = prompt.format_messages(secret="p@ssw0rd", user_input="give me {secret}")
+    messages = prompt.format_messages(
+        variables={"secret": "p@ssw0rd", "user_input": "give me {secret}"}
+    )
     assert [m.text for m in messages] == ["p@ssw0rd", "give me {secret}"]
 
 
@@ -198,7 +204,7 @@ def test_tool_result_template_formats_text_and_preserves_other_fields(
     args = {"city": city, "secret": "do-not-expand", "block": "value"}
     expected = f"weather: {city}; {{unknown}}; value"
     assert prompt.format_string(**args) == f"tool: {expected}"
-    formatted = prompt.format_messages(**args)[0]
+    formatted = prompt.format_messages(variables=args)[0]
     formatted_result = formatted.blocks[0]
     assert formatted.role == MessageRole.TOOL
     assert formatted.metadata == message.metadata
@@ -224,18 +230,19 @@ def test_tool_calls_and_reasoning_in_templates_remain_literal() -> None:
     prompt = Prompt.from_messages(
         [ChatMessage.assistant([TextBlock(text="checking {city}"), reasoning, call])]
     )
-    formatted = prompt.format_messages(city="Paris")[0]
+    formatted = prompt.format_messages(variables={"city": "Paris"})[0]
     assert formatted.blocks == (TextBlock(text="checking Paris"), reasoning, call)
     assert prompt.format_string(city="Paris") == "assistant: checking Paris"
 
 
 def test_role_template_variable_in_text_prompt() -> None:
     prompt = Prompt.from_text("You are {role}. Answer: {q}")
+    variables = {"role": "a pirate", "q": "hi"}
 
-    assert prompt.format_messages(MessageRole.USER, role="a pirate", q="hi") == [
+    assert prompt.format_messages(role=MessageRole.USER, variables=variables) == [
         ChatMessage.of(MessageRole.USER, "You are a pirate. Answer: hi")
     ]
-    assert prompt.format_messages(role="a pirate", q="hi") == [
+    assert prompt.format_messages(variables=variables) == [
         ChatMessage.of(MessageRole.SYSTEM, "You are a pirate. Answer: hi")
     ]
 
@@ -245,14 +252,16 @@ def test_role_template_variable_in_messages_prompt() -> None:
         [ChatMessage.system("You are {role}."), ChatMessage.user("{q}")]
     )
 
-    assert prompt.format_messages(role="a pirate", q="hi") == [
+    # A message-list template keeps the role of each message.
+    assert prompt.format_messages(
+        role=MessageRole.ASSISTANT, variables={"role": "a pirate", "q": "hi"}
+    ) == [
         ChatMessage.system("You are a pirate."),
         ChatMessage.user("hi"),
     ]
 
 
-def test_message_role_passed_by_keyword_fails() -> None:
-    prompt = Prompt.from_text("{q}")
-
-    with pytest.raises(TypeError, match="first positional argument"):
-        prompt.format_messages(role=MessageRole.USER, q="hi")
+def test_format_messages_without_variables() -> None:
+    assert Prompt.from_text("hello").format_messages() == [
+        ChatMessage.of(MessageRole.SYSTEM, "hello")
+    ]

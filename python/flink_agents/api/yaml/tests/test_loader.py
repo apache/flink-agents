@@ -311,7 +311,9 @@ def test_build_agents_preserves_prompt_messages_with_unset_text(
     )
     agents, _, _ = build_agents(path)
     prompt = agents["chat_agent"].resources[ResourceType.PROMPT]["greeting"]
-    messages = prompt.format_messages(name="Alice", question="How are you?")
+    messages = prompt.format_messages(
+        variables={"name": "Alice", "question": "How are you?"}
+    )
     assert [message.role for message in messages] == [
         MessageRole.SYSTEM,
         MessageRole.USER,
@@ -337,7 +339,9 @@ def test_build_agents_loads_prompt_media_blocks(tmp_path: Path) -> None:
     )
     agents, _, _ = build_agents(path)
     prompt = agents["vision_agent"].resources[ResourceType.PROMPT]["describe"]
-    messages = prompt.format_messages(kind="images", subject="the cat")
+    messages = prompt.format_messages(
+        variables={"kind": "images", "subject": "the cat"}
+    )
 
     assert messages[0].text == "You describe images."
     assert list(messages[1].blocks) == [

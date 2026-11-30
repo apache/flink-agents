@@ -88,7 +88,9 @@ def test_mcp() -> None:
     assert len(prompts) == 1
     prompt = prompts[0]
     assert prompt.name == "ask_sum"
-    message = prompt.format_messages(MessageRole.SYSTEM, a="1", b="2")
+    message = prompt.format_messages(
+        role=MessageRole.SYSTEM, variables={"a": "1", "b": "2"}
+    )
     assert [
         ChatMessage.of(
             MessageRole.USER,

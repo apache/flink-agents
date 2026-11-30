@@ -207,6 +207,19 @@ def test_single_input_map_without_prompt_becomes_user_message() -> None:
     assert _sole_user_text(sent_events) == "analyze this review"
 
 
+def test_input_field_named_role_reaches_the_user_prompt() -> None:
+    """An input field named role fills the template and leaves the USER role."""
+    ctx, sent_events = _context_without_prompt()
+    ctx.get_action_config_value = MagicMock(
+        side_effect=lambda key: key == "has_user_prompt" or None
+    )
+    ctx.get_resource = MagicMock(return_value=Prompt.from_text("{role}: {text}"))
+
+    ReActAgent.start_action(InputEvent(input={"role": "pirate", "text": "hi"}), ctx)
+
+    assert _sole_user_text(sent_events) == "pirate: hi"
+
+
 def test_multi_key_map_without_prompt_still_reports_prompt_requirement() -> None:
     """A multi-key map without a prompt still reports that a prompt is required."""
     ctx, _ = _context_without_prompt()

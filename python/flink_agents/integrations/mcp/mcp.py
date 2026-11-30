@@ -36,7 +36,7 @@ from typing_extensions import override
 
 from flink_agents.api.chat_message import ChatMessage, MessageRole
 from flink_agents.api.duration import parse_duration
-from flink_agents.api.prompts.prompt import Prompt, reject_role_keyword
+from flink_agents.api.prompts.prompt import Prompt
 from flink_agents.api.resource import Resource, ResourceType
 from flink_agents.api.tools import ToolExecutionMetadataProvider, ToolResponse
 from flink_agents.api.tools.tool import Tool, ToolMetadata, ToolType
@@ -130,19 +130,22 @@ class MCPPrompt(Prompt):
 
         Returns a text representation of the prompt.
         """
-        text = "\n".join(message.text for message in self.format_messages(**arguments))
+        text = "\n".join(
+            message.text for message in self.format_messages(variables=arguments)
+        )
         return text
 
     @override
     def format_messages(
-        self, role: MessageRole = MessageRole.SYSTEM, /, **arguments: str
+        self,
+        role: MessageRole = MessageRole.SYSTEM,
+        variables: Mapping[str, str] | None = None,
     ) -> List[ChatMessage]:
         """Get the prompt from the MCP server with optional arguments.
 
         Returns a list of messages formatted according to the MCP server.
         """
-        reject_role_keyword(arguments)
-        arguments = self._check_arguments(**arguments)
+        arguments = self._check_arguments(**(variables or {}))
         return self.mcp_server.get_prompt(self.name, arguments)
 
     @override

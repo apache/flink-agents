@@ -32,22 +32,6 @@ from flink_agents.api.prompts.utils import format_string
 from flink_agents.api.resource import ResourceType, SerializableResource
 
 
-def reject_role_keyword(kwargs: Mapping[str, object]) -> None:
-    """Fail on a message role passed by keyword to ``format_messages``.
-
-    ``role`` is positional-only, so ``role=MessageRole.USER`` would otherwise
-    become a template variable and the messages would silently keep the
-    default role.
-    """
-    if isinstance(kwargs.get("role"), MessageRole):
-        msg = (
-            "format_messages() takes the message role as its first positional "
-            "argument; a 'role' keyword is a template variable and must be a "
-            "string, not a MessageRole."
-        )
-        raise TypeError(msg)
-
-
 class Prompt(SerializableResource, ABC):
     """Base prompt abstract."""
 
@@ -67,12 +51,19 @@ class Prompt(SerializableResource, ABC):
 
     @abstractmethod
     def format_messages(
-        self, role: MessageRole = MessageRole.SYSTEM, /, **kwargs: str
+        self,
+        role: MessageRole = MessageRole.SYSTEM,
+        variables: Mapping[str, str] | None = None,
     ) -> List[ChatMessage]:
-        """Generate list of ChatMessage from template with additional arguments.
+        """Generate list of ChatMessage from template with template variables.
 
-        ``role`` is positional-only, so a template variable named ``role`` is
-        passed in ``kwargs`` like any other variable.
+        Parameters
+        ----------
+        role : MessageRole
+            The role of the message built from a text template. A message-list
+            template keeps the role of each message.
+        variables : Mapping[str, str] | None
+            The template variables, keyed by name.
         """
 
     @classmethod
@@ -106,10 +97,12 @@ class LocalPrompt(Prompt):
             return "\n".join(msgs)
 
     def format_messages(
-        self, role: MessageRole = MessageRole.SYSTEM, /, **kwargs: str
+        self,
+        role: MessageRole = MessageRole.SYSTEM,
+        variables: Mapping[str, str] | None = None,
     ) -> List[ChatMessage]:
-        """Generate list of ChatMessage from template with input arguments."""
-        reject_role_keyword(kwargs)
+        """Generate list of ChatMessage from template with template variables."""
+        kwargs = dict(variables) if variables else {}
         if isinstance(self.template, str):
             return [ChatMessage.of(role, format_string(self.template, **kwargs))]
         else:
