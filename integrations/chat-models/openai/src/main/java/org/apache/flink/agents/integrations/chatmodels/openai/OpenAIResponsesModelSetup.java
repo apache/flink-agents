@@ -22,7 +22,6 @@ import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -116,31 +115,6 @@ public class OpenAIResponsesModelSetup extends BaseChatModelSetup {
         }
     }
 
-    public OpenAIResponsesModelSetup(
-            String model,
-            double temperature,
-            Integer maxTokens,
-            Boolean strict,
-            String reasoningEffort,
-            Boolean store,
-            String instructions,
-            Map<String, Object> additionalArguments,
-            List<String> tools,
-            ResourceContext resourceContext) {
-        this(
-                createDescriptor(
-                        model,
-                        temperature,
-                        maxTokens,
-                        strict,
-                        reasoningEffort,
-                        store,
-                        instructions,
-                        additionalArguments,
-                        tools),
-                resourceContext);
-    }
-
     @Override
     public Map<String, Object> getParameters() {
         Map<String, Object> parameters = new HashMap<>();
@@ -167,45 +141,5 @@ public class OpenAIResponsesModelSetup extends BaseChatModelSetup {
             parameters.put("additional_kwargs", additionalArguments);
         }
         return parameters;
-    }
-
-    private static ResourceDescriptor createDescriptor(
-            String model,
-            double temperature,
-            Integer maxTokens,
-            Boolean strict,
-            String reasoningEffort,
-            Boolean store,
-            String instructions,
-            Map<String, Object> additionalArguments,
-            List<String> tools) {
-        ResourceDescriptor.Builder builder =
-                ResourceDescriptor.Builder.newBuilder(OpenAIResponsesModelSetup.class.getName())
-                        .addInitialArgument("model", model)
-                        .addInitialArgument("temperature", temperature);
-
-        if (maxTokens != null) {
-            builder.addInitialArgument("max_tokens", maxTokens);
-        }
-        if (strict != null) {
-            builder.addInitialArgument("strict", strict);
-        }
-        if (reasoningEffort != null) {
-            builder.addInitialArgument("reasoning_effort", reasoningEffort);
-        }
-        if (store != null) {
-            builder.addInitialArgument("store", store);
-        }
-        if (instructions != null) {
-            builder.addInitialArgument("instructions", instructions);
-        }
-        if (additionalArguments != null && !additionalArguments.isEmpty()) {
-            builder.addInitialArgument("additional_kwargs", additionalArguments);
-        }
-        if (tools != null && !tools.isEmpty()) {
-            builder.addInitialArgument("tools", tools);
-        }
-
-        return builder.build();
     }
 }
