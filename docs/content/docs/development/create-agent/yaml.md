@@ -301,7 +301,24 @@ mcp_servers:
     clazz: mcp
     type: python
     endpoint: http://127.0.0.1:8000/mcp
+
+  # Bundled Java MCP server (requires JDK 17+ at execution time).
+  - name: secured_java_mcp
+    clazz: mcp
+    type: java
+    endpoint: https://mcp.example.com/mcp
+    headers:
+      X-Client: flink-agents
+    timeout: 30s
+    auth:
+      authType: bearer
+      token: ${MCP_TOKEN}
 ```
+
+For the bundled Java MCP server, `auth` supports `authType: bearer` with
+`token`, `authType: basic` with `username` and `password`, and `authType:
+api_key` with `headerName` and `apiKey`. Use a custom fully-qualified `clazz`
+for another Java MCP implementation; it owns its own JDK compatibility.
 
 `model_routers` carries the same arguments as a programmatic `ModelRouter`
 descriptor: `candidates`, `candidate_descriptions`, `strategy_type`,

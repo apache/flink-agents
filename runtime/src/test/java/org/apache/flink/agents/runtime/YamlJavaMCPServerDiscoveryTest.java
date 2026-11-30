@@ -36,6 +36,7 @@ import static org.apache.flink.agents.api.resource.ResourceType.MCP_SERVER;
 import static org.apache.flink.agents.api.resource.ResourceType.PROMPT;
 import static org.apache.flink.agents.api.resource.ResourceType.TOOL;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
@@ -90,6 +91,36 @@ public class YamlJavaMCPServerDiscoveryTest {
         assertThat(((FakeYamlMCPServer) server).isClosed()).isFalse();
         cache.close();
         assertThat(((FakeYamlMCPServer) server).isClosed()).isTrue();
+    }
+
+    @Test
+    void yamlBundledJavaMCPServerRejectsExecutionBelowJava17(@TempDir Path tmp) throws Exception {
+        assumeTrue(
+                Runtime.version().feature() < 17,
+                "this test simulates a JDK 11 runtime executing a Python-built plan");
+        Path file = tmp.resolve("mcp-java.yaml");
+        Files.writeString(
+                file,
+                "agents:\n"
+                        + "  - name: a\n"
+                        + "    mcp_servers:\n"
+                        + "      - name: bundled\n"
+                        + "        clazz: mcp\n"
+                        + "        type: java\n"
+                        + "        endpoint: http://127.0.0.1:8000/mcp\n");
+
+        Agent agent = YamlLoader.buildAgents(file).getAgents().get("a");
+        AgentPlan plan = new AgentPlan(agent);
+
+        ResourceCache cache = new ResourceCache(plan.getResourceProviders());
+        assertThatThrownBy(
+                        () ->
+                                JavaMCPResourceDiscovery.discoverJavaMCPResources(
+                                        plan.getResourceProviders(), cache))
+                .isInstanceOf(UnsupportedOperationException.class)
+                .hasMessageContaining("requires JDK 17+")
+                .hasMessageContaining("bundled Java MCP implementation")
+                .hasMessageContaining("bundled");
     }
 
     @Test
