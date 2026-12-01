@@ -62,12 +62,21 @@ _RESOURCES = current_dir.parent / "resources"
 # execution in the module's ``pom.xml``; the Python test skips itself when
 # the jar isn't present (i.e. the user hasn't run ``mvn package`` yet).
 _REPO_ROOT = current_dir.parent.parent.parent.parent
-_TEST_JAR = (
+_TEST_JAR_DIR = (
     _REPO_ROOT
     / "e2e-test"
     / "flink-agents-end-to-end-tests-resource-cross-language"
     / "target"
-    / "flink-agents-end-to-end-tests-resource-cross-language-0.4-SNAPSHOT-tests.jar"
+)
+_TEST_JAR = next(
+    iter(
+        sorted(
+            _TEST_JAR_DIR.glob(
+                "flink-agents-end-to-end-tests-resource-cross-language-*-tests.jar"
+            )
+        )
+    ),
+    None,
 )
 
 os.environ["PYTHONPATH"] = sysconfig.get_paths()["purelib"]
@@ -82,7 +91,7 @@ _client = pull_model(OLLAMA_MODEL)
     reason="Ollama client is not available or test model is missing.",
 )
 @pytest.mark.skipif(
-    not _TEST_JAR.is_file(),
+    _TEST_JAR is None,
     reason=(
         "Cross-language test-jar is missing; run "
         "'mvn package -DskipTests -pl e2e-test/"
