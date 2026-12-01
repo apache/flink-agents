@@ -22,7 +22,6 @@ import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -57,7 +56,6 @@ import java.util.Set;
 public class OpenAIResponsesModelSetup extends BaseChatModelSetup {
 
     private static final String DEFAULT_MODEL = "gpt-4o";
-    private static final double DEFAULT_TEMPERATURE = 0.1d;
     private static final boolean DEFAULT_STRICT = false;
     private static final boolean DEFAULT_STORE = false;
     private static final Set<String> VALID_REASONING_EFFORTS = Set.of("low", "medium", "high");
@@ -77,8 +75,8 @@ public class OpenAIResponsesModelSetup extends BaseChatModelSetup {
         this.temperature =
                 Optional.ofNullable(descriptor.<Number>getArgument("temperature"))
                         .map(Number::doubleValue)
-                        .orElse(DEFAULT_TEMPERATURE);
-        if (this.temperature < 0.0 || this.temperature > 2.0) {
+                        .orElse(null);
+        if (this.temperature != null && (this.temperature < 0.0 || this.temperature > 2.0)) {
             throw new IllegalArgumentException("temperature must be between 0.0 and 2.0");
         }
 
@@ -117,38 +115,15 @@ public class OpenAIResponsesModelSetup extends BaseChatModelSetup {
         }
     }
 
-    public OpenAIResponsesModelSetup(
-            String model,
-            double temperature,
-            Integer maxTokens,
-            Boolean strict,
-            String reasoningEffort,
-            Boolean store,
-            String instructions,
-            Map<String, Object> additionalArguments,
-            List<String> tools,
-            ResourceContext resourceContext) {
-        this(
-                createDescriptor(
-                        model,
-                        temperature,
-                        maxTokens,
-                        strict,
-                        reasoningEffort,
-                        store,
-                        instructions,
-                        additionalArguments,
-                        tools),
-                resourceContext);
-    }
-
     @Override
     public Map<String, Object> getParameters() {
         Map<String, Object> parameters = new HashMap<>();
         if (model != null) {
             parameters.put("model", model);
         }
-        parameters.put("temperature", temperature);
+        if (temperature != null) {
+            parameters.put("temperature", temperature);
+        }
         if (maxTokens != null) {
             parameters.put("max_tokens", maxTokens);
         }
@@ -158,9 +133,7 @@ public class OpenAIResponsesModelSetup extends BaseChatModelSetup {
         if (reasoningEffort != null) {
             parameters.put("reasoning_effort", reasoningEffort);
         }
-        if (store) {
-            parameters.put("store", store);
-        }
+        parameters.put("store", store);
         if (instructions != null) {
             parameters.put("instructions", instructions);
         }
@@ -168,45 +141,5 @@ public class OpenAIResponsesModelSetup extends BaseChatModelSetup {
             parameters.put("additional_kwargs", additionalArguments);
         }
         return parameters;
-    }
-
-    private static ResourceDescriptor createDescriptor(
-            String model,
-            double temperature,
-            Integer maxTokens,
-            Boolean strict,
-            String reasoningEffort,
-            Boolean store,
-            String instructions,
-            Map<String, Object> additionalArguments,
-            List<String> tools) {
-        ResourceDescriptor.Builder builder =
-                ResourceDescriptor.Builder.newBuilder(OpenAIResponsesModelSetup.class.getName())
-                        .addInitialArgument("model", model)
-                        .addInitialArgument("temperature", temperature);
-
-        if (maxTokens != null) {
-            builder.addInitialArgument("max_tokens", maxTokens);
-        }
-        if (strict != null) {
-            builder.addInitialArgument("strict", strict);
-        }
-        if (reasoningEffort != null) {
-            builder.addInitialArgument("reasoning_effort", reasoningEffort);
-        }
-        if (store != null) {
-            builder.addInitialArgument("store", store);
-        }
-        if (instructions != null) {
-            builder.addInitialArgument("instructions", instructions);
-        }
-        if (additionalArguments != null && !additionalArguments.isEmpty()) {
-            builder.addInitialArgument("additional_kwargs", additionalArguments);
-        }
-        if (tools != null && !tools.isEmpty()) {
-            builder.addInitialArgument("tools", tools);
-        }
-
-        return builder.build();
     }
 }
