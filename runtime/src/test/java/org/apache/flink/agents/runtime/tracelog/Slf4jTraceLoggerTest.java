@@ -23,10 +23,13 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.Event;
 import org.apache.flink.agents.api.InputEvent;
 import org.apache.flink.agents.api.OutputEvent;
+import org.apache.flink.agents.api.agents.ReActLoopBudget;
+import org.apache.flink.agents.api.chat.messages.ChatMessage;
 import org.apache.flink.agents.api.chat.messages.ImageBlock;
 import org.apache.flink.agents.api.chat.messages.TextBlock;
 import org.apache.flink.agents.api.chat.messages.UrlSource;
 import org.apache.flink.agents.api.configuration.AgentConfigOptions;
+import org.apache.flink.agents.api.event.ChatRequestEvent;
 import org.apache.flink.agents.api.logger.LoggerType;
 import org.apache.flink.agents.api.logger.TraceLogLevel;
 import org.apache.flink.agents.api.logger.TraceLoggerConfig;
@@ -49,9 +52,12 @@ import org.apache.logging.log4j.core.layout.PatternLayout;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.MockitoAnnotations;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -131,6 +137,23 @@ class Slf4jTraceLoggerTest {
             loggerConfig.removeAppender(testAppender.getName());
             loggerContext.updateLoggers();
         }
+    }
+
+    @Test
+    void timeBudgetSurvivesSerialization() throws Exception {
+        var budget = ReActLoopBudget.builder().maxTime(Duration.ofMillis(60001)).build();
+        var request =
+                new ChatRequestEvent(
+                        "model", List.of(ChatMessage.user("hi")), null, null, null, budget);
+        logger =
+                new Slf4jTraceLogger(
+                        TraceLoggerConfig.builder().loggerType(LoggerType.SLF4J).build());
+        logger.open(openParams);
+        append(request, null, TraceLogLevel.STANDARD);
+        var json = objectMapper.readTree(testAppender.getMessages().get(0));
+        assertEquals(
+                budget.getMaxTime(),
+                Duration.parse(json.at("/attributes/budget/max_time").asText()));
     }
 
     @Test
@@ -313,6 +336,30 @@ class Slf4jTraceLoggerTest {
         assertTrue(json.contains("\n"), "Pretty-printed output should span multiple lines");
         assertDoesNotThrow(
                 () -> objectMapper.readTree(json), "Pretty-printed output should be valid JSON");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"true", "false"})
+    void testPrettyPrintAcceptsStringValue(String prettyPrint) throws Exception {
+        // Legacy flink-conf.yaml values reach the logger as strings.
+        Map<String, Object> agentConfig = new HashMap<>();
+        agentConfig.put(AgentConfigOptions.TRACE_LOG_OUTPUT_PRETTY_PRINT.getKey(), prettyPrint);
+        TraceLoggerConfig config =
+                TraceLoggerConfig.builder()
+                        .loggerType(LoggerType.SLF4J)
+                        .property(TraceLoggerConfig.AGENT_CONFIG_PROPERTY_KEY, agentConfig)
+                        .build();
+        logger = new Slf4jTraceLogger(config);
+        logger.open(openParams);
+
+        append(new InputEvent("test input"), null, TraceLogLevel.STANDARD);
+
+        List<String> messages = testAppender.getMessages();
+        assertEquals(1, messages.size());
+        assertEquals(
+                Boolean.parseBoolean(prettyPrint),
+                messages.get(0).contains("\n"),
+                "Only pretty-printed output should span lines");
     }
 
     @Test

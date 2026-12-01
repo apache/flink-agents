@@ -398,9 +398,6 @@ class OpenAIChatModelConnection(BaseChatModelConnection):
                 self._client = None
 
 
-DEFAULT_TEMPERATURE = 0.1
-
-
 class OpenAIChatModelSetup(BaseChatModelSetup):
     """The settings for the OpenAI LLM.
 
@@ -415,7 +412,7 @@ class OpenAIChatModelSetup(BaseChatModelSetup):
         Prompt template or string for the model. (Inherited from BaseChatModelSetup)
     tools : Optional[List[str]]
         List of available tools to use in the chat. (Inherited from BaseChatModelSetup)
-    temperature : float
+    temperature : Optional[float]
         The temperature to use during generation.
     max_completion_tokens : Optional[int]
         The maximum number of tokens to generate.
@@ -439,8 +436,8 @@ class OpenAIChatModelSetup(BaseChatModelSetup):
         value is always sent as given.
     """
 
-    temperature: float = Field(
-        default=DEFAULT_TEMPERATURE,
+    temperature: float | None = Field(
+        default=None,
         description="The temperature to use during generation.",
         ge=0.0,
         le=2.0,
@@ -475,7 +472,7 @@ class OpenAIChatModelSetup(BaseChatModelSetup):
         self,
         *,
         model: str = DEFAULT_OPENAI_MODEL,
-        temperature: float = DEFAULT_TEMPERATURE,
+        temperature: float | None = None,
         max_completion_tokens: int | None = None,
         additional_kwargs: Dict[str, Any] | None = None,
         strict: bool = False,
@@ -526,7 +523,9 @@ class OpenAIChatModelSetup(BaseChatModelSetup):
     @property
     def model_kwargs(self) -> Dict[str, Any]:
         """Return chat model settings."""
-        base_kwargs = {"model": self.model, "temperature": self.temperature}
+        base_kwargs = {"model": self.model}
+        if self.temperature is not None:
+            base_kwargs["temperature"] = self.temperature
         if self.max_completion_tokens is not None:
             base_kwargs["max_completion_tokens"] = self.max_completion_tokens
         if self.logprobs is not None and self.logprobs is True:

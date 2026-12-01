@@ -71,7 +71,6 @@ import java.util.Set;
 public class OpenAICompletionsSetup extends BaseChatModelSetup {
 
     private static final String DEFAULT_MODEL = "gpt-6-luna";
-    private static final double DEFAULT_TEMPERATURE = 0.1d;
     private static final int DEFAULT_TOP_LOGPROBS = 0;
     private static final boolean DEFAULT_STRICT = false;
     private static final String REASONING_EFFORT_KEY = "reasoning_effort";
@@ -103,8 +102,8 @@ public class OpenAICompletionsSetup extends BaseChatModelSetup {
         this.temperature =
                 Optional.ofNullable(descriptor.<Number>getArgument("temperature"))
                         .map(Number::doubleValue)
-                        .orElse(DEFAULT_TEMPERATURE);
-        if (this.temperature < 0.0 || this.temperature > 2.0) {
+                        .orElse(null);
+        if (this.temperature != null && (this.temperature < 0.0 || this.temperature > 2.0)) {
             throw new IllegalArgumentException("temperature must be between 0.0 and 2.0");
         }
 
@@ -147,31 +146,6 @@ public class OpenAICompletionsSetup extends BaseChatModelSetup {
         if (this.model == null) {
             this.model = DEFAULT_MODEL;
         }
-    }
-
-    public OpenAICompletionsSetup(
-            String model,
-            double temperature,
-            Integer maxCompletionTokens,
-            Boolean logprobs,
-            Integer topLogprobs,
-            Boolean strict,
-            String reasoningEffort,
-            Map<String, Object> additionalArguments,
-            List<String> tools,
-            ResourceContext resourceContext) {
-        this(
-                createDescriptor(
-                        model,
-                        temperature,
-                        maxCompletionTokens,
-                        logprobs,
-                        topLogprobs,
-                        strict,
-                        reasoningEffort,
-                        additionalArguments,
-                        tools),
-                resourceContext);
     }
 
     /**
@@ -219,7 +193,9 @@ public class OpenAICompletionsSetup extends BaseChatModelSetup {
         if (model != null) {
             parameters.put("model", model);
         }
-        parameters.put("temperature", temperature);
+        if (temperature != null) {
+            parameters.put("temperature", temperature);
+        }
         if (maxCompletionTokens != null) {
             parameters.put("max_completion_tokens", maxCompletionTokens);
         }
@@ -237,45 +213,5 @@ public class OpenAICompletionsSetup extends BaseChatModelSetup {
             parameters.put("additional_kwargs", additionalArguments);
         }
         return parameters;
-    }
-
-    private static ResourceDescriptor createDescriptor(
-            String model,
-            double temperature,
-            Integer maxCompletionTokens,
-            Boolean logprobs,
-            Integer topLogprobs,
-            Boolean strict,
-            String reasoningEffort,
-            Map<String, Object> additionalArguments,
-            List<String> tools) {
-        ResourceDescriptor.Builder builder =
-                ResourceDescriptor.Builder.newBuilder(OpenAICompletionsSetup.class.getName())
-                        .addInitialArgument("model", model)
-                        .addInitialArgument("temperature", temperature);
-
-        if (maxCompletionTokens != null) {
-            builder.addInitialArgument("max_completion_tokens", maxCompletionTokens);
-        }
-        if (logprobs != null) {
-            builder.addInitialArgument("logprobs", logprobs);
-        }
-        if (topLogprobs != null) {
-            builder.addInitialArgument("top_logprobs", topLogprobs);
-        }
-        if (strict != null) {
-            builder.addInitialArgument("strict", strict);
-        }
-        if (reasoningEffort != null) {
-            builder.addInitialArgument("reasoning_effort", reasoningEffort);
-        }
-        if (additionalArguments != null && !additionalArguments.isEmpty()) {
-            builder.addInitialArgument("additional_kwargs", additionalArguments);
-        }
-        if (tools != null && !tools.isEmpty()) {
-            builder.addInitialArgument("tools", tools);
-        }
-
-        return builder.build();
     }
 }

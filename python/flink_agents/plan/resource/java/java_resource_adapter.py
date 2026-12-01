@@ -34,12 +34,22 @@ class JavaResourceAdapter(Protocol):
         """Resolve a resource through its owning runtime."""
         ...
 
+    def chatWithExplicitTools(
+        self, model: Any, messages: list[Any], tools: list[Any], model_params: dict
+    ) -> Any:
+        """Forward prepared messages and tools without a native output schema."""
+        ...
+
     def fromPythonChatMessage(self, message: dict) -> Any:
         """Create a Java message from Python values."""
         ...
 
     def fromPythonDataContentBlock(self, block: dict) -> Any:
         """Create a Java data content block from Python values."""
+        ...
+
+    def fromPythonDataContentBlocks(self, blocks: list[dict]) -> Any:
+        """Create an ordered batch of Java data content blocks in one call."""
         ...
 
     def fromPythonDocument(

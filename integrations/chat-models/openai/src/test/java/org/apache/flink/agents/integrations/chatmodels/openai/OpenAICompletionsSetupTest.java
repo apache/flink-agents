@@ -328,7 +328,8 @@ class OpenAICompletionsSetupTest {
         return requestBody(
                 setupDescriptor,
                 setup -> {
-                    setup.chat(List.of(new ChatMessage(MessageRole.USER, "hi")));
+                    setup.chat(
+                            List.of(new ChatMessage(MessageRole.USER, "hi")), Map.of(), Map.of());
                     return setup.getTools().size();
                 });
     }
