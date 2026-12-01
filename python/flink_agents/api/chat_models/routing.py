@@ -327,8 +327,8 @@ class ModelRouterBuilder:
         """Escalate answers that fail a quality check to the next declared tier.
 
         Fallback keeps handling invocation failures. With tiers set, ``strategy(...)``
-        may be omitted. Python doesn't execute escalation yet, so the agent plan
-        rejects a router that declares tiers.
+        may be omitted; the request then starts on the default model, the first
+        tier unless declared.
         """
         if not isinstance(escalation, Escalation):
             msg = "ModelRouterBuilder.escalation(...) takes an Escalation."

@@ -17,15 +17,24 @@
 #################################################################################
 """Run a resolved route's candidates and hand back the round's routing metadata."""
 
+import logging
+from collections import deque
 from dataclasses import dataclass
-from typing import Any, Awaitable, Callable, Generic, TypeVar
+from typing import TYPE_CHECKING, Any, Awaitable, Callable, Generic, TypeVar
 from uuid import UUID
 
 from flink_agents.api.events.model_routing_event import ModelRoutingEvent
 from flink_agents.api.memory_object import MemoryObject
+from flink_agents.api.resource import ResourceType
 from flink_agents.api.runner_context import RunnerContext
+from flink_agents.plan.routing import escalation_evaluator
 from flink_agents.plan.routing import metadata as routing_metadata
 from flink_agents.plan.routing.resolved_route import ResolvedModelRoute
+
+if TYPE_CHECKING:
+    from flink_agents.plan.routing.escalation_evaluator import EscalationDecision
+
+_logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
 
@@ -54,8 +63,8 @@ class ExecutionResult(Generic[T]):
     """What a round produced: the accepted candidate's answer and its routing block.
 
     ``routing_metadata`` is None when the round has no block of its own: a request
-    that never went through a router, or a tool round, for which the block saved by
-    the initial round stands.
+    that never went through a router, or a tool round of a request whose router
+    declares no tiers, for which the block saved by the initial round stands.
     """
 
     request_id: UUID
@@ -64,31 +73,115 @@ class ExecutionResult(Generic[T]):
     routing_metadata: dict[str, Any] | None
 
 
+# judge(candidate, attempt, escalations_so_far) -> (decision or None, attempt,
+# tokens of a discarded finalizing call). Raises SignalFailure when a signal cannot
+# judge the round.
+Judge = Callable[[str, T, int], Awaitable[tuple["EscalationDecision | None", T, int]]]
+
+
 async def execute(
     initial_request_id: UUID,
     selection: ResolvedModelRoute,
-    attempt: Callable[[str, str], Awaitable[T]],
+    attempt: Callable[..., Awaitable[T]],
     ctx: RunnerContext,
+    *,
+    judge: Judge | None = None,
+    discarded_tokens: Callable[[T], int] | None = None,
 ) -> ExecutionResult[T]:
-    """Try the route's candidates in order and return the first that answers.
+    """Try the route's candidates in order and return the first accepted answer.
 
-    ``attempt(candidate, durable_id)`` raises ``CandidateAttemptFailed`` to move on to
-    the next candidate. For a router, a fallback answer is announced with a
-    ``ModelRoutingEvent``. The round's block is returned, not stored: the caller
-    saves it for a tool loop or attaches it to the response.
+    ``attempt(candidate, durable_id, gated=...)`` raises ``CandidateAttemptFailed`` to
+    move on to the next candidate; ``gated`` is True on a tier whose answer can
+    still be rejected, where the caller leaves the output schema to ``judge``.
+    For a tiered route, ``judge`` decides whether the answer escalates: a rejected
+    answer is discarded before any of its tool calls runs, and the request moves to
+    the next tier, where it then stays. A fallback answer and every hop are
+    announced with a ``ModelRoutingEvent``. The round's block is returned, not
+    stored: the caller saves it for a tool loop or attaches it to the response.
     """
+    policy = selection.escalation if judge is not None else None
+    escalations = selection.escalations_so_far
     tried: list[str] = []
+    failed: list[str] = []
     errors: list[Exception] = []
-    for candidate in selection.attempt_order():
-        tried.append(candidate)
-        try:
-            result = await attempt(candidate, selection.durable_chat_call_id(candidate))
-        except CandidateAttemptFailed as failure:
-            errors.append(failure.error)
+    # Candidates whose answer a quality signal rejected this round: fallback skips
+    # them, since they already answered the request.
+    rejected: set[str] = set()
+    history: list[dict[str, Any]] = []
+    escalated_tokens = 0
+    via_fallback = False
+    fallback_attempted = False
+    pending = deque(selection.attempt_order())
+    while pending:
+        candidate = pending.popleft()
+        if candidate in rejected:
             continue
+        tried.append(candidate)
+        gated = policy is not None and escalation_evaluator.can_escalate(
+            policy, candidate, escalations
+        )
+        try:
+            result = await attempt(
+                candidate, selection.durable_chat_call_id(candidate), gated=gated
+            )
+        except CandidateAttemptFailed as failure:
+            failed.append(candidate)
+            errors.append(failure.error)
+            via_fallback = True
+            fallback_attempted = True
+            continue
+        if policy is not None:
+            try:
+                decision, result, schema_discarded = await judge(
+                    candidate, result, escalations
+                )
+            except escalation_evaluator.SignalFailure as error:
+                # A signal that cannot judge the round fails the logical request.
+                raise ModelRoutingExecutionException([candidate], [error]) from error
+            if decision is not None:
+                rejected.add(candidate)
+                escalations += 1
+                discarded = schema_discarded + (
+                    discarded_tokens(result) if discarded_tokens is not None else 0
+                )
+                escalated_tokens += discarded
+                history.append(_escalation_record(decision, discarded))
+                _record_escalation_metrics(ctx, discarded)
+                ctx.send_event(
+                    ModelRoutingEvent(
+                        request_id=initial_request_id,
+                        router=selection.requested_model,
+                        candidates=selection.candidates,
+                        selected_model=decision.to_tier,
+                        decision_source="escalation",
+                        fallback_enabled=selection.fallback_enabled,
+                        reason=decision.reason,
+                        score=decision.score,
+                        metadata={
+                            "signal": decision.signal,
+                            "escalated_from": decision.from_tier,
+                            "discarded_tokens": discarded,
+                        },
+                    )
+                )
+                _logger.info(
+                    "Chat request %s escalated from '%s' to '%s' on router '%s' "
+                    "(%s: %s)",
+                    initial_request_id,
+                    decision.from_tier,
+                    decision.to_tier,
+                    selection.requested_model,
+                    decision.signal,
+                    decision.reason,
+                )
+                if decision.to_tier in pending:
+                    pending.remove(decision.to_tier)
+                pending.appendleft(decision.to_tier)
+                via_fallback = False
+                continue
         block = None
         if selection.is_router:
-            if candidate != selection.selected_model:
+            if via_fallback:
                 ctx.send_event(
                     ModelRoutingEvent(
                         request_id=initial_request_id,
@@ -97,13 +190,85 @@ async def execute(
                         selected_model=candidate,
                         decision_source="fallback",
                         fallback_enabled=selection.fallback_enabled,
-                        reason=f"fallback after selected model '{selection.selected_model}' failed",
+                        reason=f"fallback after model '{failed[-1]}' failed",
                         metadata=selection.metadata,
                     )
                 )
-            block = routing_metadata.build(selection, candidate, tried)
+            block = routing_metadata.build(
+                selection,
+                candidate,
+                tried,
+                fallback_attempted=fallback_attempted,
+                escalation_history=history,
+                escalated_tokens=escalated_tokens,
+            )
+        elif policy is not None:
+            saved = routing_metadata.peek(ctx.sensory_memory, initial_request_id)
+            if saved is not None:
+                block = routing_metadata.merge_escalations(
+                    saved, candidate, history, escalated_tokens
+                )
         return ExecutionResult(initial_request_id, candidate, result, block)
-    raise ModelRoutingExecutionException(tried, errors)
+    if not errors:
+        errors.append(
+            RuntimeError(
+                f"Every escalation tier of router '{selection.requested_model}' "
+                "answered and was rejected by the quality policy, and no candidate "
+                "is left to answer."
+            )
+        )
+        failed.append(selection.requested_model)
+    raise ModelRoutingExecutionException(failed, errors)
+
+
+def _escalation_record(
+    decision: "EscalationDecision", discarded_tokens: int
+) -> dict[str, Any]:
+    record: dict[str, Any] = {
+        "from": decision.from_tier,
+        "to": decision.to_tier,
+        "signal": decision.signal,
+        "reason": decision.reason,
+    }
+    if decision.score is not None:
+        record["score"] = decision.score
+    record["discarded_tokens"] = discarded_tokens
+    return record
+
+
+def _record_escalation_metrics(ctx: RunnerContext, discarded_tokens: int) -> None:
+    metrics = ctx.action_metric_group
+    if metrics is not None:
+        metrics.get_counter("routingEscalationCount").inc()
+        metrics.get_counter("routingEscalatedTokens").inc(discarded_tokens)
+
+
+def resolve_route_after_tool_calls(
+    sensory_memory: MemoryObject, request_id: UUID, model: str, ctx: RunnerContext
+) -> ResolvedModelRoute:
+    """The route of a tool round.
+
+    The already-selected model, with the router's escalation policy still in force
+    when the initial request went through a tiered router. Tool rounds never
+    re-route and never fall back; the policy is the one thing that can still move
+    the request. A request with no saved block continues as a direct one.
+    """
+    saved = routing_metadata.peek(sensory_memory, request_id)
+    router = routing_metadata.router_of(saved)
+    if router is None or not ctx.has_resource(router, ResourceType.MODEL_ROUTER):
+        return ResolvedModelRoute.direct(model)
+    resolved = ctx.get_resource(router, ResourceType.MODEL_ROUTER)
+    escalation = resolved.escalation
+    if escalation is None:
+        return ResolvedModelRoute.direct(model)
+    return ResolvedModelRoute.continued(
+        router,
+        model,
+        list(resolved.candidates),
+        fallback_enabled=resolved.fallback,
+        escalation=escalation,
+        escalations_so_far=routing_metadata.recorded_escalations(saved),
+    )
 
 
 def save_routing_metadata(

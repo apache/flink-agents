@@ -56,7 +56,9 @@ from flink_agents.plan.actions.chat_retry_stats import RETRY_STATS_CONTEXT
 from flink_agents.plan.actions.utils import support_async
 from flink_agents.plan.function import PythonFunction
 from flink_agents.plan.resource.java.java_chat_model import JavaChatModelSetup
+from flink_agents.plan.routing import escalation_evaluator
 from flink_agents.plan.routing import executor as routing_executor
+from flink_agents.plan.routing.escalation_evaluator import EscalationDecision
 from flink_agents.plan.routing.executor import (
     CandidateAttemptFailed,
     ModelRoutingExecutionException,
@@ -588,11 +590,19 @@ def _accept_model_response(
     return response
 
 
+def _chat_async(ctx: RunnerContext, chat_model: "BaseChatModelSetup") -> bool:
+    if isinstance(chat_model, JavaChatModelSetup) and not support_async():
+        return False
+    return ctx.config.get(AgentExecutionOptions.CHAT_ASYNC)
+
+
 @dataclass
 class _ChatAttemptResult:
     response: ChatResult
     chat_model: "BaseChatModelSetup"
     structured_output: Any
+    # Whether the schema travels through the provider's native structured output.
+    apply_native_schema: bool = False
 
 
 class _ChatAttemptFailed(CandidateAttemptFailed):
@@ -609,11 +619,14 @@ async def _chat_with_retries(
     durable_id: str = _CHAT_DURABLE_ID,
     *,
     final_turn: bool = False,
+    gated: bool = False,
 ) -> _ChatAttemptResult:
     """Attempt one model without sending a response or request failure event.
 
     Provider and preparation failures raise ``_ChatAttemptFailed``. Cancellation
-    and durable storage failures propagate unchanged to the runtime.
+    and durable storage failures propagate unchanged to the runtime. With
+    ``gated``, the final answer is returned unshaped: the escalation gate judges
+    the answer the model wrote and applies the output schema after accepting it.
     """
     try:
         chat_model = cast(
@@ -641,10 +654,7 @@ async def _chat_with_retries(
 
     request_metric_group = ctx.action_metric_group
 
-    chat_async = ctx.config.get(AgentExecutionOptions.CHAT_ASYNC)
-
-    if isinstance(chat_model, JavaChatModelSetup) and not support_async():
-        chat_async = False
+    chat_async = _chat_async(ctx, chat_model)
 
     num_retries = max(0, ctx.config.get(AgentExecutionOptions.MAX_RETRIES))
     interval = ctx.config.get(AgentExecutionOptions.RETRY_WAIT_INTERVAL)
@@ -754,7 +764,9 @@ async def _chat_with_retries(
                     failure,
                     request_metric_group,
                 )
-                final_answer = output_schema is not None and not response.tool_calls
+                final_answer = (
+                    output_schema is not None and not response.tool_calls and not gated
+                )
                 finalize = final_answer and apply_native_schema and not final_turn
                 if final_answer and not finalize:
                     structured_output = _generate_structured_output_with_report(
@@ -811,7 +823,93 @@ async def _chat_with_retries(
     if final_error is not None:
         raise _ChatAttemptFailed(final_error) from final_error
 
-    return _ChatAttemptResult(response, chat_model, structured_output)
+    return _ChatAttemptResult(
+        response, chat_model, structured_output, apply_native_schema
+    )
+
+
+def _discarded_tokens(response: ChatResult | None) -> int:
+    """Prompt plus completion tokens of a discarded attempt, 0 when unreported."""
+    usage = None if response is None else response.usage
+    if usage is None:
+        return 0
+    return (usage.prompt_tokens or 0) + (usage.completion_tokens or 0)
+
+
+class _OutputSchemaRejected(Exception):
+    """A gated answer could not be shaped into the output schema."""
+
+    def __init__(self, cause: Exception, finalized: ChatResult | None) -> None:
+        super().__init__(str(cause))
+        self.cause = cause
+        self.finalized = finalized
+
+
+async def _apply_output_schema(
+    initial_request_id: UUID,
+    model: str,
+    result: _ChatAttemptResult,
+    output_schema: OutputSchema,
+    durable_id: str,
+    ctx: RunnerContext,
+    *,
+    final_turn: bool,
+) -> _ChatAttemptResult:
+    """Shape an accepted, gated answer into the output schema.
+
+    A native schema takes one finalizing call without tools, as an ungated attempt
+    does; a closing turn already carried the schema. Raises
+    ``_OutputSchemaRejected`` when the answer cannot be shaped.
+    """
+    response = result.response
+    finalized = None
+    if result.apply_native_schema and not final_turn:
+        chat_model = result.chat_model
+        execution_id = ExecutionReporters.started(
+            ctx,
+            ExecutionEntityTypes.LLM,
+            model,
+            {LLMExecutionMetadataKeys.MODEL: chat_model.model},
+        )
+        finalized, failure = await _durable_invoke(
+            ctx,
+            _invoke_finalization,
+            chat_model,
+            [ChatMessage.user(_FINALIZE_DIRECTIVE + response.text)],
+            output_schema,
+            chat_async=_chat_async(ctx, chat_model),
+            durable_id=f"{durable_id}:final",
+        )
+        budget_utils.update_token_budget_state(
+            ctx.sensory_memory, initial_request_id, finalized
+        )
+        try:
+            finalized = _accept_model_response(
+                ctx,
+                execution_id,
+                chat_model,
+                model,
+                {LLMExecutionMetadataKeys.MODEL: chat_model.model},
+                finalized,
+                failure,
+                ctx.action_metric_group,
+            )
+        except (CancelledError, InterruptedError):
+            raise
+        except Exception as error:
+            raise _OutputSchemaRejected(error, finalized) from error
+        response = finalized
+    try:
+        structured = _generate_structured_output_with_report(
+            ctx, response, output_schema
+        )
+    except (CancelledError, InterruptedError):
+        raise
+    except Exception as error:
+        raise _OutputSchemaRejected(error, finalized) from error
+    return _ChatAttemptResult(
+        response, result.chat_model, structured, result.apply_native_schema
+    )
 
 
 async def chat(
@@ -878,7 +976,11 @@ async def _chat_resolved(
         _closing_messages(messages) if budget_reason is not None else messages
     )
 
-    async def attempt(candidate: str, durable_id: str) -> _ChatAttemptResult:
+    final_turn = budget_reason is not None
+
+    async def attempt(
+        candidate: str, durable_id: str, *, gated: bool
+    ) -> _ChatAttemptResult:
         result = await _chat_with_retries(
             initial_request_id,
             candidate,
@@ -887,7 +989,8 @@ async def _chat_resolved(
             output_schema,
             ctx,
             durable_id=durable_id,
-            final_turn=budget_reason is not None,
+            final_turn=final_turn,
+            gated=gated,
         )
 
         if budget_reason is not None and result.response.tool_calls:
@@ -895,9 +998,62 @@ async def _chat_resolved(
             raise _InvalidClosingResponse(msg)
         return result
 
+    async def judge(
+        candidate: str, result: _ChatAttemptResult, escalations: int
+    ) -> tuple[EscalationDecision | None, _ChatAttemptResult, int]:
+        # Quality gate: on a tier below the last one, an answer that fails a
+        # structural check or a declared signal is discarded before any of its
+        # tool calls runs.
+        policy = selection.escalation
+        decision = await escalation_evaluator.evaluate(
+            policy,
+            initial_request_id,
+            selection.requested_model,
+            candidate,
+            escalations,
+            messages,
+            prompt_args,
+            result.response,
+            result.chat_model,
+            ctx,
+        )
+        gated = escalation_evaluator.can_escalate(policy, candidate, escalations)
+        if (
+            decision is None
+            and gated
+            and output_schema is not None
+            and not result.response.tool_calls
+        ):
+            try:
+                result = await _apply_output_schema(
+                    initial_request_id,
+                    candidate,
+                    result,
+                    output_schema,
+                    selection.durable_chat_call_id(candidate),
+                    ctx,
+                    final_turn=final_turn,
+                )
+            except _OutputSchemaRejected as rejected:
+                # The answer could not be shaped: a structural rejection, which
+                # discards a finalizing call that answered before it.
+                return (
+                    escalation_evaluator.output_schema_rejected(
+                        policy, candidate, rejected.cause
+                    ),
+                    result,
+                    _discarded_tokens(rejected.finalized),
+                )
+        return decision, result, 0
+
     try:
         executed = await routing_executor.execute(
-            initial_request_id, selection, attempt, ctx
+            initial_request_id,
+            selection,
+            attempt,
+            ctx,
+            judge=judge if selection.escalation is not None else None,
+            discarded_tokens=lambda result: _discarded_tokens(result.response),
         )
     except _InvalidClosingResponse as error:
         _send_failure(initial_request_id, error, ctx, user_context)
@@ -1005,7 +1161,11 @@ async def _process_tool_response(event: ToolResponseEvent, ctx: RunnerContext) -
         return
     await _chat_resolved(
         initial_request_id=initial_request_id,
-        selection=ResolvedModelRoute.direct(tool_request_event_context["model"]),
+        # Tool rounds reuse the selected model; a tiered request keeps its
+        # escalation policy, so a weak round can still move it up a tier.
+        selection=routing_executor.resolve_route_after_tool_calls(
+            sensory_memory, initial_request_id, tool_request_event_context["model"], ctx
+        ),
         messages=messages,
         prompt_args=tool_request_event_context.get(_PROMPT_ARGS, {}),
         output_schema=tool_request_event_context["output_schema"],

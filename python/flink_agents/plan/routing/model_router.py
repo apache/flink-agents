@@ -21,6 +21,7 @@ from typing import Any
 
 from pydantic import Field, PrivateAttr, model_validator
 
+from flink_agents.api.chat_models.escalation import Escalation
 from flink_agents.api.chat_models.routing import RouterDeclaration, RoutingStrategy
 from flink_agents.api.resource import (
     Resource,
@@ -53,21 +54,25 @@ class ModelRouter(Resource):
     escalation_signals: Any = None
     escalation_max: Any = None
 
+    _escalation: Escalation | None = PrivateAttr(default=None)
+
     @model_validator(mode="after")
     def _validate_effective_arguments(self) -> "ModelRouter":
+        # Covers ModelRouter.* config merged at provide time; plan validation
+        # (validation.py) applies the same rules to the declared arguments.
         declaration = RouterDeclaration(
             **self.model_dump(include=set(RouterDeclaration.model_fields))
         )
-        if declaration.escalation is not None:
-            # Covers ModelRouter.* config merged at provide time. Plan validation
-            # (validation.py) rejects declared tiers first with the router name;
-            # PR 2 removes both checks together.
-            msg = (
-                "Model router declares escalation tiers; quality-triggered "
-                "escalation is not supported in Python yet."
-            )
-            raise ValueError(msg)
+        self._escalation = declaration.escalation
+        if self.default_model is None and self._escalation is not None:
+            # Tiers without a declared default start on the first tier.
+            self.default_model = self._escalation.tier_names[0]
         return self
+
+    @property
+    def escalation(self) -> Escalation | None:
+        """The quality-triggered escalation policy, when one is declared."""
+        return self._escalation
 
     @classmethod
     def resource_type(cls) -> ResourceType:
