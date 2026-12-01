@@ -87,8 +87,10 @@ def test_class_marker_preserves_construction_and_dataclass_metadata_is_immutable
 @pytest.mark.parametrize("deprecation_outermost", [True, False])
 def test_deprecation_preserves_stability_in_either_order(deprecation_outermost):
     def target() -> str:
+        """Use the replacement API."""
         return "still supported"
 
+    signature = inspect.signature(target)
     decorators = [stable(since="1.0.0"), deprecated(since="1.2.0")]
     if not deprecation_outermost:
         decorators.reverse()
@@ -96,6 +98,9 @@ def test_deprecation_preserves_stability_in_either_order(deprecation_outermost):
         assert decorate(target) is target
     assert vars(target)["__flink_agents_stability__"] == Stable(since="1.0.0")
     assert vars(target)["__flink_agents_deprecated__"] == Deprecated(since="1.2.0")
+    assert target.__deprecated__ == "Deprecated since 1.2.0."
+    assert target.__doc__ == "Use the replacement API."
+    assert inspect.signature(target) == signature
     with warnings.catch_warnings(record=True) as emitted:
         warnings.simplefilter("always")
         assert target() == "still supported"
@@ -110,6 +115,7 @@ def test_deprecation_on_classes():
 
     assert type(Example()) is Example
     assert vars(Example)["__flink_agents_deprecated__"] == Deprecated(since="1.2.0")
+    assert Example.__deprecated__ == "Deprecated since 1.2.0."
 
 
 def test_async_and_generator_functions_are_not_wrapped():
@@ -133,15 +139,32 @@ def test_async_and_generator_functions_are_not_wrapped():
 
 @pytest.mark.parametrize("descriptor_type", [staticmethod, classmethod, property])
 @pytest.mark.parametrize("marker_outermost", [True, False])
-def test_descriptor_binding_and_metadata(descriptor_type, marker_outermost):
+@pytest.mark.parametrize(
+    ("decorate", "attribute", "metadata"),
+    [
+        (
+            experimental(since="1.1.0"),
+            "__flink_agents_stability__",
+            Experimental(since="1.1.0"),
+        ),
+        (
+            deprecated(since="1.2.0"),
+            "__flink_agents_deprecated__",
+            Deprecated(since="1.2.0"),
+        ),
+    ],
+)
+def test_descriptor_binding_and_metadata(
+    descriptor_type, marker_outermost, decorate, attribute, metadata
+):
     def function(*args: object) -> tuple[object, ...]:
         return args
 
     if marker_outermost:
         descriptor = descriptor_type(function)
-        assert experimental(since="1.1.0")(descriptor) is descriptor
+        assert decorate(descriptor) is descriptor
     else:
-        descriptor = descriptor_type(experimental(since="1.1.0")(function))
+        descriptor = descriptor_type(decorate(function))
 
     class Example:
         member = descriptor
@@ -156,7 +179,11 @@ def test_descriptor_binding_and_metadata(descriptor_type, marker_outermost):
     else:
         assert instance.member == (instance,)
     assert vars(Example)["member"] is descriptor
-    assert vars(function)["__flink_agents_stability__"] == Experimental(since="1.1.0")
+    assert vars(function)[attribute] == metadata
+    if isinstance(metadata, Deprecated):
+        assert function.__deprecated__ == "Deprecated since 1.2.0."
+    else:
+        assert "__deprecated__" not in vars(function)
 
 
 def test_property_setter_behavior_is_preserved():
@@ -314,8 +341,10 @@ def test_conflicting_markers_are_rejected(first, second):
         pass
 
     first(target)
+    original_metadata = vars(target).copy()
     with pytest.raises(ValueError, match="conflicting lifecycle markers"):
         second(target)
+    assert vars(target) == original_metadata
 
 
 @pytest.mark.parametrize("value", ["field", 42, object(), property()])

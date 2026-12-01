@@ -27,6 +27,7 @@ it lives on ``__func__``; for properties it lives on ``fget``. Readers must use
 the declaration's own ``__dict__`` to avoid accidental superclass inheritance.
 Unmarked members may use their enclosing type's stability, but deprecation is
 recorded independently. No metadata is copied onto members or subclasses.
+Deprecated declarations also expose a version message in ``__deprecated__``.
 """
 
 from collections.abc import Callable
@@ -114,6 +115,8 @@ def _mark(
         msg = f"conflicting lifecycle markers: {existing!r} and {metadata!r}"
         raise ValueError(msg)
     setattr(subject, attribute, metadata)
+    if isinstance(metadata, Deprecated):
+        subject.__deprecated__ = f"Deprecated since {metadata.since}."
     return target
 
 
