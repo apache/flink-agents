@@ -572,7 +572,9 @@ class BaseChatModelSetup(Resource):
             str_prompt_args: Dict[str, str] = (
                 {k: str(v) for k, v in prompt_args.items()} if prompt_args else {}
             )
-            prompt_messages = self._get_prompt().format_messages(**str_prompt_args)
+            prompt_messages = self._get_prompt().format_messages(
+                variables=str_prompt_args
+            )
 
             # append meaningful messages
             # any block counts, so image-only messages survive

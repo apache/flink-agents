@@ -287,7 +287,7 @@ class ReActAgent(Agent):
             usr_input = str(usr_input)
             if prompt:
                 usr_msgs = prompt.format_messages(
-                    role=MessageRole.USER, input=usr_input
+                    role=MessageRole.USER, variables={"input": usr_input}
                 )
             else:
                 usr_msgs = [ChatMessage.user(usr_input)]
@@ -316,7 +316,7 @@ class ReActAgent(Agent):
                 # Convert Any values to str to match format_messages signature
                 str_usr_input = {k: str(v) for k, v in usr_input.items()}
                 usr_msgs = prompt.format_messages(
-                    role=MessageRole.USER, **str_usr_input
+                    role=MessageRole.USER, variables=str_usr_input
                 )
 
         budget = ctx.get_action_config_value(key="budget")

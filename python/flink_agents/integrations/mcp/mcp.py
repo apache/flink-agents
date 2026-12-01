@@ -129,18 +129,22 @@ class MCPPrompt(Prompt):
 
         Returns a text representation of the prompt.
         """
-        text = "\n".join(message.text for message in self.format_messages(**arguments))
+        text = "\n".join(
+            message.text for message in self.format_messages(variables=arguments)
+        )
         return text
 
     @override
     def format_messages(
-        self, role: MessageRole = MessageRole.SYSTEM, **arguments: str
+        self,
+        role: MessageRole = MessageRole.SYSTEM,
+        variables: Mapping[str, str] | None = None,
     ) -> List[ChatMessage]:
         """Get the prompt from the MCP server with optional arguments.
 
         Returns a list of messages formatted according to the MCP server.
         """
-        arguments = self._check_arguments(**arguments)
+        arguments = self._check_arguments(**(variables or {}))
         return self.mcp_server.get_prompt(self.name, arguments)
 
     @override

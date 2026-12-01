@@ -138,6 +138,20 @@ def test_chat_fills_template_from_prompt_args_parameter() -> None:
     assert connection.captured_messages[0].text == "Task: value"
 
 
+def test_text_prompt_is_sent_as_system_message() -> None:
+    """A text prompt becomes a SYSTEM message, as in Java."""
+    prompt = Prompt.from_text(text="Task: {key}")
+    setup, connection = _build_setup(prompt)
+
+    setup.chat([ChatMessage.user("hi")], prompt_args={"key": "value"})
+
+    assert [m.role for m in connection.captured_messages] == [
+        MessageRole.SYSTEM,
+        MessageRole.USER,
+    ]
+    assert connection.captured_messages[0].text == "Task: value"
+
+
 def test_chat_does_not_read_template_vars_from_metadata() -> None:
     """chat() must not read template variables from ChatMessage.metadata."""
     prompt = Prompt.from_text(text="Task: {key}")

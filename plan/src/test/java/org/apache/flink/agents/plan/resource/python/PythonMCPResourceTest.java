@@ -102,4 +102,26 @@ class PythonMCPResourceTest {
 
         prompt.close();
     }
+
+    @Test
+    void passesRoleTemplateVariableSeparatelyFromMessageRole() throws Exception {
+        PythonResourceAdapter adapter = mock(PythonResourceAdapter.class);
+        PyObject promptObject = mock(PyObject.class);
+        PythonMCPPrompt prompt = new PythonMCPPrompt(adapter, promptObject);
+
+        when(adapter.invoke("python_java_utils.from_java_message_role", MessageRole.USER))
+                .thenReturn("user");
+        when(adapter.callMethod(eq(promptObject), eq("format_messages"), any(Map.class)))
+                .thenReturn(List.of());
+
+        prompt.formatMessages(MessageRole.USER, Map.of("role", "a pirate", "q", "hi"));
+
+        verify(adapter)
+                .callMethod(
+                        promptObject,
+                        "format_messages",
+                        Map.of("role", "user", "variables", Map.of("role", "a pirate", "q", "hi")));
+
+        prompt.close();
+    }
 }
