@@ -68,16 +68,19 @@ _TEST_JAR_DIR = (
     / "flink-agents-end-to-end-tests-resource-cross-language"
     / "target"
 )
-_TEST_JAR = next(
-    iter(
-        sorted(
-            _TEST_JAR_DIR.glob(
-                "flink-agents-end-to-end-tests-resource-cross-language-*-tests.jar"
-            )
-        )
-    ),
-    None,
+_TEST_JARS = sorted(
+    _TEST_JAR_DIR.glob(
+        "flink-agents-end-to-end-tests-resource-cross-language-*-tests.jar"
+    )
 )
+if len(_TEST_JARS) > 1:
+    raise RuntimeError(
+        "Multiple cross-language test JARs found; remove stale JARs or run "
+        "'mvn clean package -DskipTests -pl "
+        "e2e-test/flink-agents-end-to-end-tests-resource-cross-language'. "
+        f"Found: {', '.join(jar.name for jar in _TEST_JARS)}"
+    )
+_TEST_JAR = _TEST_JARS[0] if _TEST_JARS else None
 
 os.environ["PYTHONPATH"] = sysconfig.get_paths()["purelib"]
 
