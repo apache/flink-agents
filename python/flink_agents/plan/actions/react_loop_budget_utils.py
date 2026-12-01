@@ -24,6 +24,9 @@ from uuid import UUID
 
 from flink_agents.api.chat_result import ChatResult
 from flink_agents.api.core_options import ReActLoopBudgetOptions
+from flink_agents.api.decision_models.decision_result import (
+    TokenUsage as DecisionTokenUsage,
+)
 from flink_agents.api.events.chat_event import ChatRequestEvent
 from flink_agents.api.memory_object import MemoryObject
 from flink_agents.api.react_loop_budget import BudgetMode, ReActLoopBudget
@@ -154,24 +157,46 @@ def update_token_budget_state(
     response: ChatResult | None,
 ) -> None:
     """Deduct reported input and output tokens from the loop budget."""
-    budget_state = get_budget_state(memory, request_id)
-    if (
-        not budget_state
-        or _TOKENS_LEFT not in budget_state
-        or not isinstance(response, ChatResult)
-    ):
+    if not isinstance(response, ChatResult):
         return
     usage = response.usage
-    if usage is None or (
-        usage.prompt_tokens is None and usage.completion_tokens is None
-    ):
+    _deduct_tokens(
+        memory,
+        request_id,
+        None if usage is None else usage.prompt_tokens,
+        None if usage is None else usage.completion_tokens,
+    )
+
+
+def update_decision_token_budget_state(
+    memory: MemoryObject,
+    request_id: UUID,
+    usage: DecisionTokenUsage | None,
+) -> None:
+    """Deduct a decision model's reported tokens from the chat request's budget."""
+    _deduct_tokens(
+        memory,
+        request_id,
+        None if usage is None else usage.input_tokens,
+        None if usage is None else usage.output_tokens,
+    )
+
+
+def _deduct_tokens(
+    memory: MemoryObject,
+    request_id: UUID,
+    input_tokens: int | None,
+    output_tokens: int | None,
+) -> None:
+    budget_state = get_budget_state(memory, request_id)
+    if not budget_state or _TOKENS_LEFT not in budget_state:
+        return
+    if input_tokens is None and output_tokens is None:
         _logger.warning("Missing token usage for chat request %s", request_id)
         return
     budget_state = dict(budget_state)
     budget_state[_TOKENS_LEFT] = max(
         0,
-        budget_state[_TOKENS_LEFT]
-        - (usage.prompt_tokens or 0)
-        - (usage.completion_tokens or 0),
+        budget_state[_TOKENS_LEFT] - (input_tokens or 0) - (output_tokens or 0),
     )
     save_budget_state(memory, request_id, budget_state)
