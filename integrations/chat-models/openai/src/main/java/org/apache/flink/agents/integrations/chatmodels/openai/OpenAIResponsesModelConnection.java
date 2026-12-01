@@ -179,9 +179,11 @@ public class OpenAIResponsesModelConnection extends BaseChatModelConnection {
             builder.temperature(((Number) temperature).doubleValue());
         }
 
-        Object maxTokens = modelParams.remove("max_tokens");
-        if (maxTokens instanceof Number) {
-            builder.maxOutputTokens(((Number) maxTokens).longValue());
+        Object maxOutputTokens = modelParams.remove("max_output_tokens");
+        if (maxOutputTokens instanceof Number
+                && (additionalKwargs == null
+                        || !additionalKwargs.containsKey("max_output_tokens"))) {
+            builder.maxOutputTokens(((Number) maxOutputTokens).longValue());
         }
 
         Object reasoningEffort = modelParams.remove("reasoning_effort");

@@ -29,6 +29,7 @@ import org.apache.flink.agents.api.chat.model.BaseChatModelSetup;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.TestResourceContexts;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -138,6 +139,50 @@ class OpenAISetupRequestParametersTest {
         }
     }
 
+    @Test
+    void unsetOutputLimitIsOmitted() throws Exception {
+        JsonNode body = request(true, Map.of());
+        assertThat(body.has("max_output_tokens")).isFalse();
+        assertThat(body.has("max_tokens")).isFalse();
+    }
+
+    @Test
+    void explicitOutputLimitReachesRequestUnderMaxOutputTokens() throws Exception {
+        for (int limit : new int[] {1, 2048}) {
+            assertOutputLimit(request(true, Map.of("max_output_tokens", limit)), limit);
+        }
+    }
+
+    @Test
+    void additionalOutputLimitReachesRequestAndOverridesExplicitValue() throws Exception {
+        assertOutputLimit(
+                request(true, Map.of("additional_kwargs", Map.of("max_output_tokens", 128))), 128);
+        assertOutputLimit(
+                request(
+                        true,
+                        Map.of(
+                                "max_output_tokens",
+                                64,
+                                "additional_kwargs",
+                                Map.of("max_output_tokens", 256))),
+                256);
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, -1})
+    void invalidExplicitOutputLimitIsRejected(int limit) {
+        assertThatThrownBy(() -> setup(true, Map.of("max_output_tokens", limit)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("max_output_tokens must be greater than 0");
+    }
+
+    @Test
+    void legacyMaxTokensNameIsNotSent() throws Exception {
+        JsonNode body = request(true, Map.of("max_tokens", 2048));
+        assertThat(body.has("max_tokens")).isFalse();
+        assertThat(body.has("max_output_tokens")).isFalse();
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void explicitStoreReachesRequest(boolean store) throws Exception {
@@ -158,5 +203,13 @@ class OpenAISetupRequestParametersTest {
         JsonNode temperature = body.path("temperature");
         assertThat(temperature.isNumber()).as("temperature is a JSON number").isTrue();
         assertThat(temperature.doubleValue()).isEqualTo(expected);
+    }
+
+    private static void assertOutputLimit(JsonNode body, long expected) {
+        assertThat(body.has("max_tokens")).isFalse();
+        JsonNode limit = body.get("max_output_tokens");
+        assertThat(limit).isNotNull();
+        assertThat(limit.isIntegralNumber()).as("max_output_tokens is a JSON integer").isTrue();
+        assertThat(limit.longValue()).isEqualTo(expected);
     }
 }

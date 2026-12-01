@@ -1159,7 +1159,7 @@ differ from the Chat Completions integration above, even when both connect to Op
 |-----------|------|---------|-------------|
 | `model` | String | `"gpt-4o"` | Name of the chat model to use |
 | `temperature` | double | None | Sampling temperature (0.0 to 2.0) |
-| `max_tokens` | int | None | Maximum number of tokens to generate |
+| `max_output_tokens` | int | None | Upper bound on generated tokens, including visible output and reasoning tokens. Omitted when unset; must be greater than 0 when set |
 | `strict` | boolean | `false` | Enable strict mode for tool calling schemas |
 | `reasoning_effort` | String | None | Reasoning effort level for reasoning models ("low", "medium", "high") |
 | `store` | boolean | `false` | Whether to store the response for later retrieval |
@@ -1169,6 +1169,13 @@ differ from the Chat Completions integration above, even when both connect to Op
 {{< /tab >}}
 
 {{< /tabs >}}
+
+`max_output_tokens` is the [Responses API](https://developers.openai.com/api/reference/resources/responses/methods/create)
+output limit. It counts visible output tokens and reasoning tokens together.
+Java and YAML configurations use this name. A `max_tokens` argument is not read
+and is not sent. Flink Agents 0.x configuration may change without a
+compatibility alias; see
+[Preview Status]({{< ref "docs/get-started/overview#preview-status" >}}).
 
 ##### Usage Example
 
@@ -1192,7 +1199,7 @@ public class MyAgent extends Agent {
                 .addInitialArgument("connection", "openaiResponsesConnection")
                 .addInitialArgument("model", "gpt-4o")
                 .addInitialArgument("temperature", 0.3d)
-                .addInitialArgument("max_tokens", 2048)
+                .addInitialArgument("max_output_tokens", 2048)
                 .addInitialArgument("store", true)
                 .build();
     }

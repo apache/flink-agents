@@ -29,9 +29,15 @@ import java.util.Set;
 /**
  * Chat model setup for the OpenAI Responses API.
  *
- * <p>Responsible for providing per-chat configuration such as model, temperature, max tokens, tool
- * bindings, and Responses API-specific parameters. The setup delegates execution to {@link
- * OpenAIResponsesModelConnection}.
+ * <p>Responsible for providing per-chat configuration such as model, temperature, output token
+ * limit, tool bindings, and Responses API-specific parameters. The setup delegates execution to
+ * {@link OpenAIResponsesModelConnection}.
+ *
+ * <p>{@code max_output_tokens} is optional. When set, it must be greater than 0, and it is omitted
+ * from the request when unset. The value is the Responses API output limit: it counts visible
+ * output tokens and reasoning tokens together. The setup reads {@code max_output_tokens} only. A
+ * {@code max_tokens} argument is not read. Flink Agents 0.x does not keep a compatibility alias for
+ * this setting.
  *
  * <p>Example usage:
  *
@@ -43,7 +49,7 @@ import java.util.Set;
  *             .addInitialArgument("connection", "myOpenAIResponsesConnection")
  *             .addInitialArgument("model", "gpt-4o")
  *             .addInitialArgument("temperature", 0.3d)
- *             .addInitialArgument("max_tokens", 2048)
+ *             .addInitialArgument("max_output_tokens", 2048)
  *             .addInitialArgument("strict", true)
  *             .addInitialArgument("reasoning_effort", "medium")
  *             .addInitialArgument("store", true)
@@ -61,7 +67,7 @@ public class OpenAIResponsesModelSetup extends BaseChatModelSetup {
     private static final Set<String> VALID_REASONING_EFFORTS = Set.of("low", "medium", "high");
 
     private final Double temperature;
-    private final Integer maxTokens;
+    private final Integer maxOutputTokens;
     private final Boolean strict;
     private final String reasoningEffort;
     private final Boolean store;
@@ -80,12 +86,12 @@ public class OpenAIResponsesModelSetup extends BaseChatModelSetup {
             throw new IllegalArgumentException("temperature must be between 0.0 and 2.0");
         }
 
-        this.maxTokens =
-                Optional.ofNullable(descriptor.<Number>getArgument("max_tokens"))
+        this.maxOutputTokens =
+                Optional.ofNullable(descriptor.<Number>getArgument("max_output_tokens"))
                         .map(Number::intValue)
                         .orElse(null);
-        if (this.maxTokens != null && this.maxTokens <= 0) {
-            throw new IllegalArgumentException("max_tokens must be greater than 0");
+        if (this.maxOutputTokens != null && this.maxOutputTokens <= 0) {
+            throw new IllegalArgumentException("max_output_tokens must be greater than 0");
         }
 
         this.strict =
@@ -124,8 +130,8 @@ public class OpenAIResponsesModelSetup extends BaseChatModelSetup {
         if (temperature != null) {
             parameters.put("temperature", temperature);
         }
-        if (maxTokens != null) {
-            parameters.put("max_tokens", maxTokens);
+        if (maxOutputTokens != null) {
+            parameters.put("max_output_tokens", maxOutputTokens);
         }
         if (strict) {
             parameters.put("strict", strict);
