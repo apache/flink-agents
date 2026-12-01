@@ -116,12 +116,11 @@ class MCPPrompt(Prompt):
 
         arguments = {}
         for argument in self.prompt_arguments:
-            if argument.required:
-                if argument.name in kwargs:
-                    arguments[argument.name] = kwargs[argument.name]
-                else:
-                    msg = f"Missing required argument {argument.name}"
-                    raise RuntimeError(msg)
+            if argument.name in kwargs:
+                arguments[argument.name] = kwargs[argument.name]
+            elif argument.required:
+                msg = f"Missing required argument {argument.name}"
+                raise RuntimeError(msg)
         return arguments
 
     @override
