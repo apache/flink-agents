@@ -127,7 +127,11 @@ def test_mcp_prompt_optional_arguments(
     messages = [ChatMessage.of(MessageRole.USER, "Translated text")]
 
     with patch.object(MCPServer, "get_prompt", return_value=messages) as get_prompt:
-        result = getattr(prompt, method)(**arguments, undeclared="ignored")
+        variables = {**arguments, "undeclared": "ignored"}
+        if method == "format_messages":
+            result = prompt.format_messages(variables=variables)
+        else:
+            result = prompt.format_string(**variables)
 
     get_prompt.assert_called_once_with("translate", arguments)
     assert result == (messages if method == "format_messages" else "Translated text")
@@ -135,6 +139,11 @@ def test_mcp_prompt_optional_arguments(
 
 @pytest.mark.parametrize("method", ["format_messages", "format_string"])
 def test_mcp_prompt_missing_required_argument(method: str) -> None:
+    arguments = (
+        {"variables": {"language": "French"}}
+        if method == "format_messages"
+        else {"language": "French"}
+    )
     prompt = MCPPrompt(
         name="translate",
         title=None,
@@ -148,7 +157,7 @@ def test_mcp_prompt_missing_required_argument(method: str) -> None:
         patch.object(MCPServer, "get_prompt") as get_prompt,
         pytest.raises(RuntimeError, match="Missing required argument text"),
     ):
-        getattr(prompt, method)(language="French")
+        getattr(prompt, method)(**arguments)
 
     get_prompt.assert_not_called()
 
