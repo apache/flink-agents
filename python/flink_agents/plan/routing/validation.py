@@ -20,6 +20,7 @@
 import importlib
 import inspect
 
+from flink_agents.api.chat_models.escalation import Escalation
 from flink_agents.api.chat_models.routing import (
     CustomRoutingExecutor,
     RouterDeclaration,
@@ -78,6 +79,17 @@ def validate_routing(
                 f"Model router '{name}' must use a Python descriptor in a Python agent."
             )
             raise TypeError(msg)
+        subject = f"Model router '{name}'"
+        escalation = Escalation.from_arguments(subject, provider.descriptor.arguments)
+        if escalation is not None:
+            escalation.validate(subject)
+            # Names the router; the ModelRouter resource validator covers tiers
+            # merged from config at provide time. PR 2 removes both checks together.
+            msg = (
+                f"{subject} declares escalation tiers; quality-triggered "
+                "escalation is not supported in Python yet."
+            )
+            raise ValueError(msg)
         declaration = RouterDeclaration(**provider.descriptor.arguments)
         if declaration.strategy.type == RoutingStrategyType.CUSTOM:
             custom_executor_class(declaration.strategy.executor_class)

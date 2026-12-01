@@ -57,6 +57,8 @@ def _route_once(
     try:
         start = time.monotonic_ns()
         strategy = router.strategy
+        # Tiers-only routers have no strategy; the ModelRouter resource rejects them.
+        assert strategy is not None
         if strategy.type == RoutingStrategyType.RULE_BASED:
             decision = RoutingDecision.abstain()
             text = context.last_user_message()
@@ -92,6 +94,8 @@ async def resolve(
             return ResolvedModelRoute.direct(model)
         router = ctx.get_resource(model, ResourceType.MODEL_ROUTER)
         strategy = router.strategy
+        # Tiers-only routers have no strategy; the ModelRouter resource rejects them.
+        assert strategy is not None
         executor = None
         if strategy.type == RoutingStrategyType.CUSTOM:
             # The resource owns the prepared custom executor.
