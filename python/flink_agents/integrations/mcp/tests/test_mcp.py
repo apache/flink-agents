@@ -50,7 +50,12 @@ from mcp.types import (
 from pydantic import AnyUrl
 
 from flink_agents.api.agents.agent import Agent
-from flink_agents.api.chat_message import ChatMessage, MessageRole
+from flink_agents.api.chat_message import (
+    ChatMessage,
+    ImageBlock,
+    MessageRole,
+    TextBlock,
+)
 from flink_agents.api.resource import ResourceDescriptor, ResourceName, ResourceType
 from flink_agents.api.tools import ToolResponse
 from flink_agents.api.tools.tool import ToolMetadata
@@ -98,9 +103,17 @@ def test_mcp() -> None:
         )
     ] == message
     tools = mcp_server.list_tools()
-    assert len(tools) == 1
+    assert len(tools) == 2
     tool = tools[0]
     assert tool.name == "add"
+    tool = next(t for t in tools if t.name == "image_with_caption")
+    response = tool.call()
+    assert not response.is_error()
+    assert response.blocks == (
+        TextBlock(text="Before the image."),
+        ImageBlock.from_base64("image/png", "iVBORw0KGgo="),
+        TextBlock(text="After the image."),
+    )
 
     process.kill()
 

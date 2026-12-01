@@ -29,9 +29,6 @@ from flink_agents.api.chat_message import (
     VideoBlock,
 )
 
-# Not every supported mcp release defines AudioContent.
-_AUDIO_CONTENT = getattr(types, "AudioContent", None)
-
 
 def to_content_block(content_item: Any) -> DataContentBlock:
     """Convert a single MCP content item to a content block.
@@ -54,7 +51,7 @@ def to_content_block(content_item: Any) -> DataContentBlock:
         return TextBlock(text=content_item.text)
     if isinstance(content_item, types.ImageContent):
         return ImageBlock.from_base64(content_item.mimeType, content_item.data)
-    if _AUDIO_CONTENT is not None and isinstance(content_item, _AUDIO_CONTENT):
+    if isinstance(content_item, types.AudioContent):
         return AudioBlock.from_base64(content_item.mimeType, content_item.data)
     if isinstance(content_item, types.EmbeddedResource):
         resource = content_item.resource
