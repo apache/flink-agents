@@ -35,6 +35,7 @@ import org.apache.flink.agents.api.annotation.Prompt;
 import org.apache.flink.agents.api.annotation.RerankModel;
 import org.apache.flink.agents.api.annotation.Tool;
 import org.apache.flink.agents.api.annotation.VectorStore;
+import org.apache.flink.agents.api.chat.model.BaseChatModelSetup;
 import org.apache.flink.agents.api.chat.model.routing.CustomRoutingExecutor;
 import org.apache.flink.agents.api.chat.model.routing.Escalation;
 import org.apache.flink.agents.api.chat.model.routing.ModelRouter;
@@ -85,12 +86,15 @@ import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.Function;
 
 import static org.apache.flink.agents.api.resource.ResourceType.MCP_SERVER;
@@ -107,6 +111,8 @@ public class AgentPlan implements Serializable {
     private static final Logger LOG = LoggerFactory.getLogger(AgentPlan.class);
     private static final String JAVA_MCP_SERVER_CLASS_NAME =
             "org.apache.flink.agents.integrations.mcp.MCPServer";
+    private static final String ROUTER_SKILL_BINDINGS_CONFIG_KEY = "_router_skill_bindings";
+    private static final String DEFAULT_CHAT_MODEL = "_default_chat_model";
 
     /** Mapping from action name to action itself. */
     private Map<String, Action> actions;
@@ -177,8 +183,8 @@ public class AgentPlan implements Serializable {
         // thread-local state and is responsible for clearing it.
         boolean owner = InternalSubagentCompilationHelper.begin(agent);
         try {
-            extractActionsFromAgent(agent);
-            extractResourceProvidersFromAgent(agent);
+            Map<String, Map<String, Object>> routerSkillBindings = extractActionsFromAgent(agent);
+            extractResourceProvidersFromAgent(agent, routerSkillBindings);
             addBuiltInTools();
         } finally {
             if (owner) {
@@ -263,7 +269,7 @@ public class AgentPlan implements Serializable {
         actions.put(action.getName(), action);
     }
 
-    private void extractActionsFromAgent(Agent agent) throws Exception {
+    private Map<String, Map<String, Object>> extractActionsFromAgent(Agent agent) throws Exception {
         // Add built-in actions
         addBuiltAction(ChatModelAction.getChatModelAction());
         addBuiltAction(DecisionModelAction.getDecisionModelAction());
@@ -309,11 +315,29 @@ public class AgentPlan implements Serializable {
                     null);
         }
 
+        Map<String, Map<String, Object>> routerSkillBindings = new LinkedHashMap<>();
         for (var action : agent.getActions().entrySet()) {
             String actionName = action.getKey();
             var definition = action.getValue();
-            extractActions(actionName, definition.f0, toPlanFunction(definition.f1), definition.f2);
+            Map<String, Object> rawConfig = definition.f2;
+            Map<String, Object> actionConfig = rawConfig;
+            if (rawConfig != null && rawConfig.containsKey(ROUTER_SKILL_BINDINGS_CONFIG_KEY)) {
+                Map<String, Object> clonedConfig = new HashMap<>(rawConfig);
+                Object extracted = clonedConfig.remove(ROUTER_SKILL_BINDINGS_CONFIG_KEY);
+                if (extracted instanceof Map) {
+                    for (Map.Entry<?, ?> entry : ((Map<?, ?>) extracted).entrySet()) {
+                        if (entry.getKey() instanceof String && entry.getValue() instanceof Map) {
+                            @SuppressWarnings("unchecked")
+                            Map<String, Object> binding = (Map<String, Object>) entry.getValue();
+                            routerSkillBindings.put((String) entry.getKey(), binding);
+                        }
+                    }
+                }
+                actionConfig = clonedConfig.isEmpty() ? null : clonedConfig;
+            }
+            extractActions(actionName, definition.f0, toPlanFunction(definition.f1), actionConfig);
         }
+        return routerSkillBindings;
     }
 
     private static String resolveActionName(String override, String memberName) {
@@ -458,7 +482,8 @@ public class AgentPlan implements Serializable {
         addResourceProvider(new JavaResourceProvider(name, MCP_SERVER, descriptor));
     }
 
-    private void extractResourceProvidersFromAgent(Agent agent) throws Exception {
+    private void extractResourceProvidersFromAgent(
+            Agent agent, Map<String, Map<String, Object>> routerSkillBindings) throws Exception {
         Class<?> agentClass = agent.getClass();
 
         // Collect @Skills methods into a sorted staging map (getDeclaredMethods() order is
@@ -576,8 +601,15 @@ public class AgentPlan implements Serializable {
         // (see {@link #addSkills(Map)}).
         Map<String, Skills> skillsObjects = new LinkedHashMap<>(annotationSkills);
 
+        // Phase 2B: extract all non-AGENT resources first so we can push an unaugmented
+        // AncestorFrame before compiling ResourceType.AGENT sub-agents.
+        Map<String, Object> agentEntries = Collections.emptyMap();
         for (Map.Entry<ResourceType, Map<String, Object>> entry : agent.getResources().entrySet()) {
             ResourceType type = entry.getKey();
+            if (type == ResourceType.AGENT) {
+                agentEntries = entry.getValue();
+                continue;
+            }
             if (type == PROMPT) {
                 for (Map.Entry<String, Object> kv : entry.getValue().entrySet()) {
                     JavaSerializableResourceProvider provider =
@@ -628,17 +660,6 @@ public class AgentPlan implements Serializable {
                     }
                     addResourceProvider(new PythonResourceProvider(name, MCP_SERVER, descriptor));
                 }
-            } else if (type == ResourceType.AGENT) {
-                for (Map.Entry<String, Object> kv : entry.getValue().entrySet()) {
-                    String name = kv.getKey();
-                    ResourceDescriptor descriptor =
-                            requireResourceDescriptor(name, type, kv.getValue());
-                    descriptor =
-                            InternalSubagentPlans.compile(
-                                    name, descriptor, child -> new AgentPlan(child, this.config));
-                    addResourceProvider(
-                            createDescriptorResourceProvider(name, ResourceType.AGENT, descriptor));
-                }
             } else {
                 for (Map.Entry<String, Object> kv : entry.getValue().entrySet()) {
                     ResourceDescriptor descriptor =
@@ -649,7 +670,253 @@ public class AgentPlan implements Serializable {
             }
         }
 
-        addSkills(skillsObjects);
+        // Snapshot unaugmented CHAT_MODELs (excluding _default_chat_model), MODEL_ROUTER names,
+        // and SKILLS sources before compiling ResourceType.AGENT children.
+        Map<String, ResourceDescriptor> unaugmentedChatModels = new LinkedHashMap<>();
+        for (Map.Entry<String, ResourceProvider> kv :
+                resourceProviders
+                        .getOrDefault(ResourceType.CHAT_MODEL, Collections.emptyMap())
+                        .entrySet()) {
+            if (DEFAULT_CHAT_MODEL.equals(kv.getKey())) {
+                continue;
+            }
+            ResourceDescriptor desc = descriptorOf(kv.getValue());
+            if (desc != null) {
+                unaugmentedChatModels.put(kv.getKey(), desc);
+            }
+        }
+        Set<String> modelRouterNames =
+                new LinkedHashSet<>(
+                        resourceProviders
+                                .getOrDefault(ResourceType.MODEL_ROUTER, Collections.emptyMap())
+                                .keySet());
+        LinkedHashSet<SkillSourceSpec> ownSkillSourceSet = new LinkedHashSet<>();
+        for (Skills s : skillsObjects.values()) {
+            ownSkillSourceSet.addAll(s.getSources());
+        }
+        List<SkillSourceSpec> ownSkillSources = new ArrayList<>(ownSkillSourceSet);
+        InternalSubagentCompilationHelper.AncestorFrame frame =
+                new InternalSubagentCompilationHelper.AncestorFrame(
+                        InternalSubagentCompilationHelper.currentDepth(),
+                        unaugmentedChatModels,
+                        modelRouterNames,
+                        ownSkillSources,
+                        ownSkillSources);
+
+        // Phase 2C: compile ResourceType.AGENT children under the unaugmented snapshot.
+        InternalSubagentCompilationHelper.pushFrame(frame);
+        try {
+            for (Map.Entry<String, Object> kv : agentEntries.entrySet()) {
+                String name = kv.getKey();
+                ResourceDescriptor descriptor =
+                        requireResourceDescriptor(name, ResourceType.AGENT, kv.getValue());
+                descriptor =
+                        InternalSubagentPlans.compile(
+                                name, descriptor, child -> new AgentPlan(child, this.config));
+                addResourceProvider(
+                        createDescriptorResourceProvider(name, ResourceType.AGENT, descriptor));
+            }
+        } finally {
+            InternalSubagentCompilationHelper.popFrame();
+        }
+
+        // Phase 2E: augment router candidates AFTER AGENT compilation and BEFORE
+        // addSkills / addBuiltInTools / validateRoutingStrategies.
+        List<InternalSubagentCompilationHelper.AncestorFrame> localizedAllOwners =
+                new ArrayList<>();
+        List<InternalSubagentCompilationHelper.AncestorFrame> localizedSkillBearingOwners =
+                new ArrayList<>();
+        augmentRouterCandidates(
+                routerSkillBindings, localizedAllOwners, localizedSkillBearingOwners);
+
+        List<SkillSourceSpec> prependSkillSources = new ArrayList<>();
+        if (!skillsObjects.isEmpty()) {
+            // Case 1: child has own SKILLS shadowing <root>._skills_config.
+            boolean hasExplicitSkillNames = hasAnyExplicitSkillNames(routerSkillBindings);
+            List<InternalSubagentCompilationHelper.AncestorFrame> ownersToMerge =
+                    new ArrayList<>(localizedSkillBearingOwners);
+            if (hasExplicitSkillNames) {
+                Set<Integer> seenDepths = new HashSet<>();
+                for (InternalSubagentCompilationHelper.AncestorFrame owner : ownersToMerge) {
+                    seenDepths.add(owner.getDepth());
+                }
+                for (InternalSubagentCompilationHelper.AncestorFrame owner : localizedAllOwners) {
+                    if (seenDepths.add(owner.getDepth())) {
+                        ownersToMerge.add(owner);
+                    }
+                }
+            }
+            ownersToMerge.sort(
+                    Comparator.comparingInt(
+                            InternalSubagentCompilationHelper.AncestorFrame::getDepth));
+            LinkedHashSet<SkillSourceSpec> deduped = new LinkedHashSet<>();
+            for (InternalSubagentCompilationHelper.AncestorFrame owner : ownersToMerge) {
+                deduped.addAll(owner.getEffectiveSkillSources());
+            }
+            prependSkillSources.addAll(deduped);
+        } else if (!localizedAllOwners.isEmpty()) {
+            // Case 2 & Case 3: child has no own SKILLS but localized at least one candidate;
+            // always record NEAREST_INHERITED_SKILLS dependency.
+            List<SkillSourceSpec> childInheritedSkills =
+                    InternalSubagentCompilationHelper.recordInheritedSkillsDependency();
+            List<InternalSubagentCompilationHelper.AncestorFrame> divergentOwners =
+                    new ArrayList<>();
+            for (InternalSubagentCompilationHelper.AncestorFrame owner :
+                    localizedSkillBearingOwners) {
+                if (!Objects.equals(owner.getEffectiveSkillSources(), childInheritedSkills)) {
+                    divergentOwners.add(owner);
+                }
+            }
+            if (!divergentOwners.isEmpty()) {
+                divergentOwners.sort(
+                        Comparator.comparingInt(
+                                InternalSubagentCompilationHelper.AncestorFrame::getDepth));
+                LinkedHashSet<SkillSourceSpec> deduped = new LinkedHashSet<>();
+                for (InternalSubagentCompilationHelper.AncestorFrame owner : divergentOwners) {
+                    deduped.addAll(owner.getEffectiveSkillSources());
+                }
+                deduped.addAll(childInheritedSkills);
+                prependSkillSources.addAll(deduped);
+            }
+        }
+
+        addSkills(skillsObjects, prependSkillSources);
+    }
+
+    private static boolean hasAnyExplicitSkillNames(
+            Map<String, Map<String, Object>> routerSkillBindings) {
+        for (Map<String, Object> binding : routerSkillBindings.values()) {
+            Object rawSkills = binding.get("skills");
+            if (rawSkills instanceof List && !((List<?>) rawSkills).isEmpty()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean descriptorHasSkills(ResourceDescriptor descriptor) {
+        if (descriptor.getInitialArguments() == null) {
+            return false;
+        }
+        Object skills = descriptor.getArgument("skills");
+        if (skills instanceof List && !((List<?>) skills).isEmpty()) {
+            return true;
+        }
+        return !BaseChatModelSetup.toSkillSourceSpecs(descriptor.getArgument("skills_sources"))
+                .isEmpty();
+    }
+
+    private void augmentRouterCandidates(
+            Map<String, Map<String, Object>> routerSkillBindings,
+            List<InternalSubagentCompilationHelper.AncestorFrame> localizedAllOwners,
+            List<InternalSubagentCompilationHelper.AncestorFrame> localizedSkillBearingOwners) {
+        if (routerSkillBindings.isEmpty()) {
+            return;
+        }
+        Set<Integer> seenAllDepths = new HashSet<>();
+        Set<Integer> seenSkillBearingDepths = new HashSet<>();
+        Map<String, ResourceProvider> routerProviders =
+                resourceProviders.getOrDefault(ResourceType.MODEL_ROUTER, Collections.emptyMap());
+
+        for (Map.Entry<String, Map<String, Object>> entry : routerSkillBindings.entrySet()) {
+            ResourceProvider routerProvider = routerProviders.get(entry.getKey());
+            ResourceDescriptor routerDesc = descriptorOf(routerProvider);
+            if (routerDesc == null || routerDesc.getInitialArguments() == null) {
+                continue;
+            }
+            Object rawCandidates = routerDesc.getArgument(ModelRouter.CANDIDATES_KEY);
+            if (!(rawCandidates instanceof List)) {
+                continue;
+            }
+
+            Map<String, Object> binding = entry.getValue();
+            List<String> bindingSkillNames = new ArrayList<>();
+            Object rawBindingSkills = binding.get("skills");
+            if (rawBindingSkills instanceof List) {
+                for (Object item : (List<?>) rawBindingSkills) {
+                    if (item instanceof String) {
+                        bindingSkillNames.add((String) item);
+                    }
+                }
+            }
+            List<SkillSourceSpec> bindingSkillSources =
+                    BaseChatModelSetup.toSkillSourceSpecs(binding.get("skills_sources"));
+            if (bindingSkillNames.isEmpty() && bindingSkillSources.isEmpty()) {
+                continue;
+            }
+
+            for (Object rawCandidate : (List<?>) rawCandidates) {
+                if (!(rawCandidate instanceof String)) {
+                    continue;
+                }
+                String candidateName = (String) rawCandidate;
+                ResourceDescriptor baseDesc = null;
+                Map<String, ResourceProvider> chatProviders =
+                        resourceProviders.getOrDefault(
+                                ResourceType.CHAT_MODEL, Collections.emptyMap());
+                ResourceProvider existing = chatProviders.get(candidateName);
+                if (existing != null) {
+                    baseDesc = descriptorOf(existing);
+                } else if (routerProviders.containsKey(candidateName)) {
+                    // Local MODEL_ROUTER shadows <root>, matching ResourceCache.
+                    continue;
+                } else if (InternalSubagentCompilationHelper.hasAncestors()) {
+                    InternalSubagentCompilationHelper.CandidateLookupResult lookup =
+                            InternalSubagentCompilationHelper.lookupRootCandidate(candidateName);
+                    if (lookup.isFound()) {
+                        baseDesc = lookup.getDescriptor();
+                        InternalSubagentCompilationHelper.AncestorFrame ownerFrame =
+                                lookup.getOwnerFrame();
+                        if (seenAllDepths.add(ownerFrame.getDepth())) {
+                            localizedAllOwners.add(ownerFrame);
+                        }
+                        if (descriptorHasSkills(baseDesc)
+                                && seenSkillBearingDepths.add(ownerFrame.getDepth())) {
+                            localizedSkillBearingOwners.add(ownerFrame);
+                        }
+                    }
+                }
+                if (baseDesc == null) {
+                    continue;
+                }
+
+                Map<String, Object> clonedArgs =
+                        baseDesc.getInitialArguments() == null
+                                ? new HashMap<>()
+                                : new HashMap<>(baseDesc.getInitialArguments());
+                if (!bindingSkillNames.isEmpty()) {
+                    LinkedHashSet<String> mergedSkills = new LinkedHashSet<>();
+                    Object existingSkills = clonedArgs.get("skills");
+                    if (existingSkills instanceof List) {
+                        for (Object item : (List<?>) existingSkills) {
+                            if (item instanceof String) {
+                                mergedSkills.add((String) item);
+                            }
+                        }
+                    }
+                    mergedSkills.addAll(bindingSkillNames);
+                    clonedArgs.put("skills", new ArrayList<>(mergedSkills));
+                }
+                if (!bindingSkillSources.isEmpty()) {
+                    LinkedHashSet<SkillSourceSpec> mergedSources =
+                            new LinkedHashSet<>(
+                                    BaseChatModelSetup.toSkillSourceSpecs(
+                                            clonedArgs.get("skills_sources")));
+                    mergedSources.addAll(bindingSkillSources);
+                    clonedArgs.put("skills_sources", new ArrayList<>(mergedSources));
+                }
+
+                ResourceDescriptor augmented =
+                        ResourceDescriptor.fromJson(
+                                baseDesc.getLanguage(),
+                                baseDesc.getModule(),
+                                baseDesc.getClazz(),
+                                clonedArgs);
+                addResourceProvider(
+                        createDescriptorResourceProvider(
+                                candidateName, ResourceType.CHAT_MODEL, augmented));
+            }
+        }
     }
 
     private void addBuiltInTools() {
@@ -681,8 +948,9 @@ public class AgentPlan implements Serializable {
      * <p>{@code LoadSkillTool} lives in the runtime module and is referenced by FQN string to avoid
      * a reverse dependency.
      */
-    private void addSkills(Map<String, Skills> skillsObjects) throws Exception {
-        if (skillsObjects.isEmpty()) {
+    private void addSkills(Map<String, Skills> skillsObjects, List<SkillSourceSpec> prependSources)
+            throws Exception {
+        if (skillsObjects.isEmpty() && prependSources.isEmpty()) {
             return;
         }
 
@@ -694,10 +962,11 @@ public class AgentPlan implements Serializable {
                                 "org.apache.flink.agents.runtime.skill.LoadSkillTool",
                                 new HashMap<>())));
 
-        // Merge sources in insertion order: @Skills methods (sorted by name) →
-        // environment resources → agent resources. Later sources win on duplicate
+        // Merge sources in insertion order: inherited ancestor sources (when localizing
+        // skill-bearing candidates or combining skillNames + Skills) → @Skills methods (sorted
+        // by name) → environment resources → agent resources. Later sources win on duplicate
         // skill names, matching Python's level-aware precedence.
-        LinkedHashSet<SkillSourceSpec> sources = new LinkedHashSet<>();
+        LinkedHashSet<SkillSourceSpec> sources = new LinkedHashSet<>(prependSources);
         for (String key : skillsObjects.keySet()) {
             sources.addAll(skillsObjects.get(key).getSources());
         }
@@ -1158,7 +1427,7 @@ public class AgentPlan implements Serializable {
         if (judgeDescriptor == null || judgeDescriptor.getInitialArguments() == null) {
             return;
         }
-        for (String binding : new String[] {"prompt", "tools", "skills"}) {
+        for (String binding : new String[] {"prompt", "tools", "skills", "skills_sources"}) {
             Object bound = judgeDescriptor.getArgument(binding);
             boolean present =
                     bound != null

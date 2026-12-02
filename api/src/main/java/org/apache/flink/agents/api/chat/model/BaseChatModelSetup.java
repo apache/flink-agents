@@ -32,6 +32,7 @@ import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.skills.SkillSourceSpec;
 import org.apache.flink.agents.api.skills.Skills;
 import org.apache.flink.agents.api.tools.Tool;
+import org.apache.flink.annotation.Internal;
 import org.apache.flink.annotation.VisibleForTesting;
 import org.apache.flink.util.Preconditions;
 
@@ -186,7 +187,8 @@ public abstract class BaseChatModelSetup extends Resource {
      * List<SkillSourceSpec>} then fails with a {@link ClassCastException}. Re-typing each element
      * at the read point keeps the marker usable across serialization boundaries.
      */
-    private static List<SkillSourceSpec> toSkillSourceSpecs(@Nullable Object raw) {
+    @Internal
+    public static List<SkillSourceSpec> toSkillSourceSpecs(@Nullable Object raw) {
         if (!(raw instanceof List)) {
             return Collections.emptyList();
         }

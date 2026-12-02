@@ -271,7 +271,10 @@ for examples and loading order.
 
 A ReActAgent runs as a child like any other agent. It keeps its own event loop,
 resources and conversation, and it is registered through the same builder. It uses
-only its own prompt and output schema, even when the parent is also a ReActAgent.
+only its own prompt, output schema, and model or model router configuration, even
+when the parent is also a ReActAgent. When configured with `model_router` /
+`modelRouter`, a child `ReActAgent` can reference candidate chat models registered
+on itself, on the execution environment, or inherited from the root agent.
 
 What differs is the input schema. It has to agree with the prompt you gave the child.
 The schema names the arguments, and the prompt turns them into the child's user
