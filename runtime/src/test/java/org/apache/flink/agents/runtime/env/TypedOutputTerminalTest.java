@@ -24,15 +24,20 @@ import org.apache.flink.agents.api.EventType;
 import org.apache.flink.agents.api.agents.Agent;
 import org.apache.flink.agents.api.annotation.Action;
 import org.apache.flink.agents.api.context.RunnerContext;
+import org.apache.flink.agents.runtime.operator.ActionExecutionOperatorFactory;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
+import org.apache.flink.configuration.Configuration;
+import org.apache.flink.configuration.PipelineOptions;
 import org.apache.flink.streaming.api.datastream.DataStream;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
+import org.apache.flink.streaming.api.transformations.OneInputTransformation;
 import org.apache.flink.table.api.Table;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Tests for the typed output terminals of the remote {@link AgentBuilder}: the {@code
@@ -69,7 +74,14 @@ class TypedOutputTerminalTest {
     }
 
     private static AgentBuilder appliedBuilder() {
-        StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
+        return appliedBuilder(true);
+    }
+
+    private static AgentBuilder appliedBuilder(boolean genericTypesEnabled) {
+        StreamExecutionEnvironment env =
+                StreamExecutionEnvironment.getExecutionEnvironment(
+                        new Configuration()
+                                .set(PipelineOptions.GENERIC_TYPES, genericTypesEnabled));
         env.setParallelism(1);
         AgentsExecutionEnvironment agentsEnv =
                 AgentsExecutionEnvironment.getExecutionEnvironment(env);
@@ -141,6 +153,29 @@ class TypedOutputTerminalTest {
         // Neither terminal welds its type onto the shared raw stream, which stays unrestricted.
         assertThat(raw.getType()).isEqualTo(rawTypeBefore);
         assertThat(builder.toDataStream()).isSameAs(raw);
+    }
+
+    @Test
+    void genericTypesDisabledDeclaresTheTypeOnTheAgentOperator() {
+        AgentBuilder builder = appliedBuilder(false);
+
+        DataStream<Integer> typed = builder.toDataStream(Integer.class);
+
+        assertThat(typed.getType()).isEqualTo(TypeInformation.of(Integer.class));
+        assertThat(typed.getTransformation())
+                .isInstanceOfSatisfying(
+                        OneInputTransformation.class,
+                        transform ->
+                                assertThat(transform.getOperatorFactory())
+                                        .isInstanceOf(ActionExecutionOperatorFactory.class));
+        assertThat(builder.toDataStream(Integer.class)).isSameAs(typed);
+        assertThatThrownBy(() -> builder.toDataStream(String.class))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("already declared");
+        assertThatThrownBy(builder::toDataStream)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Untyped agent output");
+        assertThat(typed.getExecutionEnvironment().getStreamGraph()).isNotNull();
     }
 
     @Test

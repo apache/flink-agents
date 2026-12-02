@@ -121,7 +121,7 @@ public class RemoteExecutionEnvironment extends AgentsExecutionEnvironment {
 
         private AgentPlan agentPlan;
         private @Nullable String agentUid;
-        private DataStream<Object> outputDataStream;
+        private DataStream<?> outputDataStream;
 
         // Constructor for DataStream input
         public RemoteAgentBuilder(
@@ -226,39 +226,56 @@ public class RemoteExecutionEnvironment extends AgentsExecutionEnvironment {
                 throw new IllegalStateException("Must apply agent before calling toDataStream");
             }
 
-            if (outputDataStream == null) {
-                if (keySelector != null) {
-                    outputDataStream =
-                            CompileUtils.connectToAgent(
-                                    inputDataStream, keySelector, agentPlan, agentUid);
-                } else if (inputDataStream instanceof KeyedStream) {
-                    // An already-keyed input carries its business key; connect through the
-                    // keyed-stream path to preserve that key, instead of replacing it with a
-                    // pass-through selector that would split a session across its messages.
-                    outputDataStream =
-                            CompileUtils.connectToAgent(
-                                    (KeyedStream<T, ?>) inputDataStream, agentPlan, agentUid);
-                } else {
-                    // Without a key selector there is no business key to key the agent by;
-                    // keying by the whole record would silently split sessions, so require
-                    // the caller to pass a keyed stream or a selector, as documented.
-                    throw new IllegalArgumentException(
-                            "A key selector must be provided when the input DataStream is not"
-                                    + " keyed; pass a KeyedStream or a key selector to"
-                                    + " fromDataStream.");
-                }
+            if (env.getConfig().getSerializerConfig().hasGenericTypesDisabled()) {
+                throw new IllegalStateException(
+                        "Untyped agent output requires Flink generic types. "
+                                + "Use toDataStream(TypeInformation) to declare the output type.");
             }
 
-            return outputDataStream;
+            if (outputDataStream == null) {
+                outputDataStream = CompileUtils.connectToAgent(keyedInput(), agentPlan, agentUid);
+            }
+            return (DataStream<Object>) outputDataStream;
+        }
+
+        @SuppressWarnings("unchecked")
+        private KeyedStream<T, ?> keyedInput() {
+            if (keySelector != null) {
+                return inputDataStream.keyBy(keySelector);
+            }
+            if (inputDataStream instanceof KeyedStream) {
+                return (KeyedStream<T, ?>) inputDataStream;
+            }
+            throw new IllegalArgumentException(
+                    "A key selector must be provided when the input DataStream is not keyed; "
+                            + "pass a KeyedStream or a key selector to fromDataStream.");
         }
 
         @Override
+        @SuppressWarnings("unchecked")
         public <V> DataStream<V> toDataStream(TypeInformation<V> typeInformation) {
-            // Layer a downstream conversion operator on the shared raw stream instead of
-            // retyping it, so the raw Object view stays unrestricted and heterogeneous output
-            // remains available through toDataStream(). Each call is independent, so several
-            // typed views of different types can coexist on one execution.
-            return toDataStream().map(new OutputCaster<V>()).returns(typeInformation);
+            if (!env.getConfig().getSerializerConfig().hasGenericTypesDisabled()) {
+                return toDataStream().map(new OutputCaster<V>()).returns(typeInformation);
+            }
+            if (agentPlan == null) {
+                throw new IllegalStateException("Must apply agent before calling toDataStream");
+            }
+
+            // Generic types are disabled, so the agent operator itself needs the declared type.
+            if (outputDataStream == null) {
+                typeInformation.createSerializer(env.getConfig().getSerializerConfig());
+                outputDataStream =
+                        CompileUtils.connectToAgent(
+                                keyedInput(), agentPlan, typeInformation, agentUid);
+            } else if (!outputDataStream.getType().equals(typeInformation)) {
+                throw new IllegalStateException(
+                        "The agent output type was already declared as "
+                                + outputDataStream.getType()
+                                + "; requested "
+                                + typeInformation
+                                + ".");
+            }
+            return (DataStream<V>) outputDataStream;
         }
 
         @Override
