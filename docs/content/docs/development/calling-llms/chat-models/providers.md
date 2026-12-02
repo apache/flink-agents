@@ -1170,13 +1170,6 @@ differ from the Chat Completions integration above, even when both connect to Op
 
 {{< /tabs >}}
 
-`max_output_tokens` is the [Responses API](https://developers.openai.com/api/reference/resources/responses/methods/create)
-output limit. It counts visible output tokens and reasoning tokens together.
-Java and YAML configurations use this name. A `max_tokens` argument is not read
-and is not sent. Flink Agents 0.x configuration may change without a
-compatibility alias; see
-[Preview Status]({{< ref "docs/get-started/overview#preview-status" >}}).
-
 ##### Usage Example
 
 {{< tabs "OpenAI Responses API Usage Example" >}}
