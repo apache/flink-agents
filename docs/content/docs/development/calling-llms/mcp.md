@@ -69,7 +69,7 @@ public class ReviewAnalysisAgent extends Agent {
     public static ResourceDescriptor myMcp() {
         return ResourceDescriptor.Builder.newBuilder(ResourceName.MCP_SERVER)
                     .addInitialArgument("endpoint", MCP_ENDPOINT)
-                    .addInitialArgument("timeout", 30)
+                    .addInitialArgument("timeout", Duration.ofSeconds(30))
                     .build();
     }
 }
@@ -84,6 +84,8 @@ public class ReviewAnalysisAgent extends Agent {
   - In Java, use `@MCPServer`.
 - Use the builder pattern in Java to configure the MCP server with endpoint, timeout, headers, and authentication
 
+`timeout` (default `30 s`) and Python's `sse_read_timeout` (default `5 min`) accept positive values in [duration format]({{< ref "docs/operations/configuration#duration-values" >}}). Integers and unitless integer strings are interpreted as milliseconds.
+
 ### Authentication
 
 MCP servers can be configured with authentication:
@@ -92,19 +94,26 @@ MCP servers can be configured with authentication:
 
 {{< tab "Python" >}}
 ```python
+from flink_agents.integrations.mcp.auth import (
+    ApiKeyAuth,
+    BasicAuth,
+    BearerTokenAuth,
+)
+
 @mcp_server
 @staticmethod
 def authenticated_mcp_server() -> ResourceDescriptor:
     """Connect to MCP server with authentication."""
-    return ResourceDescriptor(clazz=ResourceName.MCP_SERVER, 
+    # Using Bearer Token Authentication
+    return ResourceDescriptor(clazz=ResourceName.MCP_SERVER,
                               endpoint="http://api.example.com/mcp",
-                              headers={"Authorization": "Bearer your-token"})
+                              auth=BearerTokenAuth(token="your-oauth-token"))
+
     # Or using Basic Authentication
-    # credentials = base64.b64encode(b"username:password").decode("ascii")
-    # headers={"Authorization": f"Basic {credentials}"}
+    # auth=BasicAuth(username="username", password="password")
 
     # Or using API Key Authentication
-    # headers={"X-API-Key": "your-api-key"}
+    # auth=ApiKeyAuth(header_name="X-API-Key", api_key="your-api-key")
 ```
 {{< /tab >}}
 
@@ -115,7 +124,7 @@ public static ResourceDescriptor authenticatedMcpServer() {
     // Using Bearer Token Authentication
     return ResourceDescriptor.Builder.newBuilder(ResourceName.MCP_SERVER)
                     .addInitialArgument("endpoint", "http://api.example.com/mcp")
-                    .addInitialArgument("timeout", 30)
+                    .addInitialArgument("timeout", Duration.ofSeconds(30))
                     .addInitialArgument("auth", new BearerTokenAuth("your-oauth-token"))
                     .build();
 
@@ -134,6 +143,48 @@ public static ResourceDescriptor authenticatedMcpServer() {
 - `BearerTokenAuth` - For OAuth 2.0 and JWT tokens
 - `BasicAuth` - For username/password authentication
 - `ApiKeyAuth` - For API key authentication via custom headers
+- `CustomAuth` (Python only) - For any other `httpx.Auth`, such as the MCP SDK's `OAuthClientProvider`
+
+A Python MCP server stores `auth` in the agent plan as plain JSON, using the
+same field names as the Java classes. In YAML, give a Python server's `auth` as
+a mapping with an `authType` key:
+
+```yaml
+mcp_servers:
+  - name: my_mcp
+    clazz: mcp
+    endpoint: http://api.example.com/mcp
+    auth:
+      authType: bearer        # or: basic (username, password),
+      token: your-oauth-token #     api_key (headerName, apiKey)
+```
+
+In Python, `CustomAuth` names a factory as `<module>:<qualname>` plus JSON
+keyword arguments. The factory must be importable where the agent runs:
+
+```python
+# my_pkg/auth.py
+import httpx
+from mcp.client.auth import OAuthClientProvider
+
+def make_oauth(server_url: str) -> httpx.Auth:
+    return OAuthClientProvider(server_url=server_url, ...)
+
+# In the agent
+from flink_agents.integrations.mcp.auth import CustomAuth
+
+auth=CustomAuth(factory="my_pkg.auth:make_oauth",
+                arguments={"server_url": "https://mcp.example.com/mcp"})
+```
+
+- The factory is imported and called when the server first connects, so it must
+  name trusted code, like a resource's `clazz`.
+- Each MCP server instance calls the factory once and reuses the returned
+  `httpx.Auth` for its later connections. Parallel subtasks build their own
+  instances, possibly in different processes, so an OAuth provider that should
+  not authorize once per subtask needs token storage outside the process.
+- A string `auth` value, or an `httpx.Auth` instance passed directly, is
+  rejected.
 
 ### Retries
 
@@ -142,18 +193,18 @@ Remote calls to an MCP server (listing/calling tools and prompts) are retried wi
 | Argument           | Default | Description                                          |
 |--------------------|---------|------------------------------------------------------|
 | `maxRetries`       | 3       | Maximum number of retries for a failed remote call.  |
-| `initialBackoffMs` | 100     | Initial backoff before the first retry, in milliseconds. |
-| `maxBackoffMs`     | 10000   | Upper bound for the backoff between retries, in milliseconds. |
+| `initialBackoff` | `100 ms` | Initial retry delay in [duration format]({{< ref "docs/operations/configuration#duration-values" >}}). Integers and unitless integer strings are interpreted as milliseconds. |
+| `maxBackoff` | `10 s` | Maximum retry delay in [duration format]({{< ref "docs/operations/configuration#duration-values" >}}). Integers and unitless integer strings are interpreted as milliseconds. |
 
 ```java
 @MCPServer
 public static ResourceDescriptor myMcp() {
     return ResourceDescriptor.Builder.newBuilder(ResourceName.MCP_SERVER)
                 .addInitialArgument("endpoint", MCP_ENDPOINT)
-                .addInitialArgument("timeout", 30)
+                .addInitialArgument("timeout", Duration.ofSeconds(30))
                 .addInitialArgument("maxRetries", 5)
-                .addInitialArgument("initialBackoffMs", 200)
-                .addInitialArgument("maxBackoffMs", 10000)
+                .addInitialArgument("initialBackoff", Duration.ofMillis(200))
+                .addInitialArgument("maxBackoff", Duration.ofSeconds(10))
                 .build();
 }
 ```
@@ -204,7 +255,7 @@ public class ReviewAnalysisAgent extends Agent {
     public static ResourceDescriptor myMcp() {
         return ResourceDescriptor.Builder.newBuilder(ResourceName.MCP_SERVER)
                     .addInitialArgument("endpoint", "http://127.0.0.1:8000/mcp")
-                    .addInitialArgument("timeout", 30)
+                    .addInitialArgument("timeout", Duration.ofSeconds(30))
                     .build();
     }
 
@@ -228,6 +279,7 @@ public class ReviewAnalysisAgent extends Agent {
 **Key points:**
 - All tools and prompts from the MCP server are automatically registered.
 - Reference MCP prompts and tools by their names, like reference [local prompt]({{< ref "docs/development/calling-llms/prompts#using-prompts-in-agents" >}}) and [function tool]({{< ref "docs/development/calling-llms/tool_use#define-tool-as-static-method-in-agent-class" >}}) .
+- An MCP tool's result reaches the model as text and media blocks, in order. Images and audio become image and audio blocks; a blob resource becomes an image, audio, video or document block according to its media type, and one without a media type fails the tool call. Media requires an integration that accepts it in tool results; see [Representing media returned by tools]({{< ref "docs/development/calling-llms/tool_use#representing-media-returned-by-tools" >}}).
 
 ## Appendix
 

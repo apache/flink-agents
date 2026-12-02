@@ -16,27 +16,26 @@
 # limitations under the License.
 #################################################################################
 import asyncio
-import base64
 from abc import ABC
 from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import timedelta
 from typing import Any, AsyncIterator, Dict, List, Mapping
 from urllib.parse import urlparse
 
-import cloudpickle
 import httpx
 from mcp.client.session import ClientSession
-from mcp.client.streamable_http import streamablehttp_client
+from mcp.client.streamable_http import streamable_http_client
 from mcp.types import PromptArgument, TextContent
 from pydantic import (
     ConfigDict,
     Field,
-    field_serializer,
-    model_validator,
+    PrivateAttr,
+    field_validator,
 )
 from typing_extensions import override
 
-from flink_agents.api.chat_message import ChatMessage, MessageRole
+from flink_agents.api.chat_message import ChatMessage, DataContentBlock, MessageRole
+from flink_agents.api.duration import parse_duration
 from flink_agents.api.prompts.prompt import Prompt
 from flink_agents.api.resource import Resource, ResourceType
 from flink_agents.api.tools import ToolExecutionMetadataProvider, ToolResponse
@@ -44,7 +43,8 @@ from flink_agents.api.tools.tool import Tool, ToolMetadata, ToolType
 from flink_agents.api.trace import (
     ToolExecutionMetadataKeys,
 )
-from flink_agents.integrations.mcp.utils import extract_mcp_content_item
+from flink_agents.integrations.mcp.auth import AnyMCPAuth, MCPAuth
+from flink_agents.integrations.mcp.utils import to_content_block
 
 
 class MCPTool(Tool, ToolExecutionMetadataProvider):
@@ -71,9 +71,10 @@ class MCPTool(Tool, ToolExecutionMetadataProvider):
             )
 
         try:
-            return asyncio.run(
+            blocks = asyncio.run(
                 self.mcp_server.call_tool_async(self.metadata.name, *args, **kwargs)
             )
+            return ToolResponse.success(blocks, tool_name=self.metadata.name)
         except Exception as e:
             return ToolResponse.error(
                 f"Error calling MCP tool '{self.metadata.name}': {e}",
@@ -116,12 +117,11 @@ class MCPPrompt(Prompt):
 
         arguments = {}
         for argument in self.prompt_arguments:
-            if argument.required:
-                if argument.name in kwargs:
-                    arguments[argument.name] = kwargs[argument.name]
-                else:
-                    msg = f"Missing required argument {argument.name}"
-                    raise RuntimeError(msg)
+            if argument.name in kwargs:
+                arguments[argument.name] = kwargs[argument.name]
+            elif argument.required:
+                msg = f"Missing required argument {argument.name}"
+                raise RuntimeError(msg)
         return arguments
 
     @override
@@ -130,18 +130,22 @@ class MCPPrompt(Prompt):
 
         Returns a text representation of the prompt.
         """
-        text = "\n".join(message.text for message in self.format_messages(**arguments))
+        text = "\n".join(
+            message.text for message in self.format_messages(variables=arguments)
+        )
         return text
 
     @override
     def format_messages(
-        self, role: MessageRole = MessageRole.SYSTEM, **arguments: str
+        self,
+        role: MessageRole = MessageRole.SYSTEM,
+        variables: Mapping[str, str] | None = None,
     ) -> List[ChatMessage]:
         """Get the prompt from the MCP server with optional arguments.
 
         Returns a list of messages formatted according to the MCP server.
         """
-        arguments = self._check_arguments(**arguments)
+        arguments = self._check_arguments(**(variables or {}))
         return self.mcp_server.get_prompt(self.name, arguments)
 
     @override
@@ -164,26 +168,53 @@ class MCPServer(Resource, ABC):
     # HTTP connection parameters
     endpoint: str
     headers: Dict[str, Any] | None = None
-    timeout: int = 30
-    sse_read_timeout: int = 60 * 5
-    auth: httpx.Auth | None = None
+    timeout: timedelta = timedelta(seconds=30)
+    sse_read_timeout: timedelta = timedelta(minutes=5)
+    auth: AnyMCPAuth | None = None
 
     session: ClientSession = Field(default=None, exclude=True)
     connection_context: AsyncExitStack = Field(default=None, exclude=True)
 
-    @field_serializer("auth")
-    def __serialize_auth(self, auth: httpx.Auth | None) -> str | None:
-        if auth is None:
-            return auth
-        return base64.b64encode(cloudpickle.dumps(auth)).decode()
+    # The httpx.Auth built from ``auth``, kept so that every connection of this
+    # server shares it: an OAuth provider keeps its tokens between connections.
+    _httpx_auth: tuple[MCPAuth, httpx.Auth] | None = PrivateAttr(default=None)
 
-    @model_validator(mode="before")
-    def __custom_deserialize(self) -> "MCPServer":
-        if "auth" in self:
-            auth = self["auth"]
-            if auth and isinstance(auth, str):
-                self["auth"] = cloudpickle.loads(base64.b64decode(auth))
-        return self
+    @field_validator("timeout", "sse_read_timeout", mode="before")
+    @classmethod
+    def validate_timeout(cls, value: Any) -> timedelta:
+        """Parse a positive MCP timeout."""
+        duration = parse_duration(value)
+        if duration <= timedelta(0):
+            msg = "timeout must be a positive duration."
+            raise ValueError(msg)
+        return duration
+
+    @field_validator("auth", mode="before")
+    @classmethod
+    def validate_auth(cls, value: Any) -> Any:
+        """Reject auth values that are not an auth configuration.
+
+        Raises:
+            TypeError: If ``value`` is a string or an ``httpx.Auth`` instance.
+                Pydantic passes a TypeError through unchanged, so the message
+                never repeats the value, which may hold a credential.
+        """
+        if isinstance(value, str):
+            msg = (
+                "auth must be an auth configuration (BasicAuth, BearerTokenAuth, "
+                "ApiKeyAuth or CustomAuth) or a mapping with an 'authType' key, "
+                "not a string. Pickled auth values are no longer supported."
+            )
+            raise TypeError(msg)
+        if isinstance(value, httpx.Auth):
+            msg = (
+                f"auth must be an auth configuration, not an httpx.Auth instance "
+                f"({type(value).__name__}). Use BasicAuth, BearerTokenAuth or "
+                f"ApiKeyAuth, or CustomAuth with a factory that returns the "
+                f"httpx.Auth."
+            )
+            raise TypeError(msg)
+        return value
 
     @classmethod
     @override
@@ -198,6 +229,29 @@ class MCPServer(Resource, ABC):
         except Exception:
             return False
 
+    def _get_httpx_auth(self) -> httpx.Auth | None:
+        """Build the httpx.Auth for ``auth`` on first use and reuse it after."""
+        if self.auth is None:
+            return None
+        if self._httpx_auth is None or self._httpx_auth[0] is not self.auth:
+            self._httpx_auth = (self.auth, self.auth.to_httpx_auth())
+        return self._httpx_auth[1]
+
+    def _create_http_client(self) -> httpx.AsyncClient:
+        """Create the HTTP client for one connection."""
+        return httpx.AsyncClient(
+            headers=self.headers,
+            timeout=httpx.Timeout(
+                self.timeout.total_seconds(),
+                read=self.sse_read_timeout.total_seconds(),
+            ),
+            auth=self._get_httpx_auth(),
+            # mcp 1.24 to 1.29 follow redirects through the client, as their
+            # deprecated ``streamablehttp_client`` did. mcp 1.30 follows
+            # same-origin redirects itself and ignores this setting.
+            follow_redirects=True,
+        )
+
     @asynccontextmanager
     async def _get_session(self) -> AsyncIterator[ClientSession]:
         """Get or create an MCP client session using the official SDK's streamable
@@ -207,19 +261,17 @@ class MCPServer(Resource, ABC):
             msg = f"Invalid HTTP endpoint: {self.endpoint}"
             raise ValueError(msg)
 
+        http_client = self._create_http_client()
         async with (
-            streamablehttp_client(
-                url=self.endpoint,
-                headers=self.headers,
-                timeout=timedelta(seconds=self.timeout),
-                sse_read_timeout=timedelta(seconds=self.sse_read_timeout),
-                auth=self.auth,
-            ) as (read, write, _),
+            http_client,
+            streamable_http_client(self.endpoint, http_client=http_client) as (
+                read,
+                write,
+                _,
+            ),
             # Bound every request by ``timeout``: without it a server that accepts
             # the connection but never answers would hang discovery at startup.
-            ClientSession(
-                read, write, read_timeout_seconds=timedelta(seconds=self.timeout)
-            ) as session,
+            ClientSession(read, write, read_timeout_seconds=self.timeout) as session,
         ):
             await session.initialize()
             yield session
@@ -234,11 +286,17 @@ class MCPServer(Resource, ABC):
         except Exception:
             pass
 
-    async def call_tool_async(self, tool_name: str, *args: Any, **kwargs: Any) -> Any:
+    async def call_tool_async(
+        self, tool_name: str, *args: Any, **kwargs: Any
+    ) -> List[DataContentBlock]:
         """Call a tool on the MCP server asynchronously.
+
+        Returns:
+            The result's content as text and media blocks, in order.
 
         Raises:
             RuntimeError: If the MCP response marks the tool result as an error.
+            ValueError: If an embedded blob resource has no media type.
         """
         async with self._get_session() as session:
             arguments = kwargs if kwargs else (args[0] if args else {})
@@ -246,15 +304,18 @@ class MCPServer(Resource, ABC):
             result = await session.call_tool(
                 tool_name,
                 arguments,
-                read_timeout_seconds=timedelta(seconds=self.timeout),
+                read_timeout_seconds=self.timeout,
             )
 
-        content = [extract_mcp_content_item(item) for item in result.content]
         if result.isError:
-            msg = f"MCP tool '{tool_name}' returned an error: {content}"
+            # Report only the text items, so media payloads stay out of the message.
+            text = "\n".join(
+                item.text for item in result.content if isinstance(item, TextContent)
+            )
+            msg = f"MCP tool '{tool_name}' returned an error: {text}"
             raise RuntimeError(msg)
 
-        return content
+        return [to_content_block(item) for item in result.content]
 
     def list_tools(self) -> List[MCPTool]:
         """List available tool definitions from the MCP server."""

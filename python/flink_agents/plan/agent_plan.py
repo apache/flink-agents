@@ -33,7 +33,6 @@ from flink_agents.api.skills import (
     LOAD_SKILL_TOOL,
     Skills,
 )
-from flink_agents.api.subagent import CALLABLE_NAME_PREFIX
 from flink_agents.api.tools.function_tool import FunctionTool as ApiFunctionTool
 from flink_agents.api.tools.tool import Tool
 from flink_agents.plan import subagent as _subagent
@@ -51,6 +50,7 @@ from flink_agents.plan.resource_provider import (
     PythonSerializableResourceProvider,
     ResourceProvider,
 )
+from flink_agents.plan.subagent_constants import TOOL_NAME_PREFIX
 from flink_agents.plan.tools.bash.bash_tool import BashTool
 from flink_agents.plan.tools.function_tool import FunctionTool
 
@@ -138,6 +138,16 @@ class AgentPlan(BaseModel):
                                         provider
                                     )
                                 )
+        return self
+
+    @model_validator(mode="after")
+    def __validate_restored_routing(self) -> "AgentPlan":
+        # A plan built by from_agent assigns its providers after construction and
+        # validates them there; a plan restored from JSON arrives with them.
+        if self.resource_providers:
+            from flink_agents.plan.routing.validation import validate_routing
+
+            validate_routing(self.resource_providers, allow_java=True)
         return self
 
     @staticmethod
@@ -339,10 +349,10 @@ def _check_tool_name_not_reserved(name: str) -> None:
     registered under the prefix could never be called. Fail clearly at
     plan-construction time rather than at call time.
     """
-    if name.startswith(CALLABLE_NAME_PREFIX):
+    if name.startswith(TOOL_NAME_PREFIX):
         msg = (
             f"Tool name '{name}' must not start with the reserved prefix "
-            f"'{CALLABLE_NAME_PREFIX}', which identifies sub-agent callables."
+            f"'{TOOL_NAME_PREFIX}', which identifies sub-agent callables."
         )
         raise ValueError(msg)
 
@@ -362,6 +372,9 @@ def _get_resource_providers(
             or hasattr(value, "_is_embedding_model_setup")
             or hasattr(value, "_is_embedding_model_connection")
             or hasattr(value, "_is_vector_store")
+            or hasattr(value, "_is_media_model_connection")
+            or hasattr(value, "_is_media_model_setup")
+            or hasattr(value, "_is_rerank_model")
         ):
             if isinstance(value, staticmethod):
                 value = value.__func__
@@ -378,6 +391,9 @@ def _get_resource_providers(
                         "_is_embedding_model_setup": ResourceType.EMBEDDING_MODEL,
                         "_is_embedding_model_connection": ResourceType.EMBEDDING_MODEL_CONNECTION,
                         "_is_vector_store": ResourceType.VECTOR_STORE,
+                        "_is_media_model_connection": ResourceType.MEDIA_MODEL_CONNECTION,
+                        "_is_media_model_setup": ResourceType.MEDIA_MODEL,
+                        "_is_rerank_model": ResourceType.RERANK_MODEL,
                     }.items()
                     if hasattr(value, marker)
                     or hasattr(agent.__class__.__dict__[name], marker)
@@ -491,6 +507,9 @@ def _get_resource_providers(
         ResourceType.EMBEDDING_MODEL,
         ResourceType.EMBEDDING_MODEL_CONNECTION,
         ResourceType.VECTOR_STORE,
+        ResourceType.MEDIA_MODEL_CONNECTION,
+        ResourceType.MEDIA_MODEL,
+        ResourceType.RERANK_MODEL,
     ]:
         for name, descriptor in agent.resources[resource_type].items():
             if (

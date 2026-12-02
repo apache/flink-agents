@@ -35,6 +35,8 @@ import org.apache.flink.agents.runtime.async.ContinuationActionExecutor;
 import org.apache.flink.agents.runtime.async.ContinuationContext;
 import org.apache.flink.agents.runtime.metrics.FlinkAgentsMetricGroupImpl;
 import org.apache.flink.agents.runtime.utils.RuntimeIdentity;
+import org.apache.flink.api.common.serialization.SerializerConfigImpl;
+import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.runtime.metrics.groups.UnregisteredMetricGroups;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -133,7 +135,7 @@ class DecisionModelActionRecoveryTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
-    void asyncCancellationDoesNotPersistAndRecoveryInvokesProviderAgain(boolean interruption)
+    void asyncCancellationLeavesPendingAndRecoveryInvokesProviderAgain(boolean interruption)
             throws Exception {
         BaseDecisionModelSetup model = mock(BaseDecisionModelSetup.class);
         when(model.supportsAsyncExecution()).thenReturn(true);
@@ -159,11 +161,12 @@ class DecisionModelActionRecoveryTest {
         assertThat(Thread.interrupted()).isEqualTo(interruption);
         assertThat(calls).hasValue(1);
         assertThat(interrupted.getPendingEvents()).isEmpty();
-        assertThat(state.getCallResultCount()).isZero();
-        assertThat(persisted.get()).isNull();
+        assertThat(state.getCallResultCount()).isEqualTo(1);
+        assertThat(state.getCallResults().get(0).isPending()).isTrue();
+        assertThat(persisted.get()).isNotNull();
         assertProviderThreads(true);
 
-        ActionState restored = ActionStateSerde.deserialize(ActionStateSerde.serialize(state));
+        ActionState restored = ActionStateSerde.deserialize(persisted.get());
         RunnerContextImpl replay = context(restored, model, true, false);
         runAction(restored.getTaskEvent(), replay);
 
@@ -214,11 +217,26 @@ class DecisionModelActionRecoveryTest {
             }
             JavaRunnerContextImpl asyncContext =
                     new JavaRunnerContextImpl(
-                            metrics, () -> {}, plan, resources, "test-job", executor);
+                            metrics,
+                            () -> {},
+                            plan,
+                            resources,
+                            "test-job",
+                            executor,
+                            TypeInformation.of(Event.class)
+                                    .createSerializer(new SerializerConfigImpl()));
             asyncContext.setContinuationContext(new ContinuationContext());
             context = asyncContext;
         } else {
-            context = new RunnerContextImpl(metrics, () -> {}, plan, resources, "test-job");
+            context =
+                    new RunnerContextImpl(
+                            metrics,
+                            () -> {},
+                            plan,
+                            resources,
+                            "test-job",
+                            TypeInformation.of(Event.class)
+                                    .createSerializer(new SerializerConfigImpl()));
         }
         context.setOutputIdentities(new RuntimeIdentity.OutputIdentityAllocator("test-execution"));
         context.actionName = "decision_model_action";
@@ -231,7 +249,9 @@ class DecisionModelActionRecoveryTest {
                         state,
                         (key, sequence, action, event, current) -> {
                             persisted.set(ActionStateSerde.serialize(current));
-                            if (failAfterPersist) {
+                            if (failAfterPersist
+                                    && current.getCallResults().stream()
+                                            .anyMatch(r -> !r.isPending())) {
                                 throw new IllegalStateException(
                                         "simulated worker failure after persistence");
                             }

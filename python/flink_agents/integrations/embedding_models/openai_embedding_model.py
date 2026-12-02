@@ -236,12 +236,6 @@ class OpenAIEmbeddingModelConnection(BaseEmbeddingModelConnection):
         except TypeError as e:  # pydantic only converts ValueError
             raise ValueError(str(e)) from e
 
-    # A YAML null means the default, as parseRequestTimeout(null) does in Java.
-    @field_validator("request_timeout", mode="before")
-    @classmethod
-    def _default_request_timeout(cls, value: Any) -> Any:
-        return DEFAULT_REQUEST_TIMEOUT if value is None else value
-
     @field_validator("max_retries", mode="before")
     @classmethod
     def _default_max_retries(cls, value: Any) -> Any:
@@ -314,12 +308,6 @@ class OpenAIEmbeddingModelConnection(BaseEmbeddingModelConnection):
         return self.__client
 
     def embed(
-        self, content: EmbeddingContent, **kwargs: Any
-    ) -> list[float] | list[list[float]]:
-        """Generate vectors for one text input or an ordered batch."""
-        return self.embed_with_usage(content, **kwargs).embeddings
-
-    def embed_with_usage(
         self, content: EmbeddingContent, **kwargs: Any
     ) -> EmbeddingResult[list[float] | list[list[float]]]:
         """Generate embeddings and return OpenAI token usage when available.

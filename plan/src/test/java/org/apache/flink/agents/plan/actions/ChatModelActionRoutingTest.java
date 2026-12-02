@@ -20,16 +20,18 @@ package org.apache.flink.agents.plan.actions;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.Event;
 import org.apache.flink.agents.api.agents.AgentExecutionOptions;
+import org.apache.flink.agents.api.agents.ReActLoopBudget;
 import org.apache.flink.agents.api.chat.messages.ChatMessage;
 import org.apache.flink.agents.api.chat.messages.ChatResult;
 import org.apache.flink.agents.api.chat.messages.ImageBlock;
 import org.apache.flink.agents.api.chat.messages.MessageRole;
 import org.apache.flink.agents.api.chat.messages.TextBlock;
+import org.apache.flink.agents.api.chat.messages.TokenUsage;
+import org.apache.flink.agents.api.chat.messages.ToolCallBlock;
 import org.apache.flink.agents.api.chat.messages.ToolResultBlock;
 import org.apache.flink.agents.api.chat.messages.UnsupportedContentBlockException;
 import org.apache.flink.agents.api.chat.model.BaseChatModelSetup;
 import org.apache.flink.agents.api.chat.model.routing.CustomRoutingExecutor;
-import org.apache.flink.agents.api.chat.model.routing.ModelRouter;
 import org.apache.flink.agents.api.chat.model.routing.RoutingContext;
 import org.apache.flink.agents.api.chat.model.routing.RoutingDecision;
 import org.apache.flink.agents.api.chat.model.routing.RoutingStrategy;
@@ -42,6 +44,7 @@ import org.apache.flink.agents.api.context.MemoryObject;
 import org.apache.flink.agents.api.context.MemoryRef;
 import org.apache.flink.agents.api.context.Outcome;
 import org.apache.flink.agents.api.context.RunnerContext;
+import org.apache.flink.agents.api.context.TimerMode;
 import org.apache.flink.agents.api.decision.BaseDecisionModelSetup;
 import org.apache.flink.agents.api.decision.DecisionRequest;
 import org.apache.flink.agents.api.decision.DecisionResult;
@@ -57,14 +60,19 @@ import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.tools.Tool;
 import org.apache.flink.agents.api.tools.ToolResponse;
+import org.apache.flink.agents.api.utils.JacksonMapperFactory;
 import org.apache.flink.agents.plan.AgentConfiguration;
 import org.apache.flink.agents.plan.ChatFixtures;
+import org.apache.flink.agents.plan.routing.ModelRouter;
 import org.apache.flink.agents.plan.routing.ModelRoutingResolver;
 import org.apache.flink.metrics.Counter;
 import org.apache.flink.metrics.Histogram;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -74,8 +82,10 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.CancellationException;
 
+import static org.apache.flink.agents.api.chat.model.routing.ModelRouter.of;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -86,6 +96,8 @@ import static org.mockito.Mockito.when;
 
 /** Integration tests for model routing inside {@link ChatModelAction}. */
 public class ChatModelActionRoutingTest {
+
+    private static final ObjectMapper MAPPER = JacksonMapperFactory.builder().build();
 
     /** An executor that returns a name that is not a candidate (to exercise the abstain path). */
     public static class SelectsUnknownStrategy implements CustomRoutingExecutor {
@@ -108,7 +120,8 @@ public class ChatModelActionRoutingTest {
      */
     static class FakeChatModel extends BaseChatModelSetup {
         private final Deque<Object> outcomes = new ArrayDeque<>();
-        private int callCount;
+        private final Deque<Object> nativeOutcomes = new ArrayDeque<>();
+        int callCount;
         private boolean nativeStructuredOutput;
         private RuntimeException gateFailure;
         private RuntimeException prepareFailure;
@@ -122,6 +135,12 @@ public class ChatModelActionRoutingTest {
         /** Resolves a schema to the native channel; schema-carrying calls answer parseably. */
         FakeChatModel withNativeStructuredOutput() {
             this.nativeStructuredOutput = true;
+            return this;
+        }
+
+        /** Scripts the schema-carrying (finalizing) call's outcomes, as for the loop call. */
+        FakeChatModel withNativeAnswers(Object... outcomes) {
+            Collections.addAll(this.nativeOutcomes, outcomes);
             return this;
         }
 
@@ -161,7 +180,15 @@ public class ChatModelActionRoutingTest {
                 List<Tool> tools,
                 Map<String, Object> modelParams,
                 Object outputSchema) {
+            if (outputSchema == null) return chat(messages, Map.of(), modelParams);
             structuredRequests.add(List.copyOf(messages));
+            Object next = nativeOutcomes.poll();
+            if (next instanceof RuntimeException) {
+                throw (RuntimeException) next;
+            }
+            if (next instanceof ChatResult) {
+                return (ChatResult) next;
+            }
             return ChatFixtures.response("{\"answer\":\"42\"}");
         }
 
@@ -324,6 +351,30 @@ public class ChatModelActionRoutingTest {
         }
 
         @Override
+        public void registerTimer(String timerId, Duration delay, Event event, TimerMode mode) {
+            throw new UnsupportedOperationException(
+                    "Timers are not supported by this test context.");
+        }
+
+        @Override
+        public void registerTimerAt(String timerId, Instant deadline, Event event, TimerMode mode) {
+            throw new UnsupportedOperationException(
+                    "Timers are not supported by this test context.");
+        }
+
+        @Override
+        public void registerEventTimeTimer(String timerId, Instant timestamp, Event event) {
+            throw new UnsupportedOperationException(
+                    "Timers are not supported in this test context");
+        }
+
+        @Override
+        public void cancelTimer(String timerId) {
+            throw new UnsupportedOperationException(
+                    "Timers are not supported by this test context.");
+        }
+
+        @Override
         public void sendEvent(Event event) {
             sentEvents.add(event);
         }
@@ -474,7 +525,7 @@ public class ChatModelActionRoutingTest {
     void routingPersistenceFailurePropagatesWithoutTerminalResponse() throws Exception {
         ModelRouter router =
                 new ModelRouter(
-                        ModelRouter.of("small", "big")
+                        of("small", "big")
                                 .strategy(Strategies.custom(ExplodingStrategy.class))
                                 .defaultModel("small")
                                 .build(),
@@ -528,9 +579,8 @@ public class ChatModelActionRoutingTest {
     @Test
     void restoredChatRequestReachesActionAsConcreteType() throws Exception {
         String wireJson =
-                new ObjectMapper()
-                        .writeValueAsString(
-                                new ChatRequestEvent("small", List.of(ChatMessage.user("hi"))));
+                MAPPER.writeValueAsString(
+                        new ChatRequestEvent("small", List.of(ChatMessage.user("hi"))));
 
         Event restored = Event.fromJson(wireJson);
 
@@ -543,7 +593,7 @@ public class ChatModelActionRoutingTest {
 
     private static ModelRouter router() throws Exception {
         return new ModelRouter(
-                ModelRouter.of("small", "big")
+                of("small", "big")
                         .strategy(Strategies.rules(Map.of("big", "\\b(code|sql)\\b")))
                         .defaultModel("small")
                         .build(),
@@ -630,7 +680,7 @@ public class ChatModelActionRoutingTest {
     void customNonCandidateSelectionAbstainsToDefault() throws Exception {
         ModelRouter router =
                 new ModelRouter(
-                        ModelRouter.of("small", "big")
+                        of("small", "big")
                                 .strategy(Strategies.custom(SelectsUnknownStrategy.class))
                                 .defaultModel("small")
                                 .build(),
@@ -660,7 +710,7 @@ public class ChatModelActionRoutingTest {
     void customNonCandidateSelectionWithoutDefaultUsesFirstCandidate() throws Exception {
         ModelRouter router =
                 new ModelRouter(
-                        ModelRouter.of("small", "big")
+                        of("small", "big")
                                 .strategy(Strategies.custom(SelectsUnknownStrategy.class))
                                 .build(),
                         null);
@@ -681,7 +731,7 @@ public class ChatModelActionRoutingTest {
         // No default model configured; on abstain the router falls back to the first candidate.
         ModelRouter router =
                 new ModelRouter(
-                        ModelRouter.of("small", "big")
+                        of("small", "big")
                                 .strategy(Strategies.rules(Map.of("big", "\\bsql\\b")))
                                 .build(),
                         null);
@@ -700,7 +750,7 @@ public class ChatModelActionRoutingTest {
     void llmJudgeVerdictRoutesToNamedCandidate() throws Exception {
         ModelRouter router =
                 new ModelRouter(
-                        ModelRouter.of("small", "big")
+                        of("small", "big")
                                 .describe("big", "code and sql")
                                 .strategy(Strategies.llm("judge"))
                                 .defaultModel("small")
@@ -738,7 +788,7 @@ public class ChatModelActionRoutingTest {
     void llmJudgeUnparseableVerdictAbstainsToDefault() throws Exception {
         ModelRouter router =
                 new ModelRouter(
-                        ModelRouter.of("small", "big")
+                        of("small", "big")
                                 .strategy(Strategies.llm("judge"))
                                 .defaultModel("small")
                                 .build(),
@@ -766,7 +816,7 @@ public class ChatModelActionRoutingTest {
         // A hijacked or hallucinating judge cannot steer routing outside the declared candidates.
         ModelRouter router =
                 new ModelRouter(
-                        ModelRouter.of("small", "big")
+                        of("small", "big")
                                 .strategy(Strategies.llm("judge"))
                                 .defaultModel("small")
                                 .build(),
@@ -808,7 +858,7 @@ public class ChatModelActionRoutingTest {
         when(judgeMetricGroup.getCounter("retryWaitMs")).thenReturn(retryWaitMs);
         ModelRouter router =
                 new ModelRouter(
-                        ModelRouter.of("small", "big")
+                        of("small", "big")
                                 .strategy(Strategies.llm("judge"))
                                 .defaultModel("small")
                                 .build(),
@@ -843,7 +893,7 @@ public class ChatModelActionRoutingTest {
         try {
             router =
                     new ModelRouter(
-                            ModelRouter.of("small", "big")
+                            of("small", "big")
                                     .strategy(Strategies.llm("judge"))
                                     .defaultModel("small")
                                     .build(),
@@ -866,7 +916,7 @@ public class ChatModelActionRoutingTest {
     void llmJudgeExhaustedRetriesFailsRequest() throws Exception {
         ModelRouter router =
                 new ModelRouter(
-                        ModelRouter.of("small", "big")
+                        of("small", "big")
                                 .strategy(Strategies.llm("judge"))
                                 .defaultModel("small")
                                 .build(),
@@ -910,7 +960,7 @@ public class ChatModelActionRoutingTest {
     void routedRequestUsesRoutedDurableCallIds() throws Exception {
         ModelRouter router =
                 new ModelRouter(
-                        ModelRouter.of("small", "big")
+                        of("small", "big")
                                 .strategy(Strategies.rules(Map.of("big", "\\bsql\\b")))
                                 .defaultModel("small")
                                 .build(),
@@ -942,7 +992,7 @@ public class ChatModelActionRoutingTest {
     void routedNativeSchemaRequestExtendsTheCandidateDurableCallId() throws Exception {
         ModelRouter router =
                 new ModelRouter(
-                        ModelRouter.of("small", "big")
+                        of("small", "big")
                                 .strategy(Strategies.rules(Map.of("big", "\\bsql\\b")))
                                 .defaultModel("small")
                                 .build(),
@@ -975,10 +1025,44 @@ public class ChatModelActionRoutingTest {
     }
 
     @Test
+    void softFinalizationPreservesCandidateFallbackAndDistinctCallIds() throws Exception {
+        ModelRouter router =
+                new ModelRouter(
+                        org.apache.flink.agents.api.chat.model.routing.ModelRouter.of(
+                                        "small", "big")
+                                .strategy(Strategies.rules(Map.of("big", "sql")))
+                                .defaultModel("small")
+                                .fallback(true)
+                                .build(),
+                        null);
+        FakeRunnerContext ctx =
+                new FakeRunnerContext(router)
+                        .withRetryBudget(0, 0)
+                        .register(
+                                "big", new FakeChatModel(new IllegalStateException("unavailable")))
+                        .register(
+                                "small", new FakeChatModel(ChatFixtures.response("final answer")));
+        ChatRequestEvent request =
+                new ChatRequestEvent(
+                        "router", List.of(ChatMessage.user("write sql")), Map.of(), null);
+        ReActLoopBudgetUtils.saveBudgetState(
+                ctx.getSensoryMemory(), request.getId(), Map.of("turns_left", 0L, "mode", "SOFT"));
+        ChatModelAction.processChatRequestOrToolResponse(request, ctx);
+        assertThat(ctx.resolvedChatModels).containsExactly("big", "small");
+        assertThat(ctx.durableCallIds)
+                .containsExactly(
+                        "route:router", "chat:router:big:final", "chat:router:small:final");
+        assertThat(ctx.chatResponse().isFailed()).isFalse();
+        assertThat(ctx.chatResponse().getResponse().getText()).isEqualTo("final answer");
+        assertThat(ReActLoopBudgetUtils.getBudgetState(ctx.getSensoryMemory(), request.getId()))
+                .isNull();
+    }
+
+    @Test
     void gateFailureFallsBackToTheNextCandidate() throws Exception {
         ModelRouter router =
                 new ModelRouter(
-                        ModelRouter.of("small", "big")
+                        of("small", "big")
                                 .strategy(Strategies.rules(Map.of("big", "\\bsql\\b")))
                                 .defaultModel("small")
                                 .fallback(true)
@@ -1017,7 +1101,7 @@ public class ChatModelActionRoutingTest {
 
         ModelRouter router =
                 new ModelRouter(
-                        ModelRouter.of("small", "big")
+                        of("small", "big")
                                 .strategy(Strategies.rules(Map.of("big", "\\bsql\\b")))
                                 .defaultModel("small")
                                 .fallback(true)
@@ -1063,7 +1147,7 @@ public class ChatModelActionRoutingTest {
     void fallsBackToRemainingCandidateWhenSelectedModelFails() throws Exception {
         ModelRouter router =
                 new ModelRouter(
-                        ModelRouter.of("small", "big")
+                        of("small", "big")
                                 .strategy(Strategies.rules(Map.of("big", "\\bsql\\b")))
                                 .defaultModel("small")
                                 .fallback(true)
@@ -1115,7 +1199,7 @@ public class ChatModelActionRoutingTest {
     void fallbackExhaustedReturnsFailure() throws Exception {
         ModelRouter router =
                 new ModelRouter(
-                        ModelRouter.of("small", "big")
+                        of("small", "big")
                                 .strategy(Strategies.rules(Map.of("big", "\\bsql\\b")))
                                 .defaultModel("small")
                                 .fallback(true)
@@ -1142,7 +1226,7 @@ public class ChatModelActionRoutingTest {
         Map<String, Object> context = Map.of("task", "summary", "item_id", "42");
         ModelRouter router =
                 new ModelRouter(
-                        ModelRouter.of("small", "big")
+                        of("small", "big")
                                 .strategy(Strategies.rules(Map.of("big", "\\bsql\\b")))
                                 .defaultModel("small")
                                 .fallback(true)
@@ -1181,7 +1265,7 @@ public class ChatModelActionRoutingTest {
         Map<String, Object> context = Map.of("task", "summary", "item_id", "42");
         ModelRouter router =
                 new ModelRouter(
-                        ModelRouter.of("small", "big")
+                        of("small", "big")
                                 .strategy(Strategies.rules(Map.of("big", "\\bsql\\b")))
                                 .defaultModel("small")
                                 .fallback(true)
@@ -1231,7 +1315,7 @@ public class ChatModelActionRoutingTest {
         // failure must stay inside the fallback loop so "small" still answers.
         ModelRouter router =
                 new ModelRouter(
-                        ModelRouter.of("small", "big")
+                        of("small", "big")
                                 .strategy(Strategies.rules(Map.of("big", "\\bsql\\b")))
                                 .defaultModel("small")
                                 .fallback(true)
@@ -1294,7 +1378,7 @@ public class ChatModelActionRoutingTest {
     void failingCustomExecutorConstructorIsNotPersistedAsTheDecision() throws Exception {
         ModelRouter router =
                 new ModelRouter(
-                        ModelRouter.of("small", "big")
+                        of("small", "big")
                                 .strategy(Strategies.custom(ThrowingCtorExecutor.class))
                                 .defaultModel("small")
                                 .build(),
@@ -1313,7 +1397,7 @@ public class ChatModelActionRoutingTest {
     void strategyFailureIsIgnoredPolicy() throws Exception {
         ModelRouter router =
                 new ModelRouter(
-                        ModelRouter.of("small", "big")
+                        of("small", "big")
                                 .strategy(Strategies.custom(ExplodingStrategy.class))
                                 .defaultModel("small")
                                 .build(),
@@ -1334,7 +1418,7 @@ public class ChatModelActionRoutingTest {
     void strategyFailurePropagatesUnderDefaultPolicy() throws Exception {
         ModelRouter router =
                 new ModelRouter(
-                        ModelRouter.of("small", "big")
+                        of("small", "big")
                                 .strategy(Strategies.custom(ExplodingStrategy.class))
                                 .defaultModel("small")
                                 .build(),
@@ -1352,7 +1436,7 @@ public class ChatModelActionRoutingTest {
     void routesOnceThenReusesSelectedModelAcrossToolRound() throws Exception {
         ModelRouter router =
                 new ModelRouter(
-                        ModelRouter.of("small", "big")
+                        of("small", "big")
                                 .strategy(Strategies.rules(Map.of("big", "\\bsql\\b")))
                                 .defaultModel("small")
                                 .build(),
@@ -1421,7 +1505,7 @@ public class ChatModelActionRoutingTest {
     void routedLoopCleansParkedMetadataWhenToolRoundFails() throws Exception {
         ModelRouter router =
                 new ModelRouter(
-                        ModelRouter.of("small", "big")
+                        of("small", "big")
                                 .strategy(Strategies.rules(Map.of("big", "\\bsql\\b")))
                                 .defaultModel("small")
                                 .build(),
@@ -1614,12 +1698,216 @@ public class ChatModelActionRoutingTest {
         assertThat(selected.lastMessages).isNull();
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"TIME", "TOKEN", "TURN"})
+    void exhaustedHardBudgetStopsBeforeJudge(String limit) throws Exception {
+        FakeChatModel judge = new FakeChatModel();
+        FakeChatModel target = new FakeChatModel();
+        FakeRunnerContext ctx =
+                new FakeRunnerContext(judgeRouter())
+                        .register("judge", judge)
+                        .register("big", target);
+        ChatRequestEvent request = new ChatRequestEvent("router", List.of(ChatMessage.user("hi")));
+        Map<String, Object> state = new HashMap<>(Map.of("mode", "HARD"));
+        if (limit.equals("TIME")) {
+            state.put("started_at_ms", 0L);
+            state.put("max_time_ms", 1L);
+        } else state.put(limit.equals("TOKEN") ? "tokens_left" : "turns_left", 0L);
+        ReActLoopBudgetUtils.saveBudgetState(ctx.getSensoryMemory(), request.getId(), state);
+        ChatModelAction.processChatRequestOrToolResponse(request, ctx);
+        assertThat(judge.callCount).isZero();
+        assertThat(target.callCount).isZero();
+        if (limit.equals("TIME"))
+            assertThat(ctx.durableCallIds).containsExactly("react-loop:budget-admission");
+        else assertThat(ctx.durableCallIds).isEmpty();
+        assertThat(ctx.sentEvents).hasSize(1);
+        assertThat(ctx.chatResponse().getError()).contains(limit + "_BUDGET_EXCEEDED");
+        assertThat(ReActLoopBudgetUtils.getBudgetState(ctx.getSensoryMemory(), request.getId()))
+                .isNull();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"hard", "soft-model", "soft-tools", "route"})
+    void requestFailureClearsOnlyItsRoutingMetadata(String failure) throws Exception {
+        FakeChatModel judge =
+                new FakeChatModel(
+                        failure.equals("route")
+                                ? new IllegalStateException("judge failed")
+                                : ChatFixtures.response("big"));
+        FakeChatModel target =
+                new FakeChatModel(
+                        failure.equals("soft-tools")
+                                ? ChatFixtures.response(
+                                        "",
+                                        List.of(
+                                                Map.of(
+                                                        "id",
+                                                        "unexpected",
+                                                        "type",
+                                                        "function",
+                                                        "function",
+                                                        Map.of(
+                                                                "name",
+                                                                "lookup",
+                                                                "arguments",
+                                                                Map.of()))))
+                                : new IllegalStateException("model failed"));
+        FakeRunnerContext ctx =
+                new FakeRunnerContext(judgeRouter())
+                        .register("judge", judge)
+                        .register("big", target);
+        ChatRequestEvent request = new ChatRequestEvent("router", List.of(ChatMessage.user("hi")));
+        UUID otherId = UUID.randomUUID();
+        ctx.getSensoryMemory()
+                .set(
+                        "_ROUTING_METADATA_CONTEXT",
+                        new HashMap<>(
+                                Map.of(
+                                        request.getId(),
+                                        Map.of("router", "router"),
+                                        otherId,
+                                        Map.of("router", "other"))));
+        ReActLoopBudgetUtils.saveBudgetState(
+                ctx.getSensoryMemory(),
+                request.getId(),
+                Map.of(
+                        "mode",
+                        failure.startsWith("soft") ? "SOFT" : "HARD",
+                        "turns_left",
+                        failure.equals("route") ? 1L : 0L));
+
+        ChatModelAction.processChatRequestOrToolResponse(request, ctx);
+
+        assertThat(ctx.chatResponse().isFailed()).isTrue();
+        assertThat(ctx.getSensoryMemory().get("_ROUTING_METADATA_CONTEXT").getValue())
+                .isEqualTo(Map.of(otherId, Map.of("router", "other")));
+        assertThat(ReActLoopBudgetUtils.getBudgetState(ctx.getSensoryMemory(), request.getId()))
+                .isNull();
+        if (failure.equals("hard")) assertThat(judge.callCount).isZero();
+    }
+
+    private static ChatResult judgeAnswer(long tokens, String text, String finishReason) {
+        return new ChatResult(
+                ChatMessage.assistant(text),
+                null,
+                null,
+                new TokenUsage(tokens, 0L),
+                finishReason,
+                Map.of());
+    }
+
+    private static ChatResult toolAnswer() {
+        return new ChatResult(
+                ChatMessage.assistant(List.of(new ToolCallBlock("call-1", "lookup", Map.of()))),
+                null,
+                null,
+                new TokenUsage(1L, 1L),
+                null,
+                Map.of());
+    }
+
+    private static ChatRequestEvent budgetRequest() {
+        return new ChatRequestEvent(
+                "router",
+                List.of(ChatMessage.user("hi")),
+                null,
+                null,
+                null,
+                ReActLoopBudget.builder()
+                        .maxTurns(1)
+                        .maxTokens(20L)
+                        .mode(ReActLoopBudget.BudgetMode.HARD)
+                        .build());
+    }
+
+    @ParameterizedTest
+    @ValueSource(longs = {15L, 20L})
+    void judgeAndTargetShareTokensWithoutChargingAnotherTurn(long judgeTokens) throws Exception {
+        FakeChatModel judge = new FakeChatModel(judgeAnswer(judgeTokens, "big", null));
+        FakeChatModel target = new FakeChatModel(toolAnswer());
+        FakeRunnerContext ctx =
+                new FakeRunnerContext(judgeRouter())
+                        .register("judge", judge)
+                        .register("big", target);
+        ChatRequestEvent request = budgetRequest();
+        ChatModelAction.processChatRequestOrToolResponse(request, ctx);
+        assertThat(ctx.toolRequestEvent()).isNotNull();
+        assertThat(target.callCount)
+                .isEqualTo(1); // An admitted turn finishes even if judge exhausts tokens.
+        assertThat(ReActLoopBudgetUtils.getBudgetState(ctx.getSensoryMemory(), request.getId()))
+                .containsEntry("turns_left", 0L)
+                .containsEntry("tokens_left", Math.max(0L, 20L - judgeTokens - 2L));
+        ToolRequestEvent tool = ctx.toolRequestEvent();
+        ChatModelAction.processChatRequestOrToolResponse(
+                new ToolResponseEvent(
+                        tool.getId(),
+                        Map.of("call-1", ToolResponse.text("done")),
+                        Map.of("call-1", true),
+                        Map.of()),
+                ctx);
+        assertThat(judge.callCount).isEqualTo(1);
+        assertThat(target.callCount).isEqualTo(1);
+        assertThat(ctx.chatResponse().getError())
+                .contains(judgeTokens == 20L ? "TOKEN_BUDGET_EXCEEDED" : "TURN_BUDGET_EXCEEDED");
+    }
+
+    @Test
+    void judgeRetryResponsesAlsoConsumeTokens() throws Exception {
+        FakeChatModel judge =
+                new FakeChatModel(
+                        judgeAnswer(3L, "partial", "length"), judgeAnswer(12L, "big", null));
+        FakeRunnerContext ctx =
+                new FakeRunnerContext(judgeRouter())
+                        .withRetryBudget(1, 0)
+                        .register("judge", judge)
+                        .register("big", new FakeChatModel(toolAnswer()));
+        ChatRequestEvent request = budgetRequest();
+        ChatModelAction.processChatRequestOrToolResponse(request, ctx);
+        assertThat(judge.callCount).isEqualTo(2);
+        assertThat(ctx.toolRequestEvent()).isNotNull();
+        assertThat(ReActLoopBudgetUtils.getBudgetState(ctx.getSensoryMemory(), request.getId()))
+                .containsEntry("turns_left", 0L)
+                .containsEntry("tokens_left", 3L);
+    }
+
+    @Test
+    void abstainingJudgeKeepsUsageWhenDefaultModelRuns() throws Exception {
+        FakeRunnerContext ctx =
+                new FakeRunnerContext(judgeRouter())
+                        .register(
+                                "judge", new FakeChatModel(judgeAnswer(15L, "no candidate", null)))
+                        .register("small", new FakeChatModel(toolAnswer()));
+        ChatRequestEvent request = budgetRequest();
+        ChatModelAction.processChatRequestOrToolResponse(request, ctx);
+        assertThat(ctx.toolRequestEvent()).isNotNull();
+        assertThat(ReActLoopBudgetUtils.getBudgetState(ctx.getSensoryMemory(), request.getId()))
+                .containsEntry("tokens_left", 3L);
+    }
+
+    @Test
+    void softTurnRoutesNormallyBeforeToolFreeFinalization() throws Exception {
+        FakeChatModel judge = new FakeChatModel(judgeAnswer(15L, "big", null));
+        FakeChatModel target = new FakeChatModel(ChatFixtures.response("final"));
+        FakeRunnerContext ctx =
+                new FakeRunnerContext(judgeRouter())
+                        .register("judge", judge)
+                        .register("big", target);
+        ChatRequestEvent request = new ChatRequestEvent("router", List.of(ChatMessage.user("hi")));
+        ReActLoopBudgetUtils.saveBudgetState(
+                ctx.getSensoryMemory(),
+                request.getId(),
+                Map.of("turns_left", 0L, "tokens_left", 20L, "mode", "SOFT"));
+        ChatModelAction.processChatRequestOrToolResponse(request, ctx);
+        assertThat(ctx.durableCallIds)
+                .containsExactly("judge:router", "route:router", "chat:router:big:final");
+        assertThat(judge.callCount).isEqualTo(1);
+        assertThat(target.callCount).isEqualTo(1);
+        assertThat(ctx.chatResponse().getResponse().getText()).isEqualTo("final");
+    }
+
     private static ModelRouter judgeRouter() throws Exception {
         return new ModelRouter(
-                ModelRouter.of("small", "big")
-                        .strategy(Strategies.llm("judge"))
-                        .defaultModel("small")
-                        .build(),
+                of("small", "big").strategy(Strategies.llm("judge")).defaultModel("small").build(),
                 null);
     }
 
@@ -1657,7 +1945,7 @@ public class ChatModelActionRoutingTest {
     void storedAbstainReplaysToCurrentDefaultWithoutRerunningStrategy() throws Exception {
         ModelRouter router =
                 new ModelRouter(
-                        ModelRouter.of("small", "big")
+                        of("small", "big")
                                 .strategy(Strategies.custom(ExplodingStrategy.class))
                                 .defaultModel("small")
                                 .build(),
@@ -1685,7 +1973,7 @@ public class ChatModelActionRoutingTest {
     void storedDecisionReplaysWithOriginalDecisionMs() throws Exception {
         ModelRouter router =
                 new ModelRouter(
-                        ModelRouter.of("small", "big")
+                        of("small", "big")
                                 .strategy(Strategies.custom(ExplodingStrategy.class))
                                 .defaultModel("small")
                                 .build(),
@@ -1713,7 +2001,7 @@ public class ChatModelActionRoutingTest {
     void storedDecisionForRemovedCandidateAbstainsToCurrentDefault() throws Exception {
         ModelRouter router =
                 new ModelRouter(
-                        ModelRouter.of("small", "medium")
+                        of("small", "medium")
                                 .strategy(Strategies.custom(ExplodingStrategy.class))
                                 .defaultModel("medium")
                                 .build(),
@@ -1747,7 +2035,7 @@ public class ChatModelActionRoutingTest {
 
         ModelRouter changedDefault =
                 new ModelRouter(
-                        ModelRouter.of("small", "big")
+                        of("small", "big")
                                 .strategy(Strategies.custom(ExplodingStrategy.class))
                                 .defaultModel("big")
                                 .build(),
@@ -1765,7 +2053,7 @@ public class ChatModelActionRoutingTest {
 
         ModelRouter noDefault =
                 new ModelRouter(
-                        ModelRouter.of("small", "big")
+                        of("small", "big")
                                 .strategy(Strategies.custom(ExplodingStrategy.class))
                                 .build(),
                         null);
@@ -1788,7 +2076,7 @@ public class ChatModelActionRoutingTest {
     void storedJudgeVerdictForRemovedCandidateAbstainsToCurrentDefault() throws Exception {
         ModelRouter router =
                 new ModelRouter(
-                        ModelRouter.of("small", "medium")
+                        of("small", "medium")
                                 .strategy(Strategies.llm("judge"))
                                 .defaultModel("medium")
                                 .build(),
@@ -1963,7 +2251,7 @@ public class ChatModelActionRoutingTest {
     void maxContextCharsCapsJudgeInputAndFlagsTruncation() throws Exception {
         ModelRouter router =
                 new ModelRouter(
-                        ModelRouter.of("small", "big")
+                        of("small", "big")
                                 .strategy(Strategies.llm("judge").withMaxContextChars(80))
                                 .defaultModel("small")
                                 .build(),
@@ -2019,7 +2307,7 @@ public class ChatModelActionRoutingTest {
 
     private static ModelRouter decisionRouter(RoutingStrategy strategy) throws Exception {
         return new ModelRouter(
-                ModelRouter.of("small", "big")
+                of("small", "big")
                         .describe("small", "cheap chit-chat")
                         .describe("big", "code and sql")
                         .strategy(strategy)
@@ -2170,7 +2458,7 @@ public class ChatModelActionRoutingTest {
         FakeRunnerContext ctx =
                 new FakeRunnerContext(
                                 new ModelRouter(
-                                        ModelRouter.of("small", "big")
+                                        of("small", "big")
                                                 .describe("small", "cheap chit-chat")
                                                 .describe("big", "code and sql")
                                                 .strategy(Strategies.decision("dm"))
@@ -2278,7 +2566,7 @@ public class ChatModelActionRoutingTest {
         FakeRunnerContext ctx =
                 new FakeRunnerContext(
                                 new ModelRouter(
-                                        ModelRouter.of("small", "big")
+                                        of("small", "big")
                                                 .strategy(Strategies.llm("judge"))
                                                 .defaultModel("small")
                                                 .build(),

@@ -52,8 +52,8 @@ import java.util.Map;
  * <ul>
  *   <li><b>api_key</b> (required): OpenAI API key
  *   <li><b>api_base_url</b> (optional): Base URL for OpenAI API (useful for proxies)
- *   <li><b>timeout</b> (optional): Timeout in seconds for API requests; must be non-negative
- *       (default: 60)
+ *   <li><b>timeout</b> (optional): API request timeout (default: 60 seconds); zero disables
+ *       timeouts. See {@link ResourceDescriptor#getDurationArgument(String, Duration)} for inputs.
  *   <li><b>max_retries</b> (optional): Maximum number of retry attempts; must be non-negative
  *       (default: 3)
  *   <li><b>default_headers</b> (optional): Map of default headers to include in all requests
@@ -68,7 +68,7 @@ import java.util.Map;
  *   public static ResourceDesc openAIResponses() {
  *     return ResourceDescriptor.Builder.newBuilder(OpenAIResponsesModelConnection.class.getName())
  *             .addInitialArgument("api_key", System.getenv("OPENAI_API_KEY"))
- *             .addInitialArgument("timeout", 120)
+ *             .addInitialArgument("timeout", Duration.ofSeconds(120))
  *             .addInitialArgument("max_retries", 3)
  *             .build();
  *   }
@@ -170,14 +170,20 @@ public class OpenAIResponsesModelConnection extends BaseChatModelConnection {
             builder.tools(OpenAIResponsesUtils.convertTools(tools, strictMode));
         }
 
+        @SuppressWarnings("unchecked")
+        Map<String, Object> additionalKwargs =
+                (Map<String, Object>) modelParams.remove("additional_kwargs");
         Object temperature = modelParams.remove("temperature");
-        if (temperature instanceof Number) {
+        if (temperature instanceof Number
+                && (additionalKwargs == null || !additionalKwargs.containsKey("temperature"))) {
             builder.temperature(((Number) temperature).doubleValue());
         }
 
-        Object maxTokens = modelParams.remove("max_tokens");
-        if (maxTokens instanceof Number) {
-            builder.maxOutputTokens(((Number) maxTokens).longValue());
+        Object maxOutputTokens = modelParams.remove("max_output_tokens");
+        if (maxOutputTokens instanceof Number
+                && (additionalKwargs == null
+                        || !additionalKwargs.containsKey("max_output_tokens"))) {
+            builder.maxOutputTokens(((Number) maxOutputTokens).longValue());
         }
 
         Object reasoningEffort = modelParams.remove("reasoning_effort");
@@ -189,8 +195,9 @@ public class OpenAIResponsesModelConnection extends BaseChatModelConnection {
         }
 
         Object store = modelParams.remove("store");
-        if (Boolean.TRUE.equals(store)) {
-            builder.store(true);
+        if (store instanceof Boolean
+                && (additionalKwargs == null || !additionalKwargs.containsKey("store"))) {
+            builder.store((Boolean) store);
         }
 
         Object instructions = modelParams.remove("instructions");
@@ -198,9 +205,6 @@ public class OpenAIResponsesModelConnection extends BaseChatModelConnection {
             builder.instructions((String) instructions);
         }
 
-        @SuppressWarnings("unchecked")
-        Map<String, Object> additionalKwargs =
-                (Map<String, Object>) modelParams.remove("additional_kwargs");
         if (additionalKwargs != null) {
             additionalKwargs.forEach(
                     (key, value) ->

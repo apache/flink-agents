@@ -19,7 +19,6 @@
 package org.apache.flink.agents.runtime.context;
 
 import org.apache.flink.agents.api.context.DurableCallable;
-import org.apache.flink.agents.runtime.async.ContinuationNativeCallable;
 
 import java.util.concurrent.Callable;
 
@@ -110,19 +109,26 @@ class TestReconcilableCallable<T> implements DurableCallable<T> {
     }
 }
 
-/**
- * Reconciliable fixture that is also marked {@link ContinuationNativeCallable}, so the runner
- * context must run its {@link #call()} inline on the caller's thread rather than dispatch it to an
- * async-pool worker.
- */
-class TestContinuationNativeReconcilableCallable<T> extends TestReconcilableCallable<T>
-        implements ContinuationNativeCallable<T> {
+/** A failure with a business field and no {@code (String)} constructor. */
+class TaskFailure extends RuntimeException {
+    private final String taskId;
 
-    TestContinuationNativeReconcilableCallable(
-            String id,
-            Class<T> resultClass,
-            Callable<T> callSupplier,
-            Callable<T> reconcileSupplier) {
-        super(id, resultClass, callSupplier, reconcileSupplier);
+    TaskFailure(String taskId, String message) {
+        super(message);
+        this.taskId = taskId;
+    }
+
+    String getTaskId() {
+        return taskId;
+    }
+}
+
+/** A failure that Java serialization rejects because one of its fields is not serializable. */
+class UnserializableFailure extends RuntimeException {
+    @SuppressWarnings("unused")
+    private final Object handle = new Object();
+
+    public UnserializableFailure(String message) {
+        super(message);
     }
 }

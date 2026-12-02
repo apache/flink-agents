@@ -25,6 +25,7 @@ except ImportError:
     pass
 
 from mcp.server.fastmcp import FastMCP
+from mcp.types import ImageContent, TextContent
 
 # Create MCP server
 mcp = FastMCP("BasicServer")
@@ -48,6 +49,16 @@ async def add(a: int, b: int) -> int:
         int: The sum of a and b.
     """
     return a + b
+
+
+@mcp.tool(structured_output=False)
+async def image_with_caption() -> list[TextContent | ImageContent]:
+    """Return a caption, an image and a second caption."""
+    return [
+        TextContent(type="text", text="Before the image."),
+        ImageContent(type="image", data="iVBORw0KGgo=", mimeType="image/png"),
+        TextContent(type="text", text="After the image."),
+    ]
 
 
 mcp.run("streamable-http")

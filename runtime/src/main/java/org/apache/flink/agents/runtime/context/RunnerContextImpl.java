@@ -17,11 +17,15 @@
  */
 package org.apache.flink.agents.runtime.context;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import org.apache.flink.agents.api.Event;
+import org.apache.flink.agents.api.OutputEvent;
+import org.apache.flink.agents.api.agents.AgentExecutionOptions;
+import org.apache.flink.agents.api.configuration.DurationUtils;
 import org.apache.flink.agents.api.configuration.ReadableConfiguration;
 import org.apache.flink.agents.api.context.AsyncFuture;
 import org.apache.flink.agents.api.context.DurableCallable;
@@ -30,16 +34,16 @@ import org.apache.flink.agents.api.context.MemoryObject;
 import org.apache.flink.agents.api.context.MemoryUpdate;
 import org.apache.flink.agents.api.context.Outcome;
 import org.apache.flink.agents.api.context.RunnerContext;
+import org.apache.flink.agents.api.context.TimerMode;
 import org.apache.flink.agents.api.event.ChatRequestEvent;
-import org.apache.flink.agents.api.event.ChatResponseEvent;
 import org.apache.flink.agents.api.memory.BaseLongTermMemory;
 import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceType;
-import org.apache.flink.agents.api.subagent.SubagentResult;
 import org.apache.flink.agents.api.trace.ExecutionReporter;
 import org.apache.flink.agents.api.trace.TraceContext;
 import org.apache.flink.agents.api.trace.TraceRecord;
 import org.apache.flink.agents.api.trace.TraceRecords;
+import org.apache.flink.agents.api.utils.JacksonMapperFactory;
 import org.apache.flink.agents.plan.AgentPlan;
 import org.apache.flink.agents.plan.actions.Action;
 import org.apache.flink.agents.plan.exceptions.UncapturableException;
@@ -59,16 +63,19 @@ import org.apache.flink.agents.runtime.memory.MemoryObjectImpl;
 import org.apache.flink.agents.runtime.memory.MemoryValueObservation;
 import org.apache.flink.agents.runtime.metrics.BuiltInMetrics;
 import org.apache.flink.agents.runtime.metrics.FlinkAgentsMetricGroupImpl;
-import org.apache.flink.agents.runtime.subagent.InternalSubagentInvocation;
 import org.apache.flink.agents.runtime.subagent.InternalSubagentSetup;
 import org.apache.flink.agents.runtime.subgraph.SubgraphCallManager;
 import org.apache.flink.agents.runtime.subgraph.SubgraphEvent;
-import org.apache.flink.agents.runtime.subgraph.SubgraphExecution;
+import org.apache.flink.agents.runtime.subgraph.SubgraphFuture;
 import org.apache.flink.agents.runtime.subgraph.SubgraphInvocation;
+import org.apache.flink.agents.runtime.timer.TimerOperation;
 import org.apache.flink.agents.runtime.utils.DeterministicIdAllocator;
 import org.apache.flink.agents.runtime.utils.IdAllocatorSource;
 import org.apache.flink.agents.runtime.utils.RuntimeIdentity;
 import org.apache.flink.annotation.Internal;
+import org.apache.flink.api.common.typeutils.TypeSerializer;
+import org.apache.flink.streaming.api.TimeDomain;
+import org.apache.flink.util.InstantiationUtil;
 import org.apache.flink.util.Preconditions;
 import org.apache.flink.util.function.ThrowingRunnable;
 import org.slf4j.Logger;
@@ -76,15 +83,22 @@ import org.slf4j.LoggerFactory;
 
 import javax.annotation.Nullable;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /**
  * The implementation class of {@link RunnerContext}, which serves as the execution context for
@@ -92,8 +106,7 @@ import java.util.concurrent.Callable;
  */
 public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
 
-    protected static final ObjectMapper OBJECT_MAPPER =
-            new ObjectMapper().registerModule(new JavaTimeModule());
+    protected static final ObjectMapper OBJECT_MAPPER = JacksonMapperFactory.builder().build();
 
     public static class MemoryContext {
         private final CachedMemoryStore sensoryMemStore;
@@ -180,6 +193,8 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
     private static final Logger LOG = LoggerFactory.getLogger(RunnerContextImpl.class);
 
     protected List<Event> pendingEvents = new ArrayList<>();
+    private List<TimerOperation> timerOperations = new ArrayList<>();
+    private final TypeSerializer<Event> eventSerializer;
 
     protected final FlinkAgentsMetricGroupImpl agentMetricGroup;
     protected final Runnable mailboxThreadChecker;
@@ -250,7 +265,9 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
             Runnable mailboxThreadChecker,
             AgentPlan agentPlan,
             ResourceCache resourceCache,
-            String jobIdentifier) {
+            String jobIdentifier,
+            TypeSerializer<Event> eventSerializer) {
+        this.eventSerializer = eventSerializer;
         this.agentMetricGroup = agentMetricGroup;
         this.mailboxThreadChecker = mailboxThreadChecker;
         this.agentPlan = agentPlan;
@@ -277,52 +294,6 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
     /** The metrics in effect: the child plan's while inside a sub-agent call, else the root's. */
     public BuiltInMetrics getBuiltInMetrics() {
         return resourceScope != null ? resourceScope.getBuiltInMetrics() : builtInMetrics;
-    }
-
-    /**
-     * Issues an internal sub-agent call by scope name, without waiting for it.
-     *
-     * <p>Cross-language (Python) entry point invoked over pemja: the Python side cannot hold a Java
-     * setup instance, so it passes the resource scope and this method resolves the materialized
-     * {@link InternalSubagentSetup} from the cache in effect (a nested call resolves against the
-     * caller's child plan). Must run on the mailbox thread. Issuing reads the caller's durable
-     * slot, so a replay returns without starting the child graph; the caller then polls {@link
-     * #tryCompleteInternalSubagentCall}, yielding the mailbox between polls so the operator can
-     * dispatch the child agent's actions.
-     */
-    public void bootstrapInternalSubagentCallForScope(
-            String scope, String sessionId, String callId, Object prompt) throws Exception {
-        Resource resource = getResource(scope, ResourceType.AGENT);
-        Preconditions.checkState(
-                resource instanceof InternalSubagentSetup,
-                "AGENT resource '"
-                        + scope
-                        + "' is not an internal sub-agent setup, got "
-                        + resource.getClass().getName());
-        ((InternalSubagentSetup) resource).bootstrap(this, sessionId, callId, prompt);
-    }
-
-    /**
-     * Takes the result of the internal sub-agent call issued under {@code (sessionId, callId)} as
-     * JSON, or returns {@code null} while its child graph still runs so the caller can yield the
-     * mailbox and poll again.
-     *
-     * <p>Cross-language (Python) entry point invoked over pemja on the mailbox thread. A child
-     * failure comes back inside that JSON rather than being thrown, so the bridge needs no catch
-     * that would also fold this call's own persistence failure into the child's answer.
-     */
-    @Nullable
-    public String tryCompleteInternalSubagentCall(String sessionId, String callId)
-            throws Exception {
-        try {
-            SubagentResult result = InternalSubagentInvocation.tryComplete(this, sessionId, callId);
-            return result == null ? null : OBJECT_MAPPER.writeValueAsString(result);
-        } catch (Exception failure) {
-            if (CancellationUtils.isCancellation(failure)) {
-                throw failure;
-            }
-            throw UncapturableException.wrap(failure);
-        }
     }
 
     /**
@@ -386,9 +357,10 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
         return outputIdentities;
     }
 
-    /** Reserves the bootstrap occurrence when a completed graph call is reused on replay. */
-    public void reserveOutputIdentity() {
-        Preconditions.checkNotNull(outputIdentities, "Output identity requires an executing action")
+    /** Reserves an occurrence before a graph is started or its completed result is replayed. */
+    public String reserveOutputIdentity() {
+        return Preconditions.checkNotNull(
+                        outputIdentities, "Output identity requires an executing action")
                 .nextId();
     }
 
@@ -407,28 +379,74 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
                 .allocator(targetName);
     }
 
-    /**
-     * Issues a chat call from its serialized request and returns the id its response is polled
-     * under.
-     *
-     * <p>Cross-language (Python) entry point invoked over pemja on the mailbox thread, and the chat
-     * adapter for {@link SubgraphExecution#prepare}. Issuing reads the caller's durable slot, so a
-     * replay returns without starting the chat graph; what remains chat's here is the wire format.
-     */
+    /** Reserve a Python chat call without starting its child graph. */
     public String prepareChatCall(String requestJson) throws Exception {
         ChatRequestEvent request = (ChatRequestEvent) Event.fromJson(requestJson);
-        return SubgraphExecution.prepare(this, ChatSubgraphDefinition.invocationFor(this), request);
+        return preparePythonSubgraph(
+                new SubgraphFuture<>(
+                        this,
+                        () -> ChatSubgraphDefinition.invocationFor(this),
+                        request,
+                        result -> result));
     }
 
-    /**
-     * Returns the serialized response of the chat call {@code id}, or {@code null} while its graph
-     * still runs so the caller can yield the mailbox and poll again. Only terminal responses are
-     * persisted, never runtime errors; the serialized response is also the bridge's wire format.
-     */
-    @Nullable
-    public String tryCompleteChatCall(String id) throws Exception {
-        ChatResponseEvent response = SubgraphExecution.tryFinish(this, id);
-        return response == null ? null : OBJECT_MAPPER.writeValueAsString(response);
+    /** Reserve an internal subagent call in the same input order as Python durable calls. */
+    public String prepareInternalSubagentCall(
+            String scope, String sessionId, String callId, Object prompt) throws Exception {
+        Resource resource = getResource(scope, ResourceType.AGENT);
+        Preconditions.checkState(
+                resource instanceof InternalSubagentSetup,
+                "AGENT resource is not an internal subagent setup: " + scope);
+        InternalSubagentSetup setup = (InternalSubagentSetup) resource;
+        return preparePythonSubgraph(
+                new SubgraphFuture<>(
+                        this,
+                        () -> setup.invocation(this, sessionId, callId),
+                        prompt,
+                        result -> result));
+    }
+
+    private String preparePythonSubgraph(SubgraphFuture<?, ?> future) throws Exception {
+        // Python yields its generator to the mailbox on every supported JDK; it does not
+        // block an action worker and therefore does not need Java's releasable-operator guard.
+        checkMailboxThread();
+        future.prepare(this);
+        getSubgraphCalls().registerPythonCall(future);
+        return future.getInvocation().getId();
+    }
+
+    /** Start an already reserved call when the Python gather has available capacity. */
+    public void startSubgraphCall(String id) throws Exception {
+        checkMailboxThread();
+        getSubgraphCalls().getPythonCall(id).start();
+    }
+
+    /** A cancelled notification is not a completed call result. */
+    public boolean isSubgraphCallReady(String id) {
+        checkMailboxThread();
+        SubgraphFuture<?, ?> future = getSubgraphCalls().getPythonCall(id);
+        CompletableFuture<?> completion = future.getInvocation().completionFuture();
+        return future.isDone() || (completion.isDone() && !completion.isCancelled());
+    }
+
+    /** Collect and persist the raw result; decoding/mapping remains on the Python side. */
+    public String finishSubgraphCall(String id) throws Exception {
+        checkMailboxThread();
+        Outcome<?> outcome = getSubgraphCalls().getPythonCall(id).finish(null);
+        if (outcome.isFailure()) {
+            throw outcome.getError();
+        }
+        return OBJECT_MAPPER.writeValueAsString(outcome.getValue());
+    }
+
+    public void cancelSubgraphCall(String id) {
+        checkMailboxThread();
+        getSubgraphCalls().getPythonCall(id).cancel();
+    }
+
+    public void closeSubgraphCall(String id) {
+        checkMailboxThread();
+        getSubgraphCalls().closePythonCall(id);
     }
 
     /** Checks thread confinement for runtime components accessing this shared context. */
@@ -497,9 +515,119 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
         addPendingEvent(event);
     }
 
+    @Override
+    public void registerTimer(String timerId, Duration delay, Event event, TimerMode mode) {
+        checkTimerAccess(timerId);
+        checkTimerEvent(event, mode);
+        Preconditions.checkNotNull(delay, "delay");
+        Preconditions.checkArgument(!delay.isNegative(), "Timer delay must be non-negative");
+        long millis = Math.addExact(delay.toMillis(), delay.getNano() % 1_000_000 == 0 ? 0 : 1);
+        timerOperations.add(
+                new TimerOperation(timerId, millis, true, snapshotTimerEvent(event, mode), mode));
+    }
+
+    @Override
+    public void registerTimerAt(String timerId, Instant deadline, Event event, TimerMode mode) {
+        checkTimerAccess(timerId);
+        checkTimerEvent(event, mode);
+        Preconditions.checkNotNull(deadline, "deadline");
+        long millis =
+                Math.addExact(deadline.toEpochMilli(), deadline.getNano() % 1_000_000 == 0 ? 0 : 1);
+        timerOperations.add(
+                new TimerOperation(timerId, millis, false, snapshotTimerEvent(event, mode), mode));
+    }
+
+    @Override
+    public void registerEventTimeTimer(String timerId, Instant timestamp, Event event) {
+        checkTimerAccess(timerId);
+        checkTimerEvent(event, TimerMode.TRIGGER_AFTER_CURRENT_RUN);
+        Preconditions.checkNotNull(timestamp, "timestamp");
+        long millis =
+                Math.addExact(
+                        timestamp.toEpochMilli(), timestamp.getNano() % 1_000_000 == 0 ? 0 : 1);
+        timerOperations.add(
+                new TimerOperation(
+                        timerId,
+                        millis,
+                        false,
+                        TimerOperation.snapshot(event, eventSerializer),
+                        TimerMode.TRIGGER_AFTER_CURRENT_RUN,
+                        TimeDomain.EVENT_TIME));
+    }
+
+    @Override
+    public void cancelTimer(String timerId) {
+        checkTimerAccess(timerId);
+        timerOperations.add(new TimerOperation(timerId, 0, false, null, null));
+    }
+
+    private void checkTimerAccess(String timerId) {
+        mailboxThreadChecker.run();
+        Preconditions.checkArgument(
+                timerId != null && !timerId.isBlank(), "Timer ID must not be blank");
+        Preconditions.checkState(
+                subgraphInvocation == null,
+                "Timers cannot outlive an internal subagent or chat invocation");
+    }
+
+    private static void checkTimerEvent(Event event, TimerMode mode) {
+        Preconditions.checkNotNull(mode, "Timer mode must not be null");
+        Preconditions.checkNotNull(event, "event");
+        if (mode == TimerMode.TRIGGER_AFTER_CURRENT_RUN) {
+            Preconditions.checkArgument(
+                    event.getAttachments().isEmpty(),
+                    "Timer Events that start a new run cannot carry attachments");
+        }
+        Preconditions.checkArgument(
+                !OutputEvent.EVENT_TYPE.equals(event.getType()),
+                "A timer must target an Event handled by an Action");
+    }
+
+    private byte[] snapshotTimerEvent(Event event, TimerMode mode) {
+        if (mode == TimerMode.CURRENT_RUN_WAIT_FOR_TRIGGER) {
+            try {
+                EventAttachmentUtils.storeEventAttachments(event, this);
+            } catch (Exception e) {
+                throw new IllegalArgumentException("Failed to store timer Event attachments", e);
+            }
+        }
+        return TimerOperation.snapshot(event, eventSerializer);
+    }
+
+    public List<TimerOperation> getTimerOperations() {
+        return timerOperations;
+    }
+
+    public void setTimerOperations(List<TimerOperation> timerOperations) {
+        this.timerOperations = timerOperations;
+    }
+
+    /** Resolves relative delays once, at the Action completion commit boundary. */
+    public void resolveTimerOperations(
+            long now, TraceContext ownerContext, Long timestamp, String producerId)
+            throws Exception {
+        for (int i = 0; i < timerOperations.size(); i++) {
+            timerOperations.set(
+                    i, timerOperations.get(i).resolve(now, ownerContext, timestamp, producerId, i));
+        }
+    }
+
     /** Enqueues a runtime event without applying user-event or sub-agent routing. */
     public void addPendingEvent(Event event) {
         assignOutputIdentity(event);
+        bufferPendingEvent(event);
+    }
+
+    /** Enqueues a graph bootstrap using the occurrence reserved during call preparation. */
+    public void addSubgraphBootstrap(SubgraphEvent event, String occurrenceId) {
+        Preconditions.checkArgument(event.isBootstrap(), "Expected a subgraph bootstrap");
+        Preconditions.checkArgument(
+                event.getOccurrenceId() == null, "Each send requires a new Event instance");
+        event.setOccurrenceId(Preconditions.checkNotNull(occurrenceId));
+        bufferPendingEvent(event);
+    }
+
+    private void bufferPendingEvent(Event event) {
         try {
             EventAttachmentUtils.storeEventAttachments(event, this);
         } catch (Exception e) {
@@ -972,7 +1100,22 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
 
     @Override
     public <T> DurableFuture<T> durableExecuteAsync(DurableCallable<T> callable) {
-        return new SingleDurableFuture<>(this, Preconditions.checkNotNull(callable));
+        Preconditions.checkNotNull(callable);
+        return durableExecuteAsync(callable.getId(), callable.getResultClass(), () -> callable);
+    }
+
+    /**
+     * Reserves a durable call before invoking user preparation on the mailbox. Terminal replay
+     * skips preparation; ordinary preparation failures are recorded in the same slot as execution.
+     * The prepared callable must use the supplied id and result class.
+     */
+    public <T> DurableFuture<T> durableExecuteAsync(
+            String id, Class<T> resultClass, Callable<DurableCallable<T>> preparation) {
+        return new SingleDurableFuture<>(
+                this,
+                Preconditions.checkNotNull(id),
+                Preconditions.checkNotNull(resultClass),
+                Preconditions.checkNotNull(preparation));
     }
 
     @Override
@@ -980,34 +1123,182 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
         return new GatherAsyncFuture<>(this, futures);
     }
 
-    /**
-     * Resolves one deferred durable call. Java contexts override this with Continuation support.
-     */
-    protected <T> T resolveDurableAsync(DurableCallable<T> callable) throws Exception {
-        LOG.debug(
-                "Async durable execution is not supported in RunnerContextImpl; falling back to durableExecute for {}",
-                callable.getId());
-        return durableExecute(callable);
+    /** Launches work without waiting. Java contexts use their managed worker pool. */
+    public <T> CompletableFuture<T> submitAsync(Callable<T> callable) {
+        CompletableFuture<T> result = new CompletableFuture<>();
+        try {
+            result.complete(callable.call());
+        } catch (Throwable e) {
+            result.completeExceptionally(e);
+        }
+        return result;
     }
 
-    /** Resolves a mixed batch. Java contexts override this with Continuation support. */
-    protected <T> List<Outcome<T>> resolveAsyncBatch(List<SingleAsyncFuture<T>> futures)
+    public void awaitCompletion(CompletableFuture<?> future) throws Exception {
+        try {
+            future.get();
+        } catch (ExecutionException e) {
+            AsyncFutureImpl.rethrowFatal(e.getCause());
+            throw (Exception) e.getCause();
+        }
+    }
+
+    /** Resolves one call through the shared lifecycle, without applying batch timeout settings. */
+    public <T> T resolveAsyncFuture(SchedulableFuture<T> future) throws Exception {
+        Outcome<T> result = resolveAsyncCalls(List.of(future), 1, null).get(0);
+        if (result.isFailure()) {
+            throw result.getError();
+        }
+        return result.getValue();
+    }
+
+    /** Resolves a batch using the configured concurrency and timeout. */
+    protected <T> List<Outcome<T>> resolveAsyncBatch(List<SchedulableFuture<T>> futures)
             throws Exception {
-        List<Outcome<T>> outcomes = new ArrayList<>(futures.size());
-        for (SingleAsyncFuture<T> future : futures) {
-            try {
-                outcomes.add(Outcome.success(future.resolveValue()));
-            } catch (Exception e) {
-                if (CancellationUtils.isCancellation(e)) {
-                    if (CancellationUtils.isInterruption(e)) {
-                        Thread.currentThread().interrupt();
-                    }
-                    throw e;
+        int parallelism =
+                Math.max(1, getConfig().get(AgentExecutionOptions.ASYNC_BATCH_PARALLELISM));
+        Duration timeout = getConfig().get(AgentExecutionOptions.ASYNC_BATCH_TIMEOUT);
+        return resolveAsyncCalls(futures, parallelism, timeout);
+    }
+
+    /** Common lifecycle scheduler for both individual calls and batches. */
+    private <T> List<Outcome<T>> resolveAsyncCalls(
+            List<SchedulableFuture<T>> futures, int parallelism, @Nullable Duration timeoutDuration)
+            throws Exception {
+        long timeoutNanos = DurationUtils.positiveNanos(timeoutDuration);
+        long deadline = timeoutNanos == 0L ? Long.MAX_VALUE : System.nanoTime() + timeoutNanos;
+        Map<SchedulableFuture<T>, CompletableFuture<?>> running = new LinkedHashMap<>();
+        Map<SchedulableFuture<T>, Outcome<T>> completed = new IdentityHashMap<>();
+        Throwable failure = null;
+        try {
+            for (SchedulableFuture<T> future : futures) {
+                future.validate(this);
+            }
+            List<SchedulableFuture<T>> pending = new ArrayList<>();
+            for (SchedulableFuture<T> future : futures) {
+                Outcome<T> saved = future.prepare(this);
+                if (saved == null) {
+                    pending.add(future);
+                } else {
+                    completed.put(future, saved);
                 }
-                outcomes.add(Outcome.failure(e));
+            }
+            int next = 0;
+            while (next < pending.size() || !running.isEmpty()) {
+                // Preserve completions already available when the action resumes at the deadline.
+                for (var iterator = running.entrySet().iterator(); iterator.hasNext(); ) {
+                    var entry = iterator.next();
+                    if (entry.getValue().isDone()) {
+                        completed.put(entry.getKey(), entry.getKey().finish(null));
+                        iterator.remove();
+                    }
+                }
+                if (System.nanoTime() >= deadline) {
+                    TimeoutException timeout =
+                            new TimeoutException(
+                                    "Async batch execution timed out after " + timeoutDuration);
+                    // Fence all queued suppliers before any cancellation can free a worker.
+                    for (SchedulableFuture<T> future : futures) {
+                        if (!completed.containsKey(future)) {
+                            future.preventStart();
+                        }
+                    }
+                    for (SchedulableFuture<T> future : futures) {
+                        if (!completed.containsKey(future)) {
+                            future.cancel();
+                        }
+                    }
+                    for (SchedulableFuture<T> future : futures) {
+                        if (!completed.containsKey(future)) {
+                            // Completion may win the race with cancellation after the sweep.
+                            // A cancelled signal is also done, but has no result to preserve.
+                            CompletableFuture<?> signal = running.get(future);
+                            boolean finished =
+                                    signal != null && signal.isDone() && !signal.isCancelled();
+                            completed.put(future, future.finish(finished ? null : timeout));
+                        }
+                    }
+                    break;
+                }
+                while (next < pending.size() && running.size() < parallelism) {
+                    SchedulableFuture<T> future = pending.get(next++);
+                    CompletableFuture<?> signal = future.start();
+                    if (signal.isDone()) {
+                        // Completed/replayed calls neither use workers nor occupy batch capacity.
+                        completed.put(future, future.finish(null));
+                    } else {
+                        running.put(future, signal);
+                    }
+                }
+                if (!running.isEmpty()) {
+                    CompletableFuture<Object> progress =
+                            CompletableFuture.anyOf(
+                                    running.values().toArray(new CompletableFuture<?>[0]));
+                    CompletableFuture<Void> signal = progress.handle((value, error) -> null);
+                    if (deadline != Long.MAX_VALUE) {
+                        signal.orTimeout(
+                                Math.max(1, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+                    }
+                    try {
+                        awaitCompletion(signal);
+                    } catch (TimeoutException ignored) {
+                        /* handled above */
+                    } catch (Exception e) {
+                        // Call failures are collected by finish(); this signal only reports
+                        // progress, so other wait failures belong to the runtime protocol.
+                        AsyncFutureImpl.rethrowFatal(e);
+                        throw UncapturableException.wrap(e);
+                    }
+                }
+            }
+            List<Outcome<T>> outcomes = new ArrayList<>();
+            for (SchedulableFuture<T> future : futures) {
+                outcomes.add(completed.get(future));
+            }
+            return outcomes;
+        } catch (Exception | Error e) {
+            failure = e;
+            for (SchedulableFuture<T> future : futures) {
+                if (!completed.containsKey(future)) {
+                    try {
+                        future.preventStart();
+                    } catch (RuntimeException | Error stop) {
+                        e.addSuppressed(stop);
+                    }
+                }
+            }
+            for (SchedulableFuture<T> future : futures) {
+                if (!completed.containsKey(future)) {
+                    try {
+                        future.cancel();
+                    } catch (RuntimeException | Error abort) {
+                        e.addSuppressed(abort);
+                    }
+                }
+            }
+            throw e;
+        } finally {
+            Throwable cleanupFailure = null;
+            for (SchedulableFuture<T> future : futures) {
+                try {
+                    future.close();
+                } catch (RuntimeException | Error e) {
+                    if (failure != null) {
+                        failure.addSuppressed(e);
+                    } else if (cleanupFailure == null) {
+                        cleanupFailure = e;
+                    } else {
+                        cleanupFailure.addSuppressed(e);
+                    }
+                }
+            }
+            if (cleanupFailure instanceof Error) {
+                throw (Error) cleanupFailure;
+            }
+            if (cleanupFailure != null) {
+                throw (RuntimeException) cleanupFailure;
             }
         }
-        return outcomes;
     }
 
     /**
@@ -1064,10 +1355,19 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
         return durableExecuteWithReconcile(callable, reconcileCallable, callable::call);
     }
 
-    /** Serializable exception info for durable execution persistence. */
+    /**
+     * Durable record of a failed call.
+     *
+     * <p>Besides the class name and message, the record carries the exception itself in Java
+     * serialized form, so replay rethrows the same type with its fields. When the exception cannot
+     * be serialized, or the serialized form cannot be read back (for example after the class
+     * changed), replay falls back to rebuilding the exception from its class name and message.
+     */
+    @JsonIgnoreProperties(ignoreUnknown = true)
     public static class DurableExecutionException {
         private static final String FIELD_MESSAGE = "message";
         private static final String FIELD_EXCEPTION_CLASS = "exceptionClass";
+        private static final String FIELD_SERIALIZED_EXCEPTION = "serializedException";
 
         @JsonProperty(FIELD_EXCEPTION_CLASS)
         private final String exceptionClass;
@@ -1075,29 +1375,73 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
         @JsonProperty(FIELD_MESSAGE)
         private final String message;
 
+        @JsonProperty(FIELD_SERIALIZED_EXCEPTION)
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        @Nullable
+        private final byte[] serializedException;
+
         public DurableExecutionException() {
-            this.exceptionClass = null;
-            this.message = null;
+            this(null, null, null);
         }
 
         public DurableExecutionException(String exceptionClass, String message) {
+            this(exceptionClass, message, null);
+        }
+
+        public DurableExecutionException(
+                String exceptionClass, String message, @Nullable byte[] serializedException) {
             this.exceptionClass = exceptionClass;
             this.message = message;
+            this.serializedException = serializedException;
         }
 
         public static DurableExecutionException fromException(Exception e) {
-            return new DurableExecutionException(e.getClass().getName(), e.getMessage());
+            return new DurableExecutionException(
+                    e.getClass().getName(), e.getMessage(), trySerialize(e));
         }
 
         public Exception toException() {
+            ClassLoader classLoader = Thread.currentThread().getContextClassLoader();
+            if (classLoader == null) {
+                classLoader = RunnerContextImpl.class.getClassLoader();
+            }
+            if (serializedException != null) {
+                try {
+                    Object restored =
+                            InstantiationUtil.deserializeObject(serializedException, classLoader);
+                    if (restored instanceof Exception) {
+                        return (Exception) restored;
+                    }
+                } catch (Exception | LinkageError e) {
+                    LOG.warn(
+                            "Could not deserialize the recorded {}; rebuilding it from its "
+                                    + "class name and message.",
+                            exceptionClass,
+                            e);
+                }
+            }
+            return fromClassAndMessage(classLoader);
+        }
+
+        @Nullable
+        private static byte[] trySerialize(Exception e) {
+            try {
+                return InstantiationUtil.serializeObject(e);
+            } catch (Exception | LinkageError ex) {
+                LOG.debug(
+                        "Could not serialize {}; replay will rebuild it from its class name "
+                                + "and message.",
+                        e.getClass().getName(),
+                        ex);
+                return null;
+            }
+        }
+
+        private Exception fromClassAndMessage(ClassLoader classLoader) {
             if (exceptionClass == null) {
                 return new RuntimeException(message);
             }
             try {
-                ClassLoader classLoader = Thread.currentThread().getContextClassLoader();
-                if (classLoader == null) {
-                    classLoader = RunnerContextImpl.class.getClassLoader();
-                }
                 Class<?> clazz = Class.forName(exceptionClass, true, classLoader);
                 if (Exception.class.isAssignableFrom(clazz)) {
                     @SuppressWarnings("unchecked")

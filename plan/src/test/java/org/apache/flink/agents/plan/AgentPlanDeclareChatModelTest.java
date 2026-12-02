@@ -72,7 +72,10 @@ class AgentPlanDeclareChatModelTest {
         }
 
         @Override
-        public ChatResult chat(List<ChatMessage> messages) {
+        public ChatResult chat(
+                List<ChatMessage> messages,
+                Map<String, Object> promptArgs,
+                Map<String, Object> modelParams) {
             // Return a deterministic response based on prompt name to assert on.
             return ChatFixtures.response("ok:" + messages.get(0).getText());
         }
@@ -133,7 +136,11 @@ class AgentPlanDeclareChatModelTest {
         assertNotNull(model);
 
         Prompt prompt = Prompt.fromText("Hello world");
-        ChatResult reply = model.chat(prompt.formatMessages(MessageRole.USER, new HashMap<>()));
+        ChatResult reply =
+                model.chat(
+                        prompt.formatMessages(MessageRole.USER, new HashMap<>()),
+                        Map.of(),
+                        Map.of());
 
         assertFalse(reply.getMessage().getBlocks().isEmpty());
         assertEquals("ok:Hello world", reply.getText());
@@ -158,7 +165,10 @@ class AgentPlanDeclareChatModelTest {
                                                             "No dependencies expected");
                                                 }));
         ChatResult reply =
-                model.chat(Prompt.fromText("Hi").formatMessages(MessageRole.USER, new HashMap<>()));
+                model.chat(
+                        Prompt.fromText("Hi").formatMessages(MessageRole.USER, new HashMap<>()),
+                        Map.of(),
+                        Map.of());
         assertEquals("ok:Hi", reply.getText());
     }
 

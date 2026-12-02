@@ -57,7 +57,8 @@ import java.util.Set;
  *   <li><b>api_key</b> (required): OpenAI API key
  *   <li><b>api_base_url</b> (optional): Base URL for OpenAI API (defaults to
  *       https://api.openai.com/v1)
- *   <li><b>timeout</b> (optional): Timeout in seconds for API requests
+ *   <li><b>timeout</b> (optional): API request timeout (default: 60 seconds); zero disables
+ *       timeouts. See {@link ResourceDescriptor#getDurationArgument(String, Duration)} for inputs.
  *   <li><b>max_retries</b> (optional): Maximum number of retry attempts (default: 2)
  *   <li><b>default_headers</b> (optional): Map of default headers to include in all requests
  *   <li><b>model</b> (optional): Default model to use if not specified in setup
@@ -72,7 +73,7 @@ import java.util.Set;
  *     return ResourceDescriptor.Builder.newBuilder(OpenAICompletionsConnection.class.getName())
  *             .addInitialArgument("api_key", System.getenv("OPENAI_API_KEY"))
  *             .addInitialArgument("api_base_url", "https://api.openai.com/v1")
- *             .addInitialArgument("timeout", 120)
+ *             .addInitialArgument("timeout", Duration.ofSeconds(120))
  *             .addInitialArgument("max_retries", 3)
  *             .addInitialArgument("default_headers", Map.of("X-Custom-Header", "value"))
  *             .build();
@@ -155,7 +156,14 @@ public class OpenAICompletionsConnection extends BaseChatModelConnection {
     private static final Set<String> NON_TEXT_MODALITY_MARKERS =
             Set.of("-audio", "-realtime", "-tts", "-transcribe");
     private static final Set<String> NATIVE_STRUCTURED_OUTPUT_FAMILY_PREFIXES =
-            Set.of("gpt-4o-mini", "gpt-4o-search-preview", "gpt-4.1", "gpt-5", "o3", "o4-mini");
+            Set.of(
+                    "gpt-4o-mini",
+                    "gpt-4o-search-preview",
+                    "gpt-4.1",
+                    "gpt-5",
+                    "gpt-6",
+                    "o3",
+                    "o4-mini");
     private static final Set<String> NATIVE_STRUCTURED_OUTPUT_MODELS =
             Set.of("gpt-4o", "gpt-4o-2024-08-06", "gpt-4o-2024-11-20", "o1", "o1-2024-12-17");
 
@@ -314,14 +322,18 @@ public class OpenAICompletionsConnection extends BaseChatModelConnection {
                     OpenAIChatCompletionsUtils.toNativeResponseFormat((Class<?>) outputSchema));
         }
 
+        @SuppressWarnings("unchecked")
+        Map<String, Object> additionalKwargs =
+                (Map<String, Object>) modelParams.remove("additional_kwargs");
         Object temperature = modelParams.remove("temperature");
-        if (temperature instanceof Number) {
+        if (temperature instanceof Number
+                && (additionalKwargs == null || !additionalKwargs.containsKey("temperature"))) {
             builder.temperature(((Number) temperature).doubleValue());
         }
 
-        Object maxTokens = modelParams.remove("max_tokens");
-        if (maxTokens instanceof Number) {
-            builder.maxCompletionTokens(((Number) maxTokens).longValue());
+        Object maxCompletionTokens = modelParams.remove("max_completion_tokens");
+        if (maxCompletionTokens instanceof Number) {
+            builder.maxCompletionTokens(((Number) maxCompletionTokens).longValue());
         }
 
         Object logprobs = modelParams.remove("logprobs");
@@ -341,9 +353,6 @@ public class OpenAICompletionsConnection extends BaseChatModelConnection {
             builder.reasoningEffort(ReasoningEffort.of((String) reasoningEffort));
         }
 
-        @SuppressWarnings("unchecked")
-        Map<String, Object> additionalKwargs =
-                (Map<String, Object>) modelParams.remove("additional_kwargs");
         if (additionalKwargs != null) {
             additionalKwargs.forEach(
                     (key, value) -> builder.putAdditionalBodyProperty(key, toJsonValue(value)));

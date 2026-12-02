@@ -65,6 +65,7 @@ The framework creates an `InputEvent` for each input record. `OutputEvent` sends
 downstream; other Events can connect Actions, as shown in [Sending Events](#sending-events).
 For calls to external services, see [Async Execution](#async-execution), including how to
 write Python Actions with `async def`.
+To schedule an Action for later, see [Delayed Execution](#delayed-execution).
 
 By default, an Action uses its Python function name or Java method name: `clean_review`
 in the Python example and `cleanReview` in the Java example. Set `name` in the decorator
@@ -439,9 +440,10 @@ public class ProfileAgent extends Agent {
 {{< /tab >}}
 {{< /tabs >}}
 
-Creating an `AsyncFuture` does not start the call. Awaiting it starts the work and waits
-for its result. A future that is never awaited performs no work. Awaiting the same future
-again reuses its result or exception within the current Action execution.
+Creating a handle with `execute_async` / `executeAsync` does not start the call.
+Awaiting it starts the work and waits for its result. A future that is never awaited
+performs no work. Awaiting the same future again reuses its completed result or
+ordinary call exception within the current Action execution.
 
 In Python, the Action uses `async def`, but the function passed to `execute_async` must
 be synchronous. Use the framework's futures and `gather`; standard `asyncio` functions
@@ -497,18 +499,38 @@ Awaiting the futures individually, one after another, runs these calls sequentia
 Awaiting the gathered future allows them to run concurrently, subject to
 `async.batch.parallelism` and the available worker threads.
 
+`ctx.gather(...)` supports futures returned by `execute_async` / `executeAsync`,
+`durable_execute_async` / `durableExecuteAsync`, `ctx.chat(...)`, and
+[built-in sub-agent calls]({{< ref "docs/development/multi-agent/subagents#fan-out-to-several-sub-agents" >}}).
+
 #### Results and Failures
 
 - Awaiting a single call returns its result or throws its exception.
 - `gather` returns an `Outcome` for each call in input order, regardless of completion
   order. An individual call's failure is represented by a failed `Outcome`. Inspect the
   outcomes before using their values; the example propagates any individual failure.
-- A batch may itself fail, for example because of a timeout or cancellation. It does not
-  always return a list of outcomes.
+- Cancellation, interruption, and framework faults propagate from `gather` instead
+  of becoming individual failure outcomes. A batch does not always return a list.
+- A successful `Outcome` means the call returned normally; the returned value may
+  still indicate an application-level failure.
 
 Keep futures within the Action execution that created them. Do not pass them to another
-Action or await them inside a submitted function. `gather` accepts distinct single-call
-futures from the same context; nested gathered futures are not supported.
+Action or await them inside a submitted function. `gather` accepts distinct
+framework-provided single-call handles from the same context; nested gathered
+futures are not supported.
+
+#### Batch Timeouts
+
+`async.batch.timeout` limits one awaited `gather` batch, including a batch with only
+one call. It does not apply to an individual future awaited directly. When the
+batch deadline expires, completed calls keep their outcomes and unfinished calls
+return failed outcomes with a timeout exception. The timeout itself does not
+trigger recovery or a retry.
+
+A timeout does not guarantee that running work stops or undo its external effects.
+See [Durable Async Execution](#durable-async-execution) for recovery after a batch
+timeout and [Consistency]({{< ref "docs/operations/consistency#recovery-guarantees-and-user-responsibilities" >}})
+for handling external side effects.
 
 #### Using Resources and Memory
 
@@ -769,9 +791,24 @@ public class ProfileAgent extends Agent {
 
 As with ordinary async calls, creating a future does not start work; await it directly
 or include it in an awaited `ctx.gather(...)` batch. A future that is never awaited does
-not execute or save a result. A batch may mix ordinary and durable calls; only the durable
-calls persist their outcomes for recovery. The optional Python `reconciler` argument and
-Java `reconciler()` method work with durable async calls too.
+not execute or save a result. Batches can also include Chat and sub-agent handles;
+each call retains its own recovery behavior. The optional Python `reconciler`
+argument and Java `reconciler()` method work with durable async calls too.
+
+When an unresolved durable call is awaited, the runtime reserves a pending record
+before starting its work. In a batch, these records follow the handles' input
+order. On recovery, recorded terminal outcomes are reused; pending calls run their
+reconciler when supplied, or execute again. Cancellation and interruption are not
+recorded as terminal failures.
+
+With an Action State Store enabled, recovery after a [batch timeout](#batch-timeouts)
+depends on the kind of unfinished call:
+
+| Call at the deadline | Behavior on recovery |
+| --- | --- |
+| `durable_execute_async` / `durableExecuteAsync` call that has started | Replays the timeout failure without executing the function again |
+| `durable_execute_async` / `durableExecuteAsync` call that has not started | Can execute when awaited again |
+| Chat or internal sub-agent call | Resumes from its recorded state instead of replaying the batch timeout |
 
 ### Execution Requirements
 
@@ -790,9 +827,11 @@ worker and batch limits. Concurrency between Actions has additional requirements
   calls can run before later records' first calls. Running calls are not preempted.
 - **Java on JDK 11–20:** the experimental parallel execution engine is enabled by default
   for plans whose Actions are all Java. Setting `parallel-execution.enabled` to `false`,
-  or including Python Actions, disables it. A Java single-call await then runs synchronously;
-  use `gather` for concurrent calls within an Action. Plans using Python Resources also need
-  the cross-language Flink versions below.
+  or including Python Actions, disables it. Without the parallel engine, awaiting
+  an ordinary async call blocks the Action thread until it completes. `gather` can
+  still execute multiple calls concurrently while the Action thread waits.
+  Awaiting Java Chat or internal sub-agent calls throws an exception. Plans using
+  Python Resources also need the cross-language Flink versions below.
 - **Python Actions:** use `async def` and the framework's futures and `gather` APIs.
 
 See [Runtime and async execution]({{< ref "docs/operations/configuration#runtime-and-async-execution" >}})
@@ -824,6 +863,244 @@ another nested Resource call into Java. Keep the remaining work in that connecti
 language, or return to the Action and have it send an Event to trigger a later step. See
 [Choose APIs and Languages]({{< ref "docs/development/create-agent/choose-apis-and-languages" >}})
 for dependency and payload requirements.
+
+## Delayed Execution
+
+Delayed execution lets you schedule an Action to run after a delay or when a specified
+time is reached. It is useful for approval timeouts, follow-up checks, and periodic
+job monitoring.
+
+To use it, register an Event for later delivery. When the Event becomes due, Flink Agents
+executes the Actions already bound to it. The delayed work can continue the current
+Agent Run or start a new one, without occupying an execution thread while waiting.
+
+### Processing Timer
+
+A Processing Timer schedules an Action using wall-clock time. Use a relative delay or
+an absolute deadline by calling these methods on the Action's `RunnerContext`:
+
+{{< tabs "Processing Timer Registration" >}}
+{{< tab "Python" >}}
+```python
+# Schedule after a relative delay.
+ctx.register_timer(timer_id, delay, event, mode)
+
+# Schedule at an absolute deadline.
+ctx.register_timer_at(timer_id, deadline, event, mode)
+```
+{{< /tab >}}
+{{< tab "Java" >}}
+```java
+// Schedule after a relative delay.
+ctx.registerTimer(timerId, delay, event, mode);
+
+// Schedule at an absolute deadline.
+ctx.registerTimerAt(timerId, deadline, event, mode);
+```
+{{< /tab >}}
+{{< /tabs >}}
+
+Java uses `Duration` for delays and `Instant` for deadlines. Python uses `timedelta`
+and timezone-aware `datetime`, respectively. Delays must be non-negative; all times
+are rounded up to milliseconds.
+
+Both methods require a `TimerMode`:
+
+| Mode | Context and input handling |
+| --- | --- |
+| `TRIGGER_AFTER_CURRENT_RUN` | Starts a new run with fresh Sensory Memory, the key's current Short-Term Memory, and no input timestamp. Later inputs with the same key can proceed after the current run finishes, without waiting for the timer. |
+| `CURRENT_RUN_WAIT_FOR_TRIGGER` | Retains the current run's context, Sensory Memory, and input timestamp. Later inputs with the same key wait until this run's Actions and timers finish. |
+
+### Event Timer
+
+An Event Timer schedules an Action based on Event Time. It becomes due when an
+upstream Watermark reaches its deadline, rather than after a fixed amount of real time.
+Configure Watermark generation upstream to use Event Timers.
+For an introduction to Event Time and Watermarks, see
+[Flink's timely stream processing documentation](https://nightlies.apache.org/flink/flink-docs-stable/docs/concepts/time/).
+
+{{< tabs "Event Timer Registration" >}}
+{{< tab "Python" >}}
+```python
+ctx.register_event_time_timer(timer_id, deadline, event)
+```
+{{< /tab >}}
+{{< tab "Java" >}}
+```java
+ctx.registerEventTimeTimer(timerId, deadline, event);
+```
+{{< /tab >}}
+{{< /tabs >}}
+
+Use an `Instant` in Java or a timezone-aware `datetime` in Python for the deadline,
+rounded up to milliseconds. An Event Timer always starts a new Agent Run and does not
+accept a `TimerMode` parameter.
+
+Outputs use the timer's deadline as their record timestamp and are emitted before
+the triggering Watermark. If the deadline is at or before an already forwarded
+Watermark, the outputs are late data.
+
+### Canceling a Timer
+
+Cancel a pending timer by its ID:
+
+{{< tabs "Canceling a Timer" >}}
+{{< tab "Python" >}}
+```python
+ctx.cancel_timer(timer_id)
+```
+{{< /tab >}}
+{{< tab "Java" >}}
+```java
+ctx.cancelTimer(timerId);
+```
+{{< /tab >}}
+{{< /tabs >}}
+
+Canceling a nonexistent timer has no effect. Cancellation cannot retract an Event
+that the timer has already delivered.
+
+### Example: Waiting for Job Adjustment Approval
+
+An Agent receives a proposed job adjustment, such as
+`{"job_id": "job1", "parallelism": 4}`, and creates a request in an approval system.
+It checks approval every 5 minutes, for up to 30 minutes. Each check first tests
+whether the deadline has passed. Approval applies the adjustment only if it still
+fits the current job state; rejection or timeout ends the checks.
+
+The approval and job-management functions are application-specific.
+`adjust_job_if_applicable` / `adjustJobIfApplicable` checks the current job state
+and applies the change only if it is still applicable.
+
+{{< tabs "Job adjustment approval" >}}
+{{< tab "Python" >}}
+```python
+from datetime import datetime, timedelta, timezone
+from flink_agents.api.runner_context import TimerMode
+
+@action(EventType.InputEvent)
+@staticmethod
+def request_approval(event: Event, ctx: RunnerContext) -> None:
+    adjustment = InputEvent.from_event(event).input
+    approval_id = create_approval(adjustment)
+    now = datetime.now(timezone.utc)
+    deadline = now + timedelta(minutes=30)
+    ctx.register_timer_at(
+        f"approval-check:{approval_id}",
+        now + timedelta(minutes=5),
+        Event(type="check_approval", attributes={
+            "approval_id": approval_id,
+            "deadline": deadline.isoformat(),
+            "job_id": adjustment["job_id"],
+            "parallelism": adjustment["parallelism"],
+        }),
+        mode=TimerMode.TRIGGER_AFTER_CURRENT_RUN,
+    )
+
+@action("check_approval")
+@staticmethod
+def check_approval(event: Event, ctx: RunnerContext) -> None:
+    deadline = datetime.fromisoformat(event.attributes["deadline"])
+    if datetime.now(timezone.utc) >= deadline:
+        ctx.send_event(OutputEvent(output="Approval timed out; job unchanged"))
+        return
+
+    approval_id = event.attributes["approval_id"]
+    status = get_approval_status(approval_id)
+    if status == "PENDING":
+        ctx.register_timer_at(
+            f"approval-check:{approval_id}",
+            min(datetime.now(timezone.utc) + timedelta(minutes=5), deadline),
+            Event(type="check_approval", attributes=dict(event.attributes)),
+            mode=TimerMode.TRIGGER_AFTER_CURRENT_RUN,
+        )
+    elif status == "APPROVED":
+        applied = adjust_job_if_applicable(
+            event.attributes["job_id"], event.attributes["parallelism"]
+        )
+        ctx.send_event(OutputEvent(output=(
+            "Job adjustment completed" if applied else "Adjustment no longer applicable; skipped"
+        )))
+    else:
+        ctx.send_event(OutputEvent(output=f"Approval {status}; job unchanged"))
+```
+{{< /tab >}}
+{{< tab "Java" >}}
+```java
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Map;
+import org.apache.flink.agents.api.context.TimerMode;
+
+@Action(EventType.InputEvent)
+public static void requestApproval(Event event, RunnerContext ctx) throws Exception {
+    Map<String, Object> adjustment =
+            (Map<String, Object>) InputEvent.fromEvent(event).getInput();
+    String approvalId = createApproval(adjustment);
+    Instant now = Instant.now();
+    Instant deadline = now.plus(Duration.ofMinutes(30));
+    ctx.registerTimerAt(
+            "approval-check:" + approvalId,
+            now.plus(Duration.ofMinutes(5)),
+            new Event("check_approval", Map.of(
+                    "approval_id", approvalId,
+                    "deadline", deadline.toString(),
+                    "job_id", adjustment.get("job_id"),
+                    "parallelism", adjustment.get("parallelism"))),
+            TimerMode.TRIGGER_AFTER_CURRENT_RUN);
+}
+
+@Action("check_approval")
+public static void checkApproval(Event event, RunnerContext ctx) throws Exception {
+    Instant deadline = Instant.parse((String) event.getAttributes().get("deadline"));
+    if (!Instant.now().isBefore(deadline)) {
+        ctx.sendEvent(new OutputEvent("Approval timed out; job unchanged"));
+        return;
+    }
+
+    String approvalId = (String) event.getAttributes().get("approval_id");
+    String status = getApprovalStatus(approvalId);
+    if ("PENDING".equals(status)) {
+        Instant nextCheck = Instant.now().plus(Duration.ofMinutes(5));
+        ctx.registerTimerAt(
+                "approval-check:" + approvalId,
+                nextCheck.isBefore(deadline) ? nextCheck : deadline,
+                new Event("check_approval", Map.copyOf(event.getAttributes())),
+                TimerMode.TRIGGER_AFTER_CURRENT_RUN);
+    } else if ("APPROVED".equals(status)) {
+        boolean applied = adjustJobIfApplicable(
+                (String) event.getAttributes().get("job_id"),
+                ((Number) event.getAttributes().get("parallelism")).intValue());
+        ctx.sendEvent(new OutputEvent(applied
+                ? "Job adjustment completed"
+                : "Adjustment no longer applicable; skipped"));
+    } else {
+        ctx.sendEvent(new OutputEvent("Approval " + status + "; job unchanged"));
+    }
+}
+```
+{{< /tab >}}
+{{< /tabs >}}
+
+The same timer is registered again while approval is pending, with the next check
+scheduled no later than the deadline. `TRIGGER_AFTER_CURRENT_RUN` allows later
+inputs with the same key, such as new job errors or state changes, to be processed
+while approval is pending.
+
+### Usage Notes
+
+- **When changes take effect.** Registration and cancellation take effect when the
+  Action completes successfully. Relative delays start at that point.
+- **Timer IDs.** IDs are scoped to the Agent and business key and shared across both
+  timer types. Registering the same ID replaces the pending timer, but cannot
+  retract an Event already delivered.
+- **Events.** Create a new Event for each registration, use serializable attributes,
+  and do not modify it afterward. Attachments are supported only with
+  `CURRENT_RUN_WAIT_FOR_TRIGGER`. Register an Event handled by an Action, rather
+  than an `OutputEvent`.
+- **Supported contexts.** Use timers in streaming jobs. Registration and cancellation
+  are not supported inside functions submitted to `execute_async` / `executeAsync`,
+  internal sub-agents, or `ctx.chat(...)` invocations.
 
 ## Appendix
 

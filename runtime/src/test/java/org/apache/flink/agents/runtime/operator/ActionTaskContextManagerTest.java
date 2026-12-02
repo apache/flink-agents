@@ -320,6 +320,7 @@ class ActionTaskContextManagerTest {
                     context.prepareChatCall(
                             new ObjectMapper()
                                     .writeValueAsString(new ChatRequestEvent("model", List.of())));
+            context.startSubgraphCall(callId);
             ActionTask chatTask =
                     new JavaActionTask("k", context.getPendingEvents().get(0), action, 2L);
             invokeCreateAndSetRunnerContext(mgr, chatTask);
@@ -840,6 +841,9 @@ class ActionTaskContextManagerTest {
         // sufficient for these contract tests. The continuation executor runs synchronously here
         // (null mailbox lock), so the parallel-MVP hand-off is exercised elsewhere.
         return new ActionTaskContextManager(
-                mock(ActionExecutionOperator.class), durableExecManager, 1);
+                mock(ActionExecutionOperator.class),
+                durableExecManager,
+                1,
+                TypeInformation.of(Event.class).createSerializer(new SerializerConfigImpl()));
     }
 }

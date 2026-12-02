@@ -37,12 +37,15 @@ default model.
 
 Use the router's resource name in a `ChatRequestEvent` or a `ctx.chat` call.
 The selected model uses its own prompt, tools, skills, and generation settings.
-Routing can also try another candidate if the initial model call fails.
+Routing can also try another candidate if the initial model call fails, and can
+[escalate](#quality-triggered-escalation) a request to a stronger model when the
+answer it received does not pass a quality check.
 
 {{< hint info >}}
 Routers are declared with the Programmatic API or YAML in Java and Python.
 Register them on an Agent or its execution environment. Python supports the rules
-and custom strategies; the LLM judge and decision model strategies are Java only.
+and custom strategies; the LLM judge, decision model strategies, and quality-triggered
+escalation are Java only.
 Java annotations and Python decorators are not supported. The built-in `ReActAgent`
 does not accept a router in place of its chat model setup.
 {{< /hint >}}
@@ -112,13 +115,15 @@ execution environment.
 | Builder method | Required | Description |
 |----------------|----------|-------------|
 | `of(String... candidates)` | Required | At least one registered chat model name. Names must be non-empty and unique. Candidate order determines the fallback order. |
-| `strategy(RoutingStrategy)` | Required | One of the `Strategies` factories described below. |
+| `strategy(RoutingStrategy)` | Unless escalation is configured (Java) | One of the `Strategies` factories described below. |
 | `describe(candidate, description)` | Optional | Describes when to choose a candidate, particularly for an LLM judge. The name must be a candidate. |
 | `defaultModel(String)` | Optional | Candidate to use when the strategy abstains. Defaults to the first candidate. |
 | `fallback(boolean)` | Optional | Try remaining candidates after the selected model fails. Defaults to `false`. |
+| `escalation(Escalation)` | Optional, Java only | Upgrade to a stronger model when an answer fails a [quality check](#quality-triggered-escalation). |
 | `build()` | Required | Validate the declaration and produce the descriptor. |
 
-Python uses the same builder with `default_model(name)` and `fallback(enabled=...)`.
+Python uses `default_model(name)` and `fallback(enabled=...)`; it does not yet
+support `escalation(...)`.
 
 <span id="yaml"></span>
 
@@ -130,7 +135,7 @@ following fields configure its routing behavior.
 | Field | Required | Description |
 |-------|----------|-------------|
 | `candidates` | Required | Chat model setup names. Names must be non-empty and unique. Order is the fallback order. |
-| `strategy_type` | Required | `rule_based`, `custom`, or, on Java, `llm_judge` or `decision_model`. |
+| `strategy_type` | Unless `escalation_tiers` is configured (Java) | `rule_based`, `custom`, or, on Java, `llm_judge` or `decision_model`. |
 | `strategy_args` | Depends on the strategy | Rule map, judge or decision-model settings, or custom executor arguments. |
 | `strategy_executor_class` | Custom only | Fully qualified custom executor class. |
 | `candidate_descriptions` | Optional | Map of candidate name to description. |
@@ -288,10 +293,16 @@ Two optional settings customize the judge:
 | Setting | Description |
 |---------|-------------|
 | `Strategies.llm(judgeModel, promptTemplate)` | Supply the judge's system instructions. Include `{candidates}` to insert one `- name: description` line per candidate, and instruct the judge to return the verdict format above. |
-| `withMaxContextChars(int)` | Limit conversation text, including tool calls and results. System messages, rendered prompt messages, and the newest message are always kept; older messages are included newest-first as space allows. Media stays with its message and does not count toward the character limit. Required messages can exceed the limit. |
+| `withMaxContextChars(int)` | Limit conversation text, including tool calls and results. Media and messages added by the anchor model are outside the character limit. |
 
 For example, `.strategy(Strategies.llm("judge").withMaxContextChars(8000))` sets a
 text budget. This is not a token limit or a hard cap on total input.
+
+System messages and the newest message are always kept. Older messages are
+included newest-first as space allows. The anchor model’s bound prompt and
+skill-discovery messages are added after this limit is applied. Media stays with
+its message and does not count toward the character limit. Required messages can
+exceed the limit.
 
 ### Decision Model
 
@@ -517,12 +528,114 @@ For `ctx.chat`, awaiting a failed call throws. See
 [Handle Success and Failure]({{< ref "docs/development/calling-llms/chat#handle-success-and-failure" >}})
 for handling either case.
 
+<span id="quality-triggered-escalation"></span>
+
+## Quality-Triggered Escalation
+
+Use **escalation** to start with a cheaper model and switch to a stronger one
+when its answer fails a quality check. List the models as **tiers**, from cheapest
+to strongest. A rejected answer is discarded, and the next tier receives the
+conversation. Tool calls from a rejected answer are not executed.
+
+Escalation is currently supported in Java only. This example assumes registered
+chat model setups named `small` and `big`, and a [decision model]({{< ref "docs/development/decision_models" >}})
+named `verifier`:
+
+```java
+agentsEnv.addResource(
+        "router",
+        ResourceType.MODEL_ROUTER,
+        ModelRouter.of("small", "big")
+                .escalation(
+                        Escalation.tiers("small", "big")
+                                .when(QualitySignals.decision("verifier", 0.7)))
+                .build());
+```
+
+Requests start on `small`. If the verifier estimates a probability below `0.7`
+that its answer satisfies the request, the router asks `big` instead.
+
+### Quality signals
+
+Built-in checks require no configuration. They detect empty answers, unknown
+tools, invalid tool arguments, and identical tool calls repeated in consecutive
+responses to the same user turn. For Python-declared candidate models, checks
+for tool availability and argument validity are skipped.
+
+Add application-specific checks with either kind of signal below. Built-in checks
+run first, then signals in declaration order, stopping at the first rejection.
+Checks run only while the current model can escalate to a higher tier.
+
+#### Decision model signal
+
+`QualitySignals.decision(name, minProbability)` asks a decision model whether
+the answer correctly and completely addresses the request. A probability below
+`minProbability` triggers escalation. To use your own evaluation criteria, pass
+instructions as the third argument.
+
+The verifier receives the conversation and answer. It skips responses containing
+only tool calls and evaluates the answer after the tools return. A verifier
+refusal or a response that does not answer the yes/no question does not trigger
+escalation.
+
+#### Custom signal
+
+Implement `QualitySignal.evaluate(QualityContext)` to inspect the conversation,
+answer, and current tier, then return `QualityVerdict.accept()` or
+`QualityVerdict.escalate(reason)`. Keep this evaluation deterministic and free of
+side effects; use a decision model signal when evaluation requires a model call.
+
+```java
+public class SqlAnswerSignal implements QualitySignal {
+    @Override
+    public QualityVerdict evaluate(QualityContext context) {
+        String answer = context.getResponse().getText();
+        boolean sqlRequest = context.lastUserMessage().toLowerCase().contains("sql");
+        if (sqlRequest && !answer.toLowerCase().contains("select")) {
+            return QualityVerdict.escalate("a SQL request was answered without a statement");
+        }
+        return QualityVerdict.accept();
+    }
+}
+```
+
+Register it with `.when(QualitySignals.custom(SqlAnswerSignal.class))`. The class
+must have a public no-argument constructor or a public constructor taking a `Map`.
+To pass configuration, use `QualitySignals.custom(className, args)` and read the
+arguments in the `Map` constructor.
+Custom signals also evaluate responses containing tool calls.
+
+### Configuration and behavior
+
+| Setting | Behavior |
+|---------|----------|
+| `Escalation.tiers(...)` | At least two distinct candidates, ordered from cheapest to strongest. Models outside this list do not escalate. |
+| `strategy(...)` | Optional with escalation. Selects the starting model; otherwise use `defaultModel`, or the first tier when no default is set. |
+| `maxEscalations(n)` | Maximum upgrades across the whole request, including tool calls. Defaults to the number of tiers minus one. |
+
+After an upgrade, subsequent tool-call responses use the stronger model and can
+escalate further. If an answer cannot satisfy the requested output schema, it
+can also trigger escalation. Invalid schema configuration still fails the request.
+
+| Situation | Result |
+|-----------|--------|
+| An answer fails a check and another upgrade is allowed | Discard the answer and try the next tier. |
+| The last tier or upgrade limit is reached | Stop quality checks. Model calls and schema validation can still fail. |
+| A verifier exhausts its retries, or a custom signal throws | Fail the request. |
+| The upgraded model fails | Apply [fallback](#default-model-and-fallback) during the initial call if enabled, skipping candidates whose answers failed a quality check. During the tool-call loop, or with no candidate left, fail the request. |
+
+When combining fallback and escalation, a lower tier reached by fallback can
+escalate back to a higher tier that already failed, spending its retry budget
+again. This limitation is tracked in [#1424](https://github.com/apache/flink-agents/issues/1424).
+
 ## Observability
 
 The router emits a `ModelRoutingEvent` after selecting a model, including when
 abstention selects the default. If a later candidate successfully answers the
-initial call, it emits another event with `decision_source: fallback`. Failed
-candidate attempts do not each emit a routing event.
+initial call, it emits another event with `decision_source: fallback`. Each
+escalation emits an event with `decision_source: escalation` whose
+`selected_model` is the tier the request moved to. Failed candidate attempts do
+not each emit a routing event.
 
 For event-based requests, subscribe an Action to `EventType.ModelRoutingEvent`
 or inspect [Trace Log]({{< ref "docs/operations/monitoring#trace-log" >}}).
@@ -533,21 +646,24 @@ In Trace Log, these Events have `entityType: event` and
 |-------------|-------------|
 | `request_id`, `router`, `candidates` | Request identity, router resource name, and candidate names. |
 | `selected_model` | Selected chat model resource name. On a fallback event, the candidate that successfully answered. |
-| `decision_source` | `strategy` for rules/custom selection, `llm_judge` for a judge selection, `decision_model` for a decision model selection, `default` for abstention, or `fallback`. |
+| `decision_source` | `strategy` for rules/custom selection, `llm_judge` for a judge selection, `decision_model` for a decision model selection, `default` for abstention, `fallback`, or `escalation`. |
 | `fallback_enabled` | Whether fallback is configured, not whether it happened. |
-| `reason`, `score`, `metadata` | Strategy diagnostics. Judge metadata can include `judge_model`, token counts, and `judge_context_truncated`. Decision model metadata includes `decision_model`, and can include `decision_probabilities` and `provider_confidence` when the answer was a choice, token counts, `decision_context_truncated`, `decision_media_dropped`, and, when the strategy abstained on a choice, `decision_choice`. For a decision model selection, `score` is the chosen candidate's probability. |
+| `reason`, `score`, `metadata` | Explanation, optional score, and diagnostics for the selection. Escalation metadata includes `signal`, `escalated_from`, and `discarded_tokens`. Decision model scores are probabilities. |
 | `decision_ms` | Decision latency, including judge or decision model calls and retries. Absent on the fallback event. |
 
-When a custom or replayed decision selects a non-candidate, normalization records
-`rejected_model` and, if present, `rejected_reason` in metadata and drops the score.
-An unrecognized fresh judge verdict instead reports the reason
-`judge verdict was not a candidate name`. A decision model abstention reports
-the refusal, the non-choice answer, or the probability below the minimum.
+A successful final `ChatResponseEvent` includes a `model_routing` attribute with
+the router and decision details, plus the fields below. Failed responses do not
+include it.
 
-A **successful** final `ChatResponseEvent` for a routed request carries a `model_routing` attribute
-with `selected_model`, `final_model`, `fallback_attempted`, and
-`fallback_models_tried`, plus the router and decision details. Failed responses
-do not carry this attribute. For example, in a response Action:
+| Response field | Description |
+|----------------|-------------|
+| `selected_model`, `final_model` | The initially selected model and the model that produced the final answer. |
+| `fallback_attempted`, `fallback_models_tried` | Whether fallback was attempted and which fallback candidates were tried. |
+| `escalation_attempted`, `escalations` | Whether escalation occurred and its history across the request, including tool calls. Each record contains `from`, `to`, `signal`, `reason`, optional `score`, and `discarded_tokens`. |
+| `escalated_tokens` | Tokens consumed by discarded answers, where usage was reported by the providers. |
+| `decision_source` | The last selection mechanism: for example, `escalation`, or `fallback` if another candidate answered after an upgraded model failed. |
+
+For example, read the final model in a response Action:
 
 {{< tabs "Routing Attribute" >}}
 {{< tab "Python" >}}
@@ -579,18 +695,21 @@ if (routing != null) {
 attributes. Its internal routing events do not trigger the caller's Action
 listeners.
 
-Routing decision latency and model token metrics are described in
-[Monitoring]({{< ref "docs/operations/monitoring" >}}). Judge and candidate calls
-sharing the same provider model ID share token counters; use the judge event
-metadata when distinguishing their usage.
+Routing decision latency, escalation counts and model token metrics are
+described in [Monitoring]({{< ref "docs/operations/monitoring" >}}). Judge and
+candidate calls sharing the same provider model ID share token counters; use the
+judge event metadata when distinguishing their usage. A discarded answer's
+tokens are still billed and still counted against its model; the
+`routingEscalatedTokens` counter and `escalated_tokens` attribute report them
+separately.
 
 <span id="advanced"></span>
 
 ## Recovery
 
-With durable execution enabled, completed routing decisions and model calls can
-be reused after recovery. Without it, a request may be routed again and select a
-different model. See
+With durable execution enabled, recorded routing decisions, model calls, and
+quality evaluations are reused after recovery. Without it, a request may be
+routed again and select a different model. See
 [Consistency]({{< ref "docs/operations/consistency#recovery-guarantees-and-user-responsibilities" >}})
 for the persistence and replay guarantees.
 
@@ -598,8 +717,9 @@ for the persistence and replay guarantees.
 
 - {{< gh_link file="examples/src/main/java/org/apache/flink/agents/examples/ModelRoutingExample.java" name="`ModelRoutingExample`" >}}: rule-based routing between two Ollama models.
 - {{< gh_link file="examples/src/main/java/org/apache/flink/agents/examples/ModelRoutingJudgeExample.java" name="`ModelRoutingJudgeExample`" >}}: the same two models with an LLM judge and candidate descriptions.
+- {{< gh_link file="examples/src/main/java/org/apache/flink/agents/examples/ModelRoutingEscalationExample.java" name="`ModelRoutingEscalationExample`" >}}: start with a small Ollama model and upgrade when a custom SQL-answer check fails.
 - {{< gh_link file="examples/src/main/java/org/apache/flink/agents/examples/openai/OpenAiModelRoutingExample.java" name="`OpenAiModelRoutingExample`" >}}: rule-based routing between `gpt-4o-mini` and `gpt-4o` over one OpenAI connection.
 - {{< gh_link file="examples/src/main/java/org/apache/flink/agents/examples/openai/OpenAiDecisionRoutingExample.java" name="`OpenAiDecisionRoutingExample`" >}}: the same two OpenAI models routed by a decision model (the built-in Python OpenAI decision model, used through the cross-language API), with an agent that reports the selected model, decision source and score.
 
-All of them register their resources on the execution environment. The first three use the {{< gh_link file="examples/src/main/java/org/apache/flink/agents/examples/agents/ModelRoutingAgent.java" name="`ModelRoutingAgent`" >}} to send requests and handle responses.
+All of them register their resources on the execution environment. The first two and the OpenAI rules example use the {{< gh_link file="examples/src/main/java/org/apache/flink/agents/examples/agents/ModelRoutingAgent.java" name="`ModelRoutingAgent`" >}} to send requests and handle responses.
 

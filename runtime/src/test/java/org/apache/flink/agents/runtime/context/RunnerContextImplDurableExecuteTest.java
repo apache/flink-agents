@@ -27,6 +27,8 @@ import org.apache.flink.agents.runtime.actionstate.ActionState;
 import org.apache.flink.agents.runtime.actionstate.CallResult;
 import org.apache.flink.agents.runtime.metrics.FlinkAgentsMetricGroupImpl;
 import org.apache.flink.agents.runtime.operator.parallel.ActionTaskLifecycleException;
+import org.apache.flink.api.common.serialization.SerializerConfigImpl;
+import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.runtime.metrics.groups.UnregisteredMetricGroups;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -106,6 +108,71 @@ class RunnerContextImplDurableExecuteTest {
         assertEquals(outcome.error, replay.durableExecute(callable).error);
         assertEquals(1, callable.getCallCount());
         assertEquals(1, persistCallCount.get());
+    }
+
+    @Test
+    void structuredFailureReplaysWithItsTypeAndFields() throws Exception {
+        RunnerContextImpl context = createContext(new ActionState(new Event("test")));
+        TestDurableCallable<String> callable =
+                new TestDurableCallable<>(
+                        "task-call",
+                        String.class,
+                        () -> {
+                            throw new TaskFailure("task-1", "timed out");
+                        });
+        assertThrows(TaskFailure.class, () -> context.durableExecute(callable));
+
+        RunnerContextImpl replay = createContext(restoreLastPersistedState());
+        TaskFailure replayed =
+                assertThrows(TaskFailure.class, () -> replay.durableExecute(callable));
+
+        assertEquals("task-1", replayed.getTaskId());
+        assertEquals("timed out", replayed.getMessage());
+        assertEquals(1, callable.getCallCount());
+    }
+
+    @Test
+    void unserializableFailureReplaysFromItsClassAndMessage() throws Exception {
+        RunnerContextImpl context = createContext(new ActionState(new Event("test")));
+        TestDurableCallable<String> callable =
+                new TestDurableCallable<>(
+                        "unserializable-call",
+                        String.class,
+                        () -> {
+                            throw new UnserializableFailure("no handle");
+                        });
+        assertThrows(UnserializableFailure.class, () -> context.durableExecute(callable));
+
+        RunnerContextImpl replay = createContext(restoreLastPersistedState());
+        UnserializableFailure replayed =
+                assertThrows(UnserializableFailure.class, () -> replay.durableExecute(callable));
+
+        assertEquals("no handle", replayed.getMessage());
+        assertEquals(1, callable.getCallCount());
+    }
+
+    @Test
+    void unreadableSerializedFailureReplaysFromItsClassAndMessage() throws Exception {
+        ActionState actionState = new ActionState(null);
+        actionState.addCallResult(
+                new CallResult(
+                        "corrupt-call",
+                        null,
+                        OBJECT_MAPPER.writeValueAsBytes(
+                                new RunnerContextImpl.DurableExecutionException(
+                                        IllegalStateException.class.getName(),
+                                        "recorded",
+                                        new byte[] {1, 2, 3}))));
+        RunnerContextImpl replay = createContext(actionState);
+        TestDurableCallable<String> callable =
+                new TestDurableCallable<>(
+                        "corrupt-call", String.class, () -> fail("replay should not execute"));
+
+        IllegalStateException replayed =
+                assertThrows(IllegalStateException.class, () -> replay.durableExecute(callable));
+
+        assertEquals("recorded", replayed.getMessage());
+        assertEquals(0, callable.getCallCount());
     }
 
     @Test
@@ -290,11 +357,20 @@ class RunnerContextImplDurableExecuteTest {
         assertEquals(1, first.getCallCount());
         assertEquals(1, second.getCallCount());
         assertEquals(0, third.getCallCount(), "callables after the interrupted one must not run");
-        // batch-call-1 genuinely completed before the interruption, so it's correctly persisted;
-        // batch-call-2's interruption must not be recorded as a failed Outcome, though — it
-        // should propagate out of gather instead, same as any other
-        // durableExecute call, leaving nothing persisted for it.
-        assertEquals(1, context.getDurableExecutionContext().getActionState().getCallResultCount());
+        // The completed call is finalized; the interrupted and unstarted calls remain pending.
+        assertEquals(3, context.getDurableExecutionContext().getActionState().getCallResultCount());
+        assertTrue(
+                context.getDurableExecutionContext()
+                        .getActionState()
+                        .getCallResults()
+                        .get(1)
+                        .isPending());
+        assertTrue(
+                context.getDurableExecutionContext()
+                        .getActionState()
+                        .getCallResults()
+                        .get(2)
+                        .isPending());
         CallResult persisted =
                 context.getDurableExecutionContext().getActionState().getCallResults().get(0);
         assertEquals("batch-call-1", persisted.getFunctionId());
@@ -571,6 +647,12 @@ class RunnerContextImplDurableExecuteTest {
         assertTrue(persisted.isSuccess());
     }
 
+    private ActionState restoreLastPersistedState() throws Exception {
+        return org.apache.flink.agents.runtime.actionstate.ActionStateSerde.deserialize(
+                org.apache.flink.agents.runtime.actionstate.ActionStateSerde.serialize(
+                        lastPersistedState));
+    }
+
     private RunnerContextImpl createContext(ActionState actionState) {
         RunnerContextImpl context =
                 new RunnerContextImpl(
@@ -578,7 +660,9 @@ class RunnerContextImplDurableExecuteTest {
                         () -> {},
                         new AgentPlan(new HashMap<>(), new HashMap<>()),
                         null,
-                        "test-job");
+                        "test-job",
+                        TypeInformation.of(Event.class)
+                                .createSerializer(new SerializerConfigImpl()));
         ActionStatePersister persister =
                 (key, sequenceNumber, action, event, state) -> {
                     persistCallCount.incrementAndGet();

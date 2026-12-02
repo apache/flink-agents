@@ -17,6 +17,8 @@
 #################################################################################
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from datetime import datetime, timedelta
+from enum import Enum
 from typing import TYPE_CHECKING, Any, Callable, Dict, Generic, TypeVar
 
 from flink_agents.api.agents.types import OutputSchema
@@ -26,6 +28,7 @@ from flink_agents.api.configuration import ReadableConfiguration
 from flink_agents.api.events.event import Event
 from flink_agents.api.memory.long_term_memory import BaseLongTermMemory
 from flink_agents.api.metric_group import MetricGroup
+from flink_agents.api.react_loop_budget import ReActLoopBudget
 from flink_agents.api.resource import Resource, ResourceType
 
 __all__ = [
@@ -33,12 +36,30 @@ __all__ = [
     "DurableFuture",
     "Outcome",
     "RunnerContext",
+    "TimerMode",
 ]
 
 T = TypeVar("T")
 
 if TYPE_CHECKING:
     from flink_agents.api.memory_object import MemoryObject
+
+
+class TimerMode(Enum):
+    """Control how a delayed Event is executed relative to the current agent run.
+
+    TRIGGER_AFTER_CURRENT_RUN queues the Event to start a new run with fresh
+    sensory memory. The current run can finish without waiting for the timer,
+    allowing subsequent inputs with the same key to proceed. The timer does not
+    preempt an active run.
+
+    CURRENT_RUN_WAIT_FOR_TRIGGER retains the current run's context, sensory memory
+    and input timestamp. The next input with the same key waits until the run's
+    timers and subsequent Actions finish. Waiting does not occupy an Action thread.
+    """
+
+    TRIGGER_AFTER_CURRENT_RUN = "trigger_after_current_run"
+    CURRENT_RUN_WAIT_FOR_TRIGGER = "current_run_wait_for_trigger"
 
 
 @dataclass(frozen=True)
@@ -68,16 +89,17 @@ class Outcome:
 
 
 class AsyncFuture(ABC, Generic[T]):
-    """A deferred call resolved by the runner's scheduler, without an asyncio loop.
+    """A runtime-managed call handle, awaited without an asyncio event loop.
 
-    Creation does not start work. Await directly or compose callable-backed handles
-    with :meth:`RunnerContext.gather`. Event-backed chat handles do not yet support
-    gather. Repeated awaits reuse the local result or exception. Persistence across
-    recovery is an additional DurableFuture contract.
-    Handles belong to their creating action execution and are not thread-safe;
-    do not await them in callbacks or pass them to another action. Unawaited
-    handles perform no work and can be discarded when the action finishes.
-    Polling, explicit cancellation, and standard asyncio composition are unsupported.
+    Await directly or pass handles to :meth:`RunnerContext.gather`. Whether work
+    starts at creation or await depends on the operation: async subagent submission
+    starts the remote run before returning its handle. Repeated terminal awaits
+    reuse the local outcome. Persistence is an additional DurableFuture contract.
+
+    Handles belong to the action execution that created them. Do not pass them to
+    another action or await them in worker callbacks. After cancellation or a runtime
+    fault, recovery creates new handles; retrying the same handle is unsupported.
+    These handles do not participate in standard asyncio composition.
     """
 
     def __init__(self) -> None:
@@ -140,7 +162,7 @@ class AsyncFuture(ABC, Generic[T]):
 class DurableFuture(AsyncFuture[T]):
     """An AsyncFuture with durable result persistence and recovery replay.
 
-    Creating the handle reserves no state. When awaited as part of a batch,
+    Creating the handle reserves no state. When awaited alone or as part of a batch,
     all required durable slots are reserved before any batch callback starts.
     The runner manages call identity, persistence and optional reconciliation.
     """
@@ -156,6 +178,9 @@ class RunnerContext(ABC):
     def send_event(self, event: Event) -> None:
         """Send an event to the agent for processing.
 
+        Create a new Event for each send. Do not reuse or modify it, its attributes,
+        or its attachment values after sending.
+
         Parameters
         ----------
         event : Event
@@ -165,6 +190,68 @@ class RunnerContext(ABC):
     @abstractmethod
     def has_resource(self, name: str, type: ResourceType) -> bool:
         """Whether a resource is declared, without constructing or opening it."""
+
+    @abstractmethod
+    def register_timer(
+        self, timer_id: str, delay: timedelta, event: Event, mode: TimerMode
+    ) -> None:
+        """Deliver an Event after this Action completes plus a non-negative delay.
+
+        Set mode to TimerMode.TRIGGER_AFTER_CURRENT_RUN to start a new run
+        using the Actions bound to the Event type. Registration serializes the Event;
+        the delay is rounded up to milliseconds. Events in TRIGGER_AFTER_CURRENT_RUN
+        mode must not carry attachments; use serializable attributes to pass data
+        between runs.
+        Create a new Event for each registration. Do not reuse or modify it, its
+        attributes, or its attachment values afterward.
+        Registering the same ID replaces a pending timer for this business key.
+        Awaiting work does not commit a timer. Failed Actions do not register timers.
+
+        With TimerMode.CURRENT_RUN_WAIT_FOR_TRIGGER, the Event continues in the
+        original run. As with send_event, attachment values are stored in this run's
+        sensory memory and replaced with references in the supplied Event. The run
+        stays open until its timers and subsequent Actions finish, keeping the
+        next same-key input queued without occupying an Action execution thread.
+
+        Raises:
+            ValueError: If the Event carries attachments in
+                TRIGGER_AFTER_CURRENT_RUN mode.
+        """
+
+    @abstractmethod
+    def register_timer_at(
+        self, timer_id: str, deadline: datetime, event: Event, mode: TimerMode
+    ) -> None:
+        """Register an absolute deadline; commit when the Action completes.
+
+        The mode and attachment rules are the same as register_timer: a new run
+        cannot receive attachments, while a continuation in the current run can
+        use its sensory memory. Use a new Event for each registration, as with
+        register_timer.
+
+        Raises:
+            ValueError: If the Event carries attachments in
+                TRIGGER_AFTER_CURRENT_RUN mode.
+        """
+
+    @abstractmethod
+    def register_event_time_timer(
+        self, timer_id: str, timestamp: datetime, event: Event
+    ) -> None:
+        """Register an absolute event-time deadline when this Action completes.
+
+        The timestamp must be timezone-aware and is rounded up to milliseconds.
+        Watermarks trigger the Event in a new run with the deadline as its source
+        timestamp. The triggering watermark waits for that run to finish.
+        Use a new Event without attachments and do not modify it afterward.
+        Timer IDs are shared with processing-time timers; the same ID replaces
+        the pending timer in either domain. Deadlines at or before an already
+        forwarded watermark produce late data.
+        """
+
+    @abstractmethod
+    def cancel_timer(self, timer_id: str) -> None:
+        """Cancel at completion; ignore absent IDs and already delivered Events."""
 
     @abstractmethod
     def get_resource(
@@ -422,20 +509,28 @@ class RunnerContext(ABC):
 
     @abstractmethod
     def gather(self, *futures: "AsyncFuture[Any]") -> "AsyncFuture[list[Outcome]]":
-        """Compose deferred ordinary and/or durable calls into one deferred batch.
+        """Compose ordinary, durable, Chat and built-in subagent calls into one batch.
 
         The input order defines result order. When the returned future is awaited, the
         runtime reuses locally completed outcomes and reserves all required slots for
         unresolved durable calls only before starting any callback. Individual
-        callable failures are returned as failure outcomes. Only single-call handles
-        created by this context are accepted; duplicates, foreign handles and nested
+        call failures are returned as failure outcomes; runtime faults propagate.
+        Only single-call handles created by this context are accepted; duplicates,
+        foreign handles and nested
         batches are rejected before work starts. Mixed batches persist only durable
         children, in their relative input order.
 
-        On timeout, completed calls keep their outcomes. Started durable calls are
-        finalized as failures; unstarted durable calls remain pending for recovery.
-        Running callbacks are not interrupted and their external effects cannot be
-        undone.
+        On batch timeout, the returned outcomes preserve completed calls' results
+        and represent unfinished calls as timeout failures. The timeout itself does
+        not trigger recovery or a retry. Running work is not guaranteed to stop,
+        and its external effects cannot be undone.
+
+        With an Action State Store enabled, recovery behavior for timed-out calls
+        depends on the call type. Started durable callables persist the timeout as
+        a failure and replay it on recovery; unstarted durable callables can execute
+        on recovery. Chat and internal sub-agent calls do not persist the batch
+        timeout as their result. If the job later recovers, these calls resume from
+        their recorded state instead of replaying the timeout.
         """
 
     def chat(
@@ -445,6 +540,7 @@ class RunnerContext(ABC):
         *,
         prompt_args: dict[str, Any] | None = None,
         output_schema: OutputSchema | None = None,
+        budget: ReActLoopBudget | None = None,
     ) -> DurableFuture[ChatResult]:
         """Call the chat/tool event loop using this action's resources and memory.
 
@@ -456,7 +552,7 @@ class RunnerContext(ABC):
         checked at runtime. Suspending and resuming the creating action is still
         the same execution.
         Repeated awaits return the same ChatResult or raise ChatResponseError for
-        a FAILED response. Parallel composition with gather is not supported yet.
+        a FAILED response.
         """
         msg = "Chat calls require an event-backed runtime"
         raise NotImplementedError(msg)

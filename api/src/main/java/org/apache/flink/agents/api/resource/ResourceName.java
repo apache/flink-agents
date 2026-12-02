@@ -262,14 +262,18 @@ public final class ResourceName {
     // ==================== ModelRouter ====================
     public static final class ModelRouter {
 
-        public static final String MODEL_ROUTER =
-                "org.apache.flink.agents.api.chat.model.routing.ModelRouter";
+        /**
+         * Placeholder that {@code ModelRouter.of(...).build()} and the YAML {@code router} alias
+         * put where a descriptor names its class. The router resource lives in the plan module, and
+         * the plan names it when it builds the agent plan, as it does for a Java MCP server ({@link
+         * ResourceName#MCP_SERVER}).
+         */
+        public static final String MODEL_ROUTER = "MODEL_ROUTER_PLACEHOLDER";
 
-        /** Python implementation of ModelRouter. */
+        /** Python ModelRouter declaration: the same placeholder, named by the Python plan. */
         public static final class Python {
 
-            public static final String MODEL_ROUTER =
-                    "flink_agents.api.chat_models.routing.ModelRouter";
+            public static final String MODEL_ROUTER = "MODEL_ROUTER_PLACEHOLDER";
 
             private Python() {}
         }
@@ -277,6 +281,41 @@ public final class ResourceName {
         private ModelRouter() {}
     }
 
+    // ==================== MediaModel ====================
+    public static final class MediaModel {
+        /** Python implementations of MediaModel and MediaModelConnection. */
+        public static final class Python {
+            // DashScope
+            public static final String DASHSCOPE_CONNECTION =
+                    "flink_agents.integrations.media_models.dashscope_media_model.DashScopeMediaModelConnection";
+            public static final String DASHSCOPE_SPEECH_SYNTHESIS_SETUP =
+                    "flink_agents.integrations.media_models.dashscope_media_model.DashScopeSpeechSynthesisModelSetup";
+            public static final String DASHSCOPE_TRANSCRIPTION_SETUP =
+                    "flink_agents.integrations.media_models.dashscope_media_model.DashScopeTranscriptionModelSetup";
+            public static final String DASHSCOPE_IMAGE_GENERATION_SETUP =
+                    "flink_agents.integrations.media_models.dashscope_media_model.DashScopeImageGenerationModelSetup";
+            public static final String DASHSCOPE_VIDEO_GENERATION_SETUP =
+                    "flink_agents.integrations.media_models.dashscope_media_model.DashScopeVideoGenerationModelSetup";
+
+            private Python() {}
+        }
+
+        private MediaModel() {}
+    }
+
+    // ==================== RerankModel ====================
+    public static final class RerankModel {
+        /** Python implementations of RerankModel. */
+        public static final class Python {
+            public static final String DASHSCOPE =
+                    "flink_agents.integrations.rerank_models.dashscope_rerank_model.DashScopeRerankModel";
+
+            private Python() {}
+        }
+
+        private RerankModel() {}
+    }
+
     // ==================== MCP ====================
-    public static final String MCP_SERVER = "DECIDE_IN_RUNTIME_MCPServer";
+    public static final String MCP_SERVER = "MCP_SERVER_PLACEHOLDER";
 }

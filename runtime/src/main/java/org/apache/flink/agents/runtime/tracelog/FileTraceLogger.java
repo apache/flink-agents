@@ -27,12 +27,15 @@ import org.apache.flink.agents.api.logger.TraceLogger;
 import org.apache.flink.agents.api.logger.TraceLoggerConfig;
 import org.apache.flink.agents.api.logger.TraceLoggerOpenParams;
 import org.apache.flink.agents.api.trace.TraceRecord;
+import org.apache.flink.agents.api.utils.JacksonMapperFactory;
+import org.apache.flink.agents.plan.AgentConfiguration;
 import org.apache.flink.metrics.Counter;
 
 import java.io.BufferedWriter;
 import java.io.FileWriter;
 import java.io.IOException;
 import java.io.PrintWriter;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -90,7 +93,9 @@ public class FileTraceLogger implements TraceLogger {
     // Trace-Log-only mapper: content blocks use their sanitized projection
     // (media metadata instead of payload bytes) at every level setting.
     private static final ObjectMapper MAPPER =
-            new ObjectMapper().registerModule(ContentBlockTraceLogSerializer.module());
+            JacksonMapperFactory.builder()
+                    .addModule(ContentBlockTraceLogSerializer.module())
+                    .build();
 
     private final TraceLoggerConfig config;
     private boolean prettyPrint;
@@ -124,13 +129,14 @@ public class FileTraceLogger implements TraceLogger {
         if (!Files.exists(logPath)) {
             Files.createDirectories(logPath);
         }
-        // Create writer in append mode
-        writer = new PrintWriter(new BufferedWriter(new FileWriter(logFilePath, true)));
+        // Create a UTF-8 writer in append mode, independent of the JVM default charset
+        writer =
+                new PrintWriter(
+                        new BufferedWriter(
+                                new FileWriter(logFilePath, StandardCharsets.UTF_8, true)));
         prettyPrint =
-                (Boolean)
-                        agentConfig.getOrDefault(
-                                AgentConfigOptions.TRACE_LOG_OUTPUT_PRETTY_PRINT.getKey(),
-                                AgentConfigOptions.TRACE_LOG_OUTPUT_PRETTY_PRINT.getDefaultValue());
+                new AgentConfiguration(agentConfig)
+                        .get(AgentConfigOptions.TRACE_LOG_OUTPUT_PRETTY_PRINT);
 
         int maxStringLength =
                 getIntFromConfig(

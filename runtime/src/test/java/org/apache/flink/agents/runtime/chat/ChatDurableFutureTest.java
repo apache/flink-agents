@@ -25,6 +25,7 @@ import org.apache.flink.agents.api.context.DurableFuture;
 import org.apache.flink.agents.api.event.ChatResponseEvent;
 import org.apache.flink.agents.plan.AgentPlan;
 import org.apache.flink.agents.plan.actions.Action;
+import org.apache.flink.agents.plan.exceptions.UncapturableException;
 import org.apache.flink.agents.runtime.actionstate.ActionState;
 import org.apache.flink.agents.runtime.actionstate.ActionStateSerde;
 import org.apache.flink.agents.runtime.async.ContinuationActionExecutor;
@@ -38,6 +39,8 @@ import org.apache.flink.agents.runtime.subgraph.SubgraphEvent;
 import org.apache.flink.agents.runtime.subgraph.SubgraphInvocation;
 import org.apache.flink.agents.runtime.utils.DeterministicIdAllocator;
 import org.apache.flink.agents.runtime.utils.RuntimeIdentity;
+import org.apache.flink.api.common.serialization.SerializerConfigImpl;
+import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.runtime.metrics.groups.UnregisteredMetricGroups;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -83,7 +86,7 @@ class ChatDurableFutureTest {
             assertThat(executor.executeAction(context.getContinuationContext(), action)).isFalse();
             assertThat(executor.submissions).isZero();
             assertThat(executor.worker.get()).isNull();
-            assertThat(state.getCallResults()).isEmpty();
+            assertThat(state.getCallResults()).hasSize(1).allMatch(r -> r.isPending());
             SubgraphInvocation<ChatResponseEvent> call = dispatchedCall(context);
             assertThat(context.getPendingEvents()).containsExactly(ordinary);
             call.dispatch(
@@ -93,7 +96,7 @@ class ChatDurableFutureTest {
             finish(executor, context, action);
 
             assertThat(executor.submissions).isZero();
-            assertThat(writes).hasValue(1);
+            assertThat(writes).hasValue(2);
             assertThat(state.getCallResults()).hasSize(1);
             // A FAILED response is still a recorded response, not a wait/execution exception.
             assertThat(state.getCallResults().get(0).isSuccess()).isTrue();
@@ -133,12 +136,15 @@ class ChatDurableFutureTest {
         InspectingExecutor executor = new InspectingExecutor();
         try {
             IllegalStateException failure = new IllegalStateException("store unavailable");
+            AtomicInteger writes = new AtomicInteger();
             JavaRunnerContextImpl context =
                     context(
                             executor,
                             new ActionState(new Event("input")),
                             (k, s, a, e, saved) -> {
-                                throw failure;
+                                if (writes.incrementAndGet() > 1) {
+                                    throw failure;
+                                }
                             });
             AtomicReference<Exception> error = new AtomicReference<>();
             Runnable action = captureFailure(context.chat("model", List.of()), error);
@@ -148,7 +154,7 @@ class ChatDurableFutureTest {
                     ChatResponseEvent.success(
                             UUID.randomUUID(), new ChatResult(ChatMessage.assistant("answer"))));
             finish(executor, context, action);
-            assertThat(error.get()).isSameAs(failure);
+            assertThat(error.get()).isInstanceOf(UncapturableException.class).hasCause(failure);
             assertThat(call.awaitResult().isSuccess()).isTrue();
         } finally {
             executor.close();
@@ -226,7 +232,9 @@ class ChatDurableFutureTest {
                         new AgentPlan(new HashMap<>(), new HashMap<>()),
                         null,
                         "job",
-                        executor);
+                        executor,
+                        TypeInformation.of(Event.class)
+                                .createSerializer(new SerializerConfigImpl()));
         context.switchActionContext(
                 "action",
                 new RunnerContextImpl.MemoryContext(null, null),

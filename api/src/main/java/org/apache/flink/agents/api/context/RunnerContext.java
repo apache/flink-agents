@@ -28,6 +28,8 @@ import org.apache.flink.agents.api.metrics.FlinkAgentsMetricGroup;
 import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceType;
 
+import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
@@ -40,9 +42,72 @@ public interface RunnerContext {
     /**
      * Sends an event.
      *
+     * <p>Create a new Event for each send. Do not reuse or modify it, its attributes, or its
+     * attachment values after sending.
+     *
      * @param event the event to be sent
      */
     void sendEvent(Event event);
+
+    /**
+     * Registers a processing-time timer for the current business key. The Event is handled by the
+     * Actions already bound to its type in the Agent plan. The mode selects whether the Event
+     * starts a new run or continues within the current run.
+     *
+     * <p>The registration takes effect only when this Action completes successfully. The delay
+     * starts at that point, including when the Action awaits asynchronous work. A pending timer
+     * with the same ID is replaced. The Event is serialized at this call. Create a new Event for
+     * each registration; do not reuse or modify it, its attributes, or its attachment values
+     * afterward. Events that start a new run must not carry attachments; use serializable
+     * attributes to pass data between runs. With {@link TimerMode#CURRENT_RUN_WAIT_FOR_TRIGGER},
+     * the run retains its context, sensory memory and input timestamp until its timers and
+     * subsequent Actions finish. As with {@link #sendEvent}, attachment values are stored in this
+     * run's sensory memory and replaced with references in the supplied Event. Waiting does not
+     * occupy an Action execution thread; subsequent inputs with the same key remain queued.
+     *
+     * @param timerId non-blank identifier scoped to this operator and business key
+     * @param delay non-negative delay, rounded up to milliseconds
+     * @param event event to deliver after the delay
+     * @param mode whether to start a new run or continue within the current run
+     * @throws IllegalArgumentException if the Event carries attachments in {@link
+     *     TimerMode#TRIGGER_AFTER_CURRENT_RUN} mode
+     */
+    void registerTimer(String timerId, Duration delay, Event event, TimerMode mode);
+
+    /**
+     * Registers a timer at an absolute processing-time deadline, rounded up to milliseconds. Like
+     * {@link #registerTimer}, registration is committed when the Action completes. A past deadline
+     * becomes eligible after completion and never invokes an Action inline. Events in {@link
+     * TimerMode#TRIGGER_AFTER_CURRENT_RUN} mode must not carry attachments; use serializable
+     * attributes to pass data between runs. Use a new Event for each registration, as with {@link
+     * #registerTimer}.
+     *
+     * @param timerId non-blank identifier scoped to this operator and business key
+     * @param deadline absolute processing-time deadline
+     * @param event event to deliver at the deadline
+     * @param mode whether to start a new run or continue within the current run
+     * @throws IllegalArgumentException if the Event carries attachments in {@link
+     *     TimerMode#TRIGGER_AFTER_CURRENT_RUN} mode
+     */
+    void registerTimerAt(String timerId, Instant deadline, Event event, TimerMode mode);
+
+    /**
+     * Registers an event-time timer at an absolute deadline, rounded up to milliseconds.
+     * Registration takes effect when the Action completes. Watermark advancement triggers the Event
+     * in a new run for the same key, with the deadline as its source timestamp. The watermark waits
+     * for the triggered run to finish before being forwarded downstream.
+     *
+     * <p>Use a new Event without attachments for each registration. Timer IDs are shared with
+     * processing-time timers; registering the same ID replaces the pending timer in either domain.
+     * Deadlines at or before an already forwarded watermark produce late data.
+     */
+    void registerEventTimeTimer(String timerId, Instant timestamp, Event event);
+
+    /**
+     * Cancels a pending timer when this Action completes. Missing IDs are ignored. Cancellation
+     * does not retract an Event that has already been delivered to the run queue.
+     */
+    void cancelTimer(String timerId);
 
     /**
      * Gets the sensory memory.
@@ -190,7 +255,7 @@ public interface RunnerContext {
     <T> DurableFuture<T> durableExecuteAsync(DurableCallable<T> callable);
 
     /**
-     * Composes deferred ordinary and/or durable calls into one deferred batch.
+     * Composes ordinary, durable, Chat and built-in subagent calls into one deferred batch.
      *
      * <p>The input order defines result order. Resolving the returned future reuses locally
      * completed outcomes, then reserves slots for unresolved durable calls only before submitting
@@ -204,9 +269,15 @@ public interface RunnerContext {
      * <p>Resolving the returned future executes eligible uncached calls concurrently, bounded by
      * {@link AgentExecutionOptions#ASYNC_BATCH_PARALLELISM} and the shared async worker pool.
      *
-     * <p>On timeout, completed calls keep their outcomes. Started durable calls are finalized as
-     * failures, while unstarted durable calls remain pending for recovery. Running callbacks are
-     * not interrupted and their external effects cannot be undone.
+     * <p>On batch timeout, the returned outcomes preserve completed calls' results and represent
+     * unfinished calls as timeout failures. The timeout itself does not trigger recovery or a
+     * retry. Running work is not guaranteed to stop, and its external effects cannot be undone.
+     *
+     * <p>With an Action State Store enabled, recovery behavior for timed-out calls depends on the
+     * call type. Started durable callables persist the timeout as a failure and replay it on
+     * recovery; unstarted durable callables can execute on recovery. Chat and internal sub-agent
+     * calls do not persist the batch timeout as their result. If the job later recovers, these
+     * calls resume from their recorded state instead of replaying the timeout.
      */
     <T> AsyncFuture<List<Outcome<T>>> gather(List<? extends AsyncFuture<T>> futures);
 
@@ -220,9 +291,12 @@ public interface RunnerContext {
      * unsupported and is not checked at runtime. Suspending and resuming the creating action is
      * still the same execution. Repeated awaits within that execution reuse the terminal response;
      * a failed response throws {@link
-     * org.apache.flink.agents.api.event.ChatResponseEvent.ChatResponseException}. Chat handles are
-     * not supported by {@link #gather} yet. Java chat awaits require the JDK 21 continuation
-     * runtime and reject unsupported runtimes before dispatching a request.
+     * org.apache.flink.agents.api.event.ChatResponseEvent.ChatResponseException}.
+     *
+     * <p>On JDK 21+, the default continuation execution engine supports waiting for chat calls. On
+     * JDK 11/17, waiting requires the parallel execution engine. Both allow other actions to run
+     * while the calling action waits. The serial execution engine rejects the call with {@link
+     * UnsupportedOperationException} before starting the child graph to avoid deadlock.
      */
     default DurableFuture<ChatResult> chat(ChatRequestEvent request) {
         throw new UnsupportedOperationException("Chat calls require an event-backed runtime");

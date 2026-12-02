@@ -114,6 +114,41 @@ class YamlLoaderBuildersTest {
     }
 
     @Test
+    void descriptorJavaSupportsCustomDecisionImplementations() throws Exception {
+        DescriptorSpec spec =
+                M.readValue(
+                        "name: x\nclazz: com.example.CustomDecision\ntype: java\n",
+                        DescriptorSpec.class);
+
+        ResourceDescriptor connection =
+                YamlLoader.buildDescriptor(spec, ResourceType.DECISION_MODEL_CONNECTION);
+        assertThat(connection.getClazz()).isEqualTo("com.example.CustomDecision");
+
+        ResourceDescriptor setup = YamlLoader.buildDescriptor(spec, ResourceType.DECISION_MODEL);
+        assertThat(setup.getClazz()).isEqualTo("com.example.CustomDecision");
+    }
+
+    @Test
+    void descriptorJavaRejectedForPythonOnlyAlias() throws Exception {
+        DescriptorSpec spec =
+                M.readValue("name: x\nclazz: dashscope\ntype: java\n", DescriptorSpec.class);
+        assertThatThrownBy(
+                        () -> YamlLoader.buildDescriptor(spec, ResourceType.CHAT_MODEL_CONNECTION))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Unknown Java alias 'dashscope' for chat_model_connection");
+    }
+
+    @Test
+    void descriptorPythonRejectedForJavaOnlyAlias() throws Exception {
+        DescriptorSpec spec =
+                M.readValue("name: x\nclazz: gemini\ntype: python\n", DescriptorSpec.class);
+        assertThatThrownBy(
+                        () -> YamlLoader.buildDescriptor(spec, ResourceType.CHAT_MODEL_CONNECTION))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Unknown Python alias 'gemini' for chat_model_connection");
+    }
+
+    @Test
     void descriptorPythonRejectedForUnsupportedKind() throws Exception {
         DescriptorSpec spec =
                 M.readValue("name: x\nclazz: anything\ntype: python\n", DescriptorSpec.class);
@@ -147,6 +182,20 @@ class YamlLoaderBuildersTest {
                 M.readValue("name: t\nfunction: com.example.X:m\ntype: java\n", ToolSpec.class);
         assertThatThrownBy(() -> YamlLoader.buildTool(spec))
                 .hasMessageContaining("parameter_types");
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "type: python\nparameter_types: [int]\n",
+                "parameter_types: [int]\n",
+                "type: python\nparameter_types: []\n"
+            })
+    void buildToolPythonRejectsParameterTypes(String fields) throws Exception {
+        ToolSpec spec = M.readValue("name: t\nfunction: pkg:fn\n" + fields, ToolSpec.class);
+        assertThatThrownBy(() -> YamlLoader.buildTool(spec))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("'parameter_types' is only valid for Java tools");
     }
 
     @Test

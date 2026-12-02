@@ -25,6 +25,9 @@ import org.apache.flink.agents.api.OutputEvent;
 import org.apache.flink.agents.api.agents.Agent;
 import org.apache.flink.agents.api.annotation.ChatModelSetup;
 import org.apache.flink.agents.api.annotation.MCPServer;
+import org.apache.flink.agents.api.annotation.MediaModelConnection;
+import org.apache.flink.agents.api.annotation.MediaModelSetup;
+import org.apache.flink.agents.api.annotation.RerankModel;
 import org.apache.flink.agents.api.annotation.Tool;
 import org.apache.flink.agents.api.context.RunnerContext;
 import org.apache.flink.agents.api.function.PythonFunction;
@@ -45,6 +48,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 
@@ -625,13 +629,90 @@ public class AgentPlanTest {
                 .isEqualTo("TestClazz");
     }
 
+    /** Test agent declaring Python media and rerank resources. */
+    public static class TestAgentWithMediaAndRerank extends Agent {
+        @MediaModelConnection
+        public static ResourceDescriptor mediaModelConnection() {
+            return PythonResourceDescriptor.Builder.newBuilder(
+                            ResourceName.MediaModel.Python.DASHSCOPE_CONNECTION)
+                    .build();
+        }
+
+        @MediaModelSetup
+        public static ResourceDescriptor javaPoster() {
+            return ResourceDescriptor.Builder.newBuilder("com.example.CustomImageSetup")
+                    .addInitialArgument("connection", "mediaModelConnection")
+                    .addInitialArgument("model", "qwen-image-3.0")
+                    .build();
+        }
+
+        @MediaModelSetup
+        public static ResourceDescriptor pythonNarrator() {
+            return PythonResourceDescriptor.Builder.newBuilder(
+                            ResourceName.MediaModel.Python.DASHSCOPE_SPEECH_SYNTHESIS_SETUP)
+                    .addInitialArgument("connection", "mediaModelConnection")
+                    .addInitialArgument("model", "cosyvoice-v3-plus")
+                    .build();
+        }
+
+        @RerankModel
+        public static ResourceDescriptor ranker() {
+            return PythonResourceDescriptor.Builder.newBuilder(
+                            ResourceName.RerankModel.Python.DASHSCOPE)
+                    .build();
+        }
+    }
+
+    @Test
+    public void testMediaAndRerankAnnotationsUsePythonResourceProvider() throws Exception {
+        Agent agent = new TestAgentWithMediaAndRerank();
+        agent.addResource(
+                "addedVideo",
+                ResourceType.MEDIA_MODEL,
+                ResourceDescriptor.Builder.newBuilder("com.example.CustomVideoSetup")
+                        .addInitialArgument("connection", "mediaModelConnection")
+                        .addInitialArgument("model", "wan2.7-i2v")
+                        .build());
+        AgentPlan plan = new AgentPlan(agent);
+
+        ResourceProvider media =
+                plan.getResourceProviders()
+                        .get(ResourceType.MEDIA_MODEL_CONNECTION)
+                        .get("mediaModelConnection");
+        assertThat(media).isInstanceOf(PythonResourceProvider.class);
+        assertThat(((PythonResourceProvider) media).getDescriptor().getClazz())
+                .isEqualTo("DashScopeMediaModelConnection");
+
+        ResourceProvider javaPoster =
+                plan.getResourceProviders().get(ResourceType.MEDIA_MODEL).get("javaPoster");
+        assertThat(javaPoster).isInstanceOf(JavaResourceProvider.class);
+        assertThat(((JavaResourceProvider) javaPoster).getDescriptor().getClazz())
+                .isEqualTo("com.example.CustomImageSetup");
+
+        ResourceProvider addedVideo =
+                plan.getResourceProviders().get(ResourceType.MEDIA_MODEL).get("addedVideo");
+        assertThat(addedVideo).isInstanceOf(JavaResourceProvider.class);
+
+        ResourceProvider pythonNarrator =
+                plan.getResourceProviders().get(ResourceType.MEDIA_MODEL).get("pythonNarrator");
+        assertThat(pythonNarrator).isInstanceOf(PythonResourceProvider.class);
+        assertThat(((PythonResourceProvider) pythonNarrator).getDescriptor().getClazz())
+                .isEqualTo("DashScopeSpeechSynthesisModelSetup");
+
+        ResourceProvider rerank =
+                plan.getResourceProviders().get(ResourceType.RERANK_MODEL).get("ranker");
+        assertThat(rerank).isInstanceOf(PythonResourceProvider.class);
+        assertThat(((PythonResourceProvider) rerank).getDescriptor().getClazz())
+                .isEqualTo("DashScopeRerankModel");
+    }
+
     /** Test agent with explicit Python MCP server declaration. */
     public static class TestAgentWithPythonMCPServer extends Agent {
         @MCPServer(lang = "python")
         public static ResourceDescriptor testMcpServer() {
             return ResourceDescriptor.Builder.newBuilder(ResourceName.MCP_SERVER)
                     .addInitialArgument("endpoint", "http://127.0.0.1:8000/mcp")
-                    .addInitialArgument("timeout", 30)
+                    .addInitialArgument("timeout", Duration.ofSeconds(30))
                     .build();
         }
     }

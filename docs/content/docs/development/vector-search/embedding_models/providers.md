@@ -90,8 +90,8 @@ A batch can mix text, images, and videos. It returns one independent vector per
 input, in input order. The integration does not combine inputs into a single
 fused vector; leave `enable_fusion` unset or set it to `False`.
 
-Use `embed` or `embed_with_usage` in Python. In Java, pass a list of blocks to
-`embedBlocksWithUsage`. See [Inputs and Results]({{< ref "docs/development/vector-search/embedding_models#inputs-and-results" >}})
+`embed` accepts single inputs or batches and returns an `EmbeddingResult` with
+optional token usage. See [Inputs and Results]({{< ref "docs/development/vector-search/embedding_models#inputs-and-results" >}})
 for accepted inputs and return values.
 
 #### DashScopeEmbeddingModelConnection Parameters
@@ -401,7 +401,7 @@ public class MyAgent extends Agent {
     public static ResourceDescriptor openaiConnection() {
         return ResourceDescriptor.Builder.newBuilder(ResourceName.EmbeddingModel.OPENAI_CONNECTION)
                 .addInitialArgument("api_key", System.getenv("OPENAI_API_KEY"))
-                .addInitialArgument("request_timeout", 30)
+                .addInitialArgument("request_timeout", Duration.ofSeconds(30))
                 .addInitialArgument("max_retries", 3)
                 .build();
     }
@@ -445,7 +445,7 @@ public class MyAgent extends Agent {
 |-----------|------|---------|-------------|
 | `api_key` | String | Required | OpenAI API key for authentication |
 | `base_url` | String | `"https://api.openai.com/v1"` | OpenAI API base URL |
-| `request_timeout` | Number | `30` | HTTP request timeout in seconds; `0` disables the timeout |
+| `request_timeout` | Duration / String / Number | `Duration.ofSeconds(30)` | HTTP request timeout in [duration format]({{< ref "docs/operations/configuration#duration-values" >}}); `0` disables the timeout. Integers and unitless integer strings are interpreted as milliseconds. |
 | `max_retries` | Number | `3` | Maximum number of retry attempts, a non-negative integer |
 | `organization` | String | None | Optional organization ID |
 | `project` | String | None | Optional project ID |
@@ -490,7 +490,7 @@ public class MyAgent extends Agent {
 
 {{< /tabs >}}
 
-A batch of texts is embedded in a single request, so it must stay within OpenAI's per-request limits (2048 inputs at the time of writing); split larger batches before calling. Token usage reported by the API is available through `embedWithUsage` in Java and `embed_with_usage` in Python.
+A batch of texts is embedded in a single request, so it must stay within OpenAI's per-request limits (2048 inputs at the time of writing); split larger batches before calling. Token usage reported by the API is available in the `EmbeddingResult` returned by `embed`.
 
 #### Available Models
 

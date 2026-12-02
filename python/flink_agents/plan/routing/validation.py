@@ -20,13 +20,15 @@
 import importlib
 import inspect
 
+from flink_agents.api.chat_models.escalation import Escalation
 from flink_agents.api.chat_models.routing import (
     CustomRoutingExecutor,
-    ModelRouter,
+    RouterDeclaration,
     RoutingStrategyType,
 )
 from flink_agents.api.resource import ResourceType, check_model_name_collision
 from flink_agents.plan.resource_provider import PythonResourceProvider, ResourceProvider
+from flink_agents.plan.routing.model_router import ModelRouter
 
 
 def custom_executor_class(path: str) -> tuple[type[CustomRoutingExecutor], bool]:
@@ -55,15 +57,44 @@ def custom_executor_class(path: str) -> tuple[type[CustomRoutingExecutor], bool]
 
 def validate_routing(
     providers: dict[ResourceType, dict[str, ResourceProvider]],
+    *,
+    allow_java: bool = False,
 ) -> None:
-    """Validate native Python routers after local and shared resources merge."""
-    for name, provider in providers.get(ResourceType.MODEL_ROUTER, {}).items():
+    """Validate native Python routers and name the router resource they provide.
+
+    Runs when a plan is built and when one is restored, so a descriptor written by
+    hand, loaded from YAML or read from a serialized plan meets the same checks as
+    one built with ``ModelRouter.of(...)``. Each declaration is then provided as
+    ``flink_agents.plan.routing.model_router.ModelRouter``.
+    ``allow_java`` keeps the Java routers of a restored Java plan, which the Java
+    plan validates and Python never provides.
+    """
+    routers = providers.get(ResourceType.MODEL_ROUTER, {})
+    for name, provider in list(routers.items()):
         check_model_name_collision(name, ResourceType.MODEL_ROUTER, providers)
         if not isinstance(provider, PythonResourceProvider):
+            if allow_java:
+                continue
             msg = (
                 f"Model router '{name}' must use a Python descriptor in a Python agent."
             )
             raise TypeError(msg)
-        router = ModelRouter(**provider.descriptor.arguments)
-        if router.strategy.type == RoutingStrategyType.CUSTOM:
-            custom_executor_class(router.strategy.executor_class)
+        subject = f"Model router '{name}'"
+        escalation = Escalation.from_arguments(subject, provider.descriptor.arguments)
+        if escalation is not None:
+            escalation.validate(subject)
+            # Names the router; the ModelRouter resource validator covers tiers
+            # merged from config at provide time. PR 2 removes both checks together.
+            msg = (
+                f"{subject} declares escalation tiers; quality-triggered "
+                "escalation is not supported in Python yet."
+            )
+            raise ValueError(msg)
+        declaration = RouterDeclaration(**provider.descriptor.arguments)
+        if declaration.strategy.type == RoutingStrategyType.CUSTOM:
+            custom_executor_class(declaration.strategy.executor_class)
+        descriptor = ModelRouter.resource_descriptor(provider.descriptor)
+        if descriptor is not provider.descriptor:
+            routers[name] = PythonResourceProvider.get(
+                name, descriptor, ResourceType.MODEL_ROUTER
+            )

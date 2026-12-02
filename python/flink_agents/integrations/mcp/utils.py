@@ -15,55 +15,65 @@
 #  See the License for the specific language governing permissions and
 # limitations under the License.
 #################################################################################
-from typing import Any, Dict
+import json
+from typing import Any
 
 from mcp import types
 
+from flink_agents.api.chat_message import (
+    AudioBlock,
+    DataContentBlock,
+    DocumentBlock,
+    ImageBlock,
+    TextBlock,
+    VideoBlock,
+)
 
-def extract_mcp_content_item(content_item: Any) -> Dict[str, Any] | str:
-    """Extract and normalize a single MCP content item.
+
+def to_content_block(content_item: Any) -> DataContentBlock:
+    """Convert a single MCP content item to a content block.
+
+    Text and embedded text resources become text blocks. Images and audio become
+    media blocks with the item's media type. An embedded blob becomes an image,
+    audio, video or document block, chosen by its media type. Any other item,
+    such as a resource link, becomes a text block holding the item as JSON.
 
     Args:
         content_item: A single MCP content item (TextContent, ImageContent, etc.)
 
     Returns:
-        Dict representation of the content item
+        The content block for the item.
 
     Raises:
-        ImportError: If MCP types are not available
+        ValueError: If an embedded blob resource has no media type.
     """
-    if types is None:
-        err_msg = "MCP types not available. Please install the mcp package."
-        raise ImportError(err_msg)
-
     if isinstance(content_item, types.TextContent):
-        return content_item.text
-    elif isinstance(content_item, types.ImageContent):
-        return {
-            "type": "image",
-            "data": content_item.data,
-            "mimeType": content_item.mimeType,
-        }
-    elif isinstance(content_item, types.EmbeddedResource):
-        if isinstance(content_item.resource, types.TextResourceContents):
-            return {
-                "type": "resource",
-                "uri": str(content_item.resource.uri),
-                "text": content_item.resource.text,
-            }
-        elif isinstance(content_item.resource, types.BlobResourceContents):
-            return {
-                "type": "resource",
-                "uri": str(content_item.resource.uri),
-                "blob": content_item.resource.blob,
-            }
-        else:
-            err_msg = f"Unsupported content type: {type(content_item)}"
-            raise TypeError(err_msg)
-    else:
-        # Handle unknown content types as generic dict
-        return (
-            content_item.model_dump(mode="json")
-            if hasattr(content_item, "model_dump")
-            else str(content_item)
-        )
+        return TextBlock(text=content_item.text)
+    if isinstance(content_item, types.ImageContent):
+        return ImageBlock.from_base64(content_item.mimeType, content_item.data)
+    if isinstance(content_item, types.AudioContent):
+        return AudioBlock.from_base64(content_item.mimeType, content_item.data)
+    if isinstance(content_item, types.EmbeddedResource):
+        resource = content_item.resource
+        if isinstance(resource, types.TextResourceContents):
+            return TextBlock(text=resource.text)
+        if isinstance(resource, types.BlobResourceContents):
+            return _to_media_block(resource.mimeType, resource.blob)
+    return TextBlock(
+        text=json.dumps(content_item.model_dump(mode="json"), ensure_ascii=False)
+    )
+
+
+def _to_media_block(mime_type: str | None, data: str) -> DataContentBlock:
+    """Choose the media block for an embedded blob by the essence of its media type."""
+    if mime_type is None or not mime_type.strip():
+        msg = "An embedded MCP blob resource has no media type (mimeType)."
+        raise ValueError(msg)
+    essence = mime_type.split(";", 1)[0].strip().lower()
+    if essence.startswith("image/"):
+        return ImageBlock.from_base64(mime_type, data)
+    if essence.startswith("audio/"):
+        return AudioBlock.from_base64(mime_type, data)
+    if essence.startswith("video/"):
+        return VideoBlock.from_base64(mime_type, data)
+    return DocumentBlock.from_base64(mime_type, data)

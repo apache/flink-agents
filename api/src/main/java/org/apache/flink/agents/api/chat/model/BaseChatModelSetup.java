@@ -31,7 +31,6 @@ import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.skills.SkillSourceSpec;
 import org.apache.flink.agents.api.skills.Skills;
-import org.apache.flink.agents.api.subagent.SubagentSetup;
 import org.apache.flink.agents.api.tools.Tool;
 import org.apache.flink.annotation.VisibleForTesting;
 import org.apache.flink.util.Preconditions;
@@ -136,35 +135,13 @@ public abstract class BaseChatModelSetup extends Resource {
             this.tools.add((Tool) this.resourceContext.getResource(name, ResourceType.TOOL));
         }
         for (String name : this.subagentNames) {
-            // Tools are forbidden to carry the reserved prefix at registration, so a prefixed
-            // callable name can only come from this loop and a clash with a tool is impossible.
-            // Checked before the schema below, because a name declared twice is a mistake in the
-            // declaration whether or not it ends up registered.
+            Tool tool = this.resourceContext.getSubagentTool(name);
             Preconditions.checkState(
-                    callableNames.add(SubagentSetup.CALLABLE_NAME_PREFIX + name),
+                    callableNames.add(tool.getName()),
                     "Duplicate callable name: %s",
-                    SubagentSetup.CALLABLE_NAME_PREFIX + name);
-            Resource resource = this.resourceContext.getResource(name, ResourceType.AGENT);
-            // A sub-agent owned by the other language resolves to a bridge handle here, which
-            // carries no schema to declare, so it is rejected instead of silently dropped.
-            Preconditions.checkState(
-                    resource instanceof SubagentSetup,
-                    "Sub-agent %s must resolve to a SubagentSetup, but was %s",
-                    name,
-                    resource.getClass().getName());
-            SubagentSetup setup = (SubagentSetup) resource;
-            String inputSchema = setup.getInputSchema();
-            // A sub-agent that declares neither an input schema nor an input type gives the model
-            // no arguments to build a call from, so the declaration is a mistake rather than
-            // something to skip: fail the job at setup time, consistent with the duplicate-name and
-            // bridge-handle checks above.
-            Preconditions.checkState(
-                    inputSchema != null,
-                    "Sub-agent %s declares neither an input schema nor an input type, so there are"
-                            + " no arguments for the model to build a call from.",
-                    name);
-            this.tools.add(new SubagentTool(name, setup.getDescription(), inputSchema));
-            this.toolNames.add(SubagentSetup.CALLABLE_NAME_PREFIX + name);
+                    tool.getName());
+            this.tools.add(tool);
+            this.toolNames.add(tool.getName());
         }
     }
 
@@ -272,8 +249,9 @@ public abstract class BaseChatModelSetup extends Resource {
                 }
             }
 
-            // append meaningful messages; any block counts, so image-only messages survive
-            List<ChatMessage> promptMessages = prompt.formatMessages(MessageRole.USER, stringified);
+            // A text prompt becomes a SYSTEM message, as in Python. Append meaningful messages;
+            // any block counts, so image-only messages survive.
+            List<ChatMessage> promptMessages = prompt.formatMessages(stringified);
             for (ChatMessage message : messages) {
                 if (!message.getBlocks().isEmpty() || message.getRole() == MessageRole.ASSISTANT) {
                     promptMessages.add(message);
@@ -292,10 +270,6 @@ public abstract class BaseChatModelSetup extends Resource {
         return messages;
     }
 
-    public ChatResult chat(List<ChatMessage> messages) {
-        return this.chat(messages, Collections.emptyMap(), Collections.emptyMap());
-    }
-
     public ChatResult chat(
             List<ChatMessage> messages,
             Map<String, Object> promptArgs,
@@ -308,12 +282,11 @@ public abstract class BaseChatModelSetup extends Resource {
 
     /**
      * Sends the messages and tools exactly as given: the bound prompt, the skill-discovery message
-     * and the bound tools are not added. {@link #chat(List, Map, Map)} prepares the request and
-     * sends it through this method.
+     * and the bound tools are not added.
      *
-     * <p>When {@code outputSchema} is non-null and {@code tools} is empty, the parameters sent to
-     * the connection omit {@code tool_choice}, {@code tool_choice_option} and {@code
-     * parallel_tool_calls}, at the top level and inside a nested {@code additional_kwargs} map.
+     * <p>When {@code tools} is empty, the parameters sent to the connection omit {@code
+     * tool_choice}, {@code tool_choice_option} and {@code parallel_tool_calls}, at the top level
+     * and inside a nested {@code additional_kwargs} map.
      *
      * @param messages the messages to send
      * @param tools the tools to bind to the request
@@ -336,11 +309,11 @@ public abstract class BaseChatModelSetup extends Resource {
         if (modelParams != null) {
             params.putAll(modelParams);
         }
-        if (outputSchema == null) {
-            return connection.chat(messages, tools, params);
-        }
         if (tools.isEmpty()) {
             params = withoutToolOnlyParams(params);
+        }
+        if (outputSchema == null) {
+            return connection.chat(messages, tools, params);
         }
         return connection.chat(messages, tools, params, outputSchema);
     }
