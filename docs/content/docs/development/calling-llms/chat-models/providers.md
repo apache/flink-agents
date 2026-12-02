@@ -1163,7 +1163,7 @@ differ from the Chat Completions integration above, even when both connect to Op
 |-----------|------|---------|-------------|
 | `model` | String | `"gpt-6-luna"` | Name of the chat model to use |
 | `temperature` | double | None | Sampling temperature (0.0 to 2.0) |
-| `max_tokens` | int | None | Maximum number of tokens to generate |
+| `max_output_tokens` | int | None | Upper bound on generated tokens, including visible output and reasoning tokens. Omitted when unset; must be greater than 0 when set |
 | `strict` | boolean | `false` | Enable strict mode for tool calling schemas |
 | `reasoning_effort` | String | None | Reasoning effort level for reasoning models ("none", "low", "medium", "high"). Unset by default |
 | `store` | boolean | `false` | Whether to store the response for later retrieval |
@@ -1196,7 +1196,7 @@ public class MyAgent extends Agent {
                 .addInitialArgument("connection", "openaiResponsesConnection")
                 .addInitialArgument("model", "gpt-4o")
                 .addInitialArgument("temperature", 0.3d)
-                .addInitialArgument("max_tokens", 2048)
+                .addInitialArgument("max_output_tokens", 2048)
                 .addInitialArgument("store", true)
                 .build();
     }
