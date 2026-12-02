@@ -31,6 +31,8 @@ import org.apache.flink.streaming.api.functions.sink.legacy.SinkFunction;
 import org.apache.flink.streaming.api.functions.source.legacy.RichParallelSourceFunction;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -98,8 +100,10 @@ class KafkaActionStateCleanupToolTest {
                 .hasMessageContaining("Exactly one");
     }
 
-    @Test
-    void testPlanReadsRealUnionStateFromSavepoint(@TempDir Path tempDirectory) throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void testPlanReadsRealUnionStateFromSavepoint(boolean legacy, @TempDir Path tempDirectory)
+            throws Exception {
         String operatorUid = "cleanup-plan-test";
         Path readyPath = tempDirectory.resolve("ready");
         Path savepointDirectory = tempDirectory.resolve("savepoints");
@@ -116,7 +120,8 @@ class KafkaActionStateCleanupToolTest {
                                 readyPath.toString(),
                                 List.<Object>of(
                                         marker(Map.of(0, 15L, 1, 20L)),
-                                        marker(Map.of(0, 10L, 1, 25L)))))
+                                        marker(Map.of(0, 10L, 1, 25L))),
+                                legacy))
                 .uid(operatorUid)
                 .setParallelism(1)
                 .addSink(new DiscardingSink<>())
@@ -191,10 +196,13 @@ class KafkaActionStateCleanupToolTest {
         private transient ListState<Object> markerState;
         private final String readyPath;
         private final List<Object> markers;
+        private final boolean legacy;
 
-        private RecoveryMarkerStatefulMapFunction(String readyPath, List<Object> markers) {
+        private RecoveryMarkerStatefulMapFunction(
+                String readyPath, List<Object> markers, boolean legacy) {
             this.readyPath = readyPath;
             this.markers = List.copyOf(markers);
+            this.legacy = legacy;
         }
 
         @Override
@@ -213,8 +221,11 @@ class KafkaActionStateCleanupToolTest {
             markerState =
                     context.getOperatorStateStore()
                             .getUnionListState(
-                                    new ListStateDescriptor<>(
-                                            "recoveryMarker", TypeInformation.of(Object.class)));
+                                    legacy
+                                            ? new ListStateDescriptor<>(
+                                                    RecoveryMarkerState.NAME,
+                                                    TypeInformation.of(Object.class))
+                                            : RecoveryMarkerState.descriptor());
         }
     }
 

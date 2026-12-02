@@ -159,6 +159,10 @@ option defaults, and configuration loading and precedence.
 
 ### Recovery flow
 
+Flink Agents can restore the older Kryo-encoded Kafka and Fluss recovery markers.
+Keep a pre-upgrade savepoint if you need to roll back to a version that expects
+Kryo-encoded markers.
+
 When restoring a checkpoint or savepoint with its corresponding Action State
 Store, Flink Agents handles each Action as follows:
 

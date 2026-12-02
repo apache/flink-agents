@@ -34,6 +34,6 @@ public final class RecoveryMarkerState {
     }
 
     public static ListStateDescriptor<Object> descriptor() {
-        return new ListStateDescriptor<>(NAME, typeInformation());
+        return new ListStateDescriptor<>(NAME, RecoveryMarkerSerializer.INSTANCE);
     }
 }
