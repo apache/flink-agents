@@ -19,8 +19,8 @@
 package org.apache.flink.agents.runtime.subagent;
 
 import org.apache.flink.agents.api.context.RunnerContext;
-import org.apache.flink.agents.api.resource.ResourceContext;
-import org.apache.flink.agents.api.resource.ResourceDescriptor;
+import org.apache.flink.agents.api.subagent.BaseAsyncSubagentSetup;
+import org.apache.flink.agents.api.subagent.BaseDeferredSubagentSetup;
 import org.apache.flink.agents.api.subagent.SubagentFuture;
 import org.apache.flink.agents.api.subagent.SubagentSetup;
 import org.apache.flink.agents.runtime.context.RunnerContextImpl;
@@ -33,27 +33,60 @@ import javax.annotation.Nullable;
 import java.util.HashMap;
 import java.util.Map;
 
-/**
- * Runtime base for sub-agent setups, holding the per-task pending-call registries keyed to the
- * currently executing action task. Call ids come from that action's {@link
- * DeterministicIdAllocator}, which the context manager owns and rebinds on every switch and
- * restore, so nothing here counts ordinals and no id depends on a lifecycle notification having
- * arrived. How an invocation is issued stays an execution mode owned by the concrete subclass.
- */
-public abstract class BaseSubagentSetup extends SubagentSetup implements TaskLifecycleListener {
+/** Framework-owned execution and per-action handle bookkeeping for a registered sub-agent. */
+public abstract class SubagentExecutor implements TaskLifecycleListener {
+    private final String subagentName;
+
+    protected SubagentExecutor(String subagentName) {
+        this.subagentName = subagentName;
+    }
+
+    public static SubagentExecutor create(SubagentSetup setup, String name) {
+        if (setup instanceof BaseDeferredSubagentSetup) {
+            return new DeferredSubagentExecutor((BaseDeferredSubagentSetup) setup, name);
+        }
+        if (setup instanceof BaseAsyncSubagentSetup) {
+            return new AsyncSubagentExecutor((BaseAsyncSubagentSetup) setup, name);
+        }
+        return new SubagentExecutor(name) {
+            @Override
+            protected SubagentFuture execute(
+                    RunnerContext ctx, Object prompt, String sessionId, String callId)
+                    throws Exception {
+                if (!(setup instanceof InternalSubagentSetup)) {
+                    throw new IllegalArgumentException(
+                            "Unsupported sub-agent setup: "
+                                    + setup.getClass().getName()
+                                    + "; external setups must extend BaseDeferredSubagentSetup or BaseAsyncSubagentSetup");
+                }
+                return ((InternalSubagentSetup) setup)
+                        .execute(ctx, prompt, sessionId, callId, currentTaskRegistry());
+            }
+        };
+    }
+
+    public final SubagentFuture submit(
+            RunnerContext ctx, Object prompt, @Nullable String sessionId, @Nullable String callId)
+            throws Exception {
+        if (sessionId == null && callId != null) {
+            throw new IllegalArgumentException("A call id requires a session id");
+        }
+        if (sessionId == null) {
+            sessionId = idAllocator(ctx).nextSessionId();
+        }
+        if (callId == null) {
+            callId = idAllocator(ctx).nextCallId(sessionId);
+        }
+        return execute(ctx, prompt, sessionId, callId);
+    }
+
+    protected abstract SubagentFuture execute(
+            RunnerContext ctx, Object prompt, String sessionId, String callId) throws Exception;
 
     private final Map<ActionTask, PendingSubagentCallRegistry> perTaskRegistries = new HashMap<>();
 
     /** The task whose execution is currently issuing calls. */
     @Nullable private ActionTask currentTask;
-
-    /**
-     * Descriptor-based construction for a sub-agent rebuilt on a remote task from the configuration
-     * its descriptor carries.
-     */
-    protected BaseSubagentSetup(ResourceDescriptor descriptor, ResourceContext resourceContext) {
-        super(descriptor, resourceContext);
-    }
 
     @Override
     public void onActionPrepared(ActionTask task) {
@@ -106,30 +139,8 @@ public abstract class BaseSubagentSetup extends SubagentSetup implements TaskLif
                 task, t -> new PendingSubagentCallRegistry(t.getAction().getName()));
     }
 
-    /**
-     * Injected by the framework with the setup's resource name when the resource is materialized.
-     */
-    @Nullable private String subagentName;
-
-    public final void setSubagentName(String subagentName) {
-        this.subagentName = subagentName;
-    }
-
     public final String getSubagentName() {
         return subagentName;
-    }
-
-    @Override
-    public SubagentFuture submit(RunnerContext ctx, Object prompt, String sessionId)
-            throws Exception {
-        return submit(ctx, prompt, sessionId, idAllocator(ctx).nextCallId(sessionId));
-    }
-
-    @Override
-    public SubagentFuture submit(RunnerContext ctx, Object prompt) throws Exception {
-        DeterministicIdAllocator ids = idAllocator(ctx);
-        String sessionId = ids.nextSessionId();
-        return submit(ctx, prompt, sessionId, ids.nextCallId(sessionId));
     }
 
     /**

@@ -493,7 +493,7 @@ import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.subagent.SubagentCall;
 import org.apache.flink.agents.api.subagent.SubagentResult;
-import org.apache.flink.agents.runtime.subagent.BaseDeferredSubagentSetup;
+import org.apache.flink.agents.api.subagent.BaseDeferredSubagentSetup;
 
 import java.util.concurrent.Callable;
 
@@ -512,7 +512,7 @@ public class RemoteReviewSetup extends BaseDeferredSubagentSetup {
     }
 
     @Override
-    protected SubagentCall prepare(
+    public SubagentCall prepare(
             RunnerContext ctx, Object prompt, String sessionId, String callId) {
         String key = sessionId + "#" + callId;
         return () -> SubagentResult.ok(postReview(endpoint, prompt, key));
@@ -727,7 +727,7 @@ class RemoteRunSetup(BaseAsyncSubagentSetup):
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.subagent.SubagentResult;
-import org.apache.flink.agents.runtime.subagent.BaseAsyncSubagentSetup;
+import org.apache.flink.agents.api.subagent.BaseAsyncSubagentSetup;
 
 // client() is your service client; taskId(...) builds the service's task ID.
 // Neither is part of Flink Agents.
@@ -741,13 +741,13 @@ public class RemoteRunSetup extends BaseAsyncSubagentSetup {
     }
 
     @Override
-    protected void callSubmitRequest(String sessionId, String callId, Object prompt)
+    public void callSubmitRequest(String sessionId, String callId, Object prompt)
             throws Exception {
         client().submit(String.valueOf(prompt), taskId(sessionId, callId));
     }
 
     @Override
-    protected RunStatus callQueryStatus(String sessionId, String callId) {
+    public RunStatus callQueryStatus(String sessionId, String callId) {
         // TaskStatus is the status type returned by your service client.
         TaskStatus probe = client().status(taskId(sessionId, callId));
         if (probe == null) {
@@ -763,7 +763,7 @@ public class RemoteRunSetup extends BaseAsyncSubagentSetup {
     }
 
     @Override
-    protected SubagentResult callFetchResult(String sessionId, String callId) throws Exception {
+    public SubagentResult callFetchResult(String sessionId, String callId) throws Exception {
         return client().fetchResult(taskId(sessionId, callId));
     }
 }
@@ -862,7 +862,7 @@ def call_cancel_request(self, session_id: str, call_id: str) -> None:
 ```java
 // Add this method to RemoteRunSetup.
 @Override
-protected void callCancelRequest(String sessionId, String callId) {
+public void callCancelRequest(String sessionId, String callId) {
     client().cancel(taskId(sessionId, callId));
 }
 ```

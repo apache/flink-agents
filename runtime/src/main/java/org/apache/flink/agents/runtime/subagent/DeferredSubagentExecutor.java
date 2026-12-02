@@ -20,8 +20,7 @@ package org.apache.flink.agents.runtime.subagent;
 
 import org.apache.flink.agents.api.context.DurableCallable;
 import org.apache.flink.agents.api.context.RunnerContext;
-import org.apache.flink.agents.api.resource.ResourceContext;
-import org.apache.flink.agents.api.resource.ResourceDescriptor;
+import org.apache.flink.agents.api.subagent.BaseDeferredSubagentSetup;
 import org.apache.flink.agents.api.subagent.SubagentCall;
 import org.apache.flink.agents.api.subagent.SubagentFuture;
 import org.apache.flink.agents.api.subagent.SubagentResult;
@@ -30,24 +29,19 @@ import org.apache.flink.agents.runtime.context.RunnerContextImpl;
 import java.util.Objects;
 import java.util.concurrent.Callable;
 
-/**
- * Framework-level deferred execution mode for sub-agent setups: {@code submit} registers the
- * invocation and returns a deferred handle without sending anything; the actual request is issued
- * lazily when the handle is first resolved, and runs through one durable async callable keyed by a
- * failover-reproducible id, so the invocation participates in the task's durable execution.
- */
-public abstract class BaseDeferredSubagentSetup extends BaseSubagentSetup {
+/** Executes the API deferred-call contract within the runtime's durable boundary. */
+final class DeferredSubagentExecutor extends SubagentExecutor {
+    private final BaseDeferredSubagentSetup setup;
 
-    /** Descriptor-based construction, forwarding to the sub-agent base. */
-    protected BaseDeferredSubagentSetup(
-            ResourceDescriptor descriptor, ResourceContext resourceContext) {
-        super(descriptor, resourceContext);
+    DeferredSubagentExecutor(BaseDeferredSubagentSetup setup, String name) {
+        super(name);
+        this.setup = setup;
     }
 
     /** Registers the invocation and returns its deferred handle. */
     @Override
-    public SubagentFuture submit(RunnerContext ctx, Object prompt, String sessionId, String callId)
-            throws Exception {
+    protected SubagentFuture execute(
+            RunnerContext ctx, Object prompt, String sessionId, String callId) throws Exception {
         return new SubagentFutureImpl(
                 sessionId,
                 callId,
@@ -65,7 +59,7 @@ public abstract class BaseDeferredSubagentSetup extends BaseSubagentSetup {
 
     private DurableCallable<SubagentResult> prepareDurableCall(
             RunnerContext ctx, Object prompt, String sessionId, String callId) {
-        SubagentCall call = Objects.requireNonNull(prepare(ctx, prompt, sessionId, callId));
+        SubagentCall call = Objects.requireNonNull(setup.prepare(ctx, prompt, sessionId, callId));
         return new DurableCallable<SubagentResult>() {
             @Override
             public String getId() {
@@ -88,26 +82,4 @@ public abstract class BaseDeferredSubagentSetup extends BaseSubagentSetup {
             }
         };
     }
-
-    /**
-     * Prepares one invocation and returns its execution and optional recovery logic. Both ids are
-     * already assigned. The framework supplies the durable identity and result serialization type.
-     *
-     * <p>Called on the mailbox thread when the handle is first resolved, after reserving its
-     * durable slot. Terminal replay skips this method; recovery of a pending call may invoke it
-     * again. Ordinary preparation exceptions are recorded as the call's failure. Implementations
-     * may therefore perform the mailbox-confined part of issuing the request here; the returned
-     * callable's {@link SubagentCall#call()} then carries the wait on an async-pool worker off the
-     * mailbox thread.
-     *
-     * <p>The callable folds its own comprehensible failures into the returned {@link
-     * SubagentResult}; an exception escaping {@link SubagentCall#call()} is a system-level failure
-     * that propagates and fails the action.
-     *
-     * <p>Skipping the reconciler on the returned callable has a cost: a crash between the call
-     * landing and its result being persisted re-invokes the sub-agent on replay, possibly
-     * duplicating external side effects.
-     */
-    protected abstract SubagentCall prepare(
-            RunnerContext ctx, Object prompt, String sessionId, String callId);
 }

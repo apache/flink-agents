@@ -34,7 +34,8 @@ import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.resource.SerializableResource;
 import org.apache.flink.agents.api.skills.Skills;
-import org.apache.flink.agents.api.subagent.SubagentFuture;
+import org.apache.flink.agents.api.subagent.BaseDeferredSubagentSetup;
+import org.apache.flink.agents.api.subagent.SubagentCall;
 import org.apache.flink.agents.api.vectorstores.Document;
 import org.apache.flink.agents.api.vectorstores.VectorStoreQuery;
 import org.apache.flink.agents.api.vectorstores.VectorStoreQueryResult;
@@ -50,7 +51,6 @@ import org.apache.flink.agents.runtime.skill.AgentSkill;
 import org.apache.flink.agents.runtime.skill.SkillManager;
 import org.apache.flink.agents.runtime.skill.SkillRepository;
 import org.apache.flink.agents.runtime.skill.repository.FileSystemSkillRepository;
-import org.apache.flink.agents.runtime.subagent.BaseSubagentSetup;
 import org.apache.flink.agents.runtime.subagent.InternalSubagentSetup;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -720,7 +720,7 @@ public class ResourceCacheTest {
     }
 
     /** Test Java sub-agent setup, registered as an AGENT resource. */
-    public static class TestAgentSetup extends BaseSubagentSetup {
+    public static class TestAgentSetup extends BaseDeferredSubagentSetup {
 
         public TestAgentSetup() {
             this(
@@ -733,7 +733,7 @@ public class ResourceCacheTest {
         }
 
         @Override
-        public SubagentFuture submit(
+        public SubagentCall prepare(
                 RunnerContext ctx, Object prompt, String sessionId, String callId) {
             return null;
         }
@@ -758,6 +758,9 @@ public class ResourceCacheTest {
         assertThat(materialized).hasSize(1);
         assertThat(materialized.get(0)).isInstanceOf(TestAgentSetup.class);
         // The framework owns the identity: the resource name becomes the sub-agent name.
-        assertThat(((TestAgentSetup) materialized.get(0)).getSubagentName()).isEqualTo("reviewer");
+        assertThat(
+                        cache.getSubagentExecutor((TestAgentSetup) materialized.get(0))
+                                .getSubagentName())
+                .isEqualTo("reviewer");
     }
 }

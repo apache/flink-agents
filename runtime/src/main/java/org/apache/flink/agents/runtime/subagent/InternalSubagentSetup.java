@@ -27,6 +27,7 @@ import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.subagent.InternalSubagentResourceDescriptorBuilder;
 import org.apache.flink.agents.api.subagent.SubagentFuture;
 import org.apache.flink.agents.api.subagent.SubagentResult;
+import org.apache.flink.agents.api.subagent.SubagentSetup;
 import org.apache.flink.agents.api.utils.JacksonMapperFactory;
 import org.apache.flink.agents.plan.AgentPlan;
 import org.apache.flink.agents.plan.actions.Action;
@@ -56,7 +57,7 @@ import java.util.Map;
  * themselves live in the operator-wide invocation registry under their {@code sessionId#callId} id,
  * and record cleanup goes through {@code SubgraphCallManager}.
  */
-public class InternalSubagentSetup extends BaseSubagentSetup {
+public class InternalSubagentSetup extends SubagentSetup {
 
     /**
      * Serializes the child plan with the same configuration {@code RunnerContextImpl} uses for the
@@ -138,9 +139,12 @@ public class InternalSubagentSetup extends BaseSubagentSetup {
      * Returns the handle running the common graph-call chain when it resolves. Nothing is issued
      * here, so a handle that is never resolved issues no call.
      */
-    @Override
-    public SubagentFuture submit(
-            RunnerContext ctx, Object prompt, String sessionId, String callId) {
+    SubagentFuture execute(
+            RunnerContext ctx,
+            Object prompt,
+            String sessionId,
+            String callId,
+            PendingSubagentCallRegistry registry) {
         return new SubagentFutureImpl(
                 sessionId,
                 callId,
@@ -157,7 +161,7 @@ public class InternalSubagentSetup extends BaseSubagentSetup {
                             prompt,
                             result -> result);
                 },
-                currentTaskRegistry(),
+                registry,
                 () -> false,
                 () -> {});
     }

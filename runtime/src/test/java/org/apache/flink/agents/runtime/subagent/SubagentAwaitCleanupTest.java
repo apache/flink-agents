@@ -31,6 +31,8 @@ import org.apache.flink.agents.api.event.ToolResponseEvent;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceType;
+import org.apache.flink.agents.api.subagent.BaseAsyncSubagentSetup;
+import org.apache.flink.agents.api.subagent.BaseDeferredSubagentSetup;
 import org.apache.flink.agents.api.subagent.SubagentCall;
 import org.apache.flink.agents.api.subagent.SubagentFuture;
 import org.apache.flink.agents.api.subagent.SubagentResult;
@@ -169,7 +171,7 @@ public class SubagentAwaitCleanupTest {
         }
 
         @Override
-        protected SubagentCall prepare(
+        public SubagentCall prepare(
                 RunnerContext ctx, Object prompt, String sessionId, String callId) {
             if (stage.equals("prepare")) {
                 throw new IllegalStateException("remote unavailable");
@@ -192,10 +194,10 @@ public class SubagentAwaitCleanupTest {
         }
 
         @Override
-        protected void callSubmitRequest(String sessionId, String callId, Object prompt) {}
+        public void callSubmitRequest(String sessionId, String callId, Object prompt) {}
 
         @Override
-        protected RunStatus callQueryStatus(String sessionId, String callId) {
+        public RunStatus callQueryStatus(String sessionId, String callId) {
             if (stage.equals("status")) {
                 throw new IllegalStateException("remote unavailable");
             }
@@ -203,7 +205,7 @@ public class SubagentAwaitCleanupTest {
         }
 
         @Override
-        protected SubagentResult callFetchResult(String sessionId, String callId) {
+        public SubagentResult callFetchResult(String sessionId, String callId) {
             if (stage.equals("fetch")) {
                 throw new IllegalStateException("remote unavailable");
             }
