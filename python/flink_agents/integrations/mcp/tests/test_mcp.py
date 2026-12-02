@@ -43,6 +43,7 @@ from mcp.types import (
     BlobResourceContents,
     CallToolResult,
     EmbeddedResource,
+    PromptArgument,
     ResourceLink,
     TextContent,
     TextResourceContents,
@@ -63,7 +64,7 @@ from flink_agents.integrations.mcp.auth import (
     CustomAuth,
     MCPAuth,
 )
-from flink_agents.integrations.mcp.mcp import MCPServer, MCPTool
+from flink_agents.integrations.mcp.mcp import MCPPrompt, MCPServer, MCPTool
 from flink_agents.plan.actions.tool_result_utils import to_tool_response
 from flink_agents.plan.agent_plan import AgentPlan
 from flink_agents.plan.configuration import AgentConfiguration
@@ -103,6 +104,62 @@ def test_mcp() -> None:
     assert tool.name == "add"
 
     process.kill()
+
+
+@pytest.mark.parametrize("method", ["format_messages", "format_string"])
+@pytest.mark.parametrize("required", [False, None])
+@pytest.mark.parametrize("language", ["French", "", None])
+def test_mcp_prompt_optional_arguments(
+    method: str, required: bool | None, language: str | None
+) -> None:
+    prompt = MCPPrompt(
+        name="translate",
+        title=None,
+        prompt_arguments=[
+            PromptArgument(name="text", required=True),
+            PromptArgument(name="language", required=required),
+        ],
+        mcp_server=MCPServer(endpoint="http://localhost:8000/mcp"),
+    )
+    arguments = {"text": "Hello"}
+    if language is not None:
+        arguments["language"] = language
+    messages = [ChatMessage.of(MessageRole.USER, "Translated text")]
+
+    with patch.object(MCPServer, "get_prompt", return_value=messages) as get_prompt:
+        variables = {**arguments, "undeclared": "ignored"}
+        if method == "format_messages":
+            result = prompt.format_messages(variables=variables)
+        else:
+            result = prompt.format_string(**variables)
+
+    get_prompt.assert_called_once_with("translate", arguments)
+    assert result == (messages if method == "format_messages" else "Translated text")
+
+
+@pytest.mark.parametrize("method", ["format_messages", "format_string"])
+def test_mcp_prompt_missing_required_argument(method: str) -> None:
+    arguments = (
+        {"variables": {"language": "French"}}
+        if method == "format_messages"
+        else {"language": "French"}
+    )
+    prompt = MCPPrompt(
+        name="translate",
+        title=None,
+        prompt_arguments=[
+            PromptArgument(name="text", required=True),
+            PromptArgument(name="language", required=False),
+        ],
+        mcp_server=MCPServer(endpoint="http://localhost:8000/mcp"),
+    )
+    with (
+        patch.object(MCPServer, "get_prompt") as get_prompt,
+        pytest.raises(RuntimeError, match="Missing required argument text"),
+    ):
+        getattr(prompt, method)(**arguments)
+
+    get_prompt.assert_not_called()
 
 
 class InMemoryTokenStorage(TokenStorage):
