@@ -50,7 +50,7 @@ from flink_agents.integrations.chat_models.openai.openai_utils import (
     resolve_openai_credentials,
 )
 
-DEFAULT_OPENAI_MODEL = "gpt-4o-mini"
+DEFAULT_OPENAI_MODEL = "gpt-6-luna"
 MAX_OPENAI_TIMEOUT_SECONDS = 2_147_483.647
 MAX_OPENAI_RETRIES = 2_147_483_647
 
@@ -82,12 +82,26 @@ _NATIVE_STRUCTURED_OUTPUT_FAMILY_PREFIXES = (
     "gpt-4o-search-preview",
     "gpt-4.1",
     "gpt-5",
+    "gpt-6",
     "o3",
     "o4-mini",
 )
 _NATIVE_STRUCTURED_OUTPUT_MODELS = frozenset(
     {"gpt-4o", "gpt-4o-2024-08-06", "gpt-4o-2024-11-20", "o1", "o1-2024-12-17"}
 )
+
+# Models whose OpenAI model page states: "Chat Completions supports function calling
+# only with `reasoning_effort` set to `none`." Source of truth:
+# https://developers.openai.com/api/docs/models/gpt-6-luna and
+# https://developers.openai.com/api/docs/models/gpt-6-sol
+#
+# Matched exactly rather than by a "gpt-6" prefix: other GPT-6 models reject "none"
+# (for example gpt-6.2-astra) or call tools through the Responses API only, so "none"
+# would either fail the request or turn reasoning off without making tool calls
+# possible.
+_MODELS_CALLING_TOOLS_ONLY_WITHOUT_REASONING = frozenset({"gpt-6-luna", "gpt-6-sol"})
+
+_ReasoningEffort = Literal["none", "low", "medium", "high"]
 
 
 def _native_response_format(output_schema: Any) -> Dict[str, Any] | None:
@@ -323,7 +337,7 @@ class OpenAIChatModelConnection(BaseChatModelConnection):
             fallback.
         **kwargs : Any
             Additional parameters passed to the model service (e.g., temperature,
-            max_tokens, etc.)
+            max_completion_tokens, etc.)
 
         Returns:
         -------
@@ -400,7 +414,7 @@ class OpenAIChatModelSetup(BaseChatModelSetup):
         List of available tools to use in the chat. (Inherited from BaseChatModelSetup)
     temperature : Optional[float]
         The temperature to use during generation.
-    max_tokens : Optional[int]
+    max_completion_tokens : Optional[int]
         The maximum number of tokens to generate.
     logprobs : Optional[bool]
         Whether to return logprobs per token.
@@ -410,8 +424,16 @@ class OpenAIChatModelSetup(BaseChatModelSetup):
         Additional kwargs for the OpenAI API.
     strict : bool
         Whether to use strict mode for invoking tools/using schemas.
-    reasoning_effort : Optional[Literal["low", "medium", "high"]]
-        The effort to use for reasoning models.
+    reasoning_effort : Optional[Literal["none", "low", "medium", "high"]]
+        The effort to use for reasoning models. Unset by default, with one
+        exception: OpenAI documents some models as calling functions through Chat
+        Completions only with ``reasoning_effort`` set to ``"none"`` (``gpt-6-luna``
+        and ``gpt-6-sol``). ``chat`` sends ``"none"`` on a request to one of these
+        models that carries at least one tool, counting the tools added for skills
+        and sub-agents, unless ``reasoning_effort`` is configured here, as an
+        ``additional_kwargs`` entry, or for the call. The model and the tools are the
+        request's own, so a per-call ``model`` or ``tools`` decides. A configured
+        value is always sent as given.
     """
 
     temperature: float | None = Field(
@@ -420,7 +442,7 @@ class OpenAIChatModelSetup(BaseChatModelSetup):
         ge=0.0,
         le=2.0,
     )
-    max_tokens: int | None = Field(
+    max_completion_tokens: int | None = Field(
         description="The maximum number of tokens to generate.",
         gt=0,
     )
@@ -441,7 +463,7 @@ class OpenAIChatModelSetup(BaseChatModelSetup):
         default=False,
         description="Whether to use strict mode for invoking tools/using schemas.",
     )
-    reasoning_effort: Literal["low", "medium", "high"] | None = Field(
+    reasoning_effort: _ReasoningEffort | None = Field(
         default=None,
         description="The effort to use for reasoning models.",
     )
@@ -451,10 +473,10 @@ class OpenAIChatModelSetup(BaseChatModelSetup):
         *,
         model: str = DEFAULT_OPENAI_MODEL,
         temperature: float | None = None,
-        max_tokens: int | None = None,
+        max_completion_tokens: int | None = None,
         additional_kwargs: Dict[str, Any] | None = None,
         strict: bool = False,
-        reasoning_effort: Literal["low", "medium", "high"] | None = None,
+        reasoning_effort: _ReasoningEffort | None = None,
         **kwargs: Any,
     ) -> None:
         """Init method."""
@@ -462,11 +484,40 @@ class OpenAIChatModelSetup(BaseChatModelSetup):
         super().__init__(
             model=model,
             temperature=temperature,
-            max_tokens=max_tokens,
+            max_completion_tokens=max_completion_tokens,
             additional_kwargs=additional_kwargs,
             strict=strict,
             reasoning_effort=reasoning_effort,
             **kwargs,
+        )
+
+    @override
+    def chat(
+        self,
+        messages: Sequence[ChatMessage],
+        prompt_args: Mapping[str, Any] | None = None,
+        *,
+        tools: List[Tool] | None = None,
+        output_schema: OutputSchema | None = None,
+        **kwargs: Any,
+    ) -> ChatResult:
+        """Send a chat request, adding the default ``reasoning_effort`` described
+        on this class when the request needs it.
+
+        The default is chosen for each request from the model and the tools that
+        request carries, after the per-call ``model``, ``tools`` and keyword
+        arguments are applied.
+        """
+        request_tools = self.tools if tools is None else tools
+        request = {**self.model_kwargs, **kwargs}
+        if (
+            request_tools
+            and "reasoning_effort" not in request
+            and request.get("model") in _MODELS_CALLING_TOOLS_ONLY_WITHOUT_REASONING
+        ):
+            kwargs["reasoning_effort"] = "none"
+        return super().chat(
+            messages, prompt_args, tools=tools, output_schema=output_schema, **kwargs
         )
 
     @property
@@ -475,8 +526,8 @@ class OpenAIChatModelSetup(BaseChatModelSetup):
         base_kwargs = {"model": self.model}
         if self.temperature is not None:
             base_kwargs["temperature"] = self.temperature
-        if self.max_tokens is not None:
-            base_kwargs["max_tokens"] = self.max_tokens
+        if self.max_completion_tokens is not None:
+            base_kwargs["max_completion_tokens"] = self.max_completion_tokens
         if self.logprobs is not None and self.logprobs is True:
             base_kwargs["logprobs"] = self.logprobs
             base_kwargs["top_logprobs"] = self.top_logprobs
