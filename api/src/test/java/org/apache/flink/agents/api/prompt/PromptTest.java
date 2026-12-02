@@ -326,4 +326,15 @@ class PromptTest {
         Assertions.assertEquals(
                 messagesPrompt.formatString(empty), deserialized.formatString(empty));
     }
+
+    @Test
+    void formatMessagesWithoutRoleBuildsTextTemplateAsSystemMessage() {
+        Prompt prompt = Prompt.fromText("Hello {name}");
+
+        List<ChatMessage> messages = prompt.formatMessages(Map.of("name", "World"));
+
+        assertEquals(1, messages.size());
+        assertEquals(MessageRole.SYSTEM, messages.get(0).getRole());
+        assertEquals("Hello World", messages.get(0).getText());
+    }
 }

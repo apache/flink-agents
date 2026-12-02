@@ -39,7 +39,6 @@ from flink_agents.api.core_options import (
 )
 from flink_agents.api.events.chat_event import ChatRequestEvent, ChatResponseEvent
 from flink_agents.api.events.event import Event
-from flink_agents.api.events.model_routing_event import ModelRoutingEvent
 from flink_agents.api.events.tool_event import ToolRequestEvent, ToolResponseEvent
 from flink_agents.api.memory_object import MemoryObject
 from flink_agents.api.resource import ResourceType
@@ -50,10 +49,18 @@ from flink_agents.api.trace import (
     ExecutionReporters,
     LLMExecutionMetadataKeys,
 )
+from flink_agents.plan.actions import chat_retry_stats
+from flink_agents.plan.actions import react_loop_budget_utils as budget_utils
 from flink_agents.plan.actions.action import Action
+from flink_agents.plan.actions.chat_retry_stats import RETRY_STATS_CONTEXT
 from flink_agents.plan.actions.utils import support_async
 from flink_agents.plan.function import PythonFunction
 from flink_agents.plan.resource.java.java_chat_model import JavaChatModelSetup
+from flink_agents.plan.routing import executor as routing_executor
+from flink_agents.plan.routing.executor import (
+    CandidateAttemptFailed,
+    ModelRoutingExecutionException,
+)
 from flink_agents.plan.routing.resolved_route import ResolvedModelRoute
 from flink_agents.plan.routing.resolver import RoutingFailure, resolve
 
@@ -63,8 +70,6 @@ if TYPE_CHECKING:
 
 _TOOL_CALL_CONTEXT = "_TOOL_CALL_CONTEXT"
 _TOOL_REQUEST_EVENT_CONTEXT = "_TOOL_REQUEST_EVENT_CONTEXT"
-_RETRY_STATS_CONTEXT = "_RETRY_STATS_CONTEXT"
-_ROUTING_METADATA_CONTEXT = "_ROUTING_METADATA_CONTEXT"
 # The identity of each chat model attempt, the same as the Java chat action's call id
 # for a plain chat model. Without it the identity is a digest of the pickled messages,
 # which can change between Python processes (#1190); attempts are told apart by their
@@ -171,19 +176,16 @@ def _invoke_chat(
 
 def _invoke_finalization(
     chat_model: "BaseChatModelSetup",
-    answer_text: str,
-    output_schema: OutputSchema,
+    messages: List[ChatMessage],
+    output_schema: OutputSchema | None,
 ) -> tuple[ChatResult | None, str | None]:
-    # A fresh user message rather than resending the response object: it carries
-    # no provider-specific fields of the loop response, and a single user turn
-    # avoids provider rules on turn order and on empty assistant content.
+    # Both soft finalization and native conversion use prepared messages without tools.
     try:
-        request = [ChatMessage.user(_FINALIZE_DIRECTIVE + answer_text)]
-        return chat_model.chat(request, tools=[], output_schema=output_schema), None
+        return chat_model.chat(messages, tools=[], output_schema=output_schema), None
     except (CancelledError, InterruptedError):
         raise
     except Exception as error:
-        _logger.debug("Structured chat provider failed", exc_info=True)
+        _logger.debug("Finalization provider failed", exc_info=True)
         return None, _error_text(error)
 
 
@@ -205,7 +207,7 @@ def _send_failure(
     ctx: RunnerContext,
     user_context: dict[str, Any] | None = None,
 ) -> None:
-    stats = _get_retry_stats(ctx.sensory_memory, request_id)
+    stats = chat_retry_stats.get(ctx.sensory_memory, request_id)
     _clear_request_context(ctx.sensory_memory, request_id)
     ctx.send_event(
         ChatResponseEvent.failed(
@@ -218,11 +220,33 @@ def _send_failure(
     )
 
 
+def _handle_hard_limit_exceeded(
+    request_id: UUID,
+    reason: str | None,
+    ctx: RunnerContext,
+    user_context: dict[str, Any] | None,
+) -> bool:
+    if reason is None or budget_utils.is_soft_limit(ctx.sensory_memory, request_id):
+        return False
+    _send_failure(request_id, RuntimeError(reason), ctx, user_context)
+    return True
+
+
+def _closing_messages(messages: List[ChatMessage]) -> List[ChatMessage]:
+    instruction = "Give your final answer now using the information already available. Do not call tools."
+    return [*messages, ChatMessage.user(instruction)]
+
+
 def _clear_request_context(memory: MemoryObject, request_id: UUID) -> None:
-    for key in (_TOOL_CALL_CONTEXT, _RETRY_STATS_CONTEXT, _ROUTING_METADATA_CONTEXT):
+    for key in (
+        _TOOL_CALL_CONTEXT,
+        RETRY_STATS_CONTEXT,
+        budget_utils.LOOP_BUDGET_CONTEXT,
+    ):
         context = dict(memory.get(key) or {})
         if context.pop(str(request_id), None) is not None:
             memory.set(key, context)
+    routing_executor.clear_routing_metadata(memory, request_id)
 
 
 # ============================================================================
@@ -353,61 +377,6 @@ def _get_tool_request_event_context(
                 removed_context[_USER_CONTEXT]
             )
     return removed_context
-
-
-def _accumulate_retry_stats(
-    sensory_memory: MemoryObject,
-    initial_request_id: UUID,
-    retry_count: int,
-    retry_wait_ms: int,
-) -> None:
-    """Accumulate retry stats for a given initial request across tool call rounds."""
-    key = str(initial_request_id)
-    retry_stats_context = sensory_memory.get(_RETRY_STATS_CONTEXT) or {}
-    stats = retry_stats_context.get(
-        key,
-        {
-            "total_retry_count": 0,
-            "total_retry_wait_ms": 0,
-        },
-    )
-    stats["total_retry_count"] += retry_count
-    stats["total_retry_wait_ms"] += retry_wait_ms
-    retry_stats_context[key] = stats
-    sensory_memory.set(_RETRY_STATS_CONTEXT, retry_stats_context)
-
-
-def _get_retry_stats(
-    sensory_memory: MemoryObject,
-    initial_request_id: UUID,
-) -> dict:
-    """Get accumulated retry stats for a given initial request."""
-    retry_stats_context = sensory_memory.get(_RETRY_STATS_CONTEXT) or {}
-    return retry_stats_context.get(
-        str(initial_request_id),
-        {
-            "total_retry_count": 0,
-            "total_retry_wait_ms": 0,
-        },
-    )
-
-
-def _record_retry_metrics(
-    ctx: RunnerContext,
-    model_resource: str,
-    retry_count: int,
-    total_retry_wait_ms: int,
-) -> None:
-    """Record retry metrics under the ChatModel resource if retries occurred."""
-    if retry_count <= 0:
-        return
-    metric_group = ctx.action_metric_group
-    if metric_group is not None:
-        model_resource_group = metric_group.get_sub_group(
-            "model_resource", model_resource
-        )
-        model_resource_group.get_counter("retryCount").inc(retry_count)
-        model_resource_group.get_counter("retryWaitMs").inc(total_retry_wait_ms)
 
 
 def _inject_bash_tool_args(
@@ -626,12 +595,8 @@ class _ChatAttemptResult:
     structured_output: Any
 
 
-class _ChatAttemptFailed(Exception):
+class _ChatAttemptFailed(CandidateAttemptFailed):
     """A candidate exhausted its retry budget or could not be prepared."""
-
-    def __init__(self, error: Exception) -> None:
-        super().__init__(str(error))
-        self.error = error
 
 
 async def _chat_with_retries(
@@ -642,6 +607,8 @@ async def _chat_with_retries(
     output_schema: OutputSchema | None,
     ctx: RunnerContext,
     durable_id: str = _CHAT_DURABLE_ID,
+    *,
+    final_turn: bool = False,
 ) -> _ChatAttemptResult:
     """Attempt one model without sending a response or request failure event.
 
@@ -696,13 +663,32 @@ async def _chat_with_retries(
     ) -> tuple[ChatResult | None, str | None]:
         return _invoke_chat(chat_model, messages, prompt_args)
 
-    def invoke_structured(
-        answer_text: str, output_schema: OutputSchema
+    def invoke_final(
+        prepared_messages: List[ChatMessage], schema: OutputSchema | None
     ) -> tuple[ChatResult | None, str | None]:
-        return _invoke_finalization(chat_model, answer_text, output_schema)
+        return _invoke_finalization(chat_model, prepared_messages, schema)
+
+    async def finalize_response(
+        prepared_messages: List[ChatMessage], schema: OutputSchema | None
+    ) -> tuple[ChatResult | None, str | None, str]:
+        execution_id = ExecutionReporters.started(
+            ctx, ExecutionEntityTypes.LLM, model, llm_metadata
+        )
+        response, failure = await _durable_invoke(
+            ctx,
+            invoke_final,
+            prepared_messages,
+            schema,
+            chat_async=chat_async,
+            durable_id=f"{durable_id}:final",
+        )
+        budget_utils.update_token_budget_state(
+            ctx.sensory_memory, initial_request_id, response
+        )
+        return response, failure, execution_id
 
     def retry_after(attempt: int, error: Exception) -> bool:
-        """Account for a failed attempt; False once the budget is spent."""
+        """Account for a failed attempt; False once the retry budget is spent."""
         nonlocal actual_retry_count, total_wait_time_ms, final_error
         if attempt == num_retries:
             _logger.debug(
@@ -726,19 +712,37 @@ async def _chat_with_retries(
 
     try:
         for attempt in range(num_retries + 1):
-            execution_id = ExecutionReporters.started(
-                ctx, ExecutionEntityTypes.LLM, model, llm_metadata
-            )
             # Persistence/recovery failures must escape the request-failure boundary,
             # so durable calls stay outside the try blocks below.
-            response, failure = await _durable_invoke(
-                ctx,
-                invoke,
-                messages,
-                chat_async=chat_async,
-                prompt_args=prompt_args,
-                durable_id=durable_id,
-            )
+            if final_turn:
+                try:
+                    prepared = chat_model.prepare_request_messages(
+                        messages, prompt_args
+                    )
+                except (CancelledError, InterruptedError):
+                    raise
+                except Exception as error:
+                    if retry_after(attempt, error):
+                        continue
+                    break
+                response, failure, execution_id = await finalize_response(
+                    prepared, output_schema if apply_native_schema else None
+                )
+            else:
+                execution_id = ExecutionReporters.started(
+                    ctx, ExecutionEntityTypes.LLM, model, llm_metadata
+                )
+                response, failure = await _durable_invoke(
+                    ctx,
+                    invoke,
+                    messages,
+                    chat_async=chat_async,
+                    prompt_args=prompt_args,
+                    durable_id=durable_id,
+                )
+                budget_utils.update_token_budget_state(
+                    ctx.sensory_memory, initial_request_id, response
+                )
             try:
                 response = _accept_model_response(
                     ctx,
@@ -751,7 +755,7 @@ async def _chat_with_retries(
                     request_metric_group,
                 )
                 final_answer = output_schema is not None and not response.tool_calls
-                finalize = final_answer and apply_native_schema
+                finalize = final_answer and apply_native_schema and not final_turn
                 if final_answer and not finalize:
                     structured_output = _generate_structured_output_with_report(
                         ctx, response, output_schema
@@ -764,16 +768,10 @@ async def _chat_with_retries(
                 break
 
             if finalize:
-                final_execution_id = ExecutionReporters.started(
-                    ctx, ExecutionEntityTypes.LLM, model, llm_metadata
-                )
-                structured, failure = await _durable_invoke(
-                    ctx,
-                    invoke_structured,
-                    response.text,
+                # Use only the answer text to avoid provider-specific response fields.
+                structured, failure, final_execution_id = await finalize_response(
+                    [ChatMessage.user(_FINALIZE_DIRECTIVE + response.text)],
                     output_schema,
-                    chat_async=chat_async,
-                    durable_id=f"{durable_id}:final",
                 )
                 try:
                     structured = _accept_model_response(
@@ -798,10 +796,12 @@ async def _chat_with_retries(
                     break
             break
     finally:
-        _record_retry_metrics(ctx, model, actual_retry_count, total_wait_time_ms)
+        chat_retry_stats.record_metrics(
+            ctx, model, actual_retry_count, total_wait_time_ms
+        )
 
     if actual_retry_count > 0:
-        _accumulate_retry_stats(
+        chat_retry_stats.accumulate(
             ctx.sensory_memory,
             initial_request_id,
             actual_retry_count,
@@ -836,6 +836,9 @@ async def chat(
     The extra call belongs to the same attempt, so its failures, and a failure to
     parse its response, consume the same retry budget.
     """
+    reason = budget_utils.try_start_turn(ctx, initial_request_id)
+    if _handle_hard_limit_exceeded(initial_request_id, reason, ctx, user_context):
+        return
     try:
         selection = await resolve(initial_request_id, model, messages, prompt_args, ctx)
     except RoutingFailure as failure:
@@ -851,7 +854,12 @@ async def chat(
         output_schema,
         ctx,
         user_context=user_context,
+        budget_reason=reason,
     )
+
+
+class _InvalidClosingResponse(Exception):
+    """A closing response requested tools despite finalization."""
 
 
 async def _chat_resolved(
@@ -863,69 +871,65 @@ async def _chat_resolved(
     ctx: RunnerContext,
     *,
     user_context: dict[str, Any] | None = None,
+    budget_reason: str | None = None,
 ) -> None:
     """Execute an initial selection or an already concrete tool follow-up."""
-    tried = []
-    failures = []
-    for candidate in selection.attempt_order():
-        tried.append(candidate)
-        try:
-            attempt = await _chat_with_retries(
-                initial_request_id,
-                candidate,
-                messages,
-                prompt_args,
-                output_schema,
-                ctx,
-                durable_id=selection.durable_chat_call_id(candidate),
-            )
-        except _ChatAttemptFailed as failure:
-            failures.append(failure.error)
-            continue
-        model = candidate
-        if selection.is_router:
-            if candidate != selection.selected_model:
-                ctx.send_event(
-                    ModelRoutingEvent(
-                        request_id=initial_request_id,
-                        router=selection.requested_model,
-                        candidates=selection.candidates,
-                        selected_model=candidate,
-                        decision_source="fallback",
-                        fallback_enabled=selection.fallback_enabled,
-                        reason=f"fallback after selected model '{selection.selected_model}' failed",
-                        metadata=selection.metadata,
-                    )
-                )
-            routing_context = dict(
-                ctx.sensory_memory.get(_ROUTING_METADATA_CONTEXT) or {}
-            )
-            routing_context[str(initial_request_id)] = (
-                selection.build_response_metadata(candidate, tried)
-            )
-            ctx.sensory_memory.set(_ROUTING_METADATA_CONTEXT, routing_context)
-        break
-    else:
+    invocation_messages = (
+        _closing_messages(messages) if budget_reason is not None else messages
+    )
+
+    async def attempt(candidate: str, durable_id: str) -> _ChatAttemptResult:
+        result = await _chat_with_retries(
+            initial_request_id,
+            candidate,
+            invocation_messages,
+            prompt_args,
+            output_schema,
+            ctx,
+            durable_id=durable_id,
+            final_turn=budget_reason is not None,
+        )
+
+        if budget_reason is not None and result.response.tool_calls:
+            msg = f"Soft finalization returned tool calls (budget reason: {budget_reason})"
+            raise _InvalidClosingResponse(msg)
+        return result
+
+    try:
+        executed = await routing_executor.execute(
+            initial_request_id, selection, attempt, ctx
+        )
+    except _InvalidClosingResponse as error:
+        _send_failure(initial_request_id, error, ctx, user_context)
+        return
+    except ModelRoutingExecutionException as failure:
         # Keep every candidate's cause in the final failure, in attempt order.
         error = (
-            failures[-1]
-            if len(failures) == 1
+            failure.errors[-1]
+            if len(failure.errors) == 1
             else _InvocationFailure(
                 "; ".join(
                     f"{name}: {_error_text(error)}"
-                    for name, error in zip(tried, failures, strict=True)
+                    for name, error in zip(failure.tried, failure.errors, strict=True)
                 )
             )
         )
+        if budget_reason is not None:
+            error = RuntimeError(
+                f"Soft finalization failed: {error} (budget reason: {budget_reason})"
+            )
         _send_failure(initial_request_id, error, ctx, user_context)
         return
-    response = attempt.response
-    chat_model = attempt.chat_model
-    structured_output = attempt.structured_output
+    model = executed.model
+    attempt_result = executed.attempt
+    response = attempt_result.response
+    chat_model = attempt_result.chat_model
+    structured_output = attempt_result.structured_output
 
     if (
         len(response.tool_calls) > 0
     ):  # generate tool request event according tool calls in response
+        routing_executor.save_routing_metadata(ctx.sensory_memory, executed)
         _handle_tool_calls(
             response,
             initial_request_id,
@@ -938,12 +942,12 @@ async def _chat_resolved(
             user_context,
         )
     else:  # if there is no tool call generated, return chat response directly
-        retry_stats = _get_retry_stats(ctx.sensory_memory, initial_request_id)
+        retry_stats = chat_retry_stats.get(ctx.sensory_memory, initial_request_id)
         total_retry_count = retry_stats["total_retry_count"]
         total_retry_wait_ms = retry_stats["total_retry_wait_ms"]
-        routing_metadata = (
-            ctx.sensory_memory.get(_ROUTING_METADATA_CONTEXT) or {}
-        ).get(str(initial_request_id))
+        routing_metadata = routing_executor.get_and_clear_routing_metadata(
+            ctx.sensory_memory, executed
+        )
         _clear_request_context(ctx.sensory_memory, initial_request_id)
         completed = ChatResponseEvent.success(
             request_id=initial_request_id,
@@ -960,6 +964,7 @@ async def _chat_resolved(
 
 async def _process_chat_request(event: ChatRequestEvent, ctx: RunnerContext) -> None:
     """Process chat request event."""
+    budget_utils.initialize(ctx, event)
     await chat(
         initial_request_id=event.id,
         model=event.model,
@@ -993,6 +998,11 @@ async def _process_tool_response(event: ToolResponseEvent, ctx: RunnerContext) -
         ],
     )
 
+    reason = budget_utils.try_start_turn(ctx, initial_request_id)
+    if _handle_hard_limit_exceeded(
+        initial_request_id, reason, ctx, tool_request_event_context.get(_USER_CONTEXT)
+    ):
+        return
     await _chat_resolved(
         initial_request_id=initial_request_id,
         selection=ResolvedModelRoute.direct(tool_request_event_context["model"]),
@@ -1001,6 +1011,7 @@ async def _process_tool_response(event: ToolResponseEvent, ctx: RunnerContext) -
         output_schema=tool_request_event_context["output_schema"],
         ctx=ctx,
         user_context=tool_request_event_context.get(_USER_CONTEXT),
+        budget_reason=reason,
     )
 
 

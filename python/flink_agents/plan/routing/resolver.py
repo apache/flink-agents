@@ -28,7 +28,6 @@ from uuid import UUID
 from flink_agents.api.chat_message import ChatMessage
 from flink_agents.api.chat_models.routing import (
     RULE_PATTERN_FLAGS,
-    ModelRouter,
     RoutingCandidate,
     RoutingContext,
     RoutingDecision,
@@ -37,6 +36,7 @@ from flink_agents.api.chat_models.routing import (
 from flink_agents.api.events.model_routing_event import ModelRoutingEvent
 from flink_agents.api.resource import ResourceType
 from flink_agents.api.runner_context import RunnerContext
+from flink_agents.plan.routing.model_router import ModelRouter
 from flink_agents.plan.routing.resolved_route import ResolvedModelRoute
 from flink_agents.plan.routing.validation import custom_executor_class
 
@@ -57,6 +57,8 @@ def _route_once(
     try:
         start = time.monotonic_ns()
         strategy = router.strategy
+        # Tiers-only routers have no strategy; the ModelRouter resource rejects them.
+        assert strategy is not None
         if strategy.type == RoutingStrategyType.RULE_BASED:
             decision = RoutingDecision.abstain()
             text = context.last_user_message()
@@ -92,6 +94,8 @@ async def resolve(
             return ResolvedModelRoute.direct(model)
         router = ctx.get_resource(model, ResourceType.MODEL_ROUTER)
         strategy = router.strategy
+        # Tiers-only routers have no strategy; the ModelRouter resource rejects them.
+        assert strategy is not None
         executor = None
         if strategy.type == RoutingStrategyType.CUSTOM:
             # The resource owns the prepared custom executor.

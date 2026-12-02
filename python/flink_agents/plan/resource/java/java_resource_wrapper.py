@@ -15,7 +15,8 @@
 #  See the License for the specific language governing permissions and
 # limitations under the License.
 #################################################################################
-from typing import TYPE_CHECKING, Any, List
+import json
+from typing import TYPE_CHECKING, Any, List, Mapping
 
 from pydantic import ConfigDict, Field
 from typing_extensions import override
@@ -67,7 +68,9 @@ class JavaPrompt(Prompt):
 
     @override
     def format_messages(
-        self, role: MessageRole = MessageRole.SYSTEM, **kwargs: str
+        self,
+        role: MessageRole = MessageRole.SYSTEM,
+        variables: Mapping[str, str] | None = None,
     ) -> List[ChatMessage]:
         from pemja import findClass
 
@@ -75,7 +78,7 @@ class JavaPrompt(Prompt):
             "org.apache.flink.agents.api.chat.messages.MessageRole"
         )
         j_chat_messages = self.j_prompt.formatMessages(
-            j_MessageRole.fromValue(role.value), kwargs
+            j_MessageRole.fromValue(role.value), dict(variables or {})
         )
         chatMessages = [
             ChatMessage.model_validate(j_chat_message.toMap())
@@ -99,6 +102,18 @@ class JavaResourceContextWrapper(ResourceContext):
     def get_resource(self, name: str, type: ResourceType) -> Resource:
         """Get a resource by name and type."""
         return self._j_resource_adapter.getResource(name, type.value)
+
+    @override
+    def get_subagent_tool(self, name: str) -> Tool:
+        """Expose Java-owned metadata; Java ToolCallAction executes the call."""
+        metadata = json.loads(self._j_resource_adapter.getSubagentToolMetadata(name))
+        return JavaTool(
+            metadata=ToolMetadata(
+                name=metadata["name"],
+                description=metadata["description"],
+                args_schema=json.loads(metadata["inputSchema"]),
+            )
+        )
 
     @override
     def generate_available_skills_prompt(self, *skill_names: str) -> str:

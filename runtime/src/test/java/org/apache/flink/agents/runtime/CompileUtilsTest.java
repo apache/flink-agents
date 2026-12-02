@@ -17,7 +17,6 @@
  */
 package org.apache.flink.agents.runtime;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.agents.AgentExecutionOptions;
 import org.apache.flink.agents.api.configuration.AgentConfigOptions;
@@ -55,6 +54,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -216,6 +216,55 @@ public class CompileUtilsTest {
         KeyedStream<Row, Row> input = pickledPythonInput();
 
         assertThat(CompileUtils.connectToAgent(input, json)).isNotNull();
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "max-turns,0", "max-turns,-1", "max-tokens,0", "max-tokens,-1",
+        "max-time,0 ms", "max-time,-1 ms", "max-time,1 us", "mode,unknown"
+    })
+    void rejectsInvalidBudgetDefaultsBeforeConnectingJavaOrPython(String option, String value)
+            throws Exception {
+        AgentConfiguration config =
+                new AgentConfiguration(Map.of("react-loop.budget." + option, value));
+        AgentPlan plan =
+                new AgentPlan(
+                        TEST_AGENT_PLAN.getActions(),
+                        TEST_AGENT_PLAN.getResourceProviders(),
+                        config);
+        StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
+        assertThatThrownBy(() -> CompileUtils.connectToAgent(env.fromData(1L).keyBy(v -> v), plan))
+                .isInstanceOf(IllegalArgumentException.class);
+        String json = new ObjectMapper().writeValueAsString(plan);
+        KeyedStream<Row, Row> input = pickledPythonInput();
+        assertThatThrownBy(() -> CompileUtils.connectToAgent(input, json))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void acceptsBudgetDefaultsBeforeConnectingJavaOrPython() throws Exception {
+        AgentConfiguration config =
+                new AgentConfiguration(
+                        Map.of(
+                                "react-loop.budget.max-turns",
+                                "2",
+                                "react-loop.budget.max-tokens",
+                                "20",
+                                "react-loop.budget.max-time",
+                                "60 s",
+                                "react-loop.budget.mode",
+                                "hard"));
+        AgentPlan plan =
+                new AgentPlan(
+                        TEST_AGENT_PLAN.getActions(),
+                        TEST_AGENT_PLAN.getResourceProviders(),
+                        config);
+        StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
+        assertThat(CompileUtils.connectToAgent(env.fromData(1L).keyBy(v -> v), plan)).isNotNull();
+        assertThat(
+                        CompileUtils.connectToAgent(
+                                pickledPythonInput(), new ObjectMapper().writeValueAsString(plan)))
+                .isNotNull();
     }
 
     /**
@@ -447,23 +496,28 @@ public class CompileUtilsTest {
     }
 
     @Test
-    void rejectsRawByteArrayPythonInputBeforeDeserializingTheAgentPlan() {
+    void rejectsRawByteArrayPythonInput() throws Exception {
         KeyedStream<Row, Row> inputDataStream =
                 createPythonInputStream(Types.PRIMITIVE_ARRAY(Types.BYTE));
 
-        assertThatThrownBy(() -> CompileUtils.connectToAgent(inputDataStream, "not-json"))
+        String planJson = new ObjectMapper().writeValueAsString(TEST_AGENT_PLAN);
+        assertThatThrownBy(() -> CompileUtils.connectToAgent(inputDataStream, planJson))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("only supports PyFlink input values")
                 .hasMessageContaining("raw byte-array");
     }
 
     @Test
-    void acceptsPickledPythonInputBeforeDeserializingTheAgentPlan() {
+    void acceptsPickledPythonInput() throws Exception {
         KeyedStream<Row, Row> inputDataStream =
                 createPythonInputStream(PickledByteArrayTypeInfo.PICKLED_BYTE_ARRAY_TYPE_INFO);
 
-        assertThatThrownBy(() -> CompileUtils.connectToAgent(inputDataStream, "not-json"))
-                .isInstanceOf(JsonProcessingException.class);
+        String planJson = new ObjectMapper().writeValueAsString(TEST_AGENT_PLAN);
+        DataStream<byte[]> output = CompileUtils.connectToAgent(inputDataStream, planJson);
+
+        assertThat(output.getType()).isEqualTo(Types.PRIMITIVE_ARRAY(Types.BYTE));
+        assertThat(output.getTransformation().getInputs())
+                .containsExactly(inputDataStream.getTransformation());
     }
 
     @Test
@@ -502,7 +556,9 @@ public class CompileUtilsTest {
                 Types.ROW(PickledByteArrayTypeInfo.PICKLED_BYTE_ARRAY_TYPE_INFO, valueType);
         Row input = Row.of(new byte[0], new byte[0]);
         return env.fromData(Collections.singletonList(input), inputType)
-                .keyBy(value -> Row.of(value.getField(0)));
+                .keyBy(
+                        value -> Row.of(value.getField(0)),
+                        Types.ROW(PickledByteArrayTypeInfo.PICKLED_BYTE_ARRAY_TYPE_INFO));
     }
 
     private static List<Long> getTestSequence() {

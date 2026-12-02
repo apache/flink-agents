@@ -34,12 +34,22 @@ class JavaResourceAdapter(Protocol):
         """Resolve a resource through its owning runtime."""
         ...
 
+    def chatWithExplicitTools(
+        self, model: Any, messages: list[Any], tools: list[Any], model_params: dict
+    ) -> Any:
+        """Forward prepared messages and tools without a native output schema."""
+        ...
+
     def fromPythonChatMessage(self, message: dict) -> Any:
         """Create a Java message from Python values."""
         ...
 
     def fromPythonDataContentBlock(self, block: dict) -> Any:
         """Create a Java data content block from Python values."""
+        ...
+
+    def fromPythonDataContentBlocks(self, blocks: list[dict]) -> Any:
+        """Create an ordered batch of Java data content blocks in one call."""
         ...
 
     def fromPythonDocument(
@@ -54,6 +64,10 @@ class JavaResourceAdapter(Protocol):
 
     def generateAvailableSkillsPrompt(self, skill_names: list[str]) -> str:
         """Generate skill discovery text."""
+        ...
+
+    def getSubagentToolMetadata(self, name: str) -> str:
+        """Serialize the model-visible tool metadata of a Java-owned subagent."""
         ...
 
     def getSkillDirs(self, skill_names: list[str]) -> list[str]:

@@ -20,6 +20,7 @@ package org.apache.flink.agents.integrations.mcp;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.modelcontextprotocol.spec.McpSchema;
+import org.apache.flink.agents.api.chat.messages.TextBlock;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceName;
 import org.apache.flink.agents.api.resource.ResourceType;
@@ -375,13 +376,20 @@ class MCPServerTest {
         McpSchema.CallToolResult result =
                 McpSchema.CallToolResult.builder()
                         .addTextContent("business failure")
+                        .addContent(new McpSchema.ImageContent(null, "iVBORw0KGgo=", "image/png"))
+                        .addContent(
+                                new McpSchema.EmbeddedResource(
+                                        null,
+                                        new McpSchema.BlobResourceContents(
+                                                "file:///report.bin", null, "/wA=")))
+                        .addTextContent("try again later")
                         .isError(true)
                         .build();
 
         assertThatThrownBy(() -> MCPServer.extractToolContent("lookup", result))
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("lookup")
-                .hasMessageContaining("business failure");
+                .hasMessage(
+                        "MCP tool 'lookup' returned an error: business failure\ntry again later");
     }
 
     @Test
@@ -390,6 +398,7 @@ class MCPServerTest {
         McpSchema.CallToolResult result =
                 McpSchema.CallToolResult.builder().addTextContent("result").build();
 
-        assertThat(MCPServer.extractToolContent("lookup", result)).containsExactly("result");
+        assertThat(MCPServer.extractToolContent("lookup", result))
+                .containsExactly(new TextBlock("result"));
     }
 }

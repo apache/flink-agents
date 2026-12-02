@@ -34,6 +34,8 @@ import org.apache.flink.agents.api.tools.FunctionTool;
 import org.apache.flink.agents.api.yaml.YamlLoader.LoadedFile;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -101,6 +103,110 @@ class YamlLoaderBuildAgentsTest {
     }
 
     @Test
+    void mediaModelConnectionsSupportAgentAndSharedPythonResources() {
+        LoadedFile out =
+                YamlLoader.buildAgents(FIXTURES.resolve("with_media_model_connections.yaml"));
+        Object own =
+                out.getAgents()
+                        .get("media_agent")
+                        .getResources()
+                        .get(ResourceType.MEDIA_MODEL_CONNECTION)
+                        .get("own_media");
+        Object shared =
+                out.getSharedResources()
+                        .get(ResourceType.MEDIA_MODEL_CONNECTION)
+                        .get("shared_media");
+
+        for (Object resource : new Object[] {own, shared}) {
+            assertThat(resource).isInstanceOf(PythonResourceDescriptor.class);
+            ResourceDescriptor descriptor = (ResourceDescriptor) resource;
+            assertThat(descriptor.getModule())
+                    .isEqualTo("flink_agents.integrations.media_models.dashscope_media_model");
+            assertThat(descriptor.getClazz()).isEqualTo("DashScopeMediaModelConnection");
+            assertThat(descriptor.getInitialArguments())
+                    .containsExactlyEntriesOf(Map.of("request_timeout", 12));
+        }
+    }
+
+    @Test
+    void mediaModelSetupsSupportAgentSharedPythonAndJavaResources(@TempDir Path tmp)
+            throws Exception {
+        Path file = tmp.resolve("media_setups.yaml");
+        Files.writeString(
+                file,
+                "media_model_connections:\n"
+                        + "  - name: shared_media\n"
+                        + "    clazz: dashscope\n"
+                        + "media_model_setups:\n"
+                        + "  - name: shared_narrator\n"
+                        + "    clazz: dashscope_tts\n"
+                        + "    connection: shared_media\n"
+                        + "    model: cosyvoice-v3-plus\n"
+                        + "    voice: longanyang\n"
+                        + "agents:\n"
+                        + "  - name: media_agent\n"
+                        + "    media_model_setups:\n"
+                        + "      - name: poster_image\n"
+                        + "        clazz: dashscope_image\n"
+                        + "        connection: shared_media\n"
+                        + "        model: qwen-image-3.0\n"
+                        + "      - name: java_video\n"
+                        + "        clazz: com.example.CustomVideoSetup\n"
+                        + "        type: java\n"
+                        + "        connection: shared_media\n"
+                        + "        model: wan2.7-i2v\n");
+
+        LoadedFile out = YamlLoader.buildAgents(file);
+        ResourceDescriptor sharedNarrator =
+                (ResourceDescriptor)
+                        out.getSharedResources()
+                                .get(ResourceType.MEDIA_MODEL)
+                                .get("shared_narrator");
+        assertThat(sharedNarrator).isInstanceOf(PythonResourceDescriptor.class);
+        assertThat(sharedNarrator.getModule())
+                .isEqualTo("flink_agents.integrations.media_models.dashscope_media_model");
+        assertThat(sharedNarrator.getClazz()).isEqualTo("DashScopeSpeechSynthesisModelSetup");
+        assertThat(sharedNarrator.getInitialArguments())
+                .containsEntry("connection", "shared_media")
+                .containsEntry("voice", "longanyang");
+
+        Map<String, Object> agentSetups =
+                out.getAgents().get("media_agent").getResources().get(ResourceType.MEDIA_MODEL);
+        ResourceDescriptor poster = (ResourceDescriptor) agentSetups.get("poster_image");
+        assertThat(poster).isInstanceOf(PythonResourceDescriptor.class);
+        assertThat(poster.getClazz()).isEqualTo("DashScopeImageGenerationModelSetup");
+
+        ResourceDescriptor javaVideo = (ResourceDescriptor) agentSetups.get("java_video");
+        assertThat(javaVideo).isNotInstanceOf(PythonResourceDescriptor.class);
+        assertThat(javaVideo.getLanguage()).isEqualTo("java");
+        assertThat(javaVideo.getClazz()).isEqualTo("com.example.CustomVideoSetup");
+    }
+
+    @Test
+    void rerankModelsSupportAgentAndSharedPythonResources() {
+        LoadedFile out = YamlLoader.buildAgents(FIXTURES.resolve("with_rerank_models.yaml"));
+        Object own =
+                out.getAgents()
+                        .get("rerank_agent")
+                        .getResources()
+                        .get(ResourceType.RERANK_MODEL)
+                        .get("own_ranker");
+        Object shared =
+                out.getSharedResources().get(ResourceType.RERANK_MODEL).get("shared_ranker");
+
+        for (Object resource : new Object[] {own, shared}) {
+            assertThat(resource).isInstanceOf(PythonResourceDescriptor.class);
+            ResourceDescriptor descriptor = (ResourceDescriptor) resource;
+            assertThat(descriptor.getModule())
+                    .isEqualTo("flink_agents.integrations.rerank_models.dashscope_rerank_model");
+            assertThat(descriptor.getClazz()).isEqualTo("DashScopeRerankModel");
+            assertThat(descriptor.getInitialArguments())
+                    .containsExactlyInAnyOrderEntriesOf(
+                            Map.of("model", "qwen3-rerank", "request_timeout", 12));
+        }
+    }
+
+    @Test
     void decisionModelsSupportAgentAndSharedPythonResources() {
         LoadedFile out = YamlLoader.buildAgents(FIXTURES.resolve("with_decision_models.yaml"));
         Agent agent = out.getAgents().get("decision_agent");
@@ -156,6 +262,112 @@ class YamlLoaderBuildAgentsTest {
                 .containsEntry("model", "jev-latest");
         assertThat(agent.getActions().get("consume").f0)
                 .containsExactly(DecisionResponseEvent.EVENT_TYPE);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "decision_model_connections,decision_model_connection",
+        "decision_model_setups,decision_model"
+    })
+    void decisionModelJavaDeclarationsLoadCustomImplementations(
+            String section, String resourceType, @TempDir Path tmp) throws Exception {
+        Path file = tmp.resolve(section + ".yaml");
+        Files.writeString(
+                file,
+                String.format(
+                        "%s:\n  - name: dm\n    clazz: com.example.CustomDecision\n"
+                                + "    type: java\n",
+                        section));
+
+        ResourceDescriptor descriptor =
+                (ResourceDescriptor)
+                        YamlLoader.buildAgents(file)
+                                .getSharedResources()
+                                .get(ResourceType.fromValue(resourceType))
+                                .get("dm");
+        assertThat(descriptor.getClazz()).isEqualTo("com.example.CustomDecision");
+        assertThat(descriptor.getInitialArguments()).isEmpty();
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "chat_model_connections,chat_model_connection,dashscope",
+        "chat_model_connections,chat_model_connection,openai",
+        "embedding_model_connections,embedding_model_connection,dashscope",
+        "vector_stores,vector_store,chroma"
+    })
+    void javaDeclarationsRejectAliasesThatResolveOnlyInPython(
+            String section, String resourceType, String alias, @TempDir Path tmp) throws Exception {
+        Path file = tmp.resolve(section + ".yaml");
+        Files.writeString(
+                file,
+                String.format("%s:%n  - name: x%n    type: java%n    clazz: %s%n", section, alias));
+
+        assertThatThrownBy(() -> YamlLoader.buildAgents(file))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Unknown Java alias '" + alias + "' for " + resourceType);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "chat_model_connections,chat_model_connection",
+        "embedding_model_connections,embedding_model_connection",
+        "vector_stores,vector_store"
+    })
+    void declarationsRejectUnknownAliases(String section, String resourceType, @TempDir Path tmp)
+            throws Exception {
+        Path file = tmp.resolve(section + "-unknown.yaml");
+        Files.writeString(
+                file,
+                String.format("%s:%n  - name: x%n    type: java%n    clazz: ollmaa%n", section));
+
+        assertThatThrownBy(() -> YamlLoader.buildAgents(file))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Unknown Java alias 'ollmaa' for " + resourceType);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "chat_model_connections,chat_model_connection,gemini",
+        "embedding_model_connections,embedding_model_connection,bedrock",
+        "vector_stores,vector_store,elasticsearch"
+    })
+    void pythonDeclarationsRejectAliasesThatResolveOnlyInJava(
+            String section, String resourceType, String alias, @TempDir Path tmp) throws Exception {
+        Path file = tmp.resolve(section + ".yaml");
+        Files.writeString(
+                file,
+                String.format(
+                        "%s:%n  - name: x%n    type: python%n    clazz: %s%n", section, alias));
+
+        assertThatThrownBy(() -> YamlLoader.buildAgents(file))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Unknown Python alias '" + alias + "' for " + resourceType);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "chat_model_connections,chat_model_connection",
+        "embedding_model_connections,embedding_model_connection",
+        "vector_stores,vector_store"
+    })
+    void javaDeclarationsAcceptCustomFullyQualifiedClasses(
+            String section, String resourceType, @TempDir Path tmp) throws Exception {
+        Path file = tmp.resolve(section + ".yaml");
+        Files.writeString(
+                file,
+                String.format(
+                        "%s:%n  - name: x%n    type: java%n"
+                                + "    clazz: com.example.CustomJavaResource%n",
+                        section));
+
+        ResourceDescriptor descriptor =
+                (ResourceDescriptor)
+                        YamlLoader.buildAgents(file)
+                                .getSharedResources()
+                                .get(ResourceType.fromValue(resourceType))
+                                .get("x");
+        assertThat(descriptor.getClazz()).isEqualTo("com.example.CustomJavaResource");
     }
 
     @Test

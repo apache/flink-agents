@@ -29,6 +29,7 @@ import org.apache.flink.agents.api.resource.ResourceType;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class AliasesTest {
 
@@ -63,6 +64,44 @@ class AliasesTest {
         String fqn =
                 Aliases.resolveClazz("ollama", ResourceType.CHAT_MODEL_CONNECTION, Language.PYTHON);
         assertThat(fqn).isEqualTo(ResourceName.ChatModel.Python.OLLAMA_CONNECTION);
+    }
+
+    @Test
+    void clazzAliasCoversPythonMediaAndRerank() {
+        assertThat(
+                        Aliases.resolveClazz(
+                                "dashscope", ResourceType.MEDIA_MODEL_CONNECTION, Language.PYTHON))
+                .isEqualTo(ResourceName.MediaModel.Python.DASHSCOPE_CONNECTION);
+        assertThat(Aliases.resolveClazz("dashscope", ResourceType.RERANK_MODEL, Language.PYTHON))
+                .isEqualTo(ResourceName.RerankModel.Python.DASHSCOPE);
+
+        for (String alias :
+                new String[] {
+                    "dashscope_tts", "dashscope_asr", "dashscope_image", "dashscope_video"
+                }) {
+            assertThatThrownBy(
+                            () ->
+                                    Aliases.resolveClazz(
+                                            alias, ResourceType.MEDIA_MODEL, Language.JAVA))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("Unknown Java alias '" + alias + "' for media_model");
+            assertThat(Aliases.resolveClazz(alias, ResourceType.MEDIA_MODEL, Language.PYTHON))
+                    .startsWith(
+                            "flink_agents.integrations.media_models.dashscope_media_model.DashScope")
+                    .endsWith("ModelSetup");
+        }
+        assertThat(Aliases.resolveClazz("dashscope_tts", ResourceType.MEDIA_MODEL, Language.PYTHON))
+                .isEqualTo(ResourceName.MediaModel.Python.DASHSCOPE_SPEECH_SYNTHESIS_SETUP);
+        assertThat(Aliases.resolveClazz("dashscope_asr", ResourceType.MEDIA_MODEL, Language.PYTHON))
+                .isEqualTo(ResourceName.MediaModel.Python.DASHSCOPE_TRANSCRIPTION_SETUP);
+        assertThat(
+                        Aliases.resolveClazz(
+                                "dashscope_image", ResourceType.MEDIA_MODEL, Language.PYTHON))
+                .isEqualTo(ResourceName.MediaModel.Python.DASHSCOPE_IMAGE_GENERATION_SETUP);
+        assertThat(
+                        Aliases.resolveClazz(
+                                "dashscope_video", ResourceType.MEDIA_MODEL, Language.PYTHON))
+                .isEqualTo(ResourceName.MediaModel.Python.DASHSCOPE_VIDEO_GENERATION_SETUP);
     }
 
     @Test
@@ -154,10 +193,50 @@ class AliasesTest {
                 .isEqualTo(ResourceName.ModelRouter.MODEL_ROUTER);
         assertThat(Aliases.resolveClazz("router", ResourceType.MODEL_ROUTER, Language.PYTHON))
                 .isEqualTo(ResourceName.ModelRouter.Python.MODEL_ROUTER);
-        assertThat(Aliases.resolveClazz("model_router", ResourceType.MODEL_ROUTER, Language.JAVA))
-                .isEqualTo("model_router");
-        assertThat(Aliases.resolveClazz("model_router", ResourceType.MODEL_ROUTER, Language.PYTHON))
-                .isEqualTo("model_router");
+        assertThatThrownBy(
+                        () ->
+                                Aliases.resolveClazz(
+                                        "model_router", ResourceType.MODEL_ROUTER, Language.JAVA))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Unknown Java alias 'model_router' for model_router");
+        assertThatThrownBy(
+                        () ->
+                                Aliases.resolveClazz(
+                                        "model_router", ResourceType.MODEL_ROUTER, Language.PYTHON))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Unknown Python alias 'model_router' for model_router");
+    }
+
+    @Test
+    void clazzAliasForOtherLanguageIsRejected() {
+        assertThatThrownBy(
+                        () ->
+                                Aliases.resolveClazz(
+                                        "dashscope",
+                                        ResourceType.CHAT_MODEL_CONNECTION,
+                                        Language.JAVA))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Unknown Java alias 'dashscope' for chat_model_connection");
+        assertThatThrownBy(
+                        () ->
+                                Aliases.resolveClazz(
+                                        "gemini",
+                                        ResourceType.CHAT_MODEL_CONNECTION,
+                                        Language.PYTHON))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Unknown Python alias 'gemini' for chat_model_connection");
+    }
+
+    @Test
+    void clazzAliasTypoIsRejected() {
+        assertThatThrownBy(
+                        () ->
+                                Aliases.resolveClazz(
+                                        "ollmaa",
+                                        ResourceType.CHAT_MODEL_CONNECTION,
+                                        Language.PYTHON))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Unknown Python alias 'ollmaa' for chat_model_connection");
     }
 
     @Test

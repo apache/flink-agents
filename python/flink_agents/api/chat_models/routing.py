@@ -26,10 +26,11 @@ from types import MappingProxyType
 from typing import Any, Mapping, Sequence
 from uuid import UUID
 
-from pydantic import Field, PrivateAttr, model_validator
+from pydantic import BaseModel, Field, model_validator
 
 from flink_agents.api.chat_message import ChatMessage, MessageRole
-from flink_agents.api.resource import Resource, ResourceDescriptor, ResourceType
+from flink_agents.api.chat_models.escalation import Escalation
+from flink_agents.api.resource import ResourceDescriptor, ResourceName
 
 RULE_PATTERN_FLAGS = re.IGNORECASE | re.ASCII
 
@@ -192,33 +193,53 @@ class CustomRoutingExecutor(ABC):
         """Return a selection or abstention."""
 
 
-class ModelRouter(Resource):
-    """Router resource using the same descriptor argument keys as Java."""
+class RouterDeclaration(BaseModel):
+    """Model router descriptor arguments, checked against the declaration rules.
 
-    _routing_executor: Any = PrivateAttr(default=None)
+    The rules live here so that ``ModelRouter.of(...).build()`` can fail at the
+    registration call site and the plan can apply the same rules to descriptors that
+    did not pass through the builder (YAML, hand-written descriptors, restored plans).
+    The resource the engine instantiates is
+    ``flink_agents.plan.routing.model_router.ModelRouter``; it applies the same rules
+    again after configuration is merged into the arguments.
+    """
 
     candidates: list[str]
     candidate_descriptions: dict[str, str] = Field(default_factory=dict)
     default_model: str | None = None
     fallback: bool = False
-    strategy_type: str
+    strategy_type: str | None = None
     strategy_args: dict[str, Any] = Field(default_factory=dict)
     strategy_executor_class: str | None = None
-
-    @classmethod
-    def resource_type(cls) -> ResourceType:
-        """Return the router resource type."""
-        return ResourceType.MODEL_ROUTER
+    # Untyped so Escalation.from_arguments owns the diagnostics for bad shapes.
+    escalation_tiers: Any = None
+    escalation_signals: Any = None
+    escalation_max: Any = None
 
     @property
-    def strategy(self) -> RoutingStrategy:
-        """Return the validated strategy declaration."""
+    def strategy(self) -> RoutingStrategy | None:
+        """Return the validated strategy declaration, or None for tiers only."""
+        if self.strategy_type is None:
+            return None
         return RoutingStrategy(
             self.strategy_type, self.strategy_args, self.strategy_executor_class
         )
 
+    @property
+    def escalation(self) -> Escalation | None:
+        """Return the validated escalation declaration, or None."""
+        declared = {
+            "escalation_tiers": self.escalation_tiers,
+            "escalation_signals": self.escalation_signals,
+            "escalation_max": self.escalation_max,
+        }
+        escalation = Escalation.from_arguments("Model router", declared)
+        if escalation is not None:
+            escalation.validate("Model router")
+        return escalation
+
     @model_validator(mode="after")
-    def _validate_router(self) -> "ModelRouter":
+    def _validate_router(self) -> "RouterDeclaration":
         if not self.candidates or any(not name for name in self.candidates):
             msg = "A model router requires non-empty candidate names."
             raise ValueError(msg)
@@ -228,13 +249,39 @@ class ModelRouter(Resource):
         if self.default_model is not None and self.default_model not in self.candidates:
             msg = "The default model must be a candidate."
             raise ValueError(msg)
+        escalation = self.escalation
+        if escalation is not None:
+            escalation.require_tiers_are_candidates("Model router", self.candidates)
         strategy = self.strategy
+        if strategy is None:
+            if escalation is None:
+                msg = "A model router requires a strategy or escalation tiers."
+                raise ValueError(msg)
+            return self
         if strategy.type == RoutingStrategyType.RULE_BASED:
             for name in strategy.arguments.get("rules") or {}:
                 if name not in self.candidates:
                     msg = f"Rule model '{name}' is not a candidate."
                     raise ValueError(msg)
         return self
+
+
+class ModelRouter:
+    """Declares a model router; ``of(...)`` starts the descriptor builder.
+
+    The declaration is data only, so it serializes with the agent plan. The descriptor
+    names ``ResourceName.ModelRouter.MODEL_ROUTER`` as its class, and the plan replaces
+    it with the router resource in ``flink_agents.plan.routing`` when it builds the
+    agent plan, as the Java declaration does.
+    """
+
+    def __init__(self) -> None:
+        """Not instantiable; use ``ModelRouter.of(...)``."""
+        msg = (
+            "ModelRouter is a declaration; build a descriptor with "
+            "ModelRouter.of(...).build()."
+        )
+        raise TypeError(msg)
 
     @staticmethod
     def of(*candidates: str) -> "ModelRouterBuilder":
@@ -276,10 +323,26 @@ class ModelRouterBuilder:
         self._args["fallback"] = enabled
         return self
 
+    def escalation(self, escalation: Escalation) -> "ModelRouterBuilder":
+        """Escalate answers that fail a quality check to the next declared tier.
+
+        Fallback keeps handling invocation failures. With tiers set, ``strategy(...)``
+        may be omitted. Python doesn't execute escalation yet, so the agent plan
+        rejects a router that declares tiers.
+        """
+        if not isinstance(escalation, Escalation):
+            msg = "ModelRouterBuilder.escalation(...) takes an Escalation."
+            raise TypeError(msg)
+        for key in ("escalation_tiers", "escalation_signals", "escalation_max"):
+            self._args.pop(key, None)
+        escalation.to_arguments(self._args)
+        return self
+
     def build(self) -> ResourceDescriptor:
         """Validate and return a Python resource descriptor."""
-        ModelRouter(**self._args)
+        args = copy.deepcopy(self._args)
+        RouterDeclaration(**args)
         return ResourceDescriptor(
-            clazz=f"{ModelRouter.__module__}.ModelRouter",
-            arguments=copy.deepcopy(self._args),
+            clazz=ResourceName.ModelRouter.MODEL_ROUTER,
+            arguments=args,
         )

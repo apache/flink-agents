@@ -32,7 +32,8 @@ class ResourceType(Enum):
     """Type enum of resource.
 
     Currently, support chat_model, decision_model, tool, embedding_model,
-    vector_store, prompt, mcp_server, skills, model_router, agent.
+    vector_store, media_model, media_model_connection, rerank_model, prompt,
+    mcp_server, skills, model_router, agent.
     """
 
     CHAT_MODEL = "chat_model"
@@ -43,6 +44,9 @@ class ResourceType(Enum):
     EMBEDDING_MODEL = "embedding_model"
     EMBEDDING_MODEL_CONNECTION = "embedding_model_connection"
     VECTOR_STORE = "vector_store"
+    MEDIA_MODEL = "media_model"
+    MEDIA_MODEL_CONNECTION = "media_model_connection"
+    RERANK_MODEL = "rerank_model"
     PROMPT = "prompt"
     MCP_SERVER = "mcp_server"
     SKILLS = "skills"
@@ -126,6 +130,13 @@ class SerializableResource(Resource, ABC):
         return self
 
 
+# Placeholders a declaration puts where a descriptor names its class when the
+# framework, not the declaration, chooses the implementation. The plan names the
+# implementation when it builds the agent plan.
+MODEL_ROUTER_PLACEHOLDER = "MODEL_ROUTER_PLACEHOLDER"
+_PLACEHOLDERS = frozenset({MODEL_ROUTER_PLACEHOLDER})
+
+
 class ResourceDescriptor(BaseModel):
     """Descriptor for Resource instances, storing metadata for serialization and
     instantiation.
@@ -177,7 +188,7 @@ class ResourceDescriptor(BaseModel):
             msg = "Use the descriptor class matching the resource language"
             raise ValueError(msg)
         if clazz is not None:
-            if language == "java":
+            if language == "java" or clazz in _PLACEHOLDERS:
                 target_module, target_clazz = "", clazz
             else:
                 target_module, separator, target_clazz = clazz.rpartition(".")
@@ -220,7 +231,11 @@ class ResourceDescriptor(BaseModel):
         if self.language == "java" and self.target_module:
             msg = "Java resources require a full class name and an empty module"
             raise ValueError(msg)
-        if self.language == "python" and not self.target_module.strip():
+        if (
+            self.language == "python"
+            and not self.target_module.strip()
+            and self.target_clazz not in _PLACEHOLDERS
+        ):
             msg = "Python resources require a module"
             raise ValueError(msg)
         return self
@@ -440,7 +455,7 @@ class ResourceName:
     class ModelRouter:
         """ModelRouter resource names."""
 
-        MODEL_ROUTER = "flink_agents.api.chat_models.routing.ModelRouter"
+        MODEL_ROUTER = "MODEL_ROUTER_PLACEHOLDER"
 
         class Java:
             """Java ModelRouter declaration.
@@ -449,7 +464,38 @@ class ResourceName:
             resource class when it builds the agent plan.
             """
 
-            MODEL_ROUTER = "DECIDE_IN_RUNTIME_ModelRouter"
+            MODEL_ROUTER = "MODEL_ROUTER_PLACEHOLDER"
+
+    class MediaModel:
+        """MediaModel resource names."""
+
+        # DashScope
+        DASHSCOPE_CONNECTION = (
+            "flink_agents.integrations.media_models."
+            "dashscope_media_model.DashScopeMediaModelConnection"
+        )
+        DASHSCOPE_SPEECH_SYNTHESIS_SETUP = (
+            "flink_agents.integrations.media_models."
+            "dashscope_media_model.DashScopeSpeechSynthesisModelSetup"
+        )
+        DASHSCOPE_TRANSCRIPTION_SETUP = (
+            "flink_agents.integrations.media_models."
+            "dashscope_media_model.DashScopeTranscriptionModelSetup"
+        )
+        DASHSCOPE_IMAGE_GENERATION_SETUP = (
+            "flink_agents.integrations.media_models."
+            "dashscope_media_model.DashScopeImageGenerationModelSetup"
+        )
+        DASHSCOPE_VIDEO_GENERATION_SETUP = (
+            "flink_agents.integrations.media_models."
+            "dashscope_media_model.DashScopeVideoGenerationModelSetup"
+        )
+
+    class RerankModel:
+        """RerankModel resource names."""
+
+        # DashScope
+        DASHSCOPE = "flink_agents.integrations.rerank_models.dashscope_rerank_model.DashScopeRerankModel"
 
     # MCP resource names
     MCP_SERVER = "flink_agents.integrations.mcp.mcp.MCPServer"

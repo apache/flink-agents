@@ -311,7 +311,9 @@ def test_build_agents_preserves_prompt_messages_with_unset_text(
     )
     agents, _, _ = build_agents(path)
     prompt = agents["chat_agent"].resources[ResourceType.PROMPT]["greeting"]
-    messages = prompt.format_messages(name="Alice", question="How are you?")
+    messages = prompt.format_messages(
+        variables={"name": "Alice", "question": "How are you?"}
+    )
     assert [message.role for message in messages] == [
         MessageRole.SYSTEM,
         MessageRole.USER,
@@ -337,7 +339,9 @@ def test_build_agents_loads_prompt_media_blocks(tmp_path: Path) -> None:
     )
     agents, _, _ = build_agents(path)
     prompt = agents["vision_agent"].resources[ResourceType.PROMPT]["describe"]
-    messages = prompt.format_messages(kind="images", subject="the cat")
+    messages = prompt.format_messages(
+        variables={"kind": "images", "subject": "the cat"}
+    )
 
     assert messages[0].text == "You describe images."
     assert list(messages[1].blocks) == [
@@ -715,6 +719,82 @@ agents:
         assert descriptor.target_clazz == "MCPServer"
 
 
+@pytest.mark.parametrize(
+    ("section", "resource_type", "alias"),
+    [
+        ("chat_model_connections", "chat_model_connection", "dashscope"),
+        ("chat_model_connections", "chat_model_connection", "openai"),
+        ("embedding_model_connections", "embedding_model_connection", "dashscope"),
+        ("vector_stores", "vector_store", "chroma"),
+    ],
+)
+def test_build_agents_rejects_python_only_aliases_for_java_declarations(
+    tmp_path: Path, section: str, resource_type: str, alias: str
+) -> None:
+    source = tmp_path / "java-alias-from-python.yaml"
+    source.write_text(f"{section}:\n  - name: x\n    type: java\n    clazz: {alias}\n")
+
+    with pytest.raises(
+        ValueError, match=f"Unknown Java alias '{alias}' for {resource_type}"
+    ):
+        build_agents(source)
+
+
+@pytest.mark.parametrize(
+    ("section", "resource_type", "alias"),
+    [
+        ("chat_model_connections", "chat_model_connection", "gemini"),
+        ("embedding_model_connections", "embedding_model_connection", "bedrock"),
+        ("vector_stores", "vector_store", "elasticsearch"),
+    ],
+)
+def test_build_agents_rejects_java_only_aliases_for_python_declarations(
+    tmp_path: Path, section: str, resource_type: str, alias: str
+) -> None:
+    source = tmp_path / "python-alias-from-java.yaml"
+    source.write_text(f"{section}:\n  - name: x\n    clazz: {alias}\n")
+
+    with pytest.raises(
+        ValueError, match=f"Unknown Python alias '{alias}' for {resource_type}"
+    ):
+        build_agents(source)
+
+
+@pytest.mark.parametrize(
+    ("section", "resource_type"),
+    [
+        ("chat_model_connections", ResourceType.CHAT_MODEL_CONNECTION),
+        ("embedding_model_connections", ResourceType.EMBEDDING_MODEL_CONNECTION),
+        ("vector_stores", ResourceType.VECTOR_STORE),
+    ],
+)
+def test_build_agents_accepts_custom_java_classes(
+    tmp_path: Path, section: str, resource_type: ResourceType
+) -> None:
+    source = tmp_path / "custom-java-class.yaml"
+    source.write_text(
+        f"{section}:\n  - name: x\n    type: java\n"
+        "    clazz: com.example.CustomJavaResource\n"
+    )
+
+    _, resources, _ = build_agents(source)
+    descriptor = resources[resource_type]["x"]
+    assert descriptor.target_clazz == "com.example.CustomJavaResource"
+
+
+def test_build_agents_rejects_unknown_alias(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "java-unknown-alias.yaml"
+    source.write_text(
+        "chat_model_connections:\n  - name: x\n    clazz: ollmaa\n    type: java\n"
+    )
+    with pytest.raises(
+        ValueError, match=r"Unknown Java alias 'ollmaa' for chat_model_connection"
+    ):
+        build_agents(source)
+
+
 def test_build_agents_rejects_type_java_for_unsupported_resource(
     tmp_path: Path,
 ) -> None:
@@ -989,7 +1069,7 @@ def test_model_router_declarations_keep_descriptor_arguments(tmp_path: Path) -> 
         "  - name: routed\n"
         "    model_routers:\n"
         "      - name: local_router\n"
-        "        clazz: flink_agents.api.chat_models.routing.ModelRouter\n"
+        "        clazz: MODEL_ROUTER_PLACEHOLDER\n"
         "        candidates: [small, big]\n"
         "        candidate_descriptions:\n"
         "          small: cheap model\n"
@@ -1007,10 +1087,8 @@ def test_model_router_declarations_keep_descriptor_arguments(tmp_path: Path) -> 
     local_router = agents["routed"].resources[ResourceType.MODEL_ROUTER]["local_router"]
     assert shared_router.language == local_router.language == "python"
     for descriptor in (shared_router, local_router):
-        assert (
-            f"{descriptor.target_module}.{descriptor.target_clazz}"
-            == ResourceName.ModelRouter.MODEL_ROUTER
-        )
+        assert descriptor.target_module == ""
+        assert descriptor.target_clazz == ResourceName.ModelRouter.MODEL_ROUTER
     assert shared_router.arguments == {
         "candidates": ["small", "big"],
         "strategy_type": "rule_based",
@@ -1096,6 +1174,102 @@ def test_model_router_name_collision_matches_programmatic_registration(
             ),
         )
     assert str(yaml_error.value) == str(programmatic.value)
+
+
+def test_media_model_connections_support_agent_and_shared_resources() -> None:
+    agents, shared, _ = build_agents(_FIXTURES / "with_media_model_connections.yaml")
+    own = agents["media_agent"].resources[ResourceType.MEDIA_MODEL_CONNECTION][
+        "own_media"
+    ]
+    shared_connection = shared[ResourceType.MEDIA_MODEL_CONNECTION]["shared_media"]
+    for descriptor in (own, shared_connection):
+        assert isinstance(descriptor, ResourceDescriptor)
+        assert descriptor.clazz.__module__ == (
+            "flink_agents.integrations.media_models.dashscope_media_model"
+        )
+        assert descriptor.clazz.__name__ == "DashScopeMediaModelConnection"
+        assert descriptor.arguments == {"request_timeout": 12}
+
+
+def test_media_model_setups_support_agent_and_shared_resources(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "media_setups.yaml"
+    source.write_text(
+        "media_model_connections:\n"
+        "  - name: shared_media\n"
+        "    clazz: dashscope\n"
+        "media_model_setups:\n"
+        "  - name: shared_narrator\n"
+        "    clazz: dashscope_tts\n"
+        "    connection: shared_media\n"
+        "    model: cosyvoice-v3-plus\n"
+        "    voice: longanyang\n"
+        "agents:\n"
+        "  - name: media_agent\n"
+        "    media_model_setups:\n"
+        "      - name: poster_image\n"
+        "        clazz: dashscope_image\n"
+        "        connection: shared_media\n"
+        "        model: qwen-image-3.0\n"
+        '        size: "512*512"\n'
+    )
+    agents, shared, _ = build_agents(source)
+    narrator = shared[ResourceType.MEDIA_MODEL]["shared_narrator"]
+    poster = agents["media_agent"].resources[ResourceType.MEDIA_MODEL]["poster_image"]
+    assert narrator.clazz.__name__ == "DashScopeSpeechSynthesisModelSetup"
+    assert narrator.arguments == {
+        "connection": "shared_media",
+        "model": "cosyvoice-v3-plus",
+        "voice": "longanyang",
+    }
+    assert poster.clazz.__name__ == "DashScopeImageGenerationModelSetup"
+    assert poster.arguments == {
+        "connection": "shared_media",
+        "model": "qwen-image-3.0",
+        "size": "512*512",
+    }
+
+
+@pytest.mark.parametrize(
+    ("section", "expected_resource_type"),
+    [
+        ("media_model_connections", "media_model_connection"),
+        ("media_model_setups", "media_model"),
+        ("rerank_models", "rerank_model"),
+    ],
+)
+def test_media_and_rerank_yaml_reject_java_implementations(
+    tmp_path: Path, section: str, expected_resource_type: str
+) -> None:
+    source = tmp_path / f"java_{section}.yaml"
+    source.write_text(
+        f"{section}:\n"
+        "  - name: unsupported\n"
+        "    clazz: example.Unsupported\n"
+        "    type: java\n"
+    )
+    with pytest.raises(
+        ValueError,
+        match=f"type='java' is not supported for {expected_resource_type}$",
+    ):
+        build_agents(source)
+
+
+def test_rerank_models_support_agent_and_shared_resources() -> None:
+    agents, shared, _ = build_agents(_FIXTURES / "with_rerank_models.yaml")
+    own = agents["rerank_agent"].resources[ResourceType.RERANK_MODEL]["own_ranker"]
+    shared_ranker = shared[ResourceType.RERANK_MODEL]["shared_ranker"]
+    for descriptor in (own, shared_ranker):
+        assert isinstance(descriptor, ResourceDescriptor)
+        assert descriptor.clazz.__module__ == (
+            "flink_agents.integrations.rerank_models.dashscope_rerank_model"
+        )
+        assert descriptor.clazz.__name__ == "DashScopeRerankModel"
+        assert descriptor.arguments == {
+            "model": "qwen3-rerank",
+            "request_timeout": 12,
+        }
 
 
 def test_load_yaml_chat_model_clashing_with_registered_router_registers_nothing(

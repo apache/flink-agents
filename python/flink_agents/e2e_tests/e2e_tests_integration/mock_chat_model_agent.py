@@ -179,7 +179,7 @@ class MockChatModel(BaseChatModelSetup):
                 str_prompt_args = (
                     {k: str(v) for k, v in prompt_args.items()} if prompt_args else {}
                 )
-                messages = prompt.format_messages(**str_prompt_args)
+                messages = prompt.format_messages(variables=str_prompt_args)
 
         return server.chat(messages, tools=self._get_tools(), **kwargs)
 

@@ -381,7 +381,7 @@ The default output is **SLF4J**. Select **file** output with `trace-log.output-t
 └── traces-{jobId}-{taskName}-2.log
 ```
 
-Each record is one line of JSONL. Setting `trace-log.pretty-print: true` writes multi-line JSON objects instead, so the file is no longer JSONL.
+Each record is one line of JSONL. Setting `trace-log.pretty-print: true` writes multi-line JSON objects instead, so the file is no longer JSONL. These files, and the automatic `{log.file}.trace-log.log`, are written in UTF-8 whatever the JVM default charset is.
 
 ### JSON Format
 
