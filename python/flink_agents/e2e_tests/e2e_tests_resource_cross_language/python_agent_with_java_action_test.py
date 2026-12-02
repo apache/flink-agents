@@ -36,26 +36,6 @@ from flink_agents.e2e_tests.e2e_tests_resource_cross_language.python_agent_with_
 )
 
 current_dir = Path(__file__).parent
-_REPO_ROOT = current_dir.parent.parent.parent.parent
-_TEST_JAR_DIR = (
-    _REPO_ROOT
-    / "e2e-test"
-    / "flink-agents-end-to-end-tests-resource-cross-language"
-    / "target"
-)
-_TEST_JARS = sorted(
-    _TEST_JAR_DIR.glob(
-        "flink-agents-end-to-end-tests-resource-cross-language-*-tests.jar"
-    )
-)
-if len(_TEST_JARS) > 1:
-    raise RuntimeError(
-        "Multiple cross-language test JARs found; remove stale JARs or run "
-        "'mvn clean package -DskipTests -pl "
-        "e2e-test/flink-agents-end-to-end-tests-resource-cross-language'. "
-        f"Found: {', '.join(jar.name for jar in _TEST_JARS)}"
-    )
-_TEST_JAR = _TEST_JARS[0] if _TEST_JARS else None
 
 os.environ["PYTHONPATH"] = sysconfig.get_paths()["purelib"]
 
@@ -78,21 +58,15 @@ def test_apply_rejects_invalid_condition_via_java() -> None:
     assert '"type =="' in str(error.value)
 
 
-@pytest.mark.skipif(
-    _TEST_JAR is None,
-    reason=(
-        "Cross-language test-jar is missing; run "
-        "'mvn package -DskipTests -pl e2e-test/"
-        "flink-agents-end-to-end-tests-resource-cross-language' first."
-    ),
-)
-def test_overlapping_conditions_run_java_action_once(tmp_path: Path) -> None:
+def test_overlapping_conditions_run_java_action_once(
+    tmp_path: Path, cross_language_test_jar: Path
+) -> None:
     config = Configuration()
     config.set_string("python.pythonpath", sysconfig.get_paths()["purelib"])
     config.set_string("python.executable", sys.executable)
     env = StreamExecutionEnvironment.get_execution_environment(config)
     env.set_parallelism(1)
-    env.add_jars(f"file://{_TEST_JAR}")
+    env.add_jars(f"file://{cross_language_test_jar}")
 
     input_stream = env.from_collection([1, 3, 5, 7, 9], type_info=Types.LONG()).map(
         lambda x: x

@@ -51,26 +51,6 @@ from flink_agents.e2e_tests.test_utils import (
 
 current_dir = Path(__file__).parent
 _RESOURCES = current_dir.parent / "resources"
-_REPO_ROOT = current_dir.parent.parent.parent.parent
-_TEST_JAR_DIR = (
-    _REPO_ROOT
-    / "e2e-test"
-    / "flink-agents-end-to-end-tests-resource-cross-language"
-    / "target"
-)
-_TEST_JARS = sorted(
-    _TEST_JAR_DIR.glob(
-        "flink-agents-end-to-end-tests-resource-cross-language-*-tests.jar"
-    )
-)
-if len(_TEST_JARS) > 1:
-    raise RuntimeError(
-        "Multiple cross-language test JARs found; remove stale JARs or run "
-        "'mvn clean package -DskipTests -pl "
-        "e2e-test/flink-agents-end-to-end-tests-resource-cross-language'. "
-        f"Found: {', '.join(jar.name for jar in _TEST_JARS)}"
-    )
-_TEST_JAR = _TEST_JARS[0] if _TEST_JARS else None
 
 os.environ["PYTHONPATH"] = sysconfig.get_paths()["purelib"]
 
@@ -82,16 +62,10 @@ _client = pull_model(OLLAMA_MODEL)
     _client is None,
     reason="Ollama client is not available or test model is missing.",
 )
-@pytest.mark.skipif(
-    _TEST_JAR is None,
-    reason=(
-        "Cross-language test-jar is missing; run "
-        "'mvn package -DskipTests -pl e2e-test/"
-        "flink-agents-end-to-end-tests-resource-cross-language' first."
-    ),
-)
 def test_yaml_python_host_with_java_actions(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    cross_language_test_jar: Path,
 ) -> None:
     """``load_yaml`` agent whose process_* actions are Java, bridged by Python."""
     monkeypatch.setenv("OLLAMA_CHAT_MODEL", OLLAMA_MODEL)
@@ -100,7 +74,7 @@ def test_yaml_python_host_with_java_actions(
     env = StreamExecutionEnvironment.get_execution_environment(config)
     env.set_runtime_mode(RuntimeExecutionMode.STREAMING)
     env.set_parallelism(1)
-    env.add_jars(f"file://{_TEST_JAR}")
+    env.add_jars(f"file://{cross_language_test_jar}")
 
     input_datastream = env.from_source(
         source=FileSource.for_record_stream_format(
