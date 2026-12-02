@@ -51,7 +51,12 @@ from mcp.types import (
 from pydantic import AnyUrl
 
 from flink_agents.api.agents.agent import Agent
-from flink_agents.api.chat_message import ChatMessage, MessageRole
+from flink_agents.api.chat_message import (
+    ChatMessage,
+    ImageBlock,
+    MessageRole,
+    TextBlock,
+)
 from flink_agents.api.resource import ResourceDescriptor, ResourceName, ResourceType
 from flink_agents.api.tools import ToolResponse
 from flink_agents.api.tools.tool import ToolMetadata
@@ -99,9 +104,17 @@ def test_mcp() -> None:
         )
     ] == message
     tools = mcp_server.list_tools()
-    assert len(tools) == 1
+    assert len(tools) == 2
     tool = tools[0]
     assert tool.name == "add"
+    tool = next(t for t in tools if t.name == "image_with_caption")
+    response = tool.call()
+    assert not response.is_error()
+    assert response.blocks == (
+        TextBlock(text="Before the image."),
+        ImageBlock.from_base64("image/png", "iVBORw0KGgo="),
+        TextBlock(text="After the image."),
+    )
 
     process.kill()
 
@@ -817,7 +830,7 @@ def test_mcp_protocol_error_maps_to_tool_failure() -> None:
     assert "business failure" in response.error_message
 
 
-def test_mcp_tool_success_preserves_raw_result() -> None:
+def test_mcp_tool_success_returns_text_blocks() -> None:
     tool = MCPTool(
         metadata=ToolMetadata(
             name="lookup",
@@ -827,7 +840,7 @@ def test_mcp_tool_success_preserves_raw_result() -> None:
         mcp_server=_ProtocolSuccessServer(endpoint="http://localhost/mcp"),
     )
 
-    assert tool.call(query="flink") == ["result"]
+    assert tool.call(query="flink") == ToolResponse.text("result", tool_name="lookup")
 
 
 @pytest.mark.parametrize(
@@ -839,7 +852,11 @@ def test_mcp_tool_success_preserves_raw_result() -> None:
         ),
         EmbeddedResource(
             type="resource",
-            resource=BlobResourceContents(uri="file:///report.bin", blob="/wA="),
+            resource=BlobResourceContents(
+                uri="file:///report.bin",
+                mimeType="application/octet-stream",
+                blob="/wA=",
+            ),
         ),
         ResourceLink(type="resource_link", uri="file:///report.txt", name="report"),
     ],
@@ -868,16 +885,16 @@ def test_mcp_resource_result_converts_to_tool_response(
         response = to_tool_response(tool.call())
 
     assert not response.is_error()
-    result = json.loads(response.get_text())
-    if isinstance(content_item, EmbeddedResource):
-        expected = {"type": "resource", "uri": str(content_item.resource.uri)}
-        if isinstance(content_item.resource, TextResourceContents):
-            expected["text"] = content_item.resource.text
-        else:
-            expected["blob"] = content_item.resource.blob
+    assert len(response.blocks) == 1
+    block = response.blocks[0]
+    if isinstance(content_item, ResourceLink):
+        assert json.loads(block.text) == content_item.model_dump(mode="json")
+    elif isinstance(content_item.resource, TextResourceContents):
+        assert block.text == content_item.resource.text
     else:
-        expected = content_item.model_dump(mode="json")
-    assert result == [expected]
+        assert block.type == "document"
+        assert block.media_type == content_item.resource.mimeType
+        assert block.source.data == content_item.resource.blob
 
 
 @pytest.mark.parametrize(

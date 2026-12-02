@@ -34,7 +34,7 @@ from pydantic import (
 )
 from typing_extensions import override
 
-from flink_agents.api.chat_message import ChatMessage, MessageRole
+from flink_agents.api.chat_message import ChatMessage, DataContentBlock, MessageRole
 from flink_agents.api.duration import parse_duration
 from flink_agents.api.prompts.prompt import Prompt
 from flink_agents.api.resource import Resource, ResourceType
@@ -44,7 +44,7 @@ from flink_agents.api.trace import (
     ToolExecutionMetadataKeys,
 )
 from flink_agents.integrations.mcp.auth import AnyMCPAuth, MCPAuth
-from flink_agents.integrations.mcp.utils import extract_mcp_content_item
+from flink_agents.integrations.mcp.utils import to_content_block
 
 
 class MCPTool(Tool, ToolExecutionMetadataProvider):
@@ -71,9 +71,10 @@ class MCPTool(Tool, ToolExecutionMetadataProvider):
             )
 
         try:
-            return asyncio.run(
+            blocks = asyncio.run(
                 self.mcp_server.call_tool_async(self.metadata.name, *args, **kwargs)
             )
+            return ToolResponse.success(blocks, tool_name=self.metadata.name)
         except Exception as e:
             return ToolResponse.error(
                 f"Error calling MCP tool '{self.metadata.name}': {e}",
@@ -285,11 +286,17 @@ class MCPServer(Resource, ABC):
         except Exception:
             pass
 
-    async def call_tool_async(self, tool_name: str, *args: Any, **kwargs: Any) -> Any:
+    async def call_tool_async(
+        self, tool_name: str, *args: Any, **kwargs: Any
+    ) -> List[DataContentBlock]:
         """Call a tool on the MCP server asynchronously.
+
+        Returns:
+            The result's content as text and media blocks, in order.
 
         Raises:
             RuntimeError: If the MCP response marks the tool result as an error.
+            ValueError: If an embedded blob resource has no media type.
         """
         async with self._get_session() as session:
             arguments = kwargs if kwargs else (args[0] if args else {})
@@ -300,12 +307,15 @@ class MCPServer(Resource, ABC):
                 read_timeout_seconds=self.timeout,
             )
 
-        content = [extract_mcp_content_item(item) for item in result.content]
         if result.isError:
-            msg = f"MCP tool '{tool_name}' returned an error: {content}"
+            # Report only the text items, so media payloads stay out of the message.
+            text = "\n".join(
+                item.text for item in result.content if isinstance(item, TextContent)
+            )
+            msg = f"MCP tool '{tool_name}' returned an error: {text}"
             raise RuntimeError(msg)
 
-        return content
+        return [to_content_block(item) for item in result.content]
 
     def list_tools(self) -> List[MCPTool]:
         """List available tool definitions from the MCP server."""

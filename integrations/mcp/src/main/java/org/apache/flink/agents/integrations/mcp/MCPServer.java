@@ -34,6 +34,7 @@ import io.modelcontextprotocol.client.transport.HttpClientStreamableHttpTranspor
 import io.modelcontextprotocol.spec.McpSchema;
 import org.apache.flink.agents.api.RetryExecutor;
 import org.apache.flink.agents.api.chat.messages.ChatMessage;
+import org.apache.flink.agents.api.chat.messages.DataContentBlock;
 import org.apache.flink.agents.api.chat.messages.MessageRole;
 import org.apache.flink.agents.api.configuration.DurationUtils;
 import org.apache.flink.agents.api.resource.Resource;
@@ -56,6 +57,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.stream.Collectors;
 
 /**
  * Resource representing an MCP server and exposing its tools/prompts.
@@ -472,10 +474,11 @@ public class MCPServer extends Resource {
      *
      * @param toolName The name of the tool to call
      * @param arguments The arguments to pass to the tool
-     * @return The result as a list of content items
+     * @return The result's content as text and media blocks, in order
      * @throws IllegalStateException if the MCP response reports a protocol-level tool error
+     * @throws IllegalArgumentException if an embedded blob resource has no media type
      */
-    public List<Object> callTool(String toolName, Map<String, Object> arguments) {
+    public List<DataContentBlock> callTool(String toolName, Map<String, Object> arguments) {
         McpSchema.CallToolResult result =
                 getRetryExecutor()
                         .execute(
@@ -493,17 +496,23 @@ public class MCPServer extends Resource {
         return extractToolContent(toolName, result);
     }
 
-    static List<Object> extractToolContent(
+    static List<DataContentBlock> extractToolContent(
             String toolName, McpSchema.CallToolResult callToolResult) {
-        List<Object> content = new ArrayList<>();
-        for (var item : callToolResult.content()) {
-            content.add(MCPContentExtractor.extractContentItem(item));
-        }
         if (Boolean.TRUE.equals(callToolResult.isError())) {
+            // Report only the text items, so media payloads stay out of the error message.
+            String text =
+                    callToolResult.content().stream()
+                            .filter(McpSchema.TextContent.class::isInstance)
+                            .map(item -> ((McpSchema.TextContent) item).text())
+                            .collect(Collectors.joining("\n"));
             throw new IllegalStateException(
-                    "MCP tool '" + toolName + "' returned an error: " + content);
+                    "MCP tool '" + toolName + "' returned an error: " + text);
         }
-        return content;
+        List<DataContentBlock> blocks = new ArrayList<>();
+        for (McpSchema.Content item : callToolResult.content()) {
+            blocks.add(MCPContentExtractor.toContentBlock(item));
+        }
+        return blocks;
     }
 
     /**
