@@ -46,6 +46,7 @@ from flink_agents.api.events.model_routing_event import ModelRoutingEvent
 from flink_agents.api.events.tool_event import ToolRequestEvent, ToolResponseEvent
 from flink_agents.api.resource import ResourceType
 from flink_agents.api.tools.tool_response import ToolResponse
+from flink_agents.plan.actions import react_loop_budget_utils as budget_utils
 from flink_agents.plan.actions.chat_model_action import (
     chat,
     process_chat_request_or_tool_response,
@@ -421,3 +422,57 @@ def test_tiers_only_router_starts_on_the_first_tier(tiers_only):
     assert events[-1].attributes["model_routing"]["selected_model"] == "small"
     assert routing_events(events)[0].decision_source == "default"
     assert "route:router" in durable_ids(ctx)
+
+
+class SeesMessages(QualitySignal):
+    seen: ClassVar[list] = []
+
+    def evaluate(self, context: QualityContext) -> QualityVerdict:
+        SeesMessages.seen.append([m.text for m in context.messages])
+        return QualityVerdict.accept()
+
+
+def test_signal_sees_the_prompt_the_candidate_received():
+    # A bound prompt can render differently each time; the gate must judge the
+    # request the candidate answered, not a second rendering of it.
+    ctx, events, models, _ = setup(
+        Escalation.tiers("small", "big").when(QualitySignals.custom(SeesMessages))
+    )
+    small = models["small"]
+    renders = iter(["A", "B"])
+    small.prepare_request_messages.side_effect = lambda messages, args: [
+        ChatMessage.system(next(renders)),
+        *messages,
+    ]
+    sent = []
+
+    def chat(messages, prompt_args=None, tools=None) -> ChatResult:
+        # Like a real setup: render the prompt unless the messages are prepared.
+        if tools is None:
+            messages = small.prepare_request_messages(messages, prompt_args)
+        sent.append([m.text for m in messages])
+        return result()
+
+    small.chat.side_effect = chat
+    SeesMessages.seen.clear()
+    run(ctx)
+    assert sent == [["A", "question"]]
+    assert SeesMessages.seen == [["A", "question"]]
+
+
+def test_closing_turn_signal_sees_the_task_without_the_instruction(monkeypatch):
+    # A soft-budget closing turn sends a final-answer instruction last; like Java,
+    # the gate judges the answer against the task, not that instruction.
+    monkeypatch.setattr(
+        budget_utils, "try_start_turn", lambda ctx, request_id: "TURN_BUDGET_EXCEEDED"
+    )
+    monkeypatch.setattr(budget_utils, "is_soft_limit", lambda memory, request_id: True)
+    ctx, events, models, _ = setup(
+        Escalation.tiers("small", "big").when(QualitySignals.custom(SeesMessages))
+    )
+    SeesMessages.seen.clear()
+    run(ctx)
+    sent = models["small"].chat.call_args.args[0]
+    assert [m.text for m in sent][:-1] == ["question"]
+    assert "final answer" in sent[-1].text
+    assert SeesMessages.seen == [["question"]]

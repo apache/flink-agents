@@ -34,7 +34,6 @@ from flink_agents.api.chat_models.escalation import (
     QualitySignals,
 )
 from flink_agents.api.chat_result import ChatResult
-from flink_agents.plan.resource.java.java_chat_model import JavaChatModelSetup
 from flink_agents.plan.routing import escalation_evaluator as evaluator
 
 
@@ -115,10 +114,6 @@ def test_java_candidates_skip_the_tool_checks():
     ctx = context(response, tools=[])
     assert evaluator.structural(ctx).escalate
     assert not evaluator.structural(ctx, tools_known=False).escalate
-    java = MagicMock(spec=JavaChatModelSetup)
-    assert evaluator.effective_messages(java, [ChatMessage.user("q")], {"a": 1}) == [
-        ChatMessage.user("q")
-    ]
 
 
 def test_verifier_input_lists_prompt_arguments_without_user_text():

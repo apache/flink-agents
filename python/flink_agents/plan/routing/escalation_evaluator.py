@@ -156,6 +156,9 @@ async def evaluate(
 ) -> EscalationDecision | None:
     """Decide whether the round produced by ``candidate`` should escalate.
 
+    ``messages`` are the messages the candidate was sent, its bound prompt already
+    rendered, so the checks see the same request the candidate answered.
+
     Returns None to accept the round. Raises ``SignalFailure`` when a signal cannot
     judge it (resource lookup, provider error after retries, a custom signal
     raising); cancellation and durable storage failures propagate.
@@ -175,7 +178,7 @@ async def evaluate(
         candidate=candidate,
         tier_index=tier_index(policy, candidate),
         tiers=policy.tier_names,
-        messages=effective_messages(chat_model, messages, prompt_args),
+        messages=list(messages),
         prompt_args=prompt_args or {},
         response=response,
         tools=tools,
@@ -275,30 +278,6 @@ def is_tool_only_round(response: ChatResult) -> bool:
         ):
             return False
     return has_tool_call
-
-
-def effective_messages(
-    chat_model: "BaseChatModelSetup | None",
-    messages: Sequence[ChatMessage],
-    prompt_args: Mapping[str, Any] | None,
-) -> list[ChatMessage]:
-    """The messages as the candidate received them, its bound prompt rendered.
-
-    A Java-declared candidate renders its prompt on the Java side, and a setup whose
-    rendering fails is judged on the raw conversation.
-    """
-    if chat_model is None or isinstance(chat_model, JavaChatModelSetup):
-        return list(messages)
-    try:
-        return list(chat_model.prepare_request_messages(messages, prompt_args))
-    except (CancelledError, InterruptedError):
-        raise
-    except Exception:
-        _logger.debug(
-            "Could not render the candidate's prompt for the quality checks",
-            exc_info=True,
-        )
-        return list(messages)
 
 
 def schema_error(tool: Any, call: ToolCallBlock) -> str | None:
