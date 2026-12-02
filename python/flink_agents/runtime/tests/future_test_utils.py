@@ -21,7 +21,11 @@ from typing import ClassVar
 
 import pytest
 
+from flink_agents.api.resource import ResourceType
+from flink_agents.api.subagent import SubagentSetup
 from flink_agents.runtime.flink_runner_context import FlinkRunnerContext
+from flink_agents.runtime.resource_cache import ResourceCache
+from flink_agents.runtime.subagent_executor import SubagentExecutor
 from flink_agents.runtime.tests.test_flink_runner_context_reconcilable import (
     _close_runner_context,
     _create_runner_context,
@@ -37,6 +41,22 @@ class RuntimeContext(FlinkRunnerContext):
             _create_runner_context(java or _FakeJavaRunnerContext(), config).__dict__
         )
         self.instances.append(self)
+        self._FlinkRunnerContext__resource_cache = ResourceCache({})
+        self._FlinkRunnerContext__task_lifecycle_listeners = []
+        self._FlinkRunnerContext__prepared_namespace = None
+
+    def register_subagent(
+        self, setup: SubagentSetup, name: str = "reviewer"
+    ) -> SubagentExecutor:
+        from flink_agents.runtime.tests.test_subagent_executor import _FakeProvider
+
+        cache = self._FlinkRunnerContext__resource_cache
+        cache._resource_providers.setdefault(ResourceType.AGENT, {})[name] = (
+            _FakeProvider(setup)
+        )
+        cache.get_resource(name, ResourceType.AGENT)
+        self._FlinkRunnerContext__observe_subagent_setup(setup, cache)
+        return cache.get_subagent_executor(setup)
 
 
 @pytest.fixture(autouse=True)

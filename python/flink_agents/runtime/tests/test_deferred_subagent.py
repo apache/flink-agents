@@ -22,10 +22,12 @@ from typing import Any, Callable
 
 import pytest
 
-from flink_agents.api.subagent import SubagentCall, SubagentResult
-from flink_agents.runtime.deferred_subagent import (
-    DeferredSubagentSetup,
+from flink_agents.api.subagent import (
+    BaseDeferredSubagentSetup,
+    SubagentCall,
+    SubagentResult,
 )
+from flink_agents.runtime.subagent_executor import SubagentExecutor
 from flink_agents.runtime.subagent_handles import (
     CompletedSubagentFuture,
     PendingSubagentCallRegistry,
@@ -34,7 +36,7 @@ from flink_agents.runtime.tests.future_test_utils import (  # noqa: F401
     RuntimeContext,
     close_runtime_contexts,
 )
-from flink_agents.runtime.tests.test_base_subagent import _FakeTask, _run
+from flink_agents.runtime.tests.test_subagent_executor import _FakeTask, _run
 
 
 class _RecordingContext(RuntimeContext):
@@ -67,16 +69,14 @@ def _raising_callable(exc: Exception) -> Callable[[], SubagentResult]:
 
 
 _ISSUED = 0
-_REGISTRY: PendingSubagentCallRegistry | None = None
 
 
 def _reset_echoing_state() -> None:
-    global _ISSUED, _REGISTRY
+    global _ISSUED
     _ISSUED = 0
-    _REGISTRY = None
 
 
-class _MockDeferredSetup(DeferredSubagentSetup):
+class _MockDeferredSetup(BaseDeferredSubagentSetup):
     """Setup issuing deferred futures like the runtime bases do.
 
     Counts how many times a request has been issued in module-level state
@@ -108,12 +108,8 @@ class _MockDeferredSetup(DeferredSubagentSetup):
 
         return SubagentCall(call)
 
-    def pending_call_registry(self) -> PendingSubagentCallRegistry | None:
-        """Opt into tracking when a registry has been assigned."""
-        return _REGISTRY
 
-
-class _LifecycleDeferredSetup(DeferredSubagentSetup):
+class _LifecycleDeferredSetup(BaseDeferredSubagentSetup):
     """Deferred setup tracking handles through the base's per-task registry."""
 
     def prepare(
@@ -139,9 +135,10 @@ class _LifecycleDeferredSetup(DeferredSubagentSetup):
 def test_submit_with_explicit_ids_routes_durably() -> None:
     """``submit`` with explicit ids routes through durable execution."""
     setup = _MockDeferredSetup()
+    executor = SubagentExecutor.create(setup, "reviewer")
     ctx = _AwaitingContext()
 
-    future = _run(setup.submit(ctx, "hello", "explicit-sid", "call-1"))
+    future = _run(executor.submit(ctx, "hello", "explicit-sid", "call-1"))
     result = _run(future)
 
     assert len(ctx._j_runner_context.call_results) == 1
@@ -153,20 +150,22 @@ def test_submit_with_explicit_ids_routes_durably() -> None:
 def test_short_forms_without_a_task_fail_to_assign() -> None:
     """Short forms assign through the executing task; without one they fail."""
     setup = _MockDeferredSetup()
+    executor = SubagentExecutor.create(setup, "reviewer")
     ctx = _RecordingContext()
 
     with pytest.raises(RuntimeError, match="No prepared action task"):
-        _run(setup.submit(ctx, "ping"))
+        _run(executor.submit(ctx, "ping"))
     with pytest.raises(RuntimeError, match="No prepared action task"):
-        _run(setup.submit(ctx, "ping", "sid-1"))
+        _run(executor.submit(ctx, "ping", "sid-1"))
 
 
 def test_submit_returns_handle_carrying_the_explicit_identity() -> None:
     """``submit`` exposes the caller-supplied identity on the handle."""
     setup = _MockDeferredSetup()
+    executor = SubagentExecutor.create(setup, "reviewer")
     ctx = _AwaitingContext()
 
-    future = _run(setup.submit(ctx, "ping", "sid-1", "call-1"))
+    future = _run(executor.submit(ctx, "ping", "sid-1", "call-1"))
 
     assert future.session_id == "sid-1"
     assert future.call_id == "call-1"
@@ -179,9 +178,10 @@ def test_submit_resolves_once_and_keys_by_the_call_identity() -> None:
     """Resolving twice runs one durable call, keyed by ``session_id#call_id``."""
     _reset_echoing_state()
     setup = _MockDeferredSetup()
+    executor = SubagentExecutor.create(setup, "reviewer")
     ctx = _AwaitingContext()
 
-    future = _run(setup.submit(ctx, "ping", "sid-1", "call-1"))
+    future = _run(executor.submit(ctx, "ping", "sid-1", "call-1"))
     first = _run(future)
     second = _run(future)
 
@@ -193,14 +193,14 @@ def test_submit_resolves_once_and_keys_by_the_call_identity() -> None:
 
 def test_submit_defers_the_request_until_resolve() -> None:
     """``submit`` never issues the request up front; resolve does."""
-    global _REGISTRY
     _reset_echoing_state()
     ctx = _AwaitingContext()
     setup = _MockDeferredSetup()
-    registry = PendingSubagentCallRegistry("my_action")
-    _REGISTRY = registry
+    executor = SubagentExecutor.create(setup, "reviewer")
+    executor.on_action_prepared(_FakeTask(action_name="my_action"))
+    registry = executor.pending_call_registry()
 
-    future = _run(setup.submit(ctx, "ping", "sid-1", "call-1"))
+    future = _run(executor.submit(ctx, "ping", "sid-1", "call-1"))
 
     assert _ISSUED == 0
     assert registry.is_empty() is False
@@ -215,16 +215,16 @@ def test_deferred_handles_are_resolved_in_submission_order() -> None:
     """``combine`` resolves every handle in submission order; the group
     prepares the whole batch before any execution starts.
     """
-    global _REGISTRY
     _reset_echoing_state()
     ctx = _AwaitingContext()
     setup = _MockDeferredSetup()
-    registry = PendingSubagentCallRegistry("my_action")
-    _REGISTRY = registry
+    executor = SubagentExecutor.create(setup, "reviewer")
+    executor.on_action_prepared(_FakeTask(action_name="my_action"))
+    registry = executor.pending_call_registry()
 
-    first = _run(setup.submit(ctx, "a", "sid-1", "call-1"))
-    second = _run(setup.submit(ctx, "b", "sid-1", "call-2"))
-    third = _run(setup.submit(ctx, "c", "sid-1", "call-3"))
+    first = _run(executor.submit(ctx, "a", "sid-1", "call-1"))
+    second = _run(executor.submit(ctx, "b", "sid-1", "call-2"))
+    third = _run(executor.submit(ctx, "c", "sid-1", "call-3"))
     assert _ISSUED == 0
 
     outcomes = _run(first.combine(second, third))
@@ -244,9 +244,10 @@ def test_batching_an_already_resolved_handle_joins_the_batch() -> None:
     """A resolved handle contributes its value to a mixed batch."""
     ctx = _AwaitingContext()
     setup = _MockDeferredSetup()
+    executor = SubagentExecutor.create(setup, "reviewer")
 
     resolved = CompletedSubagentFuture("s", "c", SubagentResult.ok("x"))
-    pending = _run(setup.submit(ctx, "pending", "sid-1", "call-1"))
+    pending = _run(executor.submit(ctx, "pending", "sid-1", "call-1"))
 
     outcomes = _run(resolved.combine(pending))
 
@@ -280,7 +281,8 @@ def test_callable_exception_propagates_out_of_resolve(monkeypatch) -> None:
         "prepare",
         lambda *args: SubagentCall(_raising_callable(boom)),
     )
-    future = _run(_MockDeferredSetup().submit(ctx, "ping", "sid-1", "call-1"))
+    executor = SubagentExecutor.create(_MockDeferredSetup(), "reviewer")
+    future = _run(executor.submit(ctx, "ping", "sid-1", "call-1"))
 
     with pytest.raises(RuntimeError, match="durable execution crashed"):
         _run(future)
@@ -290,11 +292,12 @@ def test_callable_exception_propagates_out_of_resolve(monkeypatch) -> None:
 def test_lifecycle_dropped_handles_fail_the_finished_task() -> None:
     """A short-form handle left unresolved fails the task on finish."""
     setup = _LifecycleDeferredSetup()
-    setup.on_action_prepared(_FakeTask())
-    _run(setup.submit(_AwaitingContext(), "p"))
+    executor = SubagentExecutor.create(setup, "reviewer")
+    executor.on_action_prepared(_FakeTask())
+    _run(executor.submit(_AwaitingContext(), "p"))
 
     with pytest.raises(RuntimeError, match="finished without resolving"):
-        setup.on_action_finishing(_FakeTask())
+        executor.on_action_finishing(_FakeTask())
 
 
 def test_lifecycle_an_unawaited_submit_registers_nothing() -> None:
@@ -302,10 +305,11 @@ def test_lifecycle_an_unawaited_submit_registers_nothing() -> None:
     finds no handle to report and the mistake stays invisible to it.
     """
     setup = _LifecycleDeferredSetup()
-    setup.on_action_prepared(_FakeTask())
-    submission = setup.submit(_AwaitingContext(), "p")
+    executor = SubagentExecutor.create(setup, "reviewer")
+    executor.on_action_prepared(_FakeTask())
+    submission = executor.submit(_AwaitingContext(), "p")
 
-    setup.on_action_finishing(_FakeTask())
+    executor.on_action_finishing(_FakeTask())
 
     # Close the dropped coroutine so it does not warn while other tests run.
     submission.close()
@@ -314,23 +318,24 @@ def test_lifecycle_an_unawaited_submit_registers_nothing() -> None:
 def test_lifecycle_resolved_handles_let_the_task_finish() -> None:
     """Resolving every short-form handle lets the task finish cleanly."""
     setup = _LifecycleDeferredSetup()
-    setup.on_action_prepared(_FakeTask())
-    handle = _run(setup.submit(_AwaitingContext(), "p"))
+    executor = SubagentExecutor.create(setup, "reviewer")
+    executor.on_action_prepared(_FakeTask())
+    handle = _run(executor.submit(_AwaitingContext(), "p"))
 
     _run(handle)
-    setup.on_action_finishing(_FakeTask())
+    executor.on_action_finishing(_FakeTask())
 
 
 def test_cancel_before_resolve_discards_the_request() -> None:
     """A cancelled deferred handle never issues the request."""
-    global _REGISTRY
     _reset_echoing_state()
     ctx = _RecordingContext()
     setup = _MockDeferredSetup()
-    registry = PendingSubagentCallRegistry("my_action")
-    _REGISTRY = registry
+    executor = SubagentExecutor.create(setup, "reviewer")
+    executor.on_action_prepared(_FakeTask(action_name="my_action"))
+    registry = executor.pending_call_registry()
 
-    future = _run(setup.submit(ctx, "ping", "sid-1", "call-1"))
+    future = _run(executor.submit(ctx, "ping", "sid-1", "call-1"))
     future.cancel()
 
     assert _ISSUED == 0
@@ -349,9 +354,10 @@ def test_cancel_propagates_through_the_group() -> None:
     _reset_echoing_state()
     ctx = _AwaitingContext()
     setup = _MockDeferredSetup()
+    executor = SubagentExecutor.create(setup, "reviewer")
 
-    first = _run(setup.submit(ctx, "a", "sid-1", "call-1"))
-    second = _run(setup.submit(ctx, "b", "sid-1", "call-2"))
+    first = _run(executor.submit(ctx, "a", "sid-1", "call-1"))
+    second = _run(executor.submit(ctx, "b", "sid-1", "call-2"))
     first.combine(second).cancel()
 
     with pytest.raises(CancelledError):
@@ -363,8 +369,9 @@ def test_cancel_of_a_resolved_handle_is_ignored() -> None:
     """An already resolved handle keeps its value after a cancel request."""
     ctx = _AwaitingContext()
     setup = _MockDeferredSetup()
+    executor = SubagentExecutor.create(setup, "reviewer")
 
-    future = _run(setup.submit(ctx, "ping", "sid-1", "call-1"))
+    future = _run(executor.submit(ctx, "ping", "sid-1", "call-1"))
     assert _run(future).result == ["ping"]
 
     future.cancel()

@@ -422,9 +422,9 @@ text. So keep the two in step when you change either.
 ### External: write a setup class {#declare-an-external-sub-agent}
 
 An external sub-agent delegates work to your own code or a remote agent service.
-To use an external sub-agent, extend `DeferredSubagentSetup`
-(`BaseDeferredSubagentSetup` in Java) or `BaseAsyncSubagentSetup`, implement the
-methods for calling your code or service, and register it on the parent agent.
+To use an external sub-agent, extend `BaseDeferredSubagentSetup`
+or `BaseAsyncSubagentSetup`, implement the methods for calling your code or
+service, and register it on the parent agent.
 
 Choose between *deferred* and *async (pub/sub)* based on the interface you are calling:
 
@@ -460,7 +460,7 @@ from typing import Any
 
 from flink_agents.api.runner_context import RunnerContext
 from flink_agents.api.subagent import SubagentCall, SubagentResult
-from flink_agents.runtime.deferred_subagent import DeferredSubagentSetup
+from flink_agents.api.subagent import BaseDeferredSubagentSetup
 
 
 def post_review(endpoint: str, prompt: Any, key: str) -> str:
@@ -471,7 +471,7 @@ def post_review(endpoint: str, prompt: Any, key: str) -> str:
     ...
 
 
-class RemoteReviewSetup(DeferredSubagentSetup):
+class RemoteReviewSetup(BaseDeferredSubagentSetup):
     endpoint: str = ""
 
     def prepare(
@@ -693,7 +693,7 @@ a `SubagentResult`. Report an expected task failure as a `FAILED` status.
 from typing import Any
 
 from flink_agents.api.subagent import SubagentResult
-from flink_agents.runtime.async_subagent import BaseAsyncSubagentSetup, RunStatus
+from flink_agents.api.subagent import BaseAsyncSubagentSetup, RunStatus
 
 # client(...) is your service client; task_id is how your service identifies tasks.
 # Neither is part of Flink Agents.

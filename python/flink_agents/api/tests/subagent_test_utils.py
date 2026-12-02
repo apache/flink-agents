@@ -17,15 +17,9 @@
 ################################################################################
 """Shared sub-agent test doubles."""
 
-from typing import TYPE_CHECKING, Any
-
 from pydantic import BaseModel
 
 from flink_agents.api.subagent import SubagentSetup
-
-if TYPE_CHECKING:
-    from flink_agents.api.runner_context import RunnerContext
-    from flink_agents.api.subagent import SubagentFuture
 
 
 class Review(BaseModel):
@@ -62,23 +56,11 @@ class TestSubagentSetup(SubagentSetup):
     """Shared ``SubagentSetup`` test double, constructible directly or from a
     resource descriptor (the YAML shape).
 
-    A pure api-layer descriptor: invocation behavior lives in the runtime
-    layer, so the ``submit`` forms raise.
+    Invocation behavior is supplied by the runtime context.
     """
 
     endpoint_url: str | None = None
     fail_on_call: bool = False
-
-    def submit(
-        self,
-        ctx: "RunnerContext",
-        prompt: Any,
-        session_id: str | None = None,
-        call_id: str | None = None,
-    ) -> "SubagentFuture":
-        """Descriptor-only double; invocation lives in the runtime layer."""
-        msg = "Descriptor-only sub-agent setup; invocation lives in the runtime layer."
-        raise NotImplementedError(msg)
 
 
 class TypedTestSubagentSetup(TestSubagentSetup):

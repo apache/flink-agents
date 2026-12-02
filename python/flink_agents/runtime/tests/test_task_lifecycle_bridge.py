@@ -26,19 +26,23 @@ and fan-out with a recording listener, without a live interpreter.
 from concurrent.futures import CancelledError
 from dataclasses import replace
 from typing import Any
-from unittest.mock import Mock
 
 import pytest
 
 from flink_agents.api.resource import ResourceType
-from flink_agents.runtime.base_subagent import Namespace
+from flink_agents.api.subagent import SubagentFuture
 from flink_agents.runtime.flink_runner_context import FlinkRunnerContext
 from flink_agents.runtime.resource_cache import ResourceCache
+from flink_agents.runtime.subagent_executor import Namespace, SubagentExecutor
 from flink_agents.runtime.task_lifecycle_listener import TaskLifecycleListener
-from flink_agents.runtime.tests.test_base_subagent import (
+from flink_agents.runtime.tests.future_test_utils import (  # noqa: F401
+    RuntimeContext,
+    close_runtime_contexts,
+)
+from flink_agents.runtime.tests.test_subagent_executor import (
+    _EchoDeferredSetup,
     _FakeProvider,
     _FakeTask,
-    _RecordingBaseSetup,
     _run,
 )
 
@@ -79,19 +83,34 @@ class _RecordingListener(TaskLifecycleListener):
 
 def _context(*setup_names: str) -> FlinkRunnerContext:
     """Build a context with fake Java accessors and lazily resolved resources."""
-    ctx = FlinkRunnerContext.__new__(FlinkRunnerContext)
+    ctx = RuntimeContext()
     ctx._FlinkRunnerContext__task_lifecycle_listeners = []
     ctx._FlinkRunnerContext__prepared_namespace = None
-    ctx._j_runner_context = Mock()
-    ctx._j_runner_context.getActiveScopePlanJson.return_value = None
+    ctx._j_runner_context.getActionMetricGroup = lambda: None
     ctx._FlinkRunnerContext__resource_cache = ResourceCache(
         {
             ResourceType.AGENT: {
-                name: _FakeProvider(_RecordingBaseSetup()) for name in setup_names
+                name: _FakeProvider(_EchoDeferredSetup()) for name in setup_names
             }
         }
     )
     return ctx
+
+
+def _executor(ctx: FlinkRunnerContext, name: str) -> SubagentExecutor:
+    setup = ctx.get_resource(name, ResourceType.AGENT)
+    return ctx._FlinkRunnerContext__resource_cache.get_subagent_executor(setup)
+
+
+def _resolved_submit(
+    executor: SubagentExecutor,
+    ctx: FlinkRunnerContext,
+    prompt: Any,
+    session_id: str | None = None,
+) -> SubagentFuture:
+    handle = _run(executor.submit(ctx, prompt, session_id))
+    _run(handle)
+    return handle
 
 
 def test_fan_out_forwards_every_callback_in_order() -> None:
@@ -125,6 +144,12 @@ def test_fan_out_forwards_every_callback_in_order() -> None:
         ("action_finished", continuation),
         ("record_finished", "k"),
     ]
+
+
+def test_public_submit_requires_registered_resource() -> None:
+    ctx = _context()
+    with pytest.raises(ValueError, match="must be registered"):
+        _run(_EchoDeferredSetup().submit(ctx, "prompt", "session", "call"))
 
 
 def test_fan_out_forwards_reuse_and_failure_terminals() -> None:
@@ -193,11 +218,11 @@ def test_transfer_waits_for_preparation_before_binding_lazy_setups(
     other = _FakeTask(key="other", action_name="other-action")
 
     ctx.notify_action_prepared(task)
-    before = ctx.get_resource("before", ResourceType.AGENT)
+    before = _executor(ctx, "before")
     assert before._current_namespace == replace(
         Namespace.from_task(task), subagent_name="before"
     )
-    first = _run(before.submit(None, "p"))
+    first = _resolved_submit(before, ctx, "p")
     allocator = before._current_allocator()
     registry = before.pending_call_registry()
     registry.track_pending_subagent_call(first.identity)
@@ -205,19 +230,19 @@ def test_transfer_waits_for_preparation_before_binding_lazy_setups(
     ctx.notify_action_transferred(task, continuation)
     assert ctx._FlinkRunnerContext__prepared_namespace is None
     assert before.pending_call_registry() is None
-    gap = ctx.get_resource("gap", ResourceType.AGENT)
+    gap = _executor(ctx, "gap")
     assert gap._current_namespace is None
     assert not gap._per_task_allocators
     assert not gap._per_task_registries
     with pytest.raises(RuntimeError, match="No prepared action task"):
-        _run(gap.submit(None, "outside execution"))
+        _resolved_submit(gap, ctx, "outside execution")
 
     ctx.notify_action_prepared(other)
-    interleaved = ctx.get_resource("interleaved", ResourceType.AGENT)
+    interleaved = _executor(ctx, "interleaved")
     assert interleaved._current_namespace == replace(
         Namespace.from_task(other), subagent_name="interleaved"
     )
-    _run(interleaved.submit(None, "other"))
+    _resolved_submit(interleaved, ctx, "other")
     ctx.notify_action_finishing(other)
     ctx.notify_action_finished(other)
     assert ctx._FlinkRunnerContext__prepared_namespace is None
@@ -228,14 +253,14 @@ def test_transfer_waits_for_preparation_before_binding_lazy_setups(
     )
     assert before._current_allocator() is allocator
     assert before.pending_call_registry() is registry
-    second = _run(before.submit(None, "resumed"))
-    next_call = _run(before.submit(None, "resumed", first.session_id))
+    second = _resolved_submit(before, ctx, "resumed")
+    next_call = _resolved_submit(before, ctx, "resumed", first.session_id)
     assert second.session_id == first.session_id.rsplit("-", 1)[0] + "-1"
     assert next_call.call_id == f"{first.session_id}-2"
     with pytest.raises(RuntimeError, match=first.identity):
         registry.check_empty()
 
-    resumed = ctx.get_resource("resumed", ResourceType.AGENT)
+    resumed = _executor(ctx, "resumed")
     assert resumed._current_namespace == replace(
         Namespace.from_task(continuation), subagent_name="resumed"
     )
@@ -243,8 +268,8 @@ def test_transfer_waits_for_preparation_before_binding_lazy_setups(
         Namespace.from_task(continuation), subagent_name="gap"
     )
     expected_session = resumed._current_namespace.namespace_digest() + "-0"
-    assert _run(resumed.submit(None, "p")).session_id == expected_session
-    assert ctx.get_resource("resumed", ResourceType.AGENT) is resumed
+    assert _resolved_submit(resumed, ctx, "p").session_id == expected_session
+    assert _executor(ctx, "resumed") is resumed
     assert (
         sum(
             listener is resumed
@@ -269,8 +294,8 @@ def test_terminal_clears_namespace_before_later_materialization(terminal: str) -
     ctx = _context("active", "late")
     task = _FakeTask()
     ctx.notify_action_prepared(task)
-    active = ctx.get_resource("active", ResourceType.AGENT)
-    _run(active.submit(None, "p"))
+    active = _executor(ctx, "active")
+    _resolved_submit(active, ctx, "p")
 
     if terminal == "failed":
         active.pending_call_registry().track_pending_subagent_call("sid#pending")
@@ -280,10 +305,10 @@ def test_terminal_clears_namespace_before_later_materialization(terminal: str) -
 
     assert ctx._FlinkRunnerContext__prepared_namespace is None
     assert active.pending_call_registry() is None
-    late = ctx.get_resource("late", ResourceType.AGENT)
+    late = _executor(ctx, "late")
     assert late._current_namespace is None
     with pytest.raises(RuntimeError, match="No prepared action task"):
-        _run(late.submit(None, "outside execution"))
+        _resolved_submit(late, ctx, "outside execution")
 
 
 def test_failure_listener_cannot_block_identity_scoped_unbinding() -> None:
@@ -299,7 +324,7 @@ def test_failure_listener_cannot_block_identity_scoped_unbinding() -> None:
     failed = _FakeTask(action_name="failed")
     other = _FakeTask(action_name="other")
     ctx.notify_action_prepared(failed)
-    active = ctx.get_resource("active", ResourceType.AGENT)
+    active = _executor(ctx, "active")
     failed_registry = active.pending_call_registry()
     failed_registry.track_pending_subagent_call("failed#pending")
     ctx.notify_action_transferred(failed, failed)
@@ -314,7 +339,7 @@ def test_failure_listener_cannot_block_identity_scoped_unbinding() -> None:
     assert recording.calls == [("action_failed", failed, error)]
     assert ctx._FlinkRunnerContext__prepared_namespace == Namespace.from_task(other)
     assert active.pending_call_registry() is other_registry
-    late = ctx.get_resource("late", ResourceType.AGENT)
+    late = _executor(ctx, "late")
     assert late._current_namespace == replace(
         Namespace.from_task(other), subagent_name="late"
     )
@@ -336,7 +361,7 @@ def test_failure_listener_cannot_block_identity_scoped_unbinding() -> None:
         failed_registry.check_empty()
     with pytest.raises(RuntimeError, match="other#pending"):
         other_registry.check_empty()
-    after_failure = ctx.get_resource("after-failure", ResourceType.AGENT)
+    after_failure = _executor(ctx, "after-failure")
     assert after_failure._current_namespace is None
 
 

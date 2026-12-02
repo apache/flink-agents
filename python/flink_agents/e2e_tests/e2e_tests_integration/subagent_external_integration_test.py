@@ -38,6 +38,7 @@ from flink_agents.api.execution_environment import AgentsExecutionEnvironment
 from flink_agents.e2e_tests.e2e_tests_integration.subagent_external_integration_agent import (
     build_async_agent,
     build_deferred_agent,
+    build_mixed_agent,
 )
 
 os.environ["PYTHONPATH"] = sysconfig.get_paths()["purelib"]
@@ -84,7 +85,7 @@ def test_async_external_subagent(tmp_path: Path) -> None:
     """The async external sub-agent completes and fails on the Java runtime."""
     results = _run_agent(build_async_agent, tmp_path / "results")
     assert sorted(results) == sorted(
-        ['"async[reviewer]:ok-input"', '"ERR:async run failed on demand"']
+        ['"async:ok-input"', '"ERR:async run failed on demand"']
     )
 
 
@@ -92,5 +93,21 @@ def test_deferred_external_subagent(tmp_path: Path) -> None:
     """The deferred external sub-agent completes and fails on the Java runtime."""
     results = _run_agent(build_deferred_agent, tmp_path / "results")
     assert sorted(results) == sorted(
-        ['"deferred[reviewer]:ok-input"', '"ERR:deferred run failed on demand"']
+        ['"deferred:ok-input"', '"ERR:deferred run failed on demand"']
+    )
+
+
+def test_mixed_subagent_gather_and_child_resource_scope(tmp_path: Path) -> None:
+    """Mixed futures share gather while the child's reviewer remains child-local."""
+    results = _run_agent(build_mixed_agent, tmp_path / "results")
+    assert sorted(json.loads(line) for line in results) == sorted(
+        [
+            ["async:ok-input", "deferred:ok-input", "deferred:ok-input", "ordinary"],
+            [
+                "ERR:async run failed on demand",
+                "ERR:deferred run failed on demand",
+                "ERR:deferred run failed on demand",
+                "ordinary",
+            ],
+        ]
     )

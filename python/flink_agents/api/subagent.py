@@ -19,10 +19,13 @@ import json
 import logging
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Callable
+from datetime import timedelta
+from enum import Enum
+from typing import TYPE_CHECKING, Any, Callable, final
 
 from pydantic import BaseModel, field_validator, model_validator
 
+from flink_agents.api.duration import parse_duration
 from flink_agents.api.resource import (
     JavaResourceDescriptor,
     Resource,
@@ -290,7 +293,7 @@ class SubagentSetup(Resource):
         """Return resource type of class."""
         return ResourceType.AGENT
 
-    @abstractmethod
+    @final
     async def submit(
         self,
         ctx: "RunnerContext",
@@ -304,7 +307,7 @@ class SubagentSetup(Resource):
         is being issued, so that one calling form holds whether or not an
         implementation has anything to await.
 
-        Without ids, the implementation assigns the identity and starts a
+        Without ids, the runtime assigns the identity and starts a
         fresh conversation. This is the preferred form.
 
         Pass ``session_id`` to continue the conversation of an earlier
@@ -315,6 +318,127 @@ class SubagentSetup(Resource):
         The complete ``(session_id, call_id)`` identity is reserved for
         implementation use.
         """
+        return await ctx.submit_subagent(self, prompt, session_id, call_id)
+
+
+class BaseDeferredSubagentSetup(SubagentSetup, ABC):
+    """External sub-agent whose request runs when its handle is awaited."""
+
+    @abstractmethod
+    def prepare(
+        self, ctx: "RunnerContext", prompt: Any, session_id: str, call_id: str
+    ) -> SubagentCall:
+        """Prepare execution and optional recovery logic on the mailbox thread.
+
+        The returned call runs on an async worker. Recorded outcomes skip
+        preparation; pending recovery may repeat it. Provide a reconciler or make
+        the call idempotent to avoid duplicate side effects.
+        """
+
+
+class RunStatus:
+    """Remote run status; result payloads are fetched separately."""
+
+    class State(Enum):
+        """Lifecycle of the remote run."""
+
+        NOT_STARTED = "not_started"
+        RUNNING = "running"
+        COMPLETED = "completed"
+        FAILED = "failed"
+
+    def __init__(self, state: "RunStatus.State", error: str | None = None) -> None:
+        """Initialize with the lifecycle state and the optional error."""
+        self._state = state
+        self._error = error
+
+    @staticmethod
+    def not_started() -> "RunStatus":
+        """The service has no record of the run."""
+        return RunStatus(RunStatus.State.NOT_STARTED)
+
+    @staticmethod
+    def running() -> "RunStatus":
+        """The run is in progress."""
+        return RunStatus(RunStatus.State.RUNNING)
+
+    @staticmethod
+    def completed() -> "RunStatus":
+        """The run finished successfully."""
+        return RunStatus(RunStatus.State.COMPLETED)
+
+    @staticmethod
+    def failed(error: str) -> "RunStatus":
+        """The run failed, carrying the error message."""
+        return RunStatus(RunStatus.State.FAILED, error)
+
+    @property
+    def state(self) -> "RunStatus.State":
+        """The lifecycle state of the remote run."""
+        return self._state
+
+    @property
+    def error(self) -> str | None:
+        """The error message of a failed run; None otherwise."""
+        return self._error
+
+
+class BaseAsyncSubagentSetup(SubagentSetup, ABC):
+    """External sub-agent with separate submit, status, and result operations.
+
+    Submit, fetch, and recovery run on async workers. Status queries may also
+    run on the action thread; cancellation runs on the action thread. Clients
+    must support concurrent calls. Submissions and cancellations must be
+    idempotent for the same session and call IDs.
+    """
+
+    status_poll_interval: timedelta = timedelta(milliseconds=500)
+
+    @field_validator("status_poll_interval", mode="before")
+    @classmethod
+    def validate_poll_interval(cls, value: Any) -> timedelta:
+        """Parse a non-negative polling interval."""
+        interval = parse_duration(value)
+        if interval < timedelta(0):
+            msg = "status_poll_interval must not be negative."
+            raise ValueError(msg)
+        return interval
+
+    @abstractmethod
+    def call_submit_request(self, session_id: str, call_id: str, prompt: Any) -> None:
+        """Start the remote run; exceptions propagate to the submit caller."""
+
+    @abstractmethod
+    def call_query_status(self, session_id: str, call_id: str) -> RunStatus:
+        """Read status without modifying the run.
+
+        Report service failures as a failed status; exceptions propagate.
+        """
+
+    @abstractmethod
+    def call_fetch_result(self, session_id: str, call_id: str) -> SubagentResult:
+        """Fetch a completed run's result with an idempotent read.
+
+        Report service failures in SubagentResult; exceptions propagate.
+        """
+
+    def reconcile_submit_request(
+        self, session_id: str, call_id: str, prompt: Any
+    ) -> None:
+        """Recover an uncertain submission, submitting only if not started."""
+        state = self.call_query_status(session_id, call_id).state
+        if state == RunStatus.State.NOT_STARTED:
+            self.call_submit_request(session_id, call_id, prompt)
+        elif state not in (
+            RunStatus.State.RUNNING,
+            RunStatus.State.COMPLETED,
+            RunStatus.State.FAILED,
+        ):
+            msg = f"Unknown run state: {state}"
+            raise ValueError(msg)
+
+    def call_cancel_request(self, session_id: str, call_id: str) -> None:
+        """Cancel the remote run idempotently. Defaults to a no-op."""
 
 
 INTERNAL_SUBAGENT_SETUP_CLASS = (

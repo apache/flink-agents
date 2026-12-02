@@ -50,6 +50,7 @@ from flink_agents.api.runner_context import (
     RunnerContext,
     TimerMode,
 )
+from flink_agents.api.subagent import SubagentFuture, SubagentSetup
 from flink_agents.api.trace import ExecutionReporter
 from flink_agents.plan.exceptions import is_cancellation, raise_if_uncapturable
 from flink_agents.runtime.async_future import (
@@ -381,29 +382,34 @@ class FlinkRunnerContext(RunnerContext, ExecutionReporter):
             return self.__agent_plan
         return self.__scoped_plan_and_cache(plan_json)[0]
 
-    def __observe_subagent_setup(self, resource: Any) -> None:
-        """Wire a lazily materialized sub-agent handle into the task lifecycle.
+    async def submit_subagent(
+        self,
+        setup: SubagentSetup,
+        prompt: Any,
+        session_id: str | None = None,
+        call_id: str | None = None,
+    ) -> SubagentFuture:
+        """Delegate a registered setup to its runtime executor."""
+        self._j_runner_context.checkMailboxThread()
+        cache = self.__active_resource_cache()
+        executor = cache.get_subagent_executor(setup)
+        self.__observe_subagent_setup(setup, cache)
+        return await executor.submit(self, prompt, session_id, call_id)
 
-        An external Python setup is materialized eagerly at open and registered
-        before the first action, so it already observes the lifecycle. A
-        Python-compiled internal sub-agent is Java-owned (its child plan
-        dispatches on the Java side), so its caller-facing handle is first built
-        here, mid-action, after ``on_action_prepared`` has fanned out. Register it
-        now and replay the prepared namespace so a no-id ``submit`` can mint
-        deterministic identities; later tasks reach it through the ordinary
-        fan-out.
-        """
-        from flink_agents.runtime.base_subagent import BaseSubagentSetup
-
-        if not isinstance(resource, BaseSubagentSetup):
+    def __observe_subagent_setup(
+        self, resource: Any, cache: ResourceCache | None = None
+    ) -> None:
+        """Register execution state, including setups first resolved mid-action."""
+        if not isinstance(resource, SubagentSetup):
             return
-        if any(resource is listener for listener in self.__task_lifecycle_listeners):
-            # Eagerly registered (external setup) or already wired on a prior
-            # get_resource: the ordinary fan-out covers it.
+        executor = (cache or self.__active_resource_cache()).get_subagent_executor(
+            resource
+        )
+        if any(executor is listener for listener in self.__task_lifecycle_listeners):
             return
-        self.add_task_lifecycle_listener(resource)
+        self.add_task_lifecycle_listener(executor)
         if self.__prepared_namespace is not None:
-            resource.adopt_prepared_namespace(self.__prepared_namespace)
+            executor.adopt_prepared_namespace(self.__prepared_namespace)
 
     def __capture_prepared_namespace(self, task: Any) -> None:
         """Record ``task``'s namespace as the id-assignment source, best-effort.
@@ -417,7 +423,7 @@ class FlinkRunnerContext(RunnerContext, ExecutionReporter):
         sub-agent identity from, so the capture yields nothing rather than
         raising, leaving the pure fan-out to forward them untouched.
         """
-        from flink_agents.runtime.base_subagent import Namespace
+        from flink_agents.runtime.subagent_executor import Namespace
 
         try:
             self.__prepared_namespace = Namespace.from_task(task)
@@ -462,6 +468,7 @@ class FlinkRunnerContext(RunnerContext, ExecutionReporter):
                 # Java-owned resources are materialized by the Java resource cache.
                 continue
             materialized[name] = cache.get_resource(name, type_)
+            self.__observe_subagent_setup(materialized[name], cache)
         return materialized
 
     def add_task_lifecycle_listener(self, listener: Any) -> None:
@@ -512,7 +519,7 @@ class FlinkRunnerContext(RunnerContext, ExecutionReporter):
 
     def notify_action_failed(self, task: Any, error: Any) -> None:
         """Fan out the operator's onActionFailed to the task lifecycle listeners."""
-        from flink_agents.runtime.base_subagent import Namespace
+        from flink_agents.runtime.subagent_executor import Namespace
 
         try:
             failed_identity = Namespace.from_task(task).task_identity
@@ -1300,6 +1307,9 @@ def add_task_lifecycle_listener(ctx: FlinkRunnerContext, listener: Any) -> bool:
     Returns whether it observes the lifecycle, so the Java side knows whether the
     Python runtime has anything to be notified about.
     """
+    if isinstance(listener, SubagentSetup):
+        # eager_materialize registered its executor before returning the resource.
+        return True
     if not isinstance(listener, TaskLifecycleListener):
         return False
     ctx.add_task_lifecycle_listener(listener)

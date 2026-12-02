@@ -37,7 +37,7 @@ from flink_agents.runtime.tests.future_test_utils import (  # noqa: F401
     SubgraphBridge,
     close_runtime_contexts,
 )
-from flink_agents.runtime.tests.test_base_subagent import _run
+from flink_agents.runtime.tests.test_subagent_executor import _run
 
 
 class Request(BaseModel):
@@ -82,7 +82,9 @@ def test_descriptor_round_trip_builds_a_python_caller_with_metadata() -> None:
         {"success": True, "result": ["answer"], "errorMessage": None}
     )
     future = _run(
-        setup.submit_with_identity(ctx, {"question": "hello"}, "session", "call")
+        cache.get_subagent_executor(setup).submit(
+            ctx, {"question": "hello"}, "session", "call"
+        )
     )
     assert _run(future) == SubagentResult.ok(["answer"])
     assert bridge.call_results[0].function_id == "session#call"
