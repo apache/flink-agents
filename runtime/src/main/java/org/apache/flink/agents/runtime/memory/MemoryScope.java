@@ -44,9 +44,16 @@ public final class MemoryScope {
     /** Call-local stores with read-only access to the caller's memory. Used by chat graphs. */
     public static MemoryScope readThrough(
             CachedMemoryStore sensoryMemStore, CachedMemoryStore shortTermMemStore) {
+        return readThrough(sensoryMemStore, shortTermMemStore, false);
+    }
+
+    public static MemoryScope readThrough(
+            CachedMemoryStore sensoryMemStore,
+            CachedMemoryStore shortTermMemStore,
+            boolean serializableState) {
         return new MemoryScope(
-                new ReadThroughMemoryStore(sensoryMemStore),
-                new ReadThroughMemoryStore(shortTermMemStore));
+                new ReadThroughMemoryStore(sensoryMemStore, serializableState),
+                new ReadThroughMemoryStore(shortTermMemStore, serializableState));
     }
 
     public CachedMemoryStore getSensoryMemStore() {

@@ -30,6 +30,7 @@ import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import org.apache.flink.agents.api.context.MemoryRef;
 
 import java.io.IOException;
+import java.io.Serializable;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -41,7 +42,8 @@ import java.util.UUID;
 import java.util.function.BiFunction;
 
 /** Base class for all event types in the system. */
-public class Event {
+public class Event implements Serializable {
+    private static final long serialVersionUID = 1L;
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 

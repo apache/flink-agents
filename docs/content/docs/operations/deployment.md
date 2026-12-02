@@ -86,10 +86,19 @@ keyed operators and timer behavior. They do not enable streaming checkpoints in
 
 ### Serialization requirements
 
-Flink Agents uses Kryo to serialize internal events, action tasks, and memory
-state. Keep [`pipeline.generic-types`](https://nightlies.apache.org/flink/flink-docs-stable/docs/deployment/config/#pipeline-generic-types)
-enabled (`true`, the default). This setting belongs in the Flink job configuration,
-outside the agent configuration section.
+By default, Flink Agents uses Kryo for internal events, action tasks, and memory.
+[`pipeline.generic-types`](https://nightlies.apache.org/flink/flink-docs-stable/docs/deployment/config/#pipeline-generic-types)
+is a Flink job setting outside the agent configuration section.
+
+The experimental Java checkpoint path supports
+`pipeline.generic-types=false`. Start from fresh state and use the
+`toDataStream(TypeInformation)` terminal with an explicitly serializable Flink
+output type. Input keys must have a Flink key serializer and implement Java
+`Serializable`, as must event and memory values and their nested contents.
+Use the same build and setting to restore, and load checkpoints and savepoints
+only from trusted sources. Durable Kafka and Fluss state still requires
+`pipeline.generic-types=true`. PyFlink recovery with generic types disabled
+has yet to be verified.
 
 ### Submit to Flink Cluster
 

@@ -71,7 +71,7 @@ import org.apache.flink.agents.runtime.utils.EventUtil;
 import org.apache.flink.agents.runtime.utils.RuntimeIdentity;
 import org.apache.flink.annotation.VisibleForTesting;
 import org.apache.flink.api.common.operators.MailboxExecutor;
-import org.apache.flink.api.common.typeinfo.TypeInformation;
+import org.apache.flink.api.common.state.ListStateDescriptor;
 import org.apache.flink.api.common.typeutils.TypeSerializer;
 import org.apache.flink.api.common.typeutils.base.StringSerializer;
 import org.apache.flink.runtime.checkpoint.CheckpointOptions;
@@ -117,6 +117,7 @@ import java.util.Set;
 import java.util.function.IntPredicate;
 import java.util.stream.Collectors;
 
+import static org.apache.flink.agents.api.configuration.AgentConfigOptions.ACTION_STATE_STORE_BACKEND;
 import static org.apache.flink.agents.api.configuration.AgentConfigOptions.JOB_IDENTIFIER;
 import static org.apache.flink.agents.plan.actions.Utils.requiredVersions;
 import static org.apache.flink.agents.plan.actions.Utils.supportAsync;
@@ -381,12 +382,12 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
         usesBatchExecutionKeyedStateBackend =
                 getKeyedStateBackend() instanceof BatchExecutionKeyedStateBackend;
 
-        eventSerializer =
-                TypeInformation.of(Event.class)
-                        .createSerializer(getExecutionConfig().getSerializerConfig());
+        eventSerializer = stateManager.eventSerializer();
 
         stateManager.initializeKeyedStates(getRuntimeContext(), agentPlan.getConfig());
-        stateManager.initializeOperatorStates(getOperatorStateBackend());
+        stateManager.initializeOperatorStates(
+                getOperatorStateBackend(),
+                usesSerializableState() ? getActionStateKeySerializer() : null);
         timerService = getInternalTimerService("timers", StringSerializer.INSTANCE, this);
 
         // ResourceCache constructs its own long-lived ResourceContextImpl internally; on
@@ -748,7 +749,7 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
         if (registration.getMode() == TimerMode.CURRENT_RUN_WAIT_FOR_TRIGGER) {
             Object key = timer.getKey();
             checkState(activeRuns.containsKey(key), "Timer owner run is not active");
-            TraceContext owner = registration.restoreOwnerContext();
+            TraceContext owner = registration.restoreOwnerContext(usesSerializableState());
             boolean idle = !stateManager.hasMoreActionTasks();
             processEvent(
                     key,
@@ -1425,13 +1426,34 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
     public void initializeState(StateInitializationContext context) throws Exception {
         super.initializeState(context);
 
+        boolean explicitState = usesSerializableState();
+        if (explicitState
+                && (durableExecManager.hasDurableStore()
+                        || agentPlan.getConfig().get(ACTION_STATE_STORE_BACKEND) != null)) {
+            throw new IllegalArgumentException(
+                    "Durable action state requires pipeline.generic-types=true.");
+        }
+        String formatState = "serializableAgentState";
+        var operatorState = context.getOperatorStateStore();
+        if (context.isRestored()
+                && explicitState != operatorState.getRegisteredStateNames().contains(formatState)) {
+            throw new IllegalStateException(
+                    "Restore requires the same pipeline.generic-types setting used to write "
+                            + "the checkpoint or savepoint.");
+        }
+        if (explicitState) {
+            operatorState
+                    .getUnionListState(new ListStateDescriptor<>(formatState, Boolean.class))
+                    .update(List.of(true));
+        }
+
         int maxParallelism = getRuntimeContext().getTaskInfo().getMaxNumberOfParallelSubtasks();
         occurrenceIdentityKeyEncoder =
                 new ActionStateKeyEncoder(maxParallelism, getActionStateKeySerializer());
         durableExecManager.maybeInitActionStateStore(
                 agentPlan.getConfig(), maxParallelism, getActionStateKeySerializer());
 
-        stateManager = new OperatorStateManager();
+        stateManager = new OperatorStateManager(getExecutionConfig().getSerializerConfig());
 
         // Drop action-state records owned by other subtasks during rebuild. UnionListState
         // broadcasts every subtask's recovery marker, so a naive replay would load all keys into
@@ -1461,6 +1483,10 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
                     StateUtils.getSingleValueFromState(
                             context, "identifier_state", String.class, initialJobIdentifier);
         }
+    }
+
+    private boolean usesSerializableState() {
+        return getExecutionConfig().getSerializerConfig().hasGenericTypesDisabled();
     }
 
     private TypeSerializer<?> getActionStateKeySerializer() {
@@ -1925,7 +1951,8 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
                     setCurrentKey(key);
                     for (TimerOperation registration : state.values()) {
                         if (registration.getMode() == TimerMode.CURRENT_RUN_WAIT_FOR_TRIGGER) {
-                            builtInMetrics.restoreInputRun(registration.restoreOwnerContext());
+                            builtInMetrics.restoreInputRun(
+                                    registration.restoreOwnerContext(usesSerializableState()));
                         }
                     }
                     reregisterCurrentKeyTimers();

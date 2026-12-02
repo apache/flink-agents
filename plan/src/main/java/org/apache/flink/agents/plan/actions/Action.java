@@ -31,6 +31,7 @@ import org.apache.flink.agents.plan.serializer.ActionJsonSerializer;
 
 import javax.annotation.Nullable;
 
+import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -40,7 +41,8 @@ import java.util.Objects;
 /** Representation of an agent action with raw and Plan-classified trigger conditions. */
 @JsonSerialize(using = ActionJsonSerializer.class)
 @JsonDeserialize(using = ActionJsonDeserializer.class)
-public class Action {
+public class Action implements Serializable {
+    private static final long serialVersionUID = 1L;
     private final String name;
     private final Function exec;
     private final List<String> triggerConditions;

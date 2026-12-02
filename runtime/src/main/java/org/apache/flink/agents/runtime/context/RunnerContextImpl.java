@@ -72,6 +72,7 @@ import org.apache.flink.agents.runtime.timer.TimerOperation;
 import org.apache.flink.agents.runtime.utils.DeterministicIdAllocator;
 import org.apache.flink.agents.runtime.utils.IdAllocatorSource;
 import org.apache.flink.agents.runtime.utils.RuntimeIdentity;
+import org.apache.flink.agents.runtime.utils.SerializableStateSerializer;
 import org.apache.flink.annotation.Internal;
 import org.apache.flink.api.common.typeutils.TypeSerializer;
 import org.apache.flink.streaming.api.TimeDomain;
@@ -602,13 +603,26 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
         this.timerOperations = timerOperations;
     }
 
+    public boolean usesSerializableState() {
+        return eventSerializer instanceof SerializableStateSerializer;
+    }
+
     /** Resolves relative delays once, at the Action completion commit boundary. */
     public void resolveTimerOperations(
             long now, TraceContext ownerContext, Long timestamp, String producerId)
             throws Exception {
         for (int i = 0; i < timerOperations.size(); i++) {
             timerOperations.set(
-                    i, timerOperations.get(i).resolve(now, ownerContext, timestamp, producerId, i));
+                    i,
+                    timerOperations
+                            .get(i)
+                            .resolve(
+                                    now,
+                                    ownerContext,
+                                    timestamp,
+                                    producerId,
+                                    i,
+                                    eventSerializer instanceof SerializableStateSerializer));
         }
     }
 

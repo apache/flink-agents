@@ -28,6 +28,8 @@ import org.apache.flink.agents.plan.AgentConfiguration;
 import org.apache.flink.agents.plan.AgentPlan;
 import org.apache.flink.agents.runtime.memory.MemoryObjectImpl;
 import org.apache.flink.agents.runtime.timer.TimerOperation;
+import org.apache.flink.agents.runtime.utils.SerializableStateSerializer;
+import org.apache.flink.api.common.serialization.SerializerConfig;
 import org.apache.flink.api.common.state.ListState;
 import org.apache.flink.api.common.state.ListStateDescriptor;
 import org.apache.flink.api.common.state.MapState;
@@ -36,6 +38,9 @@ import org.apache.flink.api.common.state.StateTtlConfig;
 import org.apache.flink.api.common.state.ValueState;
 import org.apache.flink.api.common.state.ValueStateDescriptor;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
+import org.apache.flink.api.common.typeutils.TypeSerializer;
+import org.apache.flink.api.common.typeutils.base.LongSerializer;
+import org.apache.flink.api.common.typeutils.base.StringSerializer;
 import org.apache.flink.runtime.state.KeyGroupRange;
 import org.apache.flink.runtime.state.KeyGroupRangeAssignment;
 import org.apache.flink.runtime.state.KeyedStateBackend;
@@ -46,6 +51,7 @@ import org.apache.flink.runtime.state.VoidNamespaceSerializer;
 
 import javax.annotation.Nullable;
 
+import java.io.Serializable;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -73,8 +79,9 @@ import static org.apache.flink.agents.runtime.utils.StateUtil.*;
  * <p>Lifecycle: instantiated by the operator's {@code initializeState()} (the Flink lifecycle runs
  * {@code initializeState} before {@code open}). Both {@link
  * #initializeKeyedStates(org.apache.flink.api.common.functions.RuntimeContext, AgentPlan)} and
- * {@link #initializeOperatorStates(OperatorStateBackend)} are invoked later from the operator's
- * {@code open()}. There is no explicit close — the underlying state handles are owned by Flink.
+ * {@link #initializeOperatorStates(OperatorStateBackend, TypeSerializer)} are invoked later from
+ * the operator's {@code open()}. There is no explicit close — the underlying state handles are
+ * owned by Flink.
  *
  * <p>Design constraint: package-private; no manager-to-manager held references. Cross-cutting data
  * flows via method parameters (see for example {@link ActionTaskContextManager#transferContexts}
@@ -96,7 +103,28 @@ class OperatorStateManager {
     private MapState<String, MemoryObjectImpl.MemoryItem> shortTermMemState;
     private MapState<String, TimerOperation> timerRegistrations;
 
-    OperatorStateManager() {}
+    private final TypeSerializer<Event> eventSerializer;
+    private final TypeSerializer<ActionTask> taskSerializer;
+    private final TypeSerializer<MemoryObjectImpl.MemoryItem> memoryItemSerializer;
+    private final TypeSerializer<TimerOperation> timerSerializer;
+
+    OperatorStateManager(SerializerConfig config) {
+        eventSerializer = stateSerializer(Event.class, config);
+        taskSerializer = stateSerializer(ActionTask.class, config);
+        memoryItemSerializer = stateSerializer(MemoryObjectImpl.MemoryItem.class, config);
+        timerSerializer = stateSerializer(TimerOperation.class, config);
+    }
+
+    private static <T extends Serializable> TypeSerializer<T> stateSerializer(
+            Class<T> type, SerializerConfig config) {
+        return config.hasGenericTypesDisabled()
+                ? new SerializableStateSerializer<>()
+                : TypeInformation.of(type).createSerializer(config);
+    }
+
+    TypeSerializer<Event> eventSerializer() {
+        return eventSerializer.duplicate();
+    }
 
     /**
      * Registers all keyed-state descriptors against the operator's runtime context.
@@ -116,16 +144,16 @@ class OperatorStateManager {
         MapStateDescriptor<String, MemoryObjectImpl.MemoryItem> sensoryMemStateDescriptor =
                 new MapStateDescriptor<>(
                         "sensoryMemory",
-                        TypeInformation.of(String.class),
-                        TypeInformation.of(MemoryObjectImpl.MemoryItem.class));
+                        StringSerializer.INSTANCE,
+                        memoryItemSerializer.duplicate());
         sensoryMemState = runtimeContext.getMapState(sensoryMemStateDescriptor);
 
         // init shortTermMemState
         MapStateDescriptor<String, MemoryObjectImpl.MemoryItem> shortTermMemStateDescriptor =
                 new MapStateDescriptor<>(
                         "shortTermMemory",
-                        TypeInformation.of(String.class),
-                        TypeInformation.of(MemoryObjectImpl.MemoryItem.class));
+                        StringSerializer.INSTANCE,
+                        memoryItemSerializer.duplicate());
         maybeEnableShortTermMemoryTTL(shortTermMemStateDescriptor, agentConfiguration);
         shortTermMemState = runtimeContext.getMapState(shortTermMemStateDescriptor);
 
@@ -138,20 +166,20 @@ class OperatorStateManager {
         actionTasksKState =
                 runtimeContext.getListState(
                         new ListStateDescriptor<>(
-                                ACTION_TASK_STATE_NAME, TypeInformation.of(ActionTask.class)));
+                                ACTION_TASK_STATE_NAME, taskSerializer.duplicate()));
         inFlightActionTasksKState = runtimeContext.getMapState(inFlightActionTasksDescriptor());
         pendingInputEventsKState =
                 runtimeContext.getListState(
                         new ListStateDescriptor<>(
-                                PENDING_INPUT_EVENT_STATE_NAME, TypeInformation.of(Event.class)));
+                                PENDING_INPUT_EVENT_STATE_NAME, eventSerializer.duplicate()));
 
         // init timer registrations
         timerRegistrations =
                 runtimeContext.getMapState(
                         new MapStateDescriptor<>(
                                 TIMER_REGISTRATIONS_STATE_NAME,
-                                String.class,
-                                TimerOperation.class));
+                                StringSerializer.INSTANCE,
+                                timerSerializer.duplicate()));
     }
 
     /**
@@ -221,15 +249,18 @@ class OperatorStateManager {
      *
      * @param operatorStateBackend the operator state backend used to obtain operator state.
      */
-    void initializeOperatorStates(OperatorStateBackend operatorStateBackend) throws Exception {
-        // We use UnionList here to ensure that the task can access all keys after parallelism
-        // modifications.
-        // Subsequent steps {@link #tryResumeProcessActionTasks} will then filter out keys that do
-        // not belong to the key range of current task.
-        currentProcessingKeysOpState =
-                operatorStateBackend.getUnionListState(
-                        new ListStateDescriptor<>(
-                                "currentProcessingKeys", TypeInformation.of(Object.class)));
+    @SuppressWarnings("unchecked")
+    void initializeOperatorStates(
+            OperatorStateBackend operatorStateBackend, @Nullable TypeSerializer<?> keySerializer)
+            throws Exception {
+        ListStateDescriptor<Object> descriptor =
+                keySerializer == null
+                        ? new ListStateDescriptor<>(
+                                "currentProcessingKeys", TypeInformation.of(Object.class))
+                        : new ListStateDescriptor<>(
+                                "currentProcessingKeys",
+                                (TypeSerializer<Object>) keySerializer.duplicate());
+        currentProcessingKeysOpState = operatorStateBackend.getUnionListState(descriptor);
     }
 
     /**
@@ -292,11 +323,11 @@ class OperatorStateManager {
         inFlightActionTasksKState.remove(taskIndex);
     }
 
-    private static MapStateDescriptor<Long, ActionTask> inFlightActionTasksDescriptor() {
+    private MapStateDescriptor<Long, ActionTask> inFlightActionTasksDescriptor() {
         return new MapStateDescriptor<>(
                 IN_FLIGHT_ACTION_TASK_STATE_NAME,
-                TypeInformation.of(Long.class),
-                TypeInformation.of(ActionTask.class));
+                LongSerializer.INSTANCE,
+                taskSerializer.duplicate());
     }
 
     /**
@@ -414,7 +445,7 @@ class OperatorStateManager {
                         VoidNamespace.INSTANCE,
                         VoidNamespaceSerializer.INSTANCE,
                         new ListStateDescriptor<>(
-                                PENDING_INPUT_EVENT_STATE_NAME, TypeInformation.of(Event.class)),
+                                PENDING_INPUT_EVENT_STATE_NAME, eventSerializer.duplicate()),
                         function);
     }
 
@@ -429,7 +460,7 @@ class OperatorStateManager {
                         VoidNamespace.INSTANCE,
                         VoidNamespaceSerializer.INSTANCE,
                         new ListStateDescriptor<>(
-                                ACTION_TASK_STATE_NAME, TypeInformation.of(ActionTask.class)),
+                                ACTION_TASK_STATE_NAME, taskSerializer.duplicate()),
                         function);
     }
 
@@ -444,7 +475,9 @@ class OperatorStateManager {
                         VoidNamespace.INSTANCE,
                         VoidNamespaceSerializer.INSTANCE,
                         new MapStateDescriptor<>(
-                                TIMER_REGISTRATIONS_STATE_NAME, String.class, TimerOperation.class),
+                                TIMER_REGISTRATIONS_STATE_NAME,
+                                StringSerializer.INSTANCE,
+                                timerSerializer.duplicate()),
                         function);
     }
 }
