@@ -91,6 +91,11 @@ state. Keep [`pipeline.generic-types`](https://nightlies.apache.org/flink/flink-
 enabled (`true`, the default). This setting belongs in the Flink job configuration,
 outside the agent configuration section.
 
+Flink Agents stores keys with in-flight work using the Flink input key serializer.
+On restore, it migrates processing keys from checkpoints and savepoints that
+stored them with Kryo. Keep a pre-upgrade savepoint for rollback to a release that
+expects the Kryo format.
+
 ### Submit to Flink Cluster
 
 Submit the Java Flink or PyFlink job to the cluster. If the Agent is defined in YAML,

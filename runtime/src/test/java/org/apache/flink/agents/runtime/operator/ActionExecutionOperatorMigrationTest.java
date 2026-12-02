@@ -107,7 +107,11 @@ class ActionExecutionOperatorMigrationTest {
                                         OperatorStateManager.PENDING_INPUT_EVENT_STATE_NAME))
                         .isEmpty();
             }
-            assertThat(operatorState(operator, "currentProcessingKeys", Object.class)).isEmpty();
+            assertThat(
+                            ((ActionExecutionOperator<?, ?>) operator)
+                                    .getOperatorStateManager()
+                                    .getProcessingKeys())
+                    .isEmpty();
 
             // The operator keeps the job identifier from the snapshot instead of taking this
             // harness's job ID. The Java runner context doesn't expose it, so read the field.
