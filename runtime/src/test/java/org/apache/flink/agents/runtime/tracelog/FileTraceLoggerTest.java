@@ -59,6 +59,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.MockitoAnnotations;
 
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
@@ -245,6 +246,18 @@ class FileTraceLoggerTest {
                 deserializedRecord.getContext().getEntityMetadata().get("producerExecutionId"));
         assertNull(deserializedRecord.getContext().getExecutionId());
         assertNull(deserializedRecord.getStatus());
+    }
+
+    @Test
+    void testNonAsciiTextIsWrittenAsUtf8() throws Exception {
+        String text = "\u4f60\u597d caf\u00e9 \ud83d\ude00";
+        logger.open(openParams);
+        append(logger, new TestCustomEvent(text, 1), null, TraceLogLevel.VERBOSE);
+        logger.flush();
+
+        // Trace Log files are UTF-8 whatever the JVM default charset (file.encoding) is.
+        String line = Files.readString(getExpectedLogFilePath(), StandardCharsets.UTF_8);
+        assertEquals(text, objectMapper.readTree(line).at("/attributes/customData").asText());
     }
 
     @Test

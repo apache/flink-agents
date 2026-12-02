@@ -34,6 +34,7 @@ import java.io.BufferedWriter;
 import java.io.FileWriter;
 import java.io.IOException;
 import java.io.PrintWriter;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -125,8 +126,11 @@ public class FileTraceLogger implements TraceLogger {
         if (!Files.exists(logPath)) {
             Files.createDirectories(logPath);
         }
-        // Create writer in append mode
-        writer = new PrintWriter(new BufferedWriter(new FileWriter(logFilePath, true)));
+        // Create a UTF-8 writer in append mode, independent of the JVM default charset
+        writer =
+                new PrintWriter(
+                        new BufferedWriter(
+                                new FileWriter(logFilePath, StandardCharsets.UTF_8, true)));
         prettyPrint =
                 new AgentConfiguration(agentConfig)
                         .get(AgentConfigOptions.TRACE_LOG_OUTPUT_PRETTY_PRINT);
