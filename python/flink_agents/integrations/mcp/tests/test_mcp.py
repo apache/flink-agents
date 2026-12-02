@@ -16,6 +16,7 @@
 # limitations under the License.
 #################################################################################
 import asyncio
+import builtins
 import json
 import multiprocessing
 import runpy
@@ -24,7 +25,7 @@ from contextlib import asynccontextmanager
 from datetime import timedelta
 from pathlib import Path
 from typing import AsyncIterator
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlparse
 
 import anyio
@@ -57,11 +58,15 @@ from mcp.types import (
 from pydantic import AnyUrl
 
 from flink_agents.api.chat_message import ChatMessage, MessageRole
+from flink_agents.api.resource import ResourceDescriptor, ResourceType
+from flink_agents.api.resource_context import ResourceContext
 from flink_agents.api.tools import ToolResponse
 from flink_agents.api.tools.tool import ToolMetadata
 from flink_agents.api.trace import ToolExecutionMetadataKeys
 from flink_agents.integrations.mcp.mcp import MCPServer, MCPTool
 from flink_agents.plan.actions.tool_result_utils import to_tool_response
+from flink_agents.plan.configuration import AgentConfiguration
+from flink_agents.plan.resource_provider import PythonResourceProvider
 
 
 def run_server() -> None:
@@ -651,19 +656,63 @@ def test_protocol_tool_error_is_not_retried() -> None:
     assert sleep_calls == []
 
 
+def test_java_camel_case_retry_aliases() -> None:
+    """Java-to-Python delegation passes camelCase retry arguments."""
+    descriptor = ResourceDescriptor(
+        clazz="flink_agents.integrations.mcp.mcp.MCPServer",
+        endpoint="https://example.com/mcp",
+        maxRetries=0,
+        initialBackoff="200 ms",
+        maxBackoff="PT5S",
+    )
+    provider = PythonResourceProvider(
+        name="mcp",
+        type=ResourceType.MCP_SERVER,
+        descriptor=descriptor,
+    )
+    server = provider.provide(
+        resource_context=Mock(spec=ResourceContext),
+        config=AgentConfiguration(),
+    )
+    assert isinstance(server, MCPServer)
+    assert server.max_retries == 0
+    assert server.initial_backoff == timedelta(milliseconds=200)
+    assert server.max_backoff == timedelta(seconds=5)
+
+    attempts = 0
+    sleep_calls: list[float] = []
+
+    @asynccontextmanager
+    async def failing_session(server: MCPServer) -> AsyncIterator[object]:
+        nonlocal attempts
+        attempts += 1
+        msg = "Connection refused"
+        raise httpx.ConnectError(msg)
+        yield  # pragma: no cover
+
+    async def fake_sleep(delay: float) -> None:
+        sleep_calls.append(delay)
+
+    with (
+        patch.object(MCPServer, "_get_session", failing_session),
+        patch(
+            "flink_agents.integrations.mcp.mcp.asyncio.sleep", side_effect=fake_sleep
+        ),
+        pytest.raises(httpx.ConnectError),
+    ):
+        server.list_tools()
+
+    assert attempts == 1
+    assert sleep_calls == []
+
+
 def test_exception_group_retry_classification() -> None:
     """TaskGroup ExceptionGroups retry only when all sub-exceptions are retryable."""
-    if not hasattr(__builtins__, "ExceptionGroup") and not isinstance(
-        __builtins__, dict
-    ):
-        pytest.skip("ExceptionGroup requires Python 3.11+")
-    exc_group_cls = (
-        __builtins__["ExceptionGroup"]
-        if isinstance(__builtins__, dict)
-        else getattr(__builtins__, "ExceptionGroup", None)
-    )
+    exc_group_cls = getattr(builtins, "ExceptionGroup", None)
     if exc_group_cls is None:
-        pytest.skip("ExceptionGroup requires Python 3.11+")
+        from exceptiongroup import ExceptionGroup as BackportExceptionGroup
+
+        exc_group_cls = BackportExceptionGroup
 
     attempts = 0
 
@@ -679,7 +728,7 @@ def test_exception_group_retry_classification() -> None:
         attempts += 1
         if attempts == 1:
             msg = "task group"
-            raise exc_group_cls(msg, [httpx.ConnectError("Connection reset")])
+            raise exc_group_cls(msg, [_http_status_error(503)])
         yield RecoveringSession()
 
     async def fake_sleep(delay: float) -> None:
@@ -704,7 +753,7 @@ def test_exception_group_retry_classification() -> None:
         msg = "task group"
         raise exc_group_cls(
             msg,
-            [httpx.ConnectError("Connection reset"), _http_status_error(400)],
+            [_http_status_error(503), _http_status_error(400)],
         )
         yield  # pragma: no cover
 

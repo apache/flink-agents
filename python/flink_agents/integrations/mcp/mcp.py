@@ -34,9 +34,9 @@ from mcp.client.streamable_http import streamablehttp_client
 from mcp.shared.exceptions import McpError
 from mcp.types import PromptArgument, TextContent
 from pydantic import (
+    AliasChoices,
     ConfigDict,
     Field,
-    ValidationInfo,
     field_serializer,
     field_validator,
     model_validator,
@@ -54,6 +54,11 @@ from flink_agents.api.trace import (
 )
 from flink_agents.integrations.mcp.utils import extract_mcp_content_item
 
+try:
+    from exceptiongroup import BaseExceptionGroup as _BackportBaseExceptionGroup
+except ImportError:  # pragma: no cover
+    _BackportBaseExceptionGroup = None
+
 logger = logging.getLogger(__name__)
 
 _T = TypeVar("_T")
@@ -63,14 +68,14 @@ DEFAULT_INITIAL_BACKOFF = timedelta(milliseconds=100)
 DEFAULT_MAX_BACKOFF = timedelta(seconds=10)
 
 _RETRYABLE_HTTP_STATUS_CODES = frozenset({429, 503})
-_RETRYABLE_MESSAGE_FRAGMENTS = (
-    "HTTP 503",
-    "HTTP 429",
-    "Connection reset",
-    "Connection refused",
-    "Connection timed out",
+_EXCEPTION_GROUP_TYPES: tuple[type[BaseException], ...] = tuple(
+    cls
+    for cls in (
+        getattr(builtins, "BaseExceptionGroup", None),
+        _BackportBaseExceptionGroup,
+    )
+    if cls is not None
 )
-_BASE_EXCEPTION_GROUP = getattr(builtins, "BaseExceptionGroup", None)
 
 
 def _is_retryable_mcp_exception(
@@ -85,7 +90,7 @@ def _is_retryable_mcp_exception(
         return False
     _visited.add(exc_id)
 
-    if _BASE_EXCEPTION_GROUP is not None and isinstance(exc, _BASE_EXCEPTION_GROUP):
+    if _EXCEPTION_GROUP_TYPES and isinstance(exc, _EXCEPTION_GROUP_TYPES):
         sub_exceptions = exc.exceptions
         return bool(sub_exceptions) and all(
             _is_retryable_mcp_exception(sub, _visited) for sub in sub_exceptions
@@ -93,13 +98,11 @@ def _is_retryable_mcp_exception(
 
     if isinstance(
         exc,
-        (
-            TimeoutError,
-            ConnectionError,
-            httpx.TimeoutException,
-            httpx.NetworkError,
-            httpx.RemoteProtocolError,
-        ),
+        TimeoutError
+        | ConnectionError
+        | httpx.TimeoutException
+        | httpx.NetworkError
+        | httpx.RemoteProtocolError,
     ):
         return True
 
@@ -110,13 +113,7 @@ def _is_retryable_mcp_exception(
         )
 
     if isinstance(exc, McpError):
-        message = str(exc)
-        if "Timed out" in message:
-            return True
-
-    message = str(exc)
-    if any(fragment in message for fragment in _RETRYABLE_MESSAGE_FRAGMENTS):
-        return True
+        return exc.error.code == httpx.codes.REQUEST_TIMEOUT
 
     for chained in (exc.__cause__, exc.__context__):
         if chained is not None and _is_retryable_mcp_exception(chained, _visited):
@@ -245,9 +242,22 @@ class MCPServer(Resource, ABC):
     timeout: timedelta = timedelta(seconds=30)
     sse_read_timeout: timedelta = timedelta(minutes=5)
     auth: httpx.Auth | None = None
-    max_retries: int = DEFAULT_MAX_RETRIES
-    initial_backoff: timedelta = DEFAULT_INITIAL_BACKOFF
-    max_backoff: timedelta = DEFAULT_MAX_BACKOFF
+    max_retries: int = Field(
+        default=DEFAULT_MAX_RETRIES,
+        ge=0,
+        strict=True,
+        validation_alias=AliasChoices("max_retries", "maxRetries"),
+    )
+    initial_backoff: timedelta = Field(
+        default=DEFAULT_INITIAL_BACKOFF,
+        ge=timedelta(0),
+        validation_alias=AliasChoices("initial_backoff", "initialBackoff"),
+    )
+    max_backoff: timedelta = Field(
+        default=DEFAULT_MAX_BACKOFF,
+        ge=timedelta(0),
+        validation_alias=AliasChoices("max_backoff", "maxBackoff"),
+    )
 
     session: ClientSession = Field(default=None, exclude=True)
     connection_context: AsyncExitStack = Field(default=None, exclude=True)
@@ -262,24 +272,11 @@ class MCPServer(Resource, ABC):
             raise ValueError(msg)
         return duration
 
-    @field_validator("max_retries", mode="before")
-    @classmethod
-    def validate_max_retries(cls, value: Any) -> int:
-        """Validate that max_retries is a non-negative integer."""
-        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-            msg = f"max_retries must be a non-negative integer, but was {value!r}."
-            raise ValueError(msg)
-        return value
-
     @field_validator("initial_backoff", "max_backoff", mode="before")
     @classmethod
-    def validate_backoff(cls, value: Any, info: ValidationInfo) -> timedelta:
-        """Parse a non-negative MCP retry backoff duration."""
-        duration = parse_duration(value)
-        if duration < timedelta(0):
-            msg = f"{info.field_name} must be a non-negative duration."
-            raise ValueError(msg)
-        return duration
+    def validate_backoff(cls, value: Any) -> timedelta:
+        """Parse an MCP retry backoff duration."""
+        return parse_duration(value)
 
     @model_validator(mode="after")
     def _validate_retry_bounds(self) -> "MCPServer":
