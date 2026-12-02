@@ -40,6 +40,7 @@ import org.apache.logging.log4j.core.layout.PatternLayout;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.Iterator;
 import java.util.Map;
@@ -248,8 +249,12 @@ public class Slf4jTraceLogger implements TraceLogger {
 
             String traceLogFile = logFile + ".trace-log.log";
 
-            // Create a file appender with %msg%n pattern (JSON only, no log metadata)
-            PatternLayout layout = PatternLayout.newBuilder().withPattern("%msg%n").build();
+            // Create a UTF-8 file appender with %msg%n pattern (JSON only, no log metadata)
+            PatternLayout layout =
+                    PatternLayout.newBuilder()
+                            .withPattern("%msg%n")
+                            .withCharset(StandardCharsets.UTF_8)
+                            .build();
 
             FileAppender appender =
                     FileAppender.newBuilder()
