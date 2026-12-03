@@ -87,7 +87,9 @@ class Raises(QualitySignal):
         raise RuntimeError(msg)
 
 
-def setup(escalation, *, strategy=None, fallback=False, decision=None):
+def setup(
+    escalation, *, strategy=None, fallback=False, decision=None, chat_async=False
+):
     builder = ModelRouter.of("small", "big", "last").escalation(escalation)
     if strategy is not None:
         builder.strategy(strategy)
@@ -108,7 +110,7 @@ def setup(escalation, *, strategy=None, fallback=False, decision=None):
         model._get_tools.return_value = [tool]
         model.prepare_request_messages.side_effect = lambda messages, args: messages
     ctx, events, _, memory = _create_mock_runner_context(
-        models["small"], max_retries=0, retry_wait_interval_sec=0
+        models["small"], max_retries=0, retry_wait_interval_sec=0, chat_async=chat_async
     )
     for model in models.values():
         model.will_apply_native_structured_output = MagicMock(return_value=False)
