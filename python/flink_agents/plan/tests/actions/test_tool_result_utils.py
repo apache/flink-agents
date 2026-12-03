@@ -142,6 +142,11 @@ def test_chat_message_content_renders_scalars_and_containers() -> None:
     assert to_chat_message_content([1, 2]) == "[1,2]"
 
 
+def test_chat_message_content_keeps_non_ascii_text_in_containers() -> None:
+    assert to_chat_message_content({"city": "北京"}) == '{"city":"北京"}'
+    assert to_chat_message_content(["café"]) == '["café"]'
+
+
 @pytest.mark.parametrize(
     ("value", "text"),
     [
