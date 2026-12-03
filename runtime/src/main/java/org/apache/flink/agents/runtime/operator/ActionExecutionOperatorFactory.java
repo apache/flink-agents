@@ -20,12 +20,15 @@ package org.apache.flink.agents.runtime.operator;
 import org.apache.flink.agents.plan.AgentPlan;
 import org.apache.flink.agents.runtime.actionstate.ActionStateStore;
 import org.apache.flink.annotation.VisibleForTesting;
+import org.apache.flink.api.common.ExecutionConfig;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.streaming.api.operators.AbstractStreamOperatorFactory;
 import org.apache.flink.streaming.api.operators.ChainingStrategy;
 import org.apache.flink.streaming.api.operators.OneInputStreamOperatorFactory;
 import org.apache.flink.streaming.api.operators.StreamOperator;
 import org.apache.flink.streaming.api.operators.StreamOperatorParameters;
+
+import javax.annotation.Nullable;
 
 import static org.apache.flink.util.Preconditions.checkArgument;
 
@@ -42,6 +45,13 @@ public class ActionExecutionOperatorFactory<IN, OUT> extends AbstractStreamOpera
     private final ActionStateStore actionStateStore;
 
     private final TypeInformation<?> pythonOutputType;
+
+    /**
+     * Class of the output type declared on the agent operator, captured from {@link
+     * #setOutputType(TypeInformation, ExecutionConfig)} when the stream graph is built. {@code
+     * null} until then.
+     */
+    private @Nullable Class<?> declaredOutputClass;
 
     public ActionExecutionOperatorFactory(AgentPlan agentPlan, Boolean inputIsJava) {
         this(agentPlan, inputIsJava, false, null, null);
@@ -99,7 +109,18 @@ public class ActionExecutionOperatorFactory<IN, OUT> extends AbstractStreamOpera
                 parameters.getContainingTask(),
                 parameters.getStreamConfig(),
                 parameters.getOutput());
+        op.setDeclaredOutputClass(declaredOutputClass);
         return (T) op;
+    }
+
+    @Override
+    public boolean isOutputTypeConfigurable() {
+        return true;
+    }
+
+    @Override
+    public void setOutputType(TypeInformation<OUT> type, ExecutionConfig executionConfig) {
+        this.declaredOutputClass = type.getTypeClass();
     }
 
     @Override

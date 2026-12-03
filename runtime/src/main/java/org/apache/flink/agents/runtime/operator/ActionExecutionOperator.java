@@ -377,6 +377,16 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
         super.setup(containingTask, config, output);
     }
 
+    /**
+     * Sets the class of the output type declared on this operator, so emitted outputs that do not
+     * match it fail with an error naming the agent, the event and both types.
+     *
+     * @param declaredOutputClass the declared output class, or {@code null} to skip the check.
+     */
+    void setDeclaredOutputClass(@Nullable Class<?> declaredOutputClass) {
+        eventRouter.setDeclaredOutputClass(declaredOutputClass);
+    }
+
     @Override
     public void open() throws Exception {
         super.open();
