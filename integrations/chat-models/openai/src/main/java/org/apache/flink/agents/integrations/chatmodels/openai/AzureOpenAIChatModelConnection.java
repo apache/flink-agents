@@ -100,7 +100,12 @@ public class AzureOpenAIChatModelConnection extends BaseChatModelConnection {
     private static final ObjectMapper mapper = new ObjectMapper();
 
     private static final Set<String> RESERVED_KWARG_KEYS =
-            Set.of("model", "model_of_azure_deployment", "temperature", "max_tokens", "logprobs");
+            Set.of(
+                    "model",
+                    "model_of_azure_deployment",
+                    "temperature",
+                    "max_completion_tokens",
+                    "logprobs");
 
     // Models that both have documented json_schema strict Structured Outputs support and are served
     // on the Chat Completions API, which is the API this connection calls. The set is that
@@ -431,9 +436,9 @@ public class AzureOpenAIChatModelConnection extends BaseChatModelConnection {
             builder.temperature(((Number) temperature).doubleValue());
         }
 
-        Object maxTokens = mutableArgs.remove("max_tokens");
-        if (maxTokens instanceof Number) {
-            builder.maxCompletionTokens(((Number) maxTokens).longValue());
+        Object maxCompletionTokens = mutableArgs.remove("max_completion_tokens");
+        if (maxCompletionTokens instanceof Number) {
+            builder.maxCompletionTokens(((Number) maxCompletionTokens).longValue());
         }
 
         Object logprobs = mutableArgs.remove("logprobs");

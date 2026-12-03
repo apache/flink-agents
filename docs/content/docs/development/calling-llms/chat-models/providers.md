@@ -603,7 +603,7 @@ Azure OpenAI provides access to OpenAI models (GPT-4, GPT-4o, etc.) through Azur
 | `model` | str | Required | Name of OpenAI model deployment on Azure |
 | `model_of_azure_deployment` | str | None | The underlying model name (e.g., 'gpt-4', 'gpt-35-turbo'). Used for token metrics tracking, and to decide whether an `output_schema` is applied natively (see [Structured Output]({{< ref "docs/development/calling-llms/structured-output#provider-support" >}})) |
 | `temperature` | float | None | Sampling temperature (0.0 to 2.0). Not supported by reasoning models |
-| `max_tokens` | int | None | Maximum number of tokens to generate |
+| `max_completion_tokens` | int | None | Upper bound on generated tokens, reasoning tokens included; sent as `max_completion_tokens` (must be greater than 0) |
 | `logprobs` | bool | `False` | Whether to return log probabilities of output tokens |
 | `additional_kwargs` | dict | `{}` | Additional Azure OpenAI API parameters |
 
@@ -616,13 +616,17 @@ Azure OpenAI provides access to OpenAI models (GPT-4, GPT-4o, etc.) through Azur
 | `model` | String | Required | Azure deployment name (not the underlying OpenAI model name) |
 | `model_of_azure_deployment` | String | None | The underlying model name (e.g., 'gpt-4', 'gpt-4o'). Used for token metrics tracking, and to decide whether an `output_schema` is applied natively (see [Structured Output]({{< ref "docs/development/calling-llms/structured-output#provider-support" >}})) |
 | `temperature` | double | None | Sampling temperature (0.0 to 2.0). Not supported by reasoning models |
-| `max_tokens` | int | None | Maximum number of tokens to generate (must be greater than 0) |
+| `max_completion_tokens` | int | None | Upper bound on generated tokens, reasoning tokens included; sent as `max_completion_tokens` (must be greater than 0) |
 | `logprobs` | boolean | `false` | Whether to return log probabilities of output tokens |
 | `additional_kwargs` | Map<String, Object> | `{}` | Additional Azure OpenAI API parameters (forwarded to the OpenAI request body) |
 
 {{< /tab >}}
 
 {{< /tabs >}}
+
+{{< hint info >}}
+Azure OpenAI accepts `max_completion_tokens` from API version `2024-10-21` (and `2024-09-01-preview`) and on the v1 API, and documents `max_tokens` as deprecated. Some older models don't accept it: Microsoft's FAQ names `gpt-4` (`turbo-2024-04-09`). For such a deployment, an older `api_version`, or a gateway that only takes `max_tokens`, leave `max_completion_tokens` unset and pass the limit as `additional_kwargs={"max_tokens": ...}` (in Java, an `additional_kwargs` map with `max_tokens`). It is sent as given, under that name. Don't set both: each is sent as configured.
+{{< /hint >}}
 
 #### Usage Example
 
@@ -648,9 +652,9 @@ class MyAgent(Agent):
         return ResourceDescriptor(
             clazz=ResourceName.ChatModel.AZURE_OPENAI_SETUP,
             connection="azure_openai_connection",
-            model="my-gpt4-deployment",  # Your Azure deployment name
-            model_of_azure_deployment="gpt-4",  # Underlying model for metrics
-            max_tokens=1000
+            model="my-gpt4o-deployment",  # Your Azure deployment name
+            model_of_azure_deployment="gpt-4o",  # Underlying model for metrics
+            max_completion_tokens=1000
         )
 
     ...
@@ -673,10 +677,10 @@ public class MyAgent extends Agent {
     public static ResourceDescriptor azureOpenAIChatModel() {
         return ResourceDescriptor.Builder.newBuilder(ResourceName.ChatModel.AZURE_OPENAI_SETUP)
                 .addInitialArgument("connection", "azureOpenAIConnection")
-                .addInitialArgument("model", "my-gpt4-deployment")          // Your Azure deployment name
-                .addInitialArgument("model_of_azure_deployment", "gpt-4")   // Underlying model for metrics
+                .addInitialArgument("model", "my-gpt4o-deployment")         // Your Azure deployment name
+                .addInitialArgument("model_of_azure_deployment", "gpt-4o")  // Underlying model for metrics
                 .addInitialArgument("temperature", 0.3d)
-                .addInitialArgument("max_tokens", 1000)
+                .addInitialArgument("max_completion_tokens", 1000)
                 .build();
     }
 
