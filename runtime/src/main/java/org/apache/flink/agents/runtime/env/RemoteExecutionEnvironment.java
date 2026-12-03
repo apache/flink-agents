@@ -26,7 +26,6 @@ import org.apache.flink.agents.plan.AgentConfiguration;
 import org.apache.flink.agents.plan.AgentPlan;
 import org.apache.flink.agents.runtime.CompileUtils;
 import org.apache.flink.agents.runtime.OutputTypeUtils;
-import org.apache.flink.api.common.functions.MapFunction;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.api.java.functions.KeySelector;
 import org.apache.flink.api.java.typeutils.RowTypeInfo;
@@ -220,22 +219,8 @@ public class RemoteExecutionEnvironment extends AgentsExecutionEnvironment {
         }
 
         @Override
-        @SuppressWarnings("unchecked")
         public DataStream<Object> toDataStream() {
-            if (agentPlan == null) {
-                throw new IllegalStateException("Must apply agent before calling toDataStream");
-            }
-
-            if (env.getConfig().getSerializerConfig().hasGenericTypesDisabled()) {
-                throw new IllegalStateException(
-                        "Untyped agent output requires Flink generic types. "
-                                + "Use toDataStream(TypeInformation) to declare the output type.");
-            }
-
-            if (outputDataStream == null) {
-                outputDataStream = CompileUtils.connectToAgent(keyedInput(), agentPlan, agentUid);
-            }
-            return (DataStream<Object>) outputDataStream;
+            return toDataStream(Object.class);
         }
 
         @SuppressWarnings("unchecked")
@@ -254,16 +239,11 @@ public class RemoteExecutionEnvironment extends AgentsExecutionEnvironment {
         @Override
         @SuppressWarnings("unchecked")
         public <V> DataStream<V> toDataStream(TypeInformation<V> typeInformation) {
-            if (!env.getConfig().getSerializerConfig().hasGenericTypesDisabled()) {
-                return toDataStream().map(new OutputCaster<V>()).returns(typeInformation);
-            }
             if (agentPlan == null) {
                 throw new IllegalStateException("Must apply agent before calling toDataStream");
             }
 
-            // Generic types are disabled, so the agent operator itself needs the declared type.
             if (outputDataStream == null) {
-                typeInformation.createSerializer(env.getConfig().getSerializerConfig());
                 outputDataStream =
                         CompileUtils.connectToAgent(
                                 keyedInput(), agentPlan, typeInformation, agentUid);
@@ -282,8 +262,7 @@ public class RemoteExecutionEnvironment extends AgentsExecutionEnvironment {
         public Table toTable(Schema schema) {
             // Convert each agent output into a Row matching the schema's physical columns before
             // handing the stream to the planner, so named columns declared in the schema resolve
-            // against the emitted values. The conversion is a downstream operator on the shared
-            // raw stream, so the unrestricted toDataStream() view stays unaffected.
+            // against the emitted values.
             RowTypeInfo rowType = OutputTypeUtils.schemaToRowTypeInfo(schema);
             DataStream<Row> rowStream =
                     toDataStream()
@@ -294,27 +273,7 @@ public class RemoteExecutionEnvironment extends AgentsExecutionEnvironment {
 
         @Override
         public <V> Table toTable(TypeInformation<V> typeInformation) {
-            // Derive the physical schema from the declared type: fromDataStream reads the
-            // table structure off the typed stream's TypeInformation (a POJO's fields become
-            // columns). The type is applied by a downstream operator on the shared raw stream,
-            // so the unrestricted toDataStream() view is unaffected.
             return getTableEnvironment().fromDataStream(toDataStream(typeInformation));
-        }
-    }
-
-    /**
-     * Casts the unrestricted agent output objects to the type declared by a typed terminal. The
-     * elements are already instances of the declared type; the operator exists so the declared type
-     * is attached downstream of the shared raw stream rather than welded onto it.
-     */
-    private static final class OutputCaster<T> implements MapFunction<Object, T> {
-
-        private static final long serialVersionUID = 1L;
-
-        @Override
-        @SuppressWarnings("unchecked")
-        public T map(Object value) {
-            return (T) value;
         }
     }
 }
