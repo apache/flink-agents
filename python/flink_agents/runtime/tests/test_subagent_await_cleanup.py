@@ -21,6 +21,7 @@ import asyncio
 from concurrent.futures import CancelledError
 from threading import Event
 from typing import Any
+from unittest.mock import call, patch
 
 import pytest
 from pydantic import PrivateAttr
@@ -214,6 +215,51 @@ def test_internal_framework_fault_reaches_caller_without_tool_response(parallel,
         asyncio.run(process_tool_request(request, ctx))
     assert caught.value.__cause__ is ctx.fault
     assert ctx.sent_events == []
+
+
+def test_group_await_preserves_preparation_failure_during_cleanup():
+    fault = UncapturableException("provider unavailable")
+    ctx = _AwaitContext()
+    task = _FakeTask()
+    remote = _AsyncSetup()
+    deferred = _setup("deferred", "prepare", fault)
+    remote.on_action_prepared(task)
+    deferred.on_action_prepared(task)
+    a = _run(remote.submit(ctx, "", "s", "a"))
+    b = _run(deferred.submit(ctx, "", "s", "b"))
+    c = _run(remote.submit(ctx, "", "s", "c"))
+
+    with patch.object(
+        _AsyncSetup, "call_cancel_request", side_effect=[fault, None]
+    ) as cancel:
+        with pytest.raises(UncapturableException) as caught:
+            _run(a.combine(b, c))
+        assert caught.value is fault
+        assert cancel.call_args_list == [call("s", "a"), call("s", "c")]
+    remote.on_action_finishing(task)
+    deferred.on_action_finishing(task)
+
+
+def test_group_cancel_attempts_every_member_after_failure(caplog):
+    ctx = _AwaitContext()
+    task = _FakeTask()
+    remote = _AsyncSetup()
+    remote.on_action_prepared(task)
+    a, b, c = (_run(remote.submit(ctx, "", "s", name)) for name in ("a", "b", "c"))
+    first = RuntimeError("cancel a")
+    second = RuntimeError("cancel b")
+
+    with patch.object(
+        _AsyncSetup, "call_cancel_request", side_effect=[first, second, None]
+    ) as cancel:
+        with pytest.raises(RuntimeError) as caught:
+            a.combine(b, c).cancel()
+        assert caught.value is first
+        assert cancel.call_args_list == [call("s", "a"), call("s", "b"), call("s", "c")]
+    assert any(
+        record.exc_info and record.exc_info[1] is second for record in caplog.records
+    )
+    remote.on_action_finishing(task)
 
 
 class _PreparingAsyncSetup(_AsyncSetup):

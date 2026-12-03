@@ -38,6 +38,7 @@ import org.apache.flink.agents.api.subagent.SubagentSetup;
 import org.apache.flink.agents.plan.AgentConfiguration;
 import org.apache.flink.agents.plan.AgentPlan;
 import org.apache.flink.agents.plan.actions.Action;
+import org.apache.flink.agents.plan.exceptions.UncapturableException;
 import org.apache.flink.agents.runtime.operator.ActionExecutionOperator;
 import org.apache.flink.agents.runtime.operator.ActionExecutionOperatorFactory;
 import org.apache.flink.agents.runtime.utils.ToolCallTestModel;
@@ -45,11 +46,13 @@ import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.api.java.functions.KeySelector;
 import org.apache.flink.streaming.runtime.streamrecord.StreamRecord;
 import org.apache.flink.streaming.util.KeyedOneInputStreamOperatorTestHarness;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -98,6 +101,40 @@ public class SubagentAwaitCleanupTest {
         config.set(AgentExecutionOptions.PARALLEL_EXECUTION_ENABLED, false);
         config.set(AgentExecutionOptions.TOOL_CALL_ASYNC, parallel);
         config.set(AgentExecutionOptions.ASYNC_BATCH_PARALLELISM, 2);
+        assertActionFinishes(agent, config);
+    }
+
+    @Test
+    @Timeout(30)
+    void groupAwaitPreservesPreparationFailureDuringCleanup() throws Exception {
+        Agent agent = groupAgent("awaitGroup");
+        agent.addResource(
+                "deferred",
+                ResourceType.AGENT,
+                new ResourceDescriptor(DeferredSetup.class.getName(), Map.of("stage", "prepare")));
+        assertActionFinishes(agent, new AgentConfiguration());
+    }
+
+    @Test
+    @Timeout(30)
+    void groupCancelAttemptsEveryMemberAfterFailure() throws Exception {
+        assertActionFinishes(groupAgent("cancelGroup"), new AgentConfiguration());
+    }
+
+    private static Agent groupAgent(String action) throws Exception {
+        Agent agent = new Agent();
+        agent.addResource(
+                "remote",
+                ResourceType.AGENT,
+                new ResourceDescriptor(AsyncSetup.class.getName(), Map.of("stage", "result")));
+        agent.addAction(
+                new String[] {InputEvent.EVENT_TYPE},
+                SubagentAwaitCleanupTest.class.getMethod(action, Event.class, RunnerContext.class));
+        return agent;
+    }
+
+    private static void assertActionFinishes(Agent agent, AgentConfiguration config)
+            throws Exception {
         AgentPlan compiled = new AgentPlan(agent, config);
         Map<String, Action> actions = new LinkedHashMap<>(compiled.getActions());
         actions.remove("chat_model_action");
@@ -160,8 +197,39 @@ public class SubagentAwaitCleanupTest {
         ctx.sendEvent(new OutputEvent("handled"));
     }
 
+    public static void cancelGroup(Event event, RunnerContext ctx) throws Exception {
+        AsyncSetup remote = (AsyncSetup) ctx.getResource("remote", ResourceType.AGENT);
+        RuntimeException first = new IllegalStateException("cancel a");
+        RuntimeException second = new IllegalStateException("cancel b");
+        remote.cancelFailures = Map.of("a", first, "b", second);
+        var a = remote.submit(ctx, "", "s", "a");
+        var b = remote.submit(ctx, "", "s", "b");
+        var c = remote.submit(ctx, "", "s", "c");
+
+        assertThatThrownBy(() -> a.combine(b, c).cancel()).isSameAs(first);
+        assertThat(remote.cancellations).containsExactly("a", "b", "c");
+        assertThat(first.getSuppressed()).containsExactly(second);
+        ctx.sendEvent(new OutputEvent("handled"));
+    }
+
+    public static void awaitGroup(Event event, RunnerContext ctx) throws Exception {
+        AsyncSetup remote = (AsyncSetup) ctx.getResource("remote", ResourceType.AGENT);
+        DeferredSetup deferred = (DeferredSetup) ctx.getResource("deferred", ResourceType.AGENT);
+        var fault = UncapturableException.wrap(new IllegalStateException("provider unavailable"));
+        deferred.prepareFailure = fault;
+        remote.cancelFailures = Map.of("a", fault);
+        var a = remote.submit(ctx, "", "s", "a");
+        var b = deferred.submit(ctx, "", "s", "b");
+        var c = remote.submit(ctx, "", "s", "c");
+
+        assertThatThrownBy(() -> a.combine(b, c).awaitAll()).isSameAs(fault);
+        assertThat(remote.cancellations).containsExactly("a", "c");
+        ctx.sendEvent(new OutputEvent("handled"));
+    }
+
     public static class DeferredSetup extends BaseDeferredSubagentSetup {
         private final String stage;
+        private RuntimeException prepareFailure = new IllegalStateException("remote unavailable");
 
         public DeferredSetup(ResourceDescriptor descriptor, ResourceContext context) {
             super(descriptor, context);
@@ -172,7 +240,7 @@ public class SubagentAwaitCleanupTest {
         protected SubagentCall prepare(
                 RunnerContext ctx, Object prompt, String sessionId, String callId) {
             if (stage.equals("prepare")) {
-                throw new IllegalStateException("remote unavailable");
+                throw prepareFailure;
             }
             return () -> {
                 if (stage.equals("call")) {
@@ -185,6 +253,8 @@ public class SubagentAwaitCleanupTest {
 
     public static class AsyncSetup extends BaseAsyncSubagentSetup {
         private final String stage;
+        private final List<String> cancellations = new ArrayList<>();
+        private Map<String, RuntimeException> cancelFailures = Map.of();
 
         public AsyncSetup(ResourceDescriptor descriptor, ResourceContext context) {
             super(descriptor, context);
@@ -193,6 +263,15 @@ public class SubagentAwaitCleanupTest {
 
         @Override
         protected void callSubmitRequest(String sessionId, String callId, Object prompt) {}
+
+        @Override
+        protected void callCancelRequest(String sessionId, String callId) {
+            cancellations.add(callId);
+            RuntimeException failure = cancelFailures.get(callId);
+            if (failure != null) {
+                throw failure;
+            }
+        }
 
         @Override
         protected RunStatus callQueryStatus(String sessionId, String callId) {

@@ -1082,6 +1082,13 @@ sub-agent calls it submitted: <ids>`. Cancelling counts as resolving, and awaiti
 cancelled handle throws `CancellationException` in Java and raises `CancelledError` in
 Python.
 
+If preparation aborts a group wait, the framework tries to cancel unfinished
+calls. Even if a cancel hook fails, it releases the group's local handles and
+rethrows the preparation error.
+
+`group.cancel()` tries to cancel every member before rethrowing the first
+cancellation error, if any.
+
 {{< tabs "Cancel a Sub-agent Call" >}}
 
 {{< tab "Python" >}}
