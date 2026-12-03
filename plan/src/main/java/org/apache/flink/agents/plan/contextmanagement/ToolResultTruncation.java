@@ -50,13 +50,12 @@ import java.util.Map;
  * <p>The messages are those of the request. What a chat model adds when it prepares its request,
  * the messages of its bound prompt for example, is not seen here.
  */
-public final class ToolResultTruncation {
+final class ToolResultTruncation {
 
     private ToolResultTruncation() {}
 
     /** The messages to send for the stored {@code messages} of a request under {@code policy}. */
-    public static List<ChatMessage> apply(
-            List<ChatMessage> messages, ContextManagementPolicy policy) {
+    static List<ChatMessage> apply(List<ChatMessage> messages, ContextManagementPolicy policy) {
         Integer maxChars = policy.getToolResultMaxChars();
         if (maxChars == null) {
             return messages;

@@ -18,13 +18,12 @@
 
 package org.apache.flink.agents.api.chat.contextmanagement;
 
-import org.apache.flink.agents.api.agents.AgentExecutionOptions;
-import org.apache.flink.agents.api.configuration.ReadableConfiguration;
+import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonProperty;
 
 import javax.annotation.Nullable;
 
-import java.util.LinkedHashMap;
-import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -35,31 +34,32 @@ import java.util.Objects;
  * sent ({@link #getToolResultMaxChars()}). Only the messages sent to the model change; the
  * conversation the framework keeps for the request stays complete.
  *
- * <p>The default policy of an agent comes from the {@code context-management.*} execution options
- * ({@link #fromConfiguration}). A {@link org.apache.flink.agents.api.event.ChatRequestEvent} can
- * carry its own policy, which replaces the default as a whole for that request; {@link #disabled()}
- * switches context management off for the request.
+ * <p>The default policy of an agent comes from the {@link ContextManagementOptions}. A {@link
+ * org.apache.flink.agents.api.event.ChatRequestEvent} can carry its own policy, which replaces the
+ * default as a whole for that request; {@link #disabled()} switches context management off for the
+ * request.
+ *
+ * <p>As JSON a policy is an object of the fields that were set: {@code {"tool_result_max_chars":
+ * 8000}}, and {@code {}} for {@link #disabled()}.
  */
+@JsonInclude(JsonInclude.Include.NON_NULL)
 public final class ContextManagementPolicy {
-
-    /** Map form key of {@link #getToolResultMaxChars()}. */
-    public static final String TOOL_RESULT_MAX_CHARS = "tool_result_max_chars";
 
     /** The smallest accepted limit. It leaves room for the marker of a cut and text around it. */
     public static final int MIN_TOOL_RESULT_MAX_CHARS = 100;
 
-    private static final ContextManagementPolicy DISABLED =
-            new ContextManagementPolicy(null, TOOL_RESULT_MAX_CHARS);
+    private static final String TOOL_RESULT_MAX_CHARS = "tool_result_max_chars";
+
+    private static final ContextManagementPolicy DISABLED = new ContextManagementPolicy(null);
 
     @Nullable private final Integer toolResultMaxChars;
 
-    /**
-     * @param name what an error calls the limit: its map form key or its configuration key
-     */
-    private ContextManagementPolicy(@Nullable Integer toolResultMaxChars, String name) {
+    @JsonCreator(mode = JsonCreator.Mode.PROPERTIES)
+    private ContextManagementPolicy(
+            @JsonProperty(TOOL_RESULT_MAX_CHARS) @Nullable Integer toolResultMaxChars) {
         if (toolResultMaxChars != null && toolResultMaxChars < MIN_TOOL_RESULT_MAX_CHARS) {
             throw new IllegalArgumentException(
-                    name
+                    TOOL_RESULT_MAX_CHARS
                             + " must be at least "
                             + MIN_TOOL_RESULT_MAX_CHARS
                             + ", got "
@@ -78,90 +78,11 @@ public final class ContextManagementPolicy {
     }
 
     /**
-     * The policy declared by the {@code context-management.*} execution options, disabled when none
-     * of them is set.
-     *
-     * @throws IllegalArgumentException if a configured value is not an integer or is out of range,
-     *     named by its configuration key
-     */
-    public static ContextManagementPolicy fromConfiguration(ReadableConfiguration config) {
-        String key = AgentExecutionOptions.CONTEXT_MANAGEMENT_TOOL_RESULTS_MAX_CHARS.getKey();
-        Integer maxChars;
-        try {
-            maxChars = config.get(AgentExecutionOptions.CONTEXT_MANAGEMENT_TOOL_RESULTS_MAX_CHARS);
-        } catch (NumberFormatException e) {
-            throw new IllegalArgumentException(
-                    key
-                            + " must be an integer between "
-                            + MIN_TOOL_RESULT_MAX_CHARS
-                            + " and "
-                            + Integer.MAX_VALUE
-                            + ", got '"
-                            + config.getStr(key, null)
-                            + "'",
-                    e);
-        }
-        return new ContextManagementPolicy(maxChars, key);
-    }
-
-    /**
-     * Reads the map form written by {@link #toMap()}, which is how a chat request carries its
-     * policy. An entry with a null value is ignored.
-     *
-     * @throws IllegalArgumentException if the map has a key that is not a policy field, a value
-     *     that is not an integer, or a value out of range
-     */
-    public static ContextManagementPolicy fromMap(Map<String, ?> map) {
-        Integer maxChars = null;
-        for (Map.Entry<String, ?> entry : map.entrySet()) {
-            if (!TOOL_RESULT_MAX_CHARS.equals(entry.getKey())) {
-                throw new IllegalArgumentException(
-                        "Unknown context management policy field '"
-                                + entry.getKey()
-                                + "'; the only field is "
-                                + TOOL_RESULT_MAX_CHARS);
-            }
-            if (entry.getValue() != null) {
-                maxChars = integer(entry.getValue());
-            }
-        }
-        return new ContextManagementPolicy(maxChars, TOOL_RESULT_MAX_CHARS);
-    }
-
-    private static int integer(Object value) {
-        if (value instanceof Integer || value instanceof Long) {
-            long number = ((Number) value).longValue();
-            if (number == (int) number) {
-                return (int) number;
-            }
-        }
-        throw new IllegalArgumentException(
-                TOOL_RESULT_MAX_CHARS
-                        + " must be an integer between "
-                        + MIN_TOOL_RESULT_MAX_CHARS
-                        + " and "
-                        + Integer.MAX_VALUE
-                        + ", got "
-                        + value
-                        + " ("
-                        + value.getClass().getSimpleName()
-                        + ")");
-    }
-
-    /** The fields that were set, by their map form keys. Empty for {@link #disabled()}. */
-    public Map<String, Object> toMap() {
-        Map<String, Object> map = new LinkedHashMap<>();
-        if (toolResultMaxChars != null) {
-            map.put(TOOL_RESULT_MAX_CHARS, toolResultMaxChars);
-        }
-        return map;
-    }
-
-    /**
      * The most characters (Unicode code points) of one tool result that are sent to the model, or
      * {@code null} when tool results are sent in full. A longer result is cut in the middle.
      */
     @Nullable
+    @JsonProperty(TOOL_RESULT_MAX_CHARS)
     public Integer getToolResultMaxChars() {
         return toolResultMaxChars;
     }
@@ -180,7 +101,7 @@ public final class ContextManagementPolicy {
 
     @Override
     public String toString() {
-        return "ContextManagementPolicy" + toMap();
+        return "ContextManagementPolicy{toolResultMaxChars=" + toolResultMaxChars + "}";
     }
 
     /** Builder for {@link ContextManagementPolicy}. Every setting is off unless it is set. */
@@ -202,7 +123,7 @@ public final class ContextManagementPolicy {
          * @throws IllegalArgumentException if a value is out of range
          */
         public ContextManagementPolicy build() {
-            return new ContextManagementPolicy(toolResultMaxChars, TOOL_RESULT_MAX_CHARS);
+            return new ContextManagementPolicy(toolResultMaxChars);
         }
     }
 }

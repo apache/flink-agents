@@ -23,11 +23,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.agents.AgentExecutionOptions;
 import org.apache.flink.agents.api.agents.ReActLoopBudget;
 import org.apache.flink.agents.api.agents.ReActLoopBudgetOptions;
-import org.apache.flink.agents.api.chat.contextmanagement.ContextManagementPolicy;
 import org.apache.flink.agents.api.configuration.ConfigOption;
 import org.apache.flink.agents.api.configuration.DurationUtils;
 import org.apache.flink.agents.plan.AgentConfiguration;
 import org.apache.flink.agents.plan.AgentPlan;
+import org.apache.flink.agents.plan.contextmanagement.ContextManager;
 import org.apache.flink.agents.runtime.operator.ActionExecutionOperatorFactory;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.api.java.functions.KeySelector;
@@ -230,7 +230,7 @@ public class CompileUtils {
 
         // Reading the agent's default context management policy applies its rules, so a value
         // that is out of range fails the submission, not the first chat request.
-        ContextManagementPolicy.fromConfiguration(config);
+        ContextManager.defaultPolicy(config);
     }
 
     private static long checkedMillis(ConfigOption<Duration> option, Duration duration) {

@@ -400,7 +400,7 @@ def _build_chat_request_event_with_context_management() -> ChatRequestEvent:
         model="test-model",
         messages=[ChatMessage.of(MessageRole.USER, "hello world")],
     )
-    # The map form of the policy, as a request of a Java agent carries it.
+    # The policy as a mapping, as a request of a Java agent carries it.
     event.set_attr("context_management", dict(_SNAPSHOT_POLICY))
     return _force_id(event, _FIXED_EVENT_ID)
 

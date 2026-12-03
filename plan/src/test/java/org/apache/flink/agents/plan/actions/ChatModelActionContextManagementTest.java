@@ -19,8 +19,8 @@
 package org.apache.flink.agents.plan.actions;
 
 import org.apache.flink.agents.api.Event;
-import org.apache.flink.agents.api.agents.AgentExecutionOptions;
 import org.apache.flink.agents.api.agents.ReActLoopBudget;
+import org.apache.flink.agents.api.chat.contextmanagement.ContextManagementOptions;
 import org.apache.flink.agents.api.chat.contextmanagement.ContextManagementPolicy;
 import org.apache.flink.agents.api.chat.messages.ChatMessage;
 import org.apache.flink.agents.api.chat.messages.ChatResult;
@@ -28,6 +28,16 @@ import org.apache.flink.agents.api.chat.messages.ToolCallBlock;
 import org.apache.flink.agents.api.chat.messages.ToolResultBlock;
 import org.apache.flink.agents.api.chat.model.BaseChatModelConnection;
 import org.apache.flink.agents.api.chat.model.BaseChatModelSetup;
+import org.apache.flink.agents.api.chat.model.routing.CustomRoutingExecutor;
+import org.apache.flink.agents.api.chat.model.routing.Escalation;
+import org.apache.flink.agents.api.chat.model.routing.QualityContext;
+import org.apache.flink.agents.api.chat.model.routing.QualitySignal;
+import org.apache.flink.agents.api.chat.model.routing.QualitySignals;
+import org.apache.flink.agents.api.chat.model.routing.QualityVerdict;
+import org.apache.flink.agents.api.chat.model.routing.RoutingContext;
+import org.apache.flink.agents.api.chat.model.routing.RoutingDecision;
+import org.apache.flink.agents.api.chat.model.routing.RoutingStrategy;
+import org.apache.flink.agents.api.chat.model.routing.Strategies;
 import org.apache.flink.agents.api.event.ChatRequestEvent;
 import org.apache.flink.agents.api.event.ToolRequestEvent;
 import org.apache.flink.agents.api.event.ToolResponseEvent;
@@ -39,6 +49,7 @@ import org.apache.flink.agents.plan.AgentConfiguration;
 import org.apache.flink.agents.plan.ChatFixtures;
 import org.apache.flink.agents.plan.actions.ChatModelActionRoutingTest.FakeChatModel;
 import org.apache.flink.agents.plan.actions.ChatModelActionRoutingTest.FakeRunnerContext;
+import org.apache.flink.agents.plan.routing.ModelRouter;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -46,6 +57,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import static org.apache.flink.agents.api.chat.model.routing.ModelRouter.of;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
@@ -53,8 +65,9 @@ import static org.mockito.Mockito.mock;
 /**
  * Tests which {@link ContextManagementPolicy} {@link ChatModelAction} applies to a request: the
  * agent's default policy, or the one the request carries. And what it applies the policy to: the
- * conversation of the request, not the messages a chat model adds from its bound prompt. How a
- * result is cut is covered by {@code ToolResultTruncationTest}.
+ * conversation of the request, not the messages a chat model adds from its bound prompt. And when:
+ * before the route of the request is resolved. How a result is cut is covered by {@code
+ * ToolResultTruncationTest}.
  */
 class ChatModelActionContextManagementTest {
 
@@ -109,15 +122,7 @@ class ChatModelActionContextManagementTest {
     @Test
     void aResultInTheMessagesOfARequestIsCutAndStoredInFull() throws Exception {
         limitToolResults(100);
-        // A request that continues a conversation in which a tool was called before.
-        ChatRequestEvent request =
-                new ChatRequestEvent(
-                        "test-model",
-                        List.of(
-                                ChatMessage.user("question"),
-                                calling("call-0", "search"),
-                                resultOf("call-0"),
-                                ChatMessage.user("and now?")));
+        ChatRequestEvent request = continuedRequest("test-model");
 
         ChatModelAction.processChatRequestOrToolResponse(request, ctx);
 
@@ -217,13 +222,133 @@ class ChatModelActionContextManagementTest {
         assertThat(result(promptModel.sent.get(7))).isEqualTo(RESULT_CUT_TO_100);
     }
 
+    @Test
+    void aRouterDecidesOnTheMessagesItsCandidatesAreSent() throws Exception {
+        List<List<ChatMessage>> bigInputs = new ArrayList<>();
+        List<List<ChatMessage>> smallInputs = new ArrayList<>();
+        // The strategy selects big, which fails, so the request falls back to small.
+        FakeRunnerContext routed =
+                new FakeRunnerContext(
+                                new ModelRouter(
+                                        of("small", "big")
+                                                .strategy(
+                                                        Strategies.custom(RecordingStrategy.class))
+                                                .defaultModel("small")
+                                                .fallback(true)
+                                                .build(),
+                                        null))
+                        .register("big", recording(bigInputs, new RuntimeException("big is down")))
+                        .register("small", recording(smallInputs, ChatFixtures.response("done")));
+        limitToolResults(routed, 100);
+        RecordingStrategy.decidedOn = null;
+
+        ChatModelAction.processChatRequestOrToolResponse(continuedRequest("router"), routed);
+
+        // The strategy decided on the cut result, and both candidates were sent those messages.
+        List<ChatMessage> decidedOn = RecordingStrategy.decidedOn;
+        assertThat(result(decidedOn.get(2))).isEqualTo(RESULT_CUT_TO_100);
+        assertThat(bigInputs)
+                .isNotEmpty()
+                .allSatisfy(sent -> assertThat(sent).isEqualTo(decidedOn));
+        assertThat(smallInputs).containsExactly(decidedOn);
+    }
+
+    @Test
+    void anEscalationSendsTheNextTierTheSameMessages() throws Exception {
+        List<List<ChatMessage>> smallInputs = new ArrayList<>();
+        List<List<ChatMessage>> bigInputs = new ArrayList<>();
+        // The signal rejects the answer of small, so the request moves up to big.
+        FakeRunnerContext routed =
+                new FakeRunnerContext(
+                                new ModelRouter(
+                                        of("small", "big")
+                                                .escalation(
+                                                        Escalation.tiers("small", "big")
+                                                                .when(
+                                                                        QualitySignals.custom(
+                                                                                RecordingSignal
+                                                                                        .class)))
+                                                .build(),
+                                        null))
+                        .register("small", recording(smallInputs, ChatFixtures.response("weak")))
+                        .register("big", recording(bigInputs, ChatFixtures.response("done")));
+        limitToolResults(routed, 100);
+        RecordingSignal.judged.clear();
+
+        ChatModelAction.processChatRequestOrToolResponse(continuedRequest("router"), routed);
+
+        assertThat(smallInputs).hasSize(1);
+        assertThat(result(smallInputs.get(0).get(2))).isEqualTo(RESULT_CUT_TO_100);
+        assertThat(bigInputs).containsExactly(smallInputs.get(0));
+        // The signal judged the answer of small against the messages small was sent.
+        assertThat(RecordingSignal.judged.get(0)).isEqualTo(smallInputs.get(0));
+    }
+
+    /** A routing strategy that records the messages it decides on, and selects {@code big}. */
+    public static class RecordingStrategy implements CustomRoutingExecutor {
+        static List<ChatMessage> decidedOn;
+
+        public RecordingStrategy() {}
+
+        @Override
+        public RoutingDecision route(RoutingStrategy strategy, RoutingContext context) {
+            decidedOn = context.getMessages();
+            return RoutingDecision.builder("big").build();
+        }
+    }
+
+    /** A quality signal that records the messages of each answer, and rejects "weak". */
+    public static final class RecordingSignal implements QualitySignal {
+        static final List<List<ChatMessage>> judged = new ArrayList<>();
+
+        @Override
+        public QualityVerdict evaluate(QualityContext context) {
+            judged.add(context.getMessages());
+            return "weak".equals(context.getResponse().getText())
+                    ? QualityVerdict.escalate("weak answer")
+                    : QualityVerdict.accept();
+        }
+    }
+
+    /** A model that records what it is sent, then fails or answers with {@code outcome}. */
+    private static BaseChatModelSetup recording(List<List<ChatMessage>> inputs, Object outcome) {
+        return new FakeChatModel() {
+            @Override
+            public ChatResult chat(
+                    List<ChatMessage> messages,
+                    Map<String, Object> promptArgs,
+                    Map<String, Object> modelParams) {
+                inputs.add(messages);
+                if (outcome instanceof RuntimeException) {
+                    throw (RuntimeException) outcome;
+                }
+                return (ChatResult) outcome;
+            }
+        };
+    }
+
     private void limitToolResults(int maxChars) {
+        limitToolResults(ctx, maxChars);
+    }
+
+    private static void limitToolResults(FakeRunnerContext ctx, int maxChars) {
         ((AgentConfiguration) ctx.getConfig())
-                .set(AgentExecutionOptions.CONTEXT_MANAGEMENT_TOOL_RESULTS_MAX_CHARS, maxChars);
+                .set(ContextManagementOptions.TOOL_RESULTS_MAX_CHARS, maxChars);
     }
 
     private static ChatRequestEvent request() {
         return new ChatRequestEvent("test-model", List.of(ChatMessage.user("question")));
+    }
+
+    /** A request that continues a conversation in which a tool was called before. */
+    private static ChatRequestEvent continuedRequest(String model) {
+        return new ChatRequestEvent(
+                model,
+                List.of(
+                        ChatMessage.user("question"),
+                        calling("call-0", "search"),
+                        resultOf("call-0"),
+                        ChatMessage.user("and now?")));
     }
 
     /** A request whose loop budget admits one turn. */

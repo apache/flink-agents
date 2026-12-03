@@ -49,8 +49,8 @@ class ChatRequestEvent(Event):
         to messages or prompt arguments. Omitted when unset.
 
     A request that a Java agent sent can carry a ``context_management`` attribute,
-    the map form of its context management policy. It is kept as it is. The
-    built-in chat action of Python agents does not apply it yet.
+    its context management policy as a mapping. It is kept as it is. The built-in
+    chat action of Python agents does not apply it yet.
     """
 
     EVENT_TYPE: ClassVar[str] = "_chat_request_event"

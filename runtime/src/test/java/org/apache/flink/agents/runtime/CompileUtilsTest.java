@@ -19,6 +19,7 @@ package org.apache.flink.agents.runtime;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.agents.AgentExecutionOptions;
+import org.apache.flink.agents.api.chat.contextmanagement.ContextManagementOptions;
 import org.apache.flink.agents.api.configuration.AgentConfigOptions;
 import org.apache.flink.agents.api.configuration.DurationUtils;
 import org.apache.flink.agents.plan.AgentConfiguration;
@@ -270,7 +271,7 @@ public class CompileUtilsTest {
     @Test
     void connectToAgentRejectsAContextManagementOptionOutOfRange() throws Exception {
         AgentConfiguration config = new AgentConfiguration();
-        config.set(AgentExecutionOptions.CONTEXT_MANAGEMENT_TOOL_RESULTS_MAX_CHARS, 10);
+        config.set(ContextManagementOptions.TOOL_RESULTS_MAX_CHARS, 10);
         String json =
                 new ObjectMapper()
                         .writeValueAsString(

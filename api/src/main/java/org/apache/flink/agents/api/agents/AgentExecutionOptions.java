@@ -124,11 +124,4 @@ public class AgentExecutionOptions {
                             "short-term-memory.state-ttl.visibility",
                             ShortTermMemoryTtlVisibility.class,
                             ShortTermMemoryTtlVisibility.NEVER_RETURN_EXPIRED);
-
-    /**
-     * The most characters of one tool result that the built-in chat action sends to the model; a
-     * longer result is cut in the middle. At least 100. Unset by default: results are sent in full.
-     */
-    public static final ConfigOption<Integer> CONTEXT_MANAGEMENT_TOOL_RESULTS_MAX_CHARS =
-            new ConfigOption<>("context-management.tool-results.max-chars", Integer.class, null);
 }

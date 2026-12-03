@@ -648,33 +648,62 @@ class BuiltInEventsTest {
     }
 
     @Test
-    void aChatRequestCarriesItsContextManagementPolicyAsItsMapForm() throws Exception {
+    void aChatRequestCarriesItsContextManagementPolicy() throws Exception {
         ContextManagementPolicy limit =
                 ContextManagementPolicy.builder().toolResultMaxChars(2000).build();
-        // A disabled policy is an empty map. That is not a request without a policy: the restored
-        // request still switches the agent's default policy off.
-        for (ContextManagementPolicy policy : List.of(limit, ContextManagementPolicy.disabled())) {
+        // A disabled policy is an empty object in JSON. That is not a request without a policy:
+        // the restored request still switches the agent's default policy off.
+        Map<ContextManagementPolicy, String> jsonForms =
+                Map.of(
+                        limit,
+                        "{\"tool_result_max_chars\":2000}",
+                        ContextManagementPolicy.disabled(),
+                        "{}");
+        for (Map.Entry<ContextManagementPolicy, String> form : jsonForms.entrySet()) {
+            ContextManagementPolicy policy = form.getKey();
             ChatRequestEvent request = chatRequest().withContextManagement(policy);
+            assertThat(request.getAttr("context_management")).isSameAs(policy);
 
-            assertThat(request.getAttr("context_management")).isEqualTo(policy.toMap());
-            Event restored = Event.fromJson(MAPPER.writeValueAsString(request));
+            String json = MAPPER.writeValueAsString(request);
+            assertThat(json).contains("\"context_management\":" + form.getValue());
+            Event restored = Event.fromJson(json);
+            // The restored attribute is the policy again, not its serialized map.
+            assertThat(restored.getAttr("context_management")).isEqualTo(policy);
             assertThat(((ChatRequestEvent) restored).getContextManagement()).isEqualTo(policy);
         }
 
-        // A request without a policy has no such attribute.
+        // A request without a policy has no such attribute, and is restored without one. So is
+        // a request whose attribute is null in JSON.
         ChatRequestEvent request =
                 chatRequest().withContextManagement(limit).withContextManagement(null);
         assertThat(request.getContextManagement()).isNull();
         assertThat(request.getAttributes()).doesNotContainKey("context_management");
+        String json = MAPPER.writeValueAsString(request);
+        for (String withoutPolicy :
+                List.of(
+                        json,
+                        json.replace("\"model\":", "\"context_management\":null,\"model\":"))) {
+            Event restored = Event.fromJson(withoutPolicy);
+            assertThat(((ChatRequestEvent) restored).getContextManagement()).isNull();
+        }
     }
 
     @Test
     void fromJsonRejectsChatRequestWithAContextManagementThatIsNotAPolicy() {
         Map<String, String> reasons =
                 Map.of(
-                        "\"off\"", "Attribute 'context_management'",
+                        "\"off\"", "Cannot construct instance",
                         "{\"tool_result_max_chars\":50}", "must be at least 100, got 50",
-                        "{\"max_chars\":2000}", "Unknown context management policy field");
+                        "{\"max_chars\":2000}", "Unrecognized field \"max_chars\"",
+                        // Not integers. Jackson reads the first two as 2000, and the next three as
+                        // a field that is not set, unless it is told not to.
+                        "{\"tool_result_max_chars\":\"2000\"}", "Cannot coerce String value",
+                        "{\"tool_result_max_chars\":2000.7}", "Cannot coerce Floating-point",
+                        "{\"tool_result_max_chars\":\"\"}", "Cannot coerce empty String",
+                        "{\"tool_result_max_chars\":\" \"}", "Cannot coerce blank String",
+                        "{\"tool_result_max_chars\":\"\\t\"}", "Cannot coerce blank String",
+                        "{\"tool_result_max_chars\":true}", "from Boolean value",
+                        "{\"tool_result_max_chars\":5000000000}", "out of range of int");
         reasons.forEach(
                 (notAPolicy, reason) ->
                         assertThatThrownBy(
@@ -686,17 +715,32 @@ class BuiltInEventsTest {
                                                                 + "\"context_management\":"
                                                                 + notAPolicy
                                                                 + "}}"))
+                                .as(notAPolicy)
                                 .isInstanceOf(IllegalArgumentException.class)
                                 .hasMessageContaining(
                                         "Malformed built-in event of type '_chat_request_event'")
+                                .hasStackTraceContaining(
+                                        "Attribute 'context_management' of a ChatRequestEvent is"
+                                                + " not a ContextManagementPolicy")
                                 .hasStackTraceContaining(reason));
 
-        // Set in process as something else than the map form, it is rejected where it is read.
+        // Set in process as its serialized map, the attribute is read as the policy. Set as
+        // something else, it is rejected where it is read.
         ChatRequestEvent request = chatRequest();
-        request.setAttr("context_management", ContextManagementPolicy.disabled());
+        request.setAttr("context_management", Map.of("tool_result_max_chars", 2000));
+        assertThat(request.getContextManagement())
+                .isEqualTo(ContextManagementPolicy.builder().toolResultMaxChars(2000).build());
+        request.setAttr("context_management", "off");
         assertThatThrownBy(request::getContextManagement)
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("must be the map form of a ContextManagementPolicy");
+                .hasMessageContaining("is not a ContextManagementPolicy");
+        // The message gives the reason, without the source location Jackson appends.
+        request.setAttr("context_management", Map.of("tool_result_max_chars", 50));
+        assertThatThrownBy(request::getContextManagement)
+                .hasMessage(
+                        "Attribute 'context_management' of a ChatRequestEvent is not a"
+                                + " ContextManagementPolicy: tool_result_max_chars must be at"
+                                + " least 100, got 50");
     }
 
     @Test

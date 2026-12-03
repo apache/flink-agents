@@ -21,7 +21,11 @@ package org.apache.flink.agents.api.event;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.cfg.CoercionAction;
+import com.fasterxml.jackson.databind.cfg.CoercionInputShape;
+import com.fasterxml.jackson.databind.type.LogicalType;
 import org.apache.flink.agents.api.Event;
 import org.apache.flink.agents.api.agents.ReActLoopBudget;
 import org.apache.flink.agents.api.chat.contextmanagement.ContextManagementPolicy;
@@ -46,12 +50,32 @@ public class ChatRequestEvent extends Event {
     private static final String CONTEXT_MANAGEMENT = "context_management";
 
     /**
+     * Reads a {@link ContextManagementPolicy} strictly: a string or a fraction is not taken for the
+     * integer it could be converted to, and an empty string is not taken for a field that is not
+     * set.
+     */
+    private static final ObjectMapper POLICY_MAPPER =
+            JacksonMapperFactory.builder()
+                    .withCoercionConfig(
+                            LogicalType.Integer,
+                            config ->
+                                    config.setCoercion(
+                                                    CoercionInputShape.String, CoercionAction.Fail)
+                                            .setCoercion(
+                                                    CoercionInputShape.EmptyString,
+                                                    CoercionAction.Fail)
+                                            .setCoercion(
+                                                    CoercionInputShape.Float, CoercionAction.Fail))
+                    .build();
+
+    /**
      * The fixed cross-language attribute schema for this event: {@code model} and {@code messages}
      * are required, {@code prompt_args}, {@code output_schema}, {@code user_context}, {@code
      * budget}, and {@code context_management} are optional, and no other attribute is allowed.
      * {@link #fromEvent} enforces it at the JSON boundary. {@code user_context} is
      * application-defined data propagated to the response; it is not part of the prompt. {@code
-     * context_management} is the map form of the {@link ContextManagementPolicy} of this request.
+     * context_management} is the {@link ContextManagementPolicy} of this request, or its serialized
+     * map.
      */
     private static final List<BuiltInAttribute> ATTRIBUTE_SCHEMA =
             List.of(
@@ -65,7 +89,7 @@ public class ChatRequestEvent extends Event {
                     BuiltInAttribute.optionalUntyped("output_schema"),
                     BuiltInAttribute.optional(UserDefinedContext.ATTRIBUTE, Map.class),
                     BuiltInAttribute.optionalUntyped("budget"),
-                    BuiltInAttribute.optional(CONTEXT_MANAGEMENT, Map.class));
+                    BuiltInAttribute.optionalUntyped(CONTEXT_MANAGEMENT));
 
     public ChatRequestEvent(
             String model,
@@ -137,8 +161,11 @@ public class ChatRequestEvent extends Event {
         if (budget instanceof Map) {
             attributes.put("budget", MAPPER.convertValue(budget, ReActLoopBudget.class));
         }
-        // Rejects a context_management that is not a policy where the event is built.
-        policyOf(attributes.get(CONTEXT_MANAGEMENT));
+        Object policy = attributes.get(CONTEXT_MANAGEMENT);
+        if (policy != null) {
+            // Rejects a context_management that is not a policy where the event is built.
+            attributes.put(CONTEXT_MANAGEMENT, policyOf(policy));
+        }
         return attributes;
     }
 
@@ -211,7 +238,7 @@ public class ChatRequestEvent extends Event {
         if (policy == null) {
             getAttributes().remove(CONTEXT_MANAGEMENT);
         } else {
-            setAttr(CONTEXT_MANAGEMENT, policy.toMap());
+            setAttr(CONTEXT_MANAGEMENT, policy);
         }
         return this;
     }
@@ -220,7 +247,7 @@ public class ChatRequestEvent extends Event {
      * Returns the policy set on this request, or {@code null} when the request uses the agent's
      * default policy.
      *
-     * @throws IllegalArgumentException if the attribute is not the map form of a policy
+     * @throws IllegalArgumentException if the attribute is not a policy or its serialized map
      */
     @JsonIgnore
     @Nullable
@@ -228,18 +255,27 @@ public class ChatRequestEvent extends Event {
         return policyOf(getAttr(CONTEXT_MANAGEMENT));
     }
 
+    /** The policy an attribute value stands for: the policy itself, or its serialized map. */
     @Nullable
-    @SuppressWarnings("unchecked")
-    private static ContextManagementPolicy policyOf(@Nullable Object mapForm) {
-        if (mapForm == null) {
-            return null;
+    private static ContextManagementPolicy policyOf(@Nullable Object value) {
+        if (value == null || value instanceof ContextManagementPolicy) {
+            return (ContextManagementPolicy) value;
         }
-        if (!(mapForm instanceof Map)) {
+        try {
+            return POLICY_MAPPER.convertValue(value, ContextManagementPolicy.class);
+        } catch (IllegalArgumentException e) {
+            // The reason without the source location Jackson appends to its message.
+            Throwable root = e;
+            while (root.getCause() != null) {
+                root = root.getCause();
+            }
             throw new IllegalArgumentException(
-                    "Attribute 'context_management' of a ChatRequestEvent must be the map form of a"
-                            + " ContextManagementPolicy, got "
-                            + mapForm.getClass().getName());
+                    "Attribute 'context_management' of a ChatRequestEvent is not a"
+                            + " ContextManagementPolicy: "
+                            + (root instanceof JsonProcessingException
+                                    ? ((JsonProcessingException) root).getOriginalMessage()
+                                    : root.getMessage()),
+                    e);
         }
-        return ContextManagementPolicy.fromMap((Map<String, Object>) mapForm);
     }
 }

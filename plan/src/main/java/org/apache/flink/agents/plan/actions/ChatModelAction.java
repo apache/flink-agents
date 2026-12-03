@@ -40,7 +40,7 @@ import org.apache.flink.agents.api.tools.ToolResponse;
 import org.apache.flink.agents.api.trace.ExecutionReporter;
 import org.apache.flink.agents.api.trace.ExecutionReporters;
 import org.apache.flink.agents.plan.JavaFunction;
-import org.apache.flink.agents.plan.contextmanagement.ToolResultTruncation;
+import org.apache.flink.agents.plan.contextmanagement.ContextManager;
 import org.apache.flink.agents.plan.routing.ModelRoutingExecutionException;
 import org.apache.flink.agents.plan.routing.ModelRoutingExecutor;
 import org.apache.flink.agents.plan.routing.ModelRoutingResolver;
@@ -103,11 +103,13 @@ import static org.apache.flink.agents.api.agents.Agent.STRUCTURED_OUTPUT;
  *
  * <h2>Context management</h2>
  *
- * <p>Before a model call the request's {@link ContextManagementPolicy} is applied to the stored
- * conversation: the policy the {@link ChatRequestEvent} carries, otherwise the agent's default
- * policy from the {@code context-management.*} options. The policy changes what the model is sent,
- * see {@link ToolResultTruncation}; the stored conversation is kept complete. A request's own
- * policy is saved in the tool-request context, so the calls that follow a tool round apply it too.
+ * <p>Before the route of a request is resolved and a model is called, the request's {@link
+ * ContextManagementPolicy} is applied to the stored conversation: the policy the {@link
+ * ChatRequestEvent} carries, otherwise the agent's default policy from the {@code
+ * context-management.*} options. {@link ContextManager} decides what the policy makes of the
+ * messages. The router, the selected model and every fallback or escalation candidate are given the
+ * same processed messages; the stored conversation is kept complete. A request's own policy is
+ * saved in the tool-request context, so the calls that follow a tool round apply it too.
  */
 public class ChatModelAction {
     private static final Logger LOG = LoggerFactory.getLogger(ChatModelAction.class);
@@ -119,7 +121,7 @@ public class ChatModelAction {
     /** Sensory-memory key for the chat request's user context. Matches the event attribute. */
     private static final String USER_CONTEXT = "user_context";
 
-    /** Tool-request context key for the request's policy, in its map form as on the event. */
+    /** Tool-request context key for the request's policy. */
     private static final String CONTEXT_MANAGEMENT = "context_management";
 
     private static final String OUTPUT_SCHEMA = "outputSchema";
@@ -195,7 +197,7 @@ public class ChatModelAction {
             context.put(USER_CONTEXT, userContext);
         }
         if (requestPolicy != null) {
-            context.put(CONTEXT_MANAGEMENT, requestPolicy.toMap());
+            context.put(CONTEXT_MANAGEMENT, requestPolicy);
         }
         toolRequestEventContext.put(toolRequestEventId, context);
         sensoryMem.set(TOOL_REQUEST_EVENT_CONTEXT, toolRequestEventContext);
@@ -331,10 +333,30 @@ public class ChatModelAction {
         return true;
     }
 
+    /**
+     * The messages a model is sent for the stored {@code messages} of a request: its own policy,
+     * otherwise the agent's default policy, applied to them.
+     */
+    private static List<ChatMessage> manageContext(
+            List<ChatMessage> messages,
+            @Nullable ContextManagementPolicy requestPolicy,
+            RunnerContext ctx) {
+        return ContextManager.apply(
+                messages,
+                requestPolicy != null
+                        ? requestPolicy
+                        : ContextManager.defaultPolicy(ctx.getConfig()));
+    }
+
+    /**
+     * @param messages the stored conversation of the request
+     * @param sentMessages what {@link #manageContext} made of {@code messages}
+     */
     private static void chat(
             UUID initialRequestId,
             ResolvedModelRoute route,
             List<ChatMessage> messages,
+            List<ChatMessage> sentMessages,
             Map<String, Object> promptArgs,
             @Nullable Object outputSchema,
             @Nullable Map<String, Object> userContext,
@@ -342,12 +364,6 @@ public class ChatModelAction {
             RunnerContext ctx,
             @Nullable String reason)
             throws Exception {
-        ContextManagementPolicy policy =
-                requestPolicy != null
-                        ? requestPolicy
-                        : ContextManagementPolicy.fromConfiguration(ctx.getConfig());
-        List<ChatMessage> sentMessages = ToolResultTruncation.apply(messages, policy);
-
         // The routing layer owns the attempts: the strategy's pick, fallback after a failure,
         // escalation after a rejected answer, and the routing events and metrics. This action
         // processes the one answer it accepted.
@@ -505,13 +521,15 @@ public class ChatModelAction {
         ReActLoopBudgetUtils.initialize(ctx, event);
         String reason = ReActLoopBudgetUtils.tryStartTurn(ctx, event.getId());
         if (handleHardLimitExceeded(event.getId(), reason, event.getUserContext(), ctx)) return;
+        // Applied before routing: the router decides on what the model will be sent.
+        List<ChatMessage> sentMessages = manageContext(event.getMessages(), requestPolicy, ctx);
         ResolvedModelRoute selection;
         try {
             selection =
                     ModelRoutingResolver.resolve(
                             event.getId(),
                             event.getModel(),
-                            event.getMessages(),
+                            sentMessages,
                             event.getPromptArgs(),
                             ctx);
         } catch (ModelRoutingResolver.RoutingFailure e) {
@@ -522,6 +540,7 @@ public class ChatModelAction {
                 event.getId(),
                 selection,
                 event.getMessages(),
+                sentMessages,
                 event.getPromptArgs(),
                 event.getOutputSchema(),
                 event.getUserContext(),
@@ -544,7 +563,8 @@ public class ChatModelAction {
                 (Map<String, Object>) context.getOrDefault(PROMPT_ARGS, Map.of());
         Object outputSchema = context.get(OUTPUT_SCHEMA);
         Map<String, Object> userContext = (Map<String, Object>) context.get(USER_CONTEXT);
-        Map<String, Object> requestPolicy = (Map<String, Object>) context.get(CONTEXT_MANAGEMENT);
+        ContextManagementPolicy requestPolicy =
+                (ContextManagementPolicy) context.get(CONTEXT_MANAGEMENT);
 
         Map<String, ToolResponse> responses = event.getResponses();
         Map<String, Boolean> success = event.getSuccess();
@@ -565,6 +585,7 @@ public class ChatModelAction {
 
         String reason = ReActLoopBudgetUtils.tryStartTurn(ctx, initialRequestId);
         if (handleHardLimitExceeded(initialRequestId, reason, userContext, ctx)) return;
+        List<ChatMessage> sentMessages = manageContext(messages, requestPolicy, ctx);
         // Tool rounds reuse the already-selected concrete model (no re-routing). If the initial
         // request was routed, its metadata block waits where the routing layer saved it and is
         // attached when this loop produces its final response. A tiered request keeps its
@@ -574,10 +595,11 @@ public class ChatModelAction {
                 ModelRoutingExecutor.resolveRouteAfterToolCalls(
                         sensoryMem, initialRequestId, model, ctx),
                 messages,
+                sentMessages,
                 promptArgs,
                 outputSchema,
                 userContext,
-                requestPolicy == null ? null : ContextManagementPolicy.fromMap(requestPolicy),
+                requestPolicy,
                 ctx,
                 reason);
     }

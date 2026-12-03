@@ -54,7 +54,7 @@ configuration file.
 ```java
 Configuration config = agentsEnv.getConfig();
 // Cut tool results that are longer than 4000 characters.
-config.set(AgentExecutionOptions.CONTEXT_MANAGEMENT_TOOL_RESULTS_MAX_CHARS, 4000);
+config.set(ContextManagementOptions.TOOL_RESULTS_MAX_CHARS, 4000);
 ```
 {{< /tab >}}
 {{< tab "YAML" >}}
@@ -141,7 +141,7 @@ xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
   are, so a request whose other messages exceed the model's context window still
   fails.
 - With a [model router]({{< ref "docs/development/calling-llms/model_routing" >}}),
-  every candidate of a model call is sent the same messages, and the quality signals
-  of an escalation judge an answer by them. The router decides from the stored
-  conversation, before the policy is applied, so it sees more than the selected
-  model is sent.
+  the policy is applied before the route is resolved. The routing strategy decides
+  on the messages the model will be sent, every candidate of a model call is sent
+  the same messages, and the quality signals of an escalation judge an answer by
+  them. A strategy that routes by a tool result sees the cut result.
