@@ -19,12 +19,10 @@ package org.apache.flink.agents.plan;
 
 import pemja.core.PythonInterpreter;
 
-import java.io.Serializable;
 import java.util.Objects;
 
 /** Represent a Python function. */
-public class PythonFunction implements Function, Serializable {
-    private static final long serialVersionUID = 1L;
+public class PythonFunction implements Function {
     private static final String CALL_PYTHON_FUNCTION = "function.call_python_function";
 
     private final String module;

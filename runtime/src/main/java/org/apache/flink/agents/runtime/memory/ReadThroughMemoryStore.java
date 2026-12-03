@@ -17,7 +17,6 @@
  */
 package org.apache.flink.agents.runtime.memory;
 
-import org.apache.flink.agents.runtime.utils.SerializableStateSerializer;
 import org.apache.flink.api.common.serialization.SerializerConfigImpl;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.api.common.typeutils.TypeSerializer;
@@ -28,20 +27,13 @@ import org.apache.flink.api.common.typeutils.TypeSerializer;
  */
 public final class ReadThroughMemoryStore extends IsolatedCachedMemoryStore {
     private final CachedMemoryStore parent;
-    private final TypeSerializer<MemoryObjectImpl.MemoryItem> serializer;
+    private final TypeSerializer<MemoryObjectImpl.MemoryItem> serializer =
+            TypeInformation.of(MemoryObjectImpl.MemoryItem.class)
+                    .createSerializer(new SerializerConfigImpl());
     private boolean cleared;
 
     public ReadThroughMemoryStore(CachedMemoryStore parent) {
-        this(parent, false);
-    }
-
-    ReadThroughMemoryStore(CachedMemoryStore parent, boolean serializableState) {
         this.parent = parent;
-        this.serializer =
-                serializableState
-                        ? new SerializableStateSerializer<>()
-                        : TypeInformation.of(MemoryObjectImpl.MemoryItem.class)
-                                .createSerializer(new SerializerConfigImpl());
     }
 
     @Override

@@ -21,7 +21,6 @@ import org.apache.flink.agents.api.Event;
 import org.apache.flink.agents.api.context.TimerMode;
 import org.apache.flink.agents.api.trace.TraceContext;
 import org.apache.flink.agents.runtime.utils.RuntimeIdentity;
-import org.apache.flink.agents.runtime.utils.SerializableStateSerializer;
 import org.apache.flink.api.common.serialization.SerializerConfigImpl;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.api.common.typeutils.TypeSerializer;
@@ -29,13 +28,11 @@ import org.apache.flink.core.memory.DataInputDeserializer;
 import org.apache.flink.core.memory.DataOutputSerializer;
 import org.apache.flink.streaming.api.TimeDomain;
 
-import java.io.Serializable;
 import java.util.Arrays;
 import java.util.Objects;
 
 /** An ordered Action effect. Relative times are resolved before journaling Action completion. */
-public class TimerOperation implements Serializable {
-    private static final long serialVersionUID = 1L;
+public class TimerOperation {
     private String timerId;
     private long time;
     private boolean relative;
@@ -107,17 +104,6 @@ public class TimerOperation implements Serializable {
     public TimerOperation resolve(
             long now, TraceContext ownerContext, Long timestamp, String producerId, int ordinal)
             throws Exception {
-        return resolve(now, ownerContext, timestamp, producerId, ordinal, false);
-    }
-
-    public TimerOperation resolve(
-            long now,
-            TraceContext ownerContext,
-            Long timestamp,
-            String producerId,
-            int ordinal,
-            boolean explicitState)
-            throws Exception {
         TimerOperation resolved =
                 new TimerOperation(
                         timerId,
@@ -128,7 +114,7 @@ public class TimerOperation implements Serializable {
                         timeDomain);
         if (eventBytes != null && mode == TimerMode.CURRENT_RUN_WAIT_FOR_TRIGGER) {
             DataOutputSerializer out = new DataOutputSerializer(256);
-            contextSerializer(explicitState).serialize(ownerContext, out);
+            contextSerializer().serialize(ownerContext, out);
             resolved.ownerContextBytes = out.getCopyOfBuffer();
             resolved.sourceTimestamp = timestamp;
             resolved.occurrenceId =
@@ -142,7 +128,7 @@ public class TimerOperation implements Serializable {
         TimerOperation copy =
                 new TimerOperation(timerId, time, relative, eventBytes, mode, timeDomain);
         DataOutputSerializer out = new DataOutputSerializer(256);
-        contextSerializer(false).serialize(ownerContext, out);
+        contextSerializer().serialize(ownerContext, out);
         copy.ownerContextBytes = out.getCopyOfBuffer();
         copy.sourceTimestamp = sourceTimestamp;
         copy.occurrenceId = occurrenceId;
@@ -169,19 +155,11 @@ public class TimerOperation implements Serializable {
     }
 
     public TraceContext restoreOwnerContext() throws Exception {
-        return restoreOwnerContext(false);
+        return contextSerializer().deserialize(new DataInputDeserializer(ownerContextBytes));
     }
 
-    public TraceContext restoreOwnerContext(boolean explicitState) throws Exception {
-        return contextSerializer(explicitState)
-                .deserialize(new DataInputDeserializer(ownerContextBytes));
-    }
-
-    private static TypeSerializer<TraceContext> contextSerializer(boolean explicitState) {
-        return explicitState
-                ? new SerializableStateSerializer<>()
-                : TypeInformation.of(TraceContext.class)
-                        .createSerializer(new SerializerConfigImpl());
+    private static TypeSerializer<TraceContext> contextSerializer() {
+        return TypeInformation.of(TraceContext.class).createSerializer(new SerializerConfigImpl());
     }
 
     @Override

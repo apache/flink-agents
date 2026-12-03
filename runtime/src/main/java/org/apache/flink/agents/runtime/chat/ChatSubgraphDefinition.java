@@ -102,10 +102,7 @@ public final class ChatSubgraphDefinition implements SubgraphDefinition<ChatResp
                 id,
                 key,
                 this,
-                MemoryScope.readThrough(
-                        memory.getSensoryMemStore(),
-                        memory.getShortTermMemStore(),
-                        context.usesSerializableState()),
+                MemoryScope.readThrough(memory.getSensoryMemStore(), memory.getShortTermMemStore()),
                 context.getResourceScope());
     }
 

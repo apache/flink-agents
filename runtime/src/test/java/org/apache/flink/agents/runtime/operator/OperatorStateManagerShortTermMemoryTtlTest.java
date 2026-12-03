@@ -23,7 +23,6 @@ import org.apache.flink.agents.api.configuration.DurationUtils;
 import org.apache.flink.agents.plan.AgentConfiguration;
 import org.apache.flink.agents.runtime.memory.MemoryObjectImpl;
 import org.apache.flink.api.common.functions.RuntimeContext;
-import org.apache.flink.api.common.serialization.SerializerConfigImpl;
 import org.apache.flink.api.common.state.MapStateDescriptor;
 import org.apache.flink.api.common.state.StateTtlConfig;
 import org.junit.jupiter.api.Test;
@@ -96,8 +95,7 @@ class OperatorStateManagerShortTermMemoryTtlTest {
                         })
                 .when(runtimeContext)
                 .getMapState(any(MapStateDescriptor.class));
-        new OperatorStateManager(new SerializerConfigImpl())
-                .initializeKeyedStates(runtimeContext, configuration);
+        new OperatorStateManager().initializeKeyedStates(runtimeContext, configuration);
         return (MapStateDescriptor<String, MemoryObjectImpl.MemoryItem>)
                 descriptors.stream()
                         .filter(descriptor -> "shortTermMemory".equals(descriptor.getName()))

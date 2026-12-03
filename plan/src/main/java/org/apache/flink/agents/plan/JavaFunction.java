@@ -20,15 +20,13 @@ package org.apache.flink.agents.plan;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
-import java.io.Serializable;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.Arrays;
 import java.util.Objects;
 
 /** Represent a Java function. */
-public class JavaFunction implements Function, Serializable {
-    private static final long serialVersionUID = 1L;
+public class JavaFunction implements Function {
     static final String FIELD_NAME_QUAL_NAME = "qualName";
     static final String FIELD_NAME_METHOD_NAME = "methodName";
     static final String FIELD_NAME_PARAMETER_TYPES = "parameterTypes";

@@ -124,15 +124,6 @@ public class CompileUtils {
                 keyedInputStream, agentPlan, TypeInformation.of(Object.class), true, false, uid);
     }
 
-    /** Connects a keyed Java stream with an explicit agent output type. */
-    public static <IN, K, OUT> DataStream<OUT> connectToAgent(
-            KeyedStream<IN, K> keyedInputStream,
-            AgentPlan agentPlan,
-            TypeInformation<OUT> outputType,
-            @Nullable String uid) {
-        return connectToAgent(keyedInputStream, agentPlan, outputType, true, false, uid);
-    }
-
     /**
      * Rejects an empty or whitespace-only operator UID. A {@code null} UID means "not set" and is
      * accepted.
