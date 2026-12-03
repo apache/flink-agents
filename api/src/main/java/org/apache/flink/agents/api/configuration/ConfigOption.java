@@ -17,24 +17,14 @@
  */
 package org.apache.flink.agents.api.configuration;
 
+import org.apache.commons.lang3.ClassUtils;
+
 import javax.annotation.Nullable;
 
-import java.util.Map;
 import java.util.Objects;
 
 /** A {@code ConfigOption} describes a configuration parameter. */
 public class ConfigOption<T> {
-    private static final Map<Class<?>, Class<?>> PRIMITIVE_WRAPPERS =
-            Map.of(
-                    boolean.class, Boolean.class,
-                    byte.class, Byte.class,
-                    short.class, Short.class,
-                    int.class, Integer.class,
-                    long.class, Long.class,
-                    char.class, Character.class,
-                    float.class, Float.class,
-                    double.class, Double.class);
-
     private final String key;
     private final Class<T> type;
     @Nullable private final T defaultValue;
@@ -67,7 +57,7 @@ public class ConfigOption<T> {
         this.description = Objects.requireNonNull(description);
         this.constraint = constraint;
         if (constraint != null) {
-            constraint.checkType(key, boxedType());
+            constraint.checkType(key, ClassUtils.primitiveToWrapper(type));
         }
         if (defaultValue != null) {
             if (required) {
@@ -144,17 +134,13 @@ public class ConfigOption<T> {
             }
             return null;
         }
-        if (!boxedType().isInstance(value)) {
+        if (!ClassUtils.primitiveToWrapper(type).isInstance(value)) {
             throw new IllegalArgumentException(key + ": expected " + type.getTypeName());
         }
         if (constraint != null) {
             constraint.validate(key, value);
         }
         return value;
-    }
-
-    private Class<?> boxedType() {
-        return PRIMITIVE_WRAPPERS.getOrDefault(type, type);
     }
 
     @Override

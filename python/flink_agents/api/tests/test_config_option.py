@@ -160,66 +160,6 @@ def test_constraints_require_numeric_types_and_finite_values() -> None:
             bounded.validate(value)
 
 
-def test_deprecation_requires_a_stable_classification() -> None:
-    with pytest.raises(ValueError, match="only stable options can be deprecated"):
-        ConfigOption("old", int, deprecated_since="1.2.0")
-
-
-def test_deprecated_option_can_omit_replacement() -> None:
-    option = ConfigOption(
-        "old", int, stability="stable", since="1.0.0", deprecated_since="1.2.0"
-    )
-    assert option.get_replacement() is None
-
-
-@pytest.mark.parametrize("replacement", ["", " ", "\t\n"])
-def test_deprecated_option_rejects_blank_replacement(replacement: str) -> None:
-    with pytest.raises(ValueError, match="old: replacement must be a nonblank key"):
-        ConfigOption(
-            "old",
-            int,
-            stability="stable",
-            since="1.0.0",
-            deprecated_since="1.2.0",
-            replacement=replacement,
-        )
-
-
-def test_stability_and_deprecation_versions_remain_separate() -> None:
-    option = ConfigOption(
-        "old",
-        int,
-        1,
-        stability="stable",
-        since="1.0.0",
-        deprecated_since="1.2.0",
-        replacement="new",
-    )
-    assert option.get_since() == "1.0.0"
-    assert option.get_deprecated_since() == "1.2.0"
-    assert option.get_replacement() == "new"
-    assert option.get_stability() == "stable"
-    assert not option.is_in_progress()
-    experimental = ConfigOption("new", int, stability="experimental", in_progress=True)
-    assert experimental.is_in_progress()
-    assert experimental.get_since() is None
-
-
-@pytest.mark.parametrize(
-    "metadata",
-    [
-        {"stability": "stable"},
-        {"stability": "experimental", "in_progress": True, "since": "1.0.0"},
-        {"stability": "internal", "since": "1.0.0"},
-        {"stability": "experimental", "since": "1.0.0", "deprecated_since": "1.2.0"},
-        {"replacement": "new"},
-    ],
-)
-def test_invalid_lifecycle(metadata: dict) -> None:
-    with pytest.raises(ValueError):
-        ConfigOption("option", str, **metadata)
-
-
 def test_legacy_defaults_are_not_shared() -> None:
     option = ConfigOption("items", list, [])
     first = option.get_default_value()

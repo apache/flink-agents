@@ -16,7 +16,6 @@
 # limitations under the License.
 #################################################################################
 import math
-import re
 from abc import ABC, abstractmethod
 from copy import deepcopy
 from dataclasses import dataclass
@@ -142,11 +141,6 @@ class ConfigOption(Generic[T]):
         description: Meaning, units and usage notes for reference documentation.
         constraint: One allowed-values or inclusive-range rule. It is checked for
             non-null defaults at declaration and for converted values on option reads.
-        stability: Classification declared on this option. None leaves it unspecified.
-        since: First release in the current classification, not first introduction.
-        in_progress: Experimental functionality not yet complete; omit since.
-        deprecated_since: First deprecated release; independent of stable since.
-        replacement: Nonblank replacement key, when a deprecated option has one.
     """
 
     def __init__(
@@ -158,11 +152,6 @@ class ConfigOption(Generic[T]):
         required: bool = False,
         description: str = "",
         constraint: AllowedValues[T] | NumericRange[T] | None = None,
-        stability: str | None = None,
-        since: str | None = None,
-        in_progress: bool = False,
-        deprecated_since: str | None = None,
-        replacement: str | None = None,
     ) -> None:
         """Initialize a configuration option."""
         self._key = key
@@ -171,11 +160,6 @@ class ConfigOption(Generic[T]):
         self._required = required
         self._description = description
         self._constraint = constraint
-        self._stability = stability
-        self._since = since
-        self._in_progress = in_progress
-        self._deprecated_since = deprecated_since
-        self._replacement = replacement
         if required and default is not None:
             msg = f"{key}: required options cannot have defaults"
             raise ValueError(msg)
@@ -184,7 +168,6 @@ class ConfigOption(Generic[T]):
                 msg = f"{key}: expected AllowedValues or NumericRange"
                 raise TypeError(msg)
             constraint._check_type(key, config_type)
-        self.__validate_lifecycle()
         if default is not None:
             ConfigOption.validate(self, default)
 
@@ -212,26 +195,6 @@ class ConfigOption(Generic[T]):
         """Return the value constraint, if declared."""
         return self._constraint
 
-    def get_stability(self) -> str | None:
-        """Return the declared stability classification."""
-        return self._stability
-
-    def get_since(self) -> str | None:
-        """Return the first release in the current stability classification."""
-        return self._since
-
-    def is_in_progress(self) -> bool:
-        """Return whether the option is declared experimental and in progress."""
-        return self._in_progress
-
-    def get_deprecated_since(self) -> str | None:
-        """Return the first release in which the option was deprecated."""
-        return self._deprecated_since
-
-    def get_replacement(self) -> str | None:
-        """Return the replacement configuration key, if declared."""
-        return self._replacement
-
     @final
     def validate(self, value: Any) -> T | None:
         """Check a converted value. Null is absent; required options have no default."""
@@ -246,34 +209,6 @@ class ConfigOption(Generic[T]):
         if self._constraint is not None:
             self._constraint._validate(self._key, value)
         return value
-
-    def __validate_lifecycle(self) -> None:
-        for version in (self._since, self._deprecated_since):
-            if version is not None and re.fullmatch(r"\d+\.\d+\.\d+", version) is None:
-                msg = f"{self._key}: lifecycle versions must use X.Y.Z"
-                raise ValueError(msg)
-        if self._stability not in {None, "stable", "experimental", "internal"}:
-            msg = f"{self._key}: unknown stability classification"
-            raise ValueError(msg)
-        needs_since = (
-            self._stability in {"stable", "experimental"} and not self._in_progress
-        )
-        if bool(self._since) != needs_since:
-            msg = f"{self._key}: since is required only for completed public options"
-            raise ValueError(msg)
-        if self._in_progress and self._stability != "experimental":
-            msg = f"{self._key}: in_progress requires experimental stability"
-            raise ValueError(msg)
-        if self._deprecated_since is not None and self._stability != "stable":
-            msg = f"{self._key}: only stable options can be deprecated"
-            raise ValueError(msg)
-        if self._replacement is not None:
-            if not self._replacement.strip():
-                msg = f"{self._key}: replacement must be a nonblank key"
-                raise ValueError(msg)
-            if self._deprecated_since is None:
-                msg = f"{self._key}: replacement requires deprecated_since"
-                raise ValueError(msg)
 
 
 class WritableConfiguration(ABC):
