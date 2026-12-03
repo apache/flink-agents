@@ -89,8 +89,7 @@ class OperatorStateManager {
     static final String PENDING_INPUT_EVENT_STATE_NAME = "pendingInputEvents";
     static final String TIMER_REGISTRATIONS_STATE_NAME = "timerRegistrations";
 
-    static final String PROCESSING_KEYS_STATE_NAME = "processingKeys";
-    static final String LEGACY_PROCESSING_KEYS_STATE_NAME = "currentProcessingKeys";
+    static final String PROCESSING_KEYS_STATE_NAME = "currentProcessingKeys";
 
     private ListState<ActionTask> actionTasksKState;
     private MapState<Long, ActionTask> inFlightActionTasksKState;
@@ -232,22 +231,6 @@ class OperatorStateManager {
                 operatorStateBackend.getUnionListState(
                         new ListStateDescriptor<>(
                                 PROCESSING_KEYS_STATE_NAME, keySerializer.duplicate()));
-
-        // Flink checks serializer compatibility by state name. Read old keys through
-        // their original descriptor and transfer them before the operator resumes work.
-        if (operatorStateBackend
-                .getRegisteredStateNames()
-                .contains(LEGACY_PROCESSING_KEYS_STATE_NAME)) {
-            ListState<Object> legacyKeys =
-                    operatorStateBackend.getUnionListState(
-                            new ListStateDescriptor<>(
-                                    LEGACY_PROCESSING_KEYS_STATE_NAME,
-                                    TypeInformation.of(Object.class)));
-            for (Object key : legacyKeys.get()) {
-                currentProcessingKeysOpState.add(key);
-            }
-            legacyKeys.clear();
-        }
     }
 
     /**

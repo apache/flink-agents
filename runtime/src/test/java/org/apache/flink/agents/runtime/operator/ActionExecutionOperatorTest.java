@@ -1278,17 +1278,12 @@ public class ActionExecutionOperatorTest {
         }
     }
 
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void testRestoreOnlyResumesKeysOwnedByCurrentSubtask(boolean legacyState) throws Exception {
+    @Test
+    void testRestoreOnlyResumesKeysOwnedByCurrentSubtask() throws Exception {
         final int maxParallelism = 4;
         final int oldParallelism = 1;
         final int newParallelism = 2;
         final long key = 1L;
-        ListStateDescriptor<Object> legacyDescriptor =
-                new ListStateDescriptor<>(
-                        OperatorStateManager.LEGACY_PROCESSING_KEYS_STATE_NAME,
-                        TypeInformation.of(Object.class));
 
         OperatorSubtaskState snapshot;
         try (KeyedOneInputStreamOperatorTestHarness<Long, Long, Object> testHarness =
@@ -1305,9 +1300,6 @@ public class ActionExecutionOperatorTest {
             ActionExecutionOperator<?, ?> operator =
                     (ActionExecutionOperator<?, ?>) testHarness.getOperator();
             assertThat(operator.getOperatorStateManager().getProcessingKeys()).containsExactly(key);
-            assertThat(operator.getOperatorStateBackend().getRegisteredStateNames())
-                    .contains(OperatorStateManager.PROCESSING_KEYS_STATE_NAME)
-                    .doesNotContain(OperatorStateManager.LEGACY_PROCESSING_KEYS_STATE_NAME);
             ListState<Long> processingKeys =
                     operator.getOperatorStateBackend()
                             .getUnionListState(
@@ -1319,11 +1311,6 @@ public class ActionExecutionOperatorTest {
                                     .getStateMetaInfo()
                                     .getPartitionStateSerializer())
                     .isEqualTo(LongSerializer.INSTANCE);
-            if (legacyState) {
-                // Write the active key using the descriptor used by older releases.
-                operator.getOperatorStateBackend().getUnionListState(legacyDescriptor).add(key);
-                processingKeys.clear();
-            }
             snapshot = testHarness.snapshot(1L, 1L);
         }
 
@@ -1368,13 +1355,6 @@ public class ActionExecutionOperatorTest {
             ActionExecutionOperator<?, ?> owner =
                     (ActionExecutionOperator<?, ?>) ownerHarness.getOperator();
             assertThat(owner.getOperatorStateManager().getProcessingKeys()).containsExactly(key);
-            if (legacyState) {
-                assertThat(
-                                owner.getOperatorStateBackend()
-                                        .getUnionListState(legacyDescriptor)
-                                        .get())
-                        .isEmpty();
-            }
             assertThat(
                             ((ActionExecutionOperator<Long, Object>) nonOwnerHarness.getOperator())
                                     .getOperatorStateManager()
