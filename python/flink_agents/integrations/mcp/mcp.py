@@ -16,21 +16,28 @@
 # limitations under the License.
 #################################################################################
 import asyncio
+import builtins
+import logging
+import random
 from abc import ABC
+from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import timedelta
-from typing import Any, AsyncIterator, Dict, List, Mapping
+from typing import Any, AsyncIterator, Dict, List, Mapping, TypeVar
 from urllib.parse import urlparse
 
 import httpx
 from mcp.client.session import ClientSession
 from mcp.client.streamable_http import streamable_http_client
+from mcp.shared.exceptions import McpError
 from mcp.types import PromptArgument, TextContent
 from pydantic import (
+    AliasChoices,
     ConfigDict,
     Field,
     PrivateAttr,
     field_validator,
+    model_validator,
 )
 from typing_extensions import override
 
@@ -45,6 +52,73 @@ from flink_agents.api.trace import (
 )
 from flink_agents.integrations.mcp.auth import AnyMCPAuth, MCPAuth
 from flink_agents.integrations.mcp.utils import to_content_block
+
+try:
+    from exceptiongroup import BaseExceptionGroup as _BackportBaseExceptionGroup
+except ImportError:  # pragma: no cover
+    _BackportBaseExceptionGroup = None
+
+logger = logging.getLogger(__name__)
+
+_T = TypeVar("_T")
+
+DEFAULT_MAX_RETRIES = 3
+DEFAULT_INITIAL_BACKOFF = timedelta(milliseconds=100)
+DEFAULT_MAX_BACKOFF = timedelta(seconds=10)
+
+_RETRYABLE_HTTP_STATUS_CODES = frozenset({429, 503})
+_EXCEPTION_GROUP_TYPES: tuple[type[BaseException], ...] = tuple(
+    cls
+    for cls in (
+        getattr(builtins, "BaseExceptionGroup", None),
+        _BackportBaseExceptionGroup,
+    )
+    if cls is not None
+)
+
+
+def _is_retryable_mcp_exception(
+    exc: BaseException,
+    _visited: set[int] | None = None,
+) -> bool:
+    """Return whether an MCP call exception represents a transient failure."""
+    if _visited is None:
+        _visited = set()
+    exc_id = id(exc)
+    if exc_id in _visited:
+        return False
+    _visited.add(exc_id)
+
+    if _EXCEPTION_GROUP_TYPES and isinstance(exc, _EXCEPTION_GROUP_TYPES):
+        sub_exceptions = exc.exceptions
+        return bool(sub_exceptions) and all(
+            _is_retryable_mcp_exception(sub, _visited) for sub in sub_exceptions
+        )
+
+    if isinstance(
+        exc,
+        TimeoutError
+        | ConnectionError
+        | httpx.TimeoutException
+        | httpx.NetworkError
+        | httpx.RemoteProtocolError,
+    ):
+        return True
+
+    if isinstance(exc, httpx.HTTPStatusError):
+        return (
+            exc.response is not None
+            and exc.response.status_code in _RETRYABLE_HTTP_STATUS_CODES
+        )
+
+    if isinstance(exc, McpError):
+        return exc.error.code == httpx.codes.REQUEST_TIMEOUT
+
+    for chained in (exc.__cause__, exc.__context__):
+        if chained is not None and _is_retryable_mcp_exception(chained, _visited):
+            return True
+
+    return False
 
 
 class MCPTool(Tool, ToolExecutionMetadataProvider):
@@ -171,6 +245,22 @@ class MCPServer(Resource, ABC):
     timeout: timedelta = timedelta(seconds=30)
     sse_read_timeout: timedelta = timedelta(minutes=5)
     auth: AnyMCPAuth | None = None
+    max_retries: int = Field(
+        default=DEFAULT_MAX_RETRIES,
+        ge=0,
+        strict=True,
+        validation_alias=AliasChoices("max_retries", "maxRetries"),
+    )
+    initial_backoff: timedelta = Field(
+        default=DEFAULT_INITIAL_BACKOFF,
+        ge=timedelta(0),
+        validation_alias=AliasChoices("initial_backoff", "initialBackoff"),
+    )
+    max_backoff: timedelta = Field(
+        default=DEFAULT_MAX_BACKOFF,
+        ge=timedelta(0),
+        validation_alias=AliasChoices("max_backoff", "maxBackoff"),
+    )
 
     session: ClientSession = Field(default=None, exclude=True)
     connection_context: AsyncExitStack = Field(default=None, exclude=True)
@@ -188,6 +278,22 @@ class MCPServer(Resource, ABC):
             msg = "timeout must be a positive duration."
             raise ValueError(msg)
         return duration
+
+    @field_validator("initial_backoff", "max_backoff", mode="before")
+    @classmethod
+    def validate_backoff(cls, value: Any) -> timedelta:
+        """Parse an MCP retry backoff duration."""
+        return parse_duration(value)
+
+    @model_validator(mode="after")
+    def _validate_retry_bounds(self) -> "MCPServer":
+        if self.max_backoff < self.initial_backoff:
+            msg = (
+                "max_backoff must be >= initial_backoff, "
+                f"but was {self.max_backoff} < {self.initial_backoff}."
+            )
+            raise ValueError(msg)
+        return self
 
     @field_validator("auth", mode="before")
     @classmethod
@@ -286,6 +392,38 @@ class MCPServer(Resource, ABC):
         except Exception:
             pass
 
+    async def _execute_with_retry(
+        self,
+        operation: Callable[[], Awaitable[_T]],
+        operation_name: str,
+    ) -> _T:
+        """Execute an async MCP operation with binary exponential backoff."""
+        attempt = 0
+        window_seconds = self.initial_backoff.total_seconds()
+        max_backoff_seconds = self.max_backoff.total_seconds()
+
+        while True:
+            try:
+                return await operation()
+            except Exception as exc:  # noqa: PERF203
+                attempt += 1
+                if not _is_retryable_mcp_exception(exc) or attempt > self.max_retries:
+                    raise
+
+                sleep_seconds = random.uniform(0.0, window_seconds)
+                logger.warning(
+                    "MCP operation '%s' on '%s' failed with transient error "
+                    "(attempt %d/%d); retrying in %.3fs: %s",
+                    operation_name,
+                    self.endpoint,
+                    attempt,
+                    self.max_retries + 1,
+                    sleep_seconds,
+                    exc,
+                )
+                await asyncio.sleep(sleep_seconds)
+                window_seconds = min(window_seconds * 2, max_backoff_seconds)
+
     async def call_tool_async(
         self, tool_name: str, *args: Any, **kwargs: Any
     ) -> List[DataContentBlock]:
@@ -298,14 +436,17 @@ class MCPServer(Resource, ABC):
             RuntimeError: If the MCP response marks the tool result as an error.
             ValueError: If an embedded blob resource has no media type.
         """
-        async with self._get_session() as session:
-            arguments = kwargs if kwargs else (args[0] if args else {})
+        arguments = kwargs if kwargs else (args[0] if args else {})
 
-            result = await session.call_tool(
-                tool_name,
-                arguments,
-                read_timeout_seconds=self.timeout,
-            )
+        async def _call() -> Any:
+            async with self._get_session() as session:
+                return await session.call_tool(
+                    tool_name,
+                    arguments,
+                    read_timeout_seconds=self.timeout,
+                )
+
+        result = await self._execute_with_retry(_call, f"call_tool:{tool_name}")
 
         if result.isError:
             # Report only the text items, so media payloads stay out of the message.
@@ -323,25 +464,29 @@ class MCPServer(Resource, ABC):
 
     async def _list_tools_async(self) -> List[MCPTool]:
         """Async implementation of list_tools."""
-        async with self._get_session() as session:
-            tools_response = await session.list_tools()
 
-            tools = []
-            for tool_data in tools_response.tools or []:
-                metadata = ToolMetadata(
-                    name=tool_data.name,
-                    description=tool_data.description or "",
-                    args_schema=tool_data.inputSchema
-                    or {"type": "object", "properties": {}},
-                )
+        async def _list() -> Any:
+            async with self._get_session() as session:
+                return await session.list_tools()
 
-                tool = MCPTool(
-                    metadata=metadata,
-                    mcp_server=self,
-                )
-                tools.append(tool)
+        tools_response = await self._execute_with_retry(_list, "list_tools")
 
-            return tools
+        tools = []
+        for tool_data in tools_response.tools or []:
+            metadata = ToolMetadata(
+                name=tool_data.name,
+                description=tool_data.description or "",
+                args_schema=tool_data.inputSchema
+                or {"type": "object", "properties": {}},
+            )
+
+            tool = MCPTool(
+                metadata=metadata,
+                mcp_server=self,
+            )
+            tools.append(tool)
+
+        return tools
 
     def get_tool(self, name: str) -> MCPTool:
         """Get a single callable tool by name."""
@@ -367,35 +512,32 @@ class MCPServer(Resource, ABC):
 
     async def _list_prompts_async(self) -> List[MCPPrompt]:
         """Async implementation of list_prompts."""
-        async with self._get_session() as session:
-            # Check if the server supports prompts capability
-            capabilities = session.get_server_capabilities()
-            if capabilities is None or capabilities.prompts is None:
-                # Server does not support prompts
-                return []
 
-            prompts_response = await session.list_prompts()
+        async def _list() -> Any:
+            async with self._get_session() as session:
+                # Check if the server supports prompts capability
+                capabilities = session.get_server_capabilities()
+                if capabilities is None or capabilities.prompts is None:
+                    # Server does not support prompts
+                    return None
+                return await session.list_prompts()
 
-            prompts = []
-            for prompt_data in prompts_response.prompts or []:
-                arguments_dict = {}
-                if prompt_data.arguments:
-                    for arg in prompt_data.arguments:
-                        arguments_dict[arg.name] = {
-                            "description": arg.description,
-                            "required": getattr(arg, "required", False),
-                        }
+        prompts_response = await self._execute_with_retry(_list, "list_prompts")
+        if prompts_response is None:
+            return []
 
-                prompt = MCPPrompt(
-                    name=prompt_data.name,
-                    title=prompt_data.title,
-                    description=prompt_data.description,
-                    prompt_arguments=prompt_data.arguments,
-                    mcp_server=self,
-                )
-                prompts.append(prompt)
+        prompts = []
+        for prompt_data in prompts_response.prompts or []:
+            prompt = MCPPrompt(
+                name=prompt_data.name,
+                title=prompt_data.title,
+                description=prompt_data.description,
+                prompt_arguments=prompt_data.arguments,
+                mcp_server=self,
+            )
+            prompts.append(prompt)
 
-            return prompts
+        return prompts
 
     def get_prompt(
         self, name: str, arguments: Dict[str, str] | None = None
@@ -407,17 +549,20 @@ class MCPServer(Resource, ABC):
         self, name: str, arguments: Dict[str, str] | None = None
     ) -> List[ChatMessage]:
         """Async implementation of get_prompt."""
-        async with self._get_session() as session:
-            prompt = await session.get_prompt(name, arguments)
-            chat_messages = []
-            for message in prompt.messages:
-                if isinstance(message.content, TextContent):
-                    chat_messages.append(
-                        ChatMessage.of(message.role, message.content.text)
-                    )
-                else:
-                    err_msg = f"Unsupported content type: {type(message.content)}"
-                    raise TypeError(err_msg)
+
+        async def _get() -> Any:
+            async with self._get_session() as session:
+                return await session.get_prompt(name, arguments)
+
+        prompt = await self._execute_with_retry(_get, f"get_prompt:{name}")
+
+        chat_messages = []
+        for message in prompt.messages:
+            if isinstance(message.content, TextContent):
+                chat_messages.append(ChatMessage.of(message.role, message.content.text))
+            else:
+                err_msg = f"Unsupported content type: {type(message.content)}"
+                raise TypeError(err_msg)
 
         return chat_messages
 

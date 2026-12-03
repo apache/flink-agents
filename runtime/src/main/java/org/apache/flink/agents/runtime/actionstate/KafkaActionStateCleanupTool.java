@@ -85,7 +85,8 @@ public final class KafkaActionStateCleanupTool {
                 reader.readUnionState(
                         identifier,
                         RecoveryMarkerState.NAME,
-                        RecoveryMarkerState.typeInformation());
+                        RecoveryMarkerState.typeInformation(),
+                        RecoveryMarkerSerializer.INSTANCE);
         List<Object> markers = new ArrayList<>();
         try (CloseableIterator<Object> iterator = markerStream.executeAndCollect()) {
             iterator.forEachRemaining(markers::add);
