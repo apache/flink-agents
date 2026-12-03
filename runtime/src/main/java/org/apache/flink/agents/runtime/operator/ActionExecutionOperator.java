@@ -341,7 +341,8 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
             boolean pythonKeyIsPickled,
             ProcessingTimeService processingTimeService,
             MailboxExecutor mailboxExecutor,
-            ActionStateStore actionStateStore) {
+            ActionStateStore actionStateStore,
+            @Nullable TypeInformation<?> pythonOutputType) {
         this.agentPlan = agentPlan;
         this.processingTimeService =
                 new GuardedProcessingTimeService(
@@ -358,7 +359,8 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
         this.inputIsJava = inputIsJava;
         this.pythonKeyIsPickled = pythonKeyIsPickled;
         this.traceLogWriter = TraceLogWriter.create(agentPlan);
-        this.eventRouter = new EventRouter<>(agentPlan, inputIsJava, traceLogWriter);
+        this.eventRouter =
+                new EventRouter<>(agentPlan, inputIsJava, traceLogWriter, pythonOutputType);
         this.durableExecManager = new DurableExecutionManager(actionStateStore);
         this.agentRunBeginEventEnabled =
                 Boolean.TRUE.equals(

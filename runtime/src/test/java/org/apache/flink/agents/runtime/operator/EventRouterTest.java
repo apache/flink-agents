@@ -32,7 +32,11 @@ import org.apache.flink.agents.runtime.metrics.BuiltInMetrics;
 import org.apache.flink.agents.runtime.metrics.FlinkAgentsMetricGroupImpl;
 import org.apache.flink.agents.runtime.operator.queue.SegmentedQueue;
 import org.apache.flink.agents.runtime.python.utils.PythonActionExecutor;
+import org.apache.flink.agents.runtime.tracelog.TraceLogWriter;
+import org.apache.flink.api.common.typeinfo.TypeInformation;
+import org.apache.flink.api.common.typeinfo.Types;
 import org.apache.flink.streaming.api.watermark.Watermark;
+import org.apache.flink.types.Row;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
@@ -52,6 +56,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /** Contract tests for {@link EventRouter}. */
@@ -264,6 +269,36 @@ class EventRouterTest {
 
         assertThat(output).isEqualTo(pickled);
         verify(mockPython).getOutputFromOutputEvent(any());
+    }
+
+    @Test
+    void explicitByteOutputUsesTypedConversionInsteadOfPickle() {
+        AgentPlan plan = new AgentPlan(new HashMap<>(), new HashMap<>());
+        EventRouter<Long, byte[]> router =
+                new EventRouter<>(
+                        plan, false, mock(TraceLogWriter.class), TypeInformation.of(byte[].class));
+        PythonActionExecutor executor = mock(PythonActionExecutor.class);
+        byte[] payload = new byte[] {42};
+
+        assertThat(router.getOutputFromOutputEvent(new OutputEvent(payload), executor))
+                .isEqualTo(payload);
+        verifyNoInteractions(executor);
+    }
+
+    @Test
+    void typedOutputConvertsDecodedPayloadWithoutCallingPython() {
+        AgentPlan plan = new AgentPlan(new HashMap<>(), new HashMap<>());
+        EventRouter<Long, Row> router =
+                new EventRouter<>(
+                        plan,
+                        false,
+                        mock(TraceLogWriter.class),
+                        Types.ROW_NAMED(new String[] {"value"}, Types.LONG));
+        PythonActionExecutor executor = mock(PythonActionExecutor.class);
+
+        assertThat(router.getOutputFromOutputEvent(new OutputEvent(Map.of("value", 42)), executor))
+                .isEqualTo(Row.of(42L));
+        verifyNoInteractions(executor);
     }
 
     private static BuiltInMetrics makeMetrics() {
