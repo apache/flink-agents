@@ -23,6 +23,7 @@ from unittest.mock import Mock
 import pytest
 
 from flink_agents.api.agents.agent import Agent
+from flink_agents.api.chat_models.escalation import Escalation
 from flink_agents.api.chat_models.routing import ModelRouter, Strategies
 from flink_agents.api.resource import (
     JavaResourceDescriptor,
@@ -202,3 +203,21 @@ def test_restored_plan_keeps_a_java_router():
         restored.resource_providers[ResourceType.MODEL_ROUTER]["router"],
         JavaResourceProvider,
     )
+
+
+def test_plan_rejects_escalation_until_python_executes_it():
+    router = ModelRouter.of("small", "big").strategy(Strategies.rules({})).build()
+    Escalation.tiers("small", "big").to_arguments(router.arguments)
+    with pytest.raises(ValueError, match="not supported in Python yet"):
+        compile_router(router)
+
+
+def test_plan_error_names_the_router_once():
+    router = ModelRouter.of("small", "big").strategy(Strategies.rules({})).build()
+    router.arguments["escalation_tiers"] = ["small"]
+    agent = Agent().add_resource("orders_router", ResourceType.MODEL_ROUTER, router)
+    with pytest.raises(
+        ValueError,
+        match=r"^Model router 'orders_router' escalation needs at least two tiers",
+    ):
+        AgentPlan.from_agent(agent, AgentConfiguration())

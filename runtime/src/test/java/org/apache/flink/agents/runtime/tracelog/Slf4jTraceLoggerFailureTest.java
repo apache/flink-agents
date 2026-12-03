@@ -46,6 +46,7 @@ import java.io.FilterOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.lang.reflect.Method;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -119,6 +120,8 @@ class Slf4jTraceLoggerFailureTest {
                 writer.open(runtime, metrics);
                 fileAppender = (FileAppender) configuration.getAppender(appenderName);
                 assertThat(fileAppender).isNotNull();
+                assertThat(((PatternLayout) fileAppender.getLayout()).getCharset())
+                        .isEqualTo(StandardCharsets.UTF_8);
                 writer.appendAndFlush(inputRecord("before-failure"));
                 assertThat(failures.getCount()).isZero();
                 Path traceFile = Path.of(logFile + ".trace-log.log");

@@ -16,7 +16,7 @@
 # limitations under the License.
 #################################################################################
 from abc import ABC, abstractmethod
-from typing import List, Sequence
+from typing import List, Mapping, Sequence
 
 from typing_extensions import override
 
@@ -51,9 +51,20 @@ class Prompt(SerializableResource, ABC):
 
     @abstractmethod
     def format_messages(
-        self, role: MessageRole = MessageRole.SYSTEM, **kwargs: str
+        self,
+        role: MessageRole = MessageRole.SYSTEM,
+        variables: Mapping[str, str] | None = None,
     ) -> List[ChatMessage]:
-        """Generate list of ChatMessage from template with additional arguments."""
+        """Generate list of ChatMessage from template with template variables.
+
+        Parameters
+        ----------
+        role : MessageRole
+            The role of the message built from a text template. A message-list
+            template keeps the role of each message.
+        variables : Mapping[str, str] | None
+            The template variables, keyed by name.
+        """
 
     @classmethod
     @override
@@ -86,9 +97,12 @@ class LocalPrompt(Prompt):
             return "\n".join(msgs)
 
     def format_messages(
-        self, role: MessageRole = MessageRole.SYSTEM, **kwargs: str
+        self,
+        role: MessageRole = MessageRole.SYSTEM,
+        variables: Mapping[str, str] | None = None,
     ) -> List[ChatMessage]:
-        """Generate list of ChatMessage from template with input arguments."""
+        """Generate list of ChatMessage from template with template variables."""
+        kwargs = dict(variables) if variables else {}
         if isinstance(self.template, str):
             return [ChatMessage.of(role, format_string(self.template, **kwargs))]
         else:

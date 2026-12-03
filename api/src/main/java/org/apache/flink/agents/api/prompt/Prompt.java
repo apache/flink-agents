@@ -120,6 +120,18 @@ public abstract class Prompt extends SerializableResource {
     public abstract List<ChatMessage> formatMessages(
             MessageRole defaultRole, Map<String, String> kwargs);
 
+    /**
+     * Generate a list of ChatMessage from the prompt template, building a text template as a {@link
+     * MessageRole#SYSTEM} message. A message-list template keeps the role of each message. This is
+     * the role Python's {@code format_messages} uses when none is given.
+     *
+     * @param variables Key-value pairs to substitute in the template
+     * @return List of formatted chat messages
+     */
+    public List<ChatMessage> formatMessages(Map<String, String> variables) {
+        return formatMessages(MessageRole.SYSTEM, variables);
+    }
+
     @JsonIgnore
     @Override
     public ResourceType getResourceType() {

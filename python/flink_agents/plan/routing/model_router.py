@@ -45,15 +45,28 @@ class ModelRouter(Resource):
     candidate_descriptions: dict[str, str] = Field(default_factory=dict)
     default_model: str | None = None
     fallback: bool = False
-    strategy_type: str
+    strategy_type: str | None = None
     strategy_args: dict[str, Any] = Field(default_factory=dict)
     strategy_executor_class: str | None = None
+    # Untyped so Escalation.from_arguments owns the diagnostics for bad shapes.
+    escalation_tiers: Any = None
+    escalation_signals: Any = None
+    escalation_max: Any = None
 
     @model_validator(mode="after")
     def _validate_effective_arguments(self) -> "ModelRouter":
-        RouterDeclaration(
+        declaration = RouterDeclaration(
             **self.model_dump(include=set(RouterDeclaration.model_fields))
         )
+        if declaration.escalation is not None:
+            # Covers ModelRouter.* config merged at provide time. Plan validation
+            # (validation.py) rejects declared tiers first with the router name;
+            # PR 2 removes both checks together.
+            msg = (
+                "Model router declares escalation tiers; quality-triggered "
+                "escalation is not supported in Python yet."
+            )
+            raise ValueError(msg)
         return self
 
     @classmethod
@@ -62,8 +75,10 @@ class ModelRouter(Resource):
         return ResourceType.MODEL_ROUTER
 
     @property
-    def strategy(self) -> RoutingStrategy:
-        """Return the strategy declaration."""
+    def strategy(self) -> RoutingStrategy | None:
+        """Return the strategy declaration, or None for a tiers-only router."""
+        if self.strategy_type is None:
+            return None
         return RoutingStrategy(
             self.strategy_type, self.strategy_args, self.strategy_executor_class
         )

@@ -18,85 +18,86 @@
 
 package org.apache.flink.agents.integrations.mcp;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.modelcontextprotocol.spec.McpSchema;
+import org.apache.flink.agents.api.chat.messages.AudioBlock;
+import org.apache.flink.agents.api.chat.messages.DataContentBlock;
+import org.apache.flink.agents.api.chat.messages.DocumentBlock;
+import org.apache.flink.agents.api.chat.messages.ImageBlock;
+import org.apache.flink.agents.api.chat.messages.TextBlock;
+import org.apache.flink.agents.api.chat.messages.VideoBlock;
 
-import java.util.HashMap;
-import java.util.Map;
+import java.util.Locale;
 
 /**
- * Utility class for extracting and normalizing MCP content items.
+ * Utility class for converting MCP content items to content blocks.
  *
- * <p>MCP servers can return various content types (text, images, embedded resources). This utility
- * converts them to Java-friendly objects.
+ * <p>MCP servers can return various content types (text, images, audio, embedded resources). This
+ * utility converts each one to the text or media block that is sent to the model.
  */
 public class MCPContentExtractor {
 
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
     /**
-     * Extract and normalize a single MCP content item.
+     * Convert a single MCP content item to a content block.
+     *
+     * <p>Text and embedded text resources become text blocks. Images and audio become media blocks
+     * with the item's media type. An embedded blob becomes an image, audio, video or document
+     * block, chosen by its media type. Any other item, such as a resource link, becomes a text
+     * block holding the item as JSON.
      *
      * @param contentItem A content item from MCP (TextContent, ImageContent, etc.)
-     * @return Normalized content as String or Map
+     * @return The content block for the item
+     * @throws IllegalArgumentException if an embedded blob resource has no media type
      */
-    public static Object extractContentItem(Object contentItem) {
+    public static DataContentBlock toContentBlock(McpSchema.Content contentItem) {
         if (contentItem instanceof McpSchema.TextContent) {
-            return extractTextContent((McpSchema.TextContent) contentItem);
+            return new TextBlock(((McpSchema.TextContent) contentItem).text());
         } else if (contentItem instanceof McpSchema.ImageContent) {
-            return extractImageContent((McpSchema.ImageContent) contentItem);
+            McpSchema.ImageContent image = (McpSchema.ImageContent) contentItem;
+            return ImageBlock.fromBase64(image.mimeType(), image.data());
+        } else if (contentItem instanceof McpSchema.AudioContent) {
+            McpSchema.AudioContent audio = (McpSchema.AudioContent) contentItem;
+            return AudioBlock.fromBase64(audio.mimeType(), audio.data());
         } else if (contentItem instanceof McpSchema.EmbeddedResource) {
-            return extractEmbeddedResource((McpSchema.EmbeddedResource) contentItem);
-        } else {
-            // Handle unknown content types as string
-            return contentItem != null ? contentItem.toString() : "";
+            McpSchema.ResourceContents resource =
+                    ((McpSchema.EmbeddedResource) contentItem).resource();
+            if (resource instanceof McpSchema.TextResourceContents) {
+                return new TextBlock(((McpSchema.TextResourceContents) resource).text());
+            } else if (resource instanceof McpSchema.BlobResourceContents) {
+                McpSchema.BlobResourceContents blob = (McpSchema.BlobResourceContents) resource;
+                return toMediaBlock(blob.mimeType(), blob.blob());
+            }
         }
+        return new TextBlock(toJson(contentItem));
     }
 
-    /**
-     * Extract text content from MCP TextContent.
-     *
-     * @param textContent The text content
-     * @return The text as a string
-     */
-    private static String extractTextContent(McpSchema.TextContent textContent) {
-        return textContent.text();
-    }
-
-    /**
-     * Extract image content from MCP ImageContent.
-     *
-     * @param imageContent The image content
-     * @return A map with image details
-     */
-    private static Map<String, Object> extractImageContent(McpSchema.ImageContent imageContent) {
-        Map<String, Object> result = new HashMap<>();
-        result.put("type", "image");
-        result.put("data", imageContent.data());
-        result.put("mimeType", imageContent.mimeType());
-        return result;
-    }
-
-    /**
-     * Extract embedded resource from MCP EmbeddedResource.
-     *
-     * @param embeddedResource The embedded resource
-     * @return A map with resource details
-     */
-    private static Map<String, Object> extractEmbeddedResource(
-            McpSchema.EmbeddedResource embeddedResource) {
-        Map<String, Object> result = new HashMap<>();
-        result.put("type", "resource");
-
-        var resource = embeddedResource.resource();
-        if (resource instanceof McpSchema.TextResourceContents) {
-            McpSchema.TextResourceContents textResource = (McpSchema.TextResourceContents) resource;
-            result.put("uri", textResource.uri());
-            result.put("text", textResource.text());
-        } else if (resource instanceof McpSchema.BlobResourceContents) {
-            McpSchema.BlobResourceContents blobResource = (McpSchema.BlobResourceContents) resource;
-            result.put("uri", blobResource.uri());
-            result.put("blob", blobResource.blob());
+    /** Choose the media block for an embedded blob by the essence of its media type. */
+    private static DataContentBlock toMediaBlock(String mimeType, String data) {
+        if (mimeType == null || mimeType.isBlank()) {
+            throw new IllegalArgumentException(
+                    "An embedded MCP blob resource has no media type (mimeType).");
         }
+        String essence = mimeType.split(";", 2)[0].trim().toLowerCase(Locale.ROOT);
+        if (essence.startsWith("image/")) {
+            return ImageBlock.fromBase64(mimeType, data);
+        } else if (essence.startsWith("audio/")) {
+            return AudioBlock.fromBase64(mimeType, data);
+        } else if (essence.startsWith("video/")) {
+            return VideoBlock.fromBase64(mimeType, data);
+        }
+        return DocumentBlock.fromBase64(mimeType, data);
+    }
 
-        return result;
+    private static String toJson(McpSchema.Content contentItem) {
+        try {
+            return MAPPER.writeValueAsString(contentItem);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException(
+                    "Cannot serialize MCP content of type " + contentItem.type(), e);
+        }
     }
 
     /** Private constructor to prevent instantiation. */

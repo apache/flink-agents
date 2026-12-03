@@ -19,8 +19,17 @@
 package org.apache.flink.agents.integrations.mcp;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.modelcontextprotocol.spec.McpSchema;
+import org.apache.flink.agents.api.chat.messages.AudioBlock;
+import org.apache.flink.agents.api.chat.messages.ChatMessage;
+import org.apache.flink.agents.api.chat.messages.DataContentBlock;
+import org.apache.flink.agents.api.chat.messages.DocumentBlock;
+import org.apache.flink.agents.api.chat.messages.ImageBlock;
+import org.apache.flink.agents.api.chat.messages.TextBlock;
+import org.apache.flink.agents.api.chat.messages.UnsupportedContentBlockException;
 import org.apache.flink.agents.api.tools.ToolMetadata;
 import org.apache.flink.agents.api.tools.ToolParameters;
+import org.apache.flink.agents.api.tools.ToolResponse;
 import org.apache.flink.agents.api.tools.ToolType;
 import org.apache.flink.agents.api.trace.ToolExecutionMetadataKeys;
 import org.junit.jupiter.api.DisplayName;
@@ -28,15 +37,20 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.DisabledOnJre;
 import org.junit.jupiter.api.condition.JRE;
 
+import java.util.List;
 import java.util.Map;
 
 import static com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /** Tests for {@link MCPTool}. */
 class MCPToolTest {
 
     private static final String DEFAULT_ENDPOINT = "http://localhost:8000/mcp";
+    private static final String IMAGE = "iVBORw0KGgo=";
+    private static final String AUDIO = "UklGRiQAAABXQVZF";
+    private static final String PDF = "JVBERi0xLjQK";
 
     @Test
     @DisabledOnJre(JRE.JAVA_11)
@@ -203,5 +217,131 @@ class MCPToolTest {
 
         assertThat(tool.getToolExecutionMetadata(new ToolParameters(Map.of())))
                 .containsEntry(ToolExecutionMetadataKeys.MCP_SERVER, "testMcpServer");
+    }
+
+    /** Calls an MCP tool whose server answers with {@code result}, without a network. */
+    private static ToolResponse callWithResult(McpSchema.CallToolResult result) {
+        MCPServer server =
+                new MCPServer(DEFAULT_ENDPOINT) {
+                    @Override
+                    public List<DataContentBlock> callTool(
+                            String toolName, Map<String, Object> arguments) {
+                        return MCPServer.extractToolContent(toolName, result);
+                    }
+                };
+        ToolMetadata metadata =
+                new ToolMetadata("lookup", "Look up a value", "{\"type\":\"object\"}");
+        return new MCPTool(metadata, server).call(new ToolParameters(Map.of("query", "flink")));
+    }
+
+    private static McpSchema.EmbeddedResource blob(String uri, String mimeType, String data) {
+        return new McpSchema.EmbeddedResource(
+                null, new McpSchema.BlobResourceContents(uri, mimeType, data));
+    }
+
+    @Test
+    @DisabledOnJre(JRE.JAVA_11)
+    @DisplayName("call returns one block per MCP content item, in order")
+    void callReturnsBlocksInOrder() {
+        McpSchema.CallToolResult result =
+                McpSchema.CallToolResult.builder()
+                        .addTextContent("before")
+                        .addContent(new McpSchema.ImageContent(null, IMAGE, "image/png"))
+                        .addTextContent("between")
+                        .addContent(new McpSchema.AudioContent(null, AUDIO, "audio/wav"))
+                        .addContent(blob("file:///report.pdf", "application/pdf", PDF))
+                        .addContent(blob("file:///chart.png", "image/png; name=chart", IMAGE))
+                        .addContent(
+                                new McpSchema.EmbeddedResource(
+                                        null,
+                                        new McpSchema.TextResourceContents(
+                                                "file:///notes.txt", "text/plain", "notes")))
+                        .build();
+
+        ToolResponse response = callWithResult(result);
+
+        assertThat(response.isSuccess()).isTrue();
+        assertThat(response.getBlocks())
+                .containsExactly(
+                        new TextBlock("before"),
+                        ImageBlock.fromBase64("image/png", IMAGE),
+                        new TextBlock("between"),
+                        AudioBlock.fromBase64("audio/wav", AUDIO),
+                        DocumentBlock.fromBase64("application/pdf", PDF),
+                        ImageBlock.fromBase64("image/png; name=chart", IMAGE),
+                        new TextBlock("notes"));
+        assertThat(response.getToolName()).isEqualTo("lookup");
+        assertThat(response.getExecutionTimeMs()).isNotNegative();
+    }
+
+    @Test
+    @DisabledOnJre(JRE.JAVA_11)
+    @DisplayName("a text-only result is plain text blocks, not a JSON array")
+    void textOnlyResultIsPlainText() {
+        McpSchema.CallToolResult result =
+                McpSchema.CallToolResult.builder().addTextContent("a").addTextContent("b").build();
+
+        ToolResponse response = callWithResult(result);
+
+        assertThat(response.getBlocks()).containsExactly(new TextBlock("a"), new TextBlock("b"));
+        assertThat(response.getText()).isEqualTo("ab");
+    }
+
+    @Test
+    @DisabledOnJre(JRE.JAVA_11)
+    @DisplayName("a tool error reports its text items and leaves out media")
+    void toolErrorLeavesOutMedia() {
+        McpSchema.CallToolResult result =
+                McpSchema.CallToolResult.builder()
+                        .addTextContent("business failure")
+                        .addContent(new McpSchema.ImageContent(null, IMAGE, "image/png"))
+                        .isError(true)
+                        .build();
+
+        ToolResponse response = callWithResult(result);
+
+        assertThat(response.isError()).isTrue();
+        assertThat(response.getError())
+                .isEqualTo(
+                        "Error calling MCP tool 'lookup': "
+                                + "MCP tool 'lookup' returned an error: business failure");
+    }
+
+    @Test
+    @DisabledOnJre(JRE.JAVA_11)
+    @DisplayName("a blob resource without a media type fails the call")
+    void blobWithoutMediaTypeFailsTheCall() {
+        McpSchema.CallToolResult result =
+                McpSchema.CallToolResult.builder()
+                        .addContent(blob("file:///report.bin", null, PDF))
+                        .build();
+
+        ToolResponse response = callWithResult(result);
+
+        assertThat(response.isError()).isTrue();
+        assertThat(response.getError())
+                .isEqualTo(
+                        "Error calling MCP tool 'lookup': "
+                                + "An embedded MCP blob resource has no media type (mimeType).");
+    }
+
+    @Test
+    @DisabledOnJre(JRE.JAVA_11)
+    @DisplayName("an MCP image result fails the text-only media check")
+    void imageResultFailsTextOnlyMediaCheck() {
+        McpSchema.CallToolResult result =
+                McpSchema.CallToolResult.builder()
+                        .addContent(new McpSchema.ImageContent(null, IMAGE, "image/png"))
+                        .build();
+        ChatMessage message = ChatMessage.tool(callWithResult(result).toResultBlock("call-1"));
+
+        assertThatThrownBy(
+                        () ->
+                                UnsupportedContentBlockException.rejectMedia(
+                                        "IBM watsonx.ai", List.of(message)))
+                .isInstanceOf(UnsupportedContentBlockException.class)
+                .hasMessage(
+                        "IBM watsonx.ai cannot send an image block (image/png, base64 source): "
+                                + "this integration sends text only.");
     }
 }

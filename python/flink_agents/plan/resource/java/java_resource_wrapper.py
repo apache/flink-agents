@@ -16,7 +16,7 @@
 # limitations under the License.
 #################################################################################
 import json
-from typing import TYPE_CHECKING, Any, List
+from typing import TYPE_CHECKING, Any, List, Mapping
 
 from pydantic import ConfigDict, Field
 from typing_extensions import override
@@ -68,7 +68,9 @@ class JavaPrompt(Prompt):
 
     @override
     def format_messages(
-        self, role: MessageRole = MessageRole.SYSTEM, **kwargs: str
+        self,
+        role: MessageRole = MessageRole.SYSTEM,
+        variables: Mapping[str, str] | None = None,
     ) -> List[ChatMessage]:
         from pemja import findClass
 
@@ -76,7 +78,7 @@ class JavaPrompt(Prompt):
             "org.apache.flink.agents.api.chat.messages.MessageRole"
         )
         j_chat_messages = self.j_prompt.formatMessages(
-            j_MessageRole.fromValue(role.value), kwargs
+            j_MessageRole.fromValue(role.value), dict(variables or {})
         )
         chatMessages = [
             ChatMessage.model_validate(j_chat_message.toMap())

@@ -1439,7 +1439,7 @@ class ChatModelActionEscalationTest {
         assertThat(received.get(0).get(0).getText()).isEqualTo("Translate this into French: Hello");
         assertThat(ctx.chatResponse().getResponse().getText()).isEqualTo("Bonjour");
         assertThat(String.valueOf(dm.requests.get(0).getInput()))
-                .contains("REQUEST:\nUSER: Translate this into French: Hello")
+                .contains("REQUEST:\nSYSTEM: Translate this into French: Hello")
                 .contains("ANSWER:\nBonjour");
     }
 

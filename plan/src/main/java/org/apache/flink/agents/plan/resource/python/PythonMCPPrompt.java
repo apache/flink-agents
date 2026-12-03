@@ -73,7 +73,10 @@ public class PythonMCPPrompt extends Prompt implements PythonResourceWrapper {
 
     @Override
     public List<ChatMessage> formatMessages(MessageRole defaultRole, Map<String, String> kwargs) {
-        Map<String, Object> parameters = new HashMap<>(kwargs);
+        // Template variables travel in their own map, so one named "role" is not
+        // overwritten by the message role.
+        Map<String, Object> parameters = new HashMap<>();
+        parameters.put("variables", new HashMap<>(kwargs));
         try (PythonObjectScope scope = new PythonObjectScope()) {
             Object pythonRole = adapter.invoke(FROM_JAVA_MESSAGE_ROLE, defaultRole);
             parameters.put("role", pythonRole);

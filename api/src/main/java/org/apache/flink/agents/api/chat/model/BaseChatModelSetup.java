@@ -249,8 +249,9 @@ public abstract class BaseChatModelSetup extends Resource {
                 }
             }
 
-            // append meaningful messages; any block counts, so image-only messages survive
-            List<ChatMessage> promptMessages = prompt.formatMessages(MessageRole.USER, stringified);
+            // A text prompt becomes a SYSTEM message, as in Python. Append meaningful messages;
+            // any block counts, so image-only messages survive.
+            List<ChatMessage> promptMessages = prompt.formatMessages(stringified);
             for (ChatMessage message : messages) {
                 if (!message.getBlocks().isEmpty() || message.getRole() == MessageRole.ASSISTANT) {
                     promptMessages.add(message);

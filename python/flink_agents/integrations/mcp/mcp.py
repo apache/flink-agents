@@ -34,7 +34,7 @@ from pydantic import (
 )
 from typing_extensions import override
 
-from flink_agents.api.chat_message import ChatMessage, MessageRole
+from flink_agents.api.chat_message import ChatMessage, DataContentBlock, MessageRole
 from flink_agents.api.duration import parse_duration
 from flink_agents.api.prompts.prompt import Prompt
 from flink_agents.api.resource import Resource, ResourceType
@@ -44,7 +44,7 @@ from flink_agents.api.trace import (
     ToolExecutionMetadataKeys,
 )
 from flink_agents.integrations.mcp.auth import AnyMCPAuth, MCPAuth
-from flink_agents.integrations.mcp.utils import extract_mcp_content_item
+from flink_agents.integrations.mcp.utils import to_content_block
 
 
 class MCPTool(Tool, ToolExecutionMetadataProvider):
@@ -71,9 +71,10 @@ class MCPTool(Tool, ToolExecutionMetadataProvider):
             )
 
         try:
-            return asyncio.run(
+            blocks = asyncio.run(
                 self.mcp_server.call_tool_async(self.metadata.name, *args, **kwargs)
             )
+            return ToolResponse.success(blocks, tool_name=self.metadata.name)
         except Exception as e:
             return ToolResponse.error(
                 f"Error calling MCP tool '{self.metadata.name}': {e}",
@@ -116,12 +117,11 @@ class MCPPrompt(Prompt):
 
         arguments = {}
         for argument in self.prompt_arguments:
-            if argument.required:
-                if argument.name in kwargs:
-                    arguments[argument.name] = kwargs[argument.name]
-                else:
-                    msg = f"Missing required argument {argument.name}"
-                    raise RuntimeError(msg)
+            if argument.name in kwargs:
+                arguments[argument.name] = kwargs[argument.name]
+            elif argument.required:
+                msg = f"Missing required argument {argument.name}"
+                raise RuntimeError(msg)
         return arguments
 
     @override
@@ -130,18 +130,22 @@ class MCPPrompt(Prompt):
 
         Returns a text representation of the prompt.
         """
-        text = "\n".join(message.text for message in self.format_messages(**arguments))
+        text = "\n".join(
+            message.text for message in self.format_messages(variables=arguments)
+        )
         return text
 
     @override
     def format_messages(
-        self, role: MessageRole = MessageRole.SYSTEM, **arguments: str
+        self,
+        role: MessageRole = MessageRole.SYSTEM,
+        variables: Mapping[str, str] | None = None,
     ) -> List[ChatMessage]:
         """Get the prompt from the MCP server with optional arguments.
 
         Returns a list of messages formatted according to the MCP server.
         """
-        arguments = self._check_arguments(**arguments)
+        arguments = self._check_arguments(**(variables or {}))
         return self.mcp_server.get_prompt(self.name, arguments)
 
     @override
@@ -282,11 +286,17 @@ class MCPServer(Resource, ABC):
         except Exception:
             pass
 
-    async def call_tool_async(self, tool_name: str, *args: Any, **kwargs: Any) -> Any:
+    async def call_tool_async(
+        self, tool_name: str, *args: Any, **kwargs: Any
+    ) -> List[DataContentBlock]:
         """Call a tool on the MCP server asynchronously.
+
+        Returns:
+            The result's content as text and media blocks, in order.
 
         Raises:
             RuntimeError: If the MCP response marks the tool result as an error.
+            ValueError: If an embedded blob resource has no media type.
         """
         async with self._get_session() as session:
             arguments = kwargs if kwargs else (args[0] if args else {})
@@ -297,12 +307,15 @@ class MCPServer(Resource, ABC):
                 read_timeout_seconds=self.timeout,
             )
 
-        content = [extract_mcp_content_item(item) for item in result.content]
         if result.isError:
-            msg = f"MCP tool '{tool_name}' returned an error: {content}"
+            # Report only the text items, so media payloads stay out of the message.
+            text = "\n".join(
+                item.text for item in result.content if isinstance(item, TextContent)
+            )
+            msg = f"MCP tool '{tool_name}' returned an error: {text}"
             raise RuntimeError(msg)
 
-        return content
+        return [to_content_block(item) for item in result.content]
 
     def list_tools(self) -> List[MCPTool]:
         """List available tool definitions from the MCP server."""

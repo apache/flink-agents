@@ -61,15 +61,6 @@ _RESOURCES = current_dir.parent / "resources"
 # Building this jar is opted-in by the ``maven-jar-plugin`` ``test-jar``
 # execution in the module's ``pom.xml``; the Python test skips itself when
 # the jar isn't present (i.e. the user hasn't run ``mvn package`` yet).
-_REPO_ROOT = current_dir.parent.parent.parent.parent
-_TEST_JAR = (
-    _REPO_ROOT
-    / "e2e-test"
-    / "flink-agents-end-to-end-tests-resource-cross-language"
-    / "target"
-    / "flink-agents-end-to-end-tests-resource-cross-language-0.4-SNAPSHOT-tests.jar"
-)
-
 os.environ["PYTHONPATH"] = sysconfig.get_paths()["purelib"]
 
 OLLAMA_MODEL = os.environ.get("OLLAMA_CHAT_MODEL", "qwen3:1.7b")
@@ -81,16 +72,10 @@ _client = pull_model(OLLAMA_MODEL)
     _client is None,
     reason="Ollama client is not available or test model is missing.",
 )
-@pytest.mark.skipif(
-    not _TEST_JAR.is_file(),
-    reason=(
-        "Cross-language test-jar is missing; run "
-        "'mvn package -DskipTests -pl e2e-test/"
-        "flink-agents-end-to-end-tests-resource-cross-language' first."
-    ),
-)
 def test_yaml_cross_language_agent(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    cross_language_test_jar: Path,
 ) -> None:
     """``load_yaml`` → ``apply(by name)`` with a YAML-declared Java tool.
 
@@ -106,7 +91,7 @@ def test_yaml_cross_language_agent(
     env.set_parallelism(1)
     # Make the Java ``@Tool`` static methods declared in this module's
     # ``src/test/java`` visible to the Flink classpath.
-    env.add_jars(f"file://{_TEST_JAR}")
+    env.add_jars(f"file://{cross_language_test_jar}")
 
     input_datastream = env.from_source(
         source=FileSource.for_record_stream_format(

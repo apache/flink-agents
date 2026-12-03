@@ -23,12 +23,16 @@ import org.apache.flink.agents.api.Event;
 import org.apache.flink.agents.api.EventType;
 import org.apache.flink.agents.api.agents.Agent;
 import org.apache.flink.agents.api.annotation.Action;
+import org.apache.flink.agents.api.chat.messages.ImageBlock;
+import org.apache.flink.agents.api.chat.messages.TextBlock;
 import org.apache.flink.agents.api.context.RunnerContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceName;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.resource.TestResourceContexts;
 import org.apache.flink.agents.api.tools.ToolMetadata;
+import org.apache.flink.agents.api.tools.ToolParameters;
+import org.apache.flink.agents.api.tools.ToolResponse;
 import org.apache.flink.agents.integrations.mcp.MCPPrompt;
 import org.apache.flink.agents.integrations.mcp.MCPServer;
 import org.apache.flink.agents.integrations.mcp.MCPTool;
@@ -41,6 +45,7 @@ import java.io.File;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
@@ -280,6 +285,27 @@ class AgentPlanDeclareMCPServerTest {
             String schema = tool.getMetadata().getInputSchema();
             assertTrue(schema.contains("a"), "Schema should contain parameter 'a'");
             assertTrue(schema.contains("b"), "Schema should contain parameter 'b'");
+        } finally {
+            server.close();
+        }
+    }
+
+    @Test
+    @DisabledOnJre(JRE.JAVA_11)
+    @DisplayName("Call MCP tool at runtime - image_with_caption returns text, image and text")
+    void callMCPToolImageWithCaption() throws Exception {
+        MCPServer server = instantiateMCPServer();
+        try {
+            MCPTool tool = findTool(server, "image_with_caption");
+            assertNotNull(tool, "image_with_caption tool should be discoverable from MCPServer");
+            ToolResponse response = tool.call(new ToolParameters(Map.of()));
+            assertTrue(response.isSuccess());
+            assertEquals(
+                    List.of(
+                            new TextBlock("Before the image."),
+                            ImageBlock.fromBase64("image/png", "iVBORw0KGgo="),
+                            new TextBlock("After the image.")),
+                    response.getBlocks());
         } finally {
             server.close();
         }

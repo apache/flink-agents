@@ -169,7 +169,7 @@ public class MCPPrompt extends Prompt {
     @Override
     public List<ChatMessage> formatMessages(MessageRole defaultRole, Map<String, String> kwargs) {
         Map<String, Object> objectArgs = new HashMap<>(kwargs);
-        return formatMessages(objectArgs);
+        return getPromptMessages(objectArgs);
     }
 
     /**
@@ -178,7 +178,7 @@ public class MCPPrompt extends Prompt {
      * @param arguments Arguments to pass to the prompt (Object values)
      * @return List of formatted chat messages
      */
-    private List<ChatMessage> formatMessages(Map<String, Object> arguments) {
+    private List<ChatMessage> getPromptMessages(Map<String, Object> arguments) {
         return mcpServer.getPrompt(name, validateAndPrepareArguments(arguments));
     }
 
