@@ -386,7 +386,7 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
                         .createSerializer(getExecutionConfig().getSerializerConfig());
 
         stateManager.initializeKeyedStates(getRuntimeContext(), agentPlan.getConfig());
-        stateManager.initializeOperatorStates(getOperatorStateBackend());
+        stateManager.initializeOperatorStates(getOperatorStateBackend(), getInputKeySerializer());
         timerService = getInternalTimerService("timers", StringSerializer.INSTANCE, this);
 
         // ResourceCache constructs its own long-lived ResourceContextImpl internally; on
@@ -416,9 +416,9 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
 
         int maxParallelism = getRuntimeContext().getTaskInfo().getMaxNumberOfParallelSubtasks();
         occurrenceIdentityKeyEncoder =
-                new ActionStateKeyEncoder(maxParallelism, getActionStateKeySerializer());
+                new ActionStateKeyEncoder(maxParallelism, getInputKeySerializer());
         durableExecManager.maybeInitActionStateStore(
-                agentPlan.getConfig(), maxParallelism, getActionStateKeySerializer());
+                agentPlan.getConfig(), maxParallelism, getInputKeySerializer());
         durableExecManager.initRecoveryMarkerState(getOperatorStateBackend());
         durableExecManager.initializeKeyedStates(getRuntimeContext());
 
@@ -1427,9 +1427,9 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
 
         int maxParallelism = getRuntimeContext().getTaskInfo().getMaxNumberOfParallelSubtasks();
         occurrenceIdentityKeyEncoder =
-                new ActionStateKeyEncoder(maxParallelism, getActionStateKeySerializer());
+                new ActionStateKeyEncoder(maxParallelism, getInputKeySerializer());
         durableExecManager.maybeInitActionStateStore(
-                agentPlan.getConfig(), maxParallelism, getActionStateKeySerializer());
+                agentPlan.getConfig(), maxParallelism, getInputKeySerializer());
 
         stateManager = new OperatorStateManager();
 
@@ -1463,7 +1463,7 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
         }
     }
 
-    private TypeSerializer<?> getActionStateKeySerializer() {
+    private TypeSerializer<?> getInputKeySerializer() {
         return getKeyedStateBackend().getKeySerializer();
     }
 
