@@ -19,8 +19,6 @@ package org.apache.flink.agents.runtime.actionstate;
 
 import org.apache.flink.api.common.functions.RichMapFunction;
 import org.apache.flink.api.common.state.ListState;
-import org.apache.flink.api.common.state.ListStateDescriptor;
-import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.core.execution.JobClient;
 import org.apache.flink.core.execution.SavepointFormatType;
 import org.apache.flink.runtime.state.FunctionInitializationContext;
@@ -31,8 +29,6 @@ import org.apache.flink.streaming.api.functions.sink.legacy.SinkFunction;
 import org.apache.flink.streaming.api.functions.source.legacy.RichParallelSourceFunction;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -100,10 +96,8 @@ class KafkaActionStateCleanupToolTest {
                 .hasMessageContaining("Exactly one");
     }
 
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void testPlanReadsRealUnionStateFromSavepoint(boolean legacy, @TempDir Path tempDirectory)
-            throws Exception {
+    @Test
+    void testPlanReadsRealUnionStateFromSavepoint(@TempDir Path tempDirectory) throws Exception {
         String operatorUid = "cleanup-plan-test";
         Path readyPath = tempDirectory.resolve("ready");
         Path savepointDirectory = tempDirectory.resolve("savepoints");
@@ -120,8 +114,7 @@ class KafkaActionStateCleanupToolTest {
                                 readyPath.toString(),
                                 List.<Object>of(
                                         marker(Map.of(0, 15L, 1, 20L)),
-                                        marker(Map.of(0, 10L, 1, 25L))),
-                                legacy))
+                                        marker(Map.of(0, 10L, 1, 25L)))))
                 .uid(operatorUid)
                 .setParallelism(1)
                 .addSink(new DiscardingSink<>())
@@ -196,13 +189,10 @@ class KafkaActionStateCleanupToolTest {
         private transient ListState<Object> markerState;
         private final String readyPath;
         private final List<Object> markers;
-        private final boolean legacy;
 
-        private RecoveryMarkerStatefulMapFunction(
-                String readyPath, List<Object> markers, boolean legacy) {
+        private RecoveryMarkerStatefulMapFunction(String readyPath, List<Object> markers) {
             this.readyPath = readyPath;
             this.markers = List.copyOf(markers);
-            this.legacy = legacy;
         }
 
         @Override
@@ -220,12 +210,7 @@ class KafkaActionStateCleanupToolTest {
         public void initializeState(FunctionInitializationContext context) throws Exception {
             markerState =
                     context.getOperatorStateStore()
-                            .getUnionListState(
-                                    legacy
-                                            ? new ListStateDescriptor<>(
-                                                    RecoveryMarkerState.NAME,
-                                                    TypeInformation.of(Object.class))
-                                            : RecoveryMarkerState.descriptor());
+                            .getUnionListState(RecoveryMarkerState.descriptor());
         }
     }
 

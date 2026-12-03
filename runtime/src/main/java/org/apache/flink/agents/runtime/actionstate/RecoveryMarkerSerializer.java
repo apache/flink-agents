@@ -18,14 +18,12 @@
 package org.apache.flink.agents.runtime.actionstate;
 
 import org.apache.flink.api.common.typeutils.SimpleTypeSerializerSnapshot;
-import org.apache.flink.api.common.typeutils.TypeSerializerSchemaCompatibility;
 import org.apache.flink.api.common.typeutils.TypeSerializerSnapshot;
 import org.apache.flink.api.common.typeutils.base.IntSerializer;
 import org.apache.flink.api.common.typeutils.base.LongSerializer;
 import org.apache.flink.api.common.typeutils.base.MapSerializer;
 import org.apache.flink.api.common.typeutils.base.StringSerializer;
 import org.apache.flink.api.common.typeutils.base.TypeSerializerSingleton;
-import org.apache.flink.api.java.typeutils.runtime.kryo.KryoSerializerSnapshot;
 import org.apache.flink.core.memory.DataInputView;
 import org.apache.flink.core.memory.DataOutputView;
 
@@ -134,17 +132,6 @@ final class RecoveryMarkerSerializer extends TypeSerializerSingleton<Object> {
     public static final class Snapshot extends SimpleTypeSerializerSnapshot<Object> {
         public Snapshot() {
             super(() -> INSTANCE);
-        }
-
-        @Override
-        public TypeSerializerSchemaCompatibility<Object> resolveSchemaCompatibility(
-                TypeSerializerSnapshot<Object> oldSnapshot) {
-            // Operator state reads old entries with their saved serializer before registering
-            // this descriptor. The next checkpoint writes those objects with this serializer.
-            if (oldSnapshot instanceof KryoSerializerSnapshot) {
-                return TypeSerializerSchemaCompatibility.compatibleAfterMigration();
-            }
-            return super.resolveSchemaCompatibility(oldSnapshot);
         }
     }
 }

@@ -28,7 +28,6 @@ import org.apache.flink.streaming.util.AbstractStreamOperatorTestHarness;
 import org.apache.flink.util.StateMigrationException;
 import org.junit.jupiter.api.Test;
 
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -38,13 +37,30 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class RecoveryMarkerStateTest {
 
     @Test
-    void restoresLegacyMarkersAndWritesThemWithTheExplicitSerializer() throws Exception {
+    void restoresExplicitMarkersWithGenericTypesDisabled() throws Exception {
         List<Object> markers =
                 List.of(
                         new KafkaActionStateRecoveryMarker(
                                 "topic", "topic-id", Map.of(0, 4L, 1, 8L)),
-                        new HashMap<>(Map.of(1, 21L)));
-        OperatorSubtaskState legacyCheckpoint;
+                        Map.of(1, 21L));
+        OperatorSubtaskState checkpoint;
+        try (var harness = newHarnessWithGenericTypesDisabled()) {
+            harness.open();
+            markerState(harness, RecoveryMarkerState.descriptor()).update(markers);
+            checkpoint = harness.snapshot(1, 1);
+        }
+
+        try (var harness = newHarnessWithGenericTypesDisabled()) {
+            harness.initializeState(checkpoint);
+            harness.open();
+            assertThat(markerState(harness, RecoveryMarkerState.descriptor()).get())
+                    .containsExactlyElementsOf(markers);
+        }
+    }
+
+    @Test
+    void rejectsLegacyKryoMarkerState() throws Exception {
+        OperatorSubtaskState checkpoint;
         try (var harness =
                 new AbstractStreamOperatorTestHarness<>(
                         new AbstractStreamOperator<>() {}, 1, 1, 0)) {
@@ -53,48 +69,27 @@ class RecoveryMarkerStateTest {
                             harness,
                             new ListStateDescriptor<>(
                                     RecoveryMarkerState.NAME, TypeInformation.of(Object.class)))
-                    .update(markers);
-            legacyCheckpoint = harness.snapshot(1, 1);
+                    .add(new KafkaActionStateRecoveryMarker("topic", "topic-id", Map.of(0, 4L)));
+            checkpoint = harness.snapshot(1, 1);
         }
 
-        OperatorSubtaskState migratedCheckpoint;
-        try (var harness =
-                new AbstractStreamOperatorTestHarness<>(
-                        new AbstractStreamOperator<>() {}, 1, 1, 0)) {
-            harness.initializeState(legacyCheckpoint);
+        try (var harness = newHarnessWithGenericTypesDisabled()) {
+            harness.initializeState(checkpoint);
             harness.open();
-            assertThat(markerState(harness, RecoveryMarkerState.descriptor()).get())
-                    .containsExactlyElementsOf(markers);
-            migratedCheckpoint = harness.snapshot(2, 2);
-        }
-
-        try (var harness =
-                new AbstractStreamOperatorTestHarness<>(
-                        new AbstractStreamOperator<>() {}, 1, 1, 0)) {
-            harness.getExecutionConfig()
-                    .configure(
-                            new Configuration().set(PipelineOptions.GENERIC_TYPES, false),
-                            getClass().getClassLoader());
-            harness.initializeState(migratedCheckpoint);
-            harness.open();
-            assertThat(markerState(harness, RecoveryMarkerState.descriptor()).get())
-                    .containsExactlyElementsOf(markers);
-        }
-
-        try (var harness =
-                new AbstractStreamOperatorTestHarness<>(
-                        new AbstractStreamOperator<>() {}, 1, 1, 0)) {
-            harness.initializeState(migratedCheckpoint);
-            harness.open();
-            assertThatThrownBy(
-                            () ->
-                                    markerState(
-                                            harness,
-                                            new ListStateDescriptor<>(
-                                                    RecoveryMarkerState.NAME,
-                                                    TypeInformation.of(Object.class))))
+            assertThatThrownBy(() -> markerState(harness, RecoveryMarkerState.descriptor()))
                     .isInstanceOf(StateMigrationException.class);
         }
+    }
+
+    private AbstractStreamOperatorTestHarness<Object> newHarnessWithGenericTypesDisabled()
+            throws Exception {
+        var harness =
+                new AbstractStreamOperatorTestHarness<>(new AbstractStreamOperator<>() {}, 1, 1, 0);
+        harness.getExecutionConfig()
+                .configure(
+                        new Configuration().set(PipelineOptions.GENERIC_TYPES, false),
+                        getClass().getClassLoader());
+        return harness;
     }
 
     private static ListState<Object> markerState(
