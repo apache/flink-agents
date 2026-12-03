@@ -652,8 +652,8 @@ class MyAgent(Agent):
         return ResourceDescriptor(
             clazz=ResourceName.ChatModel.AZURE_OPENAI_SETUP,
             connection="azure_openai_connection",
-            model="my-gpt4-deployment",  # Your Azure deployment name
-            model_of_azure_deployment="gpt-4",  # Underlying model for metrics
+            model="my-gpt4o-deployment",  # Your Azure deployment name
+            model_of_azure_deployment="gpt-4o",  # Underlying model for metrics
             max_completion_tokens=1000
         )
 
@@ -677,8 +677,8 @@ public class MyAgent extends Agent {
     public static ResourceDescriptor azureOpenAIChatModel() {
         return ResourceDescriptor.Builder.newBuilder(ResourceName.ChatModel.AZURE_OPENAI_SETUP)
                 .addInitialArgument("connection", "azureOpenAIConnection")
-                .addInitialArgument("model", "my-gpt4-deployment")          // Your Azure deployment name
-                .addInitialArgument("model_of_azure_deployment", "gpt-4")   // Underlying model for metrics
+                .addInitialArgument("model", "my-gpt4o-deployment")         // Your Azure deployment name
+                .addInitialArgument("model_of_azure_deployment", "gpt-4o")  // Underlying model for metrics
                 .addInitialArgument("temperature", 0.3d)
                 .addInitialArgument("max_completion_tokens", 1000)
                 .build();
