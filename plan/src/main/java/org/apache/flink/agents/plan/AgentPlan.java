@@ -106,7 +106,14 @@ public class AgentPlan implements Serializable {
     private static final ObjectMapper MAPPER = JacksonMapperFactory.builder().build();
 
     private static final Logger LOG = LoggerFactory.getLogger(AgentPlan.class);
-    private static final String JAVA_MCP_SERVER_CLASS_NAME = ResourceName.JAVA_MCP_SERVER;
+
+    // Built-in MCP server implementations named by the plan when it resolves the
+    // ResourceName.MCP_SERVER placeholder. Kept internal: declarations only choose the
+    // language via `type: java` / `type: python`.
+    private static final String JAVA_MCP_SERVER_CLASS_NAME =
+            "org.apache.flink.agents.integrations.mcp.MCPServer";
+    private static final String PYTHON_MCP_SERVER_MODULE = "flink_agents.integrations.mcp.mcp";
+    private static final String PYTHON_MCP_SERVER_CLASS_NAME = "MCPServer";
 
     /** Mapping from action name to action itself. */
     private Map<String, Action> actions;
@@ -459,8 +466,8 @@ public class AgentPlan implements Serializable {
     }
 
     /**
-     * Names the default Java MCP server implementation for a declaration that carries the {@link
-     * ResourceName#MCP_SERVER} placeholder, checking the bundled server's JDK 17+ requirement
+     * Names the built-in Java MCP server implementation for a declaration that carries the {@link
+     * ResourceName#MCP_SERVER} placeholder, checking the built-in server's JDK 17+ requirement
      * against the actual execution environment. Custom fully-qualified implementations pass through
      * unchanged and own their own compatibility. This mirrors {@link #extractJavaMCPServer(Method)}
      * for the {@code Agent.addResource} path used by the YAML loaders.
@@ -477,6 +484,21 @@ public class AgentPlan implements Serializable {
         return new ResourceDescriptor(
                 descriptor.getModule(),
                 JAVA_MCP_SERVER_CLASS_NAME,
+                new HashMap<>(descriptor.getInitialArguments()));
+    }
+
+    /**
+     * Names the built-in Python MCP server implementation for a declaration that carries the {@link
+     * ResourceName#MCP_SERVER} placeholder. Custom fully-qualified implementations pass through
+     * unchanged.
+     */
+    private ResourceDescriptor namedPythonMCPServerDescriptor(ResourceDescriptor descriptor) {
+        if (!ResourceName.MCP_SERVER.equals(descriptor.getClazz())) {
+            return descriptor;
+        }
+        return new PythonResourceDescriptor(
+                PYTHON_MCP_SERVER_MODULE,
+                PYTHON_MCP_SERVER_CLASS_NAME,
                 new HashMap<>(descriptor.getInitialArguments()));
     }
 
@@ -643,7 +665,10 @@ public class AgentPlan implements Serializable {
                             requireResourceDescriptor(name, type, kv.getValue());
                     if (isPythonResource(descriptor)) {
                         addResourceProvider(
-                                new PythonResourceProvider(name, MCP_SERVER, descriptor));
+                                new PythonResourceProvider(
+                                        name,
+                                        MCP_SERVER,
+                                        namedPythonMCPServerDescriptor(descriptor)));
                     } else {
                         addResourceProvider(
                                 new JavaResourceProvider(

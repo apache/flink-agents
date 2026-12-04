@@ -20,7 +20,6 @@ package org.apache.flink.agents.runtime;
 
 import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
-import org.apache.flink.agents.api.resource.ResourceName;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.plan.resourceprovider.JavaResourceProvider;
 import org.apache.flink.agents.plan.resourceprovider.ResourceProvider;
@@ -48,6 +47,14 @@ import static org.apache.flink.agents.api.resource.ResourceType.TOOL;
  * retries fails the operator start, and so does a discovered name that is reserved or taken.
  */
 public class JavaMCPResourceDiscovery {
+
+    /**
+     * The built-in Java MCP server implementation named by the plan for the {@code mcp} alias.
+     * Duplicated with {@code AgentPlan} on purpose: the class name is an internal wiring detail,
+     * not part of the public {@link ResourceName} API.
+     */
+    private static final String BUILT_IN_JAVA_MCP_SERVER_CLASS =
+            "org.apache.flink.agents.integrations.mcp.MCPServer";
 
     /**
      * Initializes Java MCP servers from the resource providers, extracts their tools and prompts,
@@ -87,14 +94,13 @@ public class JavaMCPResourceDiscovery {
             throws Exception {
         if (provider instanceof JavaResourceProvider) {
             ResourceDescriptor descriptor = ((JavaResourceProvider) provider).getDescriptor();
-            if (ResourceName.JAVA_MCP_SERVER.equals(descriptor.getClazz())
+            if (BUILT_IN_JAVA_MCP_SERVER_CLASS.equals(descriptor.getClazz())
                     && Runtime.version().feature() < 17) {
                 throw new UnsupportedOperationException(
-                        "MCP server '"
+                        "The built-in Java MCP server '"
                                 + serverName
-                                + "' uses the bundled Java MCP implementation, which requires"
-                                + " JDK 17+. Run this job on JDK 17+ or declare a Python MCP"
-                                + " server.");
+                                + "' requires JDK 17+. Run this job on JDK 17+ or declare a"
+                                + " Python MCP server.");
             }
         }
         Object mcpServer = provider.provide(cache.getResourceContext());

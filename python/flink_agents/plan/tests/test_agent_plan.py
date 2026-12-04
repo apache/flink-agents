@@ -65,6 +65,7 @@ from flink_agents.plan.configuration import AgentConfiguration
 from flink_agents.plan.function import PythonFunction
 from flink_agents.plan.resource_provider import (
     JavaResourceProvider,
+    PythonResourceProvider,
     PythonSerializableResourceProvider,
 )
 from flink_agents.plan.tools.function_tool import FunctionTool
@@ -636,7 +637,7 @@ def test_mcp_server_is_registered_without_contacting_it(
 
 def test_java_mcp_server_is_carried_by_java_resource_provider() -> None:
     """A Java MCP declaration is carried for the Java runtime, which owns its
-    discovery; the default implementation is named from the declaration
+    discovery; the built-in implementation is named from the declaration
     placeholder, and a custom one passes through unchanged.
     """
     agent = Agent()
@@ -644,7 +645,7 @@ def test_java_mcp_server_is_carried_by_java_resource_provider() -> None:
         name="default_mcp",
         resource_type=ResourceType.MCP_SERVER,
         instance=JavaResourceDescriptor(
-            clazz=ResourceName.JAVA_MCP_SERVER_PLACEHOLDER,
+            clazz=ResourceName.MCP_SERVER,
             endpoint="http://unused.invalid",
         ),
     )
@@ -662,12 +663,35 @@ def test_java_mcp_server_is_carried_by_java_resource_provider() -> None:
     providers = plan.resource_providers[ResourceType.MCP_SERVER]
     assert isinstance(providers["default_mcp"], JavaResourceProvider)
     assert (
-        providers["default_mcp"].descriptor.target_clazz == ResourceName.JAVA_MCP_SERVER
+        providers["default_mcp"].descriptor.target_clazz
+        == "org.apache.flink.agents.integrations.mcp.MCPServer"
     )
     assert isinstance(providers["custom_mcp"], JavaResourceProvider)
     assert (
         providers["custom_mcp"].descriptor.target_clazz == "com.example.CustomMCPServer"
     )
+
+
+def test_python_mcp_placeholder_is_named_by_the_plan() -> None:
+    """A Python MCP declaration carrying the shared placeholder is named to the
+    built-in Python implementation when the plan builds the providers.
+    """
+    agent = Agent()
+    agent.add_resource(
+        name="default_mcp",
+        resource_type=ResourceType.MCP_SERVER,
+        instance=ResourceDescriptor(
+            clazz=ResourceName.MCP_SERVER,
+            endpoint="http://unused.invalid",
+        ),
+    )
+
+    plan = AgentPlan.from_agent(agent, AgentConfiguration())
+
+    provider = plan.resource_providers[ResourceType.MCP_SERVER]["default_mcp"]
+    assert isinstance(provider, PythonResourceProvider)
+    assert provider.descriptor.target_module == "flink_agents.integrations.mcp.mcp"
+    assert provider.descriptor.target_clazz == "MCPServer"
 
 
 def test_agent_plan_rejects_conflicting_decorated_python_tool_injected_args() -> None:

@@ -20,7 +20,6 @@ package org.apache.flink.agents.runtime;
 
 import org.apache.flink.agents.api.agents.Agent;
 import org.apache.flink.agents.api.resource.Resource;
-import org.apache.flink.agents.api.resource.ResourceName;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.yaml.YamlLoader;
 import org.apache.flink.agents.plan.AgentPlan;
@@ -46,8 +45,8 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  *
  * <p>The custom-server scenario uses a self-contained fake server declared by its fully-qualified
  * name, so the whole chain runs without the MCP SDK or a live endpoint. The default-alias scenario
- * stops at the plan (which names the bundled implementation) and only asserts that the named class
- * is loadable, since connecting the bundled server needs a real endpoint.
+ * stops at the plan (which names the built-in implementation) and only asserts that the named class
+ * is loadable, since connecting the built-in server needs a real endpoint.
  */
 public class YamlJavaMCPServerDiscoveryTest {
 
@@ -138,17 +137,17 @@ public class YamlJavaMCPServerDiscoveryTest {
         Agent agent = YamlLoader.buildAgents(file).getAgents().get("a");
         AgentPlan plan = new AgentPlan(agent);
 
-        // The plan names the bundled implementation for the `mcp` alias.
+        // The plan names the built-in implementation for the `mcp` alias.
         ResourceProvider provider =
                 plan.getResourceProviders().get(ResourceType.MCP_SERVER).get("bundled");
         assertThat(provider).isInstanceOf(JavaResourceProvider.class);
         assertThat(((JavaResourceProvider) provider).getDescriptor().getClazz())
-                .isEqualTo(ResourceName.JAVA_MCP_SERVER);
+                .isEqualTo("org.apache.flink.agents.integrations.mcp.MCPServer");
 
         // The named class must resolve on the classpath of the app that runs the plan.
         Class<?> bundled =
                 Class.forName(
-                        ResourceName.JAVA_MCP_SERVER,
+                        "org.apache.flink.agents.integrations.mcp.MCPServer",
                         false,
                         Thread.currentThread().getContextClassLoader());
         assertThat(Resource.class).isAssignableFrom(bundled);

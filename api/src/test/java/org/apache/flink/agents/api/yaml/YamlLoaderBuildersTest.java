@@ -107,8 +107,10 @@ class YamlLoaderBuildersTest {
         ResourceDescriptor descriptor = YamlLoader.buildDescriptor(spec, ResourceType.MCP_SERVER);
 
         assertThat(descriptor).isInstanceOf(PythonResourceDescriptor.class);
-        assertThat(descriptor.getModule()).isEqualTo("flink_agents.integrations.mcp.mcp");
-        assertThat(descriptor.getClazz()).isEqualTo("MCPServer");
+        // The loader resolves the alias to the shared declaration placeholder; the plan
+        // names the built-in Python implementation when it builds the providers.
+        assertThat(descriptor.getModule()).isEmpty();
+        assertThat(descriptor.getClazz()).isEqualTo(ResourceName.MCP_SERVER);
         assertThat(descriptor.getInitialArguments())
                 .containsExactlyEntriesOf(Map.of("endpoint", "http://127.0.0.1:8000/mcp"));
     }

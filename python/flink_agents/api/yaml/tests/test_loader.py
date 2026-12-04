@@ -714,9 +714,11 @@ agents:
         shared_resources[ResourceType.MCP_SERVER]["shared_mcp"],
         agents["a"].resources[ResourceType.MCP_SERVER]["local_mcp"],
     ]:
+        # The loader resolves the alias to the declaration placeholder; the plan
+        # names the built-in implementation class when it builds the providers.
         assert descriptor.language == "python"
-        assert descriptor.target_module == "flink_agents.integrations.mcp.mcp"
-        assert descriptor.target_clazz == "MCPServer"
+        assert descriptor.target_module == ""
+        assert descriptor.target_clazz == ResourceName.MCP_SERVER
 
 
 @pytest.mark.parametrize(
@@ -820,10 +822,10 @@ agents:
         agents["a"].resources[ResourceType.MCP_SERVER]["local_mcp"],
     ]:
         # The loader resolves the alias to the declaration placeholder; the plan
-        # names the default implementation class when it builds the providers.
+        # names the built-in implementation class when it builds the providers.
         assert descriptor.language == "java"
         assert descriptor.target_module == ""
-        assert descriptor.target_clazz == ResourceName.JAVA_MCP_SERVER_PLACEHOLDER
+        assert descriptor.target_clazz == ResourceName.MCP_SERVER
 
 
 def test_build_agents_accepts_custom_java_mcp_class(tmp_path: Path) -> None:

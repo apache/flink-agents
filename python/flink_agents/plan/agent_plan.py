@@ -554,6 +554,13 @@ def _add_builtin_tools(resource_providers: List[ResourceProvider]) -> None:
         )
 
 
+# Built-in MCP server implementations named by the plan when it resolves the
+# ResourceName.MCP_SERVER placeholder. Kept internal: declarations only choose
+# the language via `type: java` / `type: python`.
+_JAVA_MCP_SERVER_CLASS = "org.apache.flink.agents.integrations.mcp.MCPServer"
+_PYTHON_MCP_SERVER_CLASS = "flink_agents.integrations.mcp.mcp.MCPServer"
+
+
 def _add_mcp_server(
     name: str,
     resource_providers: List[ResourceProvider],
@@ -566,19 +573,25 @@ def _add_mcp_server(
 
     A Java declaration is carried by a ``JavaResourceProvider`` for the Java
     runtime, which owns its discovery; the Python runtime never provides it.
-    The ``mcp`` alias resolves to a declaration placeholder, and the default
-    implementation is named here, mirroring the Java plan.
+    The ``mcp`` alias resolves to a declaration placeholder in both languages,
+    and the built-in implementation for the declared language is named here,
+    mirroring the Java plan.
     """
     if descriptor.language == "java":
-        if descriptor.target_clazz == ResourceName.JAVA_MCP_SERVER_PLACEHOLDER:
+        if descriptor.target_clazz == ResourceName.MCP_SERVER:
             descriptor = JavaResourceDescriptor(
-                clazz=ResourceName.JAVA_MCP_SERVER,
+                clazz=_JAVA_MCP_SERVER_CLASS,
                 **descriptor.arguments,
             )
         resource_providers.append(
             JavaResourceProvider.get(name, descriptor, ResourceType.MCP_SERVER)
         )
     else:
+        if descriptor.target_clazz == ResourceName.MCP_SERVER:
+            descriptor = ResourceDescriptor(
+                clazz=_PYTHON_MCP_SERVER_CLASS,
+                **descriptor.arguments,
+            )
         resource_providers.append(
             PythonResourceProvider.get(name=name, descriptor=descriptor)
         )

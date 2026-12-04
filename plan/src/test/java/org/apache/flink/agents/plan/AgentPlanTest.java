@@ -756,7 +756,7 @@ public class AgentPlanTest {
     @Test
     public void testYamlJavaMCPServerUsesJavaResourceProvider(@TempDir Path tmp) throws Exception {
         assumeTrue(
-                Runtime.version().feature() >= 17, "the bundled Java MCP server requires JDK 17+");
+                Runtime.version().feature() >= 17, "the built-in Java MCP server requires JDK 17+");
         Path file = tmp.resolve("mcp-java.yaml");
         Files.writeString(
                 file,
@@ -775,13 +775,13 @@ public class AgentPlanTest {
                 plan.getResourceProviders().get(ResourceType.MCP_SERVER).get("yamlJavaMcpServer");
         assertThat(provider).isInstanceOf(JavaResourceProvider.class);
         assertThat(((JavaResourceProvider) provider).getDescriptor().getClazz())
-                .isEqualTo(ResourceName.JAVA_MCP_SERVER);
+                .isEqualTo("org.apache.flink.agents.integrations.mcp.MCPServer");
     }
 
     @Test
     public void testAddResourceDefaultJavaMCPServerNamesImplementation() throws Exception {
         assumeTrue(
-                Runtime.version().feature() >= 17, "the bundled Java MCP server requires JDK 17+");
+                Runtime.version().feature() >= 17, "the built-in Java MCP server requires JDK 17+");
         Agent agent = new Agent();
         ResourceDescriptor descriptor =
                 ResourceDescriptor.Builder.newBuilder(ResourceName.MCP_SERVER)
@@ -795,7 +795,7 @@ public class AgentPlanTest {
                 plan.getResourceProviders().get(ResourceType.MCP_SERVER).get("addedMcpServer");
         assertThat(provider).isInstanceOf(JavaResourceProvider.class);
         assertThat(((JavaResourceProvider) provider).getDescriptor().getClazz())
-                .isEqualTo(ResourceName.JAVA_MCP_SERVER);
+                .isEqualTo("org.apache.flink.agents.integrations.mcp.MCPServer");
     }
 
     @Test

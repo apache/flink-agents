@@ -44,6 +44,12 @@ class JavaResourceAdapterImpl:
             self._bridge.formatPromptMessages(prompt, role_value, variables) or []
         )
 
+    def invokeResourceTool(
+        self, name: str, resource_type: str, arguments: dict
+    ) -> Any:
+        """Execute a Java-owned tool through the bridge and return its envelope."""
+        return self._bridge.invokeResourceTool(name, resource_type, arguments)
+
     def chatWithExplicitTools(
         self, model: Any, messages: list[Any], tools: list[Any], model_params: dict
     ) -> Any:

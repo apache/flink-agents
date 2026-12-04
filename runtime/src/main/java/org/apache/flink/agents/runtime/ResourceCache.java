@@ -243,11 +243,6 @@ public class ResourceCache implements AutoCloseable {
         return resourceContext;
     }
 
-    /** Providers carried by this cache, without inherited parent providers. */
-    Map<ResourceType, Map<String, ResourceProvider>> getProviders() {
-        return resourceProviders;
-    }
-
     /** Discovers the local MCP servers of a child scope before its first action. */
     public void discoverMCPResources() throws Exception {
         JavaMCPResourceDiscovery.discoverJavaMCPResources(resourceProviders, this);

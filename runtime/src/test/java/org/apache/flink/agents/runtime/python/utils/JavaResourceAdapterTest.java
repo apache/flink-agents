@@ -29,7 +29,9 @@ import org.apache.flink.agents.api.chat.messages.ImageBlock;
 import org.apache.flink.agents.api.chat.messages.MessageRole;
 import org.apache.flink.agents.api.chat.messages.TextBlock;
 import org.apache.flink.agents.api.prompt.Prompt;
+import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceContext;
+import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.skills.SkillSourceSpec;
 import org.apache.flink.agents.api.tools.ToolMetadata;
 import org.apache.flink.agents.api.tools.ToolParameterSource;
@@ -41,6 +43,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -358,6 +361,47 @@ public class JavaResourceAdapterTest {
         assertThat(messages)
                 .extracting(message -> message.get("role"))
                 .containsExactly("system", "user");
+    }
+
+    @Test
+    void invokeResourceToolRunsTheJavaOwnedToolForPythonCallers() throws Exception {
+        ResourceContext context = mock(ResourceContext.class);
+        org.apache.flink.agents.api.tools.Tool tool =
+                mock(org.apache.flink.agents.api.tools.Tool.class);
+        when(context.getResource("add", ResourceType.TOOL)).thenReturn(tool);
+        when(tool.call(org.mockito.ArgumentMatchers.any()))
+                .thenReturn(org.apache.flink.agents.api.tools.ToolResponse.text("3", 5, "add"));
+        JavaResourceAdapter adapter =
+                new JavaResourceAdapter(context, Thread.currentThread().getContextClassLoader());
+
+        Map<String, Object> result =
+                adapter.invokeResourceTool("add", ResourceType.TOOL.getValue(), Map.of("a", 1));
+
+        assertThat(result)
+                .containsEntry("__flink_agents_tool_result__", "response")
+                .containsEntry("success", true)
+                .containsEntry("tool_name", "add")
+                .containsEntry("execution_time_ms", 5L)
+                .containsEntry("blocks", List.of(Map.of("type", "text", "text", "3")));
+        ArgumentCaptor<org.apache.flink.agents.api.tools.ToolParameters> parameters =
+                ArgumentCaptor.forClass(org.apache.flink.agents.api.tools.ToolParameters.class);
+        verify(tool).call(parameters.capture());
+        assertThat(parameters.getValue().getParameter("a")).isEqualTo(1);
+    }
+
+    @Test
+    void invokeResourceToolRejectsANonToolResource() throws Exception {
+        ResourceContext context = mock(ResourceContext.class);
+        when(context.getResource("ask_sum", ResourceType.PROMPT)).thenReturn(mock(Resource.class));
+        JavaResourceAdapter adapter =
+                new JavaResourceAdapter(context, Thread.currentThread().getContextClassLoader());
+
+        assertThatThrownBy(
+                        () ->
+                                adapter.invokeResourceTool(
+                                        "ask_sum", ResourceType.PROMPT.getValue(), Map.of()))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("is not a tool");
     }
 
     @Tool(description = "Return explicit media content.")

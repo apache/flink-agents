@@ -400,9 +400,11 @@ class YamlLoaderBuildAgentsTest {
                                     .get(ResourceType.MCP_SERVER)
                                     .get("local_mcp")
                 }) {
+            // The loader resolves the alias to the declaration placeholder; the plan
+            // names the built-in implementation class when it builds the providers.
             assertThat(descriptor).isInstanceOf(PythonResourceDescriptor.class);
-            assertThat(descriptor.getModule()).isEqualTo("flink_agents.integrations.mcp.mcp");
-            assertThat(descriptor.getClazz()).isEqualTo("MCPServer");
+            assertThat(descriptor.getModule()).isEmpty();
+            assertThat(descriptor.getClazz()).isEqualTo(ResourceName.MCP_SERVER);
         }
     }
 

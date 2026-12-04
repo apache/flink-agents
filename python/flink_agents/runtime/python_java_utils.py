@@ -195,11 +195,15 @@ def get_resource_context(j_resource_adapter: Any) -> JavaResourceContextWrapper:
     return JavaResourceContextWrapper(JavaResourceAdapterImpl(j_resource_adapter))
 
 
-def from_java_tool(j_tool: Any) -> JavaTool:
+def from_java_tool(j_tool: Any, j_resource_adapter: Any = None) -> JavaTool:
     """Convert a Java tool object to a Python JavaTool instance.
 
     Args:
         j_tool: Java tool object
+        j_resource_adapter: Bridge adapter the wrapper uses to execute the tool
+            in Java. The Java side calls this without one, when it only needs
+            the metadata view; the Python resource cache passes the adapter so
+            a resolved Java MCP tool can also be called.
 
     Returns:
         JavaTool: Python wrapper for the Java tool with extracted metadata
@@ -210,7 +214,7 @@ def from_java_tool(j_tool: Any) -> JavaTool:
         description=j_tool.getDescription(),
         args_schema=json.loads(j_tool.getMetadata().getInputSchema()),
     )
-    return JavaTool(metadata=metadata)
+    return JavaTool(metadata=metadata, j_resource_adapter=j_resource_adapter)
 
 
 def get_python_tool_metadata(
