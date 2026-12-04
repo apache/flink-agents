@@ -213,8 +213,8 @@ def _parse_python_resource_name(python_path: Path) -> dict:
     return python_map
 
 
-JAVA_MCP_CONSTANTS = ("MCP_SERVER", "JAVA_MCP_SERVER")
-PYTHON_MCP_CONSTANTS = ("MCP_SERVER", "JAVA_MCP_SERVER_PLACEHOLDER", "JAVA_MCP_SERVER")
+JAVA_MCP_CONSTANTS = ("MCP_SERVER",)
+PYTHON_MCP_CONSTANTS = ("MCP_SERVER",)
 
 
 def _parse_java_mcp_constants(java_path: Path) -> dict[str, str]:
@@ -255,9 +255,9 @@ def _parse_python_mcp_constants(python_path: Path) -> dict[str, str]:
 def check_mcp_consistency(java_mcp: dict, python_mcp: dict) -> list[str]:
     """Check the MCP constants that the generic checks skip.
 
-    Java keeps the YAML `mcp` alias values top-level in ResourceName; Python
-    mirrors them as JAVA_MCP_SERVER_PLACEHOLDER / JAVA_MCP_SERVER. A drift
-    would silently change which class the other language's plan names.
+    Both languages keep a single top-level ``MCP_SERVER`` declaration
+    placeholder in ResourceName; a drift would silently change how the
+    declaration is recognized when the plan names the built-in implementation.
     """
     errors = [
         f"Java ResourceName is missing the MCP constant {name}"
@@ -272,16 +272,11 @@ def check_mcp_consistency(java_mcp: dict, python_mcp: dict) -> list[str]:
     if errors:
         return errors
 
-    if java_mcp["JAVA_MCP_SERVER"] != python_mcp["JAVA_MCP_SERVER"]:
-        errors.append(
-            f"[MCP.JAVA_MCP_SERVER] not consistent: Java={java_mcp['JAVA_MCP_SERVER']!r} "
-            f"vs Python={python_mcp['JAVA_MCP_SERVER']!r}"
-        )
-    if java_mcp["MCP_SERVER"] != python_mcp["JAVA_MCP_SERVER_PLACEHOLDER"]:
+    if java_mcp["MCP_SERVER"] != python_mcp["MCP_SERVER"]:
         errors.append(
             "[MCP.MCP_SERVER_PLACEHOLDER] not consistent: "
             f"Java={java_mcp['MCP_SERVER']!r} vs "
-            f"Python={python_mcp['JAVA_MCP_SERVER_PLACEHOLDER']!r}"
+            f"Python={python_mcp['MCP_SERVER']!r}"
         )
     return errors
 

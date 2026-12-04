@@ -36,6 +36,12 @@ class JavaResourceAdapterImpl:
         """Resolve a resource from the Java resource context."""
         return self._bridge.getResource(name, resource_type)
 
+    def invokeResourceTool(
+        self, name: str, resource_type: str, arguments: dict
+    ) -> Any:
+        """Execute a Java-owned tool through the bridge and return its envelope."""
+        return self._bridge.invokeResourceTool(name, resource_type, arguments)
+
     def chatWithExplicitTools(
         self, model: Any, messages: list[Any], tools: list[Any], model_params: dict
     ) -> Any:

@@ -48,12 +48,14 @@ def _is_plan_named_placeholder(
 ) -> bool:
     """Whether the entry resolves to a declaration placeholder, not a class path.
 
-    Java model router and MCP server declarations carry a placeholder; the plan
-    names the resource class when it builds the providers.
+    Model router and MCP server declarations carry a placeholder in both
+    languages; the plan names the built-in implementation class when it builds
+    the providers.
     """
     return (resource_type, lang, alias) in {
         (ResourceType.MODEL_ROUTER, "python", "router"),
         (ResourceType.MODEL_ROUTER, "java", "router"),
+        (ResourceType.MCP_SERVER, "python", "mcp"),
         (ResourceType.MCP_SERVER, "java", "mcp"),
     }
 
@@ -99,7 +101,7 @@ def test_clazz_aliases_are_strings_with_dots() -> None:
                     expected = (
                         ResourceName.ModelRouter.MODEL_ROUTER
                         if resource_type == ResourceType.MODEL_ROUTER
-                        else ResourceName.JAVA_MCP_SERVER_PLACEHOLDER
+                        else ResourceName.MCP_SERVER
                     )
                     assert fqn == expected
                     continue
@@ -119,19 +121,13 @@ def test_resolve_clazz_replaces_alias_per_resource_type() -> None:
     assert embed_conn.endswith("OllamaEmbeddingModelConnection")
 
 
-def test_resolve_clazz_replaces_mcp_alias() -> None:
-    assert (
-        resolve_clazz("mcp", ResourceType.MCP_SERVER)
-        == "flink_agents.integrations.mcp.mcp.MCPServer"
-    )
-
-
-def test_resolve_clazz_replaces_java_mcp_alias_with_placeholder() -> None:
-    # A declaration placeholder, like the Java `router` alias: the plan names the
-    # default implementation class when it builds the providers.
+def test_resolve_clazz_replaces_mcp_alias_with_placeholder() -> None:
+    # A declaration placeholder, like the `router` alias: the plan names the
+    # built-in implementation class when it builds the providers.
+    assert resolve_clazz("mcp", ResourceType.MCP_SERVER) == ResourceName.MCP_SERVER
     assert (
         resolve_clazz("mcp", ResourceType.MCP_SERVER, "java")
-        == ResourceName.JAVA_MCP_SERVER_PLACEHOLDER
+        == ResourceName.MCP_SERVER
     )
 
 
@@ -172,7 +168,7 @@ def test_clazz_aliases_have_per_language_buckets() -> None:
                     expected = (
                         ResourceName.ModelRouter.MODEL_ROUTER
                         if resource_type == ResourceType.MODEL_ROUTER
-                        else ResourceName.JAVA_MCP_SERVER_PLACEHOLDER
+                        else ResourceName.MCP_SERVER
                     )
                     assert fqn == expected
                     continue

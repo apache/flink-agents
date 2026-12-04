@@ -27,6 +27,12 @@ from flink_agents.runtime.close_utils import failure_of, first_or_logged
 from flink_agents.runtime.resource_context import ResourceContextImpl
 from flink_agents.runtime.subagent_executor import SubagentExecutor
 
+# Resource types that fall back to the Java resource cache when neither this
+# scope nor any parent scope can resolve them. The Java cache owns the tools and
+# prompts a Java MCP server discovered at operator startup; Python wrappers
+# delegate to those Java instances without owning their lifecycle.
+_JAVA_BRIDGE_RESOURCE_TYPES = frozenset({ResourceType.TOOL, ResourceType.PROMPT})
+
 
 class ResourceCache:
     """Lazily resolves and caches Resource instances from ResourceProviders.
@@ -102,6 +108,11 @@ class ResourceCache:
 
         Chat models and routers share a namespace: either local declaration
         shadows both types in parent scopes. Other resource types inherit by type.
+
+        Resources only the Java cache owns, such as the tools and prompts a Java
+        MCP server exposes, are not reported here: answering would require
+        opening them through the bridge, and this method promises not to. A
+        lookup for such a name still resolves through ``get_resource``.
         """
         return self._has_local_resource(name, type) or (
             self._parent is not None
@@ -131,6 +142,10 @@ class ResourceCache:
         Local chat-model/router names shadow both model types in parent scopes,
         matching ``has_resource``. Other resource types fall back by type.
 
+        When no Python scope declares the resource and the Java bridge is set,
+        tools and prompts additionally fall back to the Java resource cache,
+        which owns the resources discovered from Java MCP servers.
+
         Parameters
         ----------
         name : str
@@ -145,8 +160,7 @@ class ResourceCache:
         if providers is None or name not in providers:
             if self._parent is not None and self._can_inherit_resource(name, type):
                 return self._parent.get_resource(name, type)
-            msg = f"Resource not found: '{name}' of type {type}"
-            raise KeyError(msg)
+            return self._java_resource(name, type)
         resource_provider = providers[name]
         if isinstance(resource_provider, JavaResourceProvider):
             from flink_agents.runtime.java_resource_adapter import (
@@ -180,6 +194,31 @@ class ResourceCache:
             return self._parent.get_subagent_executor(setup)
         msg = "Sub-agent setup must be registered in the current resource scope"
         raise ValueError(msg)
+
+    def _java_resource(self, name: str, type: ResourceType) -> Resource:
+        """Resolve a tool or prompt through the Java resource cache.
+
+        The Java cache owns MCP discovery results; the wrappers returned here
+        delegate to the Java instances without caching or closing them, so the
+        Java ``ResourceCache`` keeps the single ownership and lifecycle.
+        """
+        if self._j_resource_adapter is not None and type in _JAVA_BRIDGE_RESOURCE_TYPES:
+            try:
+                j_resource = self._j_resource_adapter.getResource(name, type.value)
+            except Exception as exc:
+                missing = f"Resource not found: '{name}' of type {type}"
+                raise KeyError(missing) from exc
+            if type == ResourceType.TOOL:
+                from flink_agents.runtime.python_java_utils import from_java_tool
+
+                return from_java_tool(j_resource, self._j_resource_adapter)
+            from flink_agents.plan.resource.java.java_resource_wrapper import (
+                JavaPrompt,
+            )
+
+            return JavaPrompt(j_prompt=j_resource)
+        msg = f"Resource not found: '{name}' of type {type}"
+        raise KeyError(msg)
 
     def close(self) -> None:
         """Clean up all cached resources and close the injected ResourceContext.

@@ -53,12 +53,10 @@ import java.util.Map;
  * alias miss is rejected, which catches typos and aliases that belong only to the other language.
  * Java classes in the default package are not supported.
  *
- * <p>For Python resources, the loader resolves the alias to the Python FQN and wraps it in a Python
- * implementation descriptor.
- *
- * <p>The Java {@code router} alias is the one entry that is not a class path: a Java model router
- * declaration carries a placeholder ({@code ResourceName.ModelRouter.MODEL_ROUTER}), and the plan
- * names the class.
+ * <p>The {@code router} and {@code mcp} aliases are the entries that are not class paths: their
+ * declarations carry a placeholder ({@code ResourceName.ModelRouter.MODEL_ROUTER} and {@code
+ * ResourceName.MCP_SERVER}, in both languages), and the plan names the built-in implementation
+ * class for the declared language.
  */
 public final class Aliases {
 
@@ -207,12 +205,13 @@ public final class Aliases {
                 buildLangBuckets(
                         Map.of(), Map.of("dashscope", ResourceName.RerankModel.Python.DASHSCOPE)));
 
-        // MCP_SERVER
+        // MCP_SERVER. Both buckets resolve to the same declaration placeholder; the plan
+        // names the built-in implementation for the declared language.
         ca.put(
                 ResourceType.MCP_SERVER,
                 buildLangBuckets(
                         Map.of("mcp", ResourceName.MCP_SERVER),
-                        Map.of("mcp", "flink_agents.integrations.mcp.mcp.MCPServer")));
+                        Map.of("mcp", ResourceName.MCP_SERVER)));
 
         // MODEL_ROUTER. Each loader accepts only its own implementation.
         ca.put(
