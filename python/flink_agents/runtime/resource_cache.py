@@ -201,24 +201,38 @@ class ResourceCache:
         The Java cache owns MCP discovery results; the wrappers returned here
         delegate to the Java instances without caching or closing them, so the
         Java ``ResourceCache`` keeps the single ownership and lifecycle.
+
+        A tool or prompt that no Python scope declares may still be Java-owned,
+        which is why a missing bridge gets its own message: only the Java
+        runtime can host what a Java MCP server discovered, so the plain
+        "not found" wording would send the reader looking for a declaration
+        that was never supposed to exist in Python.
         """
-        if self._j_resource_adapter is not None and type in _JAVA_BRIDGE_RESOURCE_TYPES:
-            try:
-                j_resource = self._j_resource_adapter.getResource(name, type.value)
-            except Exception as exc:
-                missing = f"Resource not found: '{name}' of type {type}"
-                raise KeyError(missing) from exc
-            if type == ResourceType.TOOL:
-                from flink_agents.runtime.python_java_utils import from_java_tool
-
-                return from_java_tool(j_resource, self._j_resource_adapter)
-            from flink_agents.plan.resource.java.java_resource_wrapper import (
-                JavaPrompt,
+        missing = f"Resource not found: '{name}' of type {type}"
+        if type not in _JAVA_BRIDGE_RESOURCE_TYPES:
+            raise KeyError(missing)
+        if self._j_resource_adapter is None:
+            hint = (
+                f"{missing}. Tools and prompts exposed by a Java MCP server are"
+                " owned by the Java runtime and reached through its resource"
+                " bridge, which a standalone Python runtime does not have."
+                " Declare the resource in Python, or run the job on the Java"
+                " runtime."
             )
+            raise KeyError(hint)
+        try:
+            j_resource = self._j_resource_adapter.getResource(name, type.value)
+        except Exception as exc:
+            raise KeyError(missing) from exc
+        if type == ResourceType.TOOL:
+            from flink_agents.runtime.python_java_utils import from_java_tool
 
-            return JavaPrompt(j_prompt=j_resource)
-        msg = f"Resource not found: '{name}' of type {type}"
-        raise KeyError(msg)
+            return from_java_tool(j_resource, self._j_resource_adapter)
+        from flink_agents.plan.resource.java.java_resource_wrapper import (
+            JavaPrompt,
+        )
+
+        return JavaPrompt(j_prompt=j_resource)
 
     def close(self) -> None:
         """Clean up all cached resources and close the injected ResourceContext.
