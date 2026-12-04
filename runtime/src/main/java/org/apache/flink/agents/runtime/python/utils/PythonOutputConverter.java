@@ -49,6 +49,7 @@ import java.util.function.Function;
 public final class PythonOutputConverter {
     private static final ObjectMapper MAPPER =
             new ObjectMapper()
+                    .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
                     .disable(MapperFeature.ALLOW_COERCION_OF_SCALARS)
                     .disable(DeserializationFeature.ACCEPT_FLOAT_AS_INT);
 
@@ -164,7 +165,15 @@ public final class PythonOutputConverter {
                             }
                             return ((Number) value).doubleValue();
                         }
-                        // Jackson checks integer bounds and rejects fractional or string coercion.
+                        if (type.equals(Types.BYTE)) {
+                            // Jackson also accepts unsigned bytes (128..255); Flink BYTE is signed.
+                            int number = MAPPER.convertValue(value, Integer.class);
+                            if (number < Byte.MIN_VALUE || number > Byte.MAX_VALUE) {
+                                throw mismatch(value, type);
+                            }
+                            return (byte) number;
+                        }
+                        // Jackson checks other integer bounds and rejects fractional coercion.
                         return MAPPER.convertValue(value, type.getTypeClass());
                     };
         } else {
@@ -225,7 +234,9 @@ public final class PythonOutputConverter {
         }
         // JSON object keys are strings even when the Python dictionary uses numeric keys.
         try {
-            return MAPPER.readValue((String) value, type.getTypeClass());
+            // Preserve the value until the signed-byte range check in converterFor.
+            Class<?> keyClass = type.equals(Types.BYTE) ? Integer.class : type.getTypeClass();
+            return MAPPER.readValue((String) value, keyClass);
         } catch (IOException e) {
             throw new IllegalArgumentException("Cannot convert JSON map key to " + type, e);
         }

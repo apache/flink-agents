@@ -25,6 +25,8 @@ import org.apache.flink.api.common.typeinfo.Types;
 import org.apache.flink.api.java.tuple.Tuple2;
 import org.apache.flink.types.Row;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
@@ -157,6 +159,46 @@ class PythonOutputConverterTest {
                                         .convert(List.of(1, 2)))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("field count");
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {-129, 128, 255, 256})
+    void rejectsOutOfRangeBytesInValuesAndMapKeys(int value) {
+        assertThatThrownBy(() -> new PythonOutputConverter(Types.BYTE).convert(value))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> fromJson(Types.BYTE, value))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(
+                        () ->
+                                fromJson(
+                                        Types.MAP(Types.BYTE, Types.STRING),
+                                        Map.of(Integer.toString(value), "value")))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {-128, 0, 127})
+    void preservesSignedBytesInValuesAndMapKeys(int value) throws Exception {
+        assertThat(fromJson(Types.BYTE, value)).isEqualTo((byte) value);
+        assertThat(
+                        fromJson(
+                                Types.MAP(Types.BYTE, Types.STRING),
+                                Map.of(Integer.toString(value), "value")))
+                .isEqualTo(Map.of((byte) value, "value"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"1 2", "1 true", "1 {}"})
+    void rejectsTrailingTokensInMapKeys(String key) {
+        assertThatThrownBy(() -> fromJson(Types.MAP(Types.INT, Types.STRING), Map.of(key, "value")))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Cannot convert JSON map key");
+    }
+
+    @Test
+    void acceptsWhitespaceAroundMapKeys() throws Exception {
+        assertThat(fromJson(Types.MAP(Types.INT, Types.STRING), Map.of(" 1 ", "value")))
+                .isEqualTo(Map.of(1, "value"));
     }
 
     private static Object fromJson(TypeInformation<?> type, Object payload) throws Exception {
