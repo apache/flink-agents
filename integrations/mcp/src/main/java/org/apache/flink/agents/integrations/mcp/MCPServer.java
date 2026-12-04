@@ -99,6 +99,8 @@ public class MCPServer extends Resource {
 
     private static final Duration DEFAULT_TIMEOUT_VALUE = Duration.ofSeconds(30);
 
+    private static final ObjectMapper AUTH_MAPPER = new ObjectMapper();
+
     @JsonProperty(FIELD_ENDPOINT)
     private final String endpoint;
 
@@ -188,7 +190,7 @@ public class MCPServer extends Resource {
         this.timeout =
                 validateTimeout(
                         descriptor.getDurationArgument(FIELD_TIMEOUT, DEFAULT_TIMEOUT_VALUE));
-        this.auth = descriptor.getArgument(FIELD_AUTH);
+        this.auth = deserializeAuth(descriptor.getArgument(FIELD_AUTH));
 
         Object maxRetriesArg = descriptor.getArgument(FIELD_MAX_RETRIES);
         this.maxRetries =
@@ -232,6 +234,23 @@ public class MCPServer extends Resource {
         this.maxRetries = maxRetries;
         this.initialBackoffMs = toBackoffMillis(initialBackoff, FIELD_INITIAL_BACKOFF);
         this.maxBackoffMs = toBackoffMillis(maxBackoff, FIELD_MAX_BACKOFF);
+    }
+
+    /**
+     * Converts a structured descriptor argument into the polymorphic {@link Auth} instance.
+     *
+     * <p>YAML and plan JSON carry arguments as maps; the JSON constructor path already supplies an
+     * {@code Auth} directly.
+     */
+    private static Auth deserializeAuth(Object auth) {
+        if (!(auth instanceof Map)) {
+            return (Auth) auth;
+        }
+        try {
+            return AUTH_MAPPER.convertValue(auth, Auth.class);
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("Invalid auth configuration for MCP server.", e);
+        }
     }
 
     private static Duration validateTimeout(Duration value) {

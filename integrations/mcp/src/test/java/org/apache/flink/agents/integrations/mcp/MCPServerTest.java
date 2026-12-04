@@ -161,6 +161,64 @@ class MCPServerTest {
 
     @Test
     @DisabledOnJre(JRE.JAVA_11)
+    @DisplayName("Read typed auth from ResourceDescriptor")
+    void testAuthFromResourceDescriptor() {
+        Map<String, Object> bearerAuth = Map.of("authType", "bearer", "token", "example");
+        Map<String, Object> basicAuth =
+                Map.of("authType", "basic", "username", "user", "password", "pass");
+        Map<String, Object> apiKeyAuth =
+                Map.of("authType", "api_key", "headerName", "X-API-Key", "apiKey", "secret");
+
+        MCPServer bearerServer =
+                descriptorServer(
+                        ResourceDescriptor.Builder.newBuilder(ResourceName.MCP_SERVER)
+                                .addInitialArgument("endpoint", DEFAULT_ENDPOINT)
+                                .addInitialArgument("auth", bearerAuth)
+                                .build());
+        MCPServer basicServer =
+                descriptorServer(
+                        ResourceDescriptor.Builder.newBuilder(ResourceName.MCP_SERVER)
+                                .addInitialArgument("endpoint", DEFAULT_ENDPOINT)
+                                .addInitialArgument("auth", basicAuth)
+                                .build());
+        MCPServer apiKeyServer =
+                descriptorServer(
+                        ResourceDescriptor.Builder.newBuilder(ResourceName.MCP_SERVER)
+                                .addInitialArgument("endpoint", DEFAULT_ENDPOINT)
+                                .addInitialArgument("auth", apiKeyAuth)
+                                .build());
+
+        assertThat(bearerServer.getAuth()).isEqualTo(new BearerTokenAuth("example"));
+        assertThat(basicServer.getAuth()).isEqualTo(new BasicAuth("user", "pass"));
+        assertThat(apiKeyServer.getAuth()).isEqualTo(new ApiKeyAuth("X-API-Key", "secret"));
+    }
+
+    private static MCPServer descriptorServer(ResourceDescriptor descriptor) {
+        return new MCPServer(
+                descriptor,
+                TestResourceContexts.fromGetResource(
+                        (name, type) -> {
+                            throw new UnsupportedOperationException("No dependencies expected");
+                        }));
+    }
+
+    @Test
+    @DisabledOnJre(JRE.JAVA_11)
+    @DisplayName("Reject malformed auth in ResourceDescriptor")
+    void testMalformedAuthFromResourceDescriptor() {
+        ResourceDescriptor descriptor =
+                ResourceDescriptor.Builder.newBuilder(ResourceName.MCP_SERVER)
+                        .addInitialArgument("endpoint", DEFAULT_ENDPOINT)
+                        .addInitialArgument("auth", Map.of("authType", "unknown"))
+                        .build();
+
+        assertThatThrownBy(() -> descriptorServer(descriptor))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Invalid auth configuration");
+    }
+
+    @Test
+    @DisabledOnJre(JRE.JAVA_11)
     @DisplayName("Builder with multiple headers")
     void testBuilderWithMultipleHeaders() {
         Map<String, String> headers = new HashMap<>();

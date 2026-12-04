@@ -217,7 +217,7 @@ def test_bridge_uses_function_tool_call() -> None:
 
 def test_tool_bridge_preserves_explicit_blocks_in_both_directions() -> None:
     from flink_agents.api.chat_message import ImageBlock, TextBlock
-    from flink_agents.plan.function import _decode_java_tool_result
+    from flink_agents.plan.function import decode_java_tool_result
     from flink_agents.runtime.python_java_utils import _encode_python_tool_result
 
     response = ToolResponse(
@@ -229,7 +229,7 @@ def test_tool_bridge_preserves_explicit_blocks_in_both_directions() -> None:
     assert wire["metadata"]["diagnostics"] == b"\xff"
     assert "result" not in wire
     assert response.to_result_block("id").metadata == {}
-    assert _decode_java_tool_result(wire) == response
+    assert decode_java_tool_result(wire) == response
     assert response.to_result_block("id").text == "visible"
 
 

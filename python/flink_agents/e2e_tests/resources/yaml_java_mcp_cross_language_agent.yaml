@@ -1,0 +1,41 @@
+################################################################################
+#  Licensed to the Apache Software Foundation (ASF) under one
+#  or more contributor license agreements.  See the NOTICE file
+#  distributed with this work for additional information
+#  regarding copyright ownership.  The ASF licenses this file
+#  to you under the Apache License, Version 2.0 (the
+#  "License"); you may not use this file except in compliance
+#  with the License.  You may obtain a copy of the License at
+#
+#      http://www.apache.org/licenses/LICENSE-2.0
+#
+#  Unless required by applicable law or agreed to in writing, software
+#  distributed under the License is distributed on an "AS IS" BASIS,
+#  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+#  See the License for the specific language governing permissions and
+# limitations under the License.
+################################################################################
+# Python-driven e2e agent: the YAML declares the bundled Java MCP server
+# (`clazz: mcp` with `type: java`) and a `type: java` action. The Python plan
+# carries the Java MCP server as a JavaResourceProvider, the operator's Java
+# resource cache discovers its tools and prompts against the real FastMCP
+# endpoint, and the Java action (running with the Java cache) uses them.
+agents:
+  - name: yaml_java_mcp_cross_language_agent
+    description: |
+      Verifies the YAML Java MCP declaration end to end from the Python entry
+      point: Python load_yaml builds the plan, the Java MCP server provider
+      survives the cross-language JSON plan, discovery registers the advertised
+      tools and prompts, and the Java action uses them.
+
+    actions:
+      - name: test_java_mcp
+        type: java
+        function: org.apache.flink.agents.resource.test.JavaMCPCrossLanguageAction:testJavaMCP
+        trigger_conditions: [input]
+
+    mcp_servers:
+      - name: java_mcp
+        clazz: mcp
+        type: java
+        endpoint: http://127.0.0.1:8000/mcp

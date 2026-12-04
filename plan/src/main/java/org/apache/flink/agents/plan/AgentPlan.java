@@ -47,6 +47,7 @@ import org.apache.flink.agents.api.function.JavaFunctionUtils;
 import org.apache.flink.agents.api.resource.PythonResourceDescriptor;
 import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
+import org.apache.flink.agents.api.resource.ResourceName;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.resource.SerializableResource;
 import org.apache.flink.agents.api.skills.SkillSourceSpec;
@@ -105,8 +106,14 @@ public class AgentPlan implements Serializable {
     private static final ObjectMapper MAPPER = JacksonMapperFactory.builder().build();
 
     private static final Logger LOG = LoggerFactory.getLogger(AgentPlan.class);
+
+    // Built-in MCP server implementations named by the plan when it resolves the
+    // ResourceName.MCP_SERVER placeholder. Kept internal: declarations only choose the
+    // language via `type: java` / `type: python`.
     private static final String JAVA_MCP_SERVER_CLASS_NAME =
             "org.apache.flink.agents.integrations.mcp.MCPServer";
+    private static final String PYTHON_MCP_SERVER_MODULE = "flink_agents.integrations.mcp.mcp";
+    private static final String PYTHON_MCP_SERVER_CLASS_NAME = "MCPServer";
 
     /** Mapping from action name to action itself. */
     private Map<String, Action> actions;
@@ -458,6 +465,43 @@ public class AgentPlan implements Serializable {
         addResourceProvider(new JavaResourceProvider(name, MCP_SERVER, descriptor));
     }
 
+    /**
+     * Names the built-in Java MCP server implementation for a declaration that carries the {@link
+     * ResourceName#MCP_SERVER} placeholder, checking the built-in server's JDK 17+ requirement
+     * against the actual execution environment. Custom fully-qualified implementations pass through
+     * unchanged and own their own compatibility. This mirrors {@link #extractJavaMCPServer(Method)}
+     * for the {@code Agent.addResource} path used by the YAML loaders.
+     */
+    private ResourceDescriptor namedJavaMCPServerDescriptor(ResourceDescriptor descriptor) {
+        if (!ResourceName.MCP_SERVER.equals(descriptor.getClazz())) {
+            return descriptor;
+        }
+        int javaVersion = Runtime.version().feature();
+        if (javaVersion < 17) {
+            throw new UnsupportedOperationException(
+                    "Java version is less than 17, please use python MCP server.");
+        }
+        return new ResourceDescriptor(
+                descriptor.getModule(),
+                JAVA_MCP_SERVER_CLASS_NAME,
+                new HashMap<>(descriptor.getInitialArguments()));
+    }
+
+    /**
+     * Names the built-in Python MCP server implementation for a declaration that carries the {@link
+     * ResourceName#MCP_SERVER} placeholder. Custom fully-qualified implementations pass through
+     * unchanged.
+     */
+    private ResourceDescriptor namedPythonMCPServerDescriptor(ResourceDescriptor descriptor) {
+        if (!ResourceName.MCP_SERVER.equals(descriptor.getClazz())) {
+            return descriptor;
+        }
+        return new PythonResourceDescriptor(
+                PYTHON_MCP_SERVER_MODULE,
+                PYTHON_MCP_SERVER_CLASS_NAME,
+                new HashMap<>(descriptor.getInitialArguments()));
+    }
+
     private void extractResourceProvidersFromAgent(Agent agent) throws Exception {
         Class<?> agentClass = agent.getClass();
 
@@ -619,14 +663,19 @@ public class AgentPlan implements Serializable {
                     String name = kv.getKey();
                     ResourceDescriptor descriptor =
                             requireResourceDescriptor(name, type, kv.getValue());
-                    if (!isPythonResource(descriptor)) {
-                        throw new UnsupportedOperationException(
-                                "Adding a Java MCP server via Agent.addResource is not supported."
-                                        + " Declare it with a @MCPServer-annotated static method on"
-                                        + " your Agent class so its tools and prompts can be"
-                                        + " discovered.");
+                    if (isPythonResource(descriptor)) {
+                        addResourceProvider(
+                                new PythonResourceProvider(
+                                        name,
+                                        MCP_SERVER,
+                                        namedPythonMCPServerDescriptor(descriptor)));
+                    } else {
+                        addResourceProvider(
+                                new JavaResourceProvider(
+                                        name,
+                                        MCP_SERVER,
+                                        namedJavaMCPServerDescriptor(descriptor)));
                     }
-                    addResourceProvider(new PythonResourceProvider(name, MCP_SERVER, descriptor));
                 }
             } else if (type == ResourceType.AGENT) {
                 for (Map.Entry<String, Object> kv : entry.getValue().entrySet()) {

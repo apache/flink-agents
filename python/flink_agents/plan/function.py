@@ -323,7 +323,7 @@ class JavaFunction(Function):
                 self.parameter_types,
                 list(args),
             )
-        return _decode_java_tool_result(
+        return decode_java_tool_result(
             self._j_resource_adapter.invokeJavaTool(
                 self.qualname,
                 self.method_name,
@@ -344,7 +344,14 @@ class JavaFunction(Function):
             raise TypeError(msg)
 
 
-def _decode_java_tool_result(value: Any) -> Any:
+def decode_java_tool_result(value: Any) -> Any:
+    """Decode the bridge envelope a Java tool call returns.
+
+    The Java bridge flattens a ``ToolResponse`` into a map carrying the marker
+    key, because pemja cannot safely hand arbitrary Java objects back to
+    Python. Values without the marker are returned unchanged, so a Java tool
+    that returns a plain value keeps working.
+    """
     if not isinstance(value, dict) or value.get(_TOOL_RESULT_MARKER) != "response":
         return value
     return ToolResponse.model_validate(

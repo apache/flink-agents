@@ -317,5 +317,9 @@ public final class ResourceName {
     }
 
     // ==================== MCP ====================
+    /**
+     * Declaration placeholder for the default MCP server in both languages; the plan names the
+     * built-in implementation class for the declared language when it builds providers.
+     */
     public static final String MCP_SERVER = "MCP_SERVER_PLACEHOLDER";
 }

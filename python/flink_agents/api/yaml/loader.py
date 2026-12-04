@@ -153,6 +153,7 @@ def _build_descriptor(
             ResourceType.EMBEDDING_MODEL,
             ResourceType.EMBEDDING_MODEL_CONNECTION,
             ResourceType.VECTOR_STORE,
+            ResourceType.MCP_SERVER,
         }:
             msg = f"type='java' is not supported for {resource_type.value}"
             raise ValueError(msg)
