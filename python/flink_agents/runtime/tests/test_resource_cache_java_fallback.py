@@ -169,6 +169,15 @@ def test_chat_model_binds_java_mcp_tool_by_name() -> None:
     bound = setup.tools[0]
     assert isinstance(bound, JavaTool)
     assert setup.get_tool_names() == ["java_add"]
+    # Every chat-model connection builds its request payload from
+    # ``to_openai_tool(metadata=tool.metadata)`` and friends, so the metadata
+    # carried by the Java wrapper is exactly what the LLM sees: name,
+    # description, and the schema the Java MCP server advertised.
+    assert bound.metadata.description == "Add two numbers"
+    assert bound.metadata.get_parameters_dict() == {
+        "type": "object",
+        "properties": {"a": {"type": "integer"}},
+    }
     assert bound.call(a=2, b=3).get_text() == "5"
 
 
@@ -211,11 +220,29 @@ def test_non_bridge_type_does_not_consult_java_cache() -> None:
     assert bridge.calls == []
 
 
-def test_without_bridge_lookup_keeps_key_error() -> None:
+def test_without_bridge_names_the_missing_java_bridge() -> None:
     cache = ResourceCache({})
 
-    with pytest.raises(KeyError, match="Resource not found: 'anything' of type"):
+    with pytest.raises(KeyError) as exc_info:
         cache.get_resource("anything", ResourceType.TOOL)
+
+    message = str(exc_info.value)
+    assert "Resource not found: 'anything' of type ResourceType.TOOL" in message
+    # A Java MCP server's tools only exist in the Java runtime, so a plain
+    # Python runner must say the bridge is what is missing.
+    assert "Java MCP server" in message
+    assert "standalone Python runtime" in message
+
+
+def test_without_bridge_non_bridge_type_stays_a_plain_miss() -> None:
+    cache = ResourceCache({})
+
+    with pytest.raises(KeyError) as exc_info:
+        cache.get_resource("conn", ResourceType.CHAT_MODEL_CONNECTION)
+
+    message = str(exc_info.value)
+    assert "Resource not found: 'conn' of type" in message
+    assert "Java MCP server" not in message
 
 
 def test_local_declaration_shadows_java_cache() -> None:
