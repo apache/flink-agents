@@ -26,7 +26,7 @@ under the License.
 
 Flink Agents provides `ReActAgent` as a built-in subclass of `Agent` that implements the ReAct pattern.
 
-ReAct Agent is a general paradigm that combines reasoning and action capabilities to solve complex tasks. A `ReActAgent` requires a chat model. You can optionally provide a prompt, an output schema, tools, and skills; the model then decides how to achieve the goal and when to use the capabilities you expose.
+ReAct Agent is a general paradigm that combines reasoning and action capabilities to solve complex tasks. A `ReActAgent` requires either a single chat model (`chat_model` / `chatModel`) or a [model router]({{< ref "docs/development/calling-llms/model_routing" >}}) (`model_router` / `modelRouter`). You can optionally provide a prompt, an output schema, tools, and skills; the model then decides how to achieve the goal and when to use the capabilities you expose.
 
 {{< hint info >}}
 The snippets on this page are fragments that each focus on a single concept. For an end-to-end runnable walkthrough, see the [Use the Built-in ReAct Agent]({{< ref "docs/get-started/quickstart/react_agent" >}}) and the full source: {{< gh_link file="python/flink_agents/examples/quickstart/react_agent_example.py" name="`react_agent_example.py`" >}} (Python) and {{< gh_link file="examples/src/main/java/org/apache/flink/agents/examples/ReActAgentExample.java" name="`ReActAgentExample.java`" >}} (Java).
@@ -236,7 +236,7 @@ The output schema is optional. If omitted, the agent returns the text of the fin
 
 When you set an output schema, the agent emits the parsed result instead. The schema should be a `BaseModel` subclass (Python), a POJO class (Java), or a `RowTypeInfo` (both). If the final response cannot be parsed after the configured retries, the chat request fails and the ReAct Agent propagates that failure.
 
-When the chat model's provider supports it, the schema is enforced natively by the provider rather than only described in the prompt. See [Structured Output]({{< ref "docs/development/calling-llms/structured-output" >}}) for the strategies, result types, supported providers, schema rules, and failure behavior.
+When the chat model's provider supports it, the schema is enforced natively by the provider rather than only described in the prompt. When `ReActAgent` is configured with a `model_router` / `modelRouter`, the reasoning prompt asks for JSON matching the schema and each selected candidate still applies native finalization where supported. See [Structured Output]({{< ref "docs/development/calling-llms/structured-output" >}}) for the strategies, result types, supported providers, schema rules, and failure behavior.
 
 {{< tabs "Output Schema" >}}
 
@@ -324,7 +324,7 @@ ReActAgent myReActAgent =
 {{< /tabs >}}
 
 #### Skills
-Skills are optional. You can pass [skills]({{< ref "docs/development/calling-llms/skills" >}}) to the constructor in addition to, or instead of, a `skills` argument on the chat model descriptor; the agent uses both. Two forms are accepted: a list of skill names, or a `Skills` object declaring where the skills are loaded from.
+Skills are optional. You can pass [skills]({{< ref "docs/development/calling-llms/skills" >}}) to the constructor or builder in addition to, or instead of, a `skills` argument on the chat model descriptor(s); the agent combines both. When using `model_router` / `modelRouter`, agent-level skills are exposed across all router candidates while `bash` opt-in and `allowed_commands` remain owned by each candidate chat model setup. Two forms are accepted: a list of skill names, or a `Skills` object declaring where the skills are loaded from.
 
 **Skill names.** First register the skill sources on the `AgentsExecutionEnvironment`. The resource name identifies the collection of sources:
 

@@ -200,7 +200,7 @@ Native path:  ChatRequestEvent → model call (tool loop, no schema)
 - **The schema applies to the final answer only.** Tool-calling turns run without it, so tools work as usual.
 - **Native output adds one conversion call after the tool loop.** The model is asked to convert its answer into the schema's format without adding information. This adds latency and cost to each request. The conversion response is the `response` on the `ChatResponseEvent`.
 - **The prompt path has no conversion call.** The framework does not add the schema to your messages. The ReAct Agent adds its own instruction. In a custom action, ask for JSON that matches the schema in your own prompt. Do this even under `AUTO`, because the request falls back to the prompt path whenever native output does not apply.
-- **The ReAct Agent adjusts its prompt to the path.** On the native path it only asks the model to include the information for every required field, because the conversion call formats it. If it cannot tell whether the call will be native, it keeps the JSON instruction.
+- **The ReAct Agent adjusts its prompt to the path.** On the native path it only asks the model to include the information for every required field, because the conversion call formats it. If it cannot tell whether the call will be native — including when `ReActAgent` routes requests through a `ModelRouter` — it keeps the JSON instruction during reasoning while each selected candidate still applies native finalization where supported.
 - **A reply that cannot be parsed fails the request.** You get a failed `ChatResponseEvent` after the configured retries. See [Handle Success and Failure]({{< ref "docs/development/calling-llms/chat#handle-success-and-failure" >}}).
 
 ## Provider Support
