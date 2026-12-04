@@ -19,6 +19,7 @@ package org.apache.flink.agents.runtime;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.agents.AgentExecutionOptions;
+import org.apache.flink.agents.api.chat.contextmanagement.ContextManagementOptions;
 import org.apache.flink.agents.api.configuration.AgentConfigOptions;
 import org.apache.flink.agents.api.configuration.DurationUtils;
 import org.apache.flink.agents.plan.AgentConfiguration;
@@ -265,6 +266,23 @@ public class CompileUtilsTest {
                         CompileUtils.connectToAgent(
                                 pickledPythonInput(), new ObjectMapper().writeValueAsString(plan)))
                 .isNotNull();
+    }
+
+    @Test
+    void connectToAgentRejectsAContextManagementOptionOutOfRange() throws Exception {
+        AgentConfiguration config = new AgentConfiguration();
+        config.set(ContextManagementOptions.TOOL_RESULTS_MAX_CHARS, 10);
+        String json =
+                new ObjectMapper()
+                        .writeValueAsString(
+                                new AgentPlan(new HashMap<>(), new HashMap<>(), config));
+        KeyedStream<Row, Row> input = pickledPythonInput();
+
+        // The agent's default policy is checked when the job is submitted.
+        assertThatThrownBy(() -> CompileUtils.connectToAgent(input, json))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("context-management.tool-results.max-chars")
+                .hasMessageContaining("at least 100");
     }
 
     /**

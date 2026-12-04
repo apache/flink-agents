@@ -420,6 +420,8 @@ When the model requests tools, the framework executes them, adds their results t
 
 The built-in `chat_model_action` and `tool_call_action` coordinate this cycle. For this flow, you do not need to send or handle `ToolRequestEvent` and `ToolResponseEvent` yourself. For details on tool execution and results, see [Built-in Events and Actions in Tool Use]({{< ref "docs/development/calling-llms/tool_use#built-in-events-and-actions" >}}).
 
+Every model call of this cycle is sent the whole conversation, including the earlier tool results. To limit how much of a tool result is sent, see [Context Management]({{< ref "docs/development/calling-llms/context_management" >}}).
+
 ## Loop budgets {#loop-budgets}
 
 A chat request may run a loop with multiple rounds of model inference and tool calls. Budgets limit this loop to prevent indefinite execution and uncontrolled resource consumption. Three limits are supported:

@@ -37,6 +37,9 @@ import java.util.UUID;
  * CustomRoutingExecutor} cannot make a hidden synchronous model call; observable LLM-as-router is
  * provided by the framework-managed {@code Strategies.llm(...)} strategy instead.
  *
+ * <p>The messages are those the selected model will be sent: the context management policy of the
+ * request is applied before the route is resolved, so a tool result it cut is cut here, too.
+ *
  * <p>Messages, their blocks, tool inputs and metadata are immutable snapshots and safe to share.
  * The message list and prompt-args map are defensive copies. Values nested in prompt args remain
  * shared; routing strategies must treat those values as read-only.
