@@ -45,6 +45,7 @@ under the License.
         <kafka.version>4.0.0</kafka.version>
         <fluss.version>0.9.0-incubating</fluss.version>
         <junit5.version>5.10.1</junit5.version>
+        <commons-lang3.version>3.18.0</commons-lang3.version>
         <jackson.version>2.18.2</jackson.version>
         <pemja.version>0.5.7</pemja.version>
         <log4j2.version>2.24.3</log4j2.version>
@@ -72,6 +73,11 @@ under the License.
 
     <dependencyManagement>
         <dependencies>
+            <dependency>
+                <groupId>org.apache.commons</groupId>
+                <artifactId>commons-lang3</artifactId>
+                <version>${commons-lang3.version}</version>
+            </dependency>
             <!-- Jackson BOM (Bill of Materials) Unified management of all Jackson module versions -->
             <dependency>
                 <groupId>com.fasterxml.jackson</groupId>

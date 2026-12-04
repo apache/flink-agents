@@ -24,16 +24,17 @@ using ``get_gateway()`` here is intentional and separate from runtime import
 safety.
 """
 
+from contextlib import contextmanager
 from datetime import timedelta
 from enum import Enum
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 from py4j.java_collections import JavaList, JavaMap
 from py4j.java_gateway import JavaObject
 from py4j.protocol import Py4JJavaError
 
-from flink_agents.api.configuration import ConfigOption
+from flink_agents.api.configuration import AllowedValues, ConfigOption, NumericRange
 from flink_agents.api.core_options import (
     AgentConfigOptions,
     AgentExecutionOptions,
@@ -149,7 +150,7 @@ def assert_python_option_matches_java(
     python_option: ConfigOption,
     java_option: Any,
 ) -> None:
-    """Assert key, type, and default parity for one option pair."""
+    """Compare option metadata, including requiredness and structured constraints."""
     python_config_type = python_option.get_type()
     java_type_name = java_option.getTypeName()
 
@@ -174,6 +175,28 @@ def assert_python_option_matches_java(
         f"{option_name}: default mismatch "
         f"(python={python_default!r}, java={java_default!r})"
     )
+
+    assert python_option.is_required() == java_option.isRequired(), option_name
+    assert python_option.get_description() == java_option.getDescription(), option_name
+    rule = python_option.get_constraint()
+    java_rule = java_option.getConstraint()
+    if rule is None:
+        assert java_rule is None, option_name
+    else:
+        assert java_rule is not None, option_name
+        assert java_rule.getClass().getSimpleName() == type(rule).__name__, option_name
+        if isinstance(rule, NumericRange):
+            assert (rule.minimum, rule.maximum) == (
+                java_rule.getMinimum(),
+                java_rule.getMaximum(),
+            ), option_name
+        elif isinstance(rule, AllowedValues):
+            choices = [
+                normalize_java_default(value, java_type_name, python_config_type)
+                for value in java_rule.getValues()
+            ]
+            assert len(choices) == len(rule.values), option_name
+            assert all(value in choices for value in rule.values), option_name
 
 
 def assert_options_class_matches_java(
@@ -323,6 +346,142 @@ def assert_trace_log_target_validation_matches_java(jvm: Any) -> None:
             assert python_result == java_result, (raw, python_result, java_result)
 
 
+@contextmanager
+def _expect_option_error(error_type: type[Exception], key: str) -> Iterator[None]:
+    try:
+        yield
+    except error_type as error:
+        if isinstance(error, Py4JJavaError):
+            cause = error.java_exception
+            assert cause.getClass().getName() == "java.lang.IllegalArgumentException"
+            message = cause.getMessage()
+        else:
+            message = str(error)
+    else:
+        message = f"Expected invalid configuration for {key}"
+        raise AssertionError(message)
+    assert message.startswith(f"{key}:"), message
+
+
+def assert_option_contracts_match_java(jvm: Any) -> None:
+    """Compare declarations and validation of converted values in both languages."""
+    api = jvm.org.apache.flink.agents.api.configuration
+    integer = jvm.java.lang.Class.forName("java.lang.Integer")
+    choices = jvm.java.util.HashSet()
+    choices.add(3)
+    choices.add(1)
+    cases = (
+        (
+            "choice",
+            AllowedValues([1, 3]),
+            api.AllowedValues(choices),
+            True,
+            None,
+            (1, 3),
+            (2,),
+        ),
+        (
+            "closed",
+            NumericRange(1, 3),
+            api.NumericRange.closed(1, 3),
+            False,
+            2,
+            (1, 2, 3),
+            (0, 4),
+        ),
+        (
+            "lower",
+            NumericRange(minimum=1),
+            api.NumericRange.atLeast(1),
+            False,
+            None,
+            (1, 4),
+            (0,),
+        ),
+        (
+            "upper",
+            NumericRange(maximum=3),
+            api.NumericRange.atMost(3),
+            False,
+            None,
+            (0, 3),
+            (4,),
+        ),
+    )
+    for key, rule, java_rule, required, default, accepted, rejected in cases:
+        option = ConfigOption(
+            key,
+            int,
+            default,
+            required=required,
+            description="Number of attempts",
+            constraint=rule,
+        )
+        builder = api.ConfigOption.builder(key, integer).description(
+            "Number of attempts"
+        )
+        if required:
+            builder.required()
+        java_option = builder.constraint(java_rule).defaultValue(default).build()
+        assert_python_option_matches_java(key, option, java_option)
+        if required:
+            with _expect_option_error(ValueError, key):
+                option.validate(None)
+            with _expect_option_error(Py4JJavaError, key):
+                java_option.validate(None)
+        else:
+            assert option.validate(None) is java_option.validate(None) is None
+
+        for value in accepted:
+            assert option.validate(value) == java_option.validate(value) == value
+        for value in rejected:
+            with _expect_option_error(ValueError, key):
+                option.validate(value)
+            with _expect_option_error(Py4JJavaError, key):
+                java_option.validate(value)
+
+        invalid_default = rejected[0]
+        with _expect_option_error(ValueError, key):
+            ConfigOption(key, int, invalid_default, constraint=rule)
+        with _expect_option_error(Py4JJavaError, key):
+            api.ConfigOption.builder(key, integer).constraint(java_rule).defaultValue(
+                invalid_default
+            ).build()
+
+    with _expect_option_error(ValueError, "limit"):
+        ConfigOption("limit", int, constraint=NumericRange(maximum=1.0))
+    with _expect_option_error(Py4JJavaError, "limit"):
+        api.ConfigOption.builder("limit", integer).constraint(
+            api.NumericRange.atMost(1.0)
+        ).build()
+
+    with _expect_option_error(ValueError, "required"):
+        ConfigOption("required", int, 1, required=True)
+    with _expect_option_error(Py4JJavaError, "required"):
+        api.ConfigOption.builder("required", integer).required().defaultValue(1).build()
+
+    java_level = jvm.org.apache.flink.agents.api.logger.TraceLogLevel
+    levels = jvm.java.util.HashSet()
+    levels.add(java_level.STANDARD)
+    option = ConfigOption(
+        "level", TraceLogLevel, constraint=AllowedValues([TraceLogLevel.STANDARD])
+    )
+    java_option = (
+        api.ConfigOption.builder("level", java_level.STANDARD.getDeclaringClass())
+        .constraint(api.AllowedValues(levels))
+        .build()
+    )
+    assert_python_option_matches_java("level", option, java_option)
+    assert (
+        option.validate(TraceLogLevel.STANDARD).name
+        == java_option.validate(java_level.STANDARD).name()
+    )
+    with _expect_option_error(ValueError, "level"):
+        option.validate(TraceLogLevel.OFF)
+    with _expect_option_error(Py4JJavaError, "level"):
+        java_option.validate(java_level.OFF)
+
+
 def main() -> None:
     # Deferred so unit tests can import the comparer without a PyFlink gateway.
     from pyflink.java_gateway import get_gateway
@@ -366,6 +525,7 @@ def main() -> None:
         jvm,
     )
     assert_options_class_matches_java(SkillOptions, java_skill_options, jvm)
+    assert_option_contracts_match_java(jvm)
     assert_trace_log_target_factories_match_java(jvm)
     assert_trace_log_target_validation_matches_java(jvm)
     for python_enum in (TraceLogLevel, TraceLogScope):

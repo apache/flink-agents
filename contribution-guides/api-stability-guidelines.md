@@ -133,8 +133,45 @@ implemented.
 
 ## Configuration and Resource parameters
 
-TODO: Add declaration rules and examples once the `ConfigOption` and
-`ResourceOption` APIs are finalized.
+Declare framework configuration options with `ConfigOption`. In Java, annotate
+the field. In Python, use `typing.Annotated` on the field type. When adding an
+option to a published configuration class, explicitly mark it `Experimental`.
+
+```java
+@Experimental(since = "1.1.0")
+public static final ConfigOption<Integer> MAX_ATTEMPTS =
+        ConfigOption.builder("request.max-attempts", Integer.class)
+                .defaultValue(3)
+                .constraint(NumericRange.atLeast(1))
+                .build();
+```
+
+```python
+MAX_ATTEMPTS: Annotated[ConfigOption[int], Experimental(since="1.1.0")] = ConfigOption(
+    "request.max-attempts",
+    int,
+    default=3,
+    constraint=NumericRange(minimum=1),
+)
+```
+
+Numeric bounds are inclusive. To allow 1 through 5 attempts, use
+`NumericRange.closed(1, 5)` in Java or `NumericRange(minimum=1, maximum=5)`
+in Python. Use `AllowedValues` for a fixed set of choices.
+
+For a required option, omit the default and use `required()` on the Java
+builder or `required=True` in Python.
+Making an existing option required or narrowing its accepted values can break
+previously valid configurations.
+
+To deprecate a configuration option, record its first deprecated release
+on the field with `@Deprecated(since = "...")` in Java or
+`Deprecated(since="...")` in Python's `Annotated` metadata. Describe the
+migration in the Java field's Javadoc or in a Python attribute docstring
+immediately after the option assignment.
+
+TODO: Add declaration rules and examples for `ResourceOption` once its API is
+finalized.
 
 ## Classification inheritance
 

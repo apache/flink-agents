@@ -17,13 +17,20 @@
  */
 package org.apache.flink.agents.api.configuration;
 
+import org.apache.commons.lang3.ClassUtils;
+
+import javax.annotation.Nullable;
+
 import java.util.Objects;
 
 /** A {@code ConfigOption} describes a configuration parameter. */
 public class ConfigOption<T> {
     private final String key;
     private final Class<T> type;
-    private final T defaultValue;
+    @Nullable private final T defaultValue;
+    private final boolean required;
+    private final String description;
+    @Nullable private final ValueConstraint<T> constraint;
 
     /**
      * Constructs a new configuration option.
@@ -32,10 +39,37 @@ public class ConfigOption<T> {
      * @param type The expected type of the configuration value
      * @param defaultValue The default value for this configuration option (can be null)
      */
-    public ConfigOption(String key, Class<T> type, T defaultValue) {
+    public ConfigOption(String key, Class<T> type, @Nullable T defaultValue) {
+        this(key, type, defaultValue, false, "", null);
+    }
+
+    private ConfigOption(
+            String key,
+            Class<T> type,
+            @Nullable T defaultValue,
+            boolean required,
+            String description,
+            @Nullable ValueConstraint<T> constraint) {
         this.key = Objects.requireNonNull(key);
         this.type = Objects.requireNonNull(type);
         this.defaultValue = defaultValue;
+        this.required = required;
+        this.description = Objects.requireNonNull(description);
+        this.constraint = constraint;
+        if (constraint != null) {
+            constraint.checkType(key, ClassUtils.primitiveToWrapper(type));
+        }
+        if (defaultValue != null) {
+            if (required) {
+                throw new IllegalArgumentException(key + ": required options cannot have defaults");
+            }
+            validate(defaultValue);
+        }
+    }
+
+    /** Starts a declaration with the type expected after value conversion. */
+    public static <T> Builder<T> builder(String key, Class<T> type) {
+        return new Builder<>(key, type);
     }
 
     /**
@@ -70,8 +104,43 @@ public class ConfigOption<T> {
      *
      * @return the default value, or null if not set
      */
+    @Nullable
     public T getDefaultValue() {
         return defaultValue;
+    }
+
+    public boolean isRequired() {
+        return required;
+    }
+
+    public String getDescription() {
+        return description;
+    }
+
+    @Nullable
+    public ValueConstraint<T> getConstraint() {
+        return constraint;
+    }
+
+    /**
+     * Returns the converted value after checking its type and constraint. A null value is returned
+     * for an optional option and rejected for a required option.
+     */
+    @Nullable
+    public final T validate(@Nullable T value) {
+        if (value == null) {
+            if (required) {
+                throw new IllegalArgumentException(key + ": required option is missing");
+            }
+            return null;
+        }
+        if (!ClassUtils.primitiveToWrapper(type).isInstance(value)) {
+            throw new IllegalArgumentException(key + ": expected " + type.getTypeName());
+        }
+        if (constraint != null) {
+            constraint.validate(key, value);
+        }
+        return value;
     }
 
     @Override
@@ -98,5 +167,51 @@ public class ConfigOption<T> {
                 + ", defaultValue="
                 + defaultValue
                 + '}';
+    }
+
+    /** Builds a typed option with an optional constraint and default. */
+    public static final class Builder<T> {
+        private final String key;
+        private final Class<T> type;
+        private boolean required;
+        private String description = "";
+        @Nullable private T defaultValue;
+        @Nullable private ValueConstraint<T> constraint;
+
+        private Builder(String key, Class<T> type) {
+            this.key = Objects.requireNonNull(key);
+            this.type = Objects.requireNonNull(type);
+        }
+
+        /**
+         * Requires an explicit non-null value. Required options cannot declare a non-null default.
+         */
+        public Builder<T> required() {
+            this.required = true;
+            return this;
+        }
+
+        public Builder<T> description(String description) {
+            this.description = Objects.requireNonNull(description);
+            return this;
+        }
+
+        public Builder<T> defaultValue(@Nullable T value) {
+            this.defaultValue = value;
+            return this;
+        }
+
+        /** Sets the single rule checked on non-null defaults at build time and values on read. */
+        public Builder<T> constraint(ValueConstraint<T> constraint) {
+            if (this.constraint != null) {
+                throw new IllegalStateException(key + ": option already has a constraint");
+            }
+            this.constraint = Objects.requireNonNull(constraint);
+            return this;
+        }
+
+        public ConfigOption<T> build() {
+            return new ConfigOption<>(key, type, defaultValue, required, description, constraint);
+        }
     }
 }
