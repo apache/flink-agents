@@ -60,12 +60,13 @@ class AgentBuilder(ABC):
     def to_datastream(self, output_type: Any = None) -> DataStream:
         """Get the output datastream of agent execution.
 
-        Without ``output_type`` the returned view is unrestricted: it carries
-        whatever the agent emitted, with no output-type declaration. Passing
-        ``output_type`` layers a downstream conversion operator that materializes
-        each element as that declared type, leaving the unrestricted view
-        unaffected, so several typed calls of different types can coexist on one
-        execution.
+        A supported Flink ``TypeInformation`` declares the agent operator's output
+        directly, without a downstream decoding map. A remote builder has one
+        output type; subsequent terminals must agree with the first declaration.
+        Without ``output_type``, arbitrary Python objects retain the pickle path.
+        Python class declarations also retain that path and reconstruct instances
+        in a downstream map. Types unsupported by the Java payload conversion keep
+        their existing downstream conversion.
 
         Parameters
         ----------
@@ -90,6 +91,10 @@ class AgentBuilder(ABC):
         derives the physical schema from the declared type (for example a POJO's
         fields become columns). Passing both cross-checks that they describe the
         same row type.
+
+        For supported types, remote execution emits the physical Row type directly
+        from the agent. Other terminals on the same builder must declare that same
+        Row type.
 
         Parameters
         ----------
