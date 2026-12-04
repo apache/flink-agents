@@ -325,7 +325,9 @@ for another Java MCP implementation; it owns its own JDK compatibility.
 Tools and prompts discovered from a Java MCP server belong to the Java resource
 cache. A Python action, chat model, or tool call that refers to one of them by
 name still resolves it: the lookup falls back to that cache and the call
-executes in Java.
+executes in Java. That fallback needs the Java runtime, so a job running only a
+Python runner reports such a name as missing together with the absent Java
+resource bridge instead of resolving it.
 
 `model_routers` carries the same arguments as a programmatic `ModelRouter`
 descriptor: `candidates`, `candidate_descriptions`, `strategy_type`,
