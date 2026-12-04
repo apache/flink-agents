@@ -31,7 +31,7 @@ import org.apache.flink.api.java.typeutils.MapTypeInfo;
 import org.apache.flink.api.java.typeutils.ObjectArrayTypeInfo;
 import org.apache.flink.api.java.typeutils.RowTypeInfo;
 import org.apache.flink.api.java.typeutils.TupleTypeInfo;
-import org.apache.flink.table.runtime.typeutils.ExternalTypeInfo;
+import org.apache.flink.table.types.DataTypeQueryable;
 import org.apache.flink.table.types.utils.TypeConversions;
 import org.apache.flink.types.Row;
 
@@ -67,9 +67,8 @@ public final class PythonOutputConverter {
     }
 
     private static TypeInformation<?> unwrap(TypeInformation<?> type) {
-        return type instanceof ExternalTypeInfo
-                ? TypeConversions.fromDataTypeToLegacyInfo(
-                        ((ExternalTypeInfo<?>) type).getDataType())
+        return type instanceof DataTypeQueryable
+                ? TypeConversions.fromDataTypeToLegacyInfo(((DataTypeQueryable) type).getDataType())
                 : type;
     }
 
