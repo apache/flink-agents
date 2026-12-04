@@ -24,6 +24,7 @@ import org.apache.flink.agents.api.subagent.SubagentFuture;
 import org.apache.flink.agents.api.subagent.SubagentFutures;
 import org.apache.flink.agents.api.subagent.SubagentResult;
 import org.apache.flink.agents.runtime.context.SchedulableFuture;
+import org.apache.flink.util.ExceptionUtils;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -94,8 +95,16 @@ final class SubagentFutureGroup extends SubagentFutures {
 
     @Override
     public void cancel() {
+        Throwable failure = null;
         for (SubagentFuture future : futures) {
-            future.cancel();
+            try {
+                future.cancel();
+            } catch (RuntimeException | Error e) {
+                failure = ExceptionUtils.firstOrSuppressed(e, failure);
+            }
+        }
+        if (failure != null) {
+            ExceptionUtils.rethrow(failure);
         }
     }
 
