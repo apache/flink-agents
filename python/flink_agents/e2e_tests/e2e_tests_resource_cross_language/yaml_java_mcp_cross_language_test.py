@@ -13,18 +13,21 @@
 #  distributed under the License is distributed on an "AS IS" BASIS,
 #  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 #  See the License for the specific language governing permissions and
-# limitations under the License.
+#  limitations under the License.
 #################################################################################
-"""E2E test: a Python-driven agent whose YAML declares a Java MCP server.
+"""E2E tests: a Python-driven agent whose YAML declares a Java MCP server.
 
-Companion to ``YamlJavaMCPCrossLanguageTest`` (Java entry point) — this covers
-the Python entry point. ``load_yaml`` parses
-``resources/yaml_java_mcp_cross_language_agent.yaml``; the plan carries the
-bundled Java MCP server (``clazz: mcp`` with ``type: java``) as a
-``JavaResourceProvider`` across the cross-language JSON plan, the operator's
-Java resource cache discovers the ``add`` tool and ``ask_sum`` prompt against
-a real FastMCP endpoint, and the YAML-declared ``type: java`` action uses them
-from the Java side of the same job.
+Companion to ``YamlJavaMCPCrossLanguageTest`` (Java entry point) — these cover
+the Python entry point. ``load_yaml`` parses the agent YAML; the plan carries
+the bundled Java MCP server (``clazz: mcp`` with ``type: java``) as a
+``JavaResourceProvider`` across the cross-language JSON plan, and the
+operator's Java resource cache discovers the ``add`` tool and ``ask_sum``
+prompt against a real FastMCP endpoint.
+
+Two consumers are covered: the YAML-declared ``type: java`` action uses them
+from the Java side of the same job, and the ``type: python`` action resolves
+them through the Python resource cache's Java fallback, executing the tool over
+the bridge.
 
 Skipped when the cross-language test-jar (which ships the Java action class)
 or the shared FastMCP server script is missing.
@@ -51,10 +54,19 @@ _REPO_ROOT = current_dir.parent.parent.parent.parent
 # The tests jar ships the Java action class; match any project version instead
 # of hardcoding one, so the test survives version bumps.
 _CROSS_LANGUAGE_TARGET = (
-    _REPO_ROOT / "e2e-test" / "flink-agents-end-to-end-tests-resource-cross-language" / "target"
+    _REPO_ROOT
+    / "e2e-test"
+    / "flink-agents-end-to-end-tests-resource-cross-language"
+    / "target"
 )
-_TEST_JARS = sorted(_CROSS_LANGUAGE_TARGET.glob("flink-agents-end-to-end-tests-resource-cross-language-*-tests.jar"))
-_TEST_JAR = _TEST_JARS[0] if _TEST_JARS else _CROSS_LANGUAGE_TARGET / "missing-tests.jar"
+_TEST_JARS = sorted(
+    _CROSS_LANGUAGE_TARGET.glob(
+        "flink-agents-end-to-end-tests-resource-cross-language-*-tests.jar"
+    )
+)
+_TEST_JAR = (
+    _TEST_JARS[0] if _TEST_JARS else _CROSS_LANGUAGE_TARGET / "missing-tests.jar"
+)
 # The same FastMCP fixture the Java-driven MCP e2e tests use: it advertises the
 # `add` tool, the `fail_with_recovery_hint` tool, and the `ask_sum` prompt.
 _MCP_SERVER_SCRIPT = (
@@ -70,20 +82,8 @@ _MCP_SERVER_SCRIPT = (
 os.environ["PYTHONPATH"] = sysconfig.get_paths()["purelib"]
 
 
-@pytest.mark.skipif(
-    not _TEST_JAR.is_file(),
-    reason=(
-        "Cross-language test-jar is missing; run "
-        "'mvn package -DskipTests -pl e2e-test/"
-        "flink-agents-end-to-end-tests-resource-cross-language' first."
-    ),
-)
-@pytest.mark.skipif(
-    not _MCP_SERVER_SCRIPT.is_file(),
-    reason="FastMCP server script is missing; build the e2e-test sources first.",
-)
-def test_yaml_java_mcp_cross_language_agent(tmp_path: Path) -> None:
-    """``load_yaml`` → Java MCP discovery → Java action uses tool and prompt."""
+def _run_agent(yaml_file: str, agent_name: str, tmp_path: Path) -> None:
+    """Run one YAML agent against the shared FastMCP endpoint and collect output."""
     server_process = subprocess.Popen([sys.executable, str(_MCP_SERVER_SCRIPT)])
     try:
         time.sleep(5)
@@ -100,10 +100,10 @@ def test_yaml_java_mcp_cross_language_agent(tmp_path: Path) -> None:
         ).map(lambda x: x)
 
         agents_env = AgentsExecutionEnvironment.get_execution_environment(env=env)
-        agents_env.load_yaml(_RESOURCES / "yaml_java_mcp_cross_language_agent.yaml")
+        agents_env.load_yaml(_RESOURCES / yaml_file)
         output_datastream = (
             agents_env.from_datastream(input=input_stream, key_selector=lambda x: 0)
-            .apply("yaml_java_mcp_cross_language_agent")
+            .apply(agent_name)
             .to_datastream(Types.STRING())
         )
 
@@ -138,3 +138,45 @@ def test_yaml_java_mcp_cross_language_agent(tmp_path: Path) -> None:
         except subprocess.TimeoutExpired:
             server_process.kill()
             server_process.wait()
+
+
+@pytest.mark.skipif(
+    not _TEST_JAR.is_file(),
+    reason=(
+        "Cross-language test-jar is missing; run "
+        "'mvn package -DskipTests -pl e2e-test/"
+        "flink-agents-end-to-end-tests-resource-cross-language' first."
+    ),
+)
+@pytest.mark.skipif(
+    not _MCP_SERVER_SCRIPT.is_file(),
+    reason="FastMCP server script is missing; build the e2e-test sources first.",
+)
+def test_yaml_java_mcp_cross_language_agent(tmp_path: Path) -> None:
+    """``load_yaml`` → Java MCP discovery → Java action uses tool and prompt."""
+    _run_agent(
+        "yaml_java_mcp_cross_language_agent.yaml",
+        "yaml_java_mcp_cross_language_agent",
+        tmp_path,
+    )
+
+
+@pytest.mark.skipif(
+    not _TEST_JAR.is_file(),
+    reason=(
+        "Cross-language test-jar is missing; run "
+        "'mvn package -DskipTests -pl e2e-test/"
+        "flink-agents-end-to-end-tests-resource-cross-language' first."
+    ),
+)
+@pytest.mark.skipif(
+    not _MCP_SERVER_SCRIPT.is_file(),
+    reason="FastMCP server script is missing; build the e2e-test sources first.",
+)
+def test_yaml_java_mcp_python_consumer_agent(tmp_path: Path) -> None:
+    """A Python action resolves and calls the Java MCP tool and prompt."""
+    _run_agent(
+        "yaml_java_mcp_python_consumer_agent.yaml",
+        "yaml_java_mcp_python_consumer_agent",
+        tmp_path,
+    )

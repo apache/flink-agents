@@ -42,11 +42,18 @@ def read_java_tool_metadata(data: Mapping[str, Any]) -> ToolMetadata:
 
 
 class JavaTool(Tool):
-    """Model-facing metadata for a Java tool."""
+    """Java Tool reached through the resource bridge.
+
+    Carries the metadata the Java instance exposes. When the runtime injected a
+    bridge adapter, ``call`` executes the tool in Java and returns the decoded
+    ``ToolResponse``; without one the wrapper stays metadata-only, because a
+    Python side that cannot reach the Java instance must not fabricate a result.
+    """
 
     model_config = ConfigDict(populate_by_name=True)
 
     metadata_: ToolMetadata = Field(exclude=True, alias="metadata")
+    j_resource_adapter: Any = Field(default=None, exclude=True)
 
     @property
     @override
@@ -62,8 +69,24 @@ class JavaTool(Tool):
 
     @override
     def call(self, *args: Any, **kwargs: Any) -> Any:
-        err_msg = f"Java tool '{self.name}' does not support a synchronous Python call."
-        raise NotImplementedError(err_msg)
+        """Invoke the Java tool through the bridge.
+
+        The LLM tool contract is keyword-only, so positional arguments signal a
+        caller that bypassed the tool-call action and is rejected here.
+        """
+        if args:
+            err_msg = "Java tools accept keyword arguments only."
+            raise TypeError(err_msg)
+        if self.j_resource_adapter is None:
+            err_msg = "Java tool is defined in Java and needs to be executed through the Java runtime."
+            raise NotImplementedError(err_msg)
+        from flink_agents.plan.function import decode_java_tool_result
+
+        return decode_java_tool_result(
+            self.j_resource_adapter.invokeResourceTool(
+                self.metadata.name, ResourceType.TOOL.value, dict(kwargs)
+            )
+        )
 
 
 class CallableJavaTool(JavaTool):

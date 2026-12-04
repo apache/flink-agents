@@ -245,11 +245,6 @@ public class ResourceCache implements AutoCloseable {
         return resourceContext;
     }
 
-    /** Providers carried by this cache, without inherited parent providers. */
-    Map<ResourceType, Map<String, ResourceProvider>> getProviders() {
-        return resourceProviders;
-    }
-
     /**
      * Initializes a child scope's Java and Python resource caches and discovers its local MCP
      * servers before its first action.

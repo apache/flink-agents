@@ -1,0 +1,41 @@
+################################################################################
+#  Licensed to the Apache Software Foundation (ASF) under one
+#  or more contributor license agreements.  See the NOTICE file
+#  distributed with this work for additional information
+#  regarding copyright ownership.  The ASF licenses this file
+#  to you under the Apache License, Version 2.0 (the
+#  "License"); you may not use this file except in compliance
+#  with the License.  You may obtain a copy of the License at
+#
+#      http://www.apache.org/licenses/LICENSE-2.0
+#
+#  Unless required by applicable law or agreed to in writing, software
+#  distributed under the License is distributed on an "AS IS" BASIS,
+#  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+#  See the License for the specific language governing permissions and
+#  limitations under the License.
+################################################################################
+# Python-driven e2e agent: the YAML declares the bundled Java MCP server
+# (`clazz: mcp` with `type: java`) and a Python action. The operator's Java
+# resource cache discovers the server's tools and prompts; the Python action
+# reaches them through the Python resource cache's Java fallback, and the tool
+# call executes in Java over the bridge.
+agents:
+  - name: yaml_java_mcp_python_consumer_agent
+    description: |
+      Verifies that a Python action can consume resources discovered from a
+      Java MCP server declared in YAML: Python load_yaml builds the plan, the
+      Java resource cache discovers the advertised tool and prompt, and the
+      Python action resolves and uses both through the Java fallback.
+
+    actions:
+      - name: consume_java_mcp
+        function: flink_agents.e2e_tests.e2e_tests_resource_cross_language.java_mcp_python_consumer_action:consume_java_mcp
+        trigger_conditions: [input]
+        type: python
+
+    mcp_servers:
+      - name: java_mcp
+        clazz: mcp
+        type: java
+        endpoint: http://127.0.0.1:8000/mcp
