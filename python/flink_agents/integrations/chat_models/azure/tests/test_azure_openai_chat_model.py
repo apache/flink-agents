@@ -203,7 +203,7 @@ def test_chat_rejects_reserved_key_in_additional_kwargs() -> None:
 
     Without this check, `**kwargs, **additional_kwargs` would raise an opaque
     TypeError, and (worse) leaves the door open for callers to bypass the
-    field-level validation on `temperature`, `max_tokens`, etc.
+    field-level validation on `temperature`, `max_completion_tokens`, etc.
     """
     connection = AzureOpenAIChatModelConnection(
         api_key="fake-key",

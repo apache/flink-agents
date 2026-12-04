@@ -205,11 +205,10 @@ def test_restored_plan_keeps_a_java_router():
     )
 
 
-def test_plan_rejects_escalation_until_python_executes_it():
+def test_plan_accepts_escalation_on_a_strategy_router():
     router = ModelRouter.of("small", "big").strategy(Strategies.rules({})).build()
     Escalation.tiers("small", "big").to_arguments(router.arguments)
-    with pytest.raises(ValueError, match="not supported in Python yet"):
-        compile_router(router)
+    compile_router(router)
 
 
 def test_plan_error_names_the_router_once():

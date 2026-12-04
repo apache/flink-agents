@@ -21,6 +21,7 @@ package org.apache.flink.agents.runtime;
 import org.apache.flink.agents.api.configuration.ReadableConfiguration;
 import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceType;
+import org.apache.flink.agents.api.subagent.SubagentSetup;
 import org.apache.flink.agents.plan.AgentConfiguration;
 import org.apache.flink.agents.plan.resource.python.PythonResourceAdapter;
 import org.apache.flink.agents.plan.resourceprovider.PythonResourceProvider;
@@ -30,13 +31,14 @@ import org.apache.flink.agents.plan.tools.FunctionTool;
 import org.apache.flink.agents.runtime.python.utils.PythonActionExecutor;
 import org.apache.flink.agents.runtime.python.utils.PythonInterpreterManager;
 import org.apache.flink.agents.runtime.resource.ResourceContextImpl;
-import org.apache.flink.agents.runtime.subagent.BaseSubagentSetup;
+import org.apache.flink.agents.runtime.subagent.SubagentExecutor;
 import org.apache.flink.util.ExceptionUtils;
 
 import javax.annotation.Nullable;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -59,6 +61,7 @@ public class ResourceCache implements AutoCloseable {
 
     private final Map<ResourceType, Map<String, ResourceProvider>> resourceProviders;
     private final Map<ResourceType, Map<String, Resource>> cache = new ConcurrentHashMap<>();
+    private final Map<SubagentSetup, SubagentExecutor> subagentExecutors = new IdentityHashMap<>();
     private volatile PythonResourceAdapter pythonResourceAdapter;
     private volatile PythonActionExecutor pythonActionExecutor;
     private final ResourceContextImpl resourceContext;
@@ -331,12 +334,6 @@ public class ResourceCache implements AutoCloseable {
 
         Resource resource = provider.provide(resourceContext);
 
-        if (resource instanceof BaseSubagentSetup) {
-            // The framework owns the setup's identity: inject the resource name as its
-            // subagent name.
-            ((BaseSubagentSetup) resource).setSubagentName(name);
-        }
-
         if (adapter != null && resource instanceof FunctionTool) {
             ((FunctionTool) resource).setPythonResourceAdapter(adapter);
         }
@@ -352,8 +349,25 @@ public class ResourceCache implements AutoCloseable {
             ExceptionUtils.rethrowException(openFailure);
             throw new AssertionError("Unreachable after rethrowing resource open failure");
         }
+        if (resource instanceof SubagentSetup) {
+            SubagentSetup setup = (SubagentSetup) resource;
+            subagentExecutors.put(setup, SubagentExecutor.create(setup, name));
+        }
         cache.computeIfAbsent(type, k -> new ConcurrentHashMap<>()).put(name, resource);
         return resource;
+    }
+
+    /** Resolves execution state for a setup materialized in this scope or an ancestor. */
+    public synchronized SubagentExecutor getSubagentExecutor(SubagentSetup setup) {
+        SubagentExecutor executor = subagentExecutors.get(setup);
+        if (executor != null) {
+            return executor;
+        }
+        if (parent != null) {
+            return parent.getSubagentExecutor(setup);
+        }
+        throw new IllegalArgumentException(
+                "Sub-agent setup must be registered in the current resource scope");
     }
 
     /**
@@ -444,6 +458,7 @@ public class ResourceCache implements AutoCloseable {
             }
         }
         cache.clear();
+        subagentExecutors.clear();
         try {
             resourceContext.close();
         } catch (Throwable t) {

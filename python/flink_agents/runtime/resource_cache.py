@@ -18,12 +18,14 @@
 from typing import Any, Dict
 
 from flink_agents.api.resource import Resource, ResourceType
+from flink_agents.api.subagent import SubagentSetup
 from flink_agents.plan.configuration import AgentConfiguration
 from flink_agents.plan.function import JavaFunction
 from flink_agents.plan.resource_provider import JavaResourceProvider, ResourceProvider
 from flink_agents.plan.tools.function_tool import FunctionTool
 from flink_agents.runtime.close_utils import failure_of, first_or_logged
 from flink_agents.runtime.resource_context import ResourceContextImpl
+from flink_agents.runtime.subagent_executor import SubagentExecutor
 
 
 class ResourceCache:
@@ -65,6 +67,7 @@ class ResourceCache:
         )
         self._parent = parent
         self._cache: Dict[ResourceType, Dict[str, Resource]] = {}
+        self._subagent_executors: dict[int, SubagentExecutor] = {}
         self._j_resource_adapter: Any = None
         self._resource_context = ResourceContextImpl(self)
 
@@ -160,16 +163,23 @@ class ResourceCache:
             resource.func, JavaFunction
         ):
             resource.set_java_resource_adapter(self._j_resource_adapter)
-        # Local import avoids pulling sub-agent machinery for non-sub-agent usage.
-        from flink_agents.runtime.base_subagent import BaseSubagentSetup
-
-        if isinstance(resource, BaseSubagentSetup):
-            # The framework owns the setup's identity: inject the resource name
-            # as its sub-agent name, mirroring the Java ResourceCache.
-            resource.set_subagent_name(name)
         resource.open()
+        if isinstance(resource, SubagentSetup):
+            self._subagent_executors[id(resource)] = SubagentExecutor.create(
+                resource, name
+            )
         self._cache.setdefault(type, {})[name] = resource
         return resource
+
+    def get_subagent_executor(self, setup: SubagentSetup) -> SubagentExecutor:
+        """Find execution state for a setup owned by this scope or an ancestor."""
+        executor = self._subagent_executors.get(id(setup))
+        if executor is not None:
+            return executor
+        if self._parent is not None:
+            return self._parent.get_subagent_executor(setup)
+        msg = "Sub-agent setup must be registered in the current resource scope"
+        raise ValueError(msg)
 
     def close(self) -> None:
         """Clean up all cached resources and close the injected ResourceContext.
@@ -199,6 +209,7 @@ class ResourceCache:
                     failure_of(resource.close), first_failure, "resource"
                 )
         self._cache.clear()
+        self._subagent_executors.clear()
         first_failure = first_or_logged(
             failure_of(self._resource_context.close), first_failure, "resource context"
         )

@@ -112,15 +112,11 @@ class ParentScriptedConnection(BaseChatModelConnection):
                 input={"input": "review the diff"},
             )
             return ChatResult(
-                message=ChatMessage.assistant(
-                    [TextBlock(text="delegating"), tool_call]
-                )
+                message=ChatMessage.assistant([TextBlock(text="delegating"), tool_call])
             )
         result = tool_messages[0].blocks[0]
         assert isinstance(result, ToolResultBlock)
-        return ChatResult(
-            message=ChatMessage.assistant(f"observed: {result.text}")
-        )
+        return ChatResult(message=ChatMessage.assistant(f"observed: {result.text}"))
 
 
 class ChildScriptedConnection(BaseChatModelConnection):
@@ -169,9 +165,7 @@ class ToolCallingChildConnection(BaseChatModelConnection):
             )
         result = tool_messages[0].blocks[0]
         assert isinstance(result, ToolResultBlock)
-        return ChatResult(
-            message=ChatMessage.assistant(f"tool says: {result.text}")
-        )
+        return ChatResult(message=ChatMessage.assistant(f"tool says: {result.text}"))
 
 
 def _child_react_agent(*, local_connection: bool = True) -> ReActAgent:
@@ -236,7 +230,9 @@ class CallerRootAgent(Agent):
             ctx.send_event(OutputEvent(output=msg))
 
 
-def _delegating_parent(*, shared_connection: bool = False) -> ReActAgent:
+def _delegating_parent(
+    *, shared_connection: bool = False, child: ResourceDescriptor | None = None
+) -> ReActAgent:
     """A prompted ReActAgent parent that declares the child to its model.
 
     Sub-classing ReActAgent would trip the plan compiler, which rejects
@@ -265,7 +261,8 @@ def _delegating_parent(*, shared_connection: bool = False) -> ReActAgent:
     parent.add_resource(
         CHILD_SCOPE,
         ResourceType.AGENT,
-        InternalSubagentResourceDescriptorBuilder()
+        child
+        or InternalSubagentResourceDescriptorBuilder()
         .agent(_child_react_agent(local_connection=not shared_connection))
         .description("Reviews a code diff.")
         .input_schema(
@@ -302,11 +299,31 @@ def _run_and_collect(root: Agent, tmp_path: Path) -> str:
     return "".join(p.read_text() for p in result_dir.rglob("*") if p.is_file())
 
 
-@pytest.mark.parametrize("connection_scope", ["child", "root", "nested_root", "override"])
+@pytest.mark.parametrize("mode", ["Async", "Deferred"])
+def test_model_driven_external_subagent(tmp_path: Path, mode: str) -> None:
+    """A ReAct model invokes an API-defined external setup as a sub-agent tool."""
+    child = ResourceDescriptor(
+        clazz=(
+            "flink_agents.e2e_tests.e2e_tests_integration."
+            f"subagent_external_integration_agent.InMemory{mode}SubagentSetup"
+        ),
+        description="Reviews a code diff.",
+        input_schema='{"type":"object","properties":{"input":{"type":"string"}},"required":["input"]}',
+    )
+    contents = _run_and_collect(_delegating_parent(child=child), tmp_path)
+    assert f"observed: {mode.lower()}:" in contents
+    assert "review the diff" in contents
+
+
+@pytest.mark.parametrize(
+    "connection_scope", ["child", "root", "nested_root", "override"]
+)
 def test_caller_driven_react_subagent(tmp_path: Path, connection_scope: str) -> None:
     """A submitted string runs the child's ReAct loop and returns its answer."""
     root = CallerRootAgent()
-    child = _child_react_agent(local_connection=connection_scope in {"child", "override"})
+    child = _child_react_agent(
+        local_connection=connection_scope in {"child", "override"}
+    )
     if connection_scope in {"root", "nested_root"}:
         _register_child_connection(root)
     if connection_scope == "override":

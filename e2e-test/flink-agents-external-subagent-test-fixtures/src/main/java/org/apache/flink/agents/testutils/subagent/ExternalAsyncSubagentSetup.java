@@ -16,12 +16,12 @@
  * limitations under the License.
  */
 
-package org.apache.flink.agents.runtime.subagent.external;
+package org.apache.flink.agents.testutils.subagent;
 
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
+import org.apache.flink.agents.api.subagent.BaseAsyncSubagentSetup;
 import org.apache.flink.agents.api.subagent.SubagentResult;
-import org.apache.flink.agents.runtime.subagent.BaseAsyncSubagentSetup;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -91,14 +91,13 @@ public class ExternalAsyncSubagentSetup extends BaseAsyncSubagentSetup {
     }
 
     @Override
-    protected void callSubmitRequest(String sessionId, String callId, Object prompt)
-            throws Exception {
+    public void callSubmitRequest(String sessionId, String callId, Object prompt) throws Exception {
         LOG.info("[async] submit {}#{} prompt={}", sessionId, callId, prompt);
         client().submit(String.valueOf(prompt), sessionId, taskId(sessionId, callId));
     }
 
     @Override
-    protected RunStatus callQueryStatus(String sessionId, String callId) {
+    public RunStatus callQueryStatus(String sessionId, String callId) {
         PROBE_TIMESTAMPS.add(System.currentTimeMillis());
         ExternalAgentClient.TaskStatus probe;
         try {
@@ -126,18 +125,13 @@ public class ExternalAsyncSubagentSetup extends BaseAsyncSubagentSetup {
     }
 
     @Override
-    protected SubagentResult callFetchResult(String sessionId, String callId) throws Exception {
+    public SubagentResult callFetchResult(String sessionId, String callId) throws Exception {
         LOG.info("[async] fetch {}#{}", sessionId, callId);
         return client().fetchResult(taskId(sessionId, callId));
     }
 
     private static String taskId(String sessionId, String callId) {
         return ExternalAgentClient.taskIdFor(sessionId, callId);
-    }
-
-    /** Test-facing entry into the crash-window reconciliation of the durable POST. */
-    void reconcileForTest(String sessionId, String callId, Object prompt) throws Exception {
-        reconcileSubmitRequest(sessionId, callId, prompt);
     }
 
     /** Timestamps of every status probe, for asserting the probe pacing in tests. */

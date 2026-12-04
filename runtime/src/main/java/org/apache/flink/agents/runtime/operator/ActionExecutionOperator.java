@@ -26,6 +26,7 @@ import org.apache.flink.agents.api.context.TimerMode;
 import org.apache.flink.agents.api.event.AgentRunBeginEvent;
 import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceType;
+import org.apache.flink.agents.api.subagent.SubagentSetup;
 import org.apache.flink.agents.api.trace.TraceContext;
 import org.apache.flink.agents.api.trace.TraceRecord;
 import org.apache.flink.agents.plan.AgentPlan;
@@ -386,7 +387,7 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
                         .createSerializer(getExecutionConfig().getSerializerConfig());
 
         stateManager.initializeKeyedStates(getRuntimeContext(), agentPlan.getConfig());
-        stateManager.initializeOperatorStates(getOperatorStateBackend());
+        stateManager.initializeOperatorStates(getOperatorStateBackend(), getInputKeySerializer());
         timerService = getInternalTimerService("timers", StringSerializer.INSTANCE, this);
 
         // ResourceCache constructs its own long-lived ResourceContextImpl internally; on
@@ -416,9 +417,9 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
 
         int maxParallelism = getRuntimeContext().getTaskInfo().getMaxNumberOfParallelSubtasks();
         occurrenceIdentityKeyEncoder =
-                new ActionStateKeyEncoder(maxParallelism, getActionStateKeySerializer());
+                new ActionStateKeyEncoder(maxParallelism, getInputKeySerializer());
         durableExecManager.maybeInitActionStateStore(
-                agentPlan.getConfig(), maxParallelism, getActionStateKeySerializer());
+                agentPlan.getConfig(), maxParallelism, getInputKeySerializer());
         durableExecManager.initRecoveryMarkerState(getOperatorStateBackend());
         durableExecManager.initializeKeyedStates(getRuntimeContext());
 
@@ -1427,9 +1428,9 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
 
         int maxParallelism = getRuntimeContext().getTaskInfo().getMaxNumberOfParallelSubtasks();
         occurrenceIdentityKeyEncoder =
-                new ActionStateKeyEncoder(maxParallelism, getActionStateKeySerializer());
+                new ActionStateKeyEncoder(maxParallelism, getInputKeySerializer());
         durableExecManager.maybeInitActionStateStore(
-                agentPlan.getConfig(), maxParallelism, getActionStateKeySerializer());
+                agentPlan.getConfig(), maxParallelism, getInputKeySerializer());
 
         stateManager = new OperatorStateManager();
 
@@ -1463,7 +1464,7 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
         }
     }
 
-    private TypeSerializer<?> getActionStateKeySerializer() {
+    private TypeSerializer<?> getInputKeySerializer() {
         return getKeyedStateBackend().getKeySerializer();
     }
 
@@ -1616,6 +1617,8 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
                                 .getPythonActionExecutor()
                                 .addTaskLifecycleListener(
                                         ((PythonRuntimeResource) setup).getPythonResource());
+            } else if (setup instanceof SubagentSetup) {
+                addTaskLifecycleListener(resourceCache.getSubagentExecutor((SubagentSetup) setup));
             } else if (setup instanceof TaskLifecycleListener) {
                 addTaskLifecycleListener((TaskLifecycleListener) setup);
             }
@@ -1641,7 +1644,9 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
      */
     private void bootstrapAgentResources(ResourceCache cache) throws Exception {
         for (Resource resource : cache.eagerMaterialize(ResourceType.AGENT)) {
-            if (resource instanceof TaskLifecycleListener) {
+            if (resource instanceof SubagentSetup) {
+                addTaskLifecycleListener(cache.getSubagentExecutor((SubagentSetup) resource));
+            } else if (resource instanceof TaskLifecycleListener) {
                 taskLifecycleListeners.add((TaskLifecycleListener) resource);
             }
             if (resource instanceof InternalSubagentSetup) {

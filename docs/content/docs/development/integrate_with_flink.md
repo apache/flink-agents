@@ -296,7 +296,7 @@ so existing savepoints may need to be migrated before their state can be restore
 
 ## Typed outputs
 
-`to_datastream()` / `toDataStream()` return an unrestricted stream whose elements are whatever the agent emitted (`Object` in Java). To give the output a concrete type, pass the type straight to the terminal: `to_datastream(output_type)` / `toDataStream(TypeInformation)` materialize a typed stream, and `to_table(output_type=...)` / `toTable(TypeInformation)` materialize a typed table. The unrestricted call stays available and unchanged:
+`to_datastream()` / `toDataStream()` return an unrestricted stream whose elements are whatever the agent emitted (`Object` in Java). To give the output a concrete type, pass the type straight to the terminal: `to_datastream(output_type)` / `toDataStream(TypeInformation)` materialize a typed stream, and `to_table(output_type=...)` / `toTable(TypeInformation)` materialize a typed table.
 
 {{< tabs "Typed outputs" >}}
 
@@ -320,8 +320,6 @@ both = builder.to_table(review_schema, ReviewOutput)
 AgentBuilder builder =
         agentsEnv.fromDataStream(inputStream, keySelector).apply(yourAgent);
 
-DataStream<Object> raw = builder.toDataStream();   // unrestricted
-
 // Pass the output type to the terminal to materialize a typed stream or table.
 DataStream<ReviewOutput> typed = builder.toDataStream(ReviewOutput.class);
 Table fromType = builder.toTable(ReviewOutput.class);   // schema derived from the type
@@ -334,6 +332,8 @@ For the `Table` terminal:
 
 - Calling `to_table(output_type=...)` / `toTable(TypeInformation)` with no schema derives the physical columns from the declared type, so a POJO's fields (or a structured Python type's fields) become columns.
 - In Python, `to_table(schema, output_type)` accepts both: the `Schema` drives the physical table, preserving Table-domain information such as a primary key, computed columns, metadata columns, or a watermark, and is cross-checked against the declared type, raising if the two describe different row types. At least one of the two is required. In Java the schema-only `toTable(Schema)` and the type-only `toTable(TypeInformation)` are separate overloads.
+
+In Java, the terminal sets the output type on the agent operator. The first terminal fixes the type for that builder, and subsequent terminals must use the same type. The untyped stream terminal and schema-only table terminal use `Object`, which requires Flink generic types.
 
 In Java, `toDataStream(Class)` / `toTable(Class)` are conveniences that derive the `TypeInformation` from the class; the `TypeInformation` overloads remain for generic or custom types.
 

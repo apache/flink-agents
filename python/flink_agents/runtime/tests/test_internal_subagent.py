@@ -32,18 +32,20 @@ from flink_agents.api.subagent import AsyncFuture, SubagentResult
 from flink_agents.plan.agent_plan import AgentPlan
 from flink_agents.runtime.async_future import SingleDurableFuture, map_future
 from flink_agents.runtime.internal_subagent import InternalSubagentSetup
+from flink_agents.runtime.subagent_executor import SubagentExecutor
 from flink_agents.runtime.subagent_handles import SubagentFutureImpl
 from flink_agents.runtime.tests.future_test_utils import (  # noqa: F401
     RuntimeContext,
     SubgraphBridge,
     close_runtime_contexts,
 )
-from flink_agents.runtime.tests.test_base_subagent import _run
+from flink_agents.runtime.tests.test_subagent_executor import _run
 
 
 def internal(ctx, call_id="one"):
     setup = InternalSubagentSetup(scope="reviewer", plan=AgentPlan(actions={}))
-    return _run(setup.submit(ctx, "hello", "session", call_id))
+    executor = SubagentExecutor.create(setup, "reviewer")
+    return _run(executor.submit(ctx, "hello", "session", call_id))
 
 
 def result_json(success=True):

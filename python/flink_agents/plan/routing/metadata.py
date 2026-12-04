@@ -27,20 +27,48 @@ from flink_agents.plan.routing.resolved_route import ResolvedModelRoute
 ROUTING_METADATA_CONTEXT = "_ROUTING_METADATA_CONTEXT"
 
 
+ROUTER_KEY = "router"
+ESCALATIONS_KEY = "escalations"
+ESCALATED_TOKENS_KEY = "escalated_tokens"
+ESCALATION_ATTEMPTED_KEY = "escalation_attempted"
+
+
 def build(
-    route: ResolvedModelRoute, final_model: str, tried: list[str]
+    route: ResolvedModelRoute,
+    final_model: str,
+    tried: list[str],
+    *,
+    fallback_attempted: bool | None = None,
+    escalation_history: list[dict[str, Any]] | None = None,
+    escalated_tokens: int = 0,
 ) -> dict[str, Any]:
-    """Build the Java-compatible ``model_routing`` block of a round."""
-    fallback = final_model != route.selected_model
+    """Build the Java-compatible ``model_routing`` block of a round.
+
+    ``fallback_attempted`` is an actual fallback (a candidate answered after another
+    failed); it defaults to the final model differing from the selected one.
+    ``decision_source`` records the last step that changed the model.
+    """
+    history = list(escalation_history or [])
+    escalated_to = [str(record["to"]) for record in history]
+    if fallback_attempted is None:
+        fallback_attempted = final_model != route.selected_model and not history
+    source = route.decision_source
+    if final_model in escalated_to:
+        source = "escalation"
+    elif fallback_attempted:
+        source = "fallback"
     block = {
-        "router": route.requested_model,
+        ROUTER_KEY: route.requested_model,
         "selected_model": route.selected_model,
         "final_model": final_model,
         "candidates": list(route.candidates),
-        "decision_source": "fallback" if fallback else route.decision_source,
+        "decision_source": source,
         "fallback_enabled": route.fallback_enabled,
-        "fallback_attempted": fallback,
-        "fallback_models_tried": tried[1:],
+        "fallback_attempted": fallback_attempted,
+        "fallback_models_tried": [m for m in tried[1:] if m not in escalated_to],
+        ESCALATION_ATTEMPTED_KEY: bool(history),
+        ESCALATIONS_KEY: history,
+        ESCALATED_TOKENS_KEY: escalated_tokens,
         "metadata": dict(route.metadata),
     }
     if route.reason is not None:
@@ -48,6 +76,44 @@ def build(
     if route.score is not None:
         block["score"] = route.score
     return block
+
+
+def merge_escalations(
+    saved: dict[str, Any],
+    final_model: str,
+    escalation_history: list[dict[str, Any]],
+    escalated_tokens: int,
+) -> dict[str, Any]:
+    """Fold a later round's hops into the block saved when the tool loop started."""
+    block = dict(saved)
+    block["final_model"] = final_model
+    history = list(saved.get(ESCALATIONS_KEY) or []) + list(escalation_history)
+    block[ESCALATIONS_KEY] = history
+    block[ESCALATION_ATTEMPTED_KEY] = bool(history)
+    tokens = saved.get(ESCALATED_TOKENS_KEY)
+    total = tokens if isinstance(tokens, int) and not isinstance(tokens, bool) else 0
+    block[ESCALATED_TOKENS_KEY] = total + escalated_tokens
+    if escalation_history:
+        block["decision_source"] = "escalation"
+    return block
+
+
+def router_of(saved: dict[str, Any] | None) -> str | None:
+    """The router a saved block was produced by, or None."""
+    router = None if saved is None else saved.get(ROUTER_KEY)
+    return router if isinstance(router, str) else None
+
+
+def recorded_escalations(saved: dict[str, Any] | None) -> int:
+    """Hops already recorded in a saved block."""
+    history = None if saved is None else saved.get(ESCALATIONS_KEY)
+    return len(history) if isinstance(history, list) else 0
+
+
+def peek(sensory_memory: MemoryObject, request_id: UUID) -> dict[str, Any] | None:
+    """The request's saved block, left in place; None when there is none."""
+    context = sensory_memory.get(ROUTING_METADATA_CONTEXT) or {}
+    return context.get(str(request_id))
 
 
 def save(sensory_memory: MemoryObject, request_id: UUID, block: dict[str, Any]) -> None:

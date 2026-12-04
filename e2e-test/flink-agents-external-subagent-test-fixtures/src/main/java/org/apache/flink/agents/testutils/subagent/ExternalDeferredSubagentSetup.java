@@ -16,14 +16,14 @@
  * limitations under the License.
  */
 
-package org.apache.flink.agents.runtime.subagent.external;
+package org.apache.flink.agents.testutils.subagent;
 
 import org.apache.flink.agents.api.context.RunnerContext;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
+import org.apache.flink.agents.api.subagent.BaseDeferredSubagentSetup;
 import org.apache.flink.agents.api.subagent.SubagentCall;
 import org.apache.flink.agents.api.subagent.SubagentResult;
-import org.apache.flink.agents.runtime.subagent.BaseDeferredSubagentSetup;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -78,7 +78,8 @@ public class ExternalDeferredSubagentSetup extends BaseDeferredSubagentSetup {
             ResourceDescriptor descriptor, ResourceContext resourceContext) {
         super(descriptor, resourceContext);
         this.baseUrl = descriptor.getArgument(FIELD_BASE_URL);
-        this.pollIntervalMillis = descriptor.getArgument(FIELD_POLL_INTERVAL_MILLIS, 0L);
+        Number interval = descriptor.getArgument(FIELD_POLL_INTERVAL_MILLIS, 0L);
+        this.pollIntervalMillis = interval.longValue();
     }
 
     private ExternalAgentClient client() {
@@ -89,8 +90,7 @@ public class ExternalDeferredSubagentSetup extends BaseDeferredSubagentSetup {
     }
 
     @Override
-    protected SubagentCall prepare(
-            RunnerContext ctx, Object prompt, String sessionId, String callId) {
+    public SubagentCall prepare(RunnerContext ctx, Object prompt, String sessionId, String callId) {
         return () -> {
             try {
                 LOG.info("[deferred] resolve {}#{} prompt={}", sessionId, callId, prompt);

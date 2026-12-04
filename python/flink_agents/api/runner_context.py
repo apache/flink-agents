@@ -43,6 +43,7 @@ T = TypeVar("T")
 
 if TYPE_CHECKING:
     from flink_agents.api.memory_object import MemoryObject
+    from flink_agents.api.subagent import SubagentFuture, SubagentSetup
 
 
 class TimerMode(Enum):
@@ -567,6 +568,21 @@ class RunnerContext(ABC):
         ReadableConfiguration
             The configuration for flink agents.
         """
+
+    async def submit_subagent(
+        self,
+        setup: "SubagentSetup",
+        prompt: Any,
+        session_id: str | None = None,
+        call_id: str | None = None,
+    ) -> "SubagentFuture":
+        """Internal runtime entry for SubagentSetup.submit.
+
+        The setup must belong to this context's resource scope. Missing IDs are
+        allocated by the runtime; a call ID requires a session ID.
+        """
+        msg = "Sub-agent calls require a runtime context"
+        raise NotImplementedError(msg)
 
     @abstractmethod
     def close(self) -> None:

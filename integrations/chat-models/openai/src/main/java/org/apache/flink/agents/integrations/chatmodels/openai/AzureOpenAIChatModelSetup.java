@@ -46,7 +46,7 @@ import java.util.Optional;
  *           .addInitialArgument("model", "my-gpt4o-deployment")
  *           .addInitialArgument("model_of_azure_deployment", "gpt-4o")
  *           .addInitialArgument("temperature", 0.3d)
- *           .addInitialArgument("max_tokens", 500)
+ *           .addInitialArgument("max_completion_tokens", 500)
  *           .build();
  * }
  * }</pre>
@@ -57,7 +57,7 @@ public class AzureOpenAIChatModelSetup extends BaseChatModelSetup {
 
     private final String modelOfAzureDeployment;
     private final Double temperature;
-    private final Integer maxTokens;
+    private final Integer maxCompletionTokens;
     private final Boolean logprobs;
     private final Map<String, Object> additionalKwargs;
 
@@ -80,12 +80,12 @@ public class AzureOpenAIChatModelSetup extends BaseChatModelSetup {
             throw new IllegalArgumentException("temperature must be between 0.0 and 2.0");
         }
 
-        this.maxTokens =
-                Optional.ofNullable(descriptor.<Number>getArgument("max_tokens"))
+        this.maxCompletionTokens =
+                Optional.ofNullable(descriptor.<Number>getArgument("max_completion_tokens"))
                         .map(Number::intValue)
                         .orElse(null);
-        if (this.maxTokens != null && this.maxTokens <= 0) {
-            throw new IllegalArgumentException("max_tokens must be greater than 0");
+        if (this.maxCompletionTokens != null && this.maxCompletionTokens <= 0) {
+            throw new IllegalArgumentException("max_completion_tokens must be greater than 0");
         }
 
         this.logprobs =
@@ -112,8 +112,8 @@ public class AzureOpenAIChatModelSetup extends BaseChatModelSetup {
         if (temperature != null) {
             params.put("temperature", temperature);
         }
-        if (maxTokens != null) {
-            params.put("max_tokens", maxTokens);
+        if (maxCompletionTokens != null) {
+            params.put("max_completion_tokens", maxCompletionTokens);
         }
         if (additionalKwargs != null && !additionalKwargs.isEmpty()) {
             params.put("additional_kwargs", additionalKwargs);

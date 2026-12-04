@@ -16,57 +16,74 @@
  * limitations under the License.
  */
 
-package org.apache.flink.agents.runtime.subagent.external;
+package org.apache.flink.agents.integration.test;
 
+import org.apache.flink.agents.api.AgentsExecutionEnvironment;
 import org.apache.flink.agents.api.Event;
 import org.apache.flink.agents.api.InputEvent;
 import org.apache.flink.agents.api.OutputEvent;
 import org.apache.flink.agents.api.agents.Agent;
+import org.apache.flink.agents.api.agents.AgentExecutionOptions;
+import org.apache.flink.agents.api.chat.messages.ChatMessage;
+import org.apache.flink.agents.api.chat.messages.ChatResult;
+import org.apache.flink.agents.api.chat.messages.ToolCallBlock;
+import org.apache.flink.agents.api.chat.messages.ToolResultBlock;
+import org.apache.flink.agents.api.chat.model.BaseChatModelSetup;
+import org.apache.flink.agents.api.context.AsyncFuture;
+import org.apache.flink.agents.api.context.DurableCallable;
+import org.apache.flink.agents.api.context.Outcome;
 import org.apache.flink.agents.api.context.RunnerContext;
+import org.apache.flink.agents.api.resource.ResourceContext;
+import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceType;
+import org.apache.flink.agents.api.subagent.BaseAsyncSubagentSetup;
+import org.apache.flink.agents.api.subagent.BaseDeferredSubagentSetup;
 import org.apache.flink.agents.api.subagent.SubagentFuture;
 import org.apache.flink.agents.api.subagent.SubagentResult;
 import org.apache.flink.agents.api.subagent.SubagentSetup;
-import org.apache.flink.agents.plan.AgentConfiguration;
-import org.apache.flink.agents.plan.AgentPlan;
-import org.apache.flink.agents.runtime.operator.ActionExecutionOperator;
-import org.apache.flink.agents.runtime.operator.ActionExecutionOperatorFactory;
-import org.apache.flink.agents.runtime.subagent.BaseAsyncSubagentSetup;
-import org.apache.flink.agents.runtime.subagent.BaseDeferredSubagentSetup;
+import org.apache.flink.agents.testutils.subagent.ExternalAgentClient;
+import org.apache.flink.agents.testutils.subagent.ExternalAsyncSubagentSetup;
+import org.apache.flink.agents.testutils.subagent.ExternalDeferredSubagentSetup;
 import org.apache.flink.api.java.functions.KeySelector;
-import org.apache.flink.api.java.typeutils.TypeExtractor;
-import org.apache.flink.streaming.runtime.streamrecord.StreamRecord;
-import org.apache.flink.streaming.util.KeyedOneInputStreamOperatorTestHarness;
+import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
+import org.apache.flink.util.CloseableIterator;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import javax.annotation.Nullable;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Exercises both sub-agent execution modes against an external async-task agent service over real
- * HTTP: {@link BaseAsyncSubagentSetup} (pub/sub: durable POST, then probe and fetch) and {@link
- * BaseDeferredSubagentSetup} (deferred: the request is issued when the handle resolves). Each mode
- * runs a success prompt and a failure prompt — the prompt describes the expected behavior, and the
- * mock backend fails on demand when it contains "fail".
+ * Runs both sub-agent execution modes in complete Flink jobs against an external agent service over
+ * real HTTP: {@link BaseAsyncSubagentSetup} (pub/sub: durable POST, then probe and fetch) and
+ * {@link BaseDeferredSubagentSetup} (deferred: the request is issued when the handle resolves).
+ * Each mode runs a success prompt and a failure prompt — the prompt describes the expected
+ * behavior, and the mock backend fails on demand when it contains "fail".
  *
  * <p>By default the test starts {@link ExternalAgentStubService} on a loopback port, so it runs
  * anywhere with no service installed. Point {@code -Dexternal.agent.url=...} at a running service
  * to exercise the same suite against the real demo deployment instead; the suite is then skipped if
  * that endpoint is unreachable.
  */
-public class ExternalAgentSubagentSetupTest {
+@Timeout(120)
+public class ExternalSubagentE2ETest {
 
-    private static final Logger LOG = LoggerFactory.getLogger(ExternalAgentSubagentSetupTest.class);
+    private static final Logger LOG = LoggerFactory.getLogger(ExternalSubagentE2ETest.class);
 
     /** Set to run against a service of your own instead of the in-process stub. */
     @Nullable private static final String EXTERNAL_URL = System.getProperty("external.agent.url");
@@ -139,24 +156,9 @@ public class ExternalAgentSubagentSetupTest {
 
     @Test
     void asyncModeFetchesSuccessfulResult() throws Exception {
-        LOG.info("[test] async mode, success prompt: {}", SUCCESS_PROMPT);
-        ExternalAsyncSubagentSetup setup = asyncSetup();
-        long started = System.currentTimeMillis();
-        try (KeyedOneInputStreamOperatorTestHarness<Long, Long, Object> harness =
-                harness(plan("asyncSubmitAndAwait", setup))) {
-            harness.open();
-            run(harness, 1L);
-
-            assertThat(harness.getRecordOutput())
-                    .singleElement()
-                    .extracting(StreamRecord::getValue)
-                    .satisfies(
-                            value -> assertSuccessfulEcho(String.valueOf(value), SUCCESS_PROMPT));
-            LOG.info(
-                    "[test] async success done in {} ms, checks={}",
-                    System.currentTimeMillis() - started,
-                    setup.probeTimestamps().size());
-        }
+        assertThat(run(agent("asyncSubmitAndAwait", asyncSetup()), false))
+                .singleElement()
+                .satisfies(value -> assertSuccessfulEcho(value, SUCCESS_PROMPT));
     }
 
     /** Submits the failure prompt; the remote run fails and the error surfaces in the Result. */
@@ -169,26 +171,8 @@ public class ExternalAgentSubagentSetupTest {
     }
 
     @Test
-    void asyncModeSurfacesARemoteFailureWithoutFetching() throws Exception {
-        LOG.info("[test] async mode, failure prompt: {}", FAILURE_PROMPT);
-        ExternalAsyncSubagentSetup setup = asyncSetup();
-        long started = System.currentTimeMillis();
-        try (KeyedOneInputStreamOperatorTestHarness<Long, Long, Object> harness =
-                harness(plan("asyncSubmitFailingPrompt", setup))) {
-            harness.open();
-            run(harness, 1L);
-
-            assertThat(harness.getRecordOutput())
-                    .singleElement()
-                    .extracting(StreamRecord::getValue)
-                    .satisfies(
-                            value -> {
-                                String output = String.valueOf(value);
-                                assertThat(output).startsWith("false|");
-                                assertThat(output).contains("mock agent failed on demand");
-                            });
-            LOG.info("[test] async failure done in {} ms", System.currentTimeMillis() - started);
-        }
+    void asyncModeSurfacesARemoteFailure() throws Exception {
+        assertRemoteFailure(run(agent("asyncSubmitFailingPrompt", asyncSetup()), false));
     }
 
     /** Batches one success and one failure handle and resolves them together. */
@@ -213,25 +197,16 @@ public class ExternalAgentSubagentSetupTest {
 
     @Test
     void asyncModeCombineResolvesSuccessAndFailureTogether() throws Exception {
-        LOG.info("[test] async mode, batched success + failure prompts");
-        long started = System.currentTimeMillis();
-        try (KeyedOneInputStreamOperatorTestHarness<Long, Long, Object> harness =
-                harness(plan("asyncBatchSuccessAndFailure", asyncSetup()))) {
-            harness.open();
-            run(harness, 1L);
-
-            assertThat(harness.getRecordOutput())
-                    .singleElement()
-                    .extracting(StreamRecord::getValue)
-                    .satisfies(
-                            value -> {
-                                String[] halves = String.valueOf(value).split("\\|\\|");
-                                assertSuccessfulEcho(halves[0], SUCCESS_PROMPT);
-                                assertThat(halves[1]).startsWith("false|");
-                                assertThat(halves[1]).contains("mock agent failed on demand");
-                            });
-            LOG.info("[test] async batch done in {} ms", System.currentTimeMillis() - started);
-        }
+        assertThat(run(agent("asyncBatchSuccessAndFailure", asyncSetup()), false))
+                .singleElement()
+                .satisfies(
+                        value -> {
+                            String[] halves = value.split("\\|\\|");
+                            assertSuccessfulEcho(halves[0], SUCCESS_PROMPT);
+                            assertThat(halves[1])
+                                    .startsWith("false|")
+                                    .contains("mock agent failed on demand");
+                        });
     }
 
     // ------------------------------------------------------------------------------------------
@@ -243,31 +218,15 @@ public class ExternalAgentSubagentSetupTest {
     public static void deferredSubmitAndAwait(Event event, RunnerContext ctx) throws Exception {
         BaseDeferredSubagentSetup setup =
                 (BaseDeferredSubagentSetup) ctx.getResource(RESOURCE_NAME, ResourceType.AGENT);
-        SubagentResult result =
-                setup.submit(ctx, SUCCESS_PROMPT, "session", "call-success").await();
+        SubagentResult result = setup.submit(ctx, SUCCESS_PROMPT).await();
         ctx.sendEvent(new OutputEvent(result.isSuccess() + "|" + result.getResult()));
     }
 
     @Test
     void deferredModeFetchesSuccessfulResult() throws Exception {
-        LOG.info("[test] deferred mode, success prompt: {}", SUCCESS_PROMPT);
-        ExternalDeferredSubagentSetup setup = deferredSetup();
-        long started = System.currentTimeMillis();
-        try (KeyedOneInputStreamOperatorTestHarness<Long, Long, Object> harness =
-                harness(plan("deferredSubmitAndAwait", setup))) {
-            harness.open();
-            run(harness, 1L);
-
-            assertThat(harness.getRecordOutput())
-                    .singleElement()
-                    .extracting(StreamRecord::getValue)
-                    .satisfies(
-                            value -> assertSuccessfulEcho(String.valueOf(value), SUCCESS_PROMPT));
-            LOG.info(
-                    "[test] deferred success done in {} ms, checks={}",
-                    System.currentTimeMillis() - started,
-                    setup.pollCount());
-        }
+        assertThat(run(agent("deferredSubmitAndAwait", deferredSetup()), false))
+                .singleElement()
+                .satisfies(value -> assertSuccessfulEcho(value, SUCCESS_PROMPT));
     }
 
     /** Resolves one deferred handle with the failure prompt. */
@@ -276,32 +235,13 @@ public class ExternalAgentSubagentSetupTest {
             throws Exception {
         BaseDeferredSubagentSetup setup =
                 (BaseDeferredSubagentSetup) ctx.getResource(RESOURCE_NAME, ResourceType.AGENT);
-        SubagentResult result =
-                setup.submit(ctx, FAILURE_PROMPT, "session", "call-failure").await();
+        SubagentResult result = setup.submit(ctx, FAILURE_PROMPT).await();
         ctx.sendEvent(new OutputEvent(result.isSuccess() + "|" + result.getErrorMessage()));
     }
 
     @Test
     void deferredModeSurfacesARemoteFailure() throws Exception {
-        LOG.info("[test] deferred mode, failure prompt: {}", FAILURE_PROMPT);
-        ExternalDeferredSubagentSetup setup = deferredSetup();
-        long started = System.currentTimeMillis();
-        try (KeyedOneInputStreamOperatorTestHarness<Long, Long, Object> harness =
-                harness(plan("deferredSubmitFailingPrompt", setup))) {
-            harness.open();
-            run(harness, 1L);
-
-            assertThat(harness.getRecordOutput())
-                    .singleElement()
-                    .extracting(StreamRecord::getValue)
-                    .satisfies(
-                            value -> {
-                                String output = String.valueOf(value);
-                                assertThat(output).startsWith("false|");
-                                assertThat(output).contains("mock agent failed on demand");
-                            });
-            LOG.info("[test] deferred failure done in {} ms", System.currentTimeMillis() - started);
-        }
+        assertRemoteFailure(run(agent("deferredSubmitFailingPrompt", deferredSetup()), false));
     }
 
     // ------------------------------------------------------------------------------------------
@@ -334,7 +274,7 @@ public class ExternalAgentSubagentSetupTest {
                         BaseAsyncSubagentSetup.RunStatus.State.COMPLETED);
 
         // An existing task, whether running or completed, must not be submitted again.
-        recovered.reconcileForTest(sessionId, callId, SUCCESS_PROMPT);
+        recovered.reconcileSubmitRequest(sessionId, callId, SUCCESS_PROMPT);
         assertThat(client.taskCount()).isEqualTo(tasksBefore + 1);
 
         // The recovered setup tracks the original task to its terminal result.
@@ -364,7 +304,7 @@ public class ExternalAgentSubagentSetupTest {
                 .isEqualTo(BaseAsyncSubagentSetup.RunStatus.State.NOT_STARTED);
 
         // First reconciliation: nothing on the service, so the POST is (re)sent.
-        setup.reconcileForTest(sessionId, callId, SUCCESS_PROMPT);
+        setup.reconcileSubmitRequest(sessionId, callId, SUCCESS_PROMPT);
         assertThat(client.taskCount()).isEqualTo(tasksBefore + 1);
         assertThat(setup.callQueryStatus(sessionId, callId).getState())
                 .isIn(
@@ -372,7 +312,7 @@ public class ExternalAgentSubagentSetupTest {
                         BaseAsyncSubagentSetup.RunStatus.State.COMPLETED);
 
         // Second reconciliation: the run exists now; nothing is repaired or duplicated.
-        setup.reconcileForTest(sessionId, callId, SUCCESS_PROMPT);
+        setup.reconcileSubmitRequest(sessionId, callId, SUCCESS_PROMPT);
         assertThat(client.taskCount()).isEqualTo(tasksBefore + 1);
         LOG.info("[test] reconcile lost POST done, task started exactly once");
     }
@@ -402,8 +342,171 @@ public class ExternalAgentSubagentSetupTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void externalSubagentsWorkThroughToolDispatch(boolean parallel) throws Exception {
+        try (ExternalAgentStubService service = ExternalAgentStubService.start(0)) {
+            Agent agent = agent(service);
+            agent.addResource(
+                    "model",
+                    ResourceType.CHAT_MODEL,
+                    ResourceDescriptor.Builder.newBuilder(ToolCallingModel.class.getName())
+                            .addInitialArgument(
+                                    "tools", List.of("_subagent_deferred", "_subagent_async"))
+                            .build());
+            agent.addAction(
+                    new String[] {InputEvent.EVENT_TYPE},
+                    getClass().getMethod("request", Event.class, RunnerContext.class));
+            assertThat(run(agent, parallel)).containsExactly("tools-done");
+        }
+    }
+
+    @Test
+    void externalSubagentsJoinOrdinaryDurableAndChatCalls() throws Exception {
+        try (ExternalAgentStubService service = ExternalAgentStubService.start(0)) {
+            Agent agent = agent(service);
+            agent.addResource(
+                    "model",
+                    ResourceType.CHAT_MODEL,
+                    ResourceDescriptor.Builder.newBuilder(Model.class.getName()).build());
+            agent.addAction(
+                    new String[] {InputEvent.EVENT_TYPE},
+                    getClass().getMethod("mixed", Event.class, RunnerContext.class));
+            assertThat(run(agent, false)).containsExactly("done");
+        }
+    }
+
+    private static Agent agent(ExternalAgentStubService service) throws Exception {
+        Agent agent = new Agent();
+        for (String name : List.of("deferred", "async")) {
+            Class<?> type =
+                    name.equals("deferred")
+                            ? ExternalDeferredSubagentSetup.class
+                            : ExternalAsyncSubagentSetup.class;
+            agent.addResource(
+                    name,
+                    ResourceType.AGENT,
+                    ResourceDescriptor.Builder.newBuilder(type.getName())
+                            .addInitialArgument("base_url", service.baseUrl())
+                            .addInitialArgument(
+                                    SubagentSetup.FIELD_INPUT_SCHEMA, "{\"type\":\"object\"}")
+                            .build());
+        }
+        return agent;
+    }
+
+    public static void request(Event event, RunnerContext ctx) throws Exception {
+        ChatResult response = ctx.chat("model", List.of(ChatMessage.user("hello"))).await();
+        ctx.sendEvent(new OutputEvent(response.getText()));
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    public static void mixed(Event event, RunnerContext ctx) throws Exception {
+        SubagentSetup deferred = (SubagentSetup) ctx.getResource("deferred", ResourceType.AGENT);
+        SubagentSetup async = (SubagentSetup) ctx.getResource("async", ResourceType.AGENT);
+        List<AsyncFuture<Object>> calls =
+                (List)
+                        List.of(
+                                ctx.executeAsync(() -> "ordinary"),
+                                deferred.submit(ctx, "deferred"),
+                                ctx.durableExecuteAsync(
+                                        new DurableCallable<String>() {
+                                            @Override
+                                            public String getId() {
+                                                return "durable";
+                                            }
+
+                                            @Override
+                                            public Class<String> getResultClass() {
+                                                return String.class;
+                                            }
+
+                                            @Override
+                                            public String call() {
+                                                return "durable-result";
+                                            }
+                                        }),
+                                async.submit(ctx, "async"),
+                                ctx.chat("model", List.of(ChatMessage.user("hello"))));
+        List<Outcome<Object>> results = ctx.gather(calls).await();
+        assertThat(results).allMatch(Outcome::isSuccess);
+        assertThat(results.get(0).getValue()).isEqualTo("ordinary");
+        assertThat(((SubagentResult) results.get(1).getValue()).getResult())
+                .isEqualTo("[offline-mock] echo: deferred");
+        assertThat(results.get(2).getValue()).isEqualTo("durable-result");
+        assertThat(((SubagentResult) results.get(3).getValue()).getResult())
+                .isEqualTo("[offline-mock] echo: async");
+        assertThat(((ChatResult) results.get(4).getValue()).getText()).isEqualTo("chat-result");
+        ctx.sendEvent(new OutputEvent("done"));
+    }
+
+    public static class Model extends BaseChatModelSetup {
+        public Model(ResourceDescriptor descriptor, ResourceContext context) {
+            super(descriptor, context);
+        }
+
+        @Override
+        public void open() {}
+
+        @Override
+        public Map<String, Object> getParameters() {
+            return Map.of();
+        }
+
+        @Override
+        public ChatResult chat(
+                List<ChatMessage> messages, Map<String, Object> args, Map<String, Object> params) {
+            return new ChatResult(
+                    ChatMessage.assistant("chat-result"), null, null, null, null, Map.of());
+        }
+    }
+
+    /**
+     * A deterministic model that delegates to both external agents, then consumes their results.
+     */
+    public static class ToolCallingModel extends Model {
+        public ToolCallingModel(ResourceDescriptor descriptor, ResourceContext context) {
+            super(descriptor, context);
+        }
+
+        @Override
+        public ChatResult chat(
+                List<ChatMessage> messages, Map<String, Object> args, Map<String, Object> params) {
+            if (messages.size() == 1) {
+                return new ChatResult(
+                        ChatMessage.assistant(
+                                List.of(
+                                        new ToolCallBlock(
+                                                "deferred-call",
+                                                "_subagent_deferred",
+                                                Map.of("prompt", "hello")),
+                                        new ToolCallBlock(
+                                                "async-call",
+                                                "_subagent_async",
+                                                Map.of("prompt", "hello")))));
+            }
+            List<ToolResultBlock> results =
+                    messages.stream()
+                            .flatMap(message -> message.getBlocks().stream())
+                            .filter(ToolResultBlock.class::isInstance)
+                            .map(ToolResultBlock.class::cast)
+                            .collect(Collectors.toList());
+            assertThat(results)
+                    .extracting(ToolResultBlock::getCallId)
+                    .containsExactlyInAnyOrder("deferred-call", "async-call");
+            assertThat(results)
+                    .allSatisfy(
+                            result -> {
+                                assertThat(result.isError()).isFalse();
+                                assertThat(result.getText())
+                                        .contains("[offline-mock] echo:", "hello");
+                            });
+            return new ChatResult(ChatMessage.assistant("tools-done"));
+        }
+    }
+
     // ------------------------------------------------------------------------------------------
-    // Assertions and harness plumbing
+    // Assertions and job execution
     // ------------------------------------------------------------------------------------------
 
     /**
@@ -420,15 +523,6 @@ public class ExternalAgentSubagentSetupTest {
         }
     }
 
-    @SuppressWarnings("unchecked")
-    private static void run(
-            KeyedOneInputStreamOperatorTestHarness<Long, Long, Object> harness, long value)
-            throws Exception {
-        harness.processElement(new StreamRecord<>(value));
-        ((ActionExecutionOperator<Long, Object>) harness.getOperator())
-                .waitInFlightEventsFinished();
-    }
-
     /** An async-mode setup against the running service, with the configured probe interval. */
     private static ExternalAsyncSubagentSetup asyncSetup() {
         return new ExternalAsyncSubagentSetup(baseUrl, PROBE_INTERVAL_MILLIS);
@@ -439,24 +533,46 @@ public class ExternalAgentSubagentSetupTest {
         return new ExternalDeferredSubagentSetup(baseUrl, PROBE_INTERVAL_MILLIS);
     }
 
-    private static AgentPlan plan(String actionMethod, Object setup) throws Exception {
+    private static Agent agent(String actionMethod, SubagentSetup setup) throws Exception {
         Agent agent = new Agent();
-        agent.addResource(
-                RESOURCE_NAME,
-                ResourceType.AGENT,
-                setup instanceof SubagentSetup ? ((SubagentSetup) setup).getDescriptor() : setup);
+        agent.addResource(RESOURCE_NAME, ResourceType.AGENT, setup.getDescriptor());
         agent.addAction(
                 new String[] {InputEvent.EVENT_TYPE},
-                ExternalAgentSubagentSetupTest.class.getMethod(
+                ExternalSubagentE2ETest.class.getMethod(
                         actionMethod, Event.class, RunnerContext.class));
-        return new AgentPlan(agent, new AgentConfiguration());
+        return agent;
     }
 
-    private static KeyedOneInputStreamOperatorTestHarness<Long, Long, Object> harness(
-            AgentPlan plan) throws Exception {
-        return new KeyedOneInputStreamOperatorTestHarness<>(
-                new ActionExecutionOperatorFactory<>(plan, true),
-                (KeySelector<Long, Long>) value -> value,
-                TypeExtractor.getForClass(Long.class));
+    private static void assertRemoteFailure(List<String> results) {
+        assertThat(results)
+                .singleElement()
+                .satisfies(
+                        output ->
+                                assertThat(output)
+                                        .startsWith("false|")
+                                        .contains("mock agent failed on demand"));
+    }
+
+    /** Runs a bounded Flink job through the public API and collects its final outputs. */
+    private static List<String> run(Agent agent, boolean parallelToolCalls) throws Exception {
+        StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
+        env.setParallelism(1);
+        AgentsExecutionEnvironment agentsEnv =
+                AgentsExecutionEnvironment.getExecutionEnvironment(env);
+        agentsEnv.getConfig().set(AgentExecutionOptions.TOOL_CALL_ASYNC, parallelToolCalls);
+        agentsEnv.getConfig().set(AgentExecutionOptions.NUM_ASYNC_THREADS, 8);
+        agentsEnv.getConfig().set(AgentExecutionOptions.ASYNC_BATCH_PARALLELISM, 5);
+        List<String> outputs = new ArrayList<>();
+        try (CloseableIterator<Object> results =
+                agentsEnv
+                        .fromDataStream(
+                                env.fromElements(1L), (KeySelector<Long, Long>) value -> value)
+                        .apply(agent)
+                        .toDataStream()
+                        .collectAsync()) {
+            agentsEnv.execute();
+            results.forEachRemaining(value -> outputs.add(String.valueOf(value)));
+        }
+        return outputs;
     }
 }

@@ -36,6 +36,7 @@ import org.apache.flink.api.common.state.StateTtlConfig;
 import org.apache.flink.api.common.state.ValueState;
 import org.apache.flink.api.common.state.ValueStateDescriptor;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
+import org.apache.flink.api.common.typeutils.TypeSerializer;
 import org.apache.flink.runtime.state.KeyGroupRange;
 import org.apache.flink.runtime.state.KeyGroupRangeAssignment;
 import org.apache.flink.runtime.state.KeyedStateBackend;
@@ -73,8 +74,9 @@ import static org.apache.flink.agents.runtime.utils.StateUtil.*;
  * <p>Lifecycle: instantiated by the operator's {@code initializeState()} (the Flink lifecycle runs
  * {@code initializeState} before {@code open}). Both {@link
  * #initializeKeyedStates(org.apache.flink.api.common.functions.RuntimeContext, AgentPlan)} and
- * {@link #initializeOperatorStates(OperatorStateBackend)} are invoked later from the operator's
- * {@code open()}. There is no explicit close — the underlying state handles are owned by Flink.
+ * {@link #initializeOperatorStates(OperatorStateBackend, TypeSerializer)} are invoked later from
+ * the operator's {@code open()}. There is no explicit close — the underlying state handles are
+ * owned by Flink.
  *
  * <p>Design constraint: package-private; no manager-to-manager held references. Cross-cutting data
  * flows via method parameters (see for example {@link ActionTaskContextManager#transferContexts}
@@ -86,6 +88,8 @@ class OperatorStateManager {
     static final String IN_FLIGHT_ACTION_TASK_STATE_NAME = "inFlightActionTasks";
     static final String PENDING_INPUT_EVENT_STATE_NAME = "pendingInputEvents";
     static final String TIMER_REGISTRATIONS_STATE_NAME = "timerRegistrations";
+
+    static final String PROCESSING_KEYS_STATE_NAME = "currentProcessingKeys";
 
     private ListState<ActionTask> actionTasksKState;
     private MapState<Long, ActionTask> inFlightActionTasksKState;
@@ -214,22 +218,19 @@ class OperatorStateManager {
     /**
      * Registers operator-level (non-keyed) state.
      *
-     * <p>Registers the {@code currentProcessingKeys} union-list state. A union-list lets every
-     * subtask see all keys after a rescale; the operator filters out keys that do not belong to the
-     * current subtask's key-group range during recovery. Called from the operator's {@code open()}
-     * method (after {@code super.open()} and after the keyed-state setup).
-     *
-     * @param operatorStateBackend the operator state backend used to obtain operator state.
+     * <p>A union-list lets every subtask see all keys after a rescale. The operator filters
+     * restored keys by key-group ownership before resuming work.
      */
-    void initializeOperatorStates(OperatorStateBackend operatorStateBackend) throws Exception {
-        // We use UnionList here to ensure that the task can access all keys after parallelism
-        // modifications.
-        // Subsequent steps {@link #tryResumeProcessActionTasks} will then filter out keys that do
-        // not belong to the key range of current task.
+    void initializeOperatorStates(
+            OperatorStateBackend operatorStateBackend, TypeSerializer<?> inputKeySerializer)
+            throws Exception {
+        // Every value in this list is a key from the operator's keyed backend.
+        @SuppressWarnings("unchecked")
+        TypeSerializer<Object> keySerializer = (TypeSerializer<Object>) inputKeySerializer;
         currentProcessingKeysOpState =
                 operatorStateBackend.getUnionListState(
                         new ListStateDescriptor<>(
-                                "currentProcessingKeys", TypeInformation.of(Object.class)));
+                                PROCESSING_KEYS_STATE_NAME, keySerializer.duplicate()));
     }
 
     /**

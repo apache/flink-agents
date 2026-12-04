@@ -70,6 +70,12 @@ def _stored_call(
 
 
 class _FakeJavaRunnerContext:
+    def checkMailboxThread(self) -> None:
+        pass
+
+    def getActiveScopePlanJson(self) -> None:
+        return None
+
     def __init__(self) -> None:
         self.call_results: list[_StoredCallResult] = []
         self.current_call_index = 0

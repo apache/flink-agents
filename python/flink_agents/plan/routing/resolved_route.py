@@ -20,6 +20,8 @@
 from dataclasses import dataclass, field
 from typing import Any
 
+from flink_agents.api.chat_models.escalation import Escalation
+
 
 @dataclass
 class ResolvedModelRoute:
@@ -34,6 +36,36 @@ class ResolvedModelRoute:
     reason: str | None = None
     score: float | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
+    # The router's escalation policy when the request is tiered.
+    escalation: Escalation | None = None
+    # Hops already taken by this request in earlier rounds (continuation routes).
+    escalations_so_far: int = 0
+
+    @classmethod
+    def continued(
+        cls,
+        router: str,
+        model: str,
+        candidates: list[str],
+        *,
+        fallback_enabled: bool,
+        escalation: Escalation,
+        escalations_so_far: int,
+    ) -> "ResolvedModelRoute":
+        """A tool round of a tiered request.
+
+        No routing decision and no candidate fallback, as for any tool round, but
+        the escalation policy stays in force so a weak round can still move the
+        request up a tier. ``model`` is the tier the request currently sits on.
+        """
+        return cls(
+            router,
+            model,
+            list(candidates),
+            fallback_enabled=fallback_enabled,
+            escalation=escalation,
+            escalations_so_far=escalations_so_far,
+        )
 
     @classmethod
     def direct(cls, model: str) -> "ResolvedModelRoute":
@@ -44,10 +76,16 @@ class ResolvedModelRoute:
         """Selected model first, then remaining candidates in declared order."""
         return [self.selected_model] + (
             [name for name in self.candidates if name != self.selected_model]
-            if self.fallback_enabled
+            if self.is_router and self.fallback_enabled
             else []
         )
 
     def durable_chat_call_id(self, candidate: str) -> str:
         """Stable call identity, scoped by the durable action's sequence."""
-        return f"chat:{self.requested_model}:{candidate}" if self.is_router else "chat"
+        if self.is_router or (
+            self.escalation is not None and candidate != self.selected_model
+        ):
+            # A tool round escalated to another tier: the current tier's attempt
+            # keeps the plain "chat" id; the escalated attempt gets its own.
+            return f"chat:{self.requested_model}:{candidate}"
+        return "chat"

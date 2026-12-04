@@ -26,7 +26,13 @@ from unittest.mock import call, patch
 import pytest
 from pydantic import PrivateAttr
 
-from flink_agents.api.subagent import SubagentCall, SubagentResult
+from flink_agents.api.subagent import (
+    BaseAsyncSubagentSetup,
+    BaseDeferredSubagentSetup,
+    RunStatus,
+    SubagentCall,
+    SubagentResult,
+)
 from flink_agents.plan.actions.tool_call_action import process_tool_request
 from flink_agents.plan.agent_plan import AgentPlan
 from flink_agents.plan.exceptions import UncapturableException
@@ -35,20 +41,19 @@ from flink_agents.plan.tests.actions.test_tool_call_action_subagent import (
     _Context,
     _request,
 )
-from flink_agents.runtime.async_subagent import BaseAsyncSubagentSetup, RunStatus
-from flink_agents.runtime.deferred_subagent import DeferredSubagentSetup
 from flink_agents.runtime.internal_subagent import InternalSubagentSetup
+from flink_agents.runtime.subagent_executor import SubagentExecutor
 from flink_agents.runtime.tests.future_test_utils import (
     close_runtime_contexts,  # noqa: F401
 )
-from flink_agents.runtime.tests.test_base_subagent import _FakeTask, _run
+from flink_agents.runtime.tests.test_subagent_executor import _FakeTask, _run
 
 
 class _AwaitContext(_Context):
     pass
 
 
-class _DeferredSetup(DeferredSubagentSetup):
+class _DeferredSetup(BaseDeferredSubagentSetup):
     input_schema: str | None = '{"type":"object"}'
     _failure: BaseException | None = PrivateAttr(default=None)
     _stage: str = PrivateAttr(default="call")
@@ -88,7 +93,6 @@ def _setup(mode, stage, failure) -> _DeferredSetup | _AsyncSetup:
     setup = _DeferredSetup() if mode == "deferred" else _AsyncSetup()
     setup._stage = stage
     setup._failure = failure
-    setup.set_subagent_name("reviewer")
     return setup
 
 
@@ -110,8 +114,9 @@ def test_model_handled_failure_allows_action_finalization(
     failure = RuntimeError("remote unavailable") if raises else None
     setup = _setup(mode, stage, failure)
     task = _FakeTask(action_name="tool_call_action")
-    setup.on_action_prepared(task)
     ctx = _AwaitContext().with_agent("reviewer", setup)
+    executor = ctx._FlinkRunnerContext__resource_cache.get_subagent_executor(setup)
+    executor.on_action_prepared(task)
     if parallel:
         ctx.with_parallel_tool_calls()
     request = _request(
@@ -137,7 +142,7 @@ def test_model_handled_failure_allows_action_finalization(
             "remote unavailable" if raises else "remote declined"
         ) in response.error[f"call-{i}"]
     # This is the lifecycle check that used to fail after dispatch returned.
-    setup.on_action_finishing(task)
+    executor.on_action_finishing(task)
 
 
 @pytest.mark.parametrize(
@@ -159,12 +164,14 @@ def test_direct_await_preserves_exception_and_releases_handle(
     failure = failure_type("await failed")
     setup = _setup(mode, stage, failure)
     task = _FakeTask()
-    setup.on_action_prepared(task)
-    future = _run(setup.submit(_AwaitContext(), "hello"))
+    ctx = _AwaitContext().with_agent("reviewer", setup)
+    executor = ctx._FlinkRunnerContext__resource_cache.get_subagent_executor(setup)
+    executor.on_action_prepared(task)
+    future = _run(setup.submit(ctx, "hello"))
     with pytest.raises(failure_type) as caught:
         _run(future)
     assert caught.value is failure
-    setup.on_action_finishing(task)
+    executor.on_action_finishing(task)
 
 
 class _InternalFaultContext(_AwaitContext):
@@ -192,10 +199,10 @@ def test_internal_framework_fault_reaches_caller_without_tool_response(parallel,
     setup = InternalSubagentSetup(
         plan=AgentPlan(actions={}), scope="reviewer", input_schema='{"type":"object"}'
     )
-    setup.set_subagent_name("reviewer")
     task = _FakeTask(action_name="tool_call_action")
-    setup.on_action_prepared(task)
     ctx = _InternalFaultContext(stage).with_agent("reviewer", setup)
+    executor = ctx._FlinkRunnerContext__resource_cache.get_subagent_executor(setup)
+    executor.on_action_prepared(task)
     if parallel:
         ctx.with_parallel_tool_calls()
     request = _request(
@@ -223,8 +230,9 @@ def test_group_await_preserves_preparation_failure_during_cleanup():
     task = _FakeTask()
     remote = _AsyncSetup()
     deferred = _setup("deferred", "prepare", fault)
-    remote.on_action_prepared(task)
-    deferred.on_action_prepared(task)
+    ctx.register_subagent(remote, "remote")
+    ctx.register_subagent(deferred, "deferred")
+    ctx.notify_action_prepared(task)
     a = _run(remote.submit(ctx, "", "s", "a"))
     b = _run(deferred.submit(ctx, "", "s", "b"))
     c = _run(remote.submit(ctx, "", "s", "c"))
@@ -236,15 +244,15 @@ def test_group_await_preserves_preparation_failure_during_cleanup():
             _run(a.combine(b, c))
         assert caught.value is fault
         assert cancel.call_args_list == [call("s", "a"), call("s", "c")]
-    remote.on_action_finishing(task)
-    deferred.on_action_finishing(task)
+    ctx.notify_action_finishing(task)
 
 
 def test_group_cancel_attempts_every_member_after_failure(caplog):
     ctx = _AwaitContext()
     task = _FakeTask()
     remote = _AsyncSetup()
-    remote.on_action_prepared(task)
+    ctx.register_subagent(remote, "remote")
+    ctx.notify_action_prepared(task)
     a, b, c = (_run(remote.submit(ctx, "", "s", name)) for name in ("a", "b", "c"))
     first = RuntimeError("cancel a")
     second = RuntimeError("cancel b")
@@ -259,14 +267,19 @@ def test_group_cancel_attempts_every_member_after_failure(caplog):
     assert any(
         record.exc_info and record.exc_info[1] is second for record in caplog.records
     )
-    remote.on_action_finishing(task)
+    ctx.notify_action_finishing(task)
 
 
-class _PreparingAsyncSetup(_AsyncSetup):
+class _FailingSubmitSetup(_AsyncSetup):
     _prepares: int = PrivateAttr(default=0)
+    _reconciles: int = PrivateAttr(default=0)
 
-    def submit_request(self, ctx, session_id, call_id, prompt) -> Any:
+    def call_submit_request(self, session_id, call_id, prompt) -> None:
         self._prepares += 1
+        raise self._failure
+
+    def reconcile_submit_request(self, session_id, call_id, prompt) -> None:
+        self._reconciles += 1
         raise self._failure
 
 
@@ -280,7 +293,7 @@ class _PreparingDeferredSetup(_DeferredSetup):
 
 @pytest.mark.parametrize("mode", ["deferred", "async"])
 @pytest.mark.parametrize("framework_fault", [False, True])
-def test_preparation_failure_uses_reserved_slot_and_terminal_replay_skips_preparation(
+def test_service_failure_is_recorded_and_terminal_replay_skips_service_call(
     mode, framework_fault
 ):
     from flink_agents.runtime.tests.future_test_utils import RuntimeContext
@@ -288,7 +301,7 @@ def test_preparation_failure_uses_reserved_slot_and_terminal_replay_skips_prepar
         _FakeJavaRunnerContext,
     )
 
-    setup = _PreparingDeferredSetup() if mode == "deferred" else _PreparingAsyncSetup()
+    setup = _PreparingDeferredSetup() if mode == "deferred" else _FailingSubmitSetup()
     setup._failure = (
         UncapturableException("framework unavailable")
         if framework_fault
@@ -298,6 +311,7 @@ def test_preparation_failure_uses_reserved_slot_and_terminal_replay_skips_prepar
     for _ in range(2):
         store.current_call_index = 0
         ctx = RuntimeContext(store)
+        ctx.register_subagent(setup)
 
         async def invoke(context=ctx) -> None:
             future = await setup.submit(context, "hello", "session", "call")
@@ -309,7 +323,9 @@ def test_preparation_failure_uses_reserved_slot_and_terminal_replay_skips_prepar
         assert store.call_results[0].status == (
             "PENDING" if framework_fault else "FAILED"
         )
-    assert setup._prepares == (2 if framework_fault else 1)
+    assert setup._prepares == (2 if framework_fault and mode == "deferred" else 1)
+    if mode == "async":
+        assert setup._reconciles == (1 if framework_fault else 0)
 
 
 @pytest.mark.parametrize("gather", [False, True])
@@ -331,14 +347,14 @@ def test_cancelling_queued_subagent_ends_in_progress_await(gather):
             return SubagentCall(call)
 
     setup = QueuedSetup()
-    setup.set_subagent_name("reviewer")
     task = _FakeTask()
-    setup.on_action_prepared(task)
     store = _FakeJavaRunnerContext()
     ctx = _create_runner_context(store, executor_workers=1)
+    executor = SubagentExecutor.create(setup, "reviewer")
+    executor.on_action_prepared(task)
     release_worker = Event()
     blocker = ctx.executor.submit(release_worker.wait)
-    future = _run(setup.submit(ctx, "hello"))
+    future = _run(executor.submit(ctx, "hello"))
     waiter = (ctx.gather(future) if gather else future).__await__()
     try:
         # The only worker is occupied, so this await submits the call but yields
@@ -347,7 +363,7 @@ def test_cancelling_queued_subagent_ends_in_progress_await(gather):
         future.cancel()
         with pytest.raises(CancelledError):
             next(waiter)
-        setup.on_action_finishing(task)
+        executor.on_action_finishing(task)
         assert [slot.status for slot in store.call_results] == ["PENDING"]
     finally:
         waiter.close()

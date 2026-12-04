@@ -127,10 +127,10 @@ def test_subgraph_future_decodes_internal_payload():
         RuntimeContext,
         SubgraphBridge,
     )
-    from flink_agents.runtime.tests.test_base_subagent import _run
     from flink_agents.runtime.tests.test_flink_runner_context_reconcilable import (
         _close_runner_context,
     )
+    from flink_agents.runtime.tests.test_subagent_executor import _run
 
     bridge = SubgraphBridge()
     ctx = RuntimeContext(bridge)

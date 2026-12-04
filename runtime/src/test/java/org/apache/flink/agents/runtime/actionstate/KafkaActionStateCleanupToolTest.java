@@ -19,8 +19,6 @@ package org.apache.flink.agents.runtime.actionstate;
 
 import org.apache.flink.api.common.functions.RichMapFunction;
 import org.apache.flink.api.common.state.ListState;
-import org.apache.flink.api.common.state.ListStateDescriptor;
-import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.core.execution.JobClient;
 import org.apache.flink.core.execution.SavepointFormatType;
 import org.apache.flink.runtime.state.FunctionInitializationContext;
@@ -212,9 +210,7 @@ class KafkaActionStateCleanupToolTest {
         public void initializeState(FunctionInitializationContext context) throws Exception {
             markerState =
                     context.getOperatorStateStore()
-                            .getUnionListState(
-                                    new ListStateDescriptor<>(
-                                            "recoveryMarker", TypeInformation.of(Object.class)));
+                            .getUnionListState(RecoveryMarkerState.descriptor());
         }
     }
 

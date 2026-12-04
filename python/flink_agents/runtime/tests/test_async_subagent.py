@@ -24,16 +24,17 @@ from typing import Any
 import pytest
 from pydantic import PrivateAttr
 
-from flink_agents.api.subagent import SubagentResult
-from flink_agents.runtime.async_subagent import (
+from flink_agents.api.subagent import (
     BaseAsyncSubagentSetup,
     RunStatus,
+    SubagentResult,
 )
+from flink_agents.runtime.subagent_executor import SubagentExecutor
 from flink_agents.runtime.tests.future_test_utils import (  # noqa: F401
     RuntimeContext,
     close_runtime_contexts,
 )
-from flink_agents.runtime.tests.test_base_subagent import _FakeTask, _run
+from flink_agents.runtime.tests.test_subagent_executor import _FakeTask, _run
 
 
 class _RecordingContext(RuntimeContext):
@@ -171,9 +172,10 @@ def test_status_poll_interval_defaults_to_500() -> None:
 
 def test_submit_posts_immediately_under_the_call_identity() -> None:
     setup = _MockAsyncSetup()
+    executor = SubagentExecutor.create(setup, "reviewer")
     ctx = _RecordingContext()
 
-    future = _run(setup.submit(ctx, "ping", "sid-1", "call-1"))
+    future = _run(executor.submit(ctx, "ping", "sid-1", "call-1"))
 
     assert setup.post_count() == 1
     assert setup.status_query_count() == 0
@@ -186,32 +188,35 @@ def test_submit_posts_immediately_under_the_call_identity() -> None:
 
 def test_post_failure_fails_the_submit() -> None:
     setup = _MockAsyncSetup(fail_on_post=True)
+    executor = SubagentExecutor.create(setup, "reviewer")
     ctx = _RecordingContext()
 
     with pytest.raises(RuntimeError, match="post failed"):
-        _run(setup.submit(ctx, "ping", "sid-1", "call-1"))
+        _run(executor.submit(ctx, "ping", "sid-1", "call-1"))
     assert setup.status_query_count() == 0
     assert setup.fetch_count() == 0
 
 
 def test_short_forms_fail_without_a_prepared_task() -> None:
     setup = _MockAsyncSetup()
+    executor = SubagentExecutor.create(setup, "reviewer")
     ctx = _RecordingContext()
 
     with pytest.raises(RuntimeError, match="No prepared action task"):
-        _run(setup.submit(ctx, "ping"))
+        _run(executor.submit(ctx, "ping"))
     with pytest.raises(RuntimeError, match="No prepared action task"):
-        _run(setup.submit(ctx, "ping", "sid-1"))
+        _run(executor.submit(ctx, "ping", "sid-1"))
     assert setup.post_count() == 0
 
 
 def test_short_forms_assign_through_the_prepared_task() -> None:
     """Short forms assign ids from the executing task and POST under them."""
     setup = _MockAsyncSetup()
+    executor = SubagentExecutor.create(setup, "reviewer")
     ctx = _RecordingContext()
-    setup.on_action_prepared(_FakeTask())
+    executor.on_action_prepared(_FakeTask())
 
-    handle = _run(setup.submit(ctx, "ping"))
+    handle = _run(executor.submit(ctx, "ping"))
 
     assert setup.post_count() == 1
     assert handle.call_id == f"{handle.session_id}-1"
@@ -229,6 +234,7 @@ def test_short_forms_assign_through_the_prepared_task() -> None:
 )
 def test_recovery_reconciles_pending_submission(remote_state: str) -> None:
     setup = _MockAsyncSetup(queries_until_complete=0)
+    executor = SubagentExecutor.create(setup, "reviewer")
     ctx = _RecordingContext()
     # A checkpoint captured the pending POST. The remote request may or may not
     # have landed before the attempt stopped; recovery must query before reposting.
@@ -243,7 +249,7 @@ def test_recovery_reconciles_pending_submission(remote_state: str) -> None:
             1 if remote_state == "running" else 0,
         )
 
-    _run(setup.submit(ctx, "ping", "sid-1", "call-1"))
+    _run(executor.submit(ctx, "ping", "sid-1", "call-1"))
 
     assert setup.status_query_count() == 1
     assert setup.post_count() == (1 if remote_state == "not_started" else 0)
@@ -260,9 +266,10 @@ def test_recovery_reconciles_pending_submission(remote_state: str) -> None:
 
 def test_done_probes_the_status_directly_without_durable_calls() -> None:
     setup = _MockAsyncSetup(queries_until_complete=1)
+    executor = SubagentExecutor.create(setup, "reviewer")
     ctx = _RecordingContext()
 
-    future = _run(setup.submit(ctx, "ping", "sid-1", "call-1"))
+    future = _run(executor.submit(ctx, "ping", "sid-1", "call-1"))
 
     assert future.done() is False  # first probe: RUNNING
     assert future.done() is True  # second probe: COMPLETED
@@ -272,9 +279,10 @@ def test_done_probes_the_status_directly_without_durable_calls() -> None:
 
 def test_await_waits_durably_then_fetches() -> None:
     setup = _MockAsyncSetup(queries_until_complete=2)
+    executor = SubagentExecutor.create(setup, "reviewer")
     ctx = _RecordingContext()
 
-    future = _run(setup.submit(ctx, "ping", "sid-1", "call-1"))
+    future = _run(executor.submit(ctx, "ping", "sid-1", "call-1"))
     result = _run(future)
 
     assert result.success is True
@@ -287,9 +295,10 @@ def test_await_waits_durably_then_fetches() -> None:
 
 def test_await_surfaces_a_failed_run_without_fetching() -> None:
     setup = _MockAsyncSetup(queries_until_complete=0)
+    executor = SubagentExecutor.create(setup, "reviewer")
     ctx = _RecordingContext()
 
-    future = _run(setup.submit(ctx, "ping", "sid-1", "call-1"))
+    future = _run(executor.submit(ctx, "ping", "sid-1", "call-1"))
     # The remote run fails before the handle resolves.
     setup.seed_run("sid-1", "call-1", None, "run exploded", 0)
     result = _run(future)
@@ -301,9 +310,10 @@ def test_await_surfaces_a_failed_run_without_fetching() -> None:
 
 def test_resolve_twice_runs_one_durable_await() -> None:
     setup = _MockAsyncSetup(queries_until_complete=0)
+    executor = SubagentExecutor.create(setup, "reviewer")
     ctx = _RecordingContext()
 
-    future = _run(setup.submit(ctx, "ping", "sid-1", "call-1"))
+    future = _run(executor.submit(ctx, "ping", "sid-1", "call-1"))
     first = _run(future)
     second = _run(future)
 
@@ -321,14 +331,18 @@ def test_replay_after_the_run_completed_takes_fewer_probes() -> None:
     # Original execution: the run completes only after two RUNNING probes.
     original = _MockAsyncSetup(queries_until_complete=2)
     original.seed_run("sid-1", "call-1", "done:ping", None, 2)
-    before = original._await_until_terminal("sid-1", "call-1")
+    before = SubagentExecutor.create(original, "reviewer")._await_until_terminal(
+        "sid-1", "call-1"
+    )
     assert original.status_query_count() == 3
 
     # Replay: the run has already reached a terminal state, so the same await
     # takes a shorter path — fewer probes — to the same result.
     replay = _MockAsyncSetup(queries_until_complete=2)
     replay.seed_run("sid-1", "call-1", "done:ping", None, 0)
-    after = replay._await_until_terminal("sid-1", "call-1")
+    after = SubagentExecutor.create(replay, "reviewer")._await_until_terminal(
+        "sid-1", "call-1"
+    )
 
     assert after.success is True
     assert after.result == before.result
@@ -342,9 +356,10 @@ def test_replay_after_the_run_completed_takes_fewer_probes() -> None:
 
 def test_cancel_then_resolve_raises_cancelled_error_by_default() -> None:
     setup = _MockAsyncSetup()
+    executor = SubagentExecutor.create(setup, "reviewer")
     ctx = _RecordingContext()
 
-    future = _run(setup.submit(ctx, "ping", "sid-1", "call-1"))
+    future = _run(executor.submit(ctx, "ping", "sid-1", "call-1"))
     future.cancel()
 
     assert setup.cancel_count() == 1
@@ -360,9 +375,10 @@ def test_cancel_then_resolve_raises_cancelled_error_by_default() -> None:
 
 def test_repeated_cancel_is_a_local_no_op() -> None:
     setup = _MockAsyncSetup()
+    executor = SubagentExecutor.create(setup, "reviewer")
     ctx = _RecordingContext()
 
-    future = _run(setup.submit(ctx, "ping", "sid-1", "call-1"))
+    future = _run(executor.submit(ctx, "ping", "sid-1", "call-1"))
     future.cancel()
     future.cancel()
 
@@ -373,9 +389,10 @@ def test_repeated_cancel_is_a_local_no_op() -> None:
 
 def test_cancel_after_the_resolve_is_ignored() -> None:
     setup = _MockAsyncSetup(queries_until_complete=0)
+    executor = SubagentExecutor.create(setup, "reviewer")
     ctx = _RecordingContext()
 
-    future = _run(setup.submit(ctx, "ping", "sid-1", "call-1"))
+    future = _run(executor.submit(ctx, "ping", "sid-1", "call-1"))
     assert _run(future).result == "done:ping"
 
     future.cancel()
@@ -386,10 +403,11 @@ def test_cancel_after_the_resolve_is_ignored() -> None:
 
 def test_cancel_propagates_through_the_group() -> None:
     setup = _MockAsyncSetup()
+    executor = SubagentExecutor.create(setup, "reviewer")
     ctx = _RecordingContext()
 
-    first = _run(setup.submit(ctx, "a", "sid-1", "call-1"))
-    second = _run(setup.submit(ctx, "b", "sid-1", "call-2"))
+    first = _run(executor.submit(ctx, "a", "sid-1", "call-1"))
+    second = _run(executor.submit(ctx, "b", "sid-1", "call-2"))
     first.combine(second).cancel()
 
     assert setup.cancel_count() == 2
@@ -401,10 +419,11 @@ def test_cancel_propagates_through_the_group() -> None:
 
 def test_combine_resolves_every_handle_of_the_batch() -> None:
     setup = _MockAsyncSetup(queries_until_complete=0)
+    executor = SubagentExecutor.create(setup, "reviewer")
     ctx = _RecordingContext()
 
-    first = _run(setup.submit(ctx, "a", "sid-1", "call-1"))
-    second = _run(setup.submit(ctx, "b", "sid-1", "call-2"))
+    first = _run(executor.submit(ctx, "a", "sid-1", "call-1"))
+    second = _run(executor.submit(ctx, "b", "sid-1", "call-2"))
 
     outcomes = _run(first.combine(second))
 
@@ -419,37 +438,40 @@ def test_combine_resolves_every_handle_of_the_batch() -> None:
 def test_lifecycle_dropped_handles_fail_the_finished_task() -> None:
     """An async handle left unresolved fails the task on finish, matching Java."""
     setup = _MockAsyncSetup()
+    executor = SubagentExecutor.create(setup, "reviewer")
     ctx = _RecordingContext()
-    setup.on_action_prepared(_FakeTask())
+    executor.on_action_prepared(_FakeTask())
 
-    _run(setup.submit(ctx, "ping"))
+    _run(executor.submit(ctx, "ping"))
 
     with pytest.raises(RuntimeError, match="finished without resolving"):
-        setup.on_action_finishing(_FakeTask())
+        executor.on_action_finishing(_FakeTask())
 
 
 def test_lifecycle_resolved_handles_let_the_task_finish() -> None:
     """Awaiting every submitted handle lets the task finish cleanly."""
     setup = _MockAsyncSetup(queries_until_complete=0)
+    executor = SubagentExecutor.create(setup, "reviewer")
     ctx = _RecordingContext()
-    setup.on_action_prepared(_FakeTask())
+    executor.on_action_prepared(_FakeTask())
 
-    handle = _run(setup.submit(ctx, "ping"))
+    handle = _run(executor.submit(ctx, "ping"))
     _run(handle)
 
-    setup.on_action_finishing(_FakeTask())
+    executor.on_action_finishing(_FakeTask())
 
 
 def test_lifecycle_cancelled_handles_let_the_task_finish() -> None:
     """Cancelling a submitted handle unregisters it so the task finishes."""
     setup = _MockAsyncSetup()
+    executor = SubagentExecutor.create(setup, "reviewer")
     ctx = _RecordingContext()
-    setup.on_action_prepared(_FakeTask())
+    executor.on_action_prepared(_FakeTask())
 
-    handle = _run(setup.submit(ctx, "ping"))
+    handle = _run(executor.submit(ctx, "ping"))
     handle.cancel()
 
-    setup.on_action_finishing(_FakeTask())
+    executor.on_action_finishing(_FakeTask())
 
 
 @pytest.mark.parametrize(
