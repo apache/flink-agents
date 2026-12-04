@@ -18,7 +18,6 @@
 
 package org.apache.flink.agents.api.subagent;
 
-import org.apache.flink.agents.api.context.RunnerContext;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 
@@ -27,7 +26,7 @@ import javax.annotation.Nullable;
 /**
  * Shared {@link SubagentSetup} test double, constructible directly or from a {@link
  * ResourceDescriptor} (the YAML shape). A pure api-layer descriptor: invocation behavior lives in
- * the runtime layer, so the {@code submit} forms throw.
+ * the runtime layer; this fixture is used only for declaration and metadata tests.
  */
 public class TestSubagentSetup extends SubagentSetup {
 
@@ -66,24 +65,5 @@ public class TestSubagentSetup extends SubagentSetup {
 
     public boolean isFailOnCall() {
         return failOnCall;
-    }
-
-    @Override
-    public SubagentFuture submit(
-            RunnerContext ctx, Object prompt, String sessionId, String callId) {
-        throw new UnsupportedOperationException(
-                "Descriptor-only sub-agent setup; invocation lives in the runtime layer.");
-    }
-
-    @Override
-    public SubagentFuture submit(RunnerContext ctx, Object prompt, String sessionId) {
-        throw new UnsupportedOperationException(
-                "Descriptor-only sub-agent setup; invocation lives in the runtime layer.");
-    }
-
-    @Override
-    public SubagentFuture submit(RunnerContext ctx, Object prompt) {
-        throw new UnsupportedOperationException(
-                "Descriptor-only sub-agent setup; invocation lives in the runtime layer.");
     }
 }

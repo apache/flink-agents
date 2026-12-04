@@ -39,6 +39,8 @@ import org.apache.flink.agents.api.event.ChatRequestEvent;
 import org.apache.flink.agents.api.memory.BaseLongTermMemory;
 import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceType;
+import org.apache.flink.agents.api.subagent.SubagentFuture;
+import org.apache.flink.agents.api.subagent.SubagentSetup;
 import org.apache.flink.agents.api.trace.ExecutionReporter;
 import org.apache.flink.agents.api.trace.TraceContext;
 import org.apache.flink.agents.api.trace.TraceRecord;
@@ -485,6 +487,16 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
         if (ltm != null) {
             ltm.switchContext(contextKey, observationId, observationSuppressed);
         }
+    }
+
+    @Override
+    public SubagentFuture submitSubagent(
+            SubagentSetup setup, Object prompt, @Nullable String sessionId, @Nullable String callId)
+            throws Exception {
+        mailboxThreadChecker.run();
+        return currentResourceCache()
+                .getSubagentExecutor(setup)
+                .submit(this, prompt, sessionId, callId);
     }
 
     public MemoryContext getMemoryContext() {

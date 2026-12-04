@@ -15,16 +15,13 @@
 #  See the License for the specific language governing permissions and
 # limitations under the License.
 ################################################################################
-"""The framework-level runtime base shared by every sub-agent execution mode."""
+"""Runtime execution and per-action bookkeeping for registered sub-agents."""
 
 import hashlib
 import json
 import uuid
-from abc import ABC, abstractmethod
 from dataclasses import dataclass, replace
 from typing import Any
-
-from pydantic import PrivateAttr
 
 from flink_agents.api.runner_context import RunnerContext
 from flink_agents.api.subagent import SubagentFuture, SubagentSetup
@@ -142,21 +139,32 @@ class SubagentIdAllocator:
         return f"{session_id}-{ordinal}"
 
 
-class BaseSubagentSetup(SubagentSetup, TaskLifecycleListener, ABC):
-    """Runtime base for sub-agent setups, holding the per-task id allocators
-    and pending-call registries keyed to the currently executing action task.
-    How an invocation is issued stays an execution mode owned by the concrete
-    subclass.
-    """
+class SubagentExecutor(TaskLifecycleListener):
+    """Owns scheduling, deterministic identities, and pending-call tracking."""
 
-    _per_task_allocators: dict[str, SubagentIdAllocator] = PrivateAttr(
-        default_factory=dict
-    )
-    _per_task_registries: dict[str, PendingSubagentCallRegistry] = PrivateAttr(
-        default_factory=dict
-    )
-    _current_namespace: Namespace | None = PrivateAttr(default=None)
-    _subagent_name: str | None = PrivateAttr(default=None)
+    def __init__(self, setup: SubagentSetup, name: str) -> None:
+        """Bind execution state to one registered setup."""
+        self.setup = setup
+        self._subagent_name = name
+        self._per_task_allocators: dict[str, SubagentIdAllocator] = {}
+        self._per_task_registries: dict[str, PendingSubagentCallRegistry] = {}
+        self._current_namespace: Namespace | None = None
+
+    @staticmethod
+    def create(setup: SubagentSetup, name: str) -> "SubagentExecutor":
+        """Select the runtime execution mode for the setup."""
+        from flink_agents.api.subagent import (
+            BaseAsyncSubagentSetup,
+            BaseDeferredSubagentSetup,
+        )
+        from flink_agents.runtime.async_subagent import AsyncSubagentExecutor
+        from flink_agents.runtime.deferred_subagent import DeferredSubagentExecutor
+
+        if isinstance(setup, BaseDeferredSubagentSetup):
+            return DeferredSubagentExecutor(setup, name)
+        if isinstance(setup, BaseAsyncSubagentSetup):
+            return AsyncSubagentExecutor(setup, name)
+        return SubagentExecutor(setup, name)
 
     # --------------------------------------------------------------------------------
     # Task lifecycle hooks (keyword-invoked by the runtime bridge)
@@ -233,13 +241,9 @@ class BaseSubagentSetup(SubagentSetup, TaskLifecycleListener, ABC):
     # Identity injected by the framework
     # --------------------------------------------------------------------------------
 
-    def set_subagent_name(self, subagent_name: str) -> None:
-        """Record the resource name the framework injects as the subagent name."""
-        self._subagent_name = subagent_name
-
     @property
-    def subagent_name(self) -> str | None:
-        """The injected subagent name, or None outside the framework."""
+    def subagent_name(self) -> str:
+        """The registered resource name."""
         return self._subagent_name
 
     # --------------------------------------------------------------------------------
@@ -259,26 +263,32 @@ class BaseSubagentSetup(SubagentSetup, TaskLifecycleListener, ABC):
         made, so a replay awaiting the invocations in the same order hands
         out the same ids.
         """
+        if session_id is None and call_id is not None:
+            msg = "A call id requires a session id"
+            raise ValueError(msg)
         if session_id is None or call_id is None:
             allocator = self._current_allocator()
             if session_id is None:
                 session_id = allocator.next_session_id()
             if call_id is None:
                 call_id = allocator.next_call_id(session_id)
-        return await self.submit_with_identity(ctx, prompt, session_id, call_id)
+        return await self.execute(ctx, prompt, session_id, call_id)
 
-    @abstractmethod
-    async def submit_with_identity(
-        self,
-        ctx: RunnerContext,
-        prompt: Any,
-        session_id: str,
-        call_id: str,
+    async def execute(
+        self, ctx: RunnerContext, prompt: Any, session_id: str, call_id: str
     ) -> SubagentFuture:
-        """Issue one invocation under the fully assigned identity.
+        """Execute an internal child graph under the assigned identity."""
+        from flink_agents.runtime.internal_subagent import InternalSubagentSetup
 
-        The execution-mode hook implementing how the invocation is issued.
-        """
+        if not isinstance(self.setup, InternalSubagentSetup):
+            msg = (
+                f"Unsupported sub-agent setup: {type(self.setup).__name__}; "
+                "external setups must extend BaseDeferredSubagentSetup or BaseAsyncSubagentSetup"
+            )
+            raise TypeError(msg)
+        return await self.setup.execute(
+            ctx, prompt, session_id, call_id, self.pending_call_registry()
+        )
 
     # --------------------------------------------------------------------------------
     # Per-task bookkeeping

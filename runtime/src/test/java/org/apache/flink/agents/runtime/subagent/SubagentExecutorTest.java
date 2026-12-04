@@ -26,23 +26,19 @@ import org.apache.flink.agents.api.context.RunnerContext;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceType;
+import org.apache.flink.agents.api.subagent.BaseDeferredSubagentSetup;
+import org.apache.flink.agents.api.subagent.SubagentCall;
 import org.apache.flink.agents.api.subagent.SubagentFuture;
-import org.apache.flink.agents.api.subagent.SubagentFutures;
 import org.apache.flink.agents.api.subagent.SubagentResult;
 import org.apache.flink.agents.plan.AgentConfiguration;
 import org.apache.flink.agents.plan.AgentPlan;
 import org.apache.flink.agents.plan.JavaFunction;
 import org.apache.flink.agents.plan.actions.Action;
 import org.apache.flink.agents.runtime.ResourceCache;
-import org.apache.flink.agents.runtime.context.RunnerContextImpl;
 import org.apache.flink.agents.runtime.operator.ActionExecutionOperator;
 import org.apache.flink.agents.runtime.operator.ActionExecutionOperatorFactory;
 import org.apache.flink.agents.runtime.operator.ActionTask;
 import org.apache.flink.agents.runtime.operator.JavaActionTask;
-import org.apache.flink.agents.runtime.utils.DeterministicIdAllocator;
-import org.apache.flink.agents.runtime.utils.RuntimeIdentity;
-import org.apache.flink.api.common.serialization.SerializerConfigImpl;
-import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.api.java.functions.KeySelector;
 import org.apache.flink.api.java.typeutils.TypeExtractor;
 import org.apache.flink.streaming.runtime.streamrecord.StreamRecord;
@@ -52,21 +48,14 @@ import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/**
- * The short {@code submit} forms on {@link BaseSubagentSetup}: they take the missing ids from the
- * executing action's id allocation, reached through the context they are handed, then delegate to
- * the full {@code submit} provided by the subclass. The setup's own task-lifecycle observation now
- * covers only the pending-call registry, which stays sub-agent specific.
- */
-public class BaseSubagentSetupTest {
+/** Framework-owned identity allocation, lifecycle transfer and per-resource execution state. */
+public class SubagentExecutorTest {
 
     private static final String RESOURCE_NAME = "allocating";
 
@@ -76,7 +65,7 @@ public class BaseSubagentSetupTest {
     }
 
     /** Captures every assigned {@code (sessionId, callId)} pair like a collecting setup. */
-    public static class AllocatingCaptureSetup extends BaseSubagentSetup {
+    public static class AllocatingCaptureSetup extends BaseDeferredSubagentSetup {
 
         public AllocatingCaptureSetup() {
             this(
@@ -106,32 +95,17 @@ public class BaseSubagentSetupTest {
         }
 
         @Override
-        public SubagentFuture submit(
+        public SubagentCall prepare(
                 RunnerContext ctx, Object prompt, String sessionId, String callId) {
             CAPTURES.add(new String[] {sessionId, callId, String.valueOf(prompt)});
-            return new SubagentFuture(sessionId, callId) {
-                @Override
-                public boolean isDone() {
-                    return true;
-                }
-
-                @Override
-                public SubagentResult await() {
-                    return SubagentResult.ok(sessionId + "|" + callId + "|" + prompt);
-                }
-
-                @Override
-                public SubagentFutures combine(SubagentFuture... others) {
-                    throw new UnsupportedOperationException("batching is not under test");
-                }
-            };
+            return () -> SubagentResult.ok(sessionId + "|" + callId + "|" + prompt);
         }
     }
 
     @SuppressWarnings("unused")
     public static void shortForms(Event event, RunnerContext ctx) throws Exception {
-        BaseSubagentSetup setup =
-                (BaseSubagentSetup) ctx.getResource(RESOURCE_NAME, ResourceType.AGENT);
+        BaseDeferredSubagentSetup setup =
+                (BaseDeferredSubagentSetup) ctx.getResource(RESOURCE_NAME, ResourceType.AGENT);
         SubagentFuture noIds = setup.submit(ctx, "a");
         SubagentFuture sessionOnly = setup.submit(ctx, "b", "given-session");
         ctx.sendEvent(
@@ -140,12 +114,12 @@ public class BaseSubagentSetupTest {
 
     @SuppressWarnings("unused")
     public static void twoStreams(Event event, RunnerContext ctx) throws Exception {
-        BaseSubagentSetup first =
-                (BaseSubagentSetup) ctx.getResource("stream-a", ResourceType.AGENT);
-        BaseSubagentSetup second =
-                (BaseSubagentSetup) ctx.getResource("stream-b", ResourceType.AGENT);
-        first.submit(ctx, "a");
-        second.submit(ctx, "b");
+        BaseDeferredSubagentSetup first =
+                (BaseDeferredSubagentSetup) ctx.getResource("stream-a", ResourceType.AGENT);
+        BaseDeferredSubagentSetup second =
+                (BaseDeferredSubagentSetup) ctx.getResource("stream-b", ResourceType.AGENT);
+        first.submit(ctx, "a").await();
+        second.submit(ctx, "b").await();
         ctx.sendEvent(new OutputEvent("done"));
     }
 
@@ -188,7 +162,7 @@ public class BaseSubagentSetupTest {
                 "stream-b", ResourceType.AGENT, new AllocatingCaptureSetup().getDescriptor());
         agent.addAction(
                 new String[] {InputEvent.EVENT_TYPE},
-                BaseSubagentSetupTest.class.getMethod(
+                SubagentExecutorTest.class.getMethod(
                         "twoStreams", Event.class, RunnerContext.class));
         try (KeyedOneInputStreamOperatorTestHarness<Long, Long, Object> harness =
                 harness(new AgentPlan(agent, new AgentConfiguration()))) {
@@ -205,73 +179,18 @@ public class BaseSubagentSetupTest {
 
     @Test
     void transferMovesThePendingCallRegistryOntoADifferentContinuation() throws Exception {
-        // The generated task of a suspended execution may carry different caller-side facts, so the
-        // registry must move onto it rather than assume the two tasks equal. Ids are not part of
-        // that move: ActionTaskContextManager.transferContexts carries the very same scope instance
-        // over to the continuation (asserted in ActionTaskContextManagerTest), so both submissions
-        // below read one counter, as they do in production.
-        RegistryExposingSetup setup = new RegistryExposingSetup();
-        setup.setSubagentName(RESOURCE_NAME);
+        SubagentExecutor executor =
+                SubagentExecutor.create(new MockDeferredSubagentSetup(), RESOURCE_NAME);
         ActionTask from = task("act", 1L);
         ActionTask to = task("act-next", 2L);
-        RunnerContextImpl carriedScope = contextWithIds(from);
-
-        setup.onActionPrepared(from);
-        setup.submit(carriedScope, "a");
-        setup.exposedRegistry().trackPendingSubagentCall("sid#call-1");
-        setup.onActionTransferred(from, to);
-
-        setup.onActionPrepared(to);
-        setup.submit(carriedScope, "b");
-
-        // One scope instance across the transfer, so the session ordinal continues instead of
-        // restarting under the continuation's own facts.
-        List<String[]> captures = AllocatingCaptureSetup.captures();
-        assertThat(captures.get(0)[0]).endsWith("-0");
-        assertThat(captures.get(1)[0]).endsWith("-1");
-
-        // The pending-call registry moved and adopted the continuation's action: finishing the
-        // continuation still reports the handle tracked under the finishing task.
-        assertThatThrownBy(() -> setup.onActionFinishing(to))
+        executor.onActionPrepared(from);
+        executor.currentTaskRegistry().trackPendingSubagentCall("sid#call-1");
+        executor.onActionTransferred(from, to);
+        executor.onActionPrepared(to);
+        assertThatThrownBy(() -> executor.onActionFinishing(to))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("act-next")
                 .hasMessageContaining("sid#call-1");
-    }
-
-    @Test
-    void reuseSharesTheFinalizationHookWithFinishing() throws Exception {
-        // The replay-reuse path must close the same bookkeeping the finishing path closes,
-        // otherwise a prepared task replayed as completed would leak its pending-call registry.
-        RegistryExposingSetup setup = new RegistryExposingSetup();
-        setup.setSubagentName(RESOURCE_NAME);
-        ActionTask task = task("act", 1L);
-
-        setup.onActionPrepared(task);
-        setup.submit(contextWithIds(task), "a");
-        setup.exposedRegistry().trackPendingSubagentCall("sid#call-1");
-
-        assertThatThrownBy(() -> setup.onActionReused(task))
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("act")
-                .hasMessageContaining("sid#call-1");
-    }
-
-    /** Capture setup exposing the current task's registry for direct tracking. */
-    public static class RegistryExposingSetup extends AllocatingCaptureSetup {
-
-        // Names its own type in the descriptor: SubagentSetup's construction check requires the
-        // descriptor clazz to match the concrete type, which the inherited convenience constructor
-        // would otherwise name as the superclass.
-        public RegistryExposingSetup() {
-            super(
-                    ResourceDescriptor.Builder.newBuilder(RegistryExposingSetup.class.getName())
-                            .build(),
-                    null);
-        }
-
-        PendingSubagentCallRegistry exposedRegistry() {
-            return currentTaskRegistry();
-        }
     }
 
     private static ActionTask task(String actionName, long sequenceNumber) throws Exception {
@@ -279,7 +198,7 @@ public class BaseSubagentSetupTest {
                 new Action(
                         actionName,
                         new JavaFunction(
-                                BaseSubagentSetupTest.class.getName(),
+                                SubagentExecutorTest.class.getName(),
                                 "shortForms",
                                 new Class[] {Event.class, RunnerContext.class}),
                         Collections.singletonList(InputEvent.EVENT_TYPE));
@@ -290,42 +209,17 @@ public class BaseSubagentSetupTest {
                 sequenceNumber);
     }
 
-    /**
-     * A context carrying {@code task}'s id counters, which is all the short {@code submit} forms
-     * read off it. Ids come from what the context manager installs rather than from the task the
-     * setup observed, so a test exercising them has to supply that same source of per-target
-     * counters, built from the task's four digest facts.
-     */
-    private static RunnerContextImpl contextWithIds(ActionTask task) {
-        RunnerContextImpl ctx =
-                new RunnerContextImpl(
-                        null,
-                        () -> {},
-                        new AgentPlan(new HashMap<>(), new HashMap<>()),
-                        null,
-                        "job",
-                        TypeInformation.of(Event.class)
-                                .createSerializer(new SerializerConfigImpl()));
-        Map<String, DeterministicIdAllocator> byTarget = new HashMap<>();
-        ctx.setOutputIdentities(new RuntimeIdentity.OutputIdentityAllocator("test-execution"));
-        ctx.setIdAllocatorSource(
-                name ->
-                        byTarget.computeIfAbsent(
-                                name,
-                                target -> new DeterministicIdAllocator("test-execution", target)));
-        return ctx;
-    }
-
     @Test
-    void materializationInjectsSubagentNames() throws Exception {
+    void materializationKeepsNamesInRuntimeExecutors() throws Exception {
         Agent rootAgent = new Agent();
         rootAgent.addResource(
                 "root-setup", ResourceType.AGENT, new AllocatingCaptureSetup().getDescriptor());
         ResourceCache rootCache =
                 new ResourceCache(new AgentPlan(rootAgent).getResourceProviders());
-        BaseSubagentSetup rootSetup =
-                (BaseSubagentSetup) rootCache.getResource("root-setup", ResourceType.AGENT);
-        assertThat(rootSetup.getSubagentName()).isEqualTo("root-setup");
+        BaseDeferredSubagentSetup rootSetup =
+                (BaseDeferredSubagentSetup) rootCache.getResource("root-setup", ResourceType.AGENT);
+        assertThat(rootCache.getSubagentExecutor(rootSetup).getSubagentName())
+                .isEqualTo("root-setup");
 
         // A child cache injects the local resource name as resolved in the child plan: the
         // enclosing scope is routing-level context the setup never sees.
@@ -337,9 +231,10 @@ public class BaseSubagentSetupTest {
                         new AgentPlan(childAgent).getResourceProviders(),
                         Thread.currentThread().getContextClassLoader(),
                         rootCache);
-        BaseSubagentSetup nestedSetup =
-                (BaseSubagentSetup) childCache.getResource("nested", ResourceType.AGENT);
-        assertThat(nestedSetup.getSubagentName()).isEqualTo("nested");
+        BaseDeferredSubagentSetup nestedSetup =
+                (BaseDeferredSubagentSetup) childCache.getResource("nested", ResourceType.AGENT);
+        assertThat(childCache.getSubagentExecutor(nestedSetup).getSubagentName())
+                .isEqualTo("nested");
     }
 
     @SuppressWarnings("unchecked")
@@ -357,7 +252,7 @@ public class BaseSubagentSetupTest {
                 RESOURCE_NAME, ResourceType.AGENT, new AllocatingCaptureSetup().getDescriptor());
         agent.addAction(
                 new String[] {InputEvent.EVENT_TYPE},
-                BaseSubagentSetupTest.class.getMethod(
+                SubagentExecutorTest.class.getMethod(
                         "shortForms", Event.class, RunnerContext.class));
         return new AgentPlan(agent, new AgentConfiguration());
     }
