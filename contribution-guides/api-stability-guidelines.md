@@ -210,6 +210,27 @@ If neither a declaration nor any enclosing type supplies a classification,
 the declaration is unmarked, not `Internal`. Mark deprecation separately on
 the declaration being retired.
 
+## Marker checks
+
+Two unit tests check the declarations that `API.md` covers:
+`ApiStabilityMarkerCheckTest` in the `api` module for Java, and
+`flink_agents/api/tests/test_api_stability_markers.py` for Python.
+
+- Every public Java type under `org.apache.flink.agents.api`, and every public
+  Python class and module-level function under `flink_agents.api`, resolves a
+  classification from its own marker or the nearest enclosing type's. Members
+  use their type's classification unless they carry their own marker.
+- Markers carry valid metadata: at most one classification per declaration,
+  `since` as a release version such as `1.0.0`, `Experimental` with either
+  `since` or `inProgress` / `in_progress`, and deprecation with `since`.
+
+Declarations that were not classified when the checks were added are listed in
+`tools/api-stability/unmarked-java-types.txt` and
+`tools/api-stability/unmarked-python-apis.txt`. When you mark a listed
+declaration, delete its line: a check fails both for a listed declaration that
+is now classified or removed and for an unlisted one without a marker. Do not
+add entries for new declarations.
+
 ## Managing the API lifecycle
 
 ### Reviewing Experimental APIs
