@@ -28,7 +28,10 @@ import org.apache.flink.agents.api.chat.messages.DataContentBlock;
 import org.apache.flink.agents.api.chat.messages.ImageBlock;
 import org.apache.flink.agents.api.chat.messages.MessageRole;
 import org.apache.flink.agents.api.chat.messages.TextBlock;
+import org.apache.flink.agents.api.prompt.Prompt;
+import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceContext;
+import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.skills.SkillSourceSpec;
 import org.apache.flink.agents.api.tools.ToolMetadata;
 import org.apache.flink.agents.api.tools.ToolParameterSource;
@@ -40,6 +43,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -312,6 +316,39 @@ public class JavaResourceAdapterTest {
         assertThat(restored.toResultBlock("id").getMetadata()).isEmpty();
         assertThat(restored.getBlocks().get(1)).isInstanceOf(ImageBlock.class);
         assertThat(restored.toResultBlock("id").getText()).isEqualTo("visible");
+    }
+
+    @Test
+    void formatResourcePromptMessagesResolvesTheRoleInJava() throws Exception {
+        ResourceContext context = mock(ResourceContext.class);
+        Prompt prompt = mock(Prompt.class);
+        when(context.getResource("ask_sum", ResourceType.PROMPT)).thenReturn(prompt);
+        when(prompt.formatMessages(MessageRole.USER, Map.of("a", "3", "b", "4")))
+                .thenReturn(
+                        List.of(ChatMessage.user("Can you please calculate the sum of 3 and 4?")));
+        JavaResourceAdapter adapter =
+                new JavaResourceAdapter(context, Thread.currentThread().getContextClassLoader());
+
+        List<Map<String, Object>> messages =
+                adapter.formatResourcePromptMessages("ask_sum", "user", Map.of("a", "3", "b", "4"));
+
+        // Flattened for the bridge: the Python side validates these maps into
+        // ChatMessage without resolving a Java class by name.
+        assertThat(messages).hasSize(1);
+        assertThat(messages.get(0)).containsEntry("role", "user");
+        assertThat(messages.get(0).get("blocks").toString()).contains("sum of 3 and 4");
+    }
+
+    @Test
+    void formatResourcePromptMessagesRejectsANonPromptResource() throws Exception {
+        ResourceContext context = mock(ResourceContext.class);
+        when(context.getResource("add", ResourceType.PROMPT)).thenReturn(mock(Resource.class));
+        JavaResourceAdapter adapter =
+                new JavaResourceAdapter(context, Thread.currentThread().getContextClassLoader());
+
+        assertThatThrownBy(() -> adapter.formatResourcePromptMessages("add", "user", Map.of()))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("is not a prompt");
     }
 
     @Tool(description = "Return explicit media content.")

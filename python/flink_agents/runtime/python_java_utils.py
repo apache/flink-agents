@@ -29,7 +29,6 @@ from pydantic import JsonValue, TypeAdapter
 
 from flink_agents.api.chat_message import (
     AudioBlock,
-    ChatMessage,
     DataContentBlock,
     DocumentBlock,
     ImageBlock,
@@ -381,14 +380,6 @@ def call_embedding(
     elif isinstance(content, list) and content and isinstance(content[0], dict):
         content = _EMBEDDING_BLOCKS_ADAPTER.validate_python(content)
     return embedding_result_to_java(embedding_model.embed(content, **kwargs))
-
-
-def to_java_chat_message(chat_message: ChatMessage) -> Any:
-    """Construct a Java message from its canonical map."""
-    from pemja import findClass
-
-    clazz = findClass("org.apache.flink.agents.api.chat.messages.ChatMessage")
-    return clazz.fromMap(chat_message.model_dump(mode="json"))
 
 
 def update_java_chat_message(value: Any) -> dict:

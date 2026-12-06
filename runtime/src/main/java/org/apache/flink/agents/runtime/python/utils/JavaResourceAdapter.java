@@ -21,7 +21,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.chat.messages.ChatMessage;
 import org.apache.flink.agents.api.chat.messages.ChatResult;
 import org.apache.flink.agents.api.chat.messages.DataContentBlock;
+import org.apache.flink.agents.api.chat.messages.MessageRole;
 import org.apache.flink.agents.api.chat.model.BaseChatModelSetup;
+import org.apache.flink.agents.api.prompt.Prompt;
 import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceType;
@@ -42,6 +44,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 /** Adapter for managing Java resources and facilitating Python-Java interoperability. */
 public class JavaResourceAdapter {
@@ -265,6 +268,49 @@ public class JavaResourceAdapter {
             throws Exception {
         Method method = resolveMethod(className, methodName, parameterTypes);
         ToolResponse response = functionTool(method, List.of()).call(new ToolParameters(arguments));
+        return toolResponseToMap(response);
+    }
+
+    /**
+     * Format a Java prompt by its AgentPlan resource name and return flat message maps.
+     *
+     * <p>Used by the Python runtime when a prompt resolved through {@link #getResource(String,
+     * String)} is owned by the Java resource cache, such as a prompt discovered from a Java MCP
+     * server. The Python side cannot run {@code formatMessages} itself: building the argument needs
+     * a {@code MessageRole} handle, and {@code pemja.findClass} resolves class names through the
+     * JVM system class loader, which does not see the classes on the job's user-code class loader.
+     * The role therefore crosses as its wire value and is resolved here.
+     *
+     * <p>Results are flattened to maps because a call originating on a non-main interpreter thread
+     * must not hand back Java objects.
+     *
+     * @param name the AgentPlan resource name of the prompt
+     * @param roleValue the wire value of the role applied to text templates, such as {@code user}
+     * @param variables the template variables
+     * @return the formatted messages encoded for the Python bridge
+     */
+    public List<Map<String, Object>> formatResourcePromptMessages(
+            String name, String roleValue, Map<String, String> variables) throws Exception {
+        Resource resource = resourceContext.getResource(name, ResourceType.PROMPT);
+        if (!(resource instanceof Prompt)) {
+            throw new IllegalArgumentException(
+                    "Resource '"
+                            + name
+                            + "' of type "
+                            + ResourceType.PROMPT.getValue()
+                            + " is not a prompt and cannot be formatted.");
+        }
+        return ((Prompt) resource)
+                        .formatMessages(
+                                MessageRole.fromValue(roleValue),
+                                variables == null ? Map.of() : variables)
+                        .stream()
+                        .map(ChatMessage::toMap)
+                        .collect(Collectors.toList());
+    }
+
+    /** Encode a tool response so pemja only receives strings, booleans, lists, and maps. */
+    private Map<String, Object> toolResponseToMap(ToolResponse response) {
         Map<String, Object> result = new HashMap<>();
         result.put(TOOL_RESULT_MARKER, "response");
         result.put("metadata", response.getMetadata());

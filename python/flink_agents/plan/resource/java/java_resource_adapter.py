@@ -34,6 +34,12 @@ class JavaResourceAdapter(Protocol):
         """Resolve a resource through its owning runtime."""
         ...
 
+    def formatResourcePromptMessages(
+        self, name: str, role_value: str, variables: dict[str, str]
+    ) -> list[dict]:
+        """Format a Java prompt into flat message maps, resolving its role in Java."""
+        ...
+
     def chatWithExplicitTools(
         self, model: Any, messages: list[Any], tools: list[Any], model_params: dict
     ) -> Any:
