@@ -67,7 +67,7 @@ The default new-project Flink Agents menu fits in one native selector:
 Do not offer older patches from those minor lines unless an existing project pins
 one or the user explicitly requests it. For the four bundled Flink versions, offer
 `2.2.1 (Recommended)`, `2.1.3`, and `Older Flink`, then resolve the last choice to
-`2.0.2` or `1.20.5`. Apply compatibility filtering before building the hierarchy.
+`2.0.2` or `1.20.6`. Apply compatibility filtering before building the hierarchy.
 
 If compatibility filtering leaves one valid value but the live tool requires at
 least two options, offer `Use <value> (Recommended)` and `Change previous choice`.
