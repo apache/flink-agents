@@ -28,7 +28,7 @@
 # Unlike its sibling test_submit_examples_to_flink.sh, a successful submission is
 # NOT a pass: the only pass is a verdict file that says so.
 #
-# Env: FLINK_VERSION (default 2.3.0), FLINK_HOME (reuse existing install),
+# Env: FLINK_VERSION (default 2.3.1), FLINK_HOME (reuse existing install),
 #      VERBOSE=1 (set -x), plus the *_TIMEOUT overrides below.
 #
 # A FLINK_HOME passed in has to be that same FLINK_VERSION. The run copies
@@ -61,7 +61,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/../.."; pwd)"
 log_info "Project root: $ROOT_DIR"
 
-FLINK_VERSION="${FLINK_VERSION:-2.3.0}"
+FLINK_VERSION="${FLINK_VERSION:-2.3.1}"
 FLINK_MAJOR_MINOR="${FLINK_VERSION%.*}"
 REST_URL="${REST_URL:-http://localhost:8081}"
 
