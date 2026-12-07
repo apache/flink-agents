@@ -177,12 +177,14 @@ class ChatModelActionContextManagementTest {
     }
 
     @Test
-    void aRequestWhosePolicyIsMalformedFailsBeforeItStarts() throws Exception {
+    void aRequestWhosePolicyAttributeIsNotAPolicyFailsBeforeItStarts() throws Exception {
         ChatRequestEvent request = requestWithALoopBudget();
-        request.setAttr("context_management", Map.of("tool_result_max_chars", 50));
+        // The attribute holds a policy. Its serialized map is restored only where an event is
+        // read from JSON, like a budget.
+        request.setAttr("context_management", Map.of("tool_result_max_chars", 2000));
 
         assertThatThrownBy(() -> ChatModelAction.processChatRequestOrToolResponse(request, ctx))
-                .isInstanceOf(IllegalArgumentException.class);
+                .isInstanceOf(ClassCastException.class);
         // Nothing of the request was started: no state of its budget, no model call.
         assertThat(ReActLoopBudgetUtils.getBudgetState(ctx.getSensoryMemory(), request.getId()))
                 .isNull();

@@ -47,10 +47,6 @@ class ChatRequestEvent(Event):
     user_context : dict[str, Any] | None
         Application-defined data propagated to the matching response. Not added
         to messages or prompt arguments. Omitted when unset.
-
-    A request that a Java agent sent can carry a ``context_management`` attribute,
-    its context management policy as a mapping. It is kept as it is. The built-in
-    chat action of Python agents does not apply it yet.
     """
 
     EVENT_TYPE: ClassVar[str] = "_chat_request_event"
@@ -64,6 +60,8 @@ class ChatRequestEvent(Event):
         BuiltInAttribute.optional_untyped("output_schema"),
         BuiltInAttribute.optional("user_context", dict),
         BuiltInAttribute.optional_untyped("budget"),
+        # Set by Java agents. Known here so that a Python action of a Java agent
+        # can receive the request. The Python chat action does not apply it yet.
         BuiltInAttribute.optional("context_management", dict),
     )
 

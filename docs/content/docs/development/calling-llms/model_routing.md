@@ -189,9 +189,9 @@ Choose rules for text matching, an LLM judge or a decision model for semantic
 selection, or a custom executor for application-specific logic. All strategies
 use the same [selection and failure rules](#default-model-and-fallback).
 
-A strategy decides on the messages the model will be sent. With a
-[context management policy]({{< ref "docs/development/calling-llms/context_management" >}}),
-a long tool result is already cut when the strategy sees it.
+When a [context management policy]({{< ref "docs/development/calling-llms/context_management" >}})
+is configured, it is applied before routing, so the routing strategy evaluates the
+processed messages.
 
 ### Rules
 

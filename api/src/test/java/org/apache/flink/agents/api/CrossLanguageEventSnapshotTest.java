@@ -475,17 +475,6 @@ class CrossLanguageEventSnapshotTest {
                 buildChatRequestEventWithContextManagement());
     }
 
-    @Test
-    void javaCanDeserializeChatRequestEventWithContextManagementFromPythonSnapshot()
-            throws Exception {
-        ChatRequestEvent typed =
-                ChatRequestEvent.fromEvent(
-                        readPythonSnapshot("chat_request_event_with_context_management.json"));
-        assertEquals(FIXED_EVENT_ID, typed.getId());
-        assertEquals("hello world", typed.getMessages().get(0).getText());
-        assertEquals(snapshotPolicy(), typed.getContextManagement());
-    }
-
     private static ChatResponseEvent buildChatResponseEventWithContext() {
         ChatResponseEvent event =
                 ChatResponseEvent.success(

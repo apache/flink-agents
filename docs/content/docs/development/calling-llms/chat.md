@@ -420,7 +420,11 @@ When the model requests tools, the framework executes them, adds their results t
 
 The built-in `chat_model_action` and `tool_call_action` coordinate this cycle. For this flow, you do not need to send or handle `ToolRequestEvent` and `ToolResponseEvent` yourself. For details on tool execution and results, see [Built-in Events and Actions in Tool Use]({{< ref "docs/development/calling-llms/tool_use#built-in-events-and-actions" >}}).
 
-Every model call of this cycle is sent the whole conversation, including the earlier tool results. To limit how much of a tool result is sent, see [Context Management]({{< ref "docs/development/calling-llms/context_management" >}}).
+## Context Management
+
+As a conversation grows, sending the full history on every model call can increase token usage and put pressure on the model's context window. Context management lets you configure policies that control the conversation content sent to the model while preserving the full conversation history.
+
+See [Context Management]({{< ref "docs/development/calling-llms/context_management" >}}) for available policies and configuration.
 
 ## Loop budgets {#loop-budgets}
 

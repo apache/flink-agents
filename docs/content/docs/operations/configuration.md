@@ -251,7 +251,7 @@ See [Context Management]({{< ref "docs/development/calling-llms/context_manageme
 
 | Key | Default | Type | Description |
 | --- | --- | --- | --- |
-| `context-management.tool-results.max-chars` | none | int | Maximum characters of one tool result that are sent to the model. A longer result is cut in the middle. At least `100`; an invalid value fails the job when it is submitted. Applied by the built-in chat Action of Java Agents. |
+| `context-management.tool-results.max-chars` | none | int | Maximum characters sent to the model per tool result. Longer results are truncated in the middle. Must be at least `100`. |
 
 ### Runtime and async execution
 

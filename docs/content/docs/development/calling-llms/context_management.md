@@ -24,36 +24,47 @@ under the License.
 
 ## Overview
 
-A chat request that uses tools sends its whole conversation to the model on every
-call of the [tool loop]({{< ref "docs/development/calling-llms/chat#built-in-events-and-actions" >}}),
-including every earlier tool result. A large tool result is sent again with each
-later call. It costs more each time, and it can exceed the model's context window.
+As a conversation grows, sending the full history on every model call increases token
+usage and puts pressure on the model's context window. Tool results are a common
+cause: every result is sent again on each later model call of the
+[tool loop]({{< ref "docs/development/calling-llms/chat#built-in-events-and-actions" >}}).
 
-A **context management policy** bounds what the built-in chat Action sends to the
-model. It has one setting: the maximum number of characters of a tool result. A
-longer result is cut in the middle, see [Tool Result Truncation](#tool-result-truncation).
+Context management lets you configure a policy that controls the conversation content
+sent to the model. A policy changes only the model input. The full conversation
+history of the request is preserved.
 
-A policy changes only what the model is sent. The conversation the framework keeps
-for the request stays complete. Context management is off by default: without a
-policy the model is sent every tool result in full.
+Context management is disabled by default. Without a policy, the model is sent the
+full conversation.
 
 {{< hint info >}}
-Context management is applied by the built-in chat Action of Java Agents. The chat
-Action of Python Agents does not apply it yet. The option is still checked when the
-job of a Python Agent is submitted.
+Context management is currently supported for Java Agents only. Python Agents do not
+apply a policy yet.
 {{< /hint >}}
 
-## Declare the Default Policy
+## Configure a Policy
 
-The `context-management.tool-results.max-chars` option declares the default policy
-of every chat request of an Agent. Set it on the environment or in the Flink YAML
-configuration file.
+A policy can be configured at two levels:
+
+- **Agent default**: The `context-management.*` options define the default policy for
+  every chat request of an Agent.
+- **Per request**: A `ContextManagementPolicy` set on a `ChatRequestEvent` applies to
+  that request, on every model call of its tool loop.
+
+The two levels combine as follows:
+
+- **Inheritance**: A request without its own policy uses the Agent default.
+- **Replacement**: A request policy replaces the Agent default as a whole. The two are
+  not merged.
+- **Disabling**: `ContextManagementPolicy.disabled()` turns context management off for
+  one request, whatever the Agent default is.
+
+Set the Agent default on the environment or in the Flink YAML configuration file:
 
 {{< tabs "Default Policy" >}}
 {{< tab "Java" >}}
 ```java
 Configuration config = agentsEnv.getConfig();
-// Cut tool results that are longer than 4000 characters.
+// Truncate tool results that are longer than 4000 characters.
 config.set(ContextManagementOptions.TOOL_RESULTS_MAX_CHARS, 4000);
 ```
 {{< /tab >}}
@@ -67,22 +78,12 @@ agent:
 {{< /tab >}}
 {{< /tabs >}}
 
-The smallest limit is 100. A value below it, `0` included, or one that is not an
-integer, fails the job when it is submitted. The message names the option. To send
-tool results in full, leave the option unset.
-
-## Set a Policy on a Request
-
-A chat request can carry its own policy. It replaces the default policy for that
-request, for every model call of its tool loop.
-`ContextManagementPolicy.disabled()` switches context management off for one
-request.
+Set a policy on a request, or disable context management for it:
 
 ```java
-// Or ContextManagementPolicy.disabled(), to send this request every tool result in
-// full, whatever the Agent's option is.
 ContextManagementPolicy policy =
         ContextManagementPolicy.builder().toolResultMaxChars(2000).build();
+// Or ContextManagementPolicy.disabled(), to send this request the full conversation.
 ChatRequestEvent request =
         new ChatRequestEvent(
                         "reviewModel",
@@ -93,55 +94,66 @@ ChatRequestEvent request =
 ctx.sendEvent(request);
 ```
 
-## Tool Result Truncation
+## Supported Strategies
 
-A tool result with more characters than the limit is cut in the middle. Its
-beginning and its end are kept, and a marker tells the model how much is missing:
+### Tool Result Truncation
+
+Tool result truncation limits how many characters of each tool result are sent to the
+model. A longer result is truncated in the middle: its beginning and its end are kept,
+and a marker reports how many characters were removed.
+
+| Agent option | Request policy | Type | Description |
+| --- | --- | --- | --- |
+| `context-management.tool-results.max-chars` | `toolResultMaxChars(int)` | int | Maximum characters sent to the model per tool result. Must be at least `100`. |
+
+A value below the minimum is rejected. An invalid option fails the job when it is
+submitted, and an invalid request policy fails when it is built.
+
+For example, a tool returns 60 orders, 2,291 characters in total:
 
 ```text
-account=7 amount=70 audit=xxxxxxxxxxxxxxxx
-...[2035 characters truncated]...
-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+order=1001 status=open total=47.00
+order=1002 status=returned total=54.00
+order=1003 status=shipped total=61.00
+...
+order=1059 status=returned total=453.00
+order=1060 status=shipped total=460.00
 ```
 
-- The text of a cut result, marker included, is never longer than the limit.
-- Sizes are counted in characters (Unicode code points), not in bytes or tokens.
-- Only the text of a result counts and is cut. An image or a document in a tool
-  result is kept, and text that follows it still follows it.
-- The result of the built-in `load_skill` tool is the instructions of a
-  [skill]({{< ref "docs/development/calling-llms/skills" >}}), which the model has to
-  keep following. It is never cut. The output of a command that a skill runs with
-  the `bash` tool is cut like every tool result.
-- The limit applies to the results of the request's own tool loop, and to tool
-  results in the messages the request was created with.
-- The messages of a [prompt]({{< ref "docs/development/calling-llms/prompts" >}})
-  that is bound to the chat model are not part of the request: a tool result in
-  such a prompt is sent as the prompt renders it. A result of the request whose call
-  is not in the request, but in such a prompt for example, is sent as it is too,
-  because it may be the instructions of a skill.
-- A result is cut in the same way on every model call, so the earlier messages of the
-  input do not change from one call to the next.
-- The closing turn of a [loop budget]({{< ref "docs/development/calling-llms/chat#loop-budgets" >}})
-  is a model call of the request: it is sent the same cut results.
-- When the model calls a [sub-agent]({{< ref "docs/development/multi-agent/subagents" >}}),
-  the outcome comes back as a tool result and is cut like one. The chat requests of
-  an internal sub-agent are requests of their own: the Agent's option applies to
-  them, and the policy of the calling request does not.
+With a limit of 200, the model is sent:
 
-## Limitations
+```text
+order=1001 status=open total=47.00
+order=1002 status=returned total=54.00
+order=100
+...[2126 characters truncated]...
+.00
+order=1059 status=returned total=453.00
+order=1060 status=shipped total=460.00
+```
 
-- The model is not given the part that was cut. When it calls the tool again with the
-  same arguments, it is sent the same cut result. Choose a limit that fits what the
-  tools normally return, and prefer tools that take a filter, a range or a page.
-- The limit is for one tool result, not for the request. A request with many tool
-  calls can still exceed the model's context window. A
+The truncated result, marker included, is never longer than the limit. Characters are
+counted as Unicode code points, not as bytes or tokens.
+
+## Behavior and Limitations
+
+- **Information loss**: The model does not receive the removed part. When it calls the
+  tool again with the same arguments, it is sent the same truncated result. Choose a
+  limit that fits what your tools normally return, and prefer tools that take a
+  filter, a range, or a page.
+- **Context window**: The limit applies to each tool result, not to the whole model
+  input. A request with many tool calls, or with long system, user, or assistant
+  messages, can still exceed the model's context window. A
   [loop budget]({{< ref "docs/development/calling-llms/chat#loop-budgets" >}}) bounds
-  the number of its turns.
-- Only tool results are cut. System, user and assistant messages are sent as they
-  are, so a request whose other messages exceed the model's context window still
-  fails.
-- With a [model router]({{< ref "docs/development/calling-llms/model_routing" >}}),
-  the policy is applied before the route is resolved. The routing strategy decides
-  on the messages the model will be sent, every candidate of a model call is sent
-  the same messages, and the quality signals of an escalation judge an answer by
-  them. A strategy that routes by a tool result sees the cut result.
+  the number of turns.
+- **Text only**: Only the text of a tool result is counted and truncated. An image or
+  a document in a tool result is kept.
+- **Skill instructions**: The result of the built-in `load_skill` tool is the
+  instructions of a [skill]({{< ref "docs/development/calling-llms/skills" >}}), which
+  the model has to keep following. It is never truncated. The output of a command
+  that a skill runs with the `bash` tool is truncated like any other tool result.
+- **Sub-agents**: The outcome of a
+  [sub-agent]({{< ref "docs/development/multi-agent/subagents" >}}) call comes back as
+  a tool result and is truncated like one. The chat requests of an internal sub-agent
+  are requests of their own: they use the Agent default, not the policy of the
+  calling request.

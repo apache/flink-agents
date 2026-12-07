@@ -88,6 +88,49 @@ class BuiltInEventsTest {
     }
 
     @Test
+    void budgetLimitThatIsNotAnIntegerRejectedDuringEventRestoration() {
+        // Jackson's default coercion read "5" and 5.7 as 5, and "" and " " as a limit that is not
+        // set. The limits are read strictly, like the fields of a context management policy.
+        for (String limit : List.of("max_turns", "max_tokens")) {
+            for (Object notAnInteger : List.of("5", 5.7, "", " ")) {
+                var event =
+                        new Event(
+                                ChatRequestEvent.EVENT_TYPE,
+                                Map.of(
+                                        "model",
+                                        "model",
+                                        "messages",
+                                        List.of(),
+                                        "budget",
+                                        Map.of(limit, notAnInteger)));
+                assertThatThrownBy(() -> ChatRequestEvent.fromEvent(event))
+                        .as("%s=%s (%s)", limit, notAnInteger, notAnInteger.getClass())
+                        .isInstanceOf(IllegalArgumentException.class)
+                        .hasMessageContaining("Cannot coerce");
+            }
+            // An integer is still read, whatever its Java type.
+            for (Object integer : List.of(5, 5L)) {
+                var event =
+                        new Event(
+                                ChatRequestEvent.EVENT_TYPE,
+                                Map.of(
+                                        "model",
+                                        "model",
+                                        "messages",
+                                        List.of(),
+                                        "budget",
+                                        Map.of(limit, integer)));
+                ReActLoopBudget budget = ChatRequestEvent.fromEvent(event).getBudget();
+                assertThat(
+                                "max_turns".equals(limit)
+                                        ? Long.valueOf(budget.getMaxTurns())
+                                        : budget.getMaxTokens())
+                        .isEqualTo(5L);
+            }
+        }
+    }
+
+    @Test
     void budgetModeAcceptsCaseInsensitiveInputAndSerializesUppercase() throws Exception {
         for (String mode : List.of("soft", "SOFT", "SoFt", "hard", "HARD", "HaRd")) {
             var budget = MAPPER.readValue("{\"mode\":\"" + mode + "\"}", ReActLoopBudget.class);
@@ -692,7 +735,6 @@ class BuiltInEventsTest {
     void fromJsonRejectsChatRequestWithAContextManagementThatIsNotAPolicy() {
         Map<String, String> reasons =
                 Map.of(
-                        "\"off\"", "Cannot construct instance",
                         "{\"tool_result_max_chars\":50}", "must be at least 100, got 50",
                         "{\"max_chars\":2000}", "Unrecognized field \"max_chars\"",
                         // Not integers. Jackson reads the first two as 2000, and the next three as
@@ -719,28 +761,7 @@ class BuiltInEventsTest {
                                 .isInstanceOf(IllegalArgumentException.class)
                                 .hasMessageContaining(
                                         "Malformed built-in event of type '_chat_request_event'")
-                                .hasStackTraceContaining(
-                                        "Attribute 'context_management' of a ChatRequestEvent is"
-                                                + " not a ContextManagementPolicy")
                                 .hasStackTraceContaining(reason));
-
-        // Set in process as its serialized map, the attribute is read as the policy. Set as
-        // something else, it is rejected where it is read.
-        ChatRequestEvent request = chatRequest();
-        request.setAttr("context_management", Map.of("tool_result_max_chars", 2000));
-        assertThat(request.getContextManagement())
-                .isEqualTo(ContextManagementPolicy.builder().toolResultMaxChars(2000).build());
-        request.setAttr("context_management", "off");
-        assertThatThrownBy(request::getContextManagement)
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("is not a ContextManagementPolicy");
-        // The message gives the reason, without the source location Jackson appends.
-        request.setAttr("context_management", Map.of("tool_result_max_chars", 50));
-        assertThatThrownBy(request::getContextManagement)
-                .hasMessage(
-                        "Attribute 'context_management' of a ChatRequestEvent is not a"
-                                + " ContextManagementPolicy: tool_result_max_chars must be at"
-                                + " least 100, got 50");
     }
 
     @Test

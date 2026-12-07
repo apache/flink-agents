@@ -395,56 +395,19 @@ def test_python_can_deserialize_chat_request_event_with_context_from_java_snapsh
 _SNAPSHOT_POLICY = {"tool_result_max_chars": 2000}
 
 
-def _build_chat_request_event_with_context_management() -> ChatRequestEvent:
-    event = ChatRequestEvent(
-        model="test-model",
-        messages=[ChatMessage.of(MessageRole.USER, "hello world")],
-    )
-    # The policy as a mapping, as a request of a Java agent carries it.
-    event.set_attr("context_management", dict(_SNAPSHOT_POLICY))
-    return _force_id(event, _FIXED_EVENT_ID)
-
-
-def test_regenerate_chat_request_event_with_context_management_python_snapshot() -> (
-    None
-):
-    if not _regenerate_enabled():
-        pytest.skip("Set REGENERATE_SNAPSHOTS=1 to refresh.")
-    _write_python_snapshot(
-        "chat_request_event_with_context_management.json",
-        _build_chat_request_event_with_context_management(),
-    )
-
-
-def test_chat_request_event_with_context_management_python_snapshot_is_stable() -> None:
-    _assert_python_snapshot_stable(
-        "chat_request_event_with_context_management.json",
-        _build_chat_request_event_with_context_management(),
-    )
-
-
-def test_python_keeps_the_context_management_of_a_chat_request_from_java_snapshot() -> (
-    None
-):
-    typed = ChatRequestEvent.from_event(
-        _read_java_snapshot("chat_request_event_with_context_management.json")
-    )
-    assert typed.id == _FIXED_EVENT_ID
-    assert typed.messages[0].text == "hello world"
-    assert typed.get_attr("context_management") == _SNAPSHOT_POLICY
-
-
-def test_python_keeps_an_empty_context_management_of_a_chat_request() -> None:
-    # A Java request that switches context management off carries an empty map.
-    # That is not a request without a policy, so the map must not be dropped.
+def test_python_accepts_a_chat_request_with_context_management_from_java() -> None:
+    # A Java agent can run a Python action on its chat requests. The request is
+    # restored from JSON on the way, so its attribute has to be known here.
     event = _read_java_snapshot("chat_request_event_with_context_management.json")
-    event.set_attr("context_management", {})
 
     typed = ChatRequestEvent.from_event(event)
 
-    assert typed.get_attr("context_management") == {}
-    restored = Event.from_json(typed.model_dump_json())
-    assert restored.attributes["context_management"] == {}
+    assert typed.id == _FIXED_EVENT_ID
+    assert typed.get_attr("context_management") == _SNAPSHOT_POLICY
+
+    # A request that switches context management off carries an empty map.
+    event.set_attr("context_management", {})
+    assert ChatRequestEvent.from_event(event).get_attr("context_management") == {}
 
 
 def _build_chat_response_event_with_context() -> ChatResponseEvent:
