@@ -91,10 +91,6 @@ def _questions(request: DecisionRequest) -> dict[str, Noul | Choice | Score]:
                 instructions=question.instructions, criteria=question.criteria
             )
         elif isinstance(question, ScoreQuestion):
-            max_levels = TypeSafeDecisionModelConnection._MAX_SCORE_LEVELS
-            if len(question.criteria) > max_levels:
-                msg = f"TypeSafe question {name!r} supports at most {max_levels} score levels."
-                raise ValueError(msg)
             questions[name] = Score(
                 instructions=question.instructions, criteria=question.criteria
             )
@@ -155,11 +151,11 @@ class TypeSafeDecisionModelConnection(BaseDecisionModelConnection):
     Choice values must be strings. Score criteria are complete JSON descriptions
     passed to the provider without interpreting object fields. Returned legends
     retain the original descriptions after response validation. Unsupported
-    content is rejected before sending.
+    content is rejected before sending. Question count and score level capacity
+    are validated by the selected service, not capped by this connection.
     """
 
     _MAX_CHOICE_OPTIONS: ClassVar[int] = 255
-    _MAX_SCORE_LEVELS: ClassVar[int] = 10
     _RESERVED_REQUEST_FIELDS: ClassVar[frozenset[str]] = frozenset(
         {"model", "state", "questions", "response_model"}
     )

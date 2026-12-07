@@ -158,8 +158,8 @@ where supported and install its dependencies.
 
 | Provider | Python | Java |
 |---|---|---|
-| [OpenAI]({{< ref "docs/development/decision_models" >}}) | ✅ | ❌ |
-| [TypeSafe]({{< ref "docs/development/decision_models" >}}) | ✅ | ❌ |
+| [OpenAI]({{< ref "docs/development/decision_models/providers#openai-decisions" >}}) | ✅ | ❌ |
+| [TypeSafe / Bailian]({{< ref "docs/development/decision_models/providers" >}}) | ✅ | ❌ |
 
 **Media Models**
 
