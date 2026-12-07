@@ -150,6 +150,32 @@ def _unwrap_type_info(decl: Any) -> Any:
     return decl
 
 
+def _output_types_equal(left: Any, right: Any) -> bool:
+    """Compare output types, including field names in nested Rows."""
+    left, right = _unwrap_type_info(left), _unwrap_type_info(right)
+    if left != right:
+        return False
+    if isinstance(left, RowTypeInfo):
+        if list(left.get_field_names()) != list(right.get_field_names()):
+            return False
+    if isinstance(left, RowTypeInfo | TupleTypeInfo):
+        return all(
+            _output_types_equal(a, b)
+            for a, b in zip(
+                left.get_field_types(), right.get_field_types(), strict=True
+            )
+        )
+    if isinstance(left, ListTypeInfo):
+        return _output_types_equal(left.elem_type, right.elem_type)
+    if isinstance(left, BasicArrayTypeInfo | ObjectArrayTypeInfo):
+        return _output_types_equal(left._element_type, right._element_type)
+    if isinstance(left, MapTypeInfo):
+        return _output_types_equal(
+            left._key_type_info, right._key_type_info
+        ) and _output_types_equal(left._value_type_info, right._value_type_info)
+    return True
+
+
 def is_java_convertible_type(type_info: Any) -> bool:
     """Whether decoded JSON values can be converted to this Flink type in Java."""
     declared = _unwrap_type_info(type_info)

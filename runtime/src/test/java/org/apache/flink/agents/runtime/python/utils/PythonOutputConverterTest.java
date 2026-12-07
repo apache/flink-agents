@@ -91,6 +91,38 @@ class PythonOutputConverterTest {
     }
 
     @Test
+    void rejectsMissingNamedRowFields() {
+        TypeInformation<Row> rowType = Types.ROW_NAMED(new String[] {"score"}, Types.INT);
+        Map<String, Object> payload =
+                Map.of("type", "Row", "fields", List.of("points"), "values", List.of(42));
+        assertThatThrownBy(() -> fromJson(rowType, payload))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("missing declared field: score");
+        assertThatThrownBy(() -> fromJson(Types.LIST(rowType), List.of(payload)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("missing declared field: score");
+    }
+
+    @Test
+    void preservesExplicitNullNamedRowFields() throws Exception {
+        TypeInformation<Row> rowType = Types.ROW_NAMED(new String[] {"score"}, Types.INT);
+        Map<String, Object> payload =
+                Map.of(
+                        "type", "Row",
+                        "fields", List.of("score"),
+                        "values", Arrays.asList((Object) null));
+        assertThat(fromJson(rowType, payload)).isEqualTo(Row.of((Object) null));
+        assertThat(fromJson(Types.LIST(rowType), List.of(payload)))
+                .isEqualTo(List.of(Row.of((Object) null)));
+    }
+
+    @Test
+    void preservesMissingDictionaryFieldsAsNull() throws Exception {
+        TypeInformation<Row> rowType = Types.ROW_NAMED(new String[] {"score"}, Types.INT);
+        assertThat(fromJson(rowType, Map.of("points", 42))).isEqualTo(Row.of((Object) null));
+    }
+
+    @Test
     void wrapsNullScalarButPreservesNestedNullRow() throws Exception {
         assertThat(fromJson(Types.ROW(Types.INT), null)).isEqualTo(Row.of((Object) null));
         assertThat(

@@ -215,6 +215,12 @@ public final class PythonOutputConverter {
                     for (int i = 0; i < names.size(); i++) {
                         named.put(names.get(i), values.get(i));
                     }
+                    for (String field : type.getFieldNames()) {
+                        if (!named.containsKey(field)) {
+                            throw new IllegalArgumentException(
+                                    "Named Python Row is missing declared field: " + field);
+                        }
+                    }
                     return OutputTypeUtils.adaptToRow(named, type);
                 }
                 value = values;

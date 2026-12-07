@@ -43,6 +43,7 @@ from flink_agents.plan.agent_plan import AgentPlan
 from flink_agents.plan.configuration import AgentConfiguration
 from flink_agents.runtime.agent_config_loader import load_agent_configuration
 from flink_agents.runtime.output_type_utils import (
+    _output_types_equal,
     _unwrap_type_info,
     is_java_convertible_type,
     is_structured_declaration,
@@ -59,14 +60,8 @@ _AGENT_PLAN_JSON_VALIDATOR_METHOD = "validateAgentPlan"
 
 
 def _row_types_equal(left: RowTypeInfo, right: RowTypeInfo) -> bool:
-    """Whether two row types describe the same fields (names and types).
-
-    Java ``RowTypeInfo.equals`` ignores field names, so names are compared
-    separately while the Java check covers the (possibly nested) field types.
-    """
-    return list(left.get_field_names()) == list(right.get_field_names()) and bool(
-        left.get_java_type_info().equals(right.get_java_type_info())
-    )
+    """Whether two row types describe the same fields, including nested names."""
+    return _output_types_equal(left, right)
 
 
 class RemoteAgentBuilder(AgentBuilder):
@@ -193,7 +188,7 @@ class RemoteAgentBuilder(AgentBuilder):
             err_msg = "Must apply agent before call to_datastream/to_table."
             raise RuntimeError(err_msg)
         if self.__output_stream is not None:
-            if self.__output_type != output_type:
+            if not _output_types_equal(self.__output_type, output_type):
                 msg = (
                     f"The agent output type was already declared as {self.__output_type}; "
                     f"requested {output_type}. Use a separate builder for another type."

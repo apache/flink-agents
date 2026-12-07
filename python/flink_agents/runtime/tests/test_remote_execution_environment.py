@@ -716,6 +716,48 @@ def test_to_datastream_rejects_conflicting_output_types(first, second):
     assert raw_mock.map.call_count == (1 if first is None else 0)
 
 
+@pytest.mark.parametrize(
+    "wrap",
+    [
+        lambda row: row,
+        lambda row: Types.ROW_NAMED(["outer"], [row]),
+        lambda row: Types.TUPLE([row]),
+        Types.LIST,
+        Types.OBJECT_ARRAY,
+        lambda row: Types.MAP(Types.STRING(), row),
+        ExternalTypeInfo,
+    ],
+    ids=["row", "nested-row", "tuple", "list", "array", "map", "external-row"],
+)
+def test_builder_reuse_checks_nested_row_names(wrap):
+    first = wrap(Types.ROW_NAMED(["left"], [Types.INT()]))
+    same = wrap(Types.ROW_NAMED(["left"], [Types.INT()]))
+    conflicting = wrap(Types.ROW_NAMED(["right"], [Types.INT()]))
+    with _applied_builder() as (builder, raw_mock, _, invoke):
+        assert builder.to_datastream(first) is raw_mock
+        assert builder.to_datastream(same) is raw_mock
+        with pytest.raises(ValueError, match="already declared"):
+            builder.to_datastream(conflicting)
+    assert invoke.call_count == 2
+    raw_mock.map.assert_not_called()
+
+
+@pytest.mark.parametrize("table_first", [False, True])
+def test_stream_and_table_reuse_checks_row_names(table_first):
+    first = Types.ROW_NAMED(["left"], [Types.INT()])
+    conflicting = Types.ROW_NAMED(["right"], [Types.INT()])
+    with _applied_builder() as (builder, _, _, invoke):
+        if table_first:
+            builder.to_table(output_type=first)
+            with pytest.raises(ValueError, match="already declared"):
+                builder.to_datastream(conflicting)
+        else:
+            builder.to_datastream(first)
+            with pytest.raises(ValueError, match="already declared"):
+                builder.to_table(output_type=conflicting)
+    assert invoke.call_count == 2
+
+
 def test_multiple_typed_datastreams_of_different_types_coexist():
     # With no single-declaration guard, one execution exposes several independent
     # typed streams. Each typed call binds its own type through a separate

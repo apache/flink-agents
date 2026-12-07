@@ -27,6 +27,7 @@ from pyflink.table import DataTypes, Schema
 
 from flink_agents.api.events.event import Event, OutputEvent
 from flink_agents.runtime.output_type_utils import (
+    _output_types_equal,
     infer_row_type_info,
     is_java_convertible_type,
     is_structured_declaration,
@@ -43,6 +44,22 @@ from flink_agents.runtime.tests.output_type_fixtures import (
     NtOutput,
     TdOutput,
 )
+
+
+def test_output_type_comparison_includes_row_names_without_java():
+    left = Types.ROW_NAMED(["left", "right"], [Types.INT(), Types.INT()])
+    swapped = Types.ROW_NAMED(["right", "left"], [Types.INT(), Types.INT()])
+    with patch(
+        "pyflink.common.typeinfo.get_gateway",
+        side_effect=AssertionError("Type comparison should not call Java"),
+    ):
+        assert not _output_types_equal(left, swapped)
+        assert not _output_types_equal(
+            Types.MAP(left, Types.STRING()), Types.MAP(swapped, Types.STRING())
+        )
+        assert _output_types_equal(ExternalTypeInfo(left), left)
+        assert _output_types_equal(None, None)
+        assert not _output_types_equal(None, left)
 
 
 @pytest.mark.parametrize(
