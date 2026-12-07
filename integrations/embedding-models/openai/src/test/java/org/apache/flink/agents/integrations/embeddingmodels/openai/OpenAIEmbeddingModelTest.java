@@ -37,6 +37,8 @@ import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.TestResourceContexts;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 
 import java.nio.ByteBuffer;
@@ -394,7 +396,7 @@ class OpenAIEmbeddingModelTest {
                         .build();
         assertThatThrownBy(() -> new OpenAIEmbeddingModelSetup(noModel, NOOP))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("model");
+                .hasMessageContaining("non-empty 'model'");
         ResourceDescriptor stringDims =
                 ResourceDescriptor.Builder.newBuilder(OpenAIEmbeddingModelSetup.class.getName())
                         .addInitialArgument("connection", "conn")
@@ -587,6 +589,21 @@ class OpenAIEmbeddingModelTest {
         assertThatThrownBy(() -> new OpenAIEmbeddingModelSetup(noConnection, NOOP))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("non-empty 'connection'");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "   "})
+    @DisplayName("Setup rejects a blank model with the message every setup shares")
+    void testSetupBlankModelRejected(String model) {
+        ResourceDescriptor desc =
+                ResourceDescriptor.Builder.newBuilder(OpenAIEmbeddingModelSetup.class.getName())
+                        .addInitialArgument("connection", "conn")
+                        .addInitialArgument("model", model)
+                        .build();
+
+        assertThatThrownBy(() -> new OpenAIEmbeddingModelSetup(desc, NOOP))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Embedding model setup model must not be blank.");
     }
 
     private static Embedding indexlessEmbedding(float value) {

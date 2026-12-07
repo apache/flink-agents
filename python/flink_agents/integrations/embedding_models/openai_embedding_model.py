@@ -475,11 +475,6 @@ class OpenAIEmbeddingModelSetup(BaseEmbeddingModelSetup):
     def _validate_dimensions(cls, value: Any) -> int | None:
         return _check_dimensions(value)
 
-    @field_validator("model")
-    @classmethod
-    def _validate_model(cls, value: str) -> str:
-        return _check_model(value)
-
     def __init__(
         self,
         *,
