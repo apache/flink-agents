@@ -200,11 +200,11 @@ def _invoke_finalization(
 
 async def _durable_invoke(
     ctx: RunnerContext,
-    func: Callable[..., tuple[ChatResult | None, str | None]],
+    func: Callable[..., tuple[Any, ...]],
     *args: Any,
     chat_async: bool,
     **kwargs: Any,
-) -> tuple[ChatResult | None, str | None]:
+) -> tuple[Any, ...]:
     if chat_async:
         return await ctx.durable_execute_async(func, *args, **kwargs)
     return ctx.durable_execute(func, *args, **kwargs)
@@ -677,20 +677,31 @@ async def _chat_with_retries(
     llm_metadata = {LLMExecutionMetadataKeys.MODEL: chat_model.model}
     final_error = None
     sent_messages = messages
-    # A gated Python candidate renders its prompt once here, so the gate sees the
-    # request the candidate answered. A Java candidate renders on the Java side.
-    prepare_once = final_turn or (
-        gated and not isinstance(chat_model, JavaChatModelSetup)
+    # A gated Python candidate renders its prompt inside its durable call and
+    # journals the rendered messages, so the gate sees the request the candidate
+    # answered and recovery replays it without rendering again. A Java candidate
+    # renders on the Java side.
+    render_in_call = (
+        gated and not final_turn and not isinstance(chat_model, JavaChatModelSetup)
     )
 
     @wraps(chat_model.chat)
     def invoke(
-        messages: List[ChatMessage],
-        prompt_args: Dict | None,
-        *,
-        prepared: bool = False,
+        messages: List[ChatMessage], prompt_args: Dict | None
     ) -> tuple[ChatResult | None, str | None]:
-        return _invoke_chat(chat_model, messages, prompt_args, prepared=prepared)
+        return _invoke_chat(chat_model, messages, prompt_args)
+
+    def invoke_rendered(
+        messages: List[ChatMessage], prompt_args: Dict | None
+    ) -> tuple[ChatResult | None, str | None, List[ChatMessage] | None]:
+        try:
+            prepared = chat_model.prepare_request_messages(messages, prompt_args)
+        except (CancelledError, InterruptedError):
+            raise
+        except Exception as error:
+            _logger.debug("Chat prompt rendering failed", exc_info=True)
+            return None, _error_text(error), None
+        return (*_invoke_chat(chat_model, prepared, None, prepared=True), prepared)
 
     def invoke_final(
         prepared_messages: List[ChatMessage], schema: OutputSchema | None
@@ -743,7 +754,7 @@ async def _chat_with_retries(
         for attempt in range(num_retries + 1):
             # Persistence/recovery failures must escape the request-failure boundary,
             # so durable calls stay outside the try blocks below.
-            if prepare_once:
+            if final_turn:
                 try:
                     prepared = chat_model.prepare_request_messages(
                         messages, prompt_args
@@ -763,15 +774,26 @@ async def _chat_with_retries(
                 execution_id = ExecutionReporters.started(
                     ctx, ExecutionEntityTypes.LLM, model, llm_metadata
                 )
-                response, failure = await _durable_invoke(
-                    ctx,
-                    invoke,
-                    prepared if prepare_once else messages,
-                    chat_async=chat_async,
-                    prompt_args=None if prepare_once else prompt_args,
-                    prepared=prepare_once,
-                    durable_id=durable_id,
-                )
+                if render_in_call:
+                    response, failure, rendered = await _durable_invoke(
+                        ctx,
+                        invoke_rendered,
+                        messages,
+                        prompt_args,
+                        chat_async=chat_async,
+                        durable_id=durable_id,
+                    )
+                    if rendered is not None:
+                        sent_messages = rendered
+                else:
+                    response, failure = await _durable_invoke(
+                        ctx,
+                        invoke,
+                        messages,
+                        chat_async=chat_async,
+                        prompt_args=prompt_args,
+                        durable_id=durable_id,
+                    )
                 budget_utils.update_token_budget_state(
                     ctx.sensory_memory, initial_request_id, response
                 )

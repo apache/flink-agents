@@ -61,3 +61,58 @@ def test_route_and_fallback_replay_through_runtime_journal(asynchronous, custom)
     models["small"].chat.assert_called_once()
     assert Select.calls == (1 if custom else 0)
     assert events[-1].attributes["model_routing"]["final_model"] == "small"
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+@pytest.mark.parametrize("fallback", [False, True])
+@pytest.mark.parametrize("recovery_render", ["raises", "differs"])
+def test_gated_attempt_replays_without_rendering_again(
+    recovery_render, fallback, asynchronous
+):
+    # A journaled gated attempt must replay its saved response on recovery, even if
+    # the bound prompt cannot be rendered then (an MCP prompt server is down) or
+    # renders differently.
+    from flink_agents.api.chat_models.escalation import Escalation, QualitySignals
+    from flink_agents.api.events.chat_event import ChatResponseEvent
+    from flink_agents.plan.tests.actions.test_model_routing_escalation import (
+        SeesMessages,
+    )
+    from flink_agents.plan.tests.actions.test_model_routing_escalation import (
+        setup as escalation_setup,
+    )
+
+    ctx, events, models, _ = escalation_setup(
+        Escalation.tiers("small", "big").when(QualitySignals.custom(SeesMessages)),
+        fallback=fallback,
+        chat_async=asynchronous,
+    )
+    small = models["small"]
+    recovering = False
+    renders = []
+
+    def render(messages: list, args: dict | None) -> list:
+        renders.append(recovering)
+        if recovering and recovery_render == "raises":
+            msg = "prompt server unavailable"
+            raise ConnectionError(msg)
+        return [ChatMessage.system("B" if recovering else "A"), *messages]
+
+    small.prepare_request_messages.side_effect = render
+    journal = _FakeJavaRunnerContext()
+    for run in range(2):
+        recovering = run == 1
+        journal.current_call_index = 0
+        runner = _create_runner_context(journal)
+        ctx.durable_execute = runner.durable_execute
+        ctx.durable_execute_async = runner.durable_execute_async
+        try:
+            _run_async(
+                chat(uuid4(), "router", [ChatMessage.user("q")], None, None, ctx)
+            )
+        finally:
+            _close_runner_context(runner)
+    assert renders == [False]
+    small.chat.assert_called_once()
+    models["big"].chat.assert_not_called()
+    assert events[-1].status == ChatResponseEvent.SUCCESS, events[-1]
+    assert len(journal.call_results) == journal.current_call_index
