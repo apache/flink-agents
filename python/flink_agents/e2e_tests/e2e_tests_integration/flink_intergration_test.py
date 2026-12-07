@@ -22,7 +22,7 @@ from collections import Counter
 from pathlib import Path
 
 import pytest
-from pyflink.common import Configuration, Encoder, WatermarkStrategy
+from pyflink.common import Configuration, Encoder, Row, WatermarkStrategy
 from pyflink.common.typeinfo import BasicTypeInfo, ExternalTypeInfo, RowTypeInfo, Types
 from pyflink.datastream import (
     RuntimeExecutionMode,
@@ -125,6 +125,84 @@ def test_scalar_output_to_single_column_table(
     table = builder.apply(ScalarOutputAgent()).to_table(schema=schema)
     with table.execute().collect() as results:
         assert Counter(row[0] for row in results) == Counter(values)
+
+
+@pytest.mark.parametrize(
+    ("values", "output_type", "expected"),
+    [
+        ([42, -7, 0], Types.INT(), [42, -7, 0]),
+        (["hello", ""], Types.STRING(), ["hello", ""]),
+        (
+            [
+                {"nested": {"name": "a"}, "values": [1, 2]},
+                {"nested": {"name": "b"}, "values": [3, 4]},
+            ],
+            Types.ROW_NAMED(
+                ["nested", "values"],
+                [Types.ROW_NAMED(["name"], [Types.STRING()]), Types.LIST(Types.INT())],
+            ),
+            [
+                Row(nested=Row(name="a"), values=[1, 2]),
+                Row(nested=Row(name="b"), values=[3, 4]),
+            ],
+        ),
+        (
+            [{"a": [1, 2], "absent": None}, {"b": [2]}],
+            Types.MAP(Types.STRING(), Types.LIST(Types.INT())),
+            [{"a": [1, 2], "absent": None}, {"b": [2]}],
+        ),
+        (
+            [[{"value": 1}, {"value": 2}], [{"value": 3}]],
+            Types.LIST(Types.ROW_NAMED(["value"], [Types.INT()])),
+            [[Row(value=1), Row(value=2)], [Row(value=3)]],
+        ),
+        (
+            [{"7": {"value": 1}}, {"8": {"value": 2}}],
+            Types.MAP(Types.INT(), Types.ROW_NAMED(["value"], [Types.INT()])),
+            [{7: Row(value=1)}, {8: Row(value=2)}],
+        ),
+        (
+            [Row(score=42, label="ok")],
+            Types.ROW_NAMED(["label", "score"], [Types.STRING(), Types.LONG()]),
+            [Row(label="ok", score=42)],
+        ),
+    ],
+    ids=[
+        "int",
+        "string",
+        "nested-row",
+        "map-list",
+        "list-row",
+        "map-row",
+        "python-row",
+    ],
+)
+def test_typed_agent_output_without_decode_map(values, output_type, expected) -> None:
+    config = Configuration()
+    config.set_string("restart-strategy.type", "disable")
+    env = StreamExecutionEnvironment.get_execution_environment(config)
+    env.set_parallelism(1)
+    agents_env = AgentsExecutionEnvironment.get_execution_environment(env)
+    source = env.from_collection([{"value": value} for value in values])
+    output = (
+        agents_env.from_datastream(source, key_selector=lambda _: "key")
+        .apply(ScalarOutputAgent(), uid="typed-agent")
+        .to_datastream(output_type)
+    )
+    # Inspect the actual Java transformation, not a mocked Python map call.
+    transformation = output._j_data_stream.getTransformation()
+    assert transformation.getUid() == "typed-agent"
+    assert transformation.getOperatorFactory().getClass().getSimpleName() == (
+        "ActionExecutionOperatorFactory"
+    )
+    assert output.get_type() == output_type
+    # Break chaining so the declared serializer handles actual network records,
+    # then verify that a user-supplied Python UDF can consume the declared type.
+    # Collect Python objects after the UDF: PyFlink's typed collect conversion
+    # does not handle null List values inside a Map.
+    downstream = output.rebalance().map(lambda value: value)
+    with downstream.execute_and_collect() as results:
+        assert sorted(results, key=repr) == sorted(expected, key=repr)
 
 
 def test_from_datastream_to_datastream(tmp_path: Path) -> None:

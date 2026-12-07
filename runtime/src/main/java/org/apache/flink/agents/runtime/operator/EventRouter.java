@@ -32,9 +32,11 @@ import org.apache.flink.agents.runtime.condition.ActionMatcher;
 import org.apache.flink.agents.runtime.metrics.BuiltInMetrics;
 import org.apache.flink.agents.runtime.operator.queue.SegmentedQueue;
 import org.apache.flink.agents.runtime.python.utils.PythonActionExecutor;
+import org.apache.flink.agents.runtime.python.utils.PythonOutputConverter;
 import org.apache.flink.agents.runtime.tracelog.TraceLogWriter;
 import org.apache.flink.agents.runtime.utils.EventUtil;
 import org.apache.flink.annotation.VisibleForTesting;
+import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.streaming.api.operators.StreamingRuntimeContext;
 import org.apache.flink.streaming.api.watermark.Watermark;
 import org.apache.flink.streaming.runtime.streamrecord.StreamRecord;
@@ -77,6 +79,7 @@ import static org.apache.flink.util.Preconditions.checkState;
 class EventRouter<IN, OUT> {
 
     private final boolean inputIsJava;
+    private final PythonOutputConverter pythonOutputConverter;
     private final TraceLogWriter traceLogWriter;
     private final List<EventListener> eventListeners;
     private final AgentPlan agentPlan;
@@ -98,8 +101,18 @@ class EventRouter<IN, OUT> {
     }
 
     EventRouter(AgentPlan agentPlan, boolean inputIsJava, TraceLogWriter traceLogWriter) {
+        this(agentPlan, inputIsJava, traceLogWriter, null);
+    }
+
+    EventRouter(
+            AgentPlan agentPlan,
+            boolean inputIsJava,
+            TraceLogWriter traceLogWriter,
+            TypeInformation<?> pythonOutputType) {
         this.agentPlan = agentPlan;
         this.inputIsJava = inputIsJava;
+        this.pythonOutputConverter =
+                pythonOutputType == null ? null : new PythonOutputConverter(pythonOutputType);
         this.traceLogWriter = traceLogWriter;
         this.eventListeners = new ArrayList<>();
         this.actionMatcher = new ActionMatcher(agentPlan);
@@ -178,13 +191,12 @@ class EventRouter<IN, OUT> {
      *
      * <ul>
      *   <li>Java pipelines ({@code inputIsJava}) emit the raw payload directly.
-     *   <li>Python pipelines re-encode through {@link
-     *       PythonActionExecutor#getOutputFromOutputEvent(String)} so the downstream Python sink
-     *       receives cloudpickle bytes.
+     *   <li>Python pipelines with a supported declared type convert the decoded payload in Java.
+     *   <li>Other Python pipelines emit cloudpickle bytes for downstream decoding.
      * </ul>
      *
      * @param event the output event (must satisfy {@link EventUtil#isOutputEvent(Event)}).
-     * @param pythonActionExecutor used only on Python pipelines.
+     * @param pythonActionExecutor used only for Python pipelines retaining pickle output.
      * @return the typed output payload.
      */
     @SuppressWarnings("unchecked")
@@ -196,6 +208,9 @@ class EventRouter<IN, OUT> {
             return (OUT) typedEvent.getOutput();
         }
         try {
+            if (pythonOutputConverter != null) {
+                return (OUT) pythonOutputConverter.convert(typedEvent.getOutput());
+            }
             String eventJson = new ObjectMapper().writeValueAsString(typedEvent);
             return (OUT) pythonActionExecutor.getOutputFromOutputEvent(eventJson);
         } catch (Exception e) {
