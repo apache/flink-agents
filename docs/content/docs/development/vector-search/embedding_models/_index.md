@@ -88,6 +88,7 @@ public static ResourceDescriptor embeddingModelConnection() {
 
 The **`@embedding_model_setup`** decorator/ **`@EmbeddingModelSetup`** annotation marks a method that creates an embedding model setup.
 This references an embedding model connection and adds embed-specific configuration like model and dimensions.
+An empty or whitespace-only `model` is rejected when the setup is created.
 
 {{< tabs "Declare an embedding model setup" >}}
 

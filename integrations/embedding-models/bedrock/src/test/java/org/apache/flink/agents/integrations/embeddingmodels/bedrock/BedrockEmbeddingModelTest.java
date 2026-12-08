@@ -30,6 +30,8 @@ import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.TestResourceContexts;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import software.amazon.awssdk.core.SdkBytes;
 import software.amazon.awssdk.services.bedrockruntime.BedrockRuntimeClient;
 import software.amazon.awssdk.services.bedrockruntime.model.InvokeModelRequest;
@@ -41,6 +43,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -112,6 +115,33 @@ class BedrockEmbeddingModelTest {
         BedrockEmbeddingModelSetup setup = new BedrockEmbeddingModelSetup(desc, NOOP);
 
         assertThat(setup.getParameters()).doesNotContainKey("dimensions");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "   "})
+    @DisplayName("Setup rejects a blank model instead of sending it as the model ID")
+    void testSetupBlankModelRejected(String model) {
+        ResourceDescriptor desc =
+                ResourceDescriptor.Builder.newBuilder(BedrockEmbeddingModelSetup.class.getName())
+                        .addInitialArgument("connection", "conn")
+                        .addInitialArgument("model", model)
+                        .build();
+
+        assertThatThrownBy(() -> new BedrockEmbeddingModelSetup(desc, NOOP))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Embedding model setup model must not be blank.");
+    }
+
+    @Test
+    @DisplayName("Setup without a model leaves the choice to the connection default")
+    void testSetupOmittedModelNotSent() {
+        ResourceDescriptor desc =
+                ResourceDescriptor.Builder.newBuilder(BedrockEmbeddingModelSetup.class.getName())
+                        .addInitialArgument("connection", "conn")
+                        .build();
+
+        assertThat(new BedrockEmbeddingModelSetup(desc, NOOP).getParameters())
+                .doesNotContainKey("model");
     }
 
     @Test

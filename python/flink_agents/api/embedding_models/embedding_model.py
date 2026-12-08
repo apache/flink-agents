@@ -19,7 +19,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Any, Dict, Generic, Sequence, TypeVar, cast
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from typing_extensions import override
 
 from flink_agents.api.chat_message import (
@@ -127,6 +127,15 @@ class BaseEmbeddingModelSetup(Resource, ABC):
         description="The referenced connection."
     )
     model: str = Field(description="Name of the embedding model to use.")
+
+    @field_validator("model")
+    @classmethod
+    def _reject_blank_model(cls, value: str) -> str:
+        """Reject a model name that is empty or whitespace only."""
+        if not value.strip():
+            msg = "Embedding model setup model must not be blank."
+            raise ValueError(msg)
+        return value
 
     @classmethod
     @override

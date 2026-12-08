@@ -50,6 +50,9 @@ public abstract class BaseEmbeddingModelSetup extends Resource {
         super(descriptor, resourceContext);
         this.connectionName = descriptor.getArgument("connection");
         this.model = descriptor.getArgument("model");
+        if (this.model != null && this.model.isBlank()) {
+            throw new IllegalArgumentException("Embedding model setup model must not be blank.");
+        }
     }
 
     /**

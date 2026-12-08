@@ -75,6 +75,15 @@ def test_java_embedding_wrappers_preserve_usage(
     )
 
 
+def test_java_embedding_setup_builds_without_a_model() -> None:
+    """A Java setup declared from Python may omit the model and let the Java
+    side choose it, so the wrapper must not reject the omission.
+    """
+    setup = JavaEmbeddingModelSetup(MagicMock(), MagicMock(), connection="connection")
+
+    assert setup.connection == "connection"
+
+
 def test_java_embedding_setup_preserves_block_order_and_result_shape() -> None:
     """Mixed batches keep one vector per input and a single block returns one vector."""
     j_resource = MagicMock()
