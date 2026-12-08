@@ -47,11 +47,11 @@ public class ActionExecutionOperatorFactory<IN, OUT> extends AbstractStreamOpera
     private final TypeInformation<?> pythonOutputType;
 
     /**
-     * Class of the output type declared on the agent operator, captured from {@link
+     * Output type of the agent operator on Java pipelines, captured from {@link
      * #setOutputType(TypeInformation, ExecutionConfig)} when the stream graph is built. {@code
      * null} until then.
      */
-    private @Nullable Class<?> declaredOutputClass;
+    private @Nullable TypeInformation<OUT> javaOutputType;
 
     public ActionExecutionOperatorFactory(AgentPlan agentPlan, Boolean inputIsJava) {
         this(agentPlan, inputIsJava, false, null, null);
@@ -104,12 +104,11 @@ public class ActionExecutionOperatorFactory<IN, OUT> extends AbstractStreamOpera
                         parameters.getProcessingTimeService(),
                         parameters.getMailboxExecutor(),
                         actionStateStore,
-                        pythonOutputType);
+                        inputIsJava ? javaOutputType : pythonOutputType);
         op.setup(
                 parameters.getContainingTask(),
                 parameters.getStreamConfig(),
                 parameters.getOutput());
-        op.setDeclaredOutputClass(declaredOutputClass);
         return (T) op;
     }
 
@@ -120,7 +119,7 @@ public class ActionExecutionOperatorFactory<IN, OUT> extends AbstractStreamOpera
 
     @Override
     public void setOutputType(TypeInformation<OUT> type, ExecutionConfig executionConfig) {
-        this.declaredOutputClass = type.getTypeClass();
+        this.javaOutputType = type;
     }
 
     @Override

@@ -306,8 +306,8 @@ class EventRouterTest {
     @Test
     void getOutputFromOutputEventAcceptsOutputMatchingDeclaredType() {
         AgentPlan plan = new AgentPlan(new HashMap<>(), new HashMap<>());
-        EventRouter<Long, Object> router = new EventRouter<>(plan, /* inputIsJava */ true);
-        router.setDeclaredOutputClass(Number.class);
+        EventRouter<Long, Object> router =
+                typedRouter(plan, /* inputIsJava */ true, TypeInformation.of(Number.class));
         PythonActionExecutor mockPython = mock(PythonActionExecutor.class);
 
         assertThat(router.getOutputFromOutputEvent(new OutputEvent(42L), mockPython))
@@ -319,41 +319,47 @@ class EventRouterTest {
     @Test
     void getOutputFromOutputEventRejectsOutputNotMatchingDeclaredType() {
         AgentPlan plan = new AgentPlan(new HashMap<>(), new HashMap<>());
-        EventRouter<Long, Object> router = new EventRouter<>(plan, /* inputIsJava */ true);
-        router.setDeclaredOutputClass(String.class);
+        EventRouter<Long, Object> router =
+                typedRouter(plan, /* inputIsJava */ true, TypeInformation.of(String.class));
         PythonActionExecutor mockPython = mock(PythonActionExecutor.class);
 
         assertThatThrownBy(() -> router.getOutputFromOutputEvent(new OutputEvent(42L), mockPython))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining(Long.class.getName())
-                .hasMessageContaining(String.class.getName())
-                .hasMessageContaining(OutputEvent.EVENT_TYPE);
+                .hasMessageContaining(String.class.getName());
     }
 
     /** {@code Object} as the declared type keeps outputs unrestricted. */
     @Test
     void getOutputFromOutputEventSkipsCheckForObjectOutputType() {
         AgentPlan plan = new AgentPlan(new HashMap<>(), new HashMap<>());
-        EventRouter<Long, Object> router = new EventRouter<>(plan, /* inputIsJava */ true);
-        router.setDeclaredOutputClass(Object.class);
+        EventRouter<Long, Object> router =
+                typedRouter(plan, /* inputIsJava */ true, TypeInformation.of(Object.class));
         PythonActionExecutor mockPython = mock(PythonActionExecutor.class);
 
         assertThat(router.getOutputFromOutputEvent(new OutputEvent("text"), mockPython))
                 .isEqualTo("text");
     }
 
-    /** Python pipeline — the pickled bytes are never checked against the declared type. */
+    /**
+     * Python pipeline — a declared type converts the payload instead of applying the Java class
+     * check, which would reject an {@code Integer} against a declared {@code Long}.
+     */
     @Test
-    void getOutputFromOutputEventSkipsCheckOnPythonPipeline() {
+    void getOutputFromOutputEventConvertsInsteadOfCheckingOnPythonPipeline() {
         AgentPlan plan = new AgentPlan(new HashMap<>(), new HashMap<>());
-        EventRouter<Long, Object> router = new EventRouter<>(plan, /* inputIsJava */ false);
-        router.setDeclaredOutputClass(String.class);
-        PythonActionExecutor mockPython = mock(PythonActionExecutor.class);
-        byte[] pickled = new byte[] {1, 2, 3};
-        when(mockPython.getOutputFromOutputEvent(any())).thenReturn(pickled);
+        EventRouter<Long, Object> router =
+                typedRouter(plan, /* inputIsJava */ false, Types.LONG);
+        PythonActionExecutor executor = mock(PythonActionExecutor.class);
 
-        assertThat(router.getOutputFromOutputEvent(new OutputEvent(42L), mockPython))
-                .isEqualTo(pickled);
+        assertThat(router.getOutputFromOutputEvent(new OutputEvent(42), executor)).isEqualTo(42L);
+        verifyNoInteractions(executor);
+    }
+
+    private static EventRouter<Long, Object> typedRouter(
+            AgentPlan plan, boolean inputIsJava, TypeInformation<?> declaredOutputType) {
+        return new EventRouter<>(
+                plan, inputIsJava, TraceLogWriter.create(plan), declaredOutputType);
     }
 
     private static BuiltInMetrics makeMetrics() {
