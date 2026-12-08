@@ -75,9 +75,7 @@ def test_python_agent_uses_python_subagent(tmp_path: Path) -> None:
     # The sub-agent echoes the prompt, tagged with the injected resource name,
     # proving name injection + deterministic id allocation happened on the
     # runtime (short-form submit would fail otherwise).
-    assert sorted(results) == sorted(
-        ['"reviewed[reviewer]:alpha"', '"reviewed[reviewer]:beta"']
-    )
+    assert sorted(results) == sorted(['"reviewed:alpha"', '"reviewed:beta"'])
 
 
 def _read_results(result_dir: Path) -> list[str]:

@@ -23,9 +23,9 @@ on:
   workflow_dispatch:
     inputs:
       flink-version:
-        description: 'Flink version to test (e.g., 2.3.0, 2.2.1)'
+        description: 'Flink version to test (e.g., 2.3.1, 2.2.1)'
         required: false
-        default: '2.3.0'
+        default: '2.3.1'
         type: string
   pull_request:
     branches: [main]
@@ -47,7 +47,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        flink-version: ['2.3.0']
+        flink-version: ['2.3.1']
     steps:
       - uses: actions/checkout@v4
       - name: Install java
@@ -100,7 +100,7 @@ jobs:
       # with the workflow_dispatch input default above. Leaving the version to the
       # script's own default instead would still run, but the log-artifact name
       # below reads this variable and would lose its version suffix.
-      FLINK_VERSION: ${{ github.event.inputs.flink-version || '2.3.0' }}
+      FLINK_VERSION: ${{ github.event.inputs.flink-version || '2.3.1' }}
     steps:
       - uses: actions/checkout@v4
       - name: Install java

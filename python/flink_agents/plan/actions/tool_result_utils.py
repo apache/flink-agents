@@ -118,7 +118,9 @@ def to_chat_message_content(value: Any) -> str:
     if value is None:
         return "null"
     if isinstance(value, bool | dict | list | tuple):
-        return json.dumps(value, separators=(",", ":"), allow_nan=False)
+        return json.dumps(
+            value, separators=(",", ":"), ensure_ascii=False, allow_nan=False
+        )
     return str(value)
 
 

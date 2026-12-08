@@ -27,6 +27,11 @@ import org.apache.flink.agents.api.memory.BaseLongTermMemory;
 import org.apache.flink.agents.api.metrics.FlinkAgentsMetricGroup;
 import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceType;
+import org.apache.flink.agents.api.subagent.SubagentFuture;
+import org.apache.flink.agents.api.subagent.SubagentSetup;
+import org.apache.flink.annotation.Internal;
+
+import javax.annotation.Nullable;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -255,7 +260,8 @@ public interface RunnerContext {
     <T> DurableFuture<T> durableExecuteAsync(DurableCallable<T> callable);
 
     /**
-     * Composes ordinary, durable, Chat and built-in subagent calls into one deferred batch.
+     * Composes ordinary, durable, Chat and framework-created subagent calls into one deferred
+     * batch.
      *
      * <p>The input order defines result order. Resolving the returned future reuses locally
      * completed outcomes, then reserves slots for unresolved durable calls only before submitting
@@ -305,6 +311,18 @@ public interface RunnerContext {
     /** Convenience overload for a chat without prompt arguments or an output schema. */
     default DurableFuture<ChatResult> chat(String model, List<ChatMessage> messages) {
         return chat(new ChatRequestEvent(model, messages));
+    }
+
+    /**
+     * Runtime entry point for {@link SubagentSetup#submit}. The setup must be registered in this
+     * context's resource scope. Null IDs are allocated by the runtime; a call ID requires a session
+     * ID.
+     */
+    @Internal
+    default SubagentFuture submitSubagent(
+            SubagentSetup setup, Object prompt, @Nullable String sessionId, @Nullable String callId)
+            throws Exception {
+        throw new UnsupportedOperationException("Sub-agent calls require a runtime context");
     }
 
     /** Clean up the resource. */

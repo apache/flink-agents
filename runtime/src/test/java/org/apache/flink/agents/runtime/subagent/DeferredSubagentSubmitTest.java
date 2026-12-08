@@ -26,6 +26,7 @@ import org.apache.flink.agents.api.context.RunnerContext;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceType;
+import org.apache.flink.agents.api.subagent.BaseDeferredSubagentSetup;
 import org.apache.flink.agents.api.subagent.SubagentCall;
 import org.apache.flink.agents.api.subagent.SubagentFuture;
 import org.apache.flink.agents.api.subagent.SubagentResult;
@@ -71,7 +72,7 @@ public class DeferredSubagentSubmitTest {
     @Test
     void shortFormsRequireAContextCarryingIdCounters() {
         BaseDeferredSubagentSetup setup = new MockDeferredSubagentSetup();
-        setup.setSubagentName(RESOURCE_NAME);
+        SubagentExecutor executor = SubagentExecutor.create(setup, RESOURCE_NAME);
         RunnerContextImpl withoutIds =
                 new RunnerContextImpl(
                         null,
@@ -82,10 +83,10 @@ public class DeferredSubagentSubmitTest {
                         TypeInformation.of(Event.class)
                                 .createSerializer(new SerializerConfigImpl()));
 
-        assertThatThrownBy(() -> setup.submit(withoutIds, "ping", "sid-1"))
+        assertThatThrownBy(() -> executor.submit(withoutIds, "ping", "sid-1", null))
                 .isInstanceOf(NullPointerException.class)
                 .hasMessageContaining("Id allocation requires an executing action");
-        assertThatThrownBy(() -> setup.submit(withoutIds, "ping"))
+        assertThatThrownBy(() -> executor.submit(withoutIds, "ping", null, null))
                 .isInstanceOf(NullPointerException.class)
                 .hasMessageContaining("Id allocation requires an executing action");
     }
@@ -303,7 +304,7 @@ public class DeferredSubagentSubmitTest {
         }
 
         @Override
-        protected SubagentCall prepare(
+        public SubagentCall prepare(
                 RunnerContext ctx, Object prompt, String sessionId, String callId) {
             return () -> {
                 throw new IllegalStateException("durable execution crashed");

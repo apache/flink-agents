@@ -89,12 +89,15 @@ import org.apache.flink.agents.runtime.tracelog.TraceLogWriter;
 import org.apache.flink.agents.runtime.utils.RuntimeIdentity;
 import org.apache.flink.agents.runtime.utils.ToolCallTestModel;
 import org.apache.flink.api.common.serialization.SerializerConfigImpl;
+import org.apache.flink.api.common.state.ListState;
+import org.apache.flink.api.common.state.ListStateDescriptor;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.api.common.typeutils.base.LongSerializer;
 import org.apache.flink.api.common.typeutils.base.StringSerializer;
 import org.apache.flink.api.java.functions.KeySelector;
 import org.apache.flink.runtime.checkpoint.OperatorSubtaskState;
 import org.apache.flink.runtime.state.KeyGroupRangeAssignment;
+import org.apache.flink.runtime.state.PartitionableListState;
 import org.apache.flink.runtime.state.hashmap.HashMapStateBackend;
 import org.apache.flink.state.rocksdb.EmbeddedRocksDBStateBackend;
 import org.apache.flink.streaming.api.operators.AbstractStreamOperator;
@@ -1294,11 +1297,20 @@ public class ActionExecutionOperatorTest {
             testHarness.open();
             testHarness.processElement(new StreamRecord<>(key));
             // The input is now in flight (a processing key), so it is captured by the snapshot.
+            ActionExecutionOperator<?, ?> operator =
+                    (ActionExecutionOperator<?, ?>) testHarness.getOperator();
+            assertThat(operator.getOperatorStateManager().getProcessingKeys()).containsExactly(key);
+            ListState<Long> processingKeys =
+                    operator.getOperatorStateBackend()
+                            .getUnionListState(
+                                    new ListStateDescriptor<>(
+                                            OperatorStateManager.PROCESSING_KEYS_STATE_NAME,
+                                            LongSerializer.INSTANCE));
             assertThat(
-                            ((ActionExecutionOperator<Long, Object>) testHarness.getOperator())
-                                    .getOperatorStateManager()
-                                    .getProcessingKeys())
-                    .containsExactly(key);
+                            ((PartitionableListState<Long>) processingKeys)
+                                    .getStateMetaInfo()
+                                    .getPartitionStateSerializer())
+                    .isEqualTo(LongSerializer.INSTANCE);
             snapshot = testHarness.snapshot(1L, 1L);
         }
 
@@ -1340,11 +1352,9 @@ public class ActionExecutionOperatorTest {
             ownerHarness.open();
             nonOwnerHarness.open();
 
-            assertThat(
-                            ((ActionExecutionOperator<Long, Object>) ownerHarness.getOperator())
-                                    .getOperatorStateManager()
-                                    .getProcessingKeys())
-                    .containsExactly(key);
+            ActionExecutionOperator<?, ?> owner =
+                    (ActionExecutionOperator<?, ?>) ownerHarness.getOperator();
+            assertThat(owner.getOperatorStateManager().getProcessingKeys()).containsExactly(key);
             assertThat(
                             ((ActionExecutionOperator<Long, Object>) nonOwnerHarness.getOperator())
                                     .getOperatorStateManager()
@@ -1373,12 +1383,16 @@ public class ActionExecutionOperatorTest {
                 restoredOwnerHarness.initializeState(secondRestoreOwnerState);
                 restoredOwnerHarness.open();
 
-                assertThat(
-                                ((ActionExecutionOperator<Long, Object>)
-                                                restoredOwnerHarness.getOperator())
-                                        .getOperatorStateManager()
-                                        .getProcessingKeys())
+                ActionExecutionOperator<?, ?> restoredOperator =
+                        (ActionExecutionOperator<?, ?>) restoredOwnerHarness.getOperator();
+                assertThat(restoredOperator.getOperatorStateManager().getProcessingKeys())
                         .containsExactly(key);
+                restoredOperator.waitInFlightEventsFinished();
+                assertThat(restoredOwnerHarness.getRecordOutput())
+                        .extracting(StreamRecord::getValue)
+                        .containsExactly(4L);
+                assertThat(restoredOperator.getOperatorStateManager().getProcessingKeys())
+                        .isEmpty();
             }
         }
     }

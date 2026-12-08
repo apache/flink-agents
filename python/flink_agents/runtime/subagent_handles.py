@@ -24,7 +24,11 @@ from typing_extensions import override
 
 from flink_agents.api.runner_context import Outcome
 from flink_agents.api.subagent import SubagentFuture, SubagentFutures, SubagentResult
-from flink_agents.runtime.async_future import MappedAsyncFuture, SchedulableFuture
+from flink_agents.runtime.async_future import (
+    MappedAsyncFuture,
+    SchedulableFuture,
+    run_cleanup,
+)
 
 
 class PendingSubagentCallRegistry:
@@ -182,8 +186,11 @@ class SubagentFutureGroup(SubagentFutures):
 
     @override
     def cancel(self) -> None:
+        failure = None
         for future in self._futures:
-            future.cancel()
+            failure = run_cleanup(future.cancel, failure)
+        if failure is not None:
+            raise failure
 
     @override
     def combine(self, *others: SubagentFuture) -> SubagentFutures:

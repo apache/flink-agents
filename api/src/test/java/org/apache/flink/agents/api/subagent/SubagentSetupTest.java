@@ -21,7 +21,6 @@ package org.apache.flink.agents.api.subagent;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.apache.flink.agents.api.context.RunnerContext;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.junit.jupiter.api.Test;
@@ -81,22 +80,6 @@ public class SubagentSetupTest {
                 builder.addInitialArgument(FIELD_INPUT_SCHEMA, inputSchema);
             }
             return builder.build();
-        }
-
-        @Override
-        public SubagentFuture submit(RunnerContext ctx, Object prompt) {
-            throw new UnsupportedOperationException();
-        }
-
-        @Override
-        public SubagentFuture submit(RunnerContext ctx, Object prompt, String sessionId) {
-            throw new UnsupportedOperationException();
-        }
-
-        @Override
-        public SubagentFuture submit(
-                RunnerContext ctx, Object prompt, String sessionId, String callId) {
-            throw new UnsupportedOperationException();
         }
     }
 

@@ -96,8 +96,7 @@ class _RecordingSubagentSetup(SubagentSetup):
         """Every prompt handed to this sub-agent, in call order."""
         return self._prompts
 
-    @override
-    async def submit(
+    async def invoke(
         self,
         ctx: RunnerContext,
         prompt: Any,
@@ -142,8 +141,7 @@ class _OrderRecordingSubagentSetup(SubagentSetup):
         setup._ops = ops
         return setup
 
-    @override
-    async def submit(
+    async def invoke(
         self,
         ctx: RunnerContext,
         prompt: Any,
@@ -178,6 +176,17 @@ class _Context(RuntimeContext):
 
     def with_agent(self, name: str, agent: Any) -> "_Context":
         self.agents[name] = agent
+        from flink_agents.api.subagent import (
+            BaseAsyncSubagentSetup,
+            BaseDeferredSubagentSetup,
+        )
+        from flink_agents.runtime.internal_subagent import InternalSubagentSetup
+
+        if isinstance(
+            agent,
+            BaseAsyncSubagentSetup | BaseDeferredSubagentSetup | InternalSubagentSetup,
+        ):
+            self.register_subagent(agent, name)
         return self
 
     def with_parallel_tool_calls(self) -> "_Context":
@@ -185,6 +194,17 @@ class _Context(RuntimeContext):
         self.config.set(AgentExecutionOptions.TOOL_CALL_ASYNC, True)
         self.config.set(AgentExecutionOptions.ASYNC_BATCH_PARALLELISM, 2)
         return self
+
+    async def submit_subagent(
+        self,
+        setup: SubagentSetup,
+        prompt: Any,
+        session_id: str | None = None,
+        call_id: str | None = None,
+    ) -> SubagentFuture:
+        if isinstance(setup, _RecordingSubagentSetup | _OrderRecordingSubagentSetup):
+            return await setup.invoke(self, prompt, session_id, call_id)
+        return await super().submit_subagent(setup, prompt, session_id, call_id)
 
     def get_resource(self, name: str, type: ResourceType) -> Any:
         if type == ResourceType.CHAT_MODEL:

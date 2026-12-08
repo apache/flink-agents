@@ -137,9 +137,7 @@ def test_invoke_python_tool_instance_preserves_explicit_failure() -> None:
 
 
 class _UsageAwareEmbeddingModel:
-    def embed(
-        self, text: str, **kwargs: object
-    ) -> EmbeddingResult[list[float]]:
+    def embed(self, text: str, **kwargs: object) -> EmbeddingResult[list[float]]:
         assert text == "hello"
         assert kwargs == {"model": "test-model"}
         return EmbeddingResult(

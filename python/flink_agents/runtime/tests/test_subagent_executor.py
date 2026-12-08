@@ -15,9 +15,9 @@
 #  See the License for the specific language governing permissions and
 # limitations under the License.
 ################################################################################
-"""Tests for the framework base of sub-agent setups.
+"""Tests for framework-owned sub-agent execution state.
 
-The Python parity of Java's ``BaseSubagentSetupTest``: lifecycle-driven
+The Python parity of Java's ``SubagentExecutorTest``: lifecycle-driven
 id assignment, replay determinism, continuity across the steps of a
 suspended task, dropped-handle enforcement, and resource-name isolation.
 """
@@ -27,9 +27,15 @@ from typing import Any
 import pytest
 
 from flink_agents.api.resource import ResourceType
-from flink_agents.api.subagent import SubagentFuture, SubagentResult
-from flink_agents.runtime.base_subagent import BaseSubagentSetup
+from flink_agents.api.subagent import (
+    BaseDeferredSubagentSetup,
+    SubagentCall,
+    SubagentFuture,
+    SubagentResult,
+    SubagentSetup,
+)
 from flink_agents.runtime.resource_cache import ResourceCache
+from flink_agents.runtime.subagent_executor import SubagentExecutor
 from flink_agents.runtime.subagent_handles import CompletedSubagentFuture
 
 
@@ -94,10 +100,13 @@ class _FakeTask:
         return self._event
 
 
-class _RecordingBaseSetup(BaseSubagentSetup):
+class _RecordingExecutor(SubagentExecutor):
     """Base subclass completing handles without any transport."""
 
-    async def submit_with_identity(
+    def __init__(self, name: str = "") -> None:
+        super().__init__(SubagentSetup(), name)
+
+    async def execute(
         self,
         ctx: Any,
         prompt: Any,
@@ -120,7 +129,7 @@ def _run(awaitable: Any) -> Any:
 
 def test_short_forms_assign_through_the_prepared_task() -> None:
     """The short forms allocate deterministically from the executing task."""
-    setup = _RecordingBaseSetup()
+    setup = _RecordingExecutor()
     setup.on_action_prepared(_FakeTask())
 
     first = _run(setup.submit(None, "p"))
@@ -139,11 +148,11 @@ def test_short_forms_assign_through_the_prepared_task() -> None:
 
 def test_replay_assigns_the_same_ids() -> None:
     """A failover replay of the same task facts hands out the same ids."""
-    first = _RecordingBaseSetup()
+    first = _RecordingExecutor()
     first.on_action_prepared(_FakeTask(key="k", sequence_number=7, action_name="act"))
     original = _run(first.submit(None, "p"))
 
-    replay = _RecordingBaseSetup()
+    replay = _RecordingExecutor()
     replay.on_action_prepared(_FakeTask(key="k", sequence_number=7, action_name="act"))
     replayed = _run(replay.submit(None, "p"))
 
@@ -153,7 +162,7 @@ def test_replay_assigns_the_same_ids() -> None:
 
 def test_allocation_continues_across_task_steps() -> None:
     """Same-task handoffs preserve allocator ordinals and pending handles."""
-    setup = _RecordingBaseSetup()
+    setup = _RecordingExecutor()
     task = _FakeTask()
     setup.on_action_prepared(task)
     first = _run(setup.submit(None, "p"))
@@ -187,7 +196,7 @@ def test_transfer_moves_bookkeeping_onto_a_different_continuation() -> None:
     task, so the allocator and the pending-call registry are re-keyed onto
     it instead of assumed equal.
     """
-    setup = _RecordingBaseSetup()
+    setup = _RecordingExecutor()
     from_task = _FakeTask(event=_FakeEvent(event_id="event-from"))
     to_task = _FakeTask(action_name="act-next", event=_FakeEvent(event_id="event-to"))
 
@@ -224,7 +233,7 @@ def test_transfer_moves_bookkeeping_onto_a_different_continuation() -> None:
 @pytest.mark.parametrize("terminal", ["on_action_finishing", "on_action_reused"])
 def test_finished_task_drops_its_bookkeeping(terminal: str) -> None:
     """After either normal terminal, no current binding or bookkeeping remains."""
-    setup = _RecordingBaseSetup()
+    setup = _RecordingExecutor()
     setup.on_action_prepared(_FakeTask())
     _run(setup.submit(None, "p"))
     setup.pending_call_registry()
@@ -238,17 +247,16 @@ def test_finished_task_drops_its_bookkeeping(terminal: str) -> None:
         _run(setup.submit(None, "p"))
 
 
-@pytest.mark.parametrize("terminal", ["on_action_finishing", "on_action_reused"])
-def test_normal_terminals_still_reject_pending_calls(terminal: str) -> None:
-    """Finishing and reuse retain the existing unresolved-handle check."""
-    setup = _RecordingBaseSetup()
+def test_finishing_rejects_pending_calls() -> None:
+    """An action must await or cancel every handle it creates."""
+    setup = _RecordingExecutor()
     task = _FakeTask()
     setup.on_action_prepared(task)
     _run(setup.submit(None, "p"))
     setup.pending_call_registry().track_pending_subagent_call("sid#pending")
 
     with pytest.raises(RuntimeError, match="sid#pending"):
-        getattr(setup, terminal)(task)
+        setup.on_action_finishing(task)
 
     assert setup.pending_call_registry() is None
     assert not setup._per_task_allocators
@@ -260,7 +268,7 @@ def test_new_action_restarts_call_ordinal_for_a_reused_session_id() -> None:
     execution: a new task starts the per-session call ordinal at 1 again, so
     reusing a session id across actions reproduces the same call ids.
     """
-    setup = _RecordingBaseSetup()
+    setup = _RecordingExecutor()
     setup.on_action_prepared(_FakeTask(sequence_number=1))
     first = _run(setup.submit(None, "p", "shared-session"))
     second = _run(setup.submit(None, "p", "shared-session"))
@@ -277,12 +285,10 @@ def test_new_action_restarts_call_ordinal_for_a_reused_session_id() -> None:
 
 def test_subagent_name_isolates_namespaces() -> None:
     """Setups sharing one caller's counting range assign disjoint ids."""
-    left = _RecordingBaseSetup()
-    left.set_subagent_name("scope.left")
+    left = _RecordingExecutor("scope.left")
     left.on_action_prepared(_FakeTask())
 
-    right = _RecordingBaseSetup()
-    right.set_subagent_name("scope.right")
+    right = _RecordingExecutor("scope.right")
     right.on_action_prepared(_FakeTask())
 
     left_handle = _run(left.submit(None, "p"))
@@ -296,7 +302,7 @@ def test_interleaved_executions_of_one_action_keep_apart() -> None:
     interleave: the earlier one may still be suspended when the later one
     finishes, and their bookkeeping must not mix.
     """
-    setup = _RecordingBaseSetup()
+    setup = _RecordingExecutor()
     first_task = _FakeTask(event=_FakeEvent(event_id="e1"))
     second_task = _FakeTask(event=_FakeEvent(event_id="e2"))
 
@@ -327,7 +333,7 @@ def test_interleaved_executions_of_one_action_keep_apart() -> None:
 
 def test_failure_unbinds_only_matching_task_without_finalizing_calls() -> None:
     """Failure preserves both tasks' bookkeeping without checking pending calls."""
-    setup = _RecordingBaseSetup()
+    setup = _RecordingExecutor()
     failed = _FakeTask(action_name="failed")
     other = _FakeTask(action_name="other")
     setup.on_action_prepared(failed)
@@ -368,7 +374,7 @@ def test_failure_unbinds_only_matching_task_without_finalizing_calls() -> None:
 
 def test_transfer_without_bookkeeping_does_not_materialize_it() -> None:
     """Handoffs do not create allocators or registries before they are needed."""
-    setup = _RecordingBaseSetup()
+    setup = _RecordingExecutor()
     task = _FakeTask()
     continuation = _FakeTask(action_name="continuation")
     setup.on_action_prepared(task)
@@ -384,12 +390,17 @@ def test_transfer_without_bookkeeping_does_not_materialize_it() -> None:
 
 def test_explicit_identity_passes_through_untouched() -> None:
     """A fully supplied identity skips the allocator entirely."""
-    setup = _RecordingBaseSetup()
+    setup = _RecordingExecutor()
 
     handle = _run(setup.submit(None, "p", "sid-x", "call-y"))
 
     assert handle.session_id == "sid-x"
     assert handle.call_id == "call-y"
+
+
+def test_call_id_requires_session_id() -> None:
+    with pytest.raises(ValueError, match="call id requires a session id"):
+        _run(_RecordingExecutor().submit(None, "p", call_id="call"))
 
 
 class _FakeProvider:
@@ -403,12 +414,44 @@ class _FakeProvider:
         return self._resource
 
 
-def test_resource_cache_injects_the_subagent_name() -> None:
-    """Materializing a sub-agent setup injects the resource name, like Java."""
-    setup = _RecordingBaseSetup()
+class _EchoDeferredSetup(BaseDeferredSubagentSetup):
+    """Minimal external implementation for resource and lifecycle tests."""
+
+    def prepare(self, ctx, prompt, session_id, call_id) -> SubagentCall:
+        return SubagentCall(lambda: SubagentResult.ok([prompt]))
+
+
+def test_resource_cache_binds_executor_to_registered_setup() -> None:
+    setup = _EchoDeferredSetup()
     cache = ResourceCache({ResourceType.AGENT: {"reviewer": _FakeProvider(setup)}})
-
     resolved = cache.get_resource("reviewer", ResourceType.AGENT)
-
     assert resolved is setup
-    assert setup.subagent_name == "reviewer"
+    executor = cache.get_subagent_executor(setup)
+    assert executor.setup is setup
+    assert executor.subagent_name == "reviewer"
+
+
+def test_executor_lookup_respects_resource_identity_and_scope() -> None:
+    root_setup = _EchoDeferredSetup()
+    child_setup = _EchoDeferredSetup()
+    root = ResourceCache({ResourceType.AGENT: {"reviewer": _FakeProvider(root_setup)}})
+    child = ResourceCache(
+        {ResourceType.AGENT: {"reviewer": _FakeProvider(child_setup)}}, parent=root
+    )
+    sibling = ResourceCache({}, parent=root)
+    root.get_resource("reviewer", ResourceType.AGENT)
+    child.get_resource("reviewer", ResourceType.AGENT)
+
+    assert child.get_subagent_executor(root_setup) is root.get_subagent_executor(
+        root_setup
+    )
+    assert child.get_subagent_executor(child_setup) is not root.get_subagent_executor(
+        root_setup
+    )
+    for cache, setup in (
+        (root, child_setup),
+        (sibling, child_setup),
+        (child, _EchoDeferredSetup()),
+    ):
+        with pytest.raises(ValueError, match="must be registered"):
+            cache.get_subagent_executor(setup)

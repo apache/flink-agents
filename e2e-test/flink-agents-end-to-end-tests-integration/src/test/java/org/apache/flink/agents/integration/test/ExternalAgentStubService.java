@@ -16,12 +16,13 @@
  * limitations under the License.
  */
 
-package org.apache.flink.agents.runtime.subagent.external;
+package org.apache.flink.agents.integration.test;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import org.apache.flink.agents.testutils.subagent.ExternalAgentClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 

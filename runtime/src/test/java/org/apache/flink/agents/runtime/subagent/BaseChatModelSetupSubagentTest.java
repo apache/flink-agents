@@ -26,12 +26,10 @@ import org.apache.flink.agents.api.chat.messages.MessageRole;
 import org.apache.flink.agents.api.chat.messages.TextBlock;
 import org.apache.flink.agents.api.chat.model.BaseChatModelConnection;
 import org.apache.flink.agents.api.chat.model.BaseChatModelSetup;
-import org.apache.flink.agents.api.context.RunnerContext;
 import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceType;
-import org.apache.flink.agents.api.subagent.SubagentFuture;
 import org.apache.flink.agents.api.subagent.SubagentSetup;
 import org.apache.flink.agents.api.tools.Tool;
 import org.apache.flink.agents.api.tools.ToolMetadata;
@@ -171,22 +169,6 @@ class BaseChatModelSetupSubagentTest {
                 builder.addInitialArgument(FIELD_INPUT_SCHEMA, inputSchema);
             }
             return builder.build();
-        }
-
-        @Override
-        public SubagentFuture submit(RunnerContext ctx, Object prompt) {
-            throw new UnsupportedOperationException();
-        }
-
-        @Override
-        public SubagentFuture submit(RunnerContext ctx, Object prompt, String sessionId) {
-            throw new UnsupportedOperationException();
-        }
-
-        @Override
-        public SubagentFuture submit(
-                RunnerContext ctx, Object prompt, String sessionId, String callId) {
-            throw new UnsupportedOperationException();
         }
     }
 

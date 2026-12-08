@@ -56,12 +56,16 @@ import org.apache.flink.runtime.metrics.groups.UnregisteredMetricGroups;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
@@ -104,6 +108,17 @@ class EscalationRecoveryTest {
         }
     }
 
+    /** Escalates every answer; records the conversation each evaluation was judged on. */
+    public static final class SeenSignal implements QualitySignal {
+        static final List<List<ChatMessage>> SEEN = new CopyOnWriteArrayList<>();
+
+        @Override
+        public QualityVerdict evaluate(QualityContext context) {
+            SEEN.add(context.getMessages());
+            return QualityVerdict.escalate("always");
+        }
+    }
+
     private static final Escalation.Signal DECISION_SIGNAL =
             QualitySignals.decision("verifier", 0.7);
     private static final Escalation.Signal CUSTOM_SIGNAL = QualitySignals.custom(DraftSignal.class);
@@ -112,6 +127,8 @@ class EscalationRecoveryTest {
     private final AtomicInteger verifierCalls = new AtomicInteger();
     private final AtomicInteger smallCalls = new AtomicInteger();
     private final AtomicInteger bigCalls = new AtomicInteger();
+    private final AtomicInteger smallRenders = new AtomicInteger();
+    private final AtomicBoolean renderFails = new AtomicBoolean();
     private ContinuationActionExecutor executor;
     private final ChatRequestEvent request =
             new ChatRequestEvent(
@@ -120,6 +137,7 @@ class EscalationRecoveryTest {
     @BeforeEach
     void resetCounters() {
         DraftSignal.EVALUATIONS.set(0);
+        SeenSignal.SEEN.clear();
     }
 
     @AfterEach
@@ -237,6 +255,37 @@ class EscalationRecoveryTest {
         assertThat(smallCalls).hasValue(1);
         assertThat(bigCalls).hasValue(1);
         assertEscalated(fullReplay, expected, signal, null);
+    }
+
+    /**
+     * The worker dies right after small's answer is journaled, before the gate. Recovery replays
+     * the answer together with the prompt rendering recorded in the same call, so small's prompt is
+     * not rendered again (a remote prompt could be unavailable, or changed, by then) and the gate
+     * judges the recorded rendering.
+     */
+    @ParameterizedTest
+    @CsvSource({"false,false", "false,true", "true,false", "true,true"})
+    void restoreAfterTheCandidateRecordJudgesTheRecordedPromptWithoutRenderingAgain(
+            boolean async, boolean renderFailsOnRecovery) throws Exception {
+        Escalation.Signal signal = QualitySignals.custom(SeenSignal.class);
+        RunnerContextImpl first = context(new ActionState(request), async, 2, signal);
+        assertThatThrownBy(() -> runAction(request, first)).hasMessageContaining(FAILURE);
+        assertThat(smallCalls).hasValue(1);
+        assertThat(SeenSignal.SEEN).isEmpty();
+
+        ActionState restored = ActionStateSerde.deserialize(persisted.get());
+        assertThat(recordIds(restored)).containsExactly("route:router", "chat:router:small");
+        int rendersBefore = smallRenders.get();
+        renderFails.set(renderFailsOnRecovery);
+        RunnerContextImpl replay = context(restored, async, Integer.MAX_VALUE, signal);
+        runAction(restored.getTaskEvent(), replay);
+
+        assertThat(smallRenders).hasValue(rendersBefore);
+        assertThat(smallCalls).hasValue(1);
+        assertThat(bigCalls).hasValue(1);
+        assertThat(SeenSignal.SEEN).hasSize(1);
+        assertThat(SeenSignal.SEEN.get(0).get(0).getText()).isEqualTo("rendered 1");
+        assertThat(routingBlock(replay)).containsEntry("final_model", "big");
     }
 
     /** Runs the request to completion on a fresh journal and returns its routing block. */
@@ -367,7 +416,38 @@ class EscalationRecoveryTest {
 
     private BaseChatModelSetup chatModel(
             String text, AtomicInteger calls, long promptTokens, long completionTokens) {
+        return chatModel(text, calls, promptTokens, completionTokens, null);
+    }
+
+    /**
+     * A fake setup that overrides only the three-argument {@code chat}. With {@code renders}, it
+     * binds a prompt: each rendering prepends a numbered system message, and fails while {@link
+     * #renderFails} is set.
+     */
+    private BaseChatModelSetup chatModel(
+            String text,
+            AtomicInteger calls,
+            long promptTokens,
+            long completionTokens,
+            AtomicInteger renders) {
         return new BaseChatModelSetup(new ResourceDescriptor("fake", Map.of()), null) {
+            @Override
+            public List<ChatMessage> prepareRequestMessages(
+                    List<ChatMessage> messages, Map<String, Object> promptArgs) {
+                if (renders == null) {
+                    return messages;
+                }
+                if (renderFails.get()) {
+                    throw new IllegalStateException("prompt unavailable");
+                }
+                List<ChatMessage> prepared = new ArrayList<>();
+                prepared.add(
+                        new ChatMessage(
+                                MessageRole.SYSTEM, "rendered " + renders.incrementAndGet()));
+                prepared.addAll(messages);
+                return prepared;
+            }
+
             @Override
             public Map<String, Object> getParameters() {
                 return Map.of();
@@ -384,6 +464,7 @@ class EscalationRecoveryTest {
                     Map<String, Object> promptArgs,
                     Map<String, Object> modelParams) {
                 calls.incrementAndGet();
+                prepareRequestMessages(messages, promptArgs);
                 return new ChatResult(
                         new ChatMessage(MessageRole.ASSISTANT, text),
                         "fake-" + text,
@@ -400,6 +481,7 @@ class EscalationRecoveryTest {
             throws Exception {
         AgentPlan plan = new AgentPlan(Map.of());
         plan.getConfig().set(AgentExecutionOptions.DECISION_ASYNC, async);
+        plan.getConfig().set(AgentExecutionOptions.CHAT_ASYNC, async);
         plan.getConfig().set(AgentExecutionOptions.MAX_RETRIES, 1);
         plan.getConfig().set(AgentExecutionOptions.RETRY_WAIT_INTERVAL, Duration.ZERO);
         ModelRouter router =
@@ -411,7 +493,12 @@ class EscalationRecoveryTest {
         // Build the stubs first: stubbing one mock while another stubbing is open is a misuse.
         BaseDecisionModelSetup verifier = verifier();
         BaseChatModelSetup small =
-                chatModel("draft", smallCalls, SMALL_PROMPT_TOKENS, SMALL_COMPLETION_TOKENS);
+                chatModel(
+                        "draft",
+                        smallCalls,
+                        SMALL_PROMPT_TOKENS,
+                        SMALL_COMPLETION_TOKENS,
+                        smallRenders);
         BaseChatModelSetup big = chatModel("final", bigCalls, 50L, 20L);
         ResourceCache resources = mock(ResourceCache.class);
         when(resources.hasResource("router", ResourceType.MODEL_ROUTER)).thenReturn(true);

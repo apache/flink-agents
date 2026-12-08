@@ -83,16 +83,12 @@ def validate_routing(
         escalation = Escalation.from_arguments(subject, provider.descriptor.arguments)
         if escalation is not None:
             escalation.validate(subject)
-            # Names the router; the ModelRouter resource validator covers tiers
-            # merged from config at provide time. PR 2 removes both checks together.
-            msg = (
-                f"{subject} declares escalation tiers; quality-triggered "
-                "escalation is not supported in Python yet."
-            )
-            raise ValueError(msg)
+            candidates = provider.descriptor.arguments.get("candidates") or []
+            escalation.require_tiers_are_candidates(subject, candidates)
         declaration = RouterDeclaration(**provider.descriptor.arguments)
-        if declaration.strategy.type == RoutingStrategyType.CUSTOM:
-            custom_executor_class(declaration.strategy.executor_class)
+        strategy = declaration.strategy
+        if strategy is not None and strategy.type == RoutingStrategyType.CUSTOM:
+            custom_executor_class(strategy.executor_class)
         descriptor = ModelRouter.resource_descriptor(provider.descriptor)
         if descriptor is not provider.descriptor:
             routers[name] = PythonResourceProvider.get(

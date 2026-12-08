@@ -115,10 +115,11 @@ public interface AgentBuilder {
      * Get output DataStream of agent execution.
      *
      * <p>This method converts the agent's output events into a Flink DataStream that can be further
-     * processed in the Flink pipeline. The returned view is unrestricted: its elements are whatever
-     * the agent emitted ({@code Object}). To obtain a typed view, declare the output type with
-     * {@link #toDataStream(TypeInformation)} or {@link #toDataStream(Class)}.
+     * processed in the Flink pipeline. This overload uses {@code Object} as the operator's output
+     * type, which requires Flink generic types. To declare a concrete type, use {@link
+     * #toDataStream(TypeInformation)} or {@link #toDataStream(Class)}.
      *
+     * @throws IllegalStateException if the operator already has a different output type.
      * @return DataStream containing outputs from agent execution.
      */
     DataStream<Object> toDataStream();
@@ -126,14 +127,13 @@ public interface AgentBuilder {
     /**
      * Get output DataStream of agent execution, typed as {@code T}.
      *
-     * <p>The agent operator keeps emitting {@code Object} on the shared raw stream and the declared
-     * type is applied by a downstream conversion operator, so the unrestricted {@link
-     * #toDataStream()} view is unaffected and heterogeneous output stays available through it. Each
-     * call is independent, so several typed views of different types can coexist on one execution.
+     * <p>The declared type is applied directly to the agent operator. Each builder creates one
+     * operator with one output type. Repeated calls with the same type reuse that stream.
      *
      * @param typeInformation the declared type of the agent's output elements.
      * @param <T> the declared output element type.
      * @return DataStream whose elements are typed as {@code T}.
+     * @throws IllegalStateException if the operator already has a different output type.
      */
     <T> DataStream<T> toDataStream(TypeInformation<T> typeInformation);
 
@@ -147,6 +147,7 @@ public interface AgentBuilder {
      * @param outputType the declared class of the agent's output elements.
      * @param <T> the declared output element type.
      * @return DataStream whose elements are typed as {@code T}.
+     * @throws IllegalStateException if the operator already has a different output type.
      */
     default <T> DataStream<T> toDataStream(Class<T> outputType) {
         return toDataStream(TypeInformation.of(outputType));
@@ -173,8 +174,8 @@ public interface AgentBuilder {
      * Get output Table of agent execution, typed as {@code T}, deriving the physical schema from
      * the declared type (for example, a POJO's fields become columns).
      *
-     * <p>The declared type is applied by a downstream conversion operator on the shared raw stream,
-     * so the unrestricted {@link #toDataStream()} view is unaffected.
+     * <p>The declared type configures the agent operator as in {@link
+     * #toDataStream(TypeInformation)}.
      *
      * @param typeInformation the declared type of the agent's output elements.
      * @param <T> the declared output element type.

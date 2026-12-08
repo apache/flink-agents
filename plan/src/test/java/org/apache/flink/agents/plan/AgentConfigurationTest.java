@@ -22,17 +22,21 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.agents.AgentExecutionOptions;
 import org.apache.flink.agents.api.configuration.AgentConfigOptions;
 import org.apache.flink.agents.api.configuration.AgentConfigOptions.ConditionEvaluationFailureStrategy;
+import org.apache.flink.agents.api.configuration.AllowedValues;
 import org.apache.flink.agents.api.configuration.ConfigOption;
 import org.apache.flink.agents.api.configuration.DurationUtils;
+import org.apache.flink.agents.api.configuration.NumericRange;
 import org.apache.flink.agents.api.logger.LoggerType;
 import org.apache.flink.agents.api.logger.TraceLogLevel;
 import org.apache.flink.agents.api.logger.TraceLogTarget;
-import org.junit.jupiter.api.*;
+import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -54,6 +58,62 @@ public class AgentConfigurationTest {
                         mapper.readValue(
                                 mapper.writeValueAsString(config.getConfData()), Map.class));
         assertThat(restored.get(modeOption)).isEqualTo(ConditionEvaluationFailureStrategy.FAIL);
+    }
+
+    @Test
+    void getReturnsDefaultForPrimitiveDeclaration() {
+        ConfigOption<Integer> limit = new ConfigOption<>("limit", int.class, 3);
+        assertEquals(int.class, limit.getType());
+        assertEquals(3, new AgentConfiguration().get(limit));
+    }
+
+    @Test
+    void primitiveDeclarationValidatesDefaultAgainstConstraint() {
+        ConfigOption.Builder<Long> builder =
+                ConfigOption.builder("count", long.class).constraint(NumericRange.atLeast(1L));
+        assertEquals(1L, new AgentConfiguration().get(builder.defaultValue(1L).build()));
+        assertThrows(IllegalArgumentException.class, () -> builder.defaultValue(0L).build());
+    }
+
+    @Test
+    void getChecksEnumSubsetAfterParsing() {
+        ConfigOption<LoggerType> option =
+                ConfigOption.builder("logger", LoggerType.class)
+                        .constraint(new AllowedValues<>(Set.of(LoggerType.FILE)))
+                        .build();
+        AgentConfiguration config = new AgentConfiguration();
+        config.setStr("logger", "file");
+        assertEquals(LoggerType.FILE, config.get(option));
+        config.setStr("logger", "slf4j");
+        assertTrue(
+                assertThrows(IllegalArgumentException.class, () -> config.get(option))
+                        .getMessage()
+                        .contains("allowed values"));
+    }
+
+    @Test
+    void getValidatesConvertedAndAbsentValues() {
+        ConfigOption<Integer> count =
+                ConfigOption.builder("count", Integer.class)
+                        .constraint(NumericRange.closed(1, 3))
+                        .defaultValue(1)
+                        .build();
+        ConfigOption<Integer> choice =
+                ConfigOption.builder("choice", Integer.class)
+                        .constraint(new AllowedValues<>(Set.of(1, 3)))
+                        .required()
+                        .build();
+        AgentConfiguration config = new AgentConfiguration();
+        assertEquals(1, config.get(count));
+        assertThrows(IllegalArgumentException.class, () -> config.get(choice));
+        config.setStr("count", "3");
+        assertEquals(3, config.get(count));
+        config.setStr("count", "0");
+        assertThrows(IllegalArgumentException.class, () -> config.get(count));
+        config.setStr("choice", "2");
+        assertThrows(IllegalArgumentException.class, () -> config.get(choice));
+        config.setStr("choice", "1");
+        assertEquals(1, config.get(choice));
     }
 
     @Test
@@ -360,9 +420,7 @@ public class AgentConfigurationTest {
                 () -> config.set(AgentConfigOptions.TRACE_LOG_TARGETS, null));
         assertThrows(
                 IllegalArgumentException.class,
-                () ->
-                        new AgentConfiguration(
-                                java.util.Collections.singletonMap("trace-log.targets", null)));
+                () -> new AgentConfiguration(Collections.singletonMap("trace-log.targets", null)));
     }
 
     @Test

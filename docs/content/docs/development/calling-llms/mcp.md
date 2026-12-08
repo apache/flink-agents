@@ -33,7 +33,7 @@ internal sub-agents. Building or serializing an agent plan does not contact the
 server. This also applies to MCP servers declared in YAML.
 
 Discovery fails startup if a server cannot respond within its configured
-timeout (and Java retry policy), or if it advertises a duplicate tool/prompt
+timeout (and retry policy), or if it advertises a duplicate tool/prompt
 name. Tool names beginning with `_subagent_` are reserved and are rejected.
 The operator closes discovered servers when it stops, even when a server has
 no tools or prompts. Changes to a server's advertised resources are picked up
@@ -188,14 +188,36 @@ auth=CustomAuth(factory="my_pkg.auth:make_oauth",
 
 ### Retries
 
-Remote calls to an MCP server (listing/calling tools and prompts) are retried with exponential backoff on transient failures. You can tune the retry behavior per server with the following descriptor arguments. {{< hint info >}}Note: retry is currently only supported by the [Java SDK](#mcp-sdk).{{< /hint >}}
+Remote calls to an MCP server (listing/calling tools and prompts) are retried with binary exponential backoff on transient failures. You can tune the retry behavior per server with the following descriptor arguments:
 
-| Argument           | Default | Description                                          |
-|--------------------|---------|------------------------------------------------------|
-| `maxRetries`       | 3       | Maximum number of retries for a failed remote call.  |
-| `initialBackoff` | `100 ms` | Initial retry delay in [duration format]({{< ref "docs/operations/configuration#duration-values" >}}). Integers and unitless integer strings are interpreted as milliseconds. |
-| `maxBackoff` | `10 s` | Maximum retry delay in [duration format]({{< ref "docs/operations/configuration#duration-values" >}}). Integers and unitless integer strings are interpreted as milliseconds. |
+| Python Argument   | Java Argument    | Default  | Description |
+|-------------------|------------------|----------|-------------|
+| `max_retries`     | `maxRetries`     | `3`      | Maximum number of retries for a failed remote call (`0` disables retries). |
+| `initial_backoff` | `initialBackoff` | `100 ms` | Initial retry delay in [duration format]({{< ref "docs/operations/configuration#duration-values" >}}). Integers and unitless integer strings are interpreted as milliseconds. |
+| `max_backoff`     | `maxBackoff`     | `10 s`   | Maximum retry delay in [duration format]({{< ref "docs/operations/configuration#duration-values" >}}). Integers and unitless integer strings are interpreted as milliseconds. |
 
+{{< tabs "MCP Server Retries" >}}
+
+{{< tab "Python" >}}
+```python
+from datetime import timedelta
+
+
+@mcp_server
+@staticmethod
+def my_mcp_server() -> ResourceDescriptor:
+    return ResourceDescriptor(
+        clazz=ResourceName.MCP_SERVER,
+        endpoint=MCP_ENDPOINT,
+        timeout=timedelta(seconds=30),
+        max_retries=5,
+        initial_backoff=timedelta(milliseconds=200),
+        max_backoff=timedelta(seconds=10),
+    )
+```
+{{< /tab >}}
+
+{{< tab "Java" >}}
 ```java
 @MCPServer
 public static ResourceDescriptor myMcp() {
@@ -208,6 +230,9 @@ public static ResourceDescriptor myMcp() {
                 .build();
 }
 ```
+{{< /tab >}}
+
+{{< /tabs >}}
 
 ## Use MCP prompts and tools in Agent
 

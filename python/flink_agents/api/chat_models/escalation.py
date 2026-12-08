@@ -24,9 +24,14 @@ reads the same in the agent plan.
 
 import copy
 import math
+from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any, Mapping, Sequence
+from uuid import UUID
+
+from flink_agents.api.chat_message import ChatMessage
+from flink_agents.api.chat_result import ChatResult
 
 TIERS_KEY = "escalation_tiers"
 # Java stores the cap as an int and treats Integer.MAX_VALUE as "no cap".
@@ -42,6 +47,61 @@ MIN_PROBABILITY_KEY = "min_probability"
 INSTRUCTIONS_KEY = "instructions"
 SIGNAL_CLASS_KEY = "signal_class"
 ARGS_KEY = "args"
+
+
+@dataclass(frozen=True)
+class QualityVerdict:
+    """A quality signal's judgment of one model round."""
+
+    escalate: bool
+    reason: str | None = None
+    score: float | None = None
+
+    @classmethod
+    def accept(cls) -> "QualityVerdict":
+        """Keep the answer; the loop continues on the current tier."""
+        return cls(escalate=False)
+
+    @classmethod
+    def escalate_with(cls, reason: str, score: float | None = None) -> "QualityVerdict":
+        """Reject the answer; the request moves to the next tier."""
+        if not isinstance(reason, str):
+            msg = "An escalating verdict requires a reason."
+            raise TypeError(msg)
+        return cls(escalate=True, reason=reason, score=score)
+
+
+@dataclass(frozen=True)
+class QualityContext:
+    """What a quality signal sees: the request, one candidate's answer and the tiers."""
+
+    request_id: UUID
+    router: str
+    candidate: str
+    tier_index: int
+    tiers: Sequence[str]
+    messages: Sequence[ChatMessage]
+    prompt_args: Mapping[str, Any]
+    response: ChatResult
+    tools: Sequence[Any] = ()
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "tiers", tuple(self.tiers))
+        object.__setattr__(self, "messages", tuple(copy.deepcopy(self.messages)))
+        object.__setattr__(
+            self,
+            "prompt_args",
+            MappingProxyType(copy.deepcopy(dict(self.prompt_args or {}))),
+        )
+        object.__setattr__(self, "tools", tuple(self.tools or ()))
+
+
+class QualitySignal(ABC):
+    """A user-defined check that accepts an answer or asks to escalate it."""
+
+    @abstractmethod
+    def evaluate(self, context: QualityContext) -> QualityVerdict:
+        """Judge one model round; raising fails the request."""
 
 
 def _require_text(value: Any) -> bool:
@@ -198,6 +258,19 @@ class Escalation:
     ) -> "Escalation":
         _require_declaration(tiers, max_escalations)
         return cls(tiers, signals, max_escalations)
+
+    @property
+    def effective_max_escalations(self) -> int:
+        """The cap, bounded by the number of tiers above the first."""
+        limit = len(self.tier_names) - 1
+        return limit if self.max is None else min(self.max, limit)
+
+    def next_tier(self, candidate: str) -> str | None:
+        """Return the tier after ``candidate``, or None at the top or off the list."""
+        if candidate not in self.tier_names:
+            return None
+        index = self.tier_names.index(candidate)
+        return self.tier_names[index + 1] if index + 1 < len(self.tier_names) else None
 
     def to_arguments(self, arguments: dict[str, Any]) -> None:
         """Write the descriptor arguments Java reads."""

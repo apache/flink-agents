@@ -284,6 +284,13 @@ class ToolResultUtilsTest {
     }
 
     @Test
+    void chatMessageContentKeepsNonAsciiTextInContainers() throws Exception {
+        assertThat(ToolResultUtils.toChatMessageContent(Map.of("city", "北京")))
+                .isEqualTo("{\"city\":\"北京\"}");
+        assertThat(ToolResultUtils.toChatMessageContent(List.of("café"))).isEqualTo("[\"café\"]");
+    }
+
+    @Test
     void normalizesOrdinaryToolReturnsWithoutSerializingExplicitResponses() {
         ToolResponse response =
                 ToolResponse.text("visible")

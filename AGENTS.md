@@ -15,6 +15,10 @@ Use repository scripts as entry points, and read the script source or help outpu
 
 ## Coding Style & Naming Conventions
 
+Consult [API.md](API.md) for compatibility-managed interface scope and
+[API stability guidelines](contribution-guides/api-stability-guidelines.md) for declaration
+syntax and classification inheritance when adding or changing APIs.
+
 Java targets Java 11 and is formatted by Spotless using google-java-format AOSP style. Use package paths under `org.apache.flink.agents.*`, `UpperCamelCase` classes, and test classes ending in `Test`. Python requires 3.10 through 3.12, uses Ruff with an 88-character line length, Google-style docstrings, absolute imports, and `snake_case` for modules, functions, and test files. Public API changes must keep Java, Python, and YAML APIs semantically aligned.
 
 ## Testing Guidelines

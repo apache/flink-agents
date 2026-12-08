@@ -53,20 +53,20 @@ public class CompileUtils {
     private static final String DEFAULT_OPERATOR_NAME = "action-execute-operator";
 
     // ============================ invoke by python ====================================
-    public static DataStream<byte[]> connectToAgent(
-            KeyedStream<Row, Row> inputDataStream, String agentPlanJson)
-            throws JsonProcessingException {
-        return connectToAgent(inputDataStream, agentPlanJson, null);
-    }
-
     /**
-     * Same as {@link #connectToAgent(KeyedStream, String)}, with a stable UID on the agent
-     * operator.
+     * Connects a Python agent with an optional declared output type.
      *
+     * @param outputType The declared output type, or {@code null} for the default pickle-byte
+     *     output. When omitted, {@code OUT} must be {@code byte[]}. An explicitly declared {@code
+     *     byte[]} type emits the payload's bytes rather than pickle bytes.
      * @param uid The operator UID, or {@code null} to leave it unset.
      */
-    public static DataStream<byte[]> connectToAgent(
-            KeyedStream<Row, Row> inputDataStream, String agentPlanJson, @Nullable String uid)
+    @SuppressWarnings("unchecked")
+    public static <OUT> DataStream<OUT> connectToAgent(
+            KeyedStream<Row, Row> inputDataStream,
+            String agentPlanJson,
+            @Nullable TypeInformation<OUT> outputType,
+            @Nullable String uid)
             throws JsonProcessingException {
         TypeInformation<?> inputType = inputDataStream.getType();
         checkArgument(
@@ -77,15 +77,21 @@ public class CompileUtils {
                         + "to Flink Agents, but got %s",
                 inputType);
 
+        TypeInformation<OUT> streamOutputType =
+                outputType == null
+                        ? (TypeInformation<OUT>) TypeInformation.of(byte[].class)
+                        : outputType;
+
         // deserialize agent plan json.
         AgentPlan agentPlan = new ObjectMapper().readValue(agentPlanJson, AgentPlan.class);
         return connectToAgent(
                 inputDataStream,
                 agentPlan,
-                TypeInformation.of(byte[].class),
+                streamOutputType,
                 false,
                 isPickledPythonFieldType(inputDataStream.getKeyType(), PYTHON_KEY_FIELD_INDEX),
-                uid);
+                uid,
+                outputType);
     }
 
     // ============================ invoke by java ====================================
@@ -122,7 +128,22 @@ public class CompileUtils {
     public static <IN, K> DataStream<Object> connectToAgent(
             KeyedStream<IN, K> keyedInputStream, AgentPlan agentPlan, @Nullable String uid) {
         return connectToAgent(
-                keyedInputStream, agentPlan, TypeInformation.of(Object.class), true, false, uid);
+                keyedInputStream,
+                agentPlan,
+                TypeInformation.of(Object.class),
+                true,
+                false,
+                uid,
+                null);
+    }
+
+    /** Connects a keyed Java stream with an explicit agent output type. */
+    public static <IN, K, OUT> DataStream<OUT> connectToAgent(
+            KeyedStream<IN, K> keyedInputStream,
+            AgentPlan agentPlan,
+            TypeInformation<OUT> outputType,
+            @Nullable String uid) {
+        return connectToAgent(keyedInputStream, agentPlan, outputType, true, false, uid, null);
     }
 
     /**
@@ -166,7 +187,8 @@ public class CompileUtils {
             TypeInformation<OUT> outTypeInformation,
             boolean inputIsJava,
             boolean pythonKeyIsPickled,
-            @Nullable String uid) {
+            @Nullable String uid,
+            @Nullable TypeInformation<?> pythonOutputType) {
         validateOperatorUid(uid);
         // Java plans and Python plan JSON both reach this method before the operator exists.
         validateExecutionOptions(agentPlan.getConfig());
@@ -179,7 +201,10 @@ public class CompileUtils {
                                 operatorName,
                                 outTypeInformation,
                                 new ActionExecutionOperatorFactory(
-                                        agentPlan, inputIsJava, pythonKeyIsPickled))
+                                        agentPlan,
+                                        inputIsJava,
+                                        pythonKeyIsPickled,
+                                        pythonOutputType))
                         .setParallelism(keyedInputStream.getParallelism());
         if (uid != null) {
             agentStream.uid(uid);

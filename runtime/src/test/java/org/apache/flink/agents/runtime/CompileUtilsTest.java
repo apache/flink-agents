@@ -170,7 +170,7 @@ public class CompileUtilsTest {
                 .hasCauseInstanceOf(ArithmeticException.class);
         String json = new ObjectMapper().writeValueAsString(plan);
         KeyedStream<Row, Row> pythonInput = pickledPythonInput();
-        assertThatThrownBy(() -> CompileUtils.connectToAgent(pythonInput, json))
+        assertThatThrownBy(() -> CompileUtils.connectToAgent(pythonInput, json, null, null))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining(key)
                 .hasMessageContaining("overflows when converted to milliseconds");
@@ -203,7 +203,7 @@ public class CompileUtilsTest {
                 new ObjectMapper().writeValueAsString(planWithExecutionDurations("500 us", "1 us"));
         KeyedStream<Row, Row> input = pickledPythonInput();
 
-        assertThatThrownBy(() -> CompileUtils.connectToAgent(input, json))
+        assertThatThrownBy(() -> CompileUtils.connectToAgent(input, json, null, null))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("short-term-memory.state-ttl")
                 .hasMessageContaining("greater than 0 ms");
@@ -216,7 +216,7 @@ public class CompileUtilsTest {
                         .writeValueAsString(planWithExecutionDurations("500 us", "1500 us"));
         KeyedStream<Row, Row> input = pickledPythonInput();
 
-        assertThat(CompileUtils.connectToAgent(input, json)).isNotNull();
+        assertThat(CompileUtils.connectToAgent(input, json, null, null)).isNotNull();
     }
 
     @ParameterizedTest
@@ -238,7 +238,7 @@ public class CompileUtilsTest {
                 .isInstanceOf(IllegalArgumentException.class);
         String json = new ObjectMapper().writeValueAsString(plan);
         KeyedStream<Row, Row> input = pickledPythonInput();
-        assertThatThrownBy(() -> CompileUtils.connectToAgent(input, json))
+        assertThatThrownBy(() -> CompileUtils.connectToAgent(input, json, null, null))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
@@ -264,7 +264,10 @@ public class CompileUtilsTest {
         assertThat(CompileUtils.connectToAgent(env.fromData(1L).keyBy(v -> v), plan)).isNotNull();
         assertThat(
                         CompileUtils.connectToAgent(
-                                pickledPythonInput(), new ObjectMapper().writeValueAsString(plan)))
+                                pickledPythonInput(),
+                                new ObjectMapper().writeValueAsString(plan),
+                                null,
+                                null))
                 .isNotNull();
     }
 
@@ -519,7 +522,7 @@ public class CompileUtilsTest {
                 createPythonInputStream(Types.PRIMITIVE_ARRAY(Types.BYTE));
 
         String planJson = new ObjectMapper().writeValueAsString(TEST_AGENT_PLAN);
-        assertThatThrownBy(() -> CompileUtils.connectToAgent(inputDataStream, planJson))
+        assertThatThrownBy(() -> CompileUtils.connectToAgent(inputDataStream, planJson, null, null))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("only supports PyFlink input values")
                 .hasMessageContaining("raw byte-array");
@@ -531,11 +534,25 @@ public class CompileUtilsTest {
                 createPythonInputStream(PickledByteArrayTypeInfo.PICKLED_BYTE_ARRAY_TYPE_INFO);
 
         String planJson = new ObjectMapper().writeValueAsString(TEST_AGENT_PLAN);
-        DataStream<byte[]> output = CompileUtils.connectToAgent(inputDataStream, planJson);
+        DataStream<byte[]> output =
+                CompileUtils.connectToAgent(inputDataStream, planJson, null, null);
 
         assertThat(output.getType()).isEqualTo(Types.PRIMITIVE_ARRAY(Types.BYTE));
         assertThat(output.getTransformation().getInputs())
                 .containsExactly(inputDataStream.getTransformation());
+    }
+
+    @Test
+    void pythonOutputDeclarationSetsOperatorTypeAndUid() throws Exception {
+        KeyedStream<Row, Row> input = pickledPythonInput();
+        String planJson = new ObjectMapper().writeValueAsString(TEST_AGENT_PLAN);
+        DataStream<Integer> output =
+                CompileUtils.connectToAgent(input, planJson, Types.INT, "typed-agent");
+
+        assertThat(output.getType()).isEqualTo(Types.INT);
+        assertThat(output.getTransformation().getUid()).isEqualTo("typed-agent");
+        assertThat(output.getTransformation().getInputs())
+                .containsExactly(input.getTransformation());
     }
 
     @Test

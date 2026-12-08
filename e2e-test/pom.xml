@@ -56,6 +56,7 @@ under the License.
     </dependencies>
 
     <modules>
+        <module>flink-agents-external-subagent-test-fixtures</module>
         <module>flink-agents-end-to-end-tests-agent-plan-compatibility</module>
         <module>flink-agents-end-to-end-tests-integration</module>
         <module>flink-agents-end-to-end-tests-resource-cross-language</module>

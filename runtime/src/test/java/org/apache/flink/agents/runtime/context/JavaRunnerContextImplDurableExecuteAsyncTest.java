@@ -29,6 +29,7 @@ import org.apache.flink.agents.api.context.DurableFuture;
 import org.apache.flink.agents.api.context.Outcome;
 import org.apache.flink.agents.api.context.RunnerContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
+import org.apache.flink.agents.api.subagent.BaseDeferredSubagentSetup;
 import org.apache.flink.agents.api.subagent.SubagentCall;
 import org.apache.flink.agents.api.subagent.SubagentResult;
 import org.apache.flink.agents.plan.AgentPlan;
@@ -42,7 +43,7 @@ import org.apache.flink.agents.runtime.async.AsyncExecutorThreadFactory;
 import org.apache.flink.agents.runtime.async.ContinuationActionExecutor;
 import org.apache.flink.agents.runtime.async.ContinuationContext;
 import org.apache.flink.agents.runtime.metrics.FlinkAgentsMetricGroupImpl;
-import org.apache.flink.agents.runtime.subagent.BaseDeferredSubagentSetup;
+import org.apache.flink.agents.runtime.subagent.SubagentExecutor;
 import org.apache.flink.api.common.serialization.SerializerConfigImpl;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.runtime.metrics.groups.UnregisteredMetricGroups;
@@ -113,7 +114,9 @@ class JavaRunnerContextImplDurableExecuteAsyncTest {
         RecoveryDeferredSetup setup = new RecoveryDeferredSetup();
         try (var executor = new InspectingContinuationActionExecutor()) {
             JavaRunnerContextImpl context = createContext(state, executor);
-            var future = setup.submit(context, "prompt", "session", "call");
+            var future =
+                    SubagentExecutor.create(setup, "test")
+                            .submit(context, "prompt", "session", "call");
             assertEquals(0, setup.preparations);
             SubagentResult result = future.await();
             assertEquals(pending ? "reconciled" : "called", result.getResult());
@@ -126,7 +129,10 @@ class JavaRunnerContextImplDurableExecuteAsyncTest {
 
             ActionState restored = ActionStateSerde.deserialize(ActionStateSerde.serialize(state));
             JavaRunnerContextImpl recovered = createContext(restored, executor);
-            SubagentResult replayed = setup.submit(recovered, "prompt", "session", "call").await();
+            SubagentResult replayed =
+                    SubagentExecutor.create(setup, "test")
+                            .submit(recovered, "prompt", "session", "call")
+                            .await();
             assertTrue(replayed.isSuccess());
             assertEquals(result.getResult(), replayed.getResult());
             assertEquals(1, setup.preparations);
@@ -148,7 +154,7 @@ class JavaRunnerContextImplDurableExecuteAsyncTest {
         }
 
         @Override
-        protected SubagentCall prepare(
+        public SubagentCall prepare(
                 RunnerContext ctx, Object prompt, String sessionId, String callId) {
             preparations++;
             return new SubagentCall() {

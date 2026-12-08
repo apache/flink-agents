@@ -44,7 +44,7 @@ snapshot, mirrored from `tools/install.sh`, is:
 | Component | Installer-supported versions | New-project choices | Recommended choice |
 |---|---|---|---|
 | Flink Agents | `0.3.0`, `0.2.1`, `0.2.0`, `0.1.1`, `0.1.0` | `0.3.0`, `0.2.1`, `0.1.1` | `0.3.0` |
-| Flink | `2.2.1`, `2.1.3`, `2.0.2`, `1.20.5` | `2.2.1`, `2.1.3`, `2.0.2`, `1.20.5` | `2.2.1` |
+| Flink | `2.2.1`, `2.1.3`, `2.0.2`, `1.20.6` | `2.2.1`, `2.1.3`, `2.0.2`, `1.20.6` | `2.2.1` |
 
 For a new project, offer only the highest supported patch in each Flink Agents
 minor line. Older patches such as `0.2.0` and `0.1.0` remain valid when an existing

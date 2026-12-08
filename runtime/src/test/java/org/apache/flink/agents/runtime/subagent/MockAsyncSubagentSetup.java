@@ -21,6 +21,7 @@ package org.apache.flink.agents.runtime.subagent;
 import org.apache.flink.agents.api.context.DurableCallable;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
+import org.apache.flink.agents.api.subagent.BaseAsyncSubagentSetup;
 import org.apache.flink.agents.api.subagent.SubagentResult;
 
 import javax.annotation.Nullable;
@@ -34,7 +35,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * Example integration of {@link BaseAsyncSubagentSetup}: an in-memory asynchronous agent service.
  * Demonstrates that an integration only supplies the transport primitives — {@link
  * #callSubmitRequest}, {@link #callQueryStatus} and {@link #callFetchResult} — plus the optional
- * cancel hook; all durable composition and recovery knowledge stays in the base. Counters let tests
+ * cancel hook; durable composition and replay scheduling stay in the runtime. Counters let tests
  * assert how many times each endpoint was hit.
  */
 public class MockAsyncSubagentSetup extends BaseAsyncSubagentSetup {
@@ -105,7 +106,7 @@ public class MockAsyncSubagentSetup extends BaseAsyncSubagentSetup {
     }
 
     @Override
-    protected void callSubmitRequest(String sessionId, String callId, Object prompt) {
+    public void callSubmitRequest(String sessionId, String callId, Object prompt) {
         POST_COUNT.incrementAndGet();
         if (failOnPost) {
             throw new IllegalStateException("post failed");
@@ -114,7 +115,7 @@ public class MockAsyncSubagentSetup extends BaseAsyncSubagentSetup {
     }
 
     @Override
-    protected RunStatus callQueryStatus(String sessionId, String callId) {
+    public RunStatus callQueryStatus(String sessionId, String callId) {
         STATUS_QUERY_COUNT.incrementAndGet();
         Run run = runs.get(sessionId + "#" + callId);
         if (run == null) {
@@ -128,7 +129,7 @@ public class MockAsyncSubagentSetup extends BaseAsyncSubagentSetup {
     }
 
     @Override
-    protected SubagentResult callFetchResult(String sessionId, String callId) {
+    public SubagentResult callFetchResult(String sessionId, String callId) {
         FETCH_COUNT.incrementAndGet();
         Run run = runs.get(sessionId + "#" + callId);
         if (run == null) {
@@ -138,7 +139,7 @@ public class MockAsyncSubagentSetup extends BaseAsyncSubagentSetup {
     }
 
     @Override
-    protected void callCancelRequest(String sessionId, String callId) {
+    public void callCancelRequest(String sessionId, String callId) {
         CANCEL_COUNT.incrementAndGet();
     }
 
@@ -175,11 +176,12 @@ public class MockAsyncSubagentSetup extends BaseAsyncSubagentSetup {
     /** Exposes the pub durable call for unit-style POST and reconciler assertions. */
     public DurableCallable<Void> submitRequestForTest(
             Object prompt, String sessionId, String callId) {
-        return submitRequest(null, sessionId, callId, prompt);
+        return new AsyncSubagentExecutor(this, "test")
+                .submitRequest(null, sessionId, callId, prompt);
     }
 
     /** Exposes the await durable call for unit-style assertions. */
     public DurableCallable<SubagentResult> awaitResultForTest(String sessionId, String callId) {
-        return awaitResult(null, sessionId, callId);
+        return new AsyncSubagentExecutor(this, "test").awaitResult(null, sessionId, callId);
     }
 }

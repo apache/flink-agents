@@ -138,6 +138,9 @@ def test_rule_selection_fallback_order_and_retry_exhaustion(chat_async):
         "fallback_enabled": True,
         "fallback_attempted": True,
         "fallback_models_tried": ["small", "last"],
+        "escalation_attempted": False,
+        "escalations": [],
+        "escalated_tokens": 0,
         "metadata": {},
         "reason": "matched rule: code",
     }

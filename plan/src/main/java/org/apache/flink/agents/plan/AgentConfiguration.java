@@ -24,6 +24,8 @@ import org.apache.flink.agents.api.configuration.DurationUtils;
 import org.apache.flink.agents.api.logger.TraceLogTarget;
 import org.apache.flink.configuration.ConfigurationUtils;
 
+import javax.annotation.Nullable;
+
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
@@ -156,8 +158,13 @@ public class AgentConfiguration implements Configuration {
     }
 
     @Override
-    @SuppressWarnings("unchecked")
     public <T> T get(ConfigOption<T> option) {
+        return option.validate(readValue(option));
+    }
+
+    @SuppressWarnings("unchecked")
+    @Nullable
+    private <T> T readValue(ConfigOption<T> option) {
         if (AgentConfigOptions.TRACE_LOG_TARGETS.equals(option)) {
             return (T)
                     TraceLogTarget.parseTargets(
