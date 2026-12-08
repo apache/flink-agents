@@ -283,6 +283,12 @@ def prompt(func: Callable) -> Callable:
     return func
 
 
+def hook(func: Callable) -> Callable:
+    """Declare a named hook resource on an agent static method."""
+    func._is_hook = True
+    return func
+
+
 @stable(since=V1_0_0)
 def mcp_server(func: Callable) -> Callable:
     """Decorator for marking a function declaring a MCP server.
