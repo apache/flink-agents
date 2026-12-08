@@ -54,7 +54,6 @@ import java.util.concurrent.Executors;
  *
  * <ul>
  *   <li><b>region</b> (optional): AWS region, defaults to us-east-1
- *   <li><b>model</b> (optional): default model ID, defaults to amazon.titan-embed-text-v2:0
  *   <li><b>embed_concurrency</b> (optional): thread pool size for parallel embedding (default: 4)
  * </ul>
  *
@@ -65,7 +64,6 @@ import java.util.concurrent.Executors;
  * public static ResourceDescriptor bedrockEmbedding() {
  *     return ResourceDescriptor.Builder.newBuilder(BedrockEmbeddingModelConnection.class.getName())
  *             .addInitialArgument("region", "us-east-1")
- *             .addInitialArgument("model", "amazon.titan-embed-text-v2:0")
  *             .addInitialArgument("embed_concurrency", 8)
  *             .build();
  * }
@@ -74,10 +72,8 @@ import java.util.concurrent.Executors;
 public class BedrockEmbeddingModelConnection extends BaseEmbeddingModelConnection {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
-    private static final String DEFAULT_MODEL = "amazon.titan-embed-text-v2:0";
 
     private final BedrockRuntimeClient client;
-    private final String defaultModel;
     private final ExecutorService embedPool;
     private final RetryExecutor retryExecutor;
 
@@ -85,7 +81,6 @@ public class BedrockEmbeddingModelConnection extends BaseEmbeddingModelConnectio
             ResourceDescriptor descriptor, ResourceContext resourceContext) {
         super(descriptor, resourceContext);
         this.client = createClient(resolveRegion(descriptor));
-        this.defaultModel = resolveDefaultModel(descriptor);
         this.embedPool = Executors.newFixedThreadPool(resolveEmbedConcurrency(descriptor));
         this.retryExecutor = createRetryExecutor(descriptor);
     }
@@ -95,11 +90,9 @@ public class BedrockEmbeddingModelConnection extends BaseEmbeddingModelConnectio
             ResourceContext resourceContext,
             BedrockRuntimeClient client,
             ExecutorService embedPool,
-            RetryExecutor retryExecutor,
-            String defaultModel) {
+            RetryExecutor retryExecutor) {
         super(descriptor, resourceContext);
         this.client = client;
-        this.defaultModel = defaultModel;
         this.embedPool = embedPool;
         this.retryExecutor = retryExecutor;
     }
@@ -119,11 +112,6 @@ public class BedrockEmbeddingModelConnection extends BaseEmbeddingModelConnectio
         return region;
     }
 
-    private static String resolveDefaultModel(ResourceDescriptor descriptor) {
-        String model = descriptor.getArgument("model");
-        return (model != null && !model.isBlank()) ? model : DEFAULT_MODEL;
-    }
-
     private static int resolveEmbedConcurrency(ResourceDescriptor descriptor) {
         Integer concurrency = descriptor.getArgument("embed_concurrency");
         return concurrency != null ? concurrency : 4;
@@ -138,8 +126,8 @@ public class BedrockEmbeddingModelConnection extends BaseEmbeddingModelConnectio
                 .build();
     }
 
-    private EmbeddingResult<float[]> embedText(String text, Map<String, Object> parameters) {
-        String model = (String) parameters.getOrDefault("model", defaultModel);
+    private EmbeddingResult<float[]> embedText(
+            String text, String model, Map<String, Object> parameters) {
         Integer dimensions = (Integer) parameters.get("dimensions");
 
         ObjectNode body = MAPPER.createObjectNode();
@@ -191,16 +179,28 @@ public class BedrockEmbeddingModelConnection extends BaseEmbeddingModelConnectio
                 || msg.contains("503");
     }
 
+    /**
+     * {@inheritDoc}
+     *
+     * <p>The parameters must include a non-blank string named {@code model}. Default models are
+     * supplied by the setup.
+     */
     @Override
     public EmbeddingResult<List<float[]>> embed(
             List<? extends DataContentBlock> blocks, Map<String, Object> parameters) {
         List<String> texts =
                 EmbeddingModelUtils.requireTextInputs(blocks, "BedrockEmbeddingModelConnection");
+        Object value = parameters.get("model");
+        if (!(value instanceof String) || ((String) value).isBlank()) {
+            throw new IllegalArgumentException(
+                    "Bedrock embedding requires a non-empty 'model' in the call parameters.");
+        }
+        String model = (String) value;
         if (texts.size() <= 1) {
             List<float[]> results = new ArrayList<>(texts.size());
             EmbeddingTokenUsage totalUsage = null;
             for (String text : texts) {
-                EmbeddingResult<float[]> result = embedText(text, parameters);
+                EmbeddingResult<float[]> result = embedText(text, model, parameters);
                 results.add(result.getEmbeddings());
                 totalUsage = mergeUsage(totalUsage, result.getTokenUsage());
             }
@@ -212,7 +212,8 @@ public class BedrockEmbeddingModelConnection extends BaseEmbeddingModelConnectio
                         .map(
                                 text ->
                                         CompletableFuture.supplyAsync(
-                                                () -> embedText(text, parameters), embedPool))
+                                                () -> embedText(text, model, parameters),
+                                                embedPool))
                         .toArray(CompletableFuture[]::new);
         CompletableFuture.allOf(futures).join();
         List<float[]> results = new ArrayList<>(texts.size());

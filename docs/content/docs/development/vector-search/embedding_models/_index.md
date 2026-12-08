@@ -90,6 +90,10 @@ The **`@embedding_model_setup`** decorator/ **`@EmbeddingModelSetup`** annotatio
 This references an embedding model connection and adds embed-specific configuration like model and dimensions.
 An empty or whitespace-only `model` is rejected when the setup is created.
 
+Configure `model` on the setup. You can omit it if the provider supplies a default;
+see [Built-in Embedding Model Providers]({{< ref "docs/development/vector-search/embedding_models/providers" >}})
+for details.
+
 {{< tabs "Declare an embedding model setup" >}}
 
 {{< tab "Python" >}}

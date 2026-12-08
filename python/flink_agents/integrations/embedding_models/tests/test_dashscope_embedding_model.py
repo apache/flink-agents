@@ -201,7 +201,7 @@ def test_batch_text_embedding_usage(
     output = {"embeddings": [{"embedding": [0.1]}, {"embedding": [0.2]}]}
     responses.append(httpx.Response(200, json={"output": output, "usage": usage}))
 
-    result = connection.embed(["Text one", "Text two"])
+    result = connection.embed(["Text one", "Text two"], model=test_model)
 
     assert result.embeddings == [[0.1], [0.2]]
     assert result.token_usage == expected
@@ -224,7 +224,7 @@ def test_dashscope_embedding_error_handling(
     with pytest.raises(
         RuntimeError, match=f"DashScope {provider} call failed: .*Rate limit"
     ) as error:
-        connection.embed("Test text", api_type=api_type)
+        connection.embed("Test text", api_type=api_type, model=test_model)
     assert isinstance(error.value.__cause__, DashScopeError)
 
 
@@ -255,7 +255,7 @@ def test_dashscope_embedding_rejects_invalid_content_before_request(
 ) -> None:
     requests, _ = http_calls
     with pytest.raises(TypeError, match=error):
-        connection.embed(content, api_type=api_type)
+        connection.embed(content, api_type=api_type, model=test_model)
     assert not requests
 
 
@@ -272,6 +272,62 @@ def multimodal_embedding(
     )
     setup.open()
     return setup
+
+
+@pytest.mark.parametrize("api_type", ["text", "multimodal"])
+@pytest.mark.parametrize(
+    "model_options", [{}, {"model": None}, {"model": " custom-model "}]
+)
+def test_setup_model_and_override_reach_request(
+    connection: DashScopeEmbeddingModelConnection,
+    http_calls,
+    api_type: str,
+    model_options: dict,
+) -> None:
+    requests, responses = http_calls
+    setup = DashScopeEmbeddingModelSetup(
+        connection="conn",
+        resource_context=_make_ctx(lambda *_: connection),
+        api_type=api_type,
+        **model_options,
+    )
+    setup.open()
+    for overrides in [{}, {"model": "override-model"}]:
+        responses.append(
+            httpx.Response(
+                200, json={"output": {"embeddings": [{"index": 0, "embedding": [0.1]}]}}
+            )
+        )
+        setup.embed("first", **overrides)
+        assert json.loads(requests[-1].content)["model"] == overrides.get(
+            "model", setup.model
+        )
+
+
+@pytest.mark.parametrize("api_type", ["text", "multimodal"])
+@pytest.mark.parametrize(
+    "model_options",
+    [{}, {"model": None}, {"model": ""}, {"model": "   "}, {"model": 42}],
+)
+def test_connection_requires_valid_model_before_request(
+    connection: DashScopeEmbeddingModelConnection,
+    http_calls,
+    api_type: str,
+    model_options: dict,
+) -> None:
+    requests, _ = http_calls
+    setup = DashScopeEmbeddingModelSetup(
+        connection="conn",
+        resource_context=_make_ctx(lambda *_: connection),
+        api_type=api_type,
+    )
+    setup.open()
+    with pytest.raises(ValueError, match="non-empty 'model'"):
+        connection.embed("first", api_type=api_type, **model_options)
+    if model_options:
+        with pytest.raises(ValueError, match="non-empty 'model'"):
+            setup.embed("first", **model_options)
+    assert not requests
 
 
 def test_dashscope_multimodal_embedding_returns_one_ordered_vector_per_input(
@@ -350,7 +406,7 @@ def test_embedding_rejects_missing_or_empty_vector(
     entry = {"index": 0, **vector}
     responses.append(httpx.Response(200, json={"output": {"embeddings": [entry]}}))
     with pytest.raises(RuntimeError, match="missing an embedding vector"):
-        connection.embed("first", api_type=api_type)
+        connection.embed("first", api_type=api_type, model=test_model)
 
 
 @pytest.mark.parametrize("api_type", ["text", "multimodal"])
@@ -358,7 +414,7 @@ def test_empty_embedding_batch_needs_no_request(
     connection: DashScopeEmbeddingModelConnection, http_calls, api_type
 ) -> None:
     requests, _ = http_calls
-    result = connection.embed([], api_type=api_type)
+    result = connection.embed([], api_type=api_type, model=test_model)
     assert result.embeddings == []
     assert result.token_usage is None
     assert not requests
@@ -374,7 +430,7 @@ def test_text_embedding_restores_input_order(
         {"text_index": 0, "embedding": [0.1]},
     ]
     responses.append(httpx.Response(200, json={"output": {"embeddings": entries}}))
-    result = connection.embed(["first", "second", "third"])
+    result = connection.embed(["first", "second", "third"], model=test_model)
     assert result.embeddings == [[0.1], [0.2], [0.3]]
 
 
@@ -394,7 +450,7 @@ def test_text_embedding_rejects_results_that_cannot_be_mapped_to_inputs(
     entries = [{**entry, "embedding": [0.1]} for entry in indices]
     responses.append(httpx.Response(200, json={"output": {"embeddings": entries}}))
     with pytest.raises(RuntimeError, match=error):
-        connection.embed(content)
+        connection.embed(content, model=test_model)
 
 
 @pytest.mark.parametrize(
@@ -452,7 +508,9 @@ def test_request_timeout_reaches_sdk_transport(
     requests, responses = http_calls
     responses.append(httpx.Response(200, json={"output": output}))
     try:
-        result = connection.embed("Hello", api_type=api_type, **call_options)
+        result = connection.embed(
+            "Hello", api_type=api_type, **call_options, model=test_model
+        )
         assert result.embeddings == [1.0]
         [request] = requests
         assert set(request.extensions["timeout"].values()) == {expected}
@@ -473,5 +531,5 @@ def test_embedding_rejects_unsupported_options_before_request(
 ) -> None:
     requests, _ = http_calls
     with pytest.raises(ValueError, match=error):
-        connection.embed("Hello", api_type=api_type, **options)
+        connection.embed("Hello", api_type=api_type, **options, model=test_model)
     assert not requests

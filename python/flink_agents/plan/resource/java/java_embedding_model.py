@@ -17,7 +17,6 @@
 #################################################################################
 from typing import Any, Dict
 
-from pydantic import field_validator
 from typing_extensions import override
 
 from flink_agents.api.chat_message import MediaBlock, TextBlock
@@ -119,13 +118,6 @@ class JavaEmbeddingModelSetup(BaseEmbeddingModelSetup):
     _j_resource: Any
     _j_resource_adapter: JavaResourceAdapter
 
-    @field_validator("model")
-    @classmethod
-    def _reject_blank_model(cls, value: str) -> str:
-        # Overrides the base check by name: an omitted model arrives here as "" and
-        # the Java side chooses the model; a blank one was already rejected in Java.
-        return value
-
     def __init__(
         self, j_resource: Any, j_resource_adapter: JavaResourceAdapter, **kwargs: Any
     ) -> None:
@@ -136,10 +128,9 @@ class JavaEmbeddingModelSetup(BaseEmbeddingModelSetup):
             j_resource_adapter: The Java resource adapter for method invocation
             **kwargs: Additional keyword arguments
         """
-        # connection,model are required parameters for BaseEmbeddingModelSetup
         connection = kwargs.pop("connection", "")
-        model = kwargs.pop("model", "")
-        super().__init__(connection=connection, model=model, **kwargs)
+        kwargs["model"] = j_resource.getModel()
+        super().__init__(connection=connection, **kwargs)
 
         self._j_resource = j_resource
         self._j_resource_adapter = j_resource_adapter

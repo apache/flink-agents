@@ -36,6 +36,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
 import org.mockito.MockedConstruction;
 
 import java.util.HashMap;
@@ -50,7 +51,6 @@ class OllamaEmbeddingModelConnectionTest {
     private static ResourceDescriptor buildDescriptor() {
         return ResourceDescriptor.Builder.newBuilder(OllamaEmbeddingModelConnection.class.getName())
                 .addInitialArgument("host", "http://localhost:11434")
-                .addInitialArgument("model", "nomic-embed-text")
                 .build();
     }
 
@@ -129,10 +129,12 @@ class OllamaEmbeddingModelConnectionTest {
             Ollama client = clients.constructed().get(0);
             when(client.embed(any(OllamaEmbedRequest.class))).thenReturn(single, batch);
 
-            EmbeddingResult<float[]> singleResult = connection.embed("first", Map.of());
+            EmbeddingResult<float[]> singleResult =
+                    connection.embed("first", Map.of("model", "nomic-embed-text"));
             EmbeddingResult<List<float[]>> batchResult =
                     connection.embed(
-                            List.of(new TextBlock("first"), new TextBlock("second")), Map.of());
+                            List.of(new TextBlock("first"), new TextBlock("second")),
+                            Map.of("model", "nomic-embed-text"));
 
             assertArrayEquals(new float[] {0.1f, 0.2f}, singleResult.getEmbeddings());
             assertEquals(2, batchResult.getEmbeddings().size());
@@ -146,6 +148,73 @@ class OllamaEmbeddingModelConnectionTest {
                 assertEquals(expected, result.getTokenUsage().getTotalTokens());
             }
             verify(client, times(2)).embed(any(OllamaEmbedRequest.class));
+        }
+    }
+
+    @Test
+    void testSetupModelAndPerCallOverrideReachRequest() throws Exception {
+        try (MockedConstruction<Ollama> clients = mockConstruction(Ollama.class)) {
+            OllamaEmbeddingModelConnection connection =
+                    new OllamaEmbeddingModelConnection(buildDescriptor(), dummyResource);
+            Ollama client = clients.constructed().get(0);
+            when(client.embed(any(OllamaEmbedRequest.class)))
+                    .thenReturn(
+                            new ObjectMapper()
+                                    .readValue(
+                                            "{\"embeddings\":[[0.1]]}", OllamaEmbedResult.class));
+            ResourceContext context = TestResourceContexts.fromGetResource((a, b) -> connection);
+            for (Map<String, Object> arguments :
+                    List.of(
+                            Map.<String, Object>of("connection", "conn"),
+                            Map.<String, Object>of(
+                                    "connection", "conn", "model", " custom-model "))) {
+                OllamaEmbeddingModelSetup setup =
+                        new OllamaEmbeddingModelSetup(
+                                new ResourceDescriptor(
+                                        OllamaEmbeddingModelSetup.class.getName(), arguments),
+                                context);
+                setup.open();
+                setup.embed("first");
+                setup.embed("second", Map.of("model", "override-model"));
+            }
+            ArgumentCaptor<OllamaEmbedRequest> requests =
+                    ArgumentCaptor.forClass(OllamaEmbedRequest.class);
+            verify(client, times(4)).embed(requests.capture());
+            assertEquals(
+                    List.of(
+                            "nomic-embed-text",
+                            "override-model",
+                            " custom-model ",
+                            "override-model"),
+                    requests.getAllValues().stream()
+                            .map(OllamaEmbedRequest::getModel)
+                            .collect(java.util.stream.Collectors.toList()));
+            verify(client).pullModel("nomic-embed-text");
+            verify(client).pullModel(" custom-model ");
+            verify(client, times(2)).pullModel("override-model");
+        }
+    }
+
+    @Test
+    void testInvalidCallModelsFailBeforePullingModel() throws Exception {
+        try (MockedConstruction<Ollama> clients = mockConstruction(Ollama.class)) {
+            OllamaEmbeddingModelConnection connection =
+                    new OllamaEmbeddingModelConnection(buildDescriptor(), dummyResource);
+            OllamaEmbeddingModelSetup setup =
+                    new OllamaEmbeddingModelSetup(
+                            new ResourceDescriptor(
+                                    OllamaEmbeddingModelSetup.class.getName(),
+                                    Map.of("connection", "conn")),
+                            TestResourceContexts.fromGetResource((a, b) -> connection));
+            setup.open();
+            for (Object model : new Object[] {null, "", "   ", 42}) {
+                Map<String, Object> params = new HashMap<>();
+                params.put("model", model);
+                assertThrows(IllegalArgumentException.class, () -> connection.embed("one", params));
+                assertThrows(IllegalArgumentException.class, () -> setup.embed("one", params));
+            }
+            assertThrows(IllegalArgumentException.class, () -> connection.embed("one", Map.of()));
+            verifyNoInteractions(clients.constructed().get(0));
         }
     }
 }
