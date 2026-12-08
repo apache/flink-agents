@@ -50,21 +50,23 @@ import java.util.Map;
  * }</pre>
  */
 public class BedrockEmbeddingModelSetup extends BaseEmbeddingModelSetup {
+    private static final String DEFAULT_MODEL = "amazon.titan-embed-text-v2:0";
 
     private final Integer dimensions;
 
     public BedrockEmbeddingModelSetup(
             ResourceDescriptor descriptor, ResourceContext resourceContext) {
         super(descriptor, resourceContext);
+        if (model == null) {
+            model = DEFAULT_MODEL;
+        }
         this.dimensions = descriptor.getArgument("dimensions");
     }
 
     @Override
     public Map<String, Object> getParameters() {
         Map<String, Object> params = new HashMap<>();
-        if (model != null) {
-            params.put("model", model);
-        }
+        params.put("model", model);
         if (dimensions != null) {
             params.put("dimensions", dimensions);
         }

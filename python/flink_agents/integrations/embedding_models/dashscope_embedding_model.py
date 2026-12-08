@@ -158,7 +158,11 @@ class DashScopeEmbeddingModelConnection(
     def embed(
         self, content: EmbeddingContent, **kwargs: Any
     ) -> EmbeddingResult[list[float] | list[list[float]]]:
-        """Generate embeddings and return DashScope token usage when available."""
+        """Generate embeddings and return DashScope token usage when available.
+
+        The ``model`` keyword argument must be a non-blank string.
+        Default models are supplied by the setup.
+        """
         api_type = kwargs.pop("api_type", "text")
         if api_type not in get_args(_DashScopeApiType):
             msg = "DashScope embedding api_type must be 'text' or 'multimodal'"
@@ -179,8 +183,10 @@ class DashScopeEmbeddingModelConnection(
         provider = (
             "DashScope MultiModalEmbedding" if multimodal else "DashScope TextEmbedding"
         )
-        default_model = DEFAULT_MULTIMODAL_MODEL if multimodal else DEFAULT_MODEL
-        model = kwargs.pop("model", default_model)
+        model = kwargs.pop("model", None)
+        if not isinstance(model, str) or not model.strip():
+            msg = "DashScope embedding requires a non-empty 'model' in the call parameters."
+            raise ValueError(msg)
         named = _MULTIMODAL_PARAMETERS if multimodal else _TEXT_PARAMETERS
         sdk_parameters = {name: kwargs.pop(name) for name in named if name in kwargs}
         sdk_input: str | Sequence[str] | list[dict[str, str]]
@@ -290,8 +296,6 @@ class DashScopeEmbeddingModelSetup(BaseEmbeddingModelSetup):
         **kwargs: Any,
     ) -> None:
         """Init method."""
-        if additional_kwargs is None:
-            additional_kwargs = {}
         if model is None:
             model = (
                 DEFAULT_MULTIMODAL_MODEL if api_type == "multimodal" else DEFAULT_MODEL
@@ -302,7 +306,7 @@ class DashScopeEmbeddingModelSetup(BaseEmbeddingModelSetup):
             api_type=api_type,
             text_type=text_type,
             dimension=dimension,
-            additional_kwargs=additional_kwargs,
+            additional_kwargs=additional_kwargs or {},
             **kwargs,
         )
 

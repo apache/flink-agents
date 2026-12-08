@@ -40,6 +40,9 @@ class _JavaResource:
     def setMetricGroup(self, metric_group: Any) -> None:
         self.metric_group = metric_group
 
+    def getModel(self) -> str:
+        return "model"
+
 
 class _PythonResource:
     def __init__(self) -> None:

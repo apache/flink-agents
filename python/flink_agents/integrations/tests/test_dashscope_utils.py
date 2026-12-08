@@ -15,6 +15,7 @@
 #  See the License for the specific language governing permissions and
 # limitations under the License.
 #################################################################################
+from functools import partial
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 from unittest.mock import Mock
@@ -187,7 +188,9 @@ def test_dashscope_connection_lifetime(
                         200, json={"output": {"embeddings": [{"embedding": [0.5]}]}}
                     )
                 )
-                assert connection.embed("hi").embeddings == [0.5]
+                assert connection.embed("hi", model="text-embedding-v4").embeddings == [
+                    0.5
+                ]
         (client,) = clients
         assert client.config.region == "cn-beijing"
         assert client.config.protocol == "native"
@@ -228,7 +231,8 @@ def test_dashscope_native_http_failure_is_not_retried(
         if isinstance(connection, DashScopeChatModelConnection):
             invoke, payload = connection.chat, [ChatMessage.user("hi")]
         else:
-            invoke, payload = connection.embed, "hi"
+            invoke = partial(connection.embed, model="text-embedding-v4")
+            payload = "hi"
         with pytest.raises(expected) as exc_info:
             invoke(payload)
         send.assert_called_once()
@@ -259,7 +263,8 @@ def test_dashscope_unknown_service_error_preserves_message_and_cause(
         if isinstance(connection, DashScopeChatModelConnection):
             invoke, payload = connection.chat, [ChatMessage.user("Hello")]
         else:
-            invoke, payload = connection.embed, "Hello"
+            invoke = partial(connection.embed, model="text-embedding-v4")
+            payload = "Hello"
         with pytest.raises(RuntimeError, match="Quota unavailable") as err:
             invoke(payload)
         assert isinstance(err.value.__cause__, DashScopeError)
@@ -296,7 +301,8 @@ def test_invalid_request_timeout_fails_before_request(
     if isinstance(connection, DashScopeChatModelConnection):
         invoke, payload = connection.chat, [ChatMessage.user("Hello")]
     else:
-        invoke, payload = connection.embed, "Hello"
+        invoke = partial(connection.embed, model="text-embedding-v4")
+        payload = "Hello"
     with pytest.raises(ValueError, match="request_timeout"):
         invoke(payload, request_timeout=timeout)
     assert not http_calls[0]

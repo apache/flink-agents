@@ -105,7 +105,7 @@ class BaseEmbeddingModelConnection(Resource, ABC):
         Args:
             content: A string or data content block, or a batch of independent inputs.
                 The selected model determines which media it accepts.
-            **kwargs: Additional parameters passed to the embedding model.
+            **kwargs: Provider-specific parameters passed to the embedding service.
 
         Returns:
             A result containing one vector for a single input, or a list of vectors
@@ -120,7 +120,8 @@ class BaseEmbeddingModelSetup(Resource, ABC):
     - Connection to embedding model service (connection)
     - Model name (model)
 
-    Provides the embedding interface with setup defaults.
+    Each setup must have a model. Concrete implementations may use a default
+    when the user does not specify one.
     """
 
     connection: str | BaseEmbeddingModelConnection = Field(
@@ -170,7 +171,8 @@ class BaseEmbeddingModelSetup(Resource, ABC):
 
         Args:
             content: A string or data content block, or a batch of independent inputs.
-            **kwargs: Additional parameters passed to the embedding model.
+            **kwargs: Optional overrides of this setup's settings for this call,
+                such as model.
 
         Returns:
             A result containing one vector for a single input, or a list of vectors

@@ -17,6 +17,7 @@
 """Deterministic providers for the real embedding result bridge test."""
 
 from typing import Any
+from unittest.mock import MagicMock
 
 from flink_agents.api.chat_message import ImageBlock, MediaBlock, TextBlock
 from flink_agents.api.embedding_models.embedding_model import (
@@ -25,6 +26,13 @@ from flink_agents.api.embedding_models.embedding_model import (
     EmbeddingContent,
     EmbeddingResult,
     EmbeddingTokenUsage,
+)
+from flink_agents.api.resource_context import ResourceContext
+from flink_agents.integrations.embedding_models.dashscope_embedding_model import (
+    DashScopeEmbeddingModelSetup,
+)
+from flink_agents.integrations.embedding_models.local.ollama_embedding_model import (
+    OllamaEmbeddingModelSetup,
 )
 from flink_agents.plan.resource.java.java_embedding_model import (
     JavaEmbeddingModelConnection,
@@ -72,6 +80,8 @@ def check_java_model(resource: Any, adapter: Any, setup: bool) -> bool:
     """Exercise actual JNI overload dispatch and result conversion in Python."""
     wrapper = JavaEmbeddingModelSetup if setup else JavaEmbeddingModelConnection
     model = wrapper(resource, JavaResourceAdapterImpl(adapter))
+    if setup:
+        assert model.model == "fixture"
     image = ImageBlock.from_base64("image/png", "aGk=")
     cases = [
         ("abc", [3.0]),
@@ -89,4 +99,40 @@ def check_java_model(resource: Any, adapter: Any, setup: bool) -> bool:
             assert result.token_usage == (
                 EmbeddingTokenUsage(7, 9) if report_usage else None
             )
+    return True
+
+
+class ModelNameConnection(BaseEmbeddingModelConnection):
+    """Expose the selected model through a deterministic vector."""
+
+    def embed(self, content: EmbeddingContent, **kwargs: Any) -> EmbeddingResult:
+        vector = [float(len(kwargs["model"]))]
+        single = isinstance(content, str | TextBlock | MediaBlock)
+        return EmbeddingResult(vector if single else [vector for _ in content])
+
+
+def create_default_setup(provider: str, explicit_null: bool) -> BaseEmbeddingModelSetup:
+    """Construct real provider setups for Java-to-Python default resolution."""
+    context = MagicMock(spec=ResourceContext)
+    context.get_resource.return_value = ModelNameConnection()
+    options = {"model": None} if explicit_null else {}
+    if provider == "ollama":
+        return OllamaEmbeddingModelSetup(
+            connection="conn", resource_context=context, **options
+        )
+    return DashScopeEmbeddingModelSetup(
+        connection="conn", resource_context=context, api_type=provider, **options
+    )
+
+
+def check_java_setup_default(resource: Any, adapter: Any) -> bool:
+    """Omitted and null declarations preserve the native Java setup's model."""
+    for options in ({}, {"model": None}):
+        setup = JavaEmbeddingModelSetup(
+            resource, JavaResourceAdapterImpl(adapter), connection="conn", **options
+        )
+        assert setup.model == "nomic-embed-text"
+        assert setup.embed("text").embeddings == [float(len("nomic-embed-text"))]
+        assert setup.embed("text", model="override").embeddings == [8.0]
+        assert setup.model == "nomic-embed-text"
     return True

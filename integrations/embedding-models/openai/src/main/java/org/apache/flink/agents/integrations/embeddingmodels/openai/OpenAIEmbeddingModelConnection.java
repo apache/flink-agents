@@ -314,6 +314,11 @@ public class OpenAIEmbeddingModelConnection extends BaseEmbeddingModelConnection
         return result;
     }
 
+    /**
+     * {@inheritDoc}
+     *
+     * <p>The parameters must include a non-blank string named {@code model}.
+     */
     @Override
     public EmbeddingResult<List<float[]>> embed(
             List<? extends DataContentBlock> blocks, Map<String, Object> parameters) {

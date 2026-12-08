@@ -36,7 +36,6 @@ import java.util.*;
 public class OllamaEmbeddingModelConnection extends BaseEmbeddingModelConnection {
 
     private final Ollama ollamaAPI;
-    private final String defaultModel;
 
     public OllamaEmbeddingModelConnection(
             ResourceDescriptor descriptor, ResourceContext resourceContext) {
@@ -45,20 +44,26 @@ public class OllamaEmbeddingModelConnection extends BaseEmbeddingModelConnection
                 descriptor.getArgument("host") != null
                         ? descriptor.getArgument("host")
                         : "http://localhost:11434";
-        this.defaultModel =
-                descriptor.getArgument("model") != null
-                        ? descriptor.getArgument("model")
-                        : "nomic-embed-text";
-
         this.ollamaAPI = new Ollama(host);
     }
 
+    /**
+     * {@inheritDoc}
+     *
+     * <p>The parameters must include a non-blank string named {@code model}. Default models are
+     * supplied by the setup.
+     */
     @Override
     public EmbeddingResult<List<float[]>> embed(
             List<? extends DataContentBlock> blocks, Map<String, Object> parameters) {
         List<String> texts =
                 EmbeddingModelUtils.requireTextInputs(blocks, "OllamaEmbeddingModelConnection");
-        String model = (String) parameters.getOrDefault("model", defaultModel);
+        Object value = parameters.get("model");
+        if (!(value instanceof String) || ((String) value).isBlank()) {
+            throw new IllegalArgumentException(
+                    "Ollama embedding requires a non-blank 'model' argument.");
+        }
+        String model = (String) value;
 
         try {
             // Pull the model if needed

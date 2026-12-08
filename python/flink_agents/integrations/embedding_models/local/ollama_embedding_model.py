@@ -30,6 +30,7 @@ from flink_agents.api.embedding_models.embedding_model import (
 )
 
 DEFAULT_REQUEST_TIMEOUT = 30.0
+DEFAULT_MODEL = "nomic-embed-text"
 
 
 class OllamaEmbeddingModelConnection(BaseEmbeddingModelConnection):
@@ -84,10 +85,17 @@ class OllamaEmbeddingModelConnection(BaseEmbeddingModelConnection):
     def embed(
         self, content: EmbeddingContent, **kwargs: Any
     ) -> EmbeddingResult[list[float] | list[list[float]]]:
-        """Generate vectors for one text input or an ordered batch."""
+        """Generate vectors for one text input or an ordered batch.
+
+        The ``model`` keyword argument must be a non-blank string.
+        Default models are supplied by the setup.
+        """
         text = _text_embedding_input(content, "Ollama")
         # Extract specific parameters
-        model = kwargs.pop("model")
+        model = kwargs.pop("model", None)
+        if not isinstance(model, str) or not model.strip():
+            msg = "Ollama embedding requires a non-blank 'model' argument."
+            raise ValueError(msg)
         keep_alive = kwargs.pop("keep_alive", None)
         truncate = kwargs.pop("truncate", True)
 
@@ -121,7 +129,7 @@ class OllamaEmbeddingModelSetup(BaseEmbeddingModelSetup):
     connection : str
         Name of the referenced connection. (Inherited from BaseEmbeddingModelSetup)
     model : str
-        Name of the embedding model to use. (Inherited from BaseEmbeddingModelSetup)
+        Name of the embedding model to use (default: nomic-embed-text).
     truncate : bool
         Controls what happens if input text exceeds model's maximum length
         (default: True).
@@ -151,20 +159,20 @@ class OllamaEmbeddingModelSetup(BaseEmbeddingModelSetup):
         self,
         *,
         connection: str,
-        model: str,
+        model: str | None = None,
         truncate: bool = True,
         additional_kwargs: Dict[str, Any] | None = None,
         keep_alive: float | str | None = None,
         **kwargs: Any,
     ) -> None:
         """Init method."""
-        if additional_kwargs is None:
-            additional_kwargs = {}
+        if model is None:
+            model = DEFAULT_MODEL
         super().__init__(
             connection=connection,
             model=model,
             truncate=truncate,
-            additional_kwargs=additional_kwargs,
+            additional_kwargs=additional_kwargs or {},
             keep_alive=keep_alive,
             **kwargs,
         )

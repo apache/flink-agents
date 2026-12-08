@@ -153,7 +153,6 @@ The Amazon Bedrock embedding integration currently has a Java implementation onl
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `region` | String | `"us-east-1"` | AWS region for the Bedrock service |
-| `model` | String | `"amazon.titan-embed-text-v2:0"` | Default embedding model ID |
 | `embed_concurrency` | int | `4` | Thread pool size for parallel batch embedding |
 | `max_retries` | int | `5` | Maximum number of API retry attempts (retries on throttling, 429, 503) |
 
@@ -170,7 +169,7 @@ The Amazon Bedrock embedding integration currently has a Java implementation onl
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `connection` | String | Required | Registered connection Resource name |
-| `model` | String | None | Override the default embedding model from the connection |
+| `model` | String | `"amazon.titan-embed-text-v2:0"` | Embedding model ID; omitted or null uses this setup default |
 | `dimensions` | int | None | Output embedding dimensions: 256, 512, or 1024 |
 
 {{< /tab >}}
@@ -252,7 +251,6 @@ Ollama provides local embedding models that run on your machine, offering privac
 | Parameter | Type   | Default                    | Description                         |
 |-----------|--------|----------------------------|-------------------------------------|
 | `host`    | String | `"http://localhost:11434"` | Ollama server URL                   |
-| `model`   | String | `nomic-embed-text`         | Name of the default embedding model |
 
 {{< /tab >}}
 
@@ -267,10 +265,10 @@ Ollama provides local embedding models that run on your machine, offering privac
 | Parameter           | Type      | Default  | Description                                     |
 |---------------------|-----------|----------|-------------------------------------------------|
 | `connection`        | str       | Required | Registered connection Resource name             |
-| `model`             | str       | Required | Name of the embedding model to use              |
+| `model`             | str       | `"nomic-embed-text"` | Embedding model name; omitted or `None` uses this setup default |
 | `truncate`          | bool      | `True`   | Whether to truncate text exceeding model limits |
 | `keep_alive`        | str/float | `"5m"`   | How long to keep model loaded in memory         |
-| `additional_kwargs` | dict      | `{}`     | Additional Ollama API parameters                |
+| `additional_kwargs` | dict      | `{}`     | Additional Ollama API parameters |
 
 {{< /tab >}}
 
@@ -279,7 +277,7 @@ Ollama provides local embedding models that run on your machine, offering privac
 | Parameter           | Type   | Default  | Description                                                 |
 |---------------------|--------|----------|-------------------------------------------------------------|
 | `connection`        | String | Required | Registered connection Resource name                         |
-| `model`             | String | None     | Overrides the default embedding model from the connection   |
+| `model`             | String | `"nomic-embed-text"` | Embedding model name; omitted or null uses this setup default |
 
 {{< /tab >}}
 

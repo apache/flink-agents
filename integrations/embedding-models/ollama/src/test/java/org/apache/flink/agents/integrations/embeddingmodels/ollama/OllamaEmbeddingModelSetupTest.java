@@ -61,10 +61,16 @@ class OllamaEmbeddingModelSetupTest {
                 .hasMessage("Embedding model setup model must not be blank.");
     }
 
-    @Test
-    @DisplayName("Setup without a model leaves the choice to the connection default")
-    void testSetupOmittedModelNotSent() {
-        assertThat(new OllamaEmbeddingModelSetup(descriptorBuilder().build(), NOOP).getParameters())
-                .doesNotContainKey("model");
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    @DisplayName("An omitted or null model is resolved by the setup")
+    void testSetupDefaultModel(boolean explicitNull) {
+        ResourceDescriptor.Builder builder = descriptorBuilder();
+        if (explicitNull) {
+            builder.addInitialArgument("model", null);
+        }
+        OllamaEmbeddingModelSetup setup = new OllamaEmbeddingModelSetup(builder.build(), NOOP);
+        assertThat(setup.getModel()).isEqualTo("nomic-embed-text");
+        assertThat(setup.getParameters()).containsEntry("model", setup.getModel());
     }
 }
