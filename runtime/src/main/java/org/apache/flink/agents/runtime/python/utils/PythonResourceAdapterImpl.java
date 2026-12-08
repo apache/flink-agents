@@ -152,7 +152,7 @@ public class PythonResourceAdapterImpl implements PythonResourceAdapter, AutoClo
             return convertToPythonTool((Tool) resource);
         }
         if (resource instanceof Prompt) {
-            return convertToPythonPrompt((Prompt) resource);
+            return convertToPythonPrompt(resourceName, (Prompt) resource);
         }
         return toPythonResource(resourceType, resource);
     }
@@ -278,8 +278,9 @@ public class PythonResourceAdapterImpl implements PythonResourceAdapter, AutoClo
         return interpreterManager.invoke(FROM_JAVA_TOOL, tool);
     }
 
-    private Object convertToPythonPrompt(Prompt prompt) {
-        return interpreterManager.invoke(FROM_JAVA_PROMPT, prompt);
+    private Object convertToPythonPrompt(String resourceName, Prompt prompt) {
+        return interpreterManager.invoke(
+                FROM_JAVA_PROMPT, prompt, resourceName, javaResourceAdapter);
     }
 
     @Override

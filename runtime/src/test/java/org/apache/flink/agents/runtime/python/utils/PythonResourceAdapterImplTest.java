@@ -251,16 +251,33 @@ public class PythonResourceAdapterImplTest {
         String resourceType = "prompt";
         Prompt mockPrompt = mock(Prompt.class);
         Object expectedPythonPrompt = new Object();
+        JavaResourceAdapter javaResourceAdapter =
+                new JavaResourceAdapter(resourceContext, getClass().getClassLoader());
+        PythonResourceAdapterImpl promptAdapter =
+                new PythonResourceAdapterImpl(
+                        resourceContext, interpreterManager, javaResourceAdapter);
 
         when(resourceContext.getResource(resourceName, ResourceType.PROMPT)).thenReturn(mockPrompt);
-        when(mockInterpreter.invoke(PythonResourceAdapterImpl.FROM_JAVA_PROMPT, mockPrompt))
+        when(mockInterpreter.invoke(
+                        PythonResourceAdapterImpl.FROM_JAVA_PROMPT,
+                        mockPrompt,
+                        resourceName,
+                        javaResourceAdapter))
                 .thenReturn(expectedPythonPrompt);
 
-        Object result = pythonResourceAdapter.getResource(resourceName, resourceType);
+        Object result = promptAdapter.getResource(resourceName, resourceType);
 
         assertThat(result).isEqualTo(expectedPythonPrompt);
         verify(resourceContext).getResource(resourceName, ResourceType.PROMPT);
-        verify(mockInterpreter).invoke(PythonResourceAdapterImpl.FROM_JAVA_PROMPT, mockPrompt);
+        // The name and the bridge must cross with the prompt: the wrapper formats
+        // messages by asking the bridge to format the prompt under that name, so a
+        // conversion that carries neither leaves format_messages unreachable.
+        verify(mockInterpreter)
+                .invoke(
+                        PythonResourceAdapterImpl.FROM_JAVA_PROMPT,
+                        mockPrompt,
+                        resourceName,
+                        javaResourceAdapter);
     }
 
     @Test

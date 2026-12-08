@@ -84,10 +84,10 @@ class JavaPrompt(Prompt):
         if self.name is None or self.j_resource_adapter is None:
             err_msg = (
                 "Formatting a Java prompt into messages needs the prompt's resource"
-                " name and the Java resource bridge, and this wrapper holds"
-                " neither because it wraps a bare Java prompt object. Resolve the"
-                " prompt by name through the resource context instead, such as"
-                " ctx.get_resource(name, ResourceType.PROMPT)."
+                " name and the Java resource bridge, and this wrapper is missing at"
+                " least one of them, so it cannot reach the Java prompt to format"
+                " it. Resolve the prompt by name through the resource context"
+                " instead, such as ctx.get_resource(name, ResourceType.PROMPT)."
             )
             raise NotImplementedError(err_msg)
         return [
