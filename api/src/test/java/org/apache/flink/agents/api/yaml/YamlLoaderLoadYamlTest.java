@@ -81,6 +81,23 @@ class YamlLoaderLoadYamlTest {
     }
 
     @Test
+    void registersSharedHookAndRejectsDuplicates(@TempDir Path tmp) throws Exception {
+        AgentsExecutionEnvironment env = new TestEnv();
+        Path file = tmp.resolve("hooks.yaml");
+        String hook = "  - {name: audit, type: python, function: 'example:audit'}\n";
+        Files.writeString(file, "hooks:\n" + hook + hook);
+        assertThatThrownBy(() -> env.loadYaml(file))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Duplicate shared hook name 'audit'");
+        Files.writeString(file, "hooks:\n" + hook);
+        env.loadYaml(file);
+        assertThat(env.getResources().get(ResourceType.HOOK)).containsOnlyKeys("audit");
+        assertThatThrownBy(() -> env.loadYaml(file))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("HOOK audit already defined");
+    }
+
+    @Test
     void multipleFilesAccumulate() {
         AgentsExecutionEnvironment env = new TestEnv();
         env.loadYaml(

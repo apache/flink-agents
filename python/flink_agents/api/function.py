@@ -25,6 +25,7 @@ method name, and parameter types for Java.
 import importlib
 import inspect
 from abc import ABC
+from operator import attrgetter
 from typing import Any, Callable, List, Tuple
 
 from pydantic import BaseModel, ValidationInfo, field_validator, model_serializer
@@ -92,11 +93,7 @@ class PythonFunction(Function):
         and resolved through the class attribute.
         """
         module = importlib.import_module(self.module)
-        if "." in self.qualname:
-            classname, methodname = self.qualname.rsplit(".", 1)
-            clazz = getattr(module, classname)
-            return getattr(clazz, methodname)
-        return getattr(module, self.qualname)
+        return attrgetter(self.qualname)(module)
 
 
 class JavaFunction(Function):

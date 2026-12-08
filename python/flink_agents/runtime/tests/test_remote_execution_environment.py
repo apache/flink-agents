@@ -33,10 +33,15 @@ from pyflink.datastream import KeyedStream, StreamExecutionEnvironment
 from pyflink.table import DataTypes, Schema, StreamTableEnvironment
 
 from flink_agents.api.agents.agent import Agent
+from flink_agents.api.decorators import hook
 from flink_agents.api.events.event import Event
+from flink_agents.api.function import PythonFunction
+from flink_agents.api.hooks import HookContext
 from flink_agents.api.resource import ResourceType
 from flink_agents.api.runner_context import RunnerContext
 from flink_agents.api.skills import Skills
+from flink_agents.api.yaml.loader import build_agents
+from flink_agents.plan.agent_plan import AgentPlan
 from flink_agents.plan.configuration import AgentConfiguration
 from flink_agents.runtime.output_type_utils import (
     infer_row_type_info,
@@ -83,6 +88,74 @@ def _remote_builder() -> RemoteAgentBuilder:
     return remote_env.from_datastream(
         input=MagicMock(), key_selector=lambda record: record["key"]
     )
+
+
+class _LocalHookAgent(Agent):
+    @hook
+    @staticmethod
+    def audit(ctx: HookContext) -> HookContext:
+        return ctx
+
+
+def test_shared_yaml_hook_scope_and_binding(tmp_path) -> None:
+    shared_file = tmp_path / "shared.yaml"
+    shared_file.write_text(
+        "hooks:\n  - {name: audit, type: python, function: 'example:audit'}\n"
+        "  - {name: metrics, type: python, function: 'example:metrics'}\n"
+        "agents:\n  - name: local\n    hooks:\n"
+        "      - {name: audit, type: python, function: 'custom:audit'}\n"
+    )
+    agents, resources, _ = build_agents(shared_file)
+
+    def compile_agent(agent: Agent) -> AgentPlan:
+        builder = RemoteAgentBuilder(
+            input=MagicMock(),
+            config=AgentConfiguration(),
+            resources=resources,
+            agents={},
+        )
+        with patch(
+            "flink_agents.runtime.remote_execution_environment.invoke_method",
+            return_value=None,
+        ) as validate:
+            builder.apply(agent)
+        return AgentPlan.model_validate_json(validate.call_args.args[3][0])
+
+    def implementation(plan: AgentPlan, name: str) -> PythonFunction:
+        func = (
+            plan.resource_providers[ResourceType.HOOK][name]
+            .provide(None, plan.config)
+            .func
+        )
+        assert isinstance(func, PythonFunction)
+        return func
+
+    local = _LocalHookAgent()
+    local.add_hooks(ResourceType.TOOL, "search", hook_point="custom", hooks=["audit"])
+    local_plan = compile_agent(local)
+    assert implementation(local_plan, "audit").as_callable() is _LocalHookAgent.audit
+    assert (
+        implementation(local_plan, "metrics")
+        == resources[ResourceType.HOOK]["metrics"].func
+    )
+
+    assert implementation(compile_agent(agents["local"]), "audit").module == "custom"
+
+    consumer = Agent()
+    assert not compile_agent(consumer).hook_bindings
+    consumer.add_hooks(
+        ResourceType.TOOL, "search", hook_point="custom", hooks=["audit"]
+    )
+    shared_plan = compile_agent(consumer)
+    assert implementation(shared_plan, "audit").module == "example"
+    assert [binding.hooks for binding in shared_plan.hook_bindings] == [("audit",)]
+
+    duplicate = _LocalHookAgent()
+    duplicate.add_resource(
+        "audit", ResourceType.HOOK, resources[ResourceType.HOOK]["audit"]
+    )
+    with pytest.raises(ValueError, match="Duplicate hook name: audit"):
+        compile_agent(duplicate)
 
 
 @pytest.mark.parametrize("is_flink_2", [False, True])

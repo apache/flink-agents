@@ -30,6 +30,7 @@ import java.util.List;
 public final class YamlAgentsDocument {
     private final List<AgentSpec> agents;
     private final List<PromptSpec> prompts;
+    private final List<HookSpec> hooks;
     private final List<ToolSpec> tools;
     private final List<SkillsSpec> skills;
     private final List<ActionSpec> actions;
@@ -47,10 +48,52 @@ public final class YamlAgentsDocument {
     private final List<DescriptorSpec> modelRouters;
     private final List<DescriptorSpec> subagents;
 
+    public YamlAgentsDocument(
+            List<AgentSpec> agents,
+            List<PromptSpec> prompts,
+            List<ToolSpec> tools,
+            List<SkillsSpec> skills,
+            List<ActionSpec> actions,
+            List<DescriptorSpec> chatModelConnections,
+            List<DescriptorSpec> chatModelSetups,
+            List<DescriptorSpec> decisionModelConnections,
+            List<DescriptorSpec> decisionModelSetups,
+            List<DescriptorSpec> embeddingModelConnections,
+            List<DescriptorSpec> embeddingModelSetups,
+            List<DescriptorSpec> vectorStores,
+            List<DescriptorSpec> mediaModelConnections,
+            List<DescriptorSpec> mediaModelSetups,
+            List<DescriptorSpec> rerankModels,
+            List<DescriptorSpec> mcpServers,
+            List<DescriptorSpec> modelRouters,
+            List<DescriptorSpec> subagents) {
+        this(
+                agents,
+                prompts,
+                null,
+                tools,
+                skills,
+                actions,
+                chatModelConnections,
+                chatModelSetups,
+                decisionModelConnections,
+                decisionModelSetups,
+                embeddingModelConnections,
+                embeddingModelSetups,
+                vectorStores,
+                mediaModelConnections,
+                mediaModelSetups,
+                rerankModels,
+                mcpServers,
+                modelRouters,
+                subagents);
+    }
+
     @JsonCreator
     public YamlAgentsDocument(
             @JsonProperty("agents") List<AgentSpec> agents,
             @JsonProperty("prompts") List<PromptSpec> prompts,
+            @JsonProperty("hooks") List<HookSpec> hooks,
             @JsonProperty("tools") List<ToolSpec> tools,
             @JsonProperty("skills") List<SkillsSpec> skills,
             @JsonProperty("actions") List<ActionSpec> actions,
@@ -71,6 +114,7 @@ public final class YamlAgentsDocument {
             @JsonProperty("subagents") List<DescriptorSpec> subagents) {
         this.agents = orEmpty(agents);
         this.prompts = orEmpty(prompts);
+        this.hooks = orEmpty(hooks);
         this.tools = orEmpty(tools);
         this.skills = orEmpty(skills);
         this.actions = orEmpty(actions);
@@ -99,6 +143,10 @@ public final class YamlAgentsDocument {
 
     public List<PromptSpec> getPrompts() {
         return prompts;
+    }
+
+    public List<HookSpec> getHooks() {
+        return hooks;
     }
 
     public List<ToolSpec> getTools() {

@@ -254,6 +254,11 @@ class JavaSerializableResourceProvider(SerializableResourceProvider):
     Currently, this class only used for deserializing Java agent plan json
     """
 
+    # The Java runtime owns this payload; retain it verbatim across plan round trips.
+    serialized_resource: str | None = Field(
+        default=None, alias="serializedResource", exclude_if=lambda value: value is None
+    )
+
     def provide(
         self, resource_context: ResourceContext, config: AgentConfiguration
     ) -> Resource:

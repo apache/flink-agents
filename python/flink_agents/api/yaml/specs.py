@@ -266,6 +266,26 @@ class ActionSpec(BaseModel):
     type: Language | None = None
 
 
+class HookSpec(BaseModel):
+    """Named function implementing a hook."""
+
+    model_config = ConfigDict(extra="forbid")
+    name: str
+    function: str
+    type: Language | None = None
+
+    parameter_types: List[str] | None = None
+
+    @model_validator(mode="after")
+    def _validate_parameter_types(self) -> "HookSpec":
+        if self.parameter_types is not None and (
+            self.type != "java" or len(self.parameter_types) != 1
+        ):
+            msg = "Only a Java hook accepts parameter_types, with one context class"
+            raise ValueError(msg)
+        return self
+
+
 class AgentSpec(BaseModel):
     """One agent inside a YAML file's ``agents:`` list.
 
@@ -279,6 +299,7 @@ class AgentSpec(BaseModel):
     description: str | None = None
 
     prompts: List[PromptSpec] = Field(default_factory=list)
+    hooks: List[HookSpec] = Field(default_factory=list)
     tools: List[ToolSpec] = Field(default_factory=list)
     skills: List[SkillsSpec] = Field(default_factory=list)
     actions: List[ActionSpec | str] = Field(default_factory=list)
@@ -315,6 +336,7 @@ class YamlAgentsDocument(BaseModel):
     agents: List[AgentSpec] = Field(default_factory=list)
 
     prompts: List[PromptSpec] = Field(default_factory=list)
+    hooks: List[HookSpec] = Field(default_factory=list)
     tools: List[ToolSpec] = Field(default_factory=list)
     skills: List[SkillsSpec] = Field(default_factory=list)
     actions: List[ActionSpec] = Field(default_factory=list)
