@@ -348,8 +348,7 @@ class EventRouterTest {
     @Test
     void getOutputFromOutputEventConvertsInsteadOfCheckingOnPythonPipeline() {
         AgentPlan plan = new AgentPlan(new HashMap<>(), new HashMap<>());
-        EventRouter<Long, Object> router =
-                typedRouter(plan, /* inputIsJava */ false, Types.LONG);
+        EventRouter<Long, Object> router = typedRouter(plan, /* inputIsJava */ false, Types.LONG);
         PythonActionExecutor executor = mock(PythonActionExecutor.class);
 
         assertThat(router.getOutputFromOutputEvent(new OutputEvent(42), executor)).isEqualTo(42L);
