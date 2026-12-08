@@ -16,15 +16,18 @@
 # limitations under the License.
 #################################################################################
 from abc import ABC
+from collections.abc import Sequence
 from typing import Any, Callable, Dict, List, Tuple, Union
 
 from flink_agents.api.function import Function, PythonFunction
+from flink_agents.api.hooks import Hook, HookBinding
 from flink_agents.api.resource import (
     ResourceDescriptor,
     ResourceType,
     SerializableResource,
     check_model_name_collision,
 )
+from flink_agents.api.stability import internal
 
 STRUCTURED_OUTPUT = "structured_output"
 
@@ -93,6 +96,7 @@ class Agent(ABC):
 
     def __init__(self) -> None:
         """Init method."""
+        self._hook_bindings: list[HookBinding] = []
         self._actions = {}
         self._resources = {}
         for type in ResourceType:
@@ -109,6 +113,12 @@ class Agent(ABC):
     def resources(self) -> Dict[ResourceType, Dict[str, Any]]:
         """Get added resources."""
         return self._resources
+
+    @property
+    @internal
+    def hook_bindings(self) -> tuple[HookBinding, ...]:
+        """Return binding declarations in registration order."""
+        return tuple(self._hook_bindings)
 
     def add_action(
         self,
@@ -184,5 +194,28 @@ class Agent(ABC):
             instance = (
                 InternalSubagentResourceDescriptorBuilder().agent(instance).build()
             )
+        if resource_type == ResourceType.HOOK:
+            if not isinstance(instance, Hook):
+                msg = f"Expected a Hook resource for {name}"
+                raise TypeError(msg)
         self._resources[resource_type][name] = instance
+        return self
+
+    def add_hooks(
+        self,
+        resource_type: ResourceType,
+        target_name: str,
+        *,
+        hook_point: str,
+        hooks: Sequence[str],
+    ) -> "Agent":
+        """Append named hooks to a resource's hook point in this scope."""
+        self._hook_bindings.append(
+            HookBinding(
+                resource_type=resource_type,
+                target_name=target_name,
+                hook_point=hook_point,
+                hooks=hooks,
+            )
+        )
         return self

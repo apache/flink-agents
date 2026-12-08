@@ -36,6 +36,7 @@ public enum ResourceType {
     RERANK_MODEL("rerank_model"),
     VECTOR_STORE("vector_store"),
     PROMPT("prompt"),
+    HOOK("hook"),
     TOOL("tool"),
     MCP_SERVER("mcp_server"),
     SKILLS("skills"),

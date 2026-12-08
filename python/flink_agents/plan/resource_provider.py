@@ -19,7 +19,7 @@ import importlib
 from abc import ABC, abstractmethod
 from typing import Any, Dict
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from flink_agents.api.resource import (
     Resource,
@@ -253,6 +253,13 @@ class JavaSerializableResourceProvider(SerializableResourceProvider):
 
     Currently, this class only used for deserializing Java agent plan json
     """
+
+    model_config = ConfigDict(serialize_by_alias=True)
+
+    # The Java runtime owns this payload; retain it verbatim across plan round trips.
+    serialized_resource: str | None = Field(
+        default=None, alias="serializedResource", exclude_if=lambda value: value is None
+    )
 
     def provide(
         self, resource_context: ResourceContext, config: AgentConfiguration

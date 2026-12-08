@@ -20,12 +20,30 @@ package org.apache.flink.agents.api.yaml.spec;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
+import org.apache.flink.agents.api.hooks.HookContext;
 import org.junit.jupiter.api.Test;
+
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 class AgentSpecTest {
     private static final ObjectMapper M = new ObjectMapper(new YAMLFactory());
+
+    @Test
+    void originalConstructorAndResourceAccessorsRemainUsable() {
+        List<ToolSpec> tools = List.of();
+        List<DescriptorSpec> setups = List.of();
+        AgentSpec spec =
+                new AgentSpec(
+                        "agent", null, null, tools, null, null, null, setups, null, null, null,
+                        null, null, null, null, null, null, null, null);
+        List<ToolSpec> declaredTools = spec.getTools();
+        List<DescriptorSpec> declaredSetups = spec.getChatModelSetups();
+        assertThat(declaredTools).isEmpty();
+        assertThat(declaredSetups).isEmpty();
+        assertThat(spec.getHooks()).isEmpty();
+    }
 
     @Test
     void minimalAgentParses() throws Exception {
@@ -34,6 +52,22 @@ class AgentSpecTest {
         assertThat(spec.getActions()).isEmpty();
         assertThat(spec.getTools()).isEmpty();
         assertThat(spec.getChatModelConnections()).isEmpty();
+    }
+
+    @Test
+    void onlyJavaHooksReceiveDefaultParameterTypes() throws Exception {
+        String yaml =
+                "name: a\n"
+                        + "hooks:\n"
+                        + "  - {name: implicit, function: 'pkg:fn'}\n"
+                        + "  - {name: py, type: python, function: 'pkg:fn'}\n"
+                        + "  - {name: java, type: java, function: 'pkg.C:fn'}\n"
+                        + "  - {name: typed, type: java, function: 'pkg.C:fn', parameter_types: [pkg.Context]}\n";
+        List<HookSpec> hooks = M.readValue(yaml, AgentSpec.class).getHooks();
+        assertThat(hooks.get(0).getParameterTypes()).isNull();
+        assertThat(hooks.get(1).getParameterTypes()).isNull();
+        assertThat(hooks.get(2).getParameterTypes()).containsExactly(HookContext.class.getName());
+        assertThat(hooks.get(3).getParameterTypes()).containsExactly("pkg.Context");
     }
 
     @Test
