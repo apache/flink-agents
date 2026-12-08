@@ -53,7 +53,6 @@ import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.tools.Tool;
 import org.apache.flink.agents.integrations.chatmodels.common.PojoJsonSchemaGenerator;
 
-import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collections;
@@ -62,6 +61,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Collectors;
+
+import static org.apache.flink.agents.integrations.chatmodels.ollama.OllamaConnectionConfiguration.ENDPOINT;
+import static org.apache.flink.agents.integrations.chatmodels.ollama.OllamaConnectionConfiguration.REQUEST_TIMEOUT;
 
 /**
  * A chat model integration for Ollama powered by the ollama4j client.
@@ -101,33 +103,11 @@ public class OllamaChatModelConnection extends BaseChatModelConnection {
     public OllamaChatModelConnection(
             ResourceDescriptor descriptor, ResourceContext resourceContext) {
         super(descriptor, resourceContext);
-        String endpoint = descriptor.getArgument("endpoint");
-        if (endpoint == null || endpoint.isEmpty()) {
-            throw new IllegalArgumentException("endpoint should not be null or empty.");
-        }
-        long requestTimeout = parseRequestTimeout(descriptor.getArgument("requestTimeout"));
-        this.caller = new OllamaChatEndpointCaller(endpoint, null, requestTimeout);
-    }
-
-    private static long parseRequestTimeout(Object value) {
-        if (value == null) {
-            return 60L;
-        }
-        if (value instanceof Number) {
-            try {
-                long timeout = new BigDecimal(value.toString()).longValueExact();
-                if (timeout > 0) {
-                    return timeout;
-                }
-            } catch (ArithmeticException | NumberFormatException ignored) {
-                // Report invalid numeric values with the parameter name below.
-            }
-        }
-        throw new IllegalArgumentException(
-                "requestTimeout must be a positive integer no greater than "
-                        + Long.MAX_VALUE
-                        + " seconds, got: "
-                        + value);
+        OllamaConnectionConfiguration config =
+                OllamaConnectionConfiguration.fromArguments(descriptor.getInitialArguments());
+        this.caller =
+                new OllamaChatEndpointCaller(
+                        config.get(ENDPOINT), null, config.get(REQUEST_TIMEOUT));
     }
 
     /**
@@ -140,7 +120,8 @@ public class OllamaChatModelConnection extends BaseChatModelConnection {
     public OllamaChatModelConnection(String endpoint, ResourceContext resourceContext) {
         this(
                 new ResourceDescriptor(
-                        OllamaChatModelConnection.class.getName(), Map.of("endpoint", endpoint)),
+                        OllamaChatModelConnection.class.getName(),
+                        Collections.singletonMap(ENDPOINT.getKey(), endpoint)),
                 resourceContext);
     }
 

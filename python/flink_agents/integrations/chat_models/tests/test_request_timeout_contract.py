@@ -24,6 +24,7 @@ service.
 """
 
 from typing import Any, Dict, Tuple, Type
+from unittest.mock import patch
 
 import pytest
 from pydantic import ValidationError
@@ -71,3 +72,34 @@ def test_none_request_timeout_rejected(provider: str) -> None:
 
     with pytest.raises(ValidationError, match="request_timeout"):
         cls(request_timeout=None, **kwargs)
+
+
+def test_ollama_rejects_java_timeout_key() -> None:
+    with pytest.raises(ValidationError, match="requestTimeout"):
+        ollama_chat_model.OllamaChatModelConnection(requestTimeout=5)
+
+
+@pytest.mark.parametrize("value", [False, True])
+def test_ollama_rejects_boolean_timeout(value: bool) -> None:
+    with pytest.raises(ValidationError, match="request_timeout"):
+        ollama_chat_model.OllamaChatModelConnection(request_timeout=value)
+
+
+@pytest.mark.parametrize(
+    ("arguments", "host", "timeout"),
+    [
+        ({}, "http://localhost:11434", 30.0),
+        (
+            {"base_url": "http://ollama:11434", "request_timeout": 0.5},
+            "http://ollama:11434",
+            0.5,
+        ),
+    ],
+)
+def test_ollama_arguments_reach_sdk(
+    arguments: dict[str, Any], host: str, timeout: float
+) -> None:
+    with patch.object(ollama_chat_model, "Client") as sdk:
+        connection = ollama_chat_model.OllamaChatModelConnection(**arguments)
+        assert connection.client is sdk.return_value
+        sdk.assert_called_once_with(host=host, timeout=timeout)

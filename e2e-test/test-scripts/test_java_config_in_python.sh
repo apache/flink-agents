@@ -43,3 +43,4 @@ function test_java_python_config_options_parity {
 }
 
 test_java_python_config_options_parity
+python "$python_script_path/check_java_python_resource_options_parity.py"
