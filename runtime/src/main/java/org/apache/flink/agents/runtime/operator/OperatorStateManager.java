@@ -89,7 +89,7 @@ class OperatorStateManager {
     static final String ACTION_TASK_STATE_NAME = "actionTasks";
     static final String IN_FLIGHT_ACTION_TASK_STATE_NAME = "inFlightActionTasks";
     static final String PENDING_INPUT_EVENT_STATE_NAME = "pendingInputEvents";
-    static final String TIMER_REGISTRATIONS_STATE_NAME = "timerRegistrations";
+    private static final String TIMER_REGISTRATIONS_STATE_NAME = "timerRegistrations";
 
     static final String PROCESSING_KEYS_STATE_NAME = "currentProcessingKeys";
 

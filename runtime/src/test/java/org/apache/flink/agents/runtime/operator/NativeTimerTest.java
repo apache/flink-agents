@@ -30,22 +30,16 @@ import org.apache.flink.agents.plan.actions.Action;
 import org.apache.flink.agents.runtime.actionstate.ActionState;
 import org.apache.flink.agents.runtime.actionstate.ActionStateSerde;
 import org.apache.flink.agents.runtime.actionstate.InMemoryActionStateStore;
-import org.apache.flink.agents.runtime.timer.TimerOperation;
-import org.apache.flink.api.common.serialization.SerializerConfigImpl;
-import org.apache.flink.api.common.state.MapStateDescriptor;
-import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.api.common.typeinfo.Types;
 import org.apache.flink.runtime.checkpoint.OperatorSubtaskState;
 import org.apache.flink.runtime.state.hashmap.HashMapStateBackend;
 import org.apache.flink.state.rocksdb.EmbeddedRocksDBStateBackend;
-import org.apache.flink.streaming.api.functions.KeyedProcessFunction;
-import org.apache.flink.streaming.api.operators.KeyedProcessOperator;
 import org.apache.flink.streaming.runtime.streamrecord.StreamRecord;
 import org.apache.flink.streaming.util.AbstractStreamOperatorTestHarness;
 import org.apache.flink.streaming.util.KeyedOneInputStreamOperatorTestHarness;
-import org.apache.flink.util.Collector;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.time.Duration;
@@ -186,66 +180,13 @@ public class NativeTimerTest {
     }
 
     @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void restoresLegacyTimerRegistration(boolean rocksDb) throws Exception {
-        var legacyWriter =
-                new KeyedProcessOperator<>(
-                        new KeyedProcessFunction<Long, Long, Object>() {
-                            @Override
-                            public void processElement(
-                                    Long value, Context ctx, Collector<Object> out)
-                                    throws Exception {
-                                var descriptor =
-                                        new MapStateDescriptor<>(
-                                                OperatorStateManager.TIMER_REGISTRATIONS_STATE_NAME,
-                                                String.class,
-                                                TimerOperation.class);
-                                byte[] eventBytes =
-                                        TimerOperation.snapshot(
-                                                new Event("timeout"),
-                                                TypeInformation.of(Event.class)
-                                                        .createSerializer(
-                                                                new SerializerConfigImpl()));
-                                getRuntimeContext()
-                                        .getMapState(descriptor)
-                                        .put(
-                                                "legacy",
-                                                new TimerOperation(
-                                                        "legacy",
-                                                        value,
-                                                        false,
-                                                        eventBytes,
-                                                        TimerMode.TRIGGER_AFTER_CURRENT_RUN));
-                            }
-                        });
-        OperatorSubtaskState snapshot;
-        try (var legacy =
-                new KeyedOneInputStreamOperatorTestHarness<>(
-                        legacyWriter, value -> 0L, Types.LONG)) {
-            legacy.setStateBackend(
-                    rocksDb ? new EmbeddedRocksDBStateBackend() : new HashMapStateBackend());
-            legacy.open();
-            legacy.processElement(new StreamRecord<>(10L));
-            snapshot = legacy.snapshot(1, 0);
-        }
-        try (var restored = harness(false, null)) {
-            restored.setStateBackend(
-                    rocksDb ? new EmbeddedRocksDBStateBackend() : new HashMapStateBackend());
-            restored.initializeState(snapshot);
-            restored.open();
-            restored.setProcessingTime(9);
-            assertThat(restored.extractOutputValues()).isEmpty();
-            restored.setProcessingTime(10);
-            drain(restored);
-            assertThat(restored.extractOutputValues()).containsExactly("tick");
-        }
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void firesAfterCompletionAndSurvivesIdleKeyRestore(boolean parallel) throws Exception {
+    @CsvSource({"false, false", "false, true", "true, false", "true, true"})
+    void firesAfterCompletionAndSurvivesIdleKeyRestore(boolean parallel, boolean rocksDb)
+            throws Exception {
         OperatorSubtaskState snapshot;
         try (var h = harness(parallel, null)) {
+            h.setStateBackend(
+                    rocksDb ? new EmbeddedRocksDBStateBackend() : new HashMapStateBackend());
             h.open();
             h.processElement(new StreamRecord<>(1L, 123));
             drain(h);
@@ -255,8 +196,12 @@ public class NativeTimerTest {
             snapshot = h.snapshot(1, 9);
         }
         try (var h = harness(parallel, null)) {
+            h.setStateBackend(
+                    rocksDb ? new EmbeddedRocksDBStateBackend() : new HashMapStateBackend());
             h.initializeState(snapshot);
             h.open();
+            h.setProcessingTime(9);
+            assertThat(h.getRecordOutput()).isEmpty();
             h.setProcessingTime(10);
             drain(h);
             assertThat(h.extractOutputValues()).containsExactly(1L);

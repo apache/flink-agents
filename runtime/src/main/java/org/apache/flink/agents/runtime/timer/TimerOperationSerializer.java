@@ -21,14 +21,12 @@ import org.apache.flink.agents.api.context.TimerMode;
 import org.apache.flink.annotation.Internal;
 import org.apache.flink.api.common.typeutils.SimpleTypeSerializerSnapshot;
 import org.apache.flink.api.common.typeutils.TypeSerializer;
-import org.apache.flink.api.common.typeutils.TypeSerializerSchemaCompatibility;
 import org.apache.flink.api.common.typeutils.TypeSerializerSnapshot;
 import org.apache.flink.api.common.typeutils.base.LongSerializer;
 import org.apache.flink.api.common.typeutils.base.StringSerializer;
 import org.apache.flink.api.common.typeutils.base.TypeSerializerSingleton;
 import org.apache.flink.api.common.typeutils.base.array.BytePrimitiveArraySerializer;
 import org.apache.flink.api.java.typeutils.runtime.NullableSerializer;
-import org.apache.flink.api.java.typeutils.runtime.kryo.KryoSerializerSnapshot;
 import org.apache.flink.core.memory.DataInputView;
 import org.apache.flink.core.memory.DataOutputView;
 import org.apache.flink.streaming.api.TimeDomain;
@@ -153,16 +151,6 @@ public final class TimerOperationSerializer extends TypeSerializerSingleton<Time
     public static final class Snapshot extends SimpleTypeSerializerSnapshot<TimerOperation> {
         public Snapshot() {
             super(() -> INSTANCE);
-        }
-
-        @Override
-        public TypeSerializerSchemaCompatibility<TimerOperation> resolveSchemaCompatibility(
-                TypeSerializerSnapshot<TimerOperation> oldSnapshot) {
-            // The previous timer map descriptor inferred a Kryo serializer for TimerOperation.
-            if (oldSnapshot instanceof KryoSerializerSnapshot) {
-                return TypeSerializerSchemaCompatibility.compatibleAfterMigration();
-            }
-            return super.resolveSchemaCompatibility(oldSnapshot);
         }
     }
 }
