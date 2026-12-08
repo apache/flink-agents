@@ -1,0 +1,159 @@
+################################################################################
+#  Licensed to the Apache Software Foundation (ASF) under one
+#  or more contributor license agreements.  See the NOTICE file
+#  distributed with this work for additional information
+#  regarding copyright ownership.  The ASF licenses this file
+#  to you under the Apache License, Version 2.0 (the
+#  "License"); you may not use this file except in compliance
+#  with the License.  You may obtain a copy of the License at
+#
+#      http://www.apache.org/licenses/LICENSE-2.0
+#
+#  Unless required by applicable law or agreed to in writing, software
+#  distributed under the License is distributed on an "AS IS" BASIS,
+#  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+#  See the License for the specific language governing permissions and
+# limitations under the License.
+#################################################################################
+"""Parsing for built-in Resource initialization arguments."""
+
+from collections.abc import Mapping
+from datetime import timedelta
+from enum import Enum
+from functools import cache, partial
+from typing import Annotated, Any, ClassVar, TypeVar, cast
+
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    create_model,
+)
+from typing_extensions import Self
+
+from flink_agents.api.duration import parse_duration
+from flink_agents.api.resource_option import ResourceOption
+
+T = TypeVar("T")
+
+
+def _parse_integer(value: Any) -> int:
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return int(value)
+    msg = "Expected an integer or a decimal integer string"
+    raise ValueError(msg)
+
+
+def _parse_string(value: Any) -> str | None:
+    return None if value is None else str(value)
+
+
+def _parse_boolean(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str) and value.lower() in {"true", "false"}:
+        return value.lower() == "true"
+    msg = "Expected true or false"
+    raise ValueError(msg)
+
+
+def _parse_enum(enum_type: type[Enum], value: Any) -> Enum:
+    if isinstance(value, str):
+        for member in enum_type:
+            if value.casefold() in {
+                member.name.casefold(),
+                str(member.value).casefold(),
+            }:
+                return member
+    return enum_type(value)
+
+
+def _reject_boolean_number(value: Any) -> Any:
+    if isinstance(value, bool):
+        msg = "Expected a number"
+        raise ValueError(msg)  # noqa: TRY004 - Pydantic validation failure
+    return value
+
+
+@cache
+def _argument_model(
+    cls: type,
+) -> tuple[type[BaseModel], dict[ResourceOption, str]]:
+    fields = {}
+    names = {}
+    keys = set()
+    for base in reversed(cls.__mro__):
+        for option in vars(base).values():
+            if not isinstance(option, ResourceOption):
+                continue
+            key = option.get_key()
+            if key in keys:
+                msg = f"Duplicate resource option: {key}"
+                raise ValueError(msg)
+            keys.add(key)
+            value_type = option.get_type()
+            if value_type is int:
+                value_type = Annotated[int, BeforeValidator(_parse_integer)]
+            elif value_type is float:
+                value_type = Annotated[
+                    value_type, BeforeValidator(_reject_boolean_number)
+                ]
+            elif value_type is bool:
+                value_type = Annotated[bool, BeforeValidator(_parse_boolean)]
+            elif value_type is str:
+                value_type = Annotated[str, BeforeValidator(_parse_string)]
+            elif value_type is timedelta:
+                value_type = Annotated[timedelta, BeforeValidator(parse_duration)]
+            elif isinstance(value_type, type) and issubclass(value_type, Enum):
+                value_type = Annotated[
+                    value_type, BeforeValidator(partial(_parse_enum, value_type))
+                ]
+            default = option.get_default_value()
+            if default is None and not option.is_required():
+                value_type = value_type | None
+            # Aliases allow descriptor keys that aren't valid Python field names.
+            name = f"option_{len(fields)}"
+            names[option] = name
+            fields[name] = (
+                Annotated[value_type, AfterValidator(option.validate)],
+                Field(default=... if option.is_required() else default, alias=key),
+            )
+    model = create_model(
+        cls.__name__,
+        __config__=ConfigDict(extra="forbid", arbitrary_types_allowed=True),
+        **fields,
+    )
+    return model, names
+
+
+class ResourceConfiguration:
+    """Parsed values for the Resource identified by the subclass's RESOURCE_NAME.
+
+    Declare ResourceOption class attributes on the configuration. Missing arguments
+    use their defaults. Explicit None is accepted only for an optional option with
+    no non-null default.
+    """
+
+    RESOURCE_NAME: ClassVar[str]
+
+    def __init__(self, arguments: Mapping[str, Any]) -> None:
+        """Convert and validate the supplied constructor arguments."""
+        model, names = _argument_model(type(self))
+        parsed = model.model_validate(dict(arguments))
+        self._values = {option: getattr(parsed, name) for option, name in names.items()}
+
+    @classmethod
+    def from_arguments(cls, arguments: Mapping[str, Any]) -> Self:
+        """Build the concrete configuration from Resource initialization arguments."""
+        return cls(arguments)
+
+    def get(self, option: ResourceOption[T]) -> T | None:
+        """Return the parsed value for an option declared on this configuration."""
+        if option not in self._values:
+            msg = f"Undeclared resource option: {option.get_key()}"
+            raise ValueError(msg)
+        return cast("T | None", self._values[option])
