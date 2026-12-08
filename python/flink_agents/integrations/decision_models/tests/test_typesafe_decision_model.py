@@ -644,17 +644,11 @@ def test_unsupported_input_root_fails_before_network(
     assert not clients
 
 
-@pytest.mark.parametrize(
-    "question",
-    [
-        ChoiceQuestion(criteria={str(i): None for i in range(256)}),
-        ScoreQuestion(criteria=[str(i) for i in range(11)]),
-    ],
-)
-def test_unsupported_criterion_counts_fail_before_network(sdk_transport, question):
+def test_unsupported_choice_count_fails_before_network(sdk_transport):
     seen = []
     clients = sdk_transport(lambda request: seen.append(request))
-    with pytest.raises(ValueError, match="classification.*(choices|score levels)"):
+    question = ChoiceQuestion(criteria={str(i): None for i in range(256)})
+    with pytest.raises(ValueError, match="classification.*choices"):
         TypeSafeDecisionModelConnection(api_key="test-key").decide(
             DecisionRequest(input="Evidence", questions={"classification": question}),
             model="jev-latest",
@@ -663,28 +657,101 @@ def test_unsupported_criterion_counts_fail_before_network(sdk_transport, questio
     assert not clients
 
 
+@pytest.mark.parametrize("level_count", [1, 11, 255])
+def test_score_capacity_is_left_to_provider(sdk_transport, level_count):
+    criteria = [{"description": f"Level {i}"} for i in range(level_count)]
+    request_data = DecisionRequest(
+        input="Evidence", questions={"rating": ScoreQuestion(criteria=criteria)}
+    )
+    probabilities = {i: float(i == level_count - 1) for i in range(level_count)}
+    seen = []
+
+    def handle(request) -> httpx2.Response:
+        body = json.loads(request.content)
+        seen.append(body)
+        assert body["questions"]["rating"]["criteria"] == criteria
+        return httpx2.Response(
+            200,
+            json={
+                "model": body["model"],
+                "answers": {
+                    "rating": {
+                        "type": "score",
+                        "score": float(level_count - 1),
+                        "probabilities": probabilities,
+                        "legend": dict(enumerate(criteria)),
+                        "confidence": 1.0,
+                    }
+                },
+                "usage": {"input_tokens": 128},
+            },
+        )
+
+    sdk_transport(handle)
+    result = TypeSafeDecisionModelConnection(api_key="test-key").decide(
+        request_data, model="compatible-model"
+    )
+    assert len(seen) == 1
+    answer = result.answers["rating"]
+    assert answer.score == level_count - 1
+    assert answer.probabilities == probabilities
+    assert answer.legend == dict(enumerate(criteria))
+    assert DecisionResult.model_validate_json(result.model_dump_json()) == result
+
+
+@pytest.mark.parametrize("level_count", [1, 256])
+def test_provider_score_limit_error_is_propagated(sdk_transport, level_count):
+    seen = []
+    message = "Score levels outside the allowed 2..255"
+
+    def handle(request) -> httpx2.Response:
+        seen.append(request)
+        criteria = json.loads(request.content)["questions"]["rating"]["criteria"]
+        assert len(criteria) == level_count
+        return httpx2.Response(
+            400, json={"code": "ValidationError", "message": message}
+        )
+
+    sdk_transport(handle)
+    with pytest.raises(TypeSafeBadRequestError, match=message):
+        TypeSafeDecisionModelConnection(api_key="test-key").decide(
+            DecisionRequest(
+                input="Evidence",
+                questions={
+                    "rating": ScoreQuestion(
+                        criteria=[str(i) for i in range(level_count)]
+                    )
+                },
+            ),
+            model="decision-model",
+        )
+    assert len(seen) == 1
+
+
+@pytest.mark.parametrize("host", ["workspace", "token-plan"])
 def test_bailian_endpoint_and_json_extensions(
-    sdk_transport, request_data, response_data
+    sdk_transport, request_data, response_data, host
 ):
-    # Bailian documents the same SDK with a /compatible-mode API root:
+    # Bailian uses System One with a /compatible-mode API root:
     # https://help.aliyun.com/zh/model-studio/decision-model-api
     # request_id, latency_ms and partial usage are its documented response shape.
     response_data.update(request_id="request-123", latency_ms=27.5)
-    response_data["model"] = "decision-model-preview"
+    response_data["model"] = "decision-model"
     response_data["usage"] = {"input_tokens": 128, "billed_tokens": 128}
 
     def handle(request) -> httpx2.Response:
         assert str(request.url) == (
-            "https://workspace.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/systemone"
+            f"https://{host}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/systemone"
         )
-        assert json.loads(request.content)["model"] == "decision-model-preview"
+        assert request.headers["Authorization"] == "Bearer dashscope-test-key"
+        assert json.loads(request.content)["model"] == "decision-model"
         return httpx2.Response(200, json=response_data)
 
     sdk_transport(handle)
     result = TypeSafeDecisionModelConnection(
         api_key="dashscope-test-key",
-        base_url="https://workspace.cn-beijing.maas.aliyuncs.com/compatible-mode/",
-    ).decide(request_data, model="decision-model-preview")
+        base_url=f"https://{host}.cn-beijing.maas.aliyuncs.com/compatible-mode/",
+    ).decide(request_data, model="decision-model")
     assert result.usage.input_tokens == 128
     assert result.usage.output_tokens is None
     assert result.usage.total_tokens is None
@@ -693,6 +760,81 @@ def test_bailian_endpoint_and_json_extensions(
         "latency_ms": 27.5,
         "usage": {"billed_tokens": 128},
     }
+
+
+@pytest.mark.parametrize(
+    "extra_body",
+    [
+        {"image": {"url": "https://example.com/screenshot.png"}},
+        {"image": {"data_base64": "aW1hZ2U="}},
+        {
+            "images": [
+                {"url": "https://example.com/first.png"},
+                {"url": "https://example.com/second.png"},
+            ]
+        },
+        {
+            "assets": {
+                "screenshot": {
+                    "type": "image",
+                    "url": "https://example.com/screenshot.png",
+                }
+            }
+        },
+    ],
+)
+def test_bailian_images_are_call_scoped_json_extensions(
+    sdk_transport, request_data, response_data, extra_body
+):
+    request_data = request_data.model_copy(update={"input": {"evidence": "screenshot"}})
+    seen = []
+
+    def handle(request) -> httpx2.Response:
+        seen.append(json.loads(request.content))
+        return httpx2.Response(200, json={**response_data, "model": "decision-model"})
+
+    sdk_transport(handle)
+    connection = TypeSafeDecisionModelConnection(api_key="test-key")
+    params = {"extra_body": extra_body}
+    before = deepcopy(params)
+    first = connection.decide(
+        request_data, model="decision-model", request_params=params
+    )
+    second = connection.decide(request_data, model="decision-model")
+    assert first == second
+    assert params == before
+    assert seen[0] == {**seen[1], **extra_body}
+    assert seen[0]["state"] == request_data.input
+    assert not ({"image", "images", "assets"} & seen[1].keys())
+
+
+def test_question_capacity_is_left_to_provider(sdk_transport):
+    questions = {
+        f"q{i}": PredicateQuestion(instructions="Is this urgent?") for i in range(17)
+    }
+    seen = []
+
+    def handle(request) -> httpx2.Response:
+        body = json.loads(request.content)
+        seen.append(body)
+        assert set(body["questions"]) == set(questions)
+        return httpx2.Response(
+            200,
+            json={
+                "model": body["model"],
+                "answers": {
+                    name: {"type": "noul", "noul": 0.5} for name in questions
+                },
+                "usage": {"input_tokens": 128},
+            },
+        )
+
+    sdk_transport(handle)
+    result = TypeSafeDecisionModelConnection(api_key="test-key").decide(
+        DecisionRequest(input="Evidence", questions=questions), model="compatible-model"
+    )
+    assert set(result.answers) == set(questions)
+    assert len(seen) == 1
 
 
 @pytest.mark.parametrize("answer_type", ["refusal", "future-answer"])

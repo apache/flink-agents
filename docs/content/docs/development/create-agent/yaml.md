@@ -756,7 +756,7 @@ Decision-model aliases (apply to both `decision_model_connections` and `decision
 
 | Alias | `type: python` | `type: java` |
 | ----- | -------------- | ------------ |
-| `typesafe` | TypeSafe Jev | — |
+| `typesafe` | TypeSafe Jev / Alibaba Cloud Model Studio (Bailian) | — |
 | `openai` | OpenAI Decisions | — |
 
 Decision providers currently have Python implementations. Both YAML loaders can
