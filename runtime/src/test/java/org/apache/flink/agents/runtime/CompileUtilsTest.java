@@ -282,7 +282,7 @@ public class CompileUtilsTest {
         KeyedStream<Row, Row> input = pickledPythonInput();
 
         // The agent's default policy is checked when the job is submitted.
-        assertThatThrownBy(() -> CompileUtils.connectToAgent(input, json))
+        assertThatThrownBy(() -> CompileUtils.connectToAgent(input, json, null, null))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("context-management.tool-results.max-chars")
                 .hasMessageContaining("at least 100");
