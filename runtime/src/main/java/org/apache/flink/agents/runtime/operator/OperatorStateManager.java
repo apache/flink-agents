@@ -28,6 +28,7 @@ import org.apache.flink.agents.plan.AgentConfiguration;
 import org.apache.flink.agents.plan.AgentPlan;
 import org.apache.flink.agents.runtime.memory.MemoryObjectImpl;
 import org.apache.flink.agents.runtime.timer.TimerOperation;
+import org.apache.flink.agents.runtime.timer.TimerOperationSerializer;
 import org.apache.flink.api.common.state.ListState;
 import org.apache.flink.api.common.state.ListStateDescriptor;
 import org.apache.flink.api.common.state.MapState;
@@ -37,6 +38,7 @@ import org.apache.flink.api.common.state.ValueState;
 import org.apache.flink.api.common.state.ValueStateDescriptor;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.api.common.typeutils.TypeSerializer;
+import org.apache.flink.api.common.typeutils.base.StringSerializer;
 import org.apache.flink.runtime.state.KeyGroupRange;
 import org.apache.flink.runtime.state.KeyGroupRangeAssignment;
 import org.apache.flink.runtime.state.KeyedStateBackend;
@@ -87,7 +89,7 @@ class OperatorStateManager {
     static final String ACTION_TASK_STATE_NAME = "actionTasks";
     static final String IN_FLIGHT_ACTION_TASK_STATE_NAME = "inFlightActionTasks";
     static final String PENDING_INPUT_EVENT_STATE_NAME = "pendingInputEvents";
-    static final String TIMER_REGISTRATIONS_STATE_NAME = "timerRegistrations";
+    private static final String TIMER_REGISTRATIONS_STATE_NAME = "timerRegistrations";
 
     static final String PROCESSING_KEYS_STATE_NAME = "currentProcessingKeys";
 
@@ -150,12 +152,7 @@ class OperatorStateManager {
                                 PENDING_INPUT_EVENT_STATE_NAME, TypeInformation.of(Event.class)));
 
         // init timer registrations
-        timerRegistrations =
-                runtimeContext.getMapState(
-                        new MapStateDescriptor<>(
-                                TIMER_REGISTRATIONS_STATE_NAME,
-                                String.class,
-                                TimerOperation.class));
+        timerRegistrations = runtimeContext.getMapState(timerRegistrationsDescriptor());
     }
 
     /**
@@ -444,8 +441,14 @@ class OperatorStateManager {
                 .applyToAllKeys(
                         VoidNamespace.INSTANCE,
                         VoidNamespaceSerializer.INSTANCE,
-                        new MapStateDescriptor<>(
-                                TIMER_REGISTRATIONS_STATE_NAME, String.class, TimerOperation.class),
+                        timerRegistrationsDescriptor(),
                         function);
+    }
+
+    private static MapStateDescriptor<String, TimerOperation> timerRegistrationsDescriptor() {
+        return new MapStateDescriptor<>(
+                TIMER_REGISTRATIONS_STATE_NAME,
+                StringSerializer.INSTANCE,
+                TimerOperationSerializer.INSTANCE);
     }
 }

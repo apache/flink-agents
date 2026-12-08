@@ -32,11 +32,14 @@ import org.apache.flink.agents.runtime.actionstate.ActionStateSerde;
 import org.apache.flink.agents.runtime.actionstate.InMemoryActionStateStore;
 import org.apache.flink.api.common.typeinfo.Types;
 import org.apache.flink.runtime.checkpoint.OperatorSubtaskState;
+import org.apache.flink.runtime.state.hashmap.HashMapStateBackend;
+import org.apache.flink.state.rocksdb.EmbeddedRocksDBStateBackend;
 import org.apache.flink.streaming.runtime.streamrecord.StreamRecord;
 import org.apache.flink.streaming.util.AbstractStreamOperatorTestHarness;
 import org.apache.flink.streaming.util.KeyedOneInputStreamOperatorTestHarness;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.time.Duration;
@@ -177,10 +180,13 @@ public class NativeTimerTest {
     }
 
     @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void firesAfterCompletionAndSurvivesIdleKeyRestore(boolean parallel) throws Exception {
+    @CsvSource({"false, false", "false, true", "true, false", "true, true"})
+    void firesAfterCompletionAndSurvivesIdleKeyRestore(boolean parallel, boolean rocksDb)
+            throws Exception {
         OperatorSubtaskState snapshot;
         try (var h = harness(parallel, null)) {
+            h.setStateBackend(
+                    rocksDb ? new EmbeddedRocksDBStateBackend() : new HashMapStateBackend());
             h.open();
             h.processElement(new StreamRecord<>(1L, 123));
             drain(h);
@@ -190,8 +196,12 @@ public class NativeTimerTest {
             snapshot = h.snapshot(1, 9);
         }
         try (var h = harness(parallel, null)) {
+            h.setStateBackend(
+                    rocksDb ? new EmbeddedRocksDBStateBackend() : new HashMapStateBackend());
             h.initializeState(snapshot);
             h.open();
+            h.setProcessingTime(9);
+            assertThat(h.getRecordOutput()).isEmpty();
             h.setProcessingTime(10);
             drain(h);
             assertThat(h.extractOutputValues()).containsExactly(1L);

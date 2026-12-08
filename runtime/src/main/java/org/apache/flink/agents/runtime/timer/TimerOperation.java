@@ -57,12 +57,28 @@ public class TimerOperation {
             byte[] eventBytes,
             TimerMode mode,
             TimeDomain timeDomain) {
+        this(timerId, time, relative, eventBytes, mode, timeDomain, null, null, null);
+    }
+
+    TimerOperation(
+            String timerId,
+            long time,
+            boolean relative,
+            byte[] eventBytes,
+            TimerMode mode,
+            TimeDomain timeDomain,
+            byte[] ownerContextBytes,
+            Long sourceTimestamp,
+            String occurrenceId) {
         this.timerId = timerId;
         this.time = time;
         this.relative = relative;
         this.eventBytes = eventBytes;
         this.mode = mode;
         this.timeDomain = timeDomain;
+        this.ownerContextBytes = ownerContextBytes;
+        this.sourceTimestamp = sourceTimestamp;
+        this.occurrenceId = occurrenceId;
     }
 
     public String getTimerId() {
