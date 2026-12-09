@@ -3,6 +3,8 @@
 * Please add the relevant components in the PR title. E.g., [api], [runtime], [java], [python], [hotfix], etc.
 -->
 
+> CodeAnt is currently being evaluated. Its review comments are suggestions; contributors are not required to address them.
+
 <!-- Please link the PR to the relevant issue(s). Hotfix doesn't need this. -->
 Linked issue: #xxx
 
