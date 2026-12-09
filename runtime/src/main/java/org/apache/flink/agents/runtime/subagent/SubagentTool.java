@@ -20,6 +20,7 @@ package org.apache.flink.agents.runtime.subagent;
 
 import org.apache.flink.agents.api.context.AsyncFuture;
 import org.apache.flink.agents.api.context.RunnerContext;
+import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.subagent.SubagentSetup;
 import org.apache.flink.agents.api.tools.Tool;
@@ -36,10 +37,29 @@ import org.apache.flink.agents.runtime.context.AsyncFutureImpl;
 import java.util.HashMap;
 import java.util.Map;
 
+import static org.apache.flink.util.Preconditions.checkState;
+
 /** Executable view of a subagent, using the setup's own durable execution boundary. */
 public class SubagentTool extends Tool implements AsyncTool {
     private final String agentName;
     private final SubagentSetup setup;
+
+    public static SubagentTool of(
+            String subagentName, Resource resource, ResourceContext resourceContext) {
+        // Cross-language bridge handles do not expose a callable setup and schema here.
+        checkState(
+                resource instanceof SubagentSetup,
+                "Sub-agent %s must resolve to a SubagentSetup, but was %s.",
+                subagentName,
+                resource == null ? "null" : resource.getClass().getName());
+        SubagentSetup setup = (SubagentSetup) resource;
+        checkState(
+                setup.getInputSchema() != null,
+                "Sub-agent %s declares neither an input schema nor an input type, so there are"
+                        + " no arguments for the model to build a call from.",
+                subagentName);
+        return new SubagentTool(subagentName, setup, resourceContext);
+    }
 
     public SubagentTool(String agentName, SubagentSetup setup, ResourceContext resourceContext) {
         super(

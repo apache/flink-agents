@@ -920,6 +920,20 @@
           "default": null,
           "title": "Parameter Types"
         },
+        "post_hooks": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Post Hooks",
+          "type": "array"
+        },
+        "pre_hooks": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Pre Hooks",
+          "type": "array"
+        },
         "type": {
           "anyOf": [
             {
@@ -1210,7 +1224,15 @@
     },
     "tools": {
       "items": {
-        "$ref": "#/$defs/ToolSpec"
+        "$ref": "#/$defs/ToolSpec",
+        "properties": {
+          "post_hooks": {
+            "maxItems": 0
+          },
+          "pre_hooks": {
+            "maxItems": 0
+          }
+        }
       },
       "title": "Tools",
       "type": "array"

@@ -47,6 +47,7 @@ import org.apache.flink.agents.api.chat.model.routing.Strategies;
 import org.apache.flink.agents.api.function.JavaFunctionUtils;
 import org.apache.flink.agents.api.hooks.Hook;
 import org.apache.flink.agents.api.hooks.HookBinding;
+import org.apache.flink.agents.api.hooks.ToolHookPoint;
 import org.apache.flink.agents.api.resource.PythonResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceName;
@@ -509,6 +510,7 @@ public class AgentPlan implements Serializable {
 
                 try {
                     registerTool(resourceName, field.get(agent));
+                    bindToolHooks(resourceName, field.getAnnotation(Tool.class));
                 } catch (IllegalAccessException e) {
                     throw new Exception(errMsg, e);
                 }
@@ -520,6 +522,7 @@ public class AgentPlan implements Serializable {
             if (method.isAnnotationPresent(Tool.class)
                     && Modifier.isStatic(method.getModifiers())) {
                 extractTool(method);
+                bindToolHooks(method.getName(), method.getAnnotation(Tool.class));
             } else if (method.isAnnotationPresent(
                     org.apache.flink.agents.api.annotation.Hook.class)) {
                 addResourceProvider(
@@ -792,6 +795,25 @@ public class AgentPlan implements Serializable {
                             provider.getName(),
                             ResourceType.CHAT_MODEL,
                             ResourceType.MODEL_ROUTER));
+        }
+    }
+
+    private void bindToolHooks(String name, Tool declaration) {
+        if (declaration.preHooks().length > 0) {
+            hookBindings.add(
+                    new HookBinding(
+                            TOOL.getValue(),
+                            name,
+                            ToolHookPoint.PRE_CALL,
+                            List.of(declaration.preHooks())));
+        }
+        if (declaration.postHooks().length > 0) {
+            hookBindings.add(
+                    new HookBinding(
+                            TOOL.getValue(),
+                            name,
+                            ToolHookPoint.POST_CALL,
+                            List.of(declaration.postHooks())));
         }
     }
 
