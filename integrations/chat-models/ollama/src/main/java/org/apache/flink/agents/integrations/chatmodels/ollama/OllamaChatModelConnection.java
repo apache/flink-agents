@@ -147,9 +147,11 @@ public class OllamaChatModelConnection extends BaseChatModelConnection {
     /**
      * Converts Flink Agent tools to Ollama compatible tool specifications.
      *
-     * <p>Each tool's input schema is expected to be a JSON schema containing "properties" and
-     * "required" keys. The schema is converted into the function/tool specification that Ollama
-     * understands, and each tool is properly formatted for Ollama API integration.
+     * <p>Each tool's input schema is a JSON schema whose "properties" and "required" keys are both
+     * optional: a schema without "properties" converts to a tool with no declared parameters, and
+     * the names its "required" list demands stay required. The schema is converted into the
+     * function/tool specification that Ollama understands, and each tool is properly formatted for
+     * Ollama API integration.
      *
      * @param tools List of Flink Agent tools to be converted to Ollama tools
      * @return List of Ollama compatible tool specifications
@@ -166,8 +168,10 @@ public class OllamaChatModelConnection extends BaseChatModelConnection {
                         mapper.readValue(
                                 tool.getMetadata().getInputSchema(), new TypeReference<>() {});
 
+                // "properties" is optional too; a tool with no arguments may omit it.
                 final Map<String, Map<String, Object>> properties =
-                        (Map<String, Map<String, Object>>) schema.get("properties");
+                        (Map<String, Map<String, Object>>)
+                                schema.getOrDefault("properties", Collections.emptyMap());
                 // "required" is optional in JSON Schema; treat a missing list as empty (#1014).
                 final List<String> required =
                         (List<String>) schema.getOrDefault("required", Collections.emptyList());
@@ -195,7 +199,13 @@ public class OllamaChatModelConnection extends BaseChatModelConnection {
                                         Tools.ToolSpec.builder()
                                                 .name(tool.getName())
                                                 .description(tool.getDescription())
-                                                .parameters(Tools.Parameters.of(propertiesMap))
+                                                // The schema's own "required" list, so a name it
+                                                // requires without declaring in "properties"
+                                                // stays required.
+                                                .parameters(
+                                                        new Tools.Parameters(
+                                                                propertiesMap,
+                                                                new ArrayList<>(required)))
                                                 .build())
                                 .build();
                 ollamaTools.add(toolSpec);

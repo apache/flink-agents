@@ -63,11 +63,7 @@ class OllamaChatModelConnectionTest {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
-    /**
-     * A tool input schema carrying the {@code properties} object {@code convertToOllamaTools}
-     * documents as expected. A schema without one raises there, before the native branch this test
-     * is about is ever reached.
-     */
+    /** A tool input schema with one parameter, for the tests that bind a tool. */
     private static final String TOOL_SCHEMA =
             "{\"type\":\"object\",\"properties\":{\"a\":{\"type\":\"integer\"}}}";
 
@@ -162,6 +158,34 @@ class OllamaChatModelConnectionTest {
         assertThat(tool.getToolSpec().getParameters().getProperties())
                 .containsOnlyKeys("a", "b")
                 .allSatisfy((name, property) -> assertThat(property.isRequired()).isFalse());
+    }
+
+    @Test
+    @DisplayName("A schema without a 'properties' key converts to a tool with no parameters")
+    void testSchemaWithoutPropertiesKey() {
+        // "properties" is optional in JSON Schema; a tool with no arguments may omit it.
+        List<Tools.Tool> converted =
+                connection()
+                        .convertToOllamaTools(List.of(new SchemaOnlyTool("{\"type\":\"object\"}")));
+
+        assertThat(converted).hasSize(1);
+        assertThat(converted.get(0).getToolSpec().getName()).isEqualTo("add");
+        assertThat(converted.get(0).getToolSpec().getParameters().getProperties()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("A schema without 'properties' keeps the names its 'required' list demands")
+    void testSchemaWithRequiredButNoProperties() {
+        List<Tools.Tool> converted =
+                connection()
+                        .convertToOllamaTools(
+                                List.of(
+                                        new SchemaOnlyTool(
+                                                "{\"type\":\"object\",\"required\":[\"query\"]}")));
+
+        Tools.Parameters parameters = converted.get(0).getToolSpec().getParameters();
+        assertThat(parameters.getProperties()).isEmpty();
+        assertThat(parameters.getRequired()).containsExactly("query");
     }
 
     @Test
