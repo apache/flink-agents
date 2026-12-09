@@ -58,9 +58,19 @@ class JavaTool(Tool):
 
 
 class JavaPrompt(Prompt):
-    """Python wrapper for Java's Prompt."""
+    """Python wrapper for Java's Prompt.
+
+    Both formatting methods act on the same Java instance. ``format_messages``
+    crosses to the Java bridge instead of calling the Java instance directly,
+    because building that call needs a ``MessageRole`` handle and
+    ``pemja.findClass`` resolves class names through the JVM system class
+    loader, which cannot see the classes on a job's user-code class loader. The
+    role therefore crosses as its wire value, and Java resolves it and maps the
+    messages.
+    """
 
     j_prompt: Any = Field(exclude=True)
+    j_resource_adapter: Any = Field(exclude=True)
 
     @override
     def format_string(self, **kwargs: str) -> str:
@@ -72,19 +82,12 @@ class JavaPrompt(Prompt):
         role: MessageRole = MessageRole.SYSTEM,
         variables: Mapping[str, str] | None = None,
     ) -> List[ChatMessage]:
-        from pemja import findClass
-
-        j_MessageRole = findClass(
-            "org.apache.flink.agents.api.chat.messages.MessageRole"
-        )
-        j_chat_messages = self.j_prompt.formatMessages(
-            j_MessageRole.fromValue(role.value), dict(variables or {})
-        )
-        chatMessages = [
-            ChatMessage.model_validate(j_chat_message.toMap())
-            for j_chat_message in j_chat_messages
+        return [
+            ChatMessage.model_validate(message)
+            for message in self.j_resource_adapter.formatPromptMessages(
+                self.j_prompt, role.value, dict(variables or {})
+            )
         ]
-        return chatMessages
 
     @override
     def close(self) -> None:

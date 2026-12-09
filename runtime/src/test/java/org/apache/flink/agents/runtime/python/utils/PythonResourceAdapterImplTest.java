@@ -251,16 +251,31 @@ public class PythonResourceAdapterImplTest {
         String resourceType = "prompt";
         Prompt mockPrompt = mock(Prompt.class);
         Object expectedPythonPrompt = new Object();
+        JavaResourceAdapter javaResourceAdapter =
+                new JavaResourceAdapter(resourceContext, getClass().getClassLoader());
+        PythonResourceAdapterImpl promptAdapter =
+                new PythonResourceAdapterImpl(
+                        resourceContext, interpreterManager, javaResourceAdapter);
 
         when(resourceContext.getResource(resourceName, ResourceType.PROMPT)).thenReturn(mockPrompt);
-        when(mockInterpreter.invoke(PythonResourceAdapterImpl.FROM_JAVA_PROMPT, mockPrompt))
+        when(mockInterpreter.invoke(
+                        PythonResourceAdapterImpl.FROM_JAVA_PROMPT,
+                        mockPrompt,
+                        javaResourceAdapter))
                 .thenReturn(expectedPythonPrompt);
 
-        Object result = pythonResourceAdapter.getResource(resourceName, resourceType);
+        Object result = promptAdapter.getResource(resourceName, resourceType);
 
         assertThat(result).isEqualTo(expectedPythonPrompt);
         verify(resourceContext).getResource(resourceName, ResourceType.PROMPT);
-        verify(mockInterpreter).invoke(PythonResourceAdapterImpl.FROM_JAVA_PROMPT, mockPrompt);
+        // The prompt instance and the bridge cross together: the wrapper formats
+        // messages by handing that instance back to the bridge, so formatting never
+        // resolves the prompt by name.
+        verify(mockInterpreter)
+                .invoke(
+                        PythonResourceAdapterImpl.FROM_JAVA_PROMPT,
+                        mockPrompt,
+                        javaResourceAdapter);
     }
 
     @Test
