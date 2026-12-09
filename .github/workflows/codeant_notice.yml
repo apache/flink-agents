@@ -44,24 +44,16 @@ jobs:
             let prNumber = run.pull_requests?.[0]?.number;
             // Fork runs can have an empty pull_requests array.
             if (!prNumber) {
-              const candidates = await github.paginate(github.rest.pulls.list, {
+              const { data: pullRequests } = await github.rest.pulls.list({
                 ...context.repo,
-                state: 'open',
+                state: 'all',
                 head: `${run.head_repository.owner.login}:${run.head_branch}`,
-                per_page: 100,
               });
-              const matches = candidates.filter(pr =>
-                pr.head.repo?.full_name === run.head_repository.full_name &&
-                pr.head.ref === run.head_branch &&
-                (pr.base.ref === 'main' || pr.base.ref.startsWith('release-')));
-              if (matches.length === 0) {
-                core.info('No matching open PR; skipping the notice.');
-                return;
-              }
-              if (matches.length !== 1) {
-                throw new Error('Multiple matching PRs; refusing to choose a comment target.');
-              }
-              prNumber = matches[0].number;
+              prNumber = pullRequests[0]?.number;
+            }
+            if (!prNumber) {
+              core.info('No PR found; skipping the notice.');
+              return;
             }
             const { data: pr } = await github.rest.pulls.get({
               ...context.repo,
@@ -70,11 +62,6 @@ jobs:
             if (pr.state !== 'open') {
               core.info('PR is no longer open; skipping the notice.');
               return;
-            }
-            if (pr.base.repo.full_name !== `${context.repo.owner}/${context.repo.repo}` ||
-                pr.head.repo?.full_name !== run.head_repository.full_name ||
-                pr.head.ref !== run.head_branch) {
-              throw new Error('PR does not match the triggering workflow run.');
             }
             const issue = { ...context.repo, issue_number: prNumber };
             const comments = await github.paginate(github.rest.issues.listComments, {
