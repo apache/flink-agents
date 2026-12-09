@@ -20,6 +20,7 @@ package org.apache.flink.agents.api;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.agents.ReActLoopBudget;
+import org.apache.flink.agents.api.chat.contextmanagement.ContextManagementPolicy;
 import org.apache.flink.agents.api.chat.messages.ChatMessage;
 import org.apache.flink.agents.api.chat.messages.ChatResult;
 import org.apache.flink.agents.api.chat.messages.MessageRole;
@@ -83,6 +84,49 @@ class BuiltInEventsTest {
                             Map.of("model", "model", "messages", List.of(), "budget", raw));
             assertThatThrownBy(() -> ChatRequestEvent.fromEvent(event))
                     .isInstanceOf(IllegalArgumentException.class);
+        }
+    }
+
+    @Test
+    void budgetLimitThatIsNotAnIntegerRejectedDuringEventRestoration() {
+        // Jackson's default coercion read "5" and 5.7 as 5, and "" and " " as a limit that is not
+        // set. The limits are read strictly, like the fields of a context management policy.
+        for (String limit : List.of("max_turns", "max_tokens")) {
+            for (Object notAnInteger : List.of("5", 5.7, "", " ")) {
+                var event =
+                        new Event(
+                                ChatRequestEvent.EVENT_TYPE,
+                                Map.of(
+                                        "model",
+                                        "model",
+                                        "messages",
+                                        List.of(),
+                                        "budget",
+                                        Map.of(limit, notAnInteger)));
+                assertThatThrownBy(() -> ChatRequestEvent.fromEvent(event))
+                        .as("%s=%s (%s)", limit, notAnInteger, notAnInteger.getClass())
+                        .isInstanceOf(IllegalArgumentException.class)
+                        .hasMessageContaining("Cannot coerce");
+            }
+            // An integer is still read, whatever its Java type.
+            for (Object integer : List.of(5, 5L)) {
+                var event =
+                        new Event(
+                                ChatRequestEvent.EVENT_TYPE,
+                                Map.of(
+                                        "model",
+                                        "model",
+                                        "messages",
+                                        List.of(),
+                                        "budget",
+                                        Map.of(limit, integer)));
+                ReActLoopBudget budget = ChatRequestEvent.fromEvent(event).getBudget();
+                assertThat(
+                                "max_turns".equals(limit)
+                                        ? Long.valueOf(budget.getMaxTurns())
+                                        : budget.getMaxTokens())
+                        .isEqualTo(5L);
+            }
         }
     }
 
@@ -644,6 +688,80 @@ class BuiltInEventsTest {
                                                 + "{\"model\":123,\"messages\":[]}}"))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Malformed built-in event of type '_chat_request_event'");
+    }
+
+    @Test
+    void aChatRequestCarriesItsContextManagementPolicy() throws Exception {
+        ContextManagementPolicy limit =
+                ContextManagementPolicy.builder().toolResultMaxChars(2000).build();
+        // A disabled policy is an empty object in JSON. That is not a request without a policy:
+        // the restored request still switches the agent's default policy off.
+        Map<ContextManagementPolicy, String> jsonForms =
+                Map.of(
+                        limit,
+                        "{\"tool_result_max_chars\":2000}",
+                        ContextManagementPolicy.disabled(),
+                        "{}");
+        for (Map.Entry<ContextManagementPolicy, String> form : jsonForms.entrySet()) {
+            ContextManagementPolicy policy = form.getKey();
+            ChatRequestEvent request = chatRequest().withContextManagement(policy);
+            assertThat(request.getAttr("context_management")).isSameAs(policy);
+
+            String json = MAPPER.writeValueAsString(request);
+            assertThat(json).contains("\"context_management\":" + form.getValue());
+            Event restored = Event.fromJson(json);
+            // The restored attribute is the policy again, not its serialized map.
+            assertThat(restored.getAttr("context_management")).isEqualTo(policy);
+            assertThat(((ChatRequestEvent) restored).getContextManagement()).isEqualTo(policy);
+        }
+
+        // A request without a policy has no such attribute, and is restored without one. So is
+        // a request whose attribute is null in JSON.
+        ChatRequestEvent request =
+                chatRequest().withContextManagement(limit).withContextManagement(null);
+        assertThat(request.getContextManagement()).isNull();
+        assertThat(request.getAttributes()).doesNotContainKey("context_management");
+        String json = MAPPER.writeValueAsString(request);
+        for (String withoutPolicy :
+                List.of(
+                        json,
+                        json.replace("\"model\":", "\"context_management\":null,\"model\":"))) {
+            Event restored = Event.fromJson(withoutPolicy);
+            assertThat(((ChatRequestEvent) restored).getContextManagement()).isNull();
+        }
+    }
+
+    @Test
+    void fromJsonRejectsChatRequestWithAContextManagementThatIsNotAPolicy() {
+        Map<String, String> reasons =
+                Map.of(
+                        "{\"tool_result_max_chars\":50}", "must be at least 100, got 50",
+                        "{\"max_chars\":2000}", "Unrecognized field \"max_chars\"",
+                        // Not integers. Jackson reads the first two as 2000, and the next three as
+                        // a field that is not set, unless it is told not to.
+                        "{\"tool_result_max_chars\":\"2000\"}", "Cannot coerce String value",
+                        "{\"tool_result_max_chars\":2000.7}", "Cannot coerce Floating-point",
+                        "{\"tool_result_max_chars\":\"\"}", "Cannot coerce empty String",
+                        "{\"tool_result_max_chars\":\" \"}", "Cannot coerce blank String",
+                        "{\"tool_result_max_chars\":\"\\t\"}", "Cannot coerce blank String",
+                        "{\"tool_result_max_chars\":true}", "from Boolean value",
+                        "{\"tool_result_max_chars\":5000000000}", "out of range of int");
+        reasons.forEach(
+                (notAPolicy, reason) ->
+                        assertThatThrownBy(
+                                        () ->
+                                                Event.fromJson(
+                                                        "{\"type\":\"_chat_request_event\","
+                                                                + "\"attributes\":{\"model\":\"m\","
+                                                                + "\"messages\":[],"
+                                                                + "\"context_management\":"
+                                                                + notAPolicy
+                                                                + "}}"))
+                                .as(notAPolicy)
+                                .isInstanceOf(IllegalArgumentException.class)
+                                .hasMessageContaining(
+                                        "Malformed built-in event of type '_chat_request_event'")
+                                .hasStackTraceContaining(reason));
     }
 
     @Test

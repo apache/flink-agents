@@ -60,6 +60,9 @@ class ChatRequestEvent(Event):
         BuiltInAttribute.optional_untyped("output_schema"),
         BuiltInAttribute.optional("user_context", dict),
         BuiltInAttribute.optional_untyped("budget"),
+        # Set by Java agents. Known here so that a Python action of a Java agent
+        # can receive the request. The Python chat action does not apply it yet.
+        BuiltInAttribute.optional("context_management", dict),
     )
 
     def __init__(
@@ -111,6 +114,8 @@ class ChatRequestEvent(Event):
             if attributes.get("budget") is not None
             else None,
         )
+        if attributes.get("context_management") is not None:
+            result.set_attr("context_management", attributes["context_management"])
         return result.reconstruct_from(event)
 
     @property

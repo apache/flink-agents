@@ -245,6 +245,14 @@ for cross-language async requirements.
 The `ErrorHandlingStrategy` API and `error-handling-strategy` option have been
 removed. Configure retries with `max-retries`; see Chat for terminal failure handling.
 
+### Context management
+
+See [Context Management]({{< ref "docs/development/calling-llms/context_management" >}}).
+
+| Key | Default | Type | Description |
+| --- | --- | --- | --- |
+| `context-management.tool-results.max-chars` | none | int | Maximum characters sent to the model per tool result. Longer results are truncated in the middle. Must be at least `100`. |
+
 ### Runtime and async execution
 
 See [Execution Requirements]({{< ref "docs/development/create-agent/actions#execution-requirements" >}})

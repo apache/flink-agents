@@ -21,6 +21,7 @@ package org.apache.flink.agents.api;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.agents.OutputSchema;
+import org.apache.flink.agents.api.chat.contextmanagement.ContextManagementPolicy;
 import org.apache.flink.agents.api.chat.messages.AudioBlock;
 import org.apache.flink.agents.api.chat.messages.ChatMessage;
 import org.apache.flink.agents.api.chat.messages.ChatResult;
@@ -444,6 +445,34 @@ class CrossLanguageEventSnapshotTest {
         assertEquals("test-model", typed.getModel());
         assertEquals("hello world", typed.getMessages().get(0).getText());
         assertSnapshotContext(typed.getUserContext());
+    }
+
+    private static ContextManagementPolicy snapshotPolicy() {
+        return ContextManagementPolicy.builder().toolResultMaxChars(2000).build();
+    }
+
+    private static ChatRequestEvent buildChatRequestEventWithContextManagement() {
+        ChatRequestEvent event =
+                new ChatRequestEvent(
+                                "test-model",
+                                List.of(new ChatMessage(MessageRole.USER, "hello world")))
+                        .withContextManagement(snapshotPolicy());
+        return new ChatRequestEvent(FIXED_EVENT_ID, event.getAttributes());
+    }
+
+    @Test
+    void regenerateChatRequestEventWithContextManagementJavaSnapshot() throws Exception {
+        assumeTrue(regenerateRequested(), "Set -Dregenerate.snapshots=true to refresh.");
+        writeJavaSnapshot(
+                "chat_request_event_with_context_management.json",
+                buildChatRequestEventWithContextManagement());
+    }
+
+    @Test
+    void chatRequestEventWithContextManagementJavaSnapshotIsStable() throws Exception {
+        assertJavaSnapshotStable(
+                "chat_request_event_with_context_management.json",
+                buildChatRequestEventWithContextManagement());
     }
 
     private static ChatResponseEvent buildChatResponseEventWithContext() {
