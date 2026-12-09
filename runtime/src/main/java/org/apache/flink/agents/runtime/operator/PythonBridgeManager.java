@@ -20,6 +20,7 @@ package org.apache.flink.agents.runtime.operator;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.Event;
 import org.apache.flink.agents.api.agents.AgentExecutionOptions;
+import org.apache.flink.agents.api.hooks.Hook;
 import org.apache.flink.agents.api.memory.LongTermMemoryOptions;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.skills.Skills;
@@ -65,15 +66,15 @@ import static org.apache.flink.agents.plan.actions.Utils.supportAsync;
 
 /**
  * Owns the embedded Python runtime used by {@link ActionExecutionOperator} when an agent plan
- * contains Python actions, Python-defined resources, or Python package skill sources.
+ * contains Python actions, resources requiring Python, Python package skill sources, or Mem0.
  *
  * <p>Owned state:
  *
  * <ul>
  *   <li>The {@link PythonEnvironmentManager} that prepares dependencies and the Pemja runtime.
  *   <li>The thread-confined Python interpreters obtained from that environment.
- *   <li>The {@link PythonActionExecutor} (when the plan contains Python actions, Python-owned
- *       resources, or Mem0).
+ *   <li>The {@link PythonActionExecutor} (when the plan contains Python actions, resources
+ *       requiring Python, or Mem0).
  *   <li>The {@link PythonRunnerContextImpl} consumed by Python actions.
  *   <li>The Java/Python resource adapters that bridge resource lookups across languages.
  *   <li>The Java wrapper around Python Mem0 long-term memory (when configured).
@@ -95,6 +96,8 @@ class PythonBridgeManager implements AutoCloseable {
 
     private static final Logger LOG = LoggerFactory.getLogger(PythonBridgeManager.class);
 
+    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
+
     private PythonEnvironmentManager pythonEnvironmentManager;
     private PythonInterpreter initializingPythonInterpreter;
     private PythonInterpreterManager pythonInterpreterManager;
@@ -112,17 +115,17 @@ class PythonBridgeManager implements AutoCloseable {
     /**
      * Initializes the Python runtime if the agent plan needs it.
      *
-     * <p>Scans the agent plan for any {@link PythonFunction} action or Python-owned resource
-     * provider. If none of those or Python package skill sources are present and Mem0 is not
-     * configured, this method is a no-op and {@link #isInitialized()} stays {@code false}.
-     * Otherwise it builds the {@link PythonEnvironmentManager}, opens an owner {@link
-     * PythonInterpreter}, refreshes the shared import state for the current dependency generation,
-     * and creates a {@link PythonInterpreterManager} that binds interpreters to managed Java
-     * workers and routes other callers through bounded callback workers. It then constructs the
-     * shared {@link PythonRunnerContextImpl}, wires the Java/Python resource adapters, and
-     * conditionally initializes the Python resource adapter (when Python-owned resources or Mem0
-     * are present) and the Python action executor (when Python actions, Python-owned resources, or
-     * Mem0 are present, since the executor is also the bridge that materializes Python-owned
+     * <p>Scans the agent plan for any {@link PythonFunction} action or resource requiring Python.
+     * If none of those or Python package skill sources are present and Mem0 is not configured, this
+     * method is a no-op and {@link #isInitialized()} stays {@code false}. Otherwise it builds the
+     * {@link PythonEnvironmentManager}, opens an owner {@link PythonInterpreter}, refreshes the
+     * shared import state for the current dependency generation, and creates a {@link
+     * PythonInterpreterManager} that binds interpreters to managed Java workers and routes other
+     * callers through bounded callback workers. It then constructs the shared {@link
+     * PythonRunnerContextImpl}, wires the Java/Python resource adapters, and conditionally
+     * initializes the Python resource adapter (when a resource requires Python or Mem0 is
+     * configured) and the Python action executor (when Python actions, resources requiring Python,
+     * or Mem0 are present, since the executor is also the bridge that materializes Python-owned
      * resources). The generation guard runs immediately after owner-interpreter construction and
      * before any user module import.
      *
@@ -162,12 +165,12 @@ class PythonBridgeManager implements AutoCloseable {
         // guard. Mem0 stays a root-only check: long-term memory is wired against the root plan
         // (wireLongTermMemory), not a child scope.
         boolean containPythonAction = treeContainsPythonAction(agentPlan);
-        boolean containPythonResource = treeContainsPythonResource(agentPlan);
+        boolean hasResourceRequiringPython = treeHasResourceRequiringPython(agentPlan);
 
         boolean mem0Configured = isMem0Configured(agentPlan);
         boolean packageSkills = hasPackageSkills(agentPlan);
 
-        if (containPythonAction || containPythonResource || mem0Configured || packageSkills) {
+        if (containPythonAction || hasResourceRequiringPython || mem0Configured || packageSkills) {
             LOG.debug("Begin initialize PythonEnvironmentManager.");
             PythonDependencyInfo dependencyInfo =
                     PythonDependencyInfo.create(
@@ -215,10 +218,10 @@ class PythonBridgeManager implements AutoCloseable {
             javaResourceAdapter =
                     new JavaResourceAdapter(
                             resourceCache.getResourceContext(), userCodeClassLoader);
-            if (containPythonResource || mem0Configured) {
+            if (hasResourceRequiringPython || mem0Configured) {
                 initPythonResourceAdapter(agentPlan, resourceCache);
             }
-            if (containPythonAction || containPythonResource || mem0Configured) {
+            if (containPythonAction || hasResourceRequiringPython || mem0Configured) {
                 initPythonActionExecutor(agentPlan, jobIdentifier);
                 resourceCache.setPythonActionExecutor(pythonActionExecutor);
             }
@@ -234,18 +237,16 @@ class PythonBridgeManager implements AutoCloseable {
         ResourceProvider provider =
                 agentPlan
                         .getResourceProviders()
-                        .getOrDefault(ResourceType.SKILLS, java.util.Collections.emptyMap())
+                        .getOrDefault(ResourceType.SKILLS, Collections.emptyMap())
                         .get(Skills.SKILLS_CONFIG);
         if (!(provider instanceof JavaSerializableResourceProvider)) {
             // Python-owned providers already trigger initialization through isPythonOwned().
             return false;
         }
         Skills skills =
-                new ObjectMapper()
-                        .readValue(
-                                ((JavaSerializableResourceProvider) provider)
-                                        .getSerializedResource(),
-                                Skills.class);
+                OBJECT_MAPPER.readValue(
+                        ((JavaSerializableResourceProvider) provider).getSerializedResource(),
+                        Skills.class);
         return skills.getSources().stream()
                 .anyMatch(source -> "package".equalsIgnoreCase(source.getScheme()));
     }
@@ -257,12 +258,31 @@ class PythonBridgeManager implements AutoCloseable {
                 .anyMatch(action -> action.getExec() instanceof PythonFunction);
     }
 
-    /** Whether any plan in {@code plan}'s tree declares a Python-owned resource provider. */
-    static boolean treeContainsPythonResource(AgentPlan plan) {
+    /** Whether the plan tree declares a Python-owned resource or a hook backed by Python. */
+    static boolean treeHasResourceRequiringPython(AgentPlan plan) {
         return planTree(plan).stream()
                 .flatMap(p -> p.getResourceProviders().values().stream())
                 .flatMap(resourceProviderMap -> resourceProviderMap.values().stream())
-                .anyMatch(ResourceProvider::isPythonOwned);
+                .anyMatch(PythonBridgeManager::resourceRequiresPython);
+    }
+
+    private static boolean resourceRequiresPython(ResourceProvider provider) {
+        if (ResourceProvider.isPythonOwned(provider)) {
+            return true;
+        }
+        if (provider.getType() != ResourceType.HOOK
+                || !(provider instanceof JavaSerializableResourceProvider)) {
+            return false;
+        }
+        try {
+            Hook hook =
+                    OBJECT_MAPPER.readValue(
+                            ((JavaSerializableResourceProvider) provider).getSerializedResource(),
+                            Hook.class);
+            return hook.getFunc() instanceof org.apache.flink.agents.api.function.PythonFunction;
+        } catch (IOException e) {
+            throw new IllegalArgumentException("Invalid hook resource: " + provider.getName(), e);
+        }
     }
 
     /**
@@ -387,8 +407,7 @@ class PythonBridgeManager implements AutoCloseable {
     }
 
     /**
-     * @return the Python action executor, or {@code null} if the agent plan contains neither Python
-     *     actions nor Python-owned resources (or {@link #open} has not yet been called).
+     * @return the Python action executor, or {@code null} if {@link #open} did not initialize it.
      */
     @Nullable
     PythonActionExecutor getPythonActionExecutor() {

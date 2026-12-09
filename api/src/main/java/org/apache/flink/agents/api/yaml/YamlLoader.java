@@ -27,6 +27,7 @@ import org.apache.flink.agents.api.function.Function;
 import org.apache.flink.agents.api.function.JavaFunction;
 import org.apache.flink.agents.api.function.PythonFunction;
 import org.apache.flink.agents.api.hooks.Hook;
+import org.apache.flink.agents.api.hooks.ToolHookPoint;
 import org.apache.flink.agents.api.prompt.Prompt;
 import org.apache.flink.agents.api.resource.PythonResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
@@ -544,8 +545,22 @@ public final class YamlLoader {
         addAgentDescriptors(agent, ResourceType.MCP_SERVER, spec.getMcpServers());
         addAgentDescriptors(agent, ResourceType.MODEL_ROUTER, spec.getModelRouters());
 
-        for (ToolSpec t : spec.getTools()) {
-            agent.addResource(t.getName(), ResourceType.TOOL, buildTool(t));
+        for (ToolSpec tool : spec.getTools()) {
+            agent.addResource(tool.getName(), ResourceType.TOOL, buildTool(tool));
+            if (!tool.getPreHooks().isEmpty()) {
+                agent.addHooks(
+                        ResourceType.TOOL,
+                        tool.getName(),
+                        ToolHookPoint.PRE_CALL,
+                        tool.getPreHooks());
+            }
+            if (!tool.getPostHooks().isEmpty()) {
+                agent.addHooks(
+                        ResourceType.TOOL,
+                        tool.getName(),
+                        ToolHookPoint.POST_CALL,
+                        tool.getPostHooks());
+            }
         }
         for (PromptSpec p : spec.getPrompts()) {
             agent.addResource(p.getName(), ResourceType.PROMPT, buildPrompt(p));

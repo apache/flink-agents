@@ -1,0 +1,166 @@
+################################################################################
+#  Licensed to the Apache Software Foundation (ASF) under one
+#  or more contributor license agreements.  See the NOTICE file
+#  distributed with this work for additional information
+#  regarding copyright ownership.  The ASF licenses this file
+#  to you under the Apache License, Version 2.0 (the
+#  "License"); you may not use this file except in compliance
+#  with the License.  You may obtain a copy of the License at
+#
+#      http://www.apache.org/licenses/LICENSE-2.0
+#
+#  Unless required by applicable law or agreed to in writing, software
+#  distributed under the License is distributed on an "AS IS" BASIS,
+#  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+#  See the License for the specific language governing permissions and
+# limitations under the License.
+#################################################################################
+"""Deterministic tool hook functions for the embedded interpreter test."""
+
+from dataclasses import replace
+from typing import Any
+from unittest.mock import patch
+
+from flink_agents.api.agents.agent import Agent
+from flink_agents.api.function import JavaFunction
+from flink_agents.api.hooks import Hook, ToolHookContext, ToolHookPoint
+from flink_agents.api.resource import ResourceType
+from flink_agents.api.tools.tool import Tool
+from flink_agents.api.tools.tool_response import ToolResponse
+from flink_agents.plan.agent_plan import AgentPlan
+from flink_agents.plan.configuration import AgentConfiguration
+from flink_agents.runtime.resource_cache import ResourceCache
+
+
+def echo(value: str, options: dict[str, str]) -> Any:
+    return ToolResponse.text(value + "-" + options["label"])
+
+
+def raw_echo(value: str, options: dict[str, str]) -> str:
+    return value
+
+
+def prepare_python(ctx: ToolHookContext) -> ToolHookContext:
+    kwargs = ctx.request.kwargs
+    value = kwargs["value"]
+    if value == "deny":
+        return ctx.reject("blocked")
+    if value == "none":
+        return ctx.with_result(None)
+    if value != "skip":
+        kwargs["value"] = "updated"
+        kwargs["options"]["label"] = "edited"
+        return ctx.with_result("cached") if value == "cached" else ctx
+    return ctx.with_request(
+        replace(ctx.request, kwargs={"value": "updated"})
+    ).with_result("cached")
+
+
+def append_python(ctx: ToolHookContext) -> ToolHookContext:
+    ctx.request.kwargs["post"] = "python"
+    return ctx.with_result(
+        ctx.result.get_text() + "-" + ctx.request.kwargs["value"] + "-python"
+    )
+
+
+def invalid_mixed_post(ctx: ToolHookContext) -> ToolHookContext:
+    assert ctx.result.get_text() != "cached", (
+        "invalid pre-hook result reached post-hook"
+    )
+    return append_python(ctx)
+
+
+def record_python(ctx: ToolHookContext) -> ToolHookContext:
+    assert ctx.request.kwargs["post"] == "python"
+    ctx.result.metadata["python"] = ctx.result.get_text()
+    return ctx
+
+
+def verify_returned_request(ctx: ToolHookContext) -> ToolHookContext:
+    assert ctx.request.args == ("updated",)
+    assert ctx.request.kwargs["options"] == {"post": "java"}
+    return ctx
+
+
+def run_java_tool_hooks(adapter, class_name: str, value: str) -> str:
+    agent = Agent().add_resource("echo", ResourceType.TOOL, Tool.from_callable(echo))
+    fn = JavaFunction(
+        qualname=class_name,
+        method_name="appendJava",
+        parameter_types=["org.apache.flink.agents.api.hooks.ToolHookContext"],
+    )
+    agent.add_resource(
+        "prepare",
+        ResourceType.HOOK,
+        Hook(func=fn.model_copy(update={"method_name": "prepareJava"})),
+    )
+    agent.add_hooks(
+        ResourceType.TOOL, "echo", hook_point=ToolHookPoint.PRE_CALL, hooks=["prepare"]
+    )
+    agent.add_resource(
+        "record",
+        ResourceType.HOOK,
+        Hook(func=fn.model_copy(update={"method_name": "recordJava"})),
+    )
+    agent.add_resource(
+        "verify", ResourceType.HOOK, Hook.from_callable(verify_returned_request)
+    )
+    agent.add_resource("suffix", ResourceType.HOOK, Hook(func=fn))
+    agent.add_hooks(
+        ResourceType.TOOL,
+        "echo",
+        hook_point=ToolHookPoint.POST_CALL,
+        hooks=["suffix", "record", "verify"],
+    )
+    plan = AgentPlan.from_agent(agent, AgentConfiguration())
+    cache = ResourceCache(plan.resource_providers, hook_bindings=plan.hook_bindings)
+    cache.set_java_resource_adapter(adapter)
+    try:
+        tool = cache.get_resource("echo", ResourceType.TOOL)
+        response = tool.call(value, options={"label": "original"})
+        return response.metadata["java"]
+    finally:
+        cache.close()
+
+
+def prepare_mcp(ctx: ToolHookContext) -> ToolHookContext:
+    ctx.request.kwargs["value"] += "-pre"
+    return ctx
+
+
+def make_mcp_tool():
+    from flink_agents.api.tools.tool import ToolMetadata
+    from flink_agents.integrations.mcp.mcp import MCPServer, MCPTool
+
+    return MCPTool(
+        metadata=ToolMetadata(name="echo", description="Echo", args_schema={}),
+        mcp_server=MCPServer(endpoint="http://unused.invalid"),
+        mcp_server_name="local",
+    )
+
+
+def call_mcp_tool(adapter: Any, positional: bool) -> str:
+    from flink_agents.api.chat_message import TextBlock
+    from flink_agents.api.tools.tool import ToolType
+    from flink_agents.api.trace.tool_execution_metadata_keys import (
+        ToolExecutionMetadataKeys,
+    )
+    from flink_agents.integrations.mcp.mcp import MCPServer
+    from flink_agents.runtime.python_java_utils import get_resource_context
+
+    tool = get_resource_context(adapter).get_resource("echo", ResourceType.TOOL)
+    assert tool.name == "echo"
+    assert tool.metadata.description == "Echo"
+    assert tool.tool_type() == ToolType.MCP
+    assert tool.get_tool_execution_metadata({}) == {
+        ToolExecutionMetadataKeys.MCP_SERVER: "local"
+    }
+    arguments = {"value": "ok", "options": {"label": "original"}}
+    with patch.object(
+        MCPServer, "call_tool_async", return_value=[TextBlock(text="remote")]
+    ) as remote:
+        result = tool.call(arguments) if positional else tool.call(**arguments)
+        remote.assert_awaited_once_with(
+            "echo", value="ok-pre", options={"label": "original"}
+        )
+    return result.get_text()

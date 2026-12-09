@@ -18,7 +18,10 @@
 """Hook resources, contexts, and binding declarations."""
 
 import inspect
-from typing import Callable, TypeVar, get_type_hints
+from abc import ABC, abstractmethod
+from collections.abc import Mapping
+from dataclasses import dataclass, field, replace
+from typing import Any, Callable, TypeVar, get_type_hints
 
 from pydantic import BaseModel, field_validator
 
@@ -41,6 +44,80 @@ class HookContext:
     """Common type for hook inputs and outputs."""
 
 
+class ToolHookPoint:
+    """Built-in hook points for individual tool calls."""
+
+    PRE_CALL = "pre_call"
+    POST_CALL = "post_call"
+
+
+class CallRejectedError(RuntimeError):
+    """A pre-hook rejected a call."""
+
+
+class HookExecutionError(RuntimeError):
+    """A hook failed to transform the context."""
+
+
+@dataclass(frozen=True)
+class ToolCallRequest:
+    """Arguments supplied to a named tool."""
+
+    tool_name: str
+    args: tuple[Any, ...]
+    kwargs: Mapping[str, Any]
+
+
+class ToolHookContext(HookContext, ABC):
+    """Framework-provided context for a single tool call."""
+
+    request: ToolCallRequest
+    result: Any
+
+    @abstractmethod
+    def with_request(self, request: ToolCallRequest) -> "ToolHookContext":
+        """Continue with the supplied arguments."""
+
+    @abstractmethod
+    def with_result(self, result: Any) -> "ToolHookContext":
+        """Supply a result or replace the current result."""
+
+    @abstractmethod
+    def reject(self, reason: str) -> "ToolHookContext":
+        """Stop this call before the tool executes."""
+
+
+@dataclass(frozen=True)
+class _ToolHookContext(ToolHookContext):
+    """The effective request and result of one tool call."""
+
+    request: ToolCallRequest
+    result: Any = None
+    _has_result: bool = field(default=False, repr=False)
+    _rejection: str | None = field(default=None, repr=False)
+
+    def with_request(self, request: ToolCallRequest) -> "ToolHookContext":
+        """Continue with the supplied arguments."""
+        if self._has_result or request.tool_name != self.request.tool_name:
+            msg = "Can only replace the request before calling the same tool"
+            raise ValueError(msg)
+        return replace(self, request=request, _rejection=None)
+
+    def with_result(self, result: Any) -> "ToolHookContext":
+        """Supply a result or replace the current result."""
+        return replace(self, result=result, _has_result=True, _rejection=None)
+
+    def reject(self, reason: str) -> "ToolHookContext":
+        """Stop this call before the tool executes."""
+        if self._has_result:
+            msg = "Cannot reject a completed tool call"
+            raise ValueError(msg)
+        if not isinstance(reason, str):
+            msg = "Tool call rejection reason must be a string"
+            raise TypeError(msg)
+        return replace(self, _rejection=reason)
+
+
 _Context = TypeVar("_Context", bound=HookContext)
 
 
@@ -61,6 +138,12 @@ class Hook(SerializableResource):
         The single positional parameter and return value must be annotated
         with the same concrete HookContext type.
         """
+        cls._context_type(func)
+        return cls(func=PythonFunction.from_callable(func))
+
+    @staticmethod
+    def _context_type(func: Callable) -> type[HookContext]:
+        """Validate a hook declaration and resolve its accepted context type."""
         if not inspect.isfunction(func) or "<" in func.__qualname__:
             msg = "Hook must be a module function or a static method"
             raise ValueError(msg)
@@ -107,7 +190,7 @@ class Hook(SerializableResource):
                 "with the same HookContext type"
             )
             raise ValueError(msg)
-        return cls(func=PythonFunction.from_callable(func))
+        return context
 
 
 @internal

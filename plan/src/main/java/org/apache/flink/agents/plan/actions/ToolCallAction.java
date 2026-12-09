@@ -45,6 +45,7 @@ import org.apache.flink.agents.plan.exceptions.UncapturableException;
 import org.apache.flink.agents.plan.subagent.SubagentConstants;
 import org.apache.flink.agents.plan.tools.AsyncTool;
 import org.apache.flink.agents.plan.tools.FunctionTool;
+import org.apache.flink.agents.plan.tools.HookedTool;
 import org.apache.flink.agents.plan.tools.ToolCallContext;
 import org.apache.flink.agents.plan.utils.CancellationUtils;
 import org.slf4j.Logger;
@@ -539,6 +540,7 @@ public class ToolCallAction {
         if (toolType != null) {
             metadata.put(ToolExecutionMetadataKeys.TOOL_TYPE, toolType.getValue());
         }
+        if (tool instanceof HookedTool) tool = ((HookedTool) tool).getDelegate();
         if (tool instanceof ToolExecutionMetadataProvider) {
             Map<String, Object> extra;
             try {
@@ -567,6 +569,7 @@ public class ToolCallAction {
     private static Map<String, Object> resolveInjectedArguments(Tool tool, RunnerContext ctx)
             throws Exception {
         Map<String, Object> result = new HashMap<>();
+        if (tool instanceof HookedTool) tool = ((HookedTool) tool).getDelegate();
         if (!(tool instanceof FunctionTool)) {
             return result;
         }

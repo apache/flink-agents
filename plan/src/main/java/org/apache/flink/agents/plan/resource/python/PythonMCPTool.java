@@ -80,16 +80,28 @@ public class PythonMCPTool extends Tool
 
     @Override
     public ToolResponse call(ToolParameters parameters) {
+        return call(parameters, null);
+    }
+
+    /** Validate the result on the Python side when the calling scope binds a Java hook. */
+    public ToolResponse call(ToolParameters parameters, @Nullable String strictTarget) {
         Map<String, Object> kwargs = new HashMap<>();
         for (String paramName : parameters.getParameterNames()) {
             kwargs.put(paramName, parameters.getParameter(paramName));
         }
+        Object result;
         try {
-            Object result = adapter.invoke(INVOKE_PYTHON_TOOL, tool, kwargs);
-            return PythonToolResultConverter.fromBridgeResult(result);
+            result =
+                    strictTarget == null
+                            ? adapter.invoke(INVOKE_PYTHON_TOOL, tool, kwargs)
+                            : adapter.invoke(INVOKE_PYTHON_TOOL, tool, kwargs, strictTarget);
+            if (strictTarget == null) {
+                return PythonToolResultConverter.fromBridgeResult(result);
+            }
         } catch (Exception e) {
             return ToolResponse.error(e);
         }
+        return PythonToolResultConverter.fromBridgeResult(result);
     }
 
     @Override

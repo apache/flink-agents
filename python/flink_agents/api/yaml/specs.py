@@ -165,6 +165,8 @@ class ToolSpec(BaseModel):
     type: Language | None = None
     parameter_types: List[str] | None = None
     injected_args: Dict[str, InjectedArg | dict] = Field(default_factory=dict)
+    pre_hooks: List[str] = Field(default_factory=list)
+    post_hooks: List[str] = Field(default_factory=list)
 
     @model_validator(mode="before")
     @classmethod
@@ -337,7 +339,19 @@ class YamlAgentsDocument(BaseModel):
 
     prompts: List[PromptSpec] = Field(default_factory=list)
     hooks: List[HookSpec] = Field(default_factory=list)
-    tools: List[ToolSpec] = Field(default_factory=list)
+    tools: List[
+        Annotated[
+            ToolSpec,
+            Field(
+                json_schema_extra={
+                    "properties": {
+                        "pre_hooks": {"maxItems": 0},
+                        "post_hooks": {"maxItems": 0},
+                    }
+                }
+            ),
+        ]
+    ] = Field(default_factory=list)
     skills: List[SkillsSpec] = Field(default_factory=list)
     actions: List[ActionSpec] = Field(default_factory=list)
 
@@ -354,6 +368,15 @@ class YamlAgentsDocument(BaseModel):
     mcp_servers: List[DescriptorSpec] = Field(default_factory=list)
     model_routers: List[DescriptorSpec] = Field(default_factory=list)
     subagents: List[DescriptorSpec] = Field(default_factory=list)
+
+    @field_validator("tools")
+    @classmethod
+    def _validate_shared_tools(cls, tools: List[ToolSpec]) -> List[ToolSpec]:
+        for tool in tools:
+            if tool.pre_hooks or tool.post_hooks:
+                msg = f"Top-level tool '{tool.name}' cannot bind hooks. Declare the binding on the agent."
+                raise ValueError(msg)
+        return tools
 
 
 _DISCRIMINATED_DEFS = (

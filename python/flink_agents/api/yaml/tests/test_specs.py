@@ -41,6 +41,28 @@ from flink_agents.api.yaml.specs import (
 )
 
 
+def test_agent_accepts_existing_tool_spec() -> None:
+    tool = ToolSpec(name="search", function="example:search")
+    assert AgentSpec(name="agent", tools=[tool]).tools == [tool]
+
+
+@pytest.mark.parametrize("field", ["pre_hooks", "post_hooks"])
+def test_tool_bindings_are_agent_scoped(field: str) -> None:
+    tool = {"name": "search", field: ["audit"]}
+    schema = json.loads(export())
+    with pytest.raises(
+        ValidationError, match="Top-level tool 'search' cannot bind hooks"
+    ):
+        YamlAgentsDocument.model_validate({"tools": [tool]})
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate({"tools": [tool]}, schema)
+
+    document = {"agents": [{"name": "agent", "tools": [tool]}]}
+    jsonschema.validate(document, schema)
+    agent = YamlAgentsDocument.model_validate(document).agents[0]
+    assert getattr(agent.tools[0], field) == ["audit"]
+
+
 def test_descriptor_spec_requires_name_and_clazz() -> None:
     with pytest.raises(ValidationError):
         DescriptorSpec.model_validate({"clazz": "x.Y"})

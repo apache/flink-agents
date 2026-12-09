@@ -366,6 +366,24 @@ hooks:
 For Java hooks, the parameter type defaults to `HookContext`. If the method takes
 a subtype, specify its fully qualified class name in `parameter_types`.
 
+Tool declarations inside an agent can bind ordered lists of local or shared hook names
+with `pre_hooks` and `post_hooks`. For example, to bind the shared `limit_range` hook:
+
+```yaml
+agents:
+  - name: search_agent
+    tools:
+      - name: search
+        function: my_app.tools:search
+        pre_hooks: [limit_range]
+```
+
+A pre-hook receives the effective arguments,
+including injected parameters. It can continue with an updated request,
+supply a result for the post-hooks, or reject the call. Post-hooks can keep or
+replace the result. A rejection or exception stops the chain. The same bindings
+apply when an action obtains the tool from its runner context and calls it directly.
+
 #### Actions
 
 `actions:` is a list. Each entry is either an inline action **map** or, when reusing a shared action, a bare **string** referring to the shared action's name.

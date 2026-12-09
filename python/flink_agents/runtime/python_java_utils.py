@@ -37,6 +37,7 @@ from flink_agents.api.chat_message import (
 )
 from flink_agents.api.decision_models import DecisionRequest
 from flink_agents.api.events.event import Event, InputEvent
+from flink_agents.api.hooks import ToolHookContext
 from flink_agents.api.media import (
     AsyncJobModel,
     BaseImageGenerationModelSetup,
@@ -57,6 +58,7 @@ from flink_agents.api.vector_stores.vector_store import (
     VectorStoreQuery,
     VectorStoreQueryMode,
 )
+from flink_agents.plan.function import _TOOL_RESULT_MARKER
 from flink_agents.plan.resource.java.conversions import (
     from_java_chat_message as from_java_chat_message,
 )
@@ -67,6 +69,7 @@ from flink_agents.plan.resource.java.conversions import (
     from_java_document as from_java_document,
 )
 from flink_agents.plan.resource.java.java_resource_wrapper import (
+    JavaHookedMCPTool,
     JavaPrompt,
     JavaResourceContextWrapper,
     JavaTool,
@@ -195,21 +198,20 @@ def get_resource_context(j_resource_adapter: Any) -> JavaResourceContextWrapper:
     return JavaResourceContextWrapper(JavaResourceAdapterImpl(j_resource_adapter))
 
 
-def from_java_tool(j_tool: Any) -> JavaTool:
-    """Convert a Java tool object to a Python JavaTool instance.
-
-    Args:
-        j_tool: Java tool object
-
-    Returns:
-        JavaTool: Python wrapper for the Java tool with extracted metadata
-    """
+def from_java_tool(
+    j_tool: Any, handle: Any = None, execution_metadata: dict | None = None
+) -> JavaTool:
+    """Expose tool metadata and, for a hooked MCP tool, its scoped call handle."""
     name = j_tool.getName()
     metadata = ToolMetadata(
         name=name,
         description=j_tool.getDescription(),
         args_schema=json.loads(j_tool.getMetadata().getInputSchema()),
     )
+    if handle is not None:
+        return JavaHookedMCPTool(
+            metadata=metadata, handle=handle, execution_metadata=execution_metadata
+        )
     return JavaTool(metadata=metadata)
 
 
@@ -277,6 +279,7 @@ def invoke_python_tool(
     module: str,
     qual_name: str,
     kwargs: Dict[str, Any],
+    strict_target: str | None = None,
 ) -> Any:
     """Invoke a Python callable as a tool, passing the provided keyword arguments.
 
@@ -287,21 +290,32 @@ def invoke_python_tool(
     is passed through Pemja without JSON serialization.
     """
     result = _compiled_function_tool(module, qual_name, ()).call(**kwargs)
-    return _encode_python_tool_result(result)
+    return _encode_python_tool_result(result, strict_target)
 
 
-def invoke_python_tool_instance(tool: Tool, kwargs: Dict[str, Any]) -> Any:
+def invoke_python_tool_instance(
+    tool: Tool, kwargs: Dict[str, Any], strict_target: str | None = None
+) -> Any:
     """Invoke a Python Tool instance and encode its result for the Java bridge."""
-    return _encode_python_tool_result(tool.call(**kwargs))
+    return _encode_python_tool_result(tool.call(**kwargs), strict_target)
 
 
-def _encode_python_tool_result(result: Any) -> Dict[str, Any]:
+def _encode_python_tool_result(
+    result: Any, strict_target: str | None = None
+) -> Dict[str, Any]:
     """Encode content blocks separately from application metadata."""
     from flink_agents.plan.actions.tool_result_utils import to_tool_response
 
+    if strict_target is not None:
+        from flink_agents.plan.tools.hooked_tool import require_tool_response
+
+        try:
+            require_tool_response(strict_target, result)
+        except TypeError as error:
+            return {_TOOL_RESULT_MARKER: "invalid", "error": str(error)}
     response = to_tool_response(result)
     return {
-        "__flink_agents_tool_result__": "response",
+        _TOOL_RESULT_MARKER: "response",
         "success": response.is_success(),
         "error": response.error_message,
         "execution_time_ms": response.execution_time_ms,
@@ -727,4 +741,52 @@ def call_rerank_model(
         documents,
         model_parameters=params,
         timeout=timeout,
+    )
+
+
+def encode_tool_hook_context(
+    ctx: ToolHookContext, kwargs: Mapping[str, Any], strict_target: str | None = None
+) -> dict:
+    """Encode the effective request and any supplied result or rejection."""
+    data = {"name": ctx.request.tool_name, "kwargs": dict(kwargs)}
+    if ctx._has_result:
+        data["result"] = _encode_python_tool_result(ctx.result, strict_target)
+    if ctx._rejection is not None:
+        data["rejection"] = ctx._rejection
+    return data
+
+
+def decode_tool_hook_context(
+    data: dict, args: tuple = (), kwargs: dict | None = None
+) -> ToolHookContext:
+    """Restore a context, including positional arguments for a Python tool."""
+    from flink_agents.api.hooks import ToolCallRequest, _ToolHookContext
+    from flink_agents.plan.function import _decode_java_tool_result
+
+    ctx = _ToolHookContext(
+        ToolCallRequest(
+            data["name"], args, data["kwargs"] if kwargs is None else kwargs
+        )
+    )
+    if "result" in data:
+        ctx = ctx.with_result(_decode_java_tool_result(data["result"]))
+    if "rejection" in data:
+        ctx = ctx.reject(data["rejection"])
+    return ctx
+
+
+def invoke_python_tool_hook(module: str, qualname: str, data: dict) -> dict:
+    """Apply one Python hook to a Java tool call on the interpreter thread."""
+    from flink_agents.api.function import PythonFunction
+    from flink_agents.plan.tools.hooked_tool import HookedTool
+
+    func = PythonFunction(module=module, qualname=qualname).as_callable()
+    updated = HookedTool.resolve_hook(func)(decode_tool_hook_context(data))
+    if updated.request.args:
+        msg = "Java tool calls require named arguments"
+        raise ValueError(msg)
+    return encode_tool_hook_context(
+        updated,
+        updated.request.kwargs,
+        data["name"] if data.get("require_tool_response") else None,
     )

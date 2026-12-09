@@ -236,7 +236,8 @@ public class ResourceCacheTest {
         }
 
         @Override
-        public Object invokePythonTool(String module, String qualName, Map<String, Object> kwargs) {
+        public Object invokePythonTool(
+                String module, String qualName, Map<String, Object> kwargs, String strictTarget) {
             return null;
         }
     }

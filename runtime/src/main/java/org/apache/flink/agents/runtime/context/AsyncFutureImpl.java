@@ -150,6 +150,16 @@ public abstract class AsyncFutureImpl<T> implements AsyncFuture<T> {
         return result;
     }
 
+    /** Return a resolved value that can join a batch without scheduling a call. */
+    public static <T> AsyncFuture<T> completed(RunnerContext owner, T value) {
+        if (!(owner instanceof RunnerContextImpl)) {
+            return () -> value;
+        }
+        SingleAsyncFuture<T> result = new SingleAsyncFuture<>((RunnerContextImpl) owner);
+        result.complete(Outcome.success(value));
+        return result;
+    }
+
     /**
      * Maps a call result without adding a durable boundary, preserving runtime batch scheduling.
      */
@@ -160,7 +170,25 @@ public abstract class AsyncFutureImpl<T> implements AsyncFuture<T> {
             throws Exception {
         if (!(owner instanceof RunnerContextImpl)) {
             // Other context implementations manage their own waiting and gather behavior.
-            return () -> mapper.apply(future.await());
+            return new AsyncFuture<T>() {
+                private Outcome<T> outcome;
+
+                @Override
+                public T await() throws Exception {
+                    if (outcome == null) {
+                        try {
+                            outcome = Outcome.success(mapper.apply(future.await()));
+                        } catch (Exception failure) {
+                            rethrowFatal(failure);
+                            outcome = Outcome.failure(failure);
+                        }
+                    }
+                    if (outcome.isFailure()) {
+                        throw outcome.getError();
+                    }
+                    return outcome.getValue();
+                }
+            };
         }
         RunnerContextImpl runtime = (RunnerContextImpl) owner;
         SchedulableFuture<S> source = requireSchedulable(future, runtime);

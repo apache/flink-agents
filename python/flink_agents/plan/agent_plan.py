@@ -24,7 +24,7 @@ from flink_agents.api.decorators import ActionDeclaration
 from flink_agents.api.function import Function as ApiFunction
 from flink_agents.api.function import JavaFunction as ApiJavaFunction
 from flink_agents.api.function import PythonFunction as ApiPythonFunction
-from flink_agents.api.hooks import Hook, HookBinding, _is_declared_hook
+from flink_agents.api.hooks import Hook, HookBinding, ToolHookPoint, _is_declared_hook
 from flink_agents.api.resource import (
     ResourceDescriptor,
     ResourceType,
@@ -93,9 +93,7 @@ class AgentPlan(BaseModel):
         for type in providers:
             data[type] = {}
             for name, provider in providers[type].items():
-                data[type][name] = provider.model_dump(
-                    by_alias=isinstance(provider, JavaSerializableResourceProvider)
-                )
+                data[type][name] = provider.model_dump()
                 if isinstance(provider, PythonResourceProvider):
                     data[type][name]["__resource_provider_type__"] = (
                         "PythonResourceProvider"
@@ -177,7 +175,7 @@ class AgentPlan(BaseModel):
                 actions[action.name] = action
 
             resource_providers = {}
-            for provider in _get_resource_providers(agent, config):
+            for provider in _get_resource_providers(agent, config, plan.hook_bindings):
                 type = provider.type
                 if type not in resource_providers:
                     resource_providers[type] = {}
@@ -385,7 +383,7 @@ def _check_tool_name_not_reserved(name: str) -> None:
 
 
 def _get_resource_providers(
-    agent: Agent, config: AgentConfiguration
+    agent: Agent, config: AgentConfiguration, hook_bindings: list[HookBinding]
 ) -> List[ResourceProvider]:
     resource_providers = []
     skills_descriptors = {}
@@ -443,6 +441,20 @@ def _get_resource_providers(
 
         elif hasattr(value, "_is_tool"):
             _check_tool_name_not_reserved(name)
+            pre, post = getattr(value, "_tool_hooks", ((), ()))
+            for point, hooks in (
+                (ToolHookPoint.PRE_CALL, pre),
+                (ToolHookPoint.POST_CALL, post),
+            ):
+                if hooks:
+                    hook_bindings.append(
+                        HookBinding(
+                            resource_type=ResourceType.TOOL,
+                            target_name=name,
+                            hook_point=point,
+                            hooks=hooks,
+                        )
+                    )
             injected_args = getattr(value, "_injected_args", None)
             if isinstance(value, staticmethod):
                 value = value.__func__

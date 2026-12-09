@@ -411,6 +411,7 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
                         getRuntimeContext().getUserCodeClassLoader(),
                         pythonBridge::getPythonInterpreterManager,
                         agentPlan.getConfig());
+        resourceCache.configureToolHooks(agentPlan.getHookBindings());
         JavaMCPResourceDiscovery.discoverJavaMCPResources(
                 agentPlan.getResourceProviders(), resourceCache);
 
@@ -490,6 +491,7 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
 
         // Capture the wired Mem0 long-term memory, if any, so it can be plumbed into the Java
         // runner context created by ActionTaskContextManager.
+        resourceCache.validateToolHookTargets();
         ltm = pythonBridge.getLongTermMemory();
 
         if (taskLifecycleListeners == null) {

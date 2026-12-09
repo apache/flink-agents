@@ -34,7 +34,9 @@ import org.apache.flink.agents.api.tools.ToolParameterInjection;
 import org.apache.flink.agents.api.tools.ToolParameters;
 import org.apache.flink.agents.api.tools.ToolResponse;
 import org.apache.flink.agents.api.vectorstores.Document;
+import org.apache.flink.agents.plan.resource.python.PythonToolResultConverter;
 import org.apache.flink.agents.plan.tools.FunctionTool;
+import org.apache.flink.agents.runtime.ToolHookInvoker;
 import org.apache.flink.agents.runtime.skill.repository.ClasspathSkillMaterializer;
 import org.apache.flink.agents.runtime.skill.repository.SkillMaterializer;
 
@@ -48,7 +50,6 @@ import java.util.stream.Collectors;
 
 /** Adapter for managing Java resources and facilitating Python-Java interoperability. */
 public class JavaResourceAdapter {
-    private static final String TOOL_RESULT_MARKER = "__flink_agents_tool_result__";
     private static final ObjectMapper DATA_BLOCK_MAPPER = new ObjectMapper();
 
     private final ResourceContext resourceContext;
@@ -141,7 +142,7 @@ public class JavaResourceAdapter {
      */
     public List<String> resolveSkillNamesForSources(List<Map<String, Object>> sources)
             throws Exception {
-        List<SkillSourceSpec> specs = new java.util.ArrayList<>();
+        List<SkillSourceSpec> specs = new ArrayList<>();
         if (sources != null) {
             ObjectMapper mapper = new ObjectMapper();
             for (Map<String, Object> source : sources) {
@@ -268,7 +269,9 @@ public class JavaResourceAdapter {
             throws Exception {
         Method method = resolveMethod(className, methodName, parameterTypes);
         ToolResponse response = functionTool(method, List.of()).call(new ToolParameters(arguments));
-        return toolResponseToMap(response);
+        Map<String, Object> result = encodeToolResponse(response);
+        result.put(PythonToolResultConverter.RESULT_MARKER, "response");
+        return result;
     }
 
     /**
@@ -302,16 +305,21 @@ public class JavaResourceAdapter {
     }
 
     /** Encode a tool response so pemja only receives strings, booleans, lists, and maps. */
-    private Map<String, Object> toolResponseToMap(ToolResponse response) {
+    static Map<String, Object> encodeToolResponse(ToolResponse response) {
         Map<String, Object> result = new HashMap<>();
-        result.put(TOOL_RESULT_MARKER, "response");
         result.put("metadata", response.getMetadata());
         result.put("success", response.isSuccess());
         result.put("error", response.getError());
         result.put("execution_time_ms", response.getExecutionTimeMs());
         result.put("tool_name", response.getToolName());
-        result.put("blocks", new ObjectMapper().convertValue(response.getBlocks(), List.class));
+        result.put("blocks", DATA_BLOCK_MAPPER.convertValue(response.getBlocks(), List.class));
         return result;
+    }
+
+    public Map<String, Object> invokeJavaToolHook(
+            String clazz, String method, List<String> types, Map<String, Object> context)
+            throws Exception {
+        return ToolHookInvoker.applyJava(resolveMethod(clazz, method, types), context);
     }
 
     /** Invoke a Java static action method with positional arguments from Python. */
@@ -334,7 +342,7 @@ public class JavaResourceAdapter {
     }
 
     private FunctionTool functionTool(Method method, List<String> injectedNames) {
-        List<String> sortedNames = new java.util.ArrayList<>(injectedNames);
+        List<String> sortedNames = new ArrayList<>(injectedNames);
         java.util.Collections.sort(sortedNames);
         String key = method.toGenericString() + sortedNames;
         return functionTools.computeIfAbsent(
