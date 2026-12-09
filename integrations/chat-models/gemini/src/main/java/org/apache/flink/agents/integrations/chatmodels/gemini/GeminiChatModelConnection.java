@@ -205,7 +205,7 @@ public class GeminiChatModelConnection extends BaseChatModelConnection {
     }
 
     @Override
-    protected NativeStructuredOutputSupport supportsNativeStructuredOutput(
+    public NativeStructuredOutputSupport supportsNativeStructuredOutput(
             Object outputSchema,
             List<org.apache.flink.agents.api.tools.Tool> tools,
             Map<String, Object> modelParams) {
