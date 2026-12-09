@@ -18,19 +18,20 @@
 name: CodeAnt Evaluation Notice
 
 on:
-  pull_request_target:
-    types: [opened]
+  workflow_run:
+    workflows: [PR-Open-Trigger]
+    types: [requested]
 
 permissions:
   pull-requests: write
 
 concurrency:
-  group: codeant-notice-${{ github.event.pull_request.number }}
+  group: codeant-notice-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}
   cancel-in-progress: false
 
 jobs:
   comment:
-    if: github.repository == 'apache/flink-agents'
+    if: github.repository == 'apache/flink-agents' && github.event.workflow_run.event == 'pull_request'
     runs-on: ubuntu-latest
     steps:
       # Do not check out or execute PR code in this privileged workflow.
@@ -39,7 +40,30 @@ jobs:
         with:
           script: |
             const marker = '<!-- flink-agents-codeant-evaluation-notice -->';
-            const issue = { ...context.repo, issue_number: context.payload.pull_request.number };
+            const run = context.payload.workflow_run;
+            let prNumber = run.pull_requests?.[0]?.number;
+            // Fork runs can have an empty pull_requests array.
+            if (!prNumber) {
+              const { data: pullRequests } = await github.rest.pulls.list({
+                ...context.repo,
+                state: 'all',
+                head: `${run.head_repository.owner.login}:${run.head_branch}`,
+              });
+              prNumber = pullRequests[0]?.number;
+            }
+            if (!prNumber) {
+              core.info('No PR found; skipping the notice.');
+              return;
+            }
+            const { data: pr } = await github.rest.pulls.get({
+              ...context.repo,
+              pull_number: prNumber,
+            });
+            if (pr.state !== 'open') {
+              core.info('PR is no longer open; skipping the notice.');
+              return;
+            }
+            const issue = { ...context.repo, issue_number: prNumber };
             const comments = await github.paginate(github.rest.issues.listComments, {
               ...issue,
               per_page: 100,
