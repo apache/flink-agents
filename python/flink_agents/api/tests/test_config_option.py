@@ -198,8 +198,13 @@ def test_exclusive_float_bounds() -> None:
             option.validate(endpoint)
 
 
-def test_numeric_range_requires_factory() -> None:
-    with pytest.raises(TypeError, match="factory method"):
+def test_direct_numeric_range_construction() -> None:
+    assert NumericRange(1, 3) == NumericRange.closed(1, 3)
+    assert NumericRange(minimum=1) == NumericRange.at_least(1)
+    assert NumericRange(maximum=3) == NumericRange.at_most(3)
+    with pytest.raises(ValueError, match="at least one"):
         NumericRange()
-    with pytest.raises(TypeError):
-        NumericRange(minimum=1)
+    with pytest.raises(TypeError, match="boolean"):
+        NumericRange(1, minimum_inclusive="false")
+    with pytest.raises(ValueError, match="absent bound"):
+        NumericRange(maximum=3, minimum_inclusive=False)
