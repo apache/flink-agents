@@ -38,8 +38,8 @@ class ChatResponseEventTest {
         ChatResponseEvent event =
                 ChatResponseEvent.success(
                         UUID.randomUUID(), new ChatResult(ChatMessage.assistant("ok")));
-        event.setStructuredOutput(Map.of("answer", 42));
-        event.setRoutingMetadata(Map.of("final_model", "selected"));
+        event.withStructuredOutput(Map.of("answer", 42));
+        event.withRoutingMetadata(Map.of("final_model", "selected"));
         ChatResponseEvent restored =
                 (ChatResponseEvent) Event.fromJson(new ObjectMapper().writeValueAsString(event));
         assertThat(restored.getResponse().getText()).isEqualTo("ok");
@@ -51,7 +51,9 @@ class ChatResponseEventTest {
     void failureSurvivesEventSerializationWithoutCallingResponseGetter() throws Exception {
         UUID requestId = UUID.randomUUID();
         ChatResponseEvent original =
-                ChatResponseEvent.failed(requestId, "TimeoutException: timed out", 2, 3);
+                ChatResponseEvent.failed(requestId, "TimeoutException: timed out")
+                        .withRetryCount(2)
+                        .withTotalRetryWaitMs(3);
         ChatResponseEvent restored =
                 ChatResponseEvent.fromEvent(
                         Event.fromJson(new ObjectMapper().writeValueAsString(original)));
@@ -103,14 +105,13 @@ class ChatResponseEventTest {
         attrs.put("error", "failure");
         assertThatThrownBy(() -> new ChatResponseEvent(UUID.randomUUID(), attrs))
                 .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> ChatResponseEvent.failed(UUID.randomUUID(), "", 0, 0))
+        assertThatThrownBy(() -> ChatResponseEvent.failed(UUID.randomUUID(), ""))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test
     void reactConsumerPropagatesUnhandledFailure() {
-        ChatResponseEvent response =
-                ChatResponseEvent.failed(UUID.randomUUID(), "provider failed", 0, 0);
+        ChatResponseEvent response = ChatResponseEvent.failed(UUID.randomUUID(), "provider failed");
         assertThatThrownBy(
                         () ->
                                 org.apache.flink.agents.api.agents.ReActAgent.stopAction(

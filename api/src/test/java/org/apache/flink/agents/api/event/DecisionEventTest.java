@@ -50,7 +50,8 @@ class DecisionEventTest {
                                 "timeout", 4.0,
                                 "extra_headers", Map.of("X-Trace-ID", "追踪-1"),
                                 "extra_body", Map.of("thresholds", thresholds)));
-        DecisionRequestEvent event = new DecisionRequestEvent("registered-model", request, params);
+        DecisionRequestEvent event =
+                new DecisionRequestEvent("registered-model", request).withRequestParams(params);
         thresholds.add(0.9);
         params.put("timeout", 9.0);
         event.setAttachment("reference", Map.of("key", "review"));
@@ -93,7 +94,10 @@ class DecisionEventTest {
                         "review", Map.of("q", DecisionRequest.Question.predicate("Approve?")));
         for (Object invalid : List.of(Double.NaN, Map.of(1, "not a string key"), new Object())) {
             Map<String, Object> params = Map.of("invalid", invalid);
-            assertThatThrownBy(() -> new DecisionRequestEvent("registered-model", request, params))
+            assertThatThrownBy(
+                            () ->
+                                    new DecisionRequestEvent("registered-model", request)
+                                            .withRequestParams(params))
                     .isInstanceOf(IllegalArgumentException.class);
             Event event =
                     new Event(
@@ -130,8 +134,7 @@ class DecisionEventTest {
                         null,
                         null,
                         Map.of());
-        DecisionResponseEvent event =
-                DecisionResponseEvent.success(UUID.randomUUID(), result, 0, 0);
+        DecisionResponseEvent event = DecisionResponseEvent.success(UUID.randomUUID(), result);
         event.getAttributes().remove("retry_count");
         event.getAttributes().remove("total_retry_wait_ms");
         DecisionResponseEvent restored =
@@ -149,7 +152,9 @@ class DecisionEventTest {
     void failureSerializesWithoutReadingThrowingResponseGetter() throws Exception {
         UUID requestId = UUID.randomUUID();
         DecisionResponseEvent event =
-                DecisionResponseEvent.failed(requestId, "TimeoutError: timed out", 2, 3);
+                DecisionResponseEvent.failed(requestId, "TimeoutError: timed out")
+                        .withRetryCount(2)
+                        .withTotalRetryWaitMs(3);
         event.setAttachment("reference", Map.of("key", "review"));
         DecisionResponseEvent restored =
                 (DecisionResponseEvent) Event.fromJson(MAPPER.writeValueAsString(event));
@@ -170,9 +175,9 @@ class DecisionEventTest {
 
     @Test
     void malformedEnvelopesAreRejected() {
-        assertThatThrownBy(() -> DecisionResponseEvent.success(UUID.randomUUID(), null, 0, 0))
+        assertThatThrownBy(() -> DecisionResponseEvent.success(UUID.randomUUID(), null))
                 .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> DecisionResponseEvent.failed(UUID.randomUUID(), "", 0, 0))
+        assertThatThrownBy(() -> DecisionResponseEvent.failed(UUID.randomUUID(), ""))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(
                         () ->

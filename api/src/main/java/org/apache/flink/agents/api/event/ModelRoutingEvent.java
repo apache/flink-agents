@@ -82,11 +82,7 @@ public class ModelRoutingEvent extends Event {
             List<String> candidates,
             String selectedModel,
             String decisionSource,
-            boolean fallbackEnabled,
-            @Nullable String reason,
-            @Nullable Double score,
-            @Nullable Map<String, Object> metadata,
-            @Nullable Double decisionMs) {
+            boolean fallbackEnabled) {
         super(EVENT_TYPE);
         setAttr("request_id", requestId);
         setAttr("router", router);
@@ -94,16 +90,7 @@ public class ModelRoutingEvent extends Event {
         setAttr("selected_model", selectedModel);
         setAttr(DECISION_SOURCE_KEY, decisionSource);
         setAttr("fallback_enabled", fallbackEnabled);
-        if (reason != null) {
-            setAttr("reason", reason);
-        }
-        if (score != null) {
-            setAttr("score", score);
-        }
-        setAttr("metadata", mutableRoutingValue(metadata == null ? new HashMap<>() : metadata));
-        if (decisionMs != null) {
-            setAttr("decision_ms", decisionMs);
-        }
+        setAttr("metadata", new HashMap<>());
     }
 
     @JsonCreator
@@ -111,25 +98,6 @@ public class ModelRoutingEvent extends Event {
             @JsonProperty("id") UUID id,
             @JsonProperty("attributes") Map<String, Object> attributes) {
         super(id, EVENT_TYPE, normalizeAttributes(attributes));
-    }
-
-    /** Convert the {@code request_id} back to a {@link UUID} after JSON deserialization. */
-    private static Map<String, Object> normalizeAttributes(Map<String, Object> attributes) {
-        Map<String, Object> normalized =
-                attributes == null ? new HashMap<>() : new HashMap<>(attributes);
-        Object rawId = normalized.get("request_id");
-        if (rawId instanceof String) {
-            normalized.put("request_id", UUID.fromString((String) rawId));
-        }
-        Object candidates = normalized.get("candidates");
-        if (candidates instanceof Collection<?>) {
-            normalized.put("candidates", mutableRoutingValue(candidates));
-        }
-        Object metadata = normalized.get("metadata");
-        if (metadata instanceof Map<?, ?>) {
-            normalized.put("metadata", mutableRoutingValue(metadata));
-        }
-        return normalized;
     }
 
     /**
@@ -145,6 +113,48 @@ public class ModelRoutingEvent extends Event {
     public static ModelRoutingEvent fromEvent(Event event) {
         validateAttributeSchema(EVENT_TYPE, event.getAttributes(), ATTRIBUTE_SCHEMA);
         return reconstructFrom(event, ModelRoutingEvent::new);
+    }
+
+    /** Sets the explanation for the routing decision. {@code null} omits it. Returns this event. */
+    public ModelRoutingEvent withReason(@Nullable String reason) {
+        if (reason == null) {
+            getAttributes().remove("reason");
+        } else {
+            setAttr("reason", reason);
+        }
+        return this;
+    }
+
+    /** Sets the routing score. {@code null} omits it. Returns this event. */
+    public ModelRoutingEvent withScore(@Nullable Double score) {
+        if (score == null) {
+            getAttributes().remove("score");
+        } else {
+            setAttr("score", score);
+        }
+        return this;
+    }
+
+    /**
+     * Sets a detached copy of the routing metadata. {@code null} resets it to an empty map. Returns
+     * this event.
+     */
+    public ModelRoutingEvent withMetadata(@Nullable Map<String, Object> metadata) {
+        setAttr("metadata", mutableRoutingValue(metadata == null ? new HashMap<>() : metadata));
+        return this;
+    }
+
+    /**
+     * Sets the wall-clock routing duration in milliseconds. {@code null} omits it. Returns this
+     * event.
+     */
+    public ModelRoutingEvent withDecisionMs(@Nullable Double decisionMs) {
+        if (decisionMs == null) {
+            getAttributes().remove("decision_ms");
+        } else {
+            setAttr("decision_ms", decisionMs);
+        }
+        return this;
     }
 
     @JsonIgnore
@@ -210,6 +220,25 @@ public class ModelRoutingEvent extends Event {
     public Double getDecisionMs() {
         Object value = getAttr("decision_ms");
         return value instanceof Number ? ((Number) value).doubleValue() : null;
+    }
+
+    /** Convert the {@code request_id} back to a {@link UUID} after JSON deserialization. */
+    private static Map<String, Object> normalizeAttributes(Map<String, Object> attributes) {
+        Map<String, Object> normalized =
+                attributes == null ? new HashMap<>() : new HashMap<>(attributes);
+        Object rawId = normalized.get("request_id");
+        if (rawId instanceof String) {
+            normalized.put("request_id", UUID.fromString((String) rawId));
+        }
+        Object candidates = normalized.get("candidates");
+        if (candidates instanceof Collection<?>) {
+            normalized.put("candidates", mutableRoutingValue(candidates));
+        }
+        Object metadata = normalized.get("metadata");
+        if (metadata instanceof Map<?, ?>) {
+            normalized.put("metadata", mutableRoutingValue(metadata));
+        }
+        return normalized;
     }
 
     private static Object mutableRoutingValue(Object value) {

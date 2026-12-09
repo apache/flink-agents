@@ -355,13 +355,8 @@ class ChatModelActionContextManagementTest {
 
     /** A request whose loop budget admits one turn. */
     private static ChatRequestEvent requestWithALoopBudget() {
-        return new ChatRequestEvent(
-                "test-model",
-                List.of(ChatMessage.user("question")),
-                null,
-                null,
-                null,
-                ReActLoopBudget.builder().maxTurns(1).build());
+        return new ChatRequestEvent("test-model", List.of(ChatMessage.user("question")))
+                .withBudget(ReActLoopBudget.builder().maxTurns(1).build());
     }
 
     private static ChatMessage calling(String callId, String tool) {

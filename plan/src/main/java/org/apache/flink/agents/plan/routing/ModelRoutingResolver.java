@@ -307,16 +307,16 @@ public final class ModelRoutingResolver {
         Double decisionMs = decision.getDecisionMs();
         ctx.sendEvent(
                 new ModelRoutingEvent(
-                        requestId,
-                        model,
-                        router.getCandidateNames(),
-                        selectedModel,
-                        decisionSource,
-                        router.isFallbackEnabled(),
-                        decision.getReason(),
-                        decision.getScore(),
-                        decision.getMetadata(),
-                        decisionMs));
+                                requestId,
+                                model,
+                                router.getCandidateNames(),
+                                selectedModel,
+                                decisionSource,
+                                router.isFallbackEnabled())
+                        .withReason(decision.getReason())
+                        .withScore(decision.getScore())
+                        .withMetadata(decision.getMetadata())
+                        .withDecisionMs(decisionMs));
         return new ResolvedModelRoute(
                 model,
                 selectedModel,

@@ -22,6 +22,8 @@ import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
+import javax.annotation.Nullable;
+
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -39,11 +41,8 @@ public class LongTermUpdateEvent extends MemoryEvent {
     public static final String EVENT_TYPE = "_long_term_update_event";
 
     public LongTermUpdateEvent(String key, Map<String, Object> value) {
-        this(key, value, Collections.emptyList());
-    }
-
-    public LongTermUpdateEvent(String key, Map<String, Object> value, List<String> clearedSets) {
-        super(EVENT_TYPE, attributes(key, value, clearedSets));
+        super(EVENT_TYPE, key, value);
+        setAttr("cleared_sets", new ArrayList<>());
     }
 
     /** Deserialization constructor ({@code @JsonCreator}: see {@link MemoryEvent}'s note). */
@@ -54,17 +53,28 @@ public class LongTermUpdateEvent extends MemoryEvent {
         super(id, EVENT_TYPE, normalizeUpdateAttributes(attributes));
     }
 
-    private static Map<String, Object> attributes(
-            String key, Map<String, Object> value, List<String> clearedSets) {
-        Map<String, Object> attributes = new LinkedHashMap<>();
-        attributes.put("key", key);
-        attributes.put("value", value);
-        // Store cleared_sets in a mutable list: the runtime keeps events in operator state that
-        // Flink 1.20's Kryo rebuilds by calling add() per element, which immutable copies reject.
-        attributes.put(
+    /**
+     * Sets the memory sets cleared by this update. {@code null} clears the list. Returns this
+     * event.
+     */
+    public LongTermUpdateEvent withClearedSets(@Nullable List<String> clearedSets) {
+        // Keep a detached, mutable list for Flink 1.20's Kryo state serializer.
+        setAttr(
                 "cleared_sets",
                 clearedSets == null ? new ArrayList<>() : new ArrayList<>(clearedSets));
-        return attributes;
+        return this;
+    }
+
+    @SuppressWarnings("unchecked")
+    @JsonIgnore
+    public List<String> getClearedSets() {
+        Object clearedSets = getAttr("cleared_sets");
+        // clearedSets is the mutable list stored in the attributes (kept mutable for Flink 1.20's
+        // Kryo; see withClearedSets(List) above). Wrap it in a read-only view so callers cannot
+        // mutate the event's stored state through the returned list.
+        return clearedSets instanceof List
+                ? Collections.unmodifiableList((List<String>) clearedSets)
+                : Collections.emptyList();
     }
 
     private static Map<String, Object> normalizeUpdateAttributes(Map<String, Object> attributes) {
@@ -80,17 +90,5 @@ public class LongTermUpdateEvent extends MemoryEvent {
                     "Long-term update attribute 'cleared_sets' must be a list of strings.");
         }
         return normalized;
-    }
-
-    @SuppressWarnings("unchecked")
-    @JsonIgnore
-    public List<String> getClearedSets() {
-        Object clearedSets = getAttr("cleared_sets");
-        // clearedSets is the mutable list stored in the attributes (kept mutable for Flink 1.20's
-        // Kryo; see attributes() above). Wrap it in a read-only view so callers cannot mutate the
-        // event's stored state through the returned list.
-        return clearedSets instanceof List
-                ? Collections.unmodifiableList((List<String>) clearedSets)
-                : Collections.emptyList();
     }
 }

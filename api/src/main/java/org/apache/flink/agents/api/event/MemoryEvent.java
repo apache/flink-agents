@@ -76,11 +76,6 @@ public abstract class MemoryEvent extends Event {
                     BuiltInAttribute.requiredUntyped("value"),
                     BuiltInAttribute.optionalUntyped("cleared_sets"));
 
-    /** Returns true iff {@code type} is one of the seven memory operation event types. */
-    public static boolean isMemoryType(String type) {
-        return type != null && FACTORIES.containsKey(type);
-    }
-
     protected MemoryEvent(String type, String key, Map<String, Object> value) {
         super(type, normalizeAttributes(key, value));
     }
@@ -96,6 +91,47 @@ public abstract class MemoryEvent extends Event {
      */
     protected MemoryEvent(UUID id, String type, Map<String, Object> attributes) {
         super(id, type, normalizeAttributes(attributes));
+    }
+
+    /**
+     * Converts a generic {@link Event} carrying a memory type into its typed subclass view.
+     *
+     * <p>Enforces the fixed cross-language schema shared by the memory observation events: {@code
+     * key} and {@code value} are required, and the only other attribute any subtype allows is
+     * {@code cleared_sets} on {@link LongTermUpdateEvent}. The string / map types of {@code key}
+     * and {@code value} (and the {@code cleared_sets} list-of-strings type) are enforced by {@link
+     * #normalizeAttributes(Map)} in the subclass constructor invoked below.
+     *
+     * @throws IllegalArgumentException if the type is not a memory type or the event violates the
+     *     schema
+     */
+    public static MemoryEvent fromEvent(Event event) {
+        BiFunction<UUID, Map<String, Object>, MemoryEvent> factory = FACTORIES.get(event.getType());
+        if (factory == null) {
+            throw new IllegalArgumentException("Not a memory event type: " + event.getType());
+        }
+        List<BuiltInAttribute> schema =
+                LongTermUpdateEvent.EVENT_TYPE.equals(event.getType())
+                        ? LONG_TERM_UPDATE_ATTRIBUTE_SCHEMA
+                        : ATTRIBUTE_SCHEMA;
+        validateAttributeSchema(event.getType(), event.getAttributes(), schema);
+        return reconstructFrom(event, factory);
+    }
+
+    /** Returns true iff {@code type} is one of the seven memory operation event types. */
+    public static boolean isMemoryType(String type) {
+        return type != null && FACTORIES.containsKey(type);
+    }
+
+    @JsonIgnore
+    public String getKey() {
+        return (String) getAttr("key");
+    }
+
+    @SuppressWarnings("unchecked")
+    @JsonIgnore
+    public Map<String, Object> getValue() {
+        return (Map<String, Object>) getAttr("value");
     }
 
     static Map<String, Object> normalizeAttributes(Map<String, Object> attributes) {
@@ -128,41 +164,5 @@ public abstract class MemoryEvent extends Event {
         attributes.put("key", key);
         attributes.put("value", value);
         return normalizeAttributes(attributes);
-    }
-
-    /**
-     * Converts a generic {@link Event} carrying a memory type into its typed subclass view.
-     *
-     * <p>Enforces the fixed cross-language schema shared by the memory observation events: {@code
-     * key} and {@code value} are required, and the only other attribute any subtype allows is
-     * {@code cleared_sets} on {@link LongTermUpdateEvent}. The string / map types of {@code key}
-     * and {@code value} (and the {@code cleared_sets} list-of-strings type) are enforced by {@link
-     * #normalizeAttributes(Map)} in the subclass constructor invoked below.
-     *
-     * @throws IllegalArgumentException if the type is not a memory type or the event violates the
-     *     schema
-     */
-    public static MemoryEvent fromEvent(Event event) {
-        BiFunction<UUID, Map<String, Object>, MemoryEvent> factory = FACTORIES.get(event.getType());
-        if (factory == null) {
-            throw new IllegalArgumentException("Not a memory event type: " + event.getType());
-        }
-        List<BuiltInAttribute> schema =
-                LongTermUpdateEvent.EVENT_TYPE.equals(event.getType())
-                        ? LONG_TERM_UPDATE_ATTRIBUTE_SCHEMA
-                        : ATTRIBUTE_SCHEMA;
-        validateAttributeSchema(event.getType(), event.getAttributes(), schema);
-        return reconstructFrom(event, factory);
-    }
-
-    @JsonIgnore
-    public String getKey() {
-        return (String) getAttr("key");
-    }
-
-    @SuppressWarnings("unchecked")
-    @JsonIgnore
-    public Map<String, Object> getValue() {
-        return (Map<String, Object>) getAttr("value");
     }
 }

@@ -191,18 +191,14 @@ public class ChatCallTest {
         if (String.valueOf(InputEvent.fromEvent(event).getInput()).startsWith("budget")) {
             boolean tokens = "budget-tokens".equals(InputEvent.fromEvent(event).getInput());
             var request =
-                    new ChatRequestEvent(
-                            "model",
-                            List.of(ChatMessage.user("tool")),
-                            null,
-                            null,
-                            null,
-                            ReActLoopBudget.builder()
-                                    .maxTurns(tokens ? 2 : 1)
-                                    .maxTokens(tokens ? 2L : null)
-                                    .maxTime(Duration.ofMinutes(1))
-                                    .mode(ReActLoopBudget.BudgetMode.HARD)
-                                    .build());
+                    new ChatRequestEvent("model", List.of(ChatMessage.user("tool")))
+                            .withBudget(
+                                    ReActLoopBudget.builder()
+                                            .maxTurns(tokens ? 2 : 1)
+                                            .maxTokens(tokens ? 2L : null)
+                                            .maxTime(Duration.ofMinutes(1))
+                                            .mode(ReActLoopBudget.BudgetMode.HARD)
+                                            .build());
             try {
                 ctx.chat(request).await();
                 throw new AssertionError("The restored loop must not start its second turn");

@@ -68,13 +68,18 @@ class DecisionModelActionRecoveryTest {
     private ContinuationActionExecutor executor;
     private final DecisionRequestEvent request =
             new DecisionRequestEvent(
-                    "decision",
-                    new DecisionRequest(
-                            Map.of("receipt", true),
+                            "decision",
+                            new DecisionRequest(
+                                    Map.of("receipt", true),
+                                    Map.of(
+                                            "eligible",
+                                            DecisionRequest.Question.predicate("Has a receipt?"))))
+                    .withRequestParams(
                             Map.of(
-                                    "eligible",
-                                    DecisionRequest.Question.predicate("Has a receipt?"))),
-                    Map.of("timeout", 4.0, "extra_headers", Map.of("X-Trace-ID", "review-1")));
+                                    "timeout",
+                                    4.0,
+                                    "extra_headers",
+                                    Map.of("X-Trace-ID", "review-1")));
     private final DecisionResult result =
             new DecisionResult(
                     Map.of("eligible", new DecisionResult.PredicateAnswer(0.9)),

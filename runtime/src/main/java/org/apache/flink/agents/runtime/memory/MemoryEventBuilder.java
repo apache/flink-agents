@@ -148,10 +148,8 @@ public final class MemoryEventBuilder {
             addSafely(
                     events,
                     () ->
-                            new LongTermUpdateEvent(
-                                    eventKeyText,
-                                    toObjectMap(updates),
-                                    new ArrayList<>(clearedSets)),
+                            new LongTermUpdateEvent(eventKeyText, toObjectMap(updates))
+                                    .withClearedSets(new ArrayList<>(clearedSets)),
                     MemoryOp.LONG_TERM_UPDATE);
         }
         addNestedEvent(events, eventKeyText, MemoryOp.LONG_TERM_GET, gets, settings);

@@ -166,8 +166,8 @@ class BuiltInEventsTest {
                                 .mode(ReActLoopBudget.BudgetMode.HARD)
                                 .build())) {
             var request =
-                    new ChatRequestEvent(
-                            "model", List.of(ChatMessage.user("hi")), null, null, null, budget);
+                    new ChatRequestEvent("model", List.of(ChatMessage.user("hi")))
+                            .withBudget(budget);
             assertThat(request.getAttr("budget")).isSameAs(budget);
             assertThat(ChatRequestEvent.fromEvent(request).getBudget()).isSameAs(budget);
             String json = MAPPER.writeValueAsString(request);
@@ -367,9 +367,7 @@ class BuiltInEventsTest {
                                         Map.of("eligible", new DecisionResult.PredicateAnswer(0.9)),
                                         null,
                                         null,
-                                        Map.of()),
-                                0,
-                                0),
+                                        Map.of())),
                         new ToolRequestEvent(FIXED_ID, toolAttrs),
                         new ContextRetrievalRequestEvent(FIXED_ID, contextAttrs),
                         new AgentRunBeginEvent(FIXED_ID, memoryAttrs),

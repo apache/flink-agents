@@ -143,8 +143,7 @@ class Slf4jTraceLoggerTest {
     void timeBudgetSurvivesSerialization() throws Exception {
         var budget = ReActLoopBudget.builder().maxTime(Duration.ofMillis(60001)).build();
         var request =
-                new ChatRequestEvent(
-                        "model", List.of(ChatMessage.user("hi")), null, null, null, budget);
+                new ChatRequestEvent("model", List.of(ChatMessage.user("hi"))).withBudget(budget);
         logger =
                 new Slf4jTraceLogger(
                         TraceLoggerConfig.builder().loggerType(LoggerType.SLF4J).build());

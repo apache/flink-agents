@@ -71,8 +71,7 @@ public class ActionStateSerdeTest {
     void timeBudgetSurvivesSerialization() throws Exception {
         var budget = ReActLoopBudget.builder().maxTime(Duration.ofMillis(60001)).build();
         var request =
-                new ChatRequestEvent(
-                        "model", List.of(ChatMessage.user("hi")), null, null, null, budget);
+                new ChatRequestEvent("model", List.of(ChatMessage.user("hi"))).withBudget(budget);
         var state = new ActionState(occurrence(request));
         state.addEvent(request);
         var restored = ActionStateSerde.deserialize(ActionStateSerde.serialize(state));
@@ -633,7 +632,8 @@ public class ActionStateSerdeTest {
                         Map.of("call-1", ToolResponse.text("result")),
                         Map.of("call-1", true),
                         Map.of()));
-        originalState.addEvent(new ContextRetrievalRequestEvent("query text", "myVectorStore", 5));
+        originalState.addEvent(
+                new ContextRetrievalRequestEvent("query text", "myVectorStore").withMaxResults(5));
         originalState.addEvent(
                 new ContextRetrievalResponseEvent(requestId, "query text", List.of(doc)));
 
@@ -696,7 +696,9 @@ public class ActionStateSerdeTest {
     void failedChatResponseSurvivesActionStateRecovery() throws Exception {
         UUID requestId = UUID.randomUUID();
         ChatResponseEvent response =
-                ChatResponseEvent.failed(requestId, "TimeoutException: timed out", 2, 3);
+                ChatResponseEvent.failed(requestId, "TimeoutException: timed out")
+                        .withRetryCount(2)
+                        .withTotalRetryWaitMs(3);
         ActionState state = new ActionState(response);
         state.addEvent(response);
         ActionState recovered = ActionStateSerde.deserialize(ActionStateSerde.serialize(state));

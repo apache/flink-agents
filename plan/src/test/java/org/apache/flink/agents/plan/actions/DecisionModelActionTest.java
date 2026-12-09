@@ -171,8 +171,8 @@ class DecisionModelActionTest {
         Harness h = new Harness(false, 0);
         when(h.model.decide(any(), anyMap())).thenReturn(result(null, null));
         DecisionRequestEvent second =
-                new DecisionRequestEvent(
-                        MODEL, h.request.getRequest(), Map.of("safety_identifier", "other-user"));
+                new DecisionRequestEvent(MODEL, h.request.getRequest())
+                        .withRequestParams(Map.of("safety_identifier", "other-user"));
 
         h.run();
         DecisionModelAction.processDecisionRequest(second, h.ctx);
@@ -599,14 +599,16 @@ class DecisionModelActionTest {
                 throws Exception {
             request =
                     new DecisionRequestEvent(
-                            MODEL,
-                            new DecisionRequest(
-                                    "The delivery arrived damaged",
-                                    Map.of(
-                                            "damaged",
-                                            DecisionRequest.Question.predicate("Is it damaged?"))),
-                            Map.of("safety_identifier", "review-user", "timeout", 4.0),
-                            userContext);
+                                    MODEL,
+                                    new DecisionRequest(
+                                            "The delivery arrived damaged",
+                                            Map.of(
+                                                    "damaged",
+                                                    DecisionRequest.Question.predicate(
+                                                            "Is it damaged?"))))
+                            .withRequestParams(
+                                    Map.of("safety_identifier", "review-user", "timeout", 4.0))
+                            .withUserContext(userContext);
             ReadableConfiguration config = mock(ReadableConfiguration.class);
             when(config.get(AgentExecutionOptions.DECISION_ASYNC)).thenReturn(async);
             when(config.get(AgentExecutionOptions.MAX_RETRIES)).thenReturn(retries);

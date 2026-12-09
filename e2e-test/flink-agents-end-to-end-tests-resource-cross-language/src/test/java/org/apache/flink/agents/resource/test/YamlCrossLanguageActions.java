@@ -51,9 +51,7 @@ public final class YamlCrossLanguageActions {
                         : "creative_chat_model";
         ctx.sendEvent(
                 new ChatRequestEvent(
-                        model,
-                        Collections.singletonList(new ChatMessage(MessageRole.USER, text)),
-                        null));
+                        model, Collections.singletonList(new ChatMessage(MessageRole.USER, text))));
     }
 
     public static void processChatResponse(Event event, RunnerContext ctx) {

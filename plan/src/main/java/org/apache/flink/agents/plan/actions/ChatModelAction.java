@@ -419,15 +419,13 @@ public class ChatModelAction {
                 ChatRetryStats.totals(ctx.getSensoryMemory(), initialRequestId);
         clearRequestContext(ctx.getSensoryMemory(), initialRequestId);
         ChatResponseEvent completed =
-                ChatResponseEvent.success(
-                                initialRequestId,
-                                result.response,
-                                retries.retryCount,
-                                retries.retryWaitMs)
-                        .withUserContext(userContext);
-        completed.setStructuredOutput(result.structuredOutput);
+                ChatResponseEvent.success(initialRequestId, result.response)
+                        .withRetryCount(retries.retryCount)
+                        .withTotalRetryWaitMs(retries.retryWaitMs)
+                        .withUserContext(userContext)
+                        .withStructuredOutput(result.structuredOutput);
         if (routingMetadata != null) {
-            completed.setRoutingMetadata(routingMetadata);
+            completed.withRoutingMetadata(routingMetadata);
         }
         ctx.sendEvent(completed);
     }
@@ -442,11 +440,9 @@ public class ChatModelAction {
         ChatRetryStats.Totals retries = ChatRetryStats.totals(ctx.getSensoryMemory(), requestId);
         clearRequestContext(ctx.getSensoryMemory(), requestId);
         ctx.sendEvent(
-                ChatResponseEvent.failed(
-                                requestId,
-                                ChatModelInvoker.errorText(error),
-                                retries.retryCount,
-                                retries.retryWaitMs)
+                ChatResponseEvent.failed(requestId, ChatModelInvoker.errorText(error))
+                        .withRetryCount(retries.retryCount)
+                        .withTotalRetryWaitMs(retries.retryWaitMs)
                         .withUserContext(userContext));
     }
 
