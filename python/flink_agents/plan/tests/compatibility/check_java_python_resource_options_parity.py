@@ -91,16 +91,13 @@ def main() -> None:
         java_configuration,
         jvm,
         {
-            "ENDPOINT": {
-                "key": ("base_url", "endpoint"),
-                "default": ("http://localhost:11434", None),
-                "required": (False, True),
-            },
             "REQUEST_TIMEOUT": {
-                "key": ("request_timeout", "requestTimeout"),
                 "config_type": (float, int),
-                "default": (30.0, 60),
-                "constraint": (None, NumericRange(1)),
+                "default": (60.0, 60),
+                "constraint": (
+                    NumericRange.greater_than(0.0),
+                    NumericRange.greater_than(0),
+                ),
             },
         },
     )

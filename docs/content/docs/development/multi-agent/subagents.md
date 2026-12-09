@@ -296,7 +296,7 @@ reviewer = ReActAgent(
 reviewer.add_resource(
     "reviewer_connection",
     ResourceType.CHAT_MODEL_CONNECTION,
-    ResourceDescriptor(clazz=ResourceName.ChatModel.OLLAMA_CONNECTION),
+    ResourceDescriptor(clazz=ResourceName.ChatModel.OLLAMA_CONNECTION, endpoint="http://localhost:11434"),
 )
 
 parent.add_resource(

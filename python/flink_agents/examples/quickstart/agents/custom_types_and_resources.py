@@ -198,5 +198,7 @@ class ProductReviewAnalysisRes(BaseModel):
 
 # ollama chat model connection descriptor
 ollama_server_descriptor = ResourceDescriptor(
-    clazz=ResourceName.ChatModel.OLLAMA_CONNECTION, request_timeout=120
+    clazz=ResourceName.ChatModel.OLLAMA_CONNECTION,
+    endpoint="http://localhost:11434",
+    request_timeout=120,
 )

@@ -13,9 +13,10 @@ agents:
         clazz: ollama
         type: java
         endpoint: http://localhost:11434
-        requestTimeout: 240
+        request_timeout: 240
       - name: ollama_connection_python
         clazz: ollama
+        endpoint: http://localhost:11434
         request_timeout: 240
 
     chat_model_setups:

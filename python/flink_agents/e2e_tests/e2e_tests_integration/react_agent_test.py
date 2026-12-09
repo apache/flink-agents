@@ -111,7 +111,9 @@ def test_react_agent_on_remote_runner(
             "ollama",
             ResourceType.CHAT_MODEL_CONNECTION,
             ResourceDescriptor(
-                clazz=ResourceName.ChatModel.OLLAMA_CONNECTION, request_timeout=240.0
+                clazz=ResourceName.ChatModel.OLLAMA_CONNECTION,
+                endpoint="http://localhost:11434",
+                request_timeout=240.0,
             ),
         )
         .add_resource("add", ResourceType.TOOL, Tool.from_callable(add))
@@ -232,7 +234,9 @@ def test_react_agent_no_output_schema_on_remote_runner(
             "ollama",
             ResourceType.CHAT_MODEL_CONNECTION,
             ResourceDescriptor(
-                clazz=ResourceName.ChatModel.OLLAMA_CONNECTION, request_timeout=240.0
+                clazz=ResourceName.ChatModel.OLLAMA_CONNECTION,
+                endpoint="http://localhost:11434",
+                request_timeout=240.0,
             ),
         )
         .add_resource("add", ResourceType.TOOL, Tool.from_callable(add))
@@ -308,6 +312,7 @@ def test_react_agent_native_structured_output_on_remote_runner(
             ResourceType.CHAT_MODEL_CONNECTION,
             ResourceDescriptor(
                 clazz=f"{connection.__module__}.{connection.__name__}",
+                endpoint="http://localhost:11434",
                 request_timeout=240.0,
                 record_file=str(record_file),
             ),

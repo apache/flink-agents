@@ -24,12 +24,11 @@ import javax.annotation.Nullable;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.math.BigInteger;
-import java.time.Duration;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
-import java.util.Locale;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 /**
  * Parses initialization arguments against the concrete class's public static final resource
@@ -98,10 +97,9 @@ public abstract class ResourceConfiguration {
             }
             return option.validate(null);
         }
-        Class<?> type = ClassUtils.primitiveToWrapper(option.getType());
         Object value;
         try {
-            value = convert(raw, type);
+            value = convert(raw, ClassUtils.primitiveToWrapper(option.getType()));
         } catch (IllegalArgumentException e) {
             throw new IllegalArgumentException(option.getKey() + ": " + e.getMessage(), e);
         }
@@ -109,21 +107,20 @@ public abstract class ResourceConfiguration {
     }
 
     private static Object convert(Object raw, Class<?> type) {
-        if (type == Duration.class) {
-            return DurationUtils.parse(raw);
+        if ((type == Integer.class || type == Long.class)
+                && !(raw instanceof String
+                        || raw instanceof Byte
+                        || raw instanceof Short
+                        || raw instanceof Integer
+                        || raw instanceof Long
+                        || raw instanceof BigInteger)) {
+            return raw; // The option reports the type mismatch during validation.
         }
-        if (type.isInstance(raw)) {
-            return raw;
-        }
-        if (type == String.class) {
-            return raw.toString();
-        }
-        if (type == Float.class) {
-            return Float.parseFloat(raw.toString());
-        }
-        if (type == Double.class) {
-            return Double.parseDouble(raw.toString());
-        }
+        return ConfigurationValueConverter.convert(
+                raw, type, ResourceConfiguration::convertOtherValue);
+    }
+
+    private static Object convertOtherValue(Object raw, Class<?> type) {
         if (type == Boolean.class) {
             String text = raw.toString();
             if ("true".equalsIgnoreCase(text)) {
@@ -135,30 +132,21 @@ public abstract class ResourceConfiguration {
             throw new IllegalArgumentException("Expected true or false, got '" + text + "'");
         }
         if (type.isEnum()) {
-            String text = raw.toString().toUpperCase(Locale.ROOT);
-            Object[] constants = type.getEnumConstants();
-            for (Object constant : constants) {
-                if (constant.toString().toUpperCase(Locale.ROOT).equals(text)) {
+            String text = raw.toString();
+            for (Object constant : type.getEnumConstants()) {
+                if (((Enum<?>) constant).name().equalsIgnoreCase(text)) {
                     return constant;
                 }
             }
             throw new IllegalArgumentException(
-                    "Expected one of " + Arrays.toString(constants) + ", got '" + raw + "'");
+                    "Expected one of "
+                            + Arrays.stream(type.getEnumConstants())
+                                    .map(constant -> ((Enum<?>) constant).name())
+                                    .collect(Collectors.joining(", ", "[", "]"))
+                            + ", got '"
+                            + text
+                            + "'");
         }
-        if (raw instanceof String
-                || raw instanceof Byte
-                || raw instanceof Short
-                || raw instanceof Integer
-                || raw instanceof Long
-                || raw instanceof BigInteger) {
-            if (type == Integer.class) {
-                return Integer.parseInt(raw.toString());
-            }
-            if (type == Long.class) {
-                return Long.parseLong(raw.toString());
-            }
-        }
-        // The option validates the runtime type and constraint after conversion.
         return raw;
     }
 

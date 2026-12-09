@@ -85,7 +85,7 @@ class YamlLoaderBuildAgentsTest {
                                 .get("ollama_conn");
         assertThat(d.getClazz()).contains("OllamaChatModelConnection");
         assertThat(d.getInitialArguments())
-                .containsEntry("base_url", "http://localhost:11434")
+                .containsEntry("endpoint", "http://localhost:11434")
                 .containsEntry("request_timeout", 30);
     }
 

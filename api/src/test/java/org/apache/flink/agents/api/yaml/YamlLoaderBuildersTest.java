@@ -69,13 +69,13 @@ class YamlLoaderBuildersTest {
     void descriptorPythonNamesImplementation() throws Exception {
         DescriptorSpec spec =
                 M.readValue(
-                        "name: c\nclazz: ollama\ntype: python\nbase_url: http://x\n",
+                        "name: c\nclazz: ollama\ntype: python\nendpoint: http://x\n",
                         DescriptorSpec.class);
         ResourceDescriptor d = YamlLoader.buildDescriptor(spec, ResourceType.CHAT_MODEL_CONNECTION);
         assertThat(d.getClazz()).isEqualTo("OllamaChatModelConnection");
         assertThat(d.getInitialArguments())
                 .doesNotContainKey("pythonClazz")
-                .containsEntry("base_url", "http://x");
+                .containsEntry("endpoint", "http://x");
     }
 
     @Test

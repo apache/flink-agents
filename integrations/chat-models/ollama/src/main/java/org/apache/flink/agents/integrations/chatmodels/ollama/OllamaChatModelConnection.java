@@ -73,7 +73,7 @@ import static org.apache.flink.agents.integrations.chatmodels.ollama.OllamaConne
  *
  * <p>See also {@link BaseChatModelConnection} for the common resource abstractions and lifecycle.
  *
- * <p>{@code requestTimeout} accepts positive integer seconds, defaulting to 60.
+ * <p>{@code request_timeout} accepts positive integer seconds, defaulting to 60.
  *
  * <p>Example usage:
  *
@@ -81,7 +81,7 @@ import static org.apache.flink.agents.integrations.chatmodels.ollama.OllamaConne
  * public class MyAgent extends Agent {
  *   // Register the chat model connection via @ChatModelConnection metadata.
  *   @ChatModelConnection
- *   public static ResourceDesc ollama() {
+ *   public static ResourceDescriptor ollama() {
  *     return ResourceDescriptor.Builder.newBuilder(OllamaChatModelConnection.class.getName())
  *                 .addInitialArgument("endpoint", "http://localhost:11434") // the ollama server endpoint
  *                 .build();
@@ -98,7 +98,7 @@ public class OllamaChatModelConnection extends BaseChatModelConnection {
      *
      * @param descriptor a resource descriptor contains the initial parameters
      * @param resourceContext the resource context
-     * @throws IllegalArgumentException if endpoint is null or empty, or requestTimeout is invalid
+     * @throws IllegalArgumentException if endpoint is null or empty, or request_timeout is invalid
      */
     public OllamaChatModelConnection(
             ResourceDescriptor descriptor, ResourceContext resourceContext) {

@@ -36,9 +36,9 @@ public final class OllamaConnectionConfiguration extends ResourceConfiguration {
                     .build();
 
     public static final ResourceOption<Long> REQUEST_TIMEOUT =
-            ResourceOption.builder("requestTimeout", Long.class)
+            ResourceOption.builder("request_timeout", Long.class)
                     .defaultValue(60L)
-                    .constraint(NumericRange.atLeast(1L))
+                    .constraint(NumericRange.greaterThan(0L))
                     .description("Request timeout in seconds.")
                     .build();
 

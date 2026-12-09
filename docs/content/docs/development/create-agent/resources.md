@@ -117,7 +117,7 @@ class ReviewAgent(Agent):
     def ollama_server() -> ResourceDescriptor:
         return ResourceDescriptor(
             clazz=ResourceName.ChatModel.OLLAMA_CONNECTION,
-            base_url="http://localhost:11434",
+            endpoint="http://localhost:11434",
         )
 
     @chat_model_setup
@@ -175,7 +175,7 @@ agents_env.add_resource(
     ResourceType.CHAT_MODEL_CONNECTION,
     ResourceDescriptor(
         clazz=ResourceName.ChatModel.OLLAMA_CONNECTION,
-        base_url="http://localhost:11434",
+        endpoint="http://localhost:11434",
     ),
 )
 agent.add_resource(
@@ -231,7 +231,7 @@ agents:
       - name: ollama_server
         clazz: ollama
         type: python
-        base_url: http://localhost:11434
+        endpoint: http://localhost:11434
     chat_model_setups:
       - name: review_model
         clazz: ollama
@@ -354,7 +354,7 @@ public class ReviewAgent extends Agent {
     public static ResourceDescriptor chatConnection() {
         return PythonResourceDescriptor.Builder.newBuilder(
                         ResourceName.ChatModel.Python.OLLAMA_CONNECTION)
-                .addInitialArgument("base_url", "http://localhost:11434")
+                .addInitialArgument("endpoint", "http://localhost:11434")
                 .build();
     }
 

@@ -45,7 +45,7 @@ chat_model_connections:
     clazz: ollama
     type: java
     endpoint: http://localhost:11434
-    requestTimeout: 240
+    request_timeout: 240
 
 actions:
   - name: process_chat_response

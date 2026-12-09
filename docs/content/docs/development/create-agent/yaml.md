@@ -84,7 +84,7 @@ agents:
       - name: ollama_server
         clazz: ollama
         type: python
-        base_url: http://localhost:11434
+        endpoint: http://localhost:11434
 
     chat_model_setups:
       - name: review_analysis_model
@@ -294,7 +294,7 @@ chat_model_connections:
   - name: my_connection
     clazz: ollama
     type: python
-    base_url: http://localhost:11434
+    endpoint: http://localhost:11434
 
 mcp_servers:
   - name: my_mcp
@@ -438,7 +438,7 @@ agents:
 chat_model_connections:
   - name: my_connection
     clazz: ollama
-    base_url: http://localhost:11434
+    endpoint: http://localhost:11434
 ```
 
 **Shared actions** are referenced inside an agent's `actions:` list by writing the action's name as a bare string:
@@ -840,13 +840,14 @@ agents:
       # Python Ollama connection used by the math chat model
       - name: ollama_connection
         clazz: ollama
+        endpoint: http://localhost:11434
         request_timeout: 240.0
       # Java Ollama connection used by the creative chat model
       - name: ollama_connection_java
         clazz: ollama
         type: java
         endpoint: http://localhost:11434
-        requestTimeout: 240
+        request_timeout: 240
 
     chat_model_setups:
       - name: math_chat_model

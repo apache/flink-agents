@@ -38,7 +38,7 @@ from flink_agents.integrations.chat_models import (
 CONNECTIONS: Dict[str, Tuple[Type[BaseChatModelConnection], Dict[str, Any], float]] = {
     "Ollama": (
         ollama_chat_model.OllamaChatModelConnection,
-        {},
+        {"endpoint": "http://localhost:11434"},
         ollama_chat_model.DEFAULT_REQUEST_TIMEOUT,
     ),
     "DashScope": (
@@ -74,23 +74,35 @@ def test_none_request_timeout_rejected(provider: str) -> None:
         cls(request_timeout=None, **kwargs)
 
 
-def test_ollama_rejects_java_timeout_key() -> None:
+def test_ollama_requires_nonempty_endpoint() -> None:
+    with pytest.raises(TypeError, match="endpoint"):
+        ollama_chat_model.OllamaChatModelConnection()
+    for endpoint in (None, ""):
+        with pytest.raises(ValidationError, match="endpoint"):
+            ollama_chat_model.OllamaChatModelConnection(endpoint=endpoint)
+
+
+def test_ollama_rejects_unknown_timeout_key() -> None:
     with pytest.raises(ValidationError, match="requestTimeout"):
-        ollama_chat_model.OllamaChatModelConnection(requestTimeout=5)
+        ollama_chat_model.OllamaChatModelConnection(
+            endpoint="http://localhost:11434", requestTimeout=5
+        )
 
 
-@pytest.mark.parametrize("value", [False, True])
-def test_ollama_rejects_boolean_timeout(value: bool) -> None:
+@pytest.mark.parametrize("value", [False, True, 0, -1, float("inf"), float("nan")])
+def test_ollama_rejects_invalid_timeout(value: bool | int | float) -> None:
     with pytest.raises(ValidationError, match="request_timeout"):
-        ollama_chat_model.OllamaChatModelConnection(request_timeout=value)
+        ollama_chat_model.OllamaChatModelConnection(
+            endpoint="http://localhost:11434", request_timeout=value
+        )
 
 
 @pytest.mark.parametrize(
     ("arguments", "host", "timeout"),
     [
-        ({}, "http://localhost:11434", 30.0),
+        ({"endpoint": "http://localhost:11434"}, "http://localhost:11434", 60.0),
         (
-            {"base_url": "http://ollama:11434", "request_timeout": 0.5},
+            {"endpoint": "http://ollama:11434", "request_timeout": 0.5},
             "http://ollama:11434",
             0.5,
         ),

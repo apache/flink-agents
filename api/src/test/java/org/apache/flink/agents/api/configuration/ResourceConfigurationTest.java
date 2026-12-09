@@ -158,15 +158,15 @@ class ResourceConfigurationTest {
 
     @Test
     void parsesEnumArguments() {
-        for (Object value : Arrays.asList(Mode.FAST, "FAST-mode")) {
+        for (Object value : Arrays.asList(Mode.FAST, "FaSt")) {
             assertThat(new Options(Map.of("host", "demo", "mode", value)).get(Options.MODE))
                     .isEqualTo(Mode.FAST);
         }
-        for (String value : Arrays.asList("FAST", " fast-mode ", "unknown")) {
+        for (String value : Arrays.asList("fast-mode", " FAST ", "unknown")) {
             assertThatIllegalArgumentException()
                     .isThrownBy(() -> new Options(Map.of("host", "demo", "mode", value)))
                     .withMessageContaining("mode")
-                    .withMessageContaining("fast-mode");
+                    .withMessageContaining("FAST");
         }
     }
 

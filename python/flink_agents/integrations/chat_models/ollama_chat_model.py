@@ -46,6 +46,7 @@ from flink_agents.api.chat_models.chat_model import (
     NativeStructuredOutputSupport,
 )
 from flink_agents.api.chat_result import ChatResult, TokenUsage
+from flink_agents.api.configuration import NumericRange
 from flink_agents.api.resource import ResourceName
 from flink_agents.api.resource_configuration import ResourceConfiguration
 from flink_agents.api.resource_option import ResourceOption
@@ -53,8 +54,7 @@ from flink_agents.api.tools.tool import Tool
 from flink_agents.integrations.chat_models.chat_model_utils import to_openai_tool
 
 DEFAULT_CONTEXT_WINDOW = 2048
-DEFAULT_REQUEST_TIMEOUT = 30.0
-_DEFAULT_BASE_URL = "http://localhost:11434"
+DEFAULT_REQUEST_TIMEOUT = 60.0
 _NULL_SCHEMA = {"type": "null"}
 
 
@@ -126,12 +126,13 @@ class OllamaConnectionConfiguration(ResourceConfiguration):
     RESOURCE_NAME: ClassVar[str] = ResourceName.ChatModel.OLLAMA_CONNECTION
 
     ENDPOINT: ClassVar[ResourceOption[str]] = ResourceOption(
-        "base_url", str, _DEFAULT_BASE_URL, description="Base URL of the Ollama server."
+        "endpoint", str, required=True, description="Base URL of the Ollama server."
     )
     REQUEST_TIMEOUT: ClassVar[ResourceOption[float]] = ResourceOption(
         "request_timeout",
         float,
         DEFAULT_REQUEST_TIMEOUT,
+        constraint=NumericRange.greater_than(0.0),
         description="Request timeout in seconds.",
     )
 
@@ -147,14 +148,14 @@ class OllamaChatModelConnection(BaseChatModelConnection):
 
     Attributes:
     ----------
-    base_url : str
+    endpoint : str
         Base url the model is hosted under.
     request_timeout : float
         The timeout for making http request to Ollama API server.
     """
 
-    base_url: str = Field(
-        default=OllamaConnectionConfiguration.ENDPOINT.get_default_value(),
+    endpoint: str = Field(
+        min_length=1,
         description=OllamaConnectionConfiguration.ENDPOINT.get_description(),
     )
     request_timeout: float = Field(
@@ -166,7 +167,7 @@ class OllamaChatModelConnection(BaseChatModelConnection):
 
     def __init__(
         self,
-        base_url: str = OllamaConnectionConfiguration.ENDPOINT.get_default_value(),
+        endpoint: str,
         request_timeout: float = OllamaConnectionConfiguration.REQUEST_TIMEOUT.get_default_value(),
         **kwargs: Any,
     ) -> None:
@@ -174,12 +175,12 @@ class OllamaChatModelConnection(BaseChatModelConnection):
         options = OllamaConnectionConfiguration
         config = options.from_arguments(
             {
-                options.ENDPOINT.get_key(): base_url,
+                options.ENDPOINT.get_key(): endpoint,
                 options.REQUEST_TIMEOUT.get_key(): request_timeout,
             }
         )
         super().__init__(
-            base_url=config.get(options.ENDPOINT),
+            endpoint=config.get(options.ENDPOINT),
             request_timeout=config.get(options.REQUEST_TIMEOUT),
             **kwargs,
         )
@@ -188,7 +189,7 @@ class OllamaChatModelConnection(BaseChatModelConnection):
     def client(self) -> Client:
         """Return ollama client."""
         if self.__client is None:
-            self.__client = Client(host=self.base_url, timeout=self.request_timeout)
+            self.__client = Client(host=self.endpoint, timeout=self.request_timeout)
         return self.__client
 
     @override
