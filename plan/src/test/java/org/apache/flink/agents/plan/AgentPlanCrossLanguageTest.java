@@ -31,6 +31,7 @@ import org.apache.flink.agents.api.context.RunnerContext;
 import org.apache.flink.agents.api.hooks.Hook;
 import org.apache.flink.agents.api.hooks.HookBinding;
 import org.apache.flink.agents.api.hooks.HookContext;
+import org.apache.flink.agents.api.hooks.ToolHookPoint;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.plan.actions.Action;
@@ -472,7 +473,7 @@ class AgentPlanCrossLanguageTest {
                 ResourceType.HOOK,
                 Hook.fromMethod(
                         AgentPlanCrossLanguageTest.class.getMethod("audit", HookContext.class)));
-        agent.addHooks(ResourceType.TOOL, "search", "pre_call", List.of("audit"));
+        agent.addHooks(ResourceType.TOOL, "search", ToolHookPoint.PRE_CALL, List.of("audit"));
         JsonNode actual = MAPPER.readTree(MAPPER.writeValueAsString(new AgentPlan(agent)));
         Path target = snapshotDir.resolve("java/agent_plan_with_hook_binding.json");
         if (regenerateRequested()) {
@@ -492,7 +493,7 @@ class AgentPlanCrossLanguageTest {
         HookBinding binding = plan.getHookBindings().get(0);
         assertThat(binding.getResourceType()).isEqualTo(ResourceType.TOOL.getValue());
         assertThat(binding.getTargetName()).isEqualTo("search");
-        assertThat(binding.getHookPoint()).isEqualTo("pre_call");
+        assertThat(binding.getHookPoint()).isEqualTo(ToolHookPoint.PRE_CALL);
         assertThat(binding.getHooks()).containsExactly("audit");
 
         String providerPath = "/resource_providers/hook/audit";

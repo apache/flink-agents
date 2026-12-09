@@ -26,6 +26,7 @@ from typing_extensions import override
 from flink_agents.api.resource import ResourceType
 from flink_agents.api.resource_context import ResourceContext
 from flink_agents.plan.agent_plan import SKILLS_CONFIG
+from flink_agents.plan.subagent_constants import TOOL_NAME_PREFIX
 from flink_agents.runtime.skill.repository._materialize import limits_from_config
 from flink_agents.runtime.skill.skill_manager import SkillManager
 
@@ -57,9 +58,7 @@ class ResourceContextImpl(ResourceContext):
 
     @override
     def get_subagent_tool(self, name: str) -> Tool:
-        from flink_agents.runtime.subagent_tool import SubagentTool
-
-        return SubagentTool.of(name, self.get_resource(name, ResourceType.AGENT))
+        return self.get_resource(TOOL_NAME_PREFIX + name, ResourceType.TOOL)
 
     def generate_available_skills_prompt(self, *skill_names: str) -> str:
         """Generate the skill discovery prompt for the given skill names."""

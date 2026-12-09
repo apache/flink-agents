@@ -43,6 +43,17 @@ public final class ToolSpec {
     private final Language type;
     private final List<String> parameterTypes;
     private final Map<String, ToolParameterInjection> injectedArgs;
+    private final List<String> preHooks;
+    private final List<String> postHooks;
+
+    public ToolSpec(
+            String name,
+            String function,
+            Language type,
+            List<String> parameterTypes,
+            JsonNode injectedArgs) {
+        this(name, function, type, parameterTypes, injectedArgs, List.of(), List.of());
+    }
 
     @JsonCreator
     public ToolSpec(
@@ -50,12 +61,16 @@ public final class ToolSpec {
             @JsonProperty("function") String function,
             @JsonProperty("type") Language type,
             @JsonProperty("parameter_types") List<String> parameterTypes,
-            @JsonProperty("injected_args") JsonNode injectedArgs) {
+            @JsonProperty("injected_args") JsonNode injectedArgs,
+            @JsonProperty("pre_hooks") List<String> preHooks,
+            @JsonProperty("post_hooks") List<String> postHooks) {
         this.name = name;
         this.function = function;
         this.type = type;
         this.parameterTypes = parameterTypes;
         this.injectedArgs = parseInjectedArgs(injectedArgs);
+        this.preHooks = preHooks == null ? List.of() : List.copyOf(preHooks);
+        this.postHooks = postHooks == null ? List.of() : List.copyOf(postHooks);
     }
 
     public String getName() {
@@ -76,6 +91,14 @@ public final class ToolSpec {
 
     public Map<String, ToolParameterInjection> getInjectedArgs() {
         return injectedArgs;
+    }
+
+    public List<String> getPreHooks() {
+        return preHooks;
+    }
+
+    public List<String> getPostHooks() {
+        return postHooks;
     }
 
     private static Map<String, ToolParameterInjection> parseInjectedArgs(JsonNode node) {
