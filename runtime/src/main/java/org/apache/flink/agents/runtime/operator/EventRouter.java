@@ -87,6 +87,12 @@ class EventRouter<IN, OUT> {
     /** Handles event-to-action matching, including condition expressions. */
     private final ActionMatcher actionMatcher;
 
+    /**
+     * Class of the output type declared on the agent operator, or {@code null} when no check
+     * applies. Only set for Java pipelines whose declared type is narrower than {@code Object}.
+     */
+    private final @Nullable Class<?> declaredOutputClass;
+
     private StreamRecord<OUT> reusedStreamRecord;
     private SegmentedQueue keySegmentQueue;
     private BuiltInMetrics builtInMetrics;
@@ -104,15 +110,36 @@ class EventRouter<IN, OUT> {
         this(agentPlan, inputIsJava, traceLogWriter, null);
     }
 
+    /**
+     * Creates a router for an agent operator.
+     *
+     * <p>On Python pipelines, a declared output type converts the decoded payload in Java; without
+     * one, outputs stay cloudpickle bytes. On Java pipelines, outputs are checked against the
+     * declared type's class; {@code Object} and primitive classes disable the check, since every
+     * non-null payload satisfies the former and payloads are never primitives.
+     *
+     * @param declaredOutputType the output type declared on the agent operator, or {@code null} if
+     *     none was declared.
+     */
     EventRouter(
             AgentPlan agentPlan,
             boolean inputIsJava,
             TraceLogWriter traceLogWriter,
-            TypeInformation<?> pythonOutputType) {
+            @Nullable TypeInformation<?> declaredOutputType) {
         this.agentPlan = agentPlan;
         this.inputIsJava = inputIsJava;
         this.pythonOutputConverter =
-                pythonOutputType == null ? null : new PythonOutputConverter(pythonOutputType);
+                inputIsJava || declaredOutputType == null
+                        ? null
+                        : new PythonOutputConverter(declaredOutputType);
+        Class<?> declaredClass =
+                declaredOutputType == null ? null : declaredOutputType.getTypeClass();
+        boolean checkable =
+                inputIsJava
+                        && declaredClass != null
+                        && declaredClass != Object.class
+                        && !declaredClass.isPrimitive();
+        this.declaredOutputClass = checkable ? declaredClass : null;
         this.traceLogWriter = traceLogWriter;
         this.eventListeners = new ArrayList<>();
         this.actionMatcher = new ActionMatcher(agentPlan);
@@ -198,6 +225,7 @@ class EventRouter<IN, OUT> {
      * @param event the output event (must satisfy {@link EventUtil#isOutputEvent(Event)}).
      * @param pythonActionExecutor used only for Python pipelines retaining pickle output.
      * @return the typed output payload.
+     * @throws IllegalStateException if a Java payload does not match the declared output type.
      */
     @SuppressWarnings("unchecked")
     OUT getOutputFromOutputEvent(Event event, PythonActionExecutor pythonActionExecutor) {
@@ -205,7 +233,9 @@ class EventRouter<IN, OUT> {
         OutputEvent typedEvent =
                 (event instanceof OutputEvent) ? (OutputEvent) event : OutputEvent.fromEvent(event);
         if (inputIsJava) {
-            return (OUT) typedEvent.getOutput();
+            Object output = typedEvent.getOutput();
+            checkDeclaredOutputType(output);
+            return (OUT) output;
         }
         try {
             if (pythonOutputConverter != null) {
@@ -217,6 +247,32 @@ class EventRouter<IN, OUT> {
             throw new IllegalStateException(
                     "Failed to extract output from event: " + event.getType(), e);
         }
+    }
+
+    /**
+     * Rejects a Java output payload that is not an instance of the declared output type.
+     *
+     * <p>A {@code null} payload is passed through unchanged; whether it is accepted is left to the
+     * declared type's serializer.
+     *
+     * @throws IllegalStateException if the payload does not match the declared output type.
+     */
+    private void checkDeclaredOutputType(Object output) {
+        if (declaredOutputClass == null
+                || output == null
+                || declaredOutputClass.isInstance(output)) {
+            return;
+        }
+        throw new IllegalStateException(
+                String.format(
+                        "Agent '%s' emitted an output of type %s, but the agent output type was"
+                                + " declared as %s. Emit %s instances from the agent's actions,"
+                                + " or declare a matching output type with toDataStream(...) /"
+                                + " toTable(...).",
+                        agentPlan.getAgentName(),
+                        output.getClass().getName(),
+                        declaredOutputClass.getName(),
+                        declaredOutputClass.getSimpleName()));
     }
 
     List<Action> getActionsTriggeredBy(Event event) {

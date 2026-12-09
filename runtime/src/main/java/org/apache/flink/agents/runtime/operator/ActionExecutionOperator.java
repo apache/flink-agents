@@ -336,6 +336,12 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
     private transient List<ComponentExecutionListener> componentExecutionListeners =
             new ArrayList<>();
 
+    /**
+     * Creates an agent operator.
+     *
+     * @param declaredOutputType the output type declared on this operator, or {@code null} if none
+     *     was declared. See {@link EventRouter} for how it applies to Java and Python pipelines.
+     */
     public ActionExecutionOperator(
             AgentPlan agentPlan,
             Boolean inputIsJava,
@@ -343,7 +349,7 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
             ProcessingTimeService processingTimeService,
             MailboxExecutor mailboxExecutor,
             ActionStateStore actionStateStore,
-            @Nullable TypeInformation<?> pythonOutputType) {
+            @Nullable TypeInformation<?> declaredOutputType) {
         this.agentPlan = agentPlan;
         this.processingTimeService =
                 new GuardedProcessingTimeService(
@@ -361,7 +367,7 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
         this.pythonKeyIsPickled = pythonKeyIsPickled;
         this.traceLogWriter = TraceLogWriter.create(agentPlan);
         this.eventRouter =
-                new EventRouter<>(agentPlan, inputIsJava, traceLogWriter, pythonOutputType);
+                new EventRouter<>(agentPlan, inputIsJava, traceLogWriter, declaredOutputType);
         this.durableExecManager = new DurableExecutionManager(actionStateStore);
         this.agentRunBeginEventEnabled =
                 Boolean.TRUE.equals(
