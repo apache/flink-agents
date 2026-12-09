@@ -148,9 +148,10 @@ public class OllamaChatModelConnection extends BaseChatModelConnection {
      * Converts Flink Agent tools to Ollama compatible tool specifications.
      *
      * <p>Each tool's input schema is a JSON schema whose "properties" and "required" keys are both
-     * optional: a schema without "properties" converts to a tool with no parameters. The schema is
-     * converted into the function/tool specification that Ollama understands, and each tool is
-     * properly formatted for Ollama API integration.
+     * optional: a schema without "properties" converts to a tool with no declared parameters, and
+     * the names its "required" list demands stay required. The schema is converted into the
+     * function/tool specification that Ollama understands, and each tool is properly formatted for
+     * Ollama API integration.
      *
      * @param tools List of Flink Agent tools to be converted to Ollama tools
      * @return List of Ollama compatible tool specifications
@@ -198,7 +199,13 @@ public class OllamaChatModelConnection extends BaseChatModelConnection {
                                         Tools.ToolSpec.builder()
                                                 .name(tool.getName())
                                                 .description(tool.getDescription())
-                                                .parameters(Tools.Parameters.of(propertiesMap))
+                                                // The schema's own "required" list, so a name it
+                                                // requires without declaring in "properties"
+                                                // stays required.
+                                                .parameters(
+                                                        new Tools.Parameters(
+                                                                propertiesMap,
+                                                                new ArrayList<>(required)))
                                                 .build())
                                 .build();
                 ollamaTools.add(toolSpec);

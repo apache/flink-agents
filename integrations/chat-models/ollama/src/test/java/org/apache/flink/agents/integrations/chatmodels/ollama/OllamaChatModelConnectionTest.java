@@ -174,6 +174,21 @@ class OllamaChatModelConnectionTest {
     }
 
     @Test
+    @DisplayName("A schema without 'properties' keeps the names its 'required' list demands")
+    void testSchemaWithRequiredButNoProperties() {
+        List<Tools.Tool> converted =
+                connection()
+                        .convertToOllamaTools(
+                                List.of(
+                                        new SchemaOnlyTool(
+                                                "{\"type\":\"object\",\"required\":[\"query\"]}")));
+
+        Tools.Parameters parameters = converted.get(0).getToolSpec().getParameters();
+        assertThat(parameters.getProperties()).isEmpty();
+        assertThat(parameters.getRequired()).containsExactly("query");
+    }
+
+    @Test
     @DisplayName("A schema with a 'required' key still marks the listed parameters required")
     void testSchemaWithRequiredKey() {
         String schema =
