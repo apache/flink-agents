@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 ################################################################################
 #  Licensed to the Apache Software Foundation (ASF) under one
 #  or more contributor license agreements.  See the NOTICE file
@@ -15,57 +16,37 @@
 #  See the License for the specific language governing permissions and
 # limitations under the License.
 ################################################################################
-"""Checks the Python API declarations that ``API.md`` covers.
+"""Check the stability markers of the Python API declarations that API.md covers.
 
-Every public class and module-level function under ``flink_agents.api`` resolves
-a stability classification, from its own marker or the nearest enclosing
-class's, and every marker carries valid lifecycle metadata. Declarations are
-read from source with ``ast``, so nothing is imported. Members use their class's
-classification, so a declaration can only be unmarked when its class is.
+Every public class and module-level function under python/flink_agents/api
+resolves a stability classification, from its own marker or the nearest
+enclosing class's, and every marker carries valid lifecycle metadata. Members
+use their class's classification, so a declaration can only be unmarked when its
+class is. Declarations are read from source with ``ast``: stdlib only, nothing
+imported, no build step.
 
-Declarations not yet classified are listed in
-``tools/api-stability/unmarked-python-apis.txt``; that list may only shrink.
-Regenerate it with ``REGENERATE_SNAPSHOTS=1``.
+Usage, from the repository root:
+    python3 tools/check-api-stability.py              # check python/flink_agents/api
+    python3 tools/check-api-stability.py --self-test  # check the checker's rules
+
+Exits 1 and lists the problems when a check fails.
 """
 
 import ast
-import os
 import re
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, Iterator, List, Set, Tuple
 
-_REPO_ROOT = Path(__file__).resolve().parents[4]
+_REPO_ROOT = Path(__file__).resolve().parents[1]
 _PACKAGE_ROOT = _REPO_ROOT / "python"
 _API_ROOT = _PACKAGE_ROOT / "flink_agents" / "api"
-_BASELINE = _REPO_ROOT / "tools" / "api-stability" / "unmarked-python-apis.txt"
 _STABILITY_MODULE = "flink_agents.api.stability"
 _DECORATORS = {"stable", "experimental", "internal", "deprecated"}
 _METADATA = {"Stable", "Experimental", "Internal", "Deprecated"}
 _CLASSIFICATIONS = {"stable", "experimental", "internal"}
 _VERSION = re.compile(r"\d+\.\d+\.\d+")
-_LICENSE_HEADER = """\
-# Licensed to the Apache Software Foundation (ASF) under one
-# or more contributor license agreements.  See the NOTICE file
-# distributed with this work for additional information
-# regarding copyright ownership.  The ASF licenses this file
-# to you under the Apache License, Version 2.0 (the
-# "License"); you may not use this file except in compliance
-# with the License.  You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
-#
-# Python API classes and functions without a stability classification (see
-# API.md). Remove a declaration once it is marked; do not add new entries.
-# Regenerate with, from python/:
-# REGENERATE_SNAPSHOTS=1 pytest flink_agents/api/tests/test_api_stability_markers.py
-"""
 
 
 @dataclass(frozen=True)
@@ -88,7 +69,7 @@ class _ModuleScan:
 class _StabilityNames:
     """How a module refers to the stability decorators and metadata classes."""
 
-    def __init__(self, tree: ast.Module, module: str, is_package: bool) -> None:
+    def __init__(self, tree: ast.Module, module: str, *, is_package: bool) -> None:
         self.names: Dict[str, str] = {}
         self.modules: Set[str] = set()
         # A relative import starts from the package: the module itself for an
@@ -200,20 +181,20 @@ def _public_names(tree: ast.Module) -> Set[str] | None:
     return None
 
 
-def scan_source(source: str, module: str, is_package: bool = False) -> _ModuleScan:
+def scan_source(source: str, module: str, *, is_package: bool = False) -> _ModuleScan:
     """Scan one module's source for unmarked declarations and invalid markers."""
     tree = ast.parse(source)
-    names = _StabilityNames(tree, module, is_package)
+    names = _StabilityNames(tree, module, is_package=is_package)
     scan = _ModuleScan()
     public = _public_names(tree)
 
-    def is_public(name: str, top_level: bool) -> bool:
+    def is_public(name: str, *, top_level: bool) -> bool:
         if top_level and public is not None:
             return name in public
         return not name.startswith("_")
 
     def visit(
-        node: ast.AST, qualname: str, inherited: str | None, top_level: bool
+        node: ast.AST, qualname: str, inherited: str | None, *, top_level: bool
     ) -> None:
         for child in ast.iter_child_nodes(node):
             if isinstance(child, ast.AnnAssign):
@@ -229,15 +210,15 @@ def scan_source(source: str, module: str, is_package: bool = False) -> _ModuleSc
             markers = _decorator_markers(names, child)
             scan.problems.extend(_problems(name, markers))
             own = _classification(markers)
-            declared = is_public(child.name, top_level) and (
+            declared = is_public(child.name, top_level=top_level) and (
                 isinstance(child, ast.ClassDef) or top_level
             )
             if declared and own is None and inherited is None:
                 scan.unmarked.append(name)
             if isinstance(child, ast.ClassDef):
-                visit(child, name, own or inherited, False)
+                visit(child, name, own or inherited, top_level=False)
 
-    visit(tree, module, None, True)
+    visit(tree, module, None, top_level=True)
     return scan
 
 
@@ -257,52 +238,15 @@ def _api_modules() -> Iterator[Tuple[str, Path, bool]]:
 def _scan_api() -> _ModuleScan:
     total = _ModuleScan()
     for module, path, is_package in _api_modules():
-        scan = scan_source(path.read_text(encoding="utf-8"), module, is_package)
+        scan = scan_source(
+            path.read_text(encoding="utf-8"), module, is_package=is_package
+        )
         total.unmarked.extend(scan.unmarked)
         total.problems.extend(scan.problems)
     return total
 
 
-def _read_baseline() -> Set[str]:
-    if not _BASELINE.exists():
-        return set()
-    return {
-        line.strip()
-        for line in _BASELINE.read_text(encoding="utf-8").splitlines()
-        if line.strip() and not line.startswith("#")
-    }
-
-
-def test_every_api_declaration_resolves_a_classification() -> None:
-    unmarked = set(_scan_api().unmarked)
-    if os.environ.get("REGENERATE_SNAPSHOTS", "").lower() in {"1", "true", "yes"}:
-        _BASELINE.parent.mkdir(parents=True, exist_ok=True)
-        _BASELINE.write_text(
-            _LICENSE_HEADER + "".join(f"{name}\n" for name in sorted(unmarked)),
-            encoding="utf-8",
-        )
-        return
-
-    baseline = _read_baseline()
-    new = sorted(unmarked - baseline)
-    assert not new, (
-        "API declarations without a stability marker; mark them stable, "
-        "experimental or internal (see contribution-guides/"
-        f"api-stability-guidelines.md): {new}"
-    )
-    stale = sorted(baseline - unmarked)
-    assert not stale, (
-        f"Classified or removed declarations still listed in {_BASELINE}; "
-        f"delete these lines: {stale}"
-    )
-
-
-def test_every_marker_carries_valid_metadata() -> None:
-    problems = _scan_api().problems
-    assert not problems, f"Invalid stability or deprecation metadata: {problems}"
-
-
-def test_checker_rules() -> None:
+def _self_test() -> None:
     source = """
 from typing import Annotated
 from flink_agents.api.stability import Experimental, Stable, deprecated, stable
@@ -371,3 +315,27 @@ class Broken:
         "flink_agents.api.sample.Broken: experimental(in_progress=True) must not set since",
         "flink_agents.api.sample.Broken.BAD: stable(since) must be a release version such as 1.0.0",
     ]
+
+
+def main(argv: List[str]) -> int:
+    """Run the check, or the checker's own rule tests with --self-test."""
+    if argv[1:] == ["--self-test"]:
+        _self_test()
+        print("check-api-stability self-test passed")
+        return 0
+    if argv[1:]:
+        print(__doc__)
+        return 2
+    scan = _scan_api()
+    for name in sorted(scan.unmarked):
+        print(
+            f"{name}: no stability marker; mark it stable, experimental or internal"
+            " (see contribution-guides/api-stability-guidelines.md)"
+        )
+    for problem in scan.problems:
+        print(problem)
+    return 1 if scan.unmarked or scan.problems else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

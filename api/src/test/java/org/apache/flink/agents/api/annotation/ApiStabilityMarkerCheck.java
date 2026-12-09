@@ -25,7 +25,6 @@ import java.lang.reflect.AnnotatedElement;
 import java.lang.reflect.Member;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -42,40 +41,16 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * Checks the Java API declarations that {@code API.md} covers: every public type under {@code
  * org.apache.flink.agents.api} resolves a stability classification, either its own marker or the
- * nearest enclosing type's, and every marker carries valid lifecycle metadata.
+ * nearest enclosing type's, and every marker carries valid lifecycle metadata. Members inherit
+ * their type's classification, so a declaration can only be unmarked when its type is.
  *
- * <p>Members inherit their type's classification, so a declaration can only be unmarked when its
- * type is. Types not yet classified are listed in {@code
- * tools/api-stability/unmarked-java-types.txt}; that list may only shrink. Regenerate it with
- * {@code -Dregenerate.snapshots=true}.
+ * <p>The class name does not end in {@code Test}, so regular test runs skip it. The {@code
+ * api_stability} CI job runs it once: {@code mvn -pl api test -Dtest=ApiStabilityMarkerCheck}.
  */
-class ApiStabilityMarkerCheckTest {
+class ApiStabilityMarkerCheck {
 
     private static final String API_PACKAGE = "org.apache.flink.agents.api";
     private static final Pattern VERSION = Pattern.compile("\\d+\\.\\d+\\.\\d+");
-    private static final Path REPO_ROOT = Paths.get(System.getProperty("user.dir")).getParent();
-    private static final Path BASELINE =
-            REPO_ROOT.resolve("tools/api-stability/unmarked-java-types.txt");
-    private static final String LICENSE_HEADER =
-            "# Licensed to the Apache Software Foundation (ASF) under one\n"
-                    + "# or more contributor license agreements.  See the NOTICE file\n"
-                    + "# distributed with this work for additional information\n"
-                    + "# regarding copyright ownership.  The ASF licenses this file\n"
-                    + "# to you under the Apache License, Version 2.0 (the\n"
-                    + "# \"License\"); you may not use this file except in compliance\n"
-                    + "# with the License.  You may obtain a copy of the License at\n"
-                    + "#\n"
-                    + "#     http://www.apache.org/licenses/LICENSE-2.0\n"
-                    + "#\n"
-                    + "# Unless required by applicable law or agreed to in writing, software\n"
-                    + "# distributed under the License is distributed on an \"AS IS\" BASIS,\n"
-                    + "# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.\n"
-                    + "# See the License for the specific language governing permissions and\n"
-                    + "# limitations under the License.\n"
-                    + "#\n"
-                    + "# Java API types without a stability classification (see API.md).\n"
-                    + "# Remove a type once it is marked; do not add new entries. Regenerate with\n"
-                    + "# mvn test -pl api -Dtest=ApiStabilityMarkerCheckTest -Dregenerate.snapshots=true\n";
 
     @Test
     void everyApiTypeResolvesAClassification() throws Exception {
@@ -85,24 +60,10 @@ class ApiStabilityMarkerCheckTest {
                 unmarked.add(type.getName());
             }
         }
-
-        if (Boolean.parseBoolean(System.getProperty("regenerate.snapshots", "false"))) {
-            Files.createDirectories(BASELINE.getParent());
-            Files.writeString(
-                    BASELINE,
-                    LICENSE_HEADER + String.join("\n", unmarked) + (unmarked.isEmpty() ? "" : "\n"),
-                    StandardCharsets.UTF_8);
-            return;
-        }
-
-        Set<String> baseline = readBaseline();
-        assertThat(difference(unmarked, baseline))
+        assertThat(unmarked)
                 .as(
                         "API types without a stability marker; mark them @Stable, @Experimental or"
                                 + " @Internal (see contribution-guides/api-stability-guidelines.md)")
-                .isEmpty();
-        assertThat(difference(baseline, unmarked))
-                .as("Classified or removed types still listed in %s; delete these lines", BASELINE)
                 .isEmpty();
     }
 
@@ -259,7 +220,7 @@ class ApiStabilityMarkerCheckTest {
 
     private static Class<?> load(String name) {
         try {
-            return Class.forName(name, false, ApiStabilityMarkerCheckTest.class.getClassLoader());
+            return Class.forName(name, false, ApiStabilityMarkerCheck.class.getClassLoader());
         } catch (ClassNotFoundException e) {
             throw new IllegalStateException("Cannot load " + name, e);
         }
@@ -307,21 +268,5 @@ class ApiStabilityMarkerCheckTest {
         }
         String name = member instanceof java.lang.reflect.Constructor ? "<init>" : member.getName();
         return member.getDeclaringClass().getName() + "#" + name + params;
-    }
-
-    private static Set<String> readBaseline() throws IOException {
-        if (!Files.exists(BASELINE)) {
-            return Set.of();
-        }
-        return Files.readAllLines(BASELINE, StandardCharsets.UTF_8).stream()
-                .map(String::trim)
-                .filter(line -> !line.isEmpty() && !line.startsWith("#"))
-                .collect(Collectors.toCollection(TreeSet::new));
-    }
-
-    private static Set<String> difference(Set<String> a, Set<String> b) {
-        Set<String> result = new TreeSet<>(a);
-        result.removeAll(b);
-        return result;
     }
 }

@@ -57,6 +57,31 @@ jobs:
         if: github.ref == 'refs/heads/main' || github.base_ref == 'main'
         run: python3 tools/check-skill-schema.py
 
+  api_stability:
+    # Declaration checks depend only on the sources, so they run once rather
+    # than in the OS and Java/Python version matrices.
+    name: API stability markers
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Set up JDK
+        uses: actions/setup-java@v6
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: 3.12
+      - name: Check the Python checker's rules
+        run: python3 tools/check-api-stability.py --self-test
+      - name: Check Python API markers
+        run: python3 tools/check-api-stability.py
+      - name: Check Java API markers
+        run: |
+          mvn --batch-mode --no-transfer-progress install -pl api -am -DskipTests -Dspotless.skip=true
+          mvn --batch-mode --no-transfer-progress test -pl api -Dtest=ApiStabilityMarkerCheck -Dspotless.skip=true
+
   tools_script_tests:
     name: tools script tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}

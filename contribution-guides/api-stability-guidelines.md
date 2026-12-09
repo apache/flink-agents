@@ -246,9 +246,8 @@ the declaration being retired.
 
 ## Marker checks
 
-Two unit tests check the declarations that `API.md` covers:
-`ApiStabilityMarkerCheckTest` in the `api` module for Java, and
-`flink_agents/api/tests/test_api_stability_markers.py` for Python.
+The `API stability markers` CI job checks the declarations that `API.md` covers,
+once per run rather than in the OS and version matrices:
 
 - Every public Java type under `org.apache.flink.agents.api`, and every public
   Python class and module-level function under `flink_agents.api`, resolves a
@@ -258,12 +257,12 @@ Two unit tests check the declarations that `API.md` covers:
   `since` as a release version such as `1.0.0`, `Experimental` with either
   `since` or `inProgress` / `in_progress`, and deprecation with `since`.
 
-Declarations that were not classified when the checks were added are listed in
-`tools/api-stability/unmarked-java-types.txt` and
-`tools/api-stability/unmarked-python-apis.txt`. When you mark a listed
-declaration, delete its line: a check fails both for a listed declaration that
-is now classified or removed and for an unlisted one without a marker. Do not
-add entries for new declarations.
+To run the checks locally, from the repository root:
+
+```bash
+python3 tools/check-api-stability.py
+mvn install -pl api -am -DskipTests && mvn test -pl api -Dtest=ApiStabilityMarkerCheck
+```
 
 ## Managing the API lifecycle
 
