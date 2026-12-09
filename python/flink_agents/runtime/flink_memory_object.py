@@ -52,12 +52,10 @@ class FlinkMemoryObject(MemoryObject):
         try:
             if isinstance(path_or_ref, dict) and "path" in path_or_ref:
                 path_or_ref = MemoryRef.model_validate(path_or_ref)
-            path_to_get: str
             if isinstance(path_or_ref, MemoryRef):
-                path_to_get = path_or_ref.path
-            elif isinstance(path_or_ref, str):
-                path_to_get = path_or_ref
-            j_result = self._j_memory_object.get(path_to_get)
+                j_result = self._j_memory_object.getByAbsolutePath(path_or_ref.path)
+            else:
+                j_result = self._j_memory_object.get(path_or_ref)
             if j_result is None:
                 return None
             if j_result.isNestedObject():

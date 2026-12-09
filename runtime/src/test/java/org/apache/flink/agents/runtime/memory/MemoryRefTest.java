@@ -261,6 +261,18 @@ public class MemoryRefTest {
     }
 
     @Test
+    void testGetRefFromNestedObject() throws Exception {
+        MemoryObject order = memory.newObject("order");
+        MemoryRef ref = order.set("id", 17);
+
+        assertEquals("order.id", ref.getPath());
+        assertEquals(17, order.get("id").getValue());
+        MemoryObject resolved = order.get(ref);
+        assertNotNull(resolved);
+        assertEquals(17, resolved.getValue());
+    }
+
+    @Test
     void testMemoryRefCreate() {
         String path = "a.b.c";
         String typeName = "String";

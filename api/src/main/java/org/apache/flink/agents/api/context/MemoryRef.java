@@ -50,6 +50,8 @@ public final class MemoryRef implements Serializable {
     public static final String PATH_FIELD = "path";
 
     private final MemoryObject.MemoryType type;
+
+    /** Absolute path from the root of the referenced memory. */
     private final String path;
 
     private MemoryRef(MemoryObject.MemoryType type, String path) {

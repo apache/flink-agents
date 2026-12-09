@@ -15,8 +15,11 @@
 #  See the License for the specific language governing permissions and
 # limitations under the License.
 #################################################################################
+from unittest.mock import Mock
+
 from flink_agents.api.memory_object import MemoryType
 from flink_agents.api.memory_reference import MemoryRef
+from flink_agents.runtime.flink_memory_object import FlinkMemoryObject
 from flink_agents.runtime.tests.local_memory_object import LocalMemoryObject
 
 
@@ -92,6 +95,26 @@ def test_get_with_ref_to_nested_object() -> None:
     resolved_obj = mem.get(ref)
     assert isinstance(resolved_obj, LocalMemoryObject)
     assert resolved_obj.get("b.c") == 10
+
+
+def test_flink_get_ref_from_nested_object() -> None:
+    java_order = Mock()
+    java_order.set.return_value.getPath.return_value = "order.id"
+    java_order.get.return_value = None
+    java_value = java_order.getByAbsolutePath.return_value
+    java_value.isNestedObject.return_value = False
+    java_value.getValue.return_value = 17
+    order = FlinkMemoryObject(MemoryType.SHORT_TERM, java_order)
+
+    ref = order.set("id", 17)
+
+    assert order.get(ref) == 17
+    java_order.getByAbsolutePath.assert_called_once_with("order.id")
+    java_order.get.assert_not_called()
+
+    java_order.get.return_value = java_value
+    assert order.get("id") == 17
+    java_order.get.assert_called_once_with("id")
 
 
 def test_get_with_non_existent_ref() -> None:

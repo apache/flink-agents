@@ -77,18 +77,22 @@ public class MemoryObjectImpl implements MemoryObject {
 
     @Override
     public MemoryObject get(String path) throws Exception {
+        return getByAbsolutePath(fullPath(path));
+    }
+
+    @Override
+    public MemoryObject get(MemoryRef ref) throws Exception {
+        return getByAbsolutePath(ref.getPath());
+    }
+
+    /** Looks up an absolute path, including reference paths passed by the Python bridge. */
+    public MemoryObject getByAbsolutePath(String absPath) throws Exception {
         mailboxThreadChecker.run();
-        String absPath = fullPath(path);
         if (store.contains(absPath)) {
             return new MemoryObjectImpl(
                     type, store, absPath, mailboxThreadChecker, memoryUpdates, memoryReads);
         }
         return null;
-    }
-
-    @Override
-    public MemoryObject get(MemoryRef ref) throws Exception {
-        return get(ref.getPath());
     }
 
     @Override
