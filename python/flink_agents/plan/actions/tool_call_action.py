@@ -46,6 +46,7 @@ from flink_agents.plan.function import PythonFunction
 from flink_agents.plan.subagent_constants import TOOL_NAME_PREFIX
 from flink_agents.plan.tools.async_tool import AsyncTool, ToolCallContext
 from flink_agents.plan.tools.function_tool import FunctionTool
+from flink_agents.plan.tools.hooked_tool import HookedTool
 
 _logger = logging.getLogger(__name__)
 
@@ -66,6 +67,8 @@ def _tool_entity_metadata(
         metadata[ToolExecutionMetadataKeys.TOOL_TYPE] = getattr(
             tool_type, "value", str(tool_type)
         )
+    if isinstance(tool, HookedTool):
+        tool = tool.delegate
     if isinstance(tool, ToolExecutionMetadataProvider):
         try:
             supplemental = tool.get_tool_execution_metadata(dict(kwargs)) or {}
@@ -181,7 +184,7 @@ def _build_tool_call_executions(
             )
         else:
             try:
-                tool = _resolve_callable(name, ctx, model, delegated=delegated)
+                tool = ctx.get_resource(name, ResourceType.TOOL)
             except Exception as e:
                 raise_if_framework_fault_or_cancellation(e)
                 preparation_error = e
@@ -460,14 +463,6 @@ def _tool_response_failure(value: Any) -> BaseException | None:
     return None
 
 
-def _resolve_callable(
-    name: str, ctx: RunnerContext, model: Any, *, delegated: bool
-) -> Any:
-    if delegated:
-        return model.resource_context.get_subagent_tool(name[len(TOOL_NAME_PREFIX) :])
-    return ctx.get_resource(name, ResourceType.TOOL)
-
-
 def _preparation_failure_message(
     name: str, failure: BaseException, *, delegated: bool, unresolved: bool
 ) -> str:
@@ -491,6 +486,8 @@ def _with_reason(message: str, reason: str | None) -> str:
 
 
 def _resolve_injected_arguments(tool: object, ctx: RunnerContext) -> dict:
+    if isinstance(tool, HookedTool):
+        tool = tool.delegate
     if not isinstance(tool, FunctionTool):
         return {}
     return {

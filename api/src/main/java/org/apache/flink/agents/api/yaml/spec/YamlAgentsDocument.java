@@ -116,6 +116,14 @@ public final class YamlAgentsDocument {
         this.prompts = orEmpty(prompts);
         this.hooks = orEmpty(hooks);
         this.tools = orEmpty(tools);
+        for (ToolSpec tool : this.tools) {
+            if (!tool.getPreHooks().isEmpty() || !tool.getPostHooks().isEmpty()) {
+                throw new IllegalArgumentException(
+                        "Top-level tool '"
+                                + tool.getName()
+                                + "' cannot bind hooks. Declare the binding on the agent.");
+            }
+        }
         this.skills = orEmpty(skills);
         this.actions = orEmpty(actions);
         this.chatModelConnections = orEmpty(chatModelConnections);

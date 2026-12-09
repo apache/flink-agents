@@ -30,7 +30,7 @@ import java.util.Map;
 @Internal
 public final class PythonToolResultConverter {
 
-    private static final String RESULT_MARKER = "__flink_agents_tool_result__";
+    public static final String RESULT_MARKER = "__flink_agents_tool_result__";
 
     @SuppressWarnings("unchecked")
     public static ToolResponse fromBridgeResult(Object result) {
@@ -40,6 +40,9 @@ public final class PythonToolResultConverter {
 
         Map<?, ?> response = (Map<?, ?>) result;
         Object resultKind = response.get(RESULT_MARKER);
+        if ("invalid".equals(resultKind)) {
+            throw new IllegalArgumentException((String) response.get("error"));
+        }
         if ("raw".equals(resultKind)) {
             return ToolResultUtils.toToolResponse(response.get("result"));
         }

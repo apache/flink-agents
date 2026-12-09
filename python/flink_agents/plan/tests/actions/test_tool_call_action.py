@@ -1590,14 +1590,7 @@ def test_call_scope_is_checked_before_resource_lookup(enabled: bool, name: str) 
     """A registered callable is not implicitly enabled for every model."""
     tool = MagicMock()
     ctx, events = trace_context(tool)
-    model = SimpleNamespace(
-        get_tool_names=lambda: {name} if enabled else set(),
-        resource_context=SimpleNamespace(
-            get_subagent_tool=lambda resource_name: ctx.get_resource(
-                resource_name, ResourceType.AGENT
-            )
-        ),
-    )
+    model = SimpleNamespace(get_tool_names=lambda: {name} if enabled else set())
 
     def resolve(resource_name: str, kind: ResourceType) -> SimpleNamespace:
         if kind == ResourceType.CHAT_MODEL:
@@ -1616,6 +1609,7 @@ def test_call_scope_is_checked_before_resource_lookup(enabled: bool, name: str) 
     if enabled:
         assert "registered resource initialization failed" in response.error["id"]
         assert ctx.get_resource.call_count == 2
+        ctx.get_resource.assert_called_with(name, ResourceType.TOOL)
     else:
         assert response.error["id"] == (
             f"Tool '{name}' is not enabled for model 'selected-model'."

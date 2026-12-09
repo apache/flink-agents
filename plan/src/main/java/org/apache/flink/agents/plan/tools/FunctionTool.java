@@ -130,23 +130,32 @@ public class FunctionTool extends Tool {
 
     @Override
     public ToolResponse call(ToolParameters parameters) {
+        return call(parameters, null);
+    }
+
+    /** Validate a Python result before its usual bridge normalization when a Java hook is bound. */
+    public ToolResponse call(ToolParameters parameters, String strictTarget) {
         Map<String, Object> arguments = new LinkedHashMap<>();
         for (String name : parameters.getParameterNames()) {
             arguments.put(name, parameters.getParameter(name));
         }
+        Object pythonResult;
         try {
             if (function instanceof PythonFunction) {
                 PythonFunction pf = (PythonFunction) function;
                 if (pythonResourceAdapter == null) {
                     throw new IllegalStateException("Python tool has no PythonResourceAdapter");
                 }
-                Object result =
+                pythonResult =
                         pythonResourceAdapter.invokePythonTool(
-                                pf.getModule(), pf.getQualName(), arguments);
-                return PythonToolResultConverter.fromBridgeResult(result);
+                                pf.getModule(), pf.getQualName(), arguments, strictTarget);
+                if (strictTarget == null) {
+                    return PythonToolResultConverter.fromBridgeResult(pythonResult);
+                }
+            } else {
+                Object result = function.call(schema.bind(arguments));
+                return ToolResultUtils.toToolResponse(result);
             }
-            Object result = function.call(schema.bind(arguments));
-            return ToolResultUtils.toToolResponse(result);
         } catch (Exception error) {
             if (CancellationUtils.isCancellation(error)) {
                 if (CancellationUtils.isInterruption(error)) {
@@ -163,6 +172,7 @@ public class FunctionTool extends Tool {
             UncapturableException.rethrowIfPresent(error);
             return ToolResponse.error(error);
         }
+        return PythonToolResultConverter.fromBridgeResult(pythonResult);
     }
 
     public Function getFunction() {
