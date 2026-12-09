@@ -19,19 +19,27 @@
 package org.apache.flink.agents.runtime;
 
 import org.apache.flink.agents.api.configuration.ReadableConfiguration;
+import org.apache.flink.agents.api.hooks.Hook;
+import org.apache.flink.agents.api.hooks.HookBinding;
+import org.apache.flink.agents.api.hooks.ToolHookContext;
+import org.apache.flink.agents.api.hooks.ToolHookPoint;
 import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.subagent.SubagentSetup;
+import org.apache.flink.agents.api.tools.Tool;
 import org.apache.flink.agents.plan.AgentConfiguration;
 import org.apache.flink.agents.plan.resource.python.PythonResourceAdapter;
 import org.apache.flink.agents.plan.resourceprovider.PythonResourceProvider;
 import org.apache.flink.agents.plan.resourceprovider.ResourceProvider;
 import org.apache.flink.agents.plan.subagent.SubagentConstants;
+import org.apache.flink.agents.plan.tools.AsyncTool;
 import org.apache.flink.agents.plan.tools.FunctionTool;
+import org.apache.flink.agents.plan.tools.HookedTool;
 import org.apache.flink.agents.runtime.python.utils.PythonActionExecutor;
 import org.apache.flink.agents.runtime.python.utils.PythonInterpreterManager;
 import org.apache.flink.agents.runtime.resource.ResourceContextImpl;
 import org.apache.flink.agents.runtime.subagent.SubagentExecutor;
+import org.apache.flink.agents.runtime.subagent.SubagentTool;
 import org.apache.flink.util.ExceptionUtils;
 import org.apache.flink.util.TemporaryClassLoaderContext;
 
@@ -44,6 +52,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
 
 import static org.apache.flink.util.Preconditions.checkState;
 
@@ -67,6 +76,8 @@ public class ResourceCache implements AutoCloseable {
     private volatile PythonActionExecutor pythonActionExecutor;
     private final ResourceContextImpl resourceContext;
     private final ResourceCache parent;
+    private final Map<String, List<HookBinding>> toolBindings = new HashMap<>();
+    private final Map<String, Tool> toolViews = new HashMap<>();
     private final ClassLoader userClassLoader;
 
     /**
@@ -241,6 +252,28 @@ public class ResourceCache implements AutoCloseable {
         return scope;
     }
 
+    /** Install this scope's bindings before MCP discovery or resource materialization. */
+    public void configureToolHooks(List<HookBinding> bindings) {
+        for (HookBinding binding : bindings) {
+            if (ResourceType.TOOL.getValue().equals(binding.getResourceType())
+                    && (ToolHookPoint.PRE_CALL.equals(binding.getHookPoint())
+                            || ToolHookPoint.POST_CALL.equals(binding.getHookPoint()))) {
+                toolBindings
+                        .computeIfAbsent(binding.getTargetName(), name -> new ArrayList<>())
+                        .add(binding);
+            }
+        }
+    }
+
+    /** Validate targets after dynamic tools are visible, without opening tools. */
+    public void validateToolHookTargets() {
+        for (String name : toolBindings.keySet()) {
+            if (!hasResource(name, ResourceType.TOOL)) {
+                throw new IllegalArgumentException("Unknown tool hook target: " + name);
+            }
+        }
+    }
+
     public ResourceContextImpl getResourceContext() {
         return resourceContext;
     }
@@ -320,10 +353,63 @@ public class ResourceCache implements AutoCloseable {
      * @throws Exception if the resource cannot be found or created
      */
     public synchronized Resource getResource(String name, ResourceType type) throws Exception {
+        if (type != ResourceType.TOOL) {
+            return resolveResource(name, type);
+        }
+        Tool view = toolViews.get(name);
+        if (view != null) {
+            return view;
+        }
+        Resource resource = resolveResource(name, type);
+        Resource source = resource;
+        if (name.startsWith(SubagentConstants.TOOL_NAME_PREFIX) && parent != null) {
+            String agentName = name.substring(SubagentConstants.TOOL_NAME_PREFIX.length());
+            if (!hasLocalResource(agentName, ResourceType.AGENT)) {
+                // The callable keeps the child's resource context even when its setup and hooks
+                // are inherited. Only inherit the hook chain from the parent's view.
+                source = parent.getResource(name, type);
+            }
+        }
+        List<HookBinding> bindings = toolBindings.getOrDefault(name, List.of());
+        if (bindings.isEmpty() && (source == resource || !(source instanceof HookedTool))) {
+            return resource;
+        }
+        Tool delegate = (Tool) resource;
+        List<UnaryOperator<ToolHookContext>> pre = new ArrayList<>();
+        List<UnaryOperator<ToolHookContext>> post = new ArrayList<>();
+        if (source instanceof HookedTool) {
+            HookedTool inherited = (HookedTool) source;
+            pre.addAll(inherited.getPreHooks());
+            post.addAll(inherited.getPostHooks());
+            if (delegate == source) {
+                delegate = inherited.getDelegate();
+            }
+        }
+        for (HookBinding binding : bindings) {
+            for (String hook : binding.getHooks()) {
+                Hook hookResource = (Hook) getResource(hook, ResourceType.HOOK);
+                (ToolHookPoint.PRE_CALL.equals(binding.getHookPoint()) ? pre : post)
+                        .add(
+                                ToolHookInvoker.resolve(
+                                        hookResource,
+                                        userClassLoader,
+                                        effectivePythonResourceAdapter()));
+            }
+        }
+        view =
+                delegate instanceof AsyncTool
+                        ? new AsyncHookedTool(name, delegate, pre, post)
+                        : new HookedTool(name, delegate, pre, post);
+        toolViews.put(name, view);
+        return view;
+    }
+
+    private Resource resolveResource(String name, ResourceType type) throws Exception {
         // The reserved callable namespace is a view of AGENT resources in the current scope.
         if (type == ResourceType.TOOL && name.startsWith(SubagentConstants.TOOL_NAME_PREFIX)) {
-            return resourceContext.getSubagentTool(
-                    name.substring(SubagentConstants.TOOL_NAME_PREFIX.length()));
+            String agentName = name.substring(SubagentConstants.TOOL_NAME_PREFIX.length());
+            return SubagentTool.of(
+                    agentName, getResource(agentName, ResourceType.AGENT), resourceContext);
         }
         Map<String, Resource> typed = cache.get(type);
         if (typed != null) {
@@ -398,6 +484,9 @@ public class ResourceCache implements AutoCloseable {
      */
     public void put(String name, ResourceType type, Resource resource) {
         cache.computeIfAbsent(type, k -> new ConcurrentHashMap<>()).put(name, resource);
+        if (type == ResourceType.TOOL) {
+            toolViews.remove(name);
+        }
     }
 
     /** Snapshot of the resources of the given type already materialized in this cache. */
@@ -476,6 +565,7 @@ public class ResourceCache implements AutoCloseable {
                 }
             }
         }
+        toolViews.clear();
         cache.clear();
         subagentExecutors.clear();
         try {

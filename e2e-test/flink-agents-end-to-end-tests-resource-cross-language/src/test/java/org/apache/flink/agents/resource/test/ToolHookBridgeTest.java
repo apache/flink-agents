@@ -1,0 +1,324 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied. See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+package org.apache.flink.agents.resource.test;
+
+import org.apache.flink.agents.api.AgentsExecutionEnvironment;
+import org.apache.flink.agents.api.Event;
+import org.apache.flink.agents.api.InputEvent;
+import org.apache.flink.agents.api.OutputEvent;
+import org.apache.flink.agents.api.agents.Agent;
+import org.apache.flink.agents.api.annotation.ToolParam;
+import org.apache.flink.agents.api.context.RunnerContext;
+import org.apache.flink.agents.api.function.PythonFunction;
+import org.apache.flink.agents.api.hooks.Hook;
+import org.apache.flink.agents.api.hooks.ToolCallRequest;
+import org.apache.flink.agents.api.hooks.ToolHookContext;
+import org.apache.flink.agents.api.hooks.ToolHookPoint;
+import org.apache.flink.agents.api.resource.ResourceType;
+import org.apache.flink.agents.api.tools.FunctionTool;
+import org.apache.flink.agents.api.tools.Tool;
+import org.apache.flink.agents.api.tools.ToolParameters;
+import org.apache.flink.agents.api.tools.ToolResponse;
+import org.apache.flink.agents.plan.AgentPlan;
+import org.apache.flink.agents.plan.resource.python.PythonMCPTool;
+import org.apache.flink.agents.runtime.PythonMCPResourceDiscovery;
+import org.apache.flink.agents.runtime.ResourceCache;
+import org.apache.flink.agents.runtime.python.utils.JavaResourceAdapter;
+import org.apache.flink.agents.runtime.python.utils.PythonInterpreterManager;
+import org.apache.flink.agents.runtime.python.utils.PythonResourceAdapterImpl;
+import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
+import org.apache.flink.util.CloseableIterator;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import pemja.core.PythonInterpreter;
+import pemja.core.PythonInterpreterConfig;
+import pemja.core.object.PyObject;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+/** Exercise cross-language hooks through both hosts' actual resource caches and Pemja. */
+public class ToolHookBridgeTest {
+    private static final String MODULE = "flink_agents.runtime.tests.tool_hook_bridge";
+
+    @org.apache.flink.agents.api.annotation.Tool
+    public static String echo(
+            @ToolParam(name = "value") String value,
+            @ToolParam(name = "options") Map<String, String> options) {
+        return value + "-" + options.get("label");
+    }
+
+    public static ToolHookContext prepareJava(ToolHookContext ctx) {
+        ToolParameters parameters = ctx.getRequest().getParameters();
+        String value = parameters.getParameter("value", String.class);
+        if ("deny".equals(value)) {
+            return ctx.reject("blocked");
+        }
+        if (!"skip".equals(value)) {
+            parameters.addParameter("value", "updated");
+            Map<String, String> options = (Map<String, String>) parameters.getParameter("options");
+            options.put("label", "edited");
+            return "cached".equals(value) ? ctx.withResult(ToolResponse.text("cached")) : ctx;
+        }
+        return ctx.withRequest(
+                        ToolCallRequest.of("echo", new ToolParameters(Map.of("value", "updated"))))
+                .withResult(ToolResponse.text("cached"));
+    }
+
+    public static ToolHookContext recordJava(ToolHookContext ctx) {
+        assertThat(ctx.getRequest().getParameters().getParameter("options"))
+                .isEqualTo(Map.of("post", "java"));
+        ctx.getResult().getMetadata().put("java", ctx.getResult().getText());
+        return ctx;
+    }
+
+    public static ToolHookContext appendJava(ToolHookContext ctx) {
+        ctx.getRequest().getParameters().addParameter("options", Map.of("post", "java"));
+        return ctx.withResult(
+                ToolResponse.text(
+                        ctx.getResult().getText()
+                                + "-"
+                                + ctx.getRequest().getParameters().getParameter("value")
+                                + "-java"));
+    }
+
+    public static void callEcho(Event event, RunnerContext ctx) throws Exception {
+        Tool tool = (Tool) ctx.getResource("echo", ResourceType.TOOL);
+        ToolResponse result =
+                tool.call(parameters((String) InputEvent.fromEvent(event).getInput()));
+        ctx.sendEvent(new OutputEvent(result.getText()));
+    }
+
+    @Test
+    @Timeout(60)
+    void javaJobStartsPythonForItsOnlyToolHook() throws Exception {
+        Agent agent = new Agent();
+        agent.addAction(
+                new String[] {InputEvent.EVENT_TYPE},
+                getClass().getMethod("callEcho", Event.class, RunnerContext.class));
+        agent.addResource(
+                "echo",
+                ResourceType.TOOL,
+                Tool.fromMethod(getClass().getMethod("echo", String.class, Map.class)));
+        agent.addResource(
+                "prepare",
+                ResourceType.HOOK,
+                new Hook(PythonFunction.of(MODULE, "prepare_python")));
+        agent.addHooks(ResourceType.TOOL, "echo", ToolHookPoint.PRE_CALL, List.of("prepare"));
+
+        StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
+        env.setParallelism(1);
+        AgentsExecutionEnvironment agents = AgentsExecutionEnvironment.getExecutionEnvironment(env);
+        try (CloseableIterator<Object> output =
+                agents.fromDataStream(env.fromData("ok"), value -> value)
+                        .apply(agent)
+                        .toDataStream()
+                        .collectAsync()) {
+            agents.execute();
+            assertThat(output).toIterable().containsExactly("updated-edited");
+        }
+    }
+
+    private static PythonInterpreterConfig interpreterConfig() {
+        Path root = Path.of(System.getProperty("user.dir")).toAbsolutePath();
+        while (root != null && !Files.exists(root.resolve("python/flink_agents"))) {
+            root = root.getParent();
+        }
+        assertThat(root).isNotNull();
+        return PythonInterpreterConfig.newBuilder()
+                .setExcType(PythonInterpreterConfig.ExecType.MULTI_THREAD)
+                .setPythonExec(System.getenv().getOrDefault("PYTHON_EXECUTABLE", "python3"))
+                .addPythonPaths(root.resolve("python").toString())
+                .build();
+    }
+
+    @Test
+    void pythonResourceCanCallHookedMCPToolThroughJavaContext() throws Exception {
+        PythonInterpreterConfig config = interpreterConfig();
+        PythonInterpreter interpreter = new PythonInterpreter(config);
+        Agent agent = new Agent();
+        agent.addResource(
+                "prepare", ResourceType.HOOK, new Hook(PythonFunction.of(MODULE, "prepare_mcp")));
+        agent.addResource(
+                "suffix", ResourceType.HOOK, new Hook(PythonFunction.of(MODULE, "append_python")));
+        agent.addHooks(ResourceType.TOOL, "echo", ToolHookPoint.PRE_CALL, List.of("prepare"));
+        agent.addHooks(ResourceType.TOOL, "echo", ToolHookPoint.POST_CALL, List.of("suffix"));
+        AgentPlan plan = new AgentPlan(agent);
+        try (PythonInterpreterManager manager =
+                        new PythonInterpreterManager(
+                                interpreter, () -> new PythonInterpreter(config));
+                ResourceCache cache = new ResourceCache(plan.getResourceProviders());
+                PythonResourceAdapterImpl adapter =
+                        new PythonResourceAdapterImpl(cache.getResourceContext(), manager, null)) {
+            interpreter.exec("from flink_agents.runtime import python_java_utils");
+            interpreter.exec("from flink_agents.runtime.tests import tool_hook_bridge as bridge");
+            cache.configureToolHooks(plan.getHookBindings());
+            PythonMCPResourceDiscovery.discoverPythonMCPResources(
+                    plan.getResourceProviders(), adapter, cache);
+            cache.put(
+                    "echo",
+                    ResourceType.TOOL,
+                    new PythonMCPTool(
+                            adapter,
+                            (PyObject) interpreter.invoke("bridge.make_mcp_tool"),
+                            "local"));
+            for (boolean positional : List.of(false, true)) {
+                assertThat(interpreter.invoke("bridge.call_mcp_tool", adapter, positional))
+                        .isEqualTo("remote-ok-pre-python");
+            }
+        }
+    }
+
+    @Test
+    void javaHostChecksThePythonResultOnlyInTheBoundScope() throws Exception {
+        PythonInterpreterConfig config = interpreterConfig();
+        PythonInterpreter interpreter = new PythonInterpreter(config);
+        Agent agent = new Agent();
+        agent.addResource(
+                "check",
+                ResourceType.HOOK,
+                Hook.fromMethod(getClass().getMethod("prepareJava", ToolHookContext.class)));
+        agent.addHooks(ResourceType.TOOL, "echo", ToolHookPoint.PRE_CALL, List.of("check"));
+        FunctionTool resource = new FunctionTool(PythonFunction.of(MODULE, "raw_echo"));
+        agent.addResource("echo", ResourceType.TOOL, resource);
+        agent.addResource("plain", ResourceType.TOOL, resource);
+        agent.addResource(
+                "mixed", ResourceType.TOOL, new FunctionTool(PythonFunction.of(MODULE, "echo")));
+        agent.addResource(
+                "prepare",
+                ResourceType.HOOK,
+                new Hook(PythonFunction.of(MODULE, "prepare_python")));
+        agent.addResource(
+                "append",
+                ResourceType.HOOK,
+                new Hook(PythonFunction.of(MODULE, "invalid_mixed_post")));
+        agent.addResource(
+                "record",
+                ResourceType.HOOK,
+                Hook.fromMethod(getClass().getMethod("recordJava", ToolHookContext.class)));
+        agent.addHooks(ResourceType.TOOL, "mixed", ToolHookPoint.PRE_CALL, List.of("prepare"));
+        agent.addHooks(
+                ResourceType.TOOL, "mixed", ToolHookPoint.POST_CALL, List.of("append", "record"));
+        AgentPlan plan = new AgentPlan(agent);
+        try (PythonInterpreterManager manager =
+                        new PythonInterpreterManager(
+                                interpreter, () -> new PythonInterpreter(config));
+                ResourceCache cache = new ResourceCache(plan.getResourceProviders());
+                PythonResourceAdapterImpl adapter =
+                        new PythonResourceAdapterImpl(null, manager, null)) {
+            interpreter.exec("from flink_agents.runtime import python_java_utils");
+            PythonMCPResourceDiscovery.discoverPythonMCPResources(
+                    plan.getResourceProviders(), adapter, cache);
+            cache.configureToolHooks(plan.getHookBindings());
+            Tool tool = (Tool) cache.getResource("echo", ResourceType.TOOL);
+            assertThatThrownBy(() -> tool.call(parameters("ok")))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessage(
+                            "Tool 'echo' has a Java hook and requires a ToolResponse result, got str");
+            assertThat(tool.call(parameters("cached")).getText()).isEqualTo("cached");
+            Tool plain = (Tool) cache.getResource("plain", ResourceType.TOOL);
+            assertThat(plain.call(parameters("ok")).getText()).isEqualTo("ok");
+            Tool mixed = (Tool) cache.getResource("mixed", ResourceType.TOOL);
+            for (String value : List.of("cached", "ok")) {
+                assertThatThrownBy(() -> mixed.call(parameters(value)))
+                        .hasRootCauseMessage(
+                                "Tool 'mixed' has a Java hook and requires a ToolResponse result, got str");
+            }
+        }
+    }
+
+    @Test
+    void foreignHooksTransformResultsInBothDirections() throws Exception {
+        PythonInterpreterConfig config = interpreterConfig();
+        PythonInterpreter interpreter = new PythonInterpreter(config);
+        try (PythonInterpreterManager manager =
+                new PythonInterpreterManager(interpreter, () -> new PythonInterpreter(config))) {
+            interpreter.exec("from flink_agents.runtime import python_java_utils");
+            interpreter.exec("from flink_agents.runtime.tests import tool_hook_bridge as bridge");
+            Agent agent = new Agent();
+            agent.addResource(
+                    "echo",
+                    ResourceType.TOOL,
+                    Tool.fromMethod(getClass().getMethod("echo", String.class, Map.class)));
+            agent.addResource(
+                    "suffix",
+                    ResourceType.HOOK,
+                    new Hook(PythonFunction.of(MODULE, "append_python")));
+            agent.addResource(
+                    "prepare",
+                    ResourceType.HOOK,
+                    new Hook(PythonFunction.of(MODULE, "prepare_python")));
+            agent.addHooks(ResourceType.TOOL, "echo", ToolHookPoint.PRE_CALL, List.of("prepare"));
+            agent.addResource(
+                    "record",
+                    ResourceType.HOOK,
+                    new Hook(PythonFunction.of(MODULE, "record_python")));
+            agent.addHooks(
+                    ResourceType.TOOL,
+                    "echo",
+                    ToolHookPoint.POST_CALL,
+                    List.of("suffix", "record"));
+            AgentPlan plan = new AgentPlan(agent);
+            try (ResourceCache cache = new ResourceCache(plan.getResourceProviders());
+                    PythonResourceAdapterImpl adapter =
+                            new PythonResourceAdapterImpl(null, manager, null)) {
+                PythonMCPResourceDiscovery.discoverPythonMCPResources(
+                        plan.getResourceProviders(), adapter, cache);
+                cache.configureToolHooks(plan.getHookBindings());
+                Tool tool = (Tool) cache.getResource("echo", ResourceType.TOOL);
+                assertThatThrownBy(() -> tool.call(parameters("deny"))).hasMessage("blocked");
+                assertThat(tool.call(parameters("none")).getText()).isEqualTo("null-none-python");
+                assertThat(tool.call(parameters("ok")).getMetadata().get("python"))
+                        .isEqualTo("updated-edited-updated-python");
+                assertThat(tool.call(parameters("cached")).getText())
+                        .isEqualTo("cached-updated-python");
+                assertThat(tool.call(parameters("skip")).getText())
+                        .isEqualTo("cached-updated-python");
+            }
+            JavaResourceAdapter adapter =
+                    new JavaResourceAdapter(null, getClass().getClassLoader());
+            assertThatThrownBy(() -> runJavaToolHooks(interpreter, adapter, "deny"))
+                    .hasMessageContaining("blocked");
+            assertThat(runJavaToolHooks(interpreter, adapter, "ok"))
+                    .isEqualTo("updated-edited-updated-java");
+            assertThat(runJavaToolHooks(interpreter, adapter, "cached"))
+                    .isEqualTo("cached-updated-java");
+            assertThat(runJavaToolHooks(interpreter, adapter, "skip"))
+                    .isEqualTo("cached-updated-java");
+        }
+    }
+
+    private Object runJavaToolHooks(
+            PythonInterpreter interpreter, JavaResourceAdapter adapter, String value)
+            throws Exception {
+        return interpreter.invoke(
+                "bridge.run_java_tool_hooks", adapter, getClass().getName(), value);
+    }
+
+    private static ToolParameters parameters(String value) {
+        return new ToolParameters(
+                Map.of("value", value, "options", new HashMap<>(Map.of("label", "original"))));
+    }
+}

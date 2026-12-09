@@ -233,6 +233,8 @@ def embedding_model_setup(func: Callable) -> Callable:
 def tool(
     func: Callable | None = None,
     *,
+    pre_hooks: list[str] | None = None,
+    post_hooks: list[str] | None = None,
     injected_args: Annotated[
         dict[str, InjectedArg | dict] | None, Experimental(since=V1_0_0)
     ] = None,
@@ -243,6 +245,8 @@ def tool(
     ----------
     func : Callable
         Function to be decorated.
+    pre_hooks, post_hooks : list[str], optional
+        Named hooks to run in order before and after a call to this agent tool.
     injected_args : dict, optional
         Mapping from parameter name to its framework-owned value source.
         These arguments are hidden from the model-facing tool schema.
@@ -256,6 +260,7 @@ def tool(
 
     def decorator(target: Callable) -> Callable:
         validate_injected_arg_names(target, injected)
+        target._tool_hooks = (tuple(pre_hooks or ()), tuple(post_hooks or ()))
         target._is_tool = True
         target._injected_args = injected
         return target

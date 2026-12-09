@@ -33,6 +33,7 @@ from unittest.mock import Mock
 import pytest
 
 from flink_agents.api.agents.agent import Agent
+from flink_agents.api.hooks import Hook, ToolHookContext, ToolHookPoint
 from flink_agents.api.resource import (
     JavaResourceDescriptor,
     ResourceDescriptor,
@@ -125,7 +126,9 @@ class _FakeServers:
 def _cache(agent: Agent) -> ResourceCache:
     config = AgentConfiguration()
     plan = AgentPlan.from_agent(agent, config)
-    return ResourceCache(plan.resource_providers, config)
+    return ResourceCache(
+        plan.resource_providers, config, hook_bindings=plan.hook_bindings
+    )
 
 
 def test_startup_discovers_and_registers_tools_and_prompts(
@@ -153,6 +156,28 @@ def test_startup_discovers_and_registers_tools_and_prompts(
 
     cache.close()
     assert fake.closed == ["remote"]
+
+
+def cached_remote_result(ctx: ToolHookContext) -> ToolHookContext:
+    return ctx.with_result("cached result")
+
+
+def test_discovered_mcp_tool_runs_bound_hooks(monkeypatch: pytest.MonkeyPatch) -> None:
+    _FakeServers(monkeypatch, tools={"remote": [_tool("lookup")]})
+    agent = _agent("remote")
+    agent.add_resource(
+        "cached", ResourceType.HOOK, Hook.from_callable(cached_remote_result)
+    )
+    agent.add_hooks(
+        ResourceType.TOOL, "lookup", hook_point=ToolHookPoint.PRE_CALL, hooks=["cached"]
+    )
+    cache = _cache(agent)
+    try:
+        discover_mcp_resources(cache)
+        cache.validate_tool_hooks()
+        assert cache.get_resource("lookup", ResourceType.TOOL).call() == "cached result"
+    finally:
+        cache.close()
 
 
 def test_server_is_closed_with_the_cache_even_when_nothing_is_discovered(
