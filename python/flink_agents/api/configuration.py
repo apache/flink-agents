@@ -18,7 +18,7 @@
 import math
 from abc import ABC, abstractmethod
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, ClassVar, Generic, Iterable, Type, TypeGuard, TypeVar, final
 
@@ -83,12 +83,14 @@ class AllowedValues(Generic[T]):
 
 @dataclass(frozen=True)
 class NumericRange(Generic[T]):
-    """Inclusive range for int or float options with at least one endpoint."""
+    """Range for int or float options. Endpoints are inclusive by default."""
 
     _SUPPORTED_BOUND_TYPES: ClassVar[tuple[type, ...]] = (int, float)
 
     minimum: T | None = None
     maximum: T | None = None
+    minimum_inclusive: bool = field(default=True, kw_only=True)
+    maximum_inclusive: bool = field(default=True, kw_only=True)
 
     def __post_init__(self) -> None:
         bounds = [v for v in (self.minimum, self.maximum) if v is not None]
@@ -96,6 +98,16 @@ class NumericRange(Generic[T]):
             type(v) not in self._SUPPORTED_BOUND_TYPES for v in bounds
         ):
             msg = "Numeric ranges require at least one int or float bound"
+            raise ValueError(msg)
+        if not isinstance(self.minimum_inclusive, bool) or not isinstance(
+            self.maximum_inclusive, bool
+        ):
+            msg = "Inclusive flags must be boolean"
+            raise TypeError(msg)
+        if (self.minimum is None and not self.minimum_inclusive) or (
+            self.maximum is None and not self.maximum_inclusive
+        ):
+            msg = "Cannot exclude an absent bound"
             raise ValueError(msg)
         for bound in bounds:
             self._check_finite("bound", bound)
@@ -105,6 +117,11 @@ class NumericRange(Generic[T]):
                 raise ValueError(msg)
             if self.minimum > self.maximum:
                 msg = "minimum exceeds maximum"
+                raise ValueError(msg)
+            if self.minimum == self.maximum and not (
+                self.minimum_inclusive and self.maximum_inclusive
+            ):
+                msg = "Equal bounds must both be inclusive"
                 raise ValueError(msg)
 
     def _check_type(self, key: str, config_type: type) -> None:
@@ -124,8 +141,14 @@ class NumericRange(Generic[T]):
         if self.minimum is not None and value < self.minimum:
             msg = f"{key}: value is below minimum {self.minimum}"
             raise ValueError(msg)
+        if not self.minimum_inclusive and value == self.minimum:
+            msg = f"{key}: value equals excluded minimum {self.minimum}"
+            raise ValueError(msg)
         if self.maximum is not None and value > self.maximum:
             msg = f"{key}: value is above maximum {self.maximum}"
+            raise ValueError(msg)
+        if not self.maximum_inclusive and value == self.maximum:
+            msg = f"{key}: value equals excluded maximum {self.maximum}"
             raise ValueError(msg)
 
 

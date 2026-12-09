@@ -190,6 +190,8 @@ def assert_python_option_matches_java(
                 java_rule.getMinimum(),
                 java_rule.getMaximum(),
             ), option_name
+            assert rule.minimum_inclusive == java_rule.isMinimumInclusive(), option_name
+            assert rule.maximum_inclusive == java_rule.isMaximumInclusive(), option_name
         elif isinstance(rule, AllowedValues):
             choices = [
                 normalize_java_default(value, java_type_name, python_config_type)
@@ -388,6 +390,51 @@ def assert_option_contracts_match_java(jvm: Any) -> None:
             2,
             (1, 2, 3),
             (0, 4),
+        ),
+        (
+            "closed-open",
+            NumericRange(1, 3, maximum_inclusive=False),
+            api.NumericRange.closedOpen(1, 3),
+            False,
+            2,
+            (1, 2),
+            (3,),
+        ),
+        (
+            "open",
+            NumericRange(1, 3, minimum_inclusive=False, maximum_inclusive=False),
+            api.NumericRange.open(1, 3),
+            False,
+            None,
+            (2,),
+            (1, 3),
+        ),
+        (
+            "open-closed",
+            NumericRange(1, 3, minimum_inclusive=False),
+            api.NumericRange.openClosed(1, 3),
+            False,
+            None,
+            (2, 3),
+            (1, 4),
+        ),
+        (
+            "strict-lower",
+            NumericRange(minimum=1, minimum_inclusive=False),
+            api.NumericRange.greaterThan(1),
+            False,
+            None,
+            (2, 4),
+            (0, 1),
+        ),
+        (
+            "strict-upper",
+            NumericRange(maximum=3, maximum_inclusive=False),
+            api.NumericRange.lessThan(3),
+            False,
+            None,
+            (0, 2),
+            (3, 4),
         ),
         (
             "lower",

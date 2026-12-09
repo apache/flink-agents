@@ -166,3 +166,26 @@ def test_legacy_defaults_are_not_shared() -> None:
     first.append("a")
     assert option.get_default_value() == []
     assert option.get_constraint() is None
+
+
+def test_exclusive_float_bounds() -> None:
+    option = ConfigOption(
+        "ratio",
+        float,
+        constraint=NumericRange(
+            0.0, 1.0, minimum_inclusive=False, maximum_inclusive=False
+        ),
+    )
+    assert option.validate(0.5) == 0.5
+    for endpoint in (-0.0, 0.0, 1.0):
+        with pytest.raises(ValueError, match="excluded"):
+            option.validate(endpoint)
+
+
+def test_invalid_exclusive_bounds() -> None:
+    with pytest.raises(ValueError, match="absent bound"):
+        NumericRange(maximum=3, minimum_inclusive=False)
+    with pytest.raises(ValueError, match="Equal bounds"):
+        NumericRange(3, 3, maximum_inclusive=False)
+    with pytest.raises(TypeError, match="boolean"):
+        NumericRange(minimum=0, minimum_inclusive="false")
