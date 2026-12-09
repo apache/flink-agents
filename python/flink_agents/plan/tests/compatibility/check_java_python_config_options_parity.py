@@ -190,6 +190,8 @@ def assert_python_option_matches_java(
                 java_rule.getMinimum(),
                 java_rule.getMaximum(),
             ), option_name
+            assert rule.minimum_inclusive == java_rule.isMinimumInclusive(), option_name
+            assert rule.maximum_inclusive == java_rule.isMaximumInclusive(), option_name
         elif isinstance(rule, AllowedValues):
             choices = [
                 normalize_java_default(value, java_type_name, python_config_type)
@@ -382,7 +384,7 @@ def assert_option_contracts_match_java(jvm: Any) -> None:
         ),
         (
             "closed",
-            NumericRange(1, 3),
+            NumericRange.closed(1, 3),
             api.NumericRange.closed(1, 3),
             False,
             2,
@@ -390,8 +392,53 @@ def assert_option_contracts_match_java(jvm: Any) -> None:
             (0, 4),
         ),
         (
+            "closed-open",
+            NumericRange.closed_open(1, 3),
+            api.NumericRange.closedOpen(1, 3),
+            False,
+            2,
+            (1, 2),
+            (3,),
+        ),
+        (
+            "open",
+            NumericRange.open(1, 3),
+            api.NumericRange.open(1, 3),
+            False,
+            None,
+            (2,),
+            (1, 3),
+        ),
+        (
+            "open-closed",
+            NumericRange.open_closed(1, 3),
+            api.NumericRange.openClosed(1, 3),
+            False,
+            None,
+            (2, 3),
+            (1, 4),
+        ),
+        (
+            "strict-lower",
+            NumericRange.greater_than(1),
+            api.NumericRange.greaterThan(1),
+            False,
+            None,
+            (2, 4),
+            (0, 1),
+        ),
+        (
+            "strict-upper",
+            NumericRange.less_than(3),
+            api.NumericRange.lessThan(3),
+            False,
+            None,
+            (0, 2),
+            (3, 4),
+        ),
+        (
             "lower",
-            NumericRange(minimum=1),
+            NumericRange.at_least(1),
             api.NumericRange.atLeast(1),
             False,
             None,
@@ -400,7 +447,7 @@ def assert_option_contracts_match_java(jvm: Any) -> None:
         ),
         (
             "upper",
-            NumericRange(maximum=3),
+            NumericRange.at_most(3),
             api.NumericRange.atMost(3),
             False,
             None,
@@ -449,7 +496,7 @@ def assert_option_contracts_match_java(jvm: Any) -> None:
             ).build()
 
     with _expect_option_error(ValueError, "limit"):
-        ConfigOption("limit", int, constraint=NumericRange(maximum=1.0))
+        ConfigOption("limit", int, constraint=NumericRange.at_most(1.0))
     with _expect_option_error(Py4JJavaError, "limit"):
         api.ConfigOption.builder("limit", integer).constraint(
             api.NumericRange.atMost(1.0)

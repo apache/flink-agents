@@ -151,13 +151,17 @@ MAX_ATTEMPTS: Annotated[ConfigOption[int], Experimental(since="1.1.0")] = Config
     "request.max-attempts",
     int,
     default=3,
-    constraint=NumericRange(minimum=1),
+    constraint=NumericRange.at_least(1),
 )
 ```
 
-Numeric bounds are inclusive. To allow 1 through 5 attempts, use
-`NumericRange.closed(1, 5)` in Java or `NumericRange(minimum=1, maximum=5)`
-in Python. Use `AllowedValues` for a fixed set of choices.
+The factory method determines which bounds are inclusive. To allow 1 through 5
+attempts, use `NumericRange.closed(1, 5)` in either language. For a strictly
+positive floating-point value, use `NumericRange.greaterThan(0.0)` in Java or
+`NumericRange.greater_than(0.0)` in Python. Python also supports direct
+construction, for example `NumericRange(minimum=1)` for an inclusive lower bound.
+
+Use `AllowedValues` for a fixed set of choices.
 
 For a required option, omit the default and use `required()` on the Java
 builder or `required=True` in Python.
