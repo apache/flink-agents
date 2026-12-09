@@ -152,7 +152,7 @@ public class PythonResourceAdapterImpl implements PythonResourceAdapter, AutoClo
             return convertToPythonTool((Tool) resource);
         }
         if (resource instanceof Prompt) {
-            return convertToPythonPrompt(resourceName, (Prompt) resource);
+            return convertToPythonPrompt((Prompt) resource);
         }
         return toPythonResource(resourceType, resource);
     }
@@ -278,9 +278,17 @@ public class PythonResourceAdapterImpl implements PythonResourceAdapter, AutoClo
         return interpreterManager.invoke(FROM_JAVA_TOOL, tool);
     }
 
-    private Object convertToPythonPrompt(String resourceName, Prompt prompt) {
-        return interpreterManager.invoke(
-                FROM_JAVA_PROMPT, prompt, resourceName, javaResourceAdapter);
+    /**
+     * Wrap a Java prompt for Python, carrying the bridge it formats through.
+     *
+     * <p>A Python caller cannot run {@code formatMessages} on the Java instance: building the
+     * argument needs a {@code MessageRole} handle, and {@code pemja.findClass} resolves class names
+     * through the JVM system class loader, which does not see a job's user-code class loader. The
+     * wrapper therefore holds this prompt and formats it through {@link
+     * JavaResourceAdapter#formatPromptMessages}, which receives that same instance.
+     */
+    private Object convertToPythonPrompt(Prompt prompt) {
+        return interpreterManager.invoke(FROM_JAVA_PROMPT, prompt, javaResourceAdapter);
     }
 
     @Override

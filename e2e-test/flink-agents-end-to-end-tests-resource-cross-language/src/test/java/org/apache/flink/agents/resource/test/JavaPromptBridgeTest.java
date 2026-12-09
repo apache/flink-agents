@@ -40,10 +40,10 @@ import static org.assertj.core.api.Assertions.assertThat;
  * Tests that a prompt resolved through the Python resource adapter formats its messages.
  *
  * <p>The wrapper the adapter hands to Python cannot format on the Java instance, because building
- * the call needs a class handle that Pemja resolves through the JVM system class loader. It asks
- * the bridge instead, which reaches the prompt by its resource name. That only works when the
- * conversion carries both the name and the adapter, so this test resolves a prompt through the
- * production path and formats it with a real Pemja interpreter.
+ * the call needs a class handle that Pemja resolves through the JVM system class loader. The
+ * wrapper therefore hands that same instance back to the bridge, which resolves the role and maps
+ * the messages. This test resolves a prompt through the production path, formats it with a real
+ * Pemja interpreter, and checks that formatting did not resolve the prompt a second time.
  */
 public class JavaPromptBridgeTest {
 
@@ -63,7 +63,7 @@ public class JavaPromptBridgeTest {
             // The bridge resolves entry points in the interpreter's own namespace, so the
             // helper has to be imported there before it can be invoked by name.
             manager.exec("from flink_agents.runtime.tests import java_prompt_bridge");
-            ResourceContext context =
+            SinglePromptContext context =
                     new SinglePromptContext("ask_sum", Prompt.fromText("sum {a} and {b}"));
             PythonResourceAdapterImpl adapter =
                     new PythonResourceAdapterImpl(
@@ -79,6 +79,9 @@ public class JavaPromptBridgeTest {
             assertThat(messages).hasSize(1);
             assertThat(messages.get(0)).containsEntry("role", "user");
             assertThat(messages.get(0).get("blocks").toString()).contains("sum 3 and 4");
+            // One lookup for getResource, none for formatting: the wrapper holds the
+            // instance instead of naming it again.
+            assertThat(context.lookups()).isEqualTo(1);
         }
     }
 
@@ -92,20 +95,26 @@ public class JavaPromptBridgeTest {
                 manager.invoke(BRIDGE_MODULE + ".format_messages", prompt, roleValue, variables);
     }
 
-    /** Resolves the one prompt this test declares, so lookups stay name-based. */
+    /** Resolves the one prompt this test declares, counting how often it is asked. */
     private static final class SinglePromptContext implements ResourceContext {
 
         private final String name;
         private final Prompt prompt;
+        private int lookups;
 
         private SinglePromptContext(String name, Prompt prompt) {
             this.name = name;
             this.prompt = prompt;
         }
 
+        private int lookups() {
+            return lookups;
+        }
+
         @Override
         public Resource getResource(String requestedName, ResourceType type) {
             if (type == ResourceType.PROMPT && name.equals(requestedName)) {
+                lookups++;
                 return prompt;
             }
             throw new IllegalArgumentException(

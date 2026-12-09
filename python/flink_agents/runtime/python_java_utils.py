@@ -311,19 +311,16 @@ def _encode_python_tool_result(result: Any) -> Dict[str, Any]:
     }
 
 
-def from_java_prompt(
-    j_prompt: Any, name: str | None = None, j_resource_adapter: Any = None
-) -> JavaPrompt:
+def from_java_prompt(j_prompt: Any, j_resource_adapter: Any) -> JavaPrompt:
     """Convert a Java prompt object to a Python JavaPrompt instance.
 
     The wrapper formats messages through the Java bridge rather than on the Java
-    instance, so it needs the resource name the prompt was resolved under and the
-    bridge to call. Both are optional because the conversion predates them, and a
-    wrapper without either still formats strings.
+    instance, because building that call needs a ``MessageRole`` handle and Pemja
+    resolves class names through the JVM system class loader. Both formatting
+    methods therefore act on the same Java prompt, through the bridge.
 
     Args:
         j_prompt: Java prompt object to be wrapped
-        name: AgentPlan resource name the prompt is registered under in Java
         j_resource_adapter: Java resource bridge, wrapped for Python
 
     Returns:
@@ -331,12 +328,10 @@ def from_java_prompt(
     """
     from flink_agents.runtime.java_resource_adapter import JavaResourceAdapterImpl
 
-    adapter = (
-        None
-        if j_resource_adapter is None
-        else JavaResourceAdapterImpl(j_resource_adapter)
+    return JavaPrompt(
+        j_prompt=j_prompt,
+        j_resource_adapter=JavaResourceAdapterImpl(j_resource_adapter),
     )
-    return JavaPrompt(j_prompt=j_prompt, name=name, j_resource_adapter=adapter)
 
 
 def from_java_resource(type_name: str, kwargs: Dict[str, Any]) -> Resource:

@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 ################################################################################
 #  Licensed to the Apache Software Foundation (ASF) under one
 #  or more contributor license agreements.  See the NOTICE file
@@ -19,8 +17,6 @@ from __future__ import annotations
 #################################################################################
 from typing import Any
 
-import pytest
-
 from flink_agents.api.chat_message import ChatMessage, MessageRole
 from flink_agents.plan.resource.java.java_resource_wrapper import JavaPrompt
 
@@ -30,12 +26,12 @@ class _RecordingAdapter:
 
     def __init__(self, messages: list[dict[str, Any]]) -> None:
         self._messages = messages
-        self.calls: list[tuple[str, str, dict[str, str]]] = []
+        self.calls: list[tuple[Any, str, dict[str, str]]] = []
 
-    def formatResourcePromptMessages(
-        self, name: str, role_value: str, variables: dict[str, str]
+    def formatPromptMessages(
+        self, prompt: Any, role_value: str, variables: dict[str, str]
     ) -> list[dict[str, Any]]:
-        self.calls.append((name, role_value, variables))
+        self.calls.append((prompt, role_value, variables))
         return self._messages
 
 
@@ -49,7 +45,8 @@ def test_format_messages_sends_the_role_wire_value_to_java() -> None:
             }
         ]
     )
-    prompt = JavaPrompt(j_prompt=object(), name="ask", j_resource_adapter=adapter)
+    j_prompt = object()
+    prompt = JavaPrompt(j_prompt=j_prompt, j_resource_adapter=adapter)
 
     messages = prompt.format_messages(
         role=MessageRole.USER, variables={"role": "a pirate", "q": "hi"}
@@ -57,31 +54,30 @@ def test_format_messages_sends_the_role_wire_value_to_java() -> None:
 
     # The role crosses as its wire value: resolving MessageRole itself needs a
     # class handle that pemja cannot obtain on a job's user-code class loader.
-    assert adapter.calls == [("ask", "user", {"role": "a pirate", "q": "hi"})]
+    assert adapter.calls == [(j_prompt, "user", {"role": "a pirate", "q": "hi"})]
     assert messages == [ChatMessage.user("a pirate: hi")]
 
 
-def test_format_messages_names_the_prompt_so_java_can_reach_the_instance() -> None:
+def test_format_messages_defaults_to_the_system_role() -> None:
     adapter = _RecordingAdapter([])
-    prompt = JavaPrompt(j_prompt=object(), name="ask_sum", j_resource_adapter=adapter)
+    prompt = JavaPrompt(j_prompt=object(), j_resource_adapter=adapter)
 
     prompt.format_messages(variables={"a": "3", "b": "4"})
 
-    assert adapter.calls == [("ask_sum", "system", {"a": "3", "b": "4"})]
+    assert adapter.calls[0][1:] == ("system", {"a": "3", "b": "4"})
 
 
-def test_format_messages_without_the_bridge_explains_what_is_missing() -> None:
-    prompt = JavaPrompt(j_prompt=object())
-
-    with pytest.raises(NotImplementedError, match="resource name"):
-        prompt.format_messages(variables={"a": "3"})
-
-
-def test_format_string_still_calls_the_java_instance_directly() -> None:
+def test_both_formatting_methods_act_on_the_same_java_prompt() -> None:
     class _JPrompt:
         def formatString(self, kwargs: dict[str, str]) -> str:
             return f"sum {kwargs['a']} and {kwargs['b']}"
 
-    prompt = JavaPrompt(j_prompt=_JPrompt())
+    adapter = _RecordingAdapter([])
+    j_prompt = _JPrompt()
+    prompt = JavaPrompt(j_prompt=j_prompt, j_resource_adapter=adapter)
 
     assert prompt.format_string(a="3", b="4") == "sum 3 and 4"
+    prompt.format_messages(role=MessageRole.USER, variables={"a": "3", "b": "4"})
+    # format_messages hands Java the instance format_string just called, so the
+    # wrapper never needs the resource name to find the prompt again.
+    assert adapter.calls[0][0] is j_prompt

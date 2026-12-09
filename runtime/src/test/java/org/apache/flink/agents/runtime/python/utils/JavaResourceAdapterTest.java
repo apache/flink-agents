@@ -29,9 +29,7 @@ import org.apache.flink.agents.api.chat.messages.ImageBlock;
 import org.apache.flink.agents.api.chat.messages.MessageRole;
 import org.apache.flink.agents.api.chat.messages.TextBlock;
 import org.apache.flink.agents.api.prompt.Prompt;
-import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceContext;
-import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.skills.SkillSourceSpec;
 import org.apache.flink.agents.api.tools.ToolMetadata;
 import org.apache.flink.agents.api.tools.ToolParameterSource;
@@ -43,7 +41,6 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -319,18 +316,19 @@ public class JavaResourceAdapterTest {
     }
 
     @Test
-    void formatResourcePromptMessagesResolvesTheRoleInJava() throws Exception {
-        ResourceContext context = mock(ResourceContext.class);
-        Prompt prompt = mock(Prompt.class);
-        when(context.getResource("ask_sum", ResourceType.PROMPT)).thenReturn(prompt);
-        when(prompt.formatMessages(MessageRole.USER, Map.of("a", "3", "b", "4")))
-                .thenReturn(
-                        List.of(ChatMessage.user("Can you please calculate the sum of 3 and 4?")));
+    void formatPromptMessagesResolvesTheRoleInJava() {
+        // The context stays unstubbed on purpose: formatting must use the prompt
+        // the caller passes, not look it up again by name.
         JavaResourceAdapter adapter =
-                new JavaResourceAdapter(context, Thread.currentThread().getContextClassLoader());
+                new JavaResourceAdapter(
+                        mock(ResourceContext.class),
+                        Thread.currentThread().getContextClassLoader());
 
         List<Map<String, Object>> messages =
-                adapter.formatResourcePromptMessages("ask_sum", "user", Map.of("a", "3", "b", "4"));
+                adapter.formatPromptMessages(
+                        Prompt.fromText("Can you please calculate the sum of {a} and {b}?"),
+                        "user",
+                        Map.of("a", "3", "b", "4"));
 
         // Flattened for the bridge: the Python side validates these maps into
         // ChatMessage without resolving a Java class by name.
@@ -340,15 +338,26 @@ public class JavaResourceAdapterTest {
     }
 
     @Test
-    void formatResourcePromptMessagesRejectsANonPromptResource() throws Exception {
-        ResourceContext context = mock(ResourceContext.class);
-        when(context.getResource("add", ResourceType.PROMPT)).thenReturn(mock(Resource.class));
+    void formatPromptMessagesKeepsTheRolesOfAMessageTemplate() {
         JavaResourceAdapter adapter =
-                new JavaResourceAdapter(context, Thread.currentThread().getContextClassLoader());
+                new JavaResourceAdapter(
+                        mock(ResourceContext.class),
+                        Thread.currentThread().getContextClassLoader());
+        Prompt prompt =
+                Prompt.fromMessages(
+                        List.of(
+                                new ChatMessage(MessageRole.SYSTEM, "You are {role}"),
+                                new ChatMessage(MessageRole.USER, "Sum {a} and {b}")));
 
-        assertThatThrownBy(() -> adapter.formatResourcePromptMessages("add", "user", Map.of()))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("is not a prompt");
+        List<Map<String, Object>> messages =
+                adapter.formatPromptMessages(
+                        prompt, "user", Map.of("role", "a tutor", "a", "3", "b", "4"));
+
+        // A message template keeps its own roles; the argument role only applies
+        // to text templates.
+        assertThat(messages)
+                .extracting(message -> message.get("role"))
+                .containsExactly("system", "user");
     }
 
     @Tool(description = "Return explicit media content.")

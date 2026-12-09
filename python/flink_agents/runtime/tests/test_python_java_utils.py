@@ -79,12 +79,12 @@ class _PromptBridge:
     """Stand-in for the Java bridge a JavaPrompt formats through."""
 
     def __init__(self) -> None:
-        self.calls: list[tuple[str, str, dict[str, str]]] = []
+        self.calls: list[tuple[Any, str, dict[str, str]]] = []
 
-    def formatResourcePromptMessages(
-        self, name: str, role_value: str, variables: dict[str, str]
+    def formatPromptMessages(
+        self, prompt: Any, role_value: str, variables: dict[str, str]
     ) -> list[dict]:
-        self.calls.append((name, role_value, variables))
+        self.calls.append((prompt, role_value, variables))
         text = f"sum {variables['a']} and {variables['b']}"
         return [{"role": "user", "blocks": [{"type": "text", "text": text}]}]
 
@@ -214,19 +214,19 @@ def test_to_python_memory_set_carries_the_action_context() -> None:
     assert memory_set.observation_suppressed is True
 
 
-def test_from_java_prompt_carries_the_name_and_bridge_needed_to_format() -> None:
+def test_from_java_prompt_wraps_the_bridge_and_formats_through_it() -> None:
     bridge = _PromptBridge()
+    j_prompt = object()
 
-    prompt = from_java_prompt(object(), "ask_sum", bridge)
+    prompt = from_java_prompt(j_prompt, bridge)
     messages = prompt.format_messages(
         role=MessageRole.USER, variables={"a": "3", "b": "4"}
     )
 
-    # The wrapper reaches the Java prompt by name through the bridge; a conversion
-    # that carries neither leaves format_messages unable to produce messages.
+    # The wrapper keeps the Java prompt and formats it through the bridge, so
+    # Java resolves the role and maps the messages.
     assert isinstance(prompt, JavaPrompt)
-    assert prompt.name == "ask_sum"
-    assert bridge.calls == [("ask_sum", "user", {"a": "3", "b": "4"})]
+    assert bridge.calls == [(j_prompt, "user", {"a": "3", "b": "4"})]
     assert messages == [ChatMessage.user("sum 3 and 4")]
 
 
