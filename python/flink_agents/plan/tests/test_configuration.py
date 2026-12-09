@@ -45,7 +45,7 @@ def test_get_checks_enum_subset_after_parsing() -> None:
 
 
 def test_get_validates_converted_and_absent_values() -> None:
-    count = ConfigOption("count", int, 1, constraint=NumericRange(1, 3))
+    count = ConfigOption("count", int, 1, constraint=NumericRange.closed(1, 3))
     mode = ConfigOption("mode", int, required=True, constraint=AllowedValues([1, 3]))
     config = AgentConfiguration()
     assert config.get(count) == 1

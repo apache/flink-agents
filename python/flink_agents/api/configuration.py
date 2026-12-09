@@ -18,7 +18,7 @@
 import math
 from abc import ABC, abstractmethod
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from enum import Enum
 from typing import Any, ClassVar, Generic, Iterable, Type, TypeGuard, TypeVar, final
 
@@ -81,48 +81,94 @@ class AllowedValues(Generic[T]):
             raise ValueError(msg)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, init=False)
 class NumericRange(Generic[T]):
-    """Range for int or float options. Endpoints are inclusive by default."""
+    """Range for int or float options, created using named interval factories."""
 
     _SUPPORTED_BOUND_TYPES: ClassVar[tuple[type, ...]] = (int, float)
 
-    minimum: T | None = None
-    maximum: T | None = None
-    minimum_inclusive: bool = field(default=True, kw_only=True)
-    maximum_inclusive: bool = field(default=True, kw_only=True)
+    minimum: T | None
+    maximum: T | None
+    minimum_inclusive: bool
+    maximum_inclusive: bool
 
-    def __post_init__(self) -> None:
-        bounds = [v for v in (self.minimum, self.maximum) if v is not None]
-        if not bounds or any(
-            type(v) not in self._SUPPORTED_BOUND_TYPES for v in bounds
-        ):
-            msg = "Numeric ranges require at least one int or float bound"
-            raise ValueError(msg)
-        if not isinstance(self.minimum_inclusive, bool) or not isinstance(
-            self.maximum_inclusive, bool
-        ):
-            msg = "Inclusive flags must be boolean"
-            raise TypeError(msg)
-        if (self.minimum is None and not self.minimum_inclusive) or (
-            self.maximum is None and not self.maximum_inclusive
-        ):
-            msg = "Cannot exclude an absent bound"
-            raise ValueError(msg)
-        for bound in bounds:
-            self._check_finite("bound", bound)
-        if self.minimum is not None and self.maximum is not None:
-            if type(self.minimum) is not type(self.maximum):
+    def __init__(self) -> None:
+        """Require a factory method to specify the interval."""
+        msg = "Use a NumericRange factory method such as closed() or at_least()"
+        raise TypeError(msg)
+
+    @classmethod
+    def closed(cls, minimum: T, maximum: T) -> "NumericRange[T]":
+        """Return the range ``minimum <= x <= maximum``."""
+        return cls._create((minimum, True), (maximum, True))
+
+    @classmethod
+    def open(cls, minimum: T, maximum: T) -> "NumericRange[T]":
+        """Return the range ``minimum < x < maximum``."""
+        return cls._create((minimum, False), (maximum, False))
+
+    @classmethod
+    def closed_open(cls, minimum: T, maximum: T) -> "NumericRange[T]":
+        """Return the range ``minimum <= x < maximum``."""
+        return cls._create((minimum, True), (maximum, False))
+
+    @classmethod
+    def open_closed(cls, minimum: T, maximum: T) -> "NumericRange[T]":
+        """Return the range ``minimum < x <= maximum``."""
+        return cls._create((minimum, False), (maximum, True))
+
+    @classmethod
+    def at_least(cls, minimum: T) -> "NumericRange[T]":
+        """Return the range ``x >= minimum``."""
+        return cls._create((minimum, True), None)
+
+    @classmethod
+    def greater_than(cls, minimum: T) -> "NumericRange[T]":
+        """Return the range ``x > minimum``."""
+        return cls._create((minimum, False), None)
+
+    @classmethod
+    def at_most(cls, maximum: T) -> "NumericRange[T]":
+        """Return the range ``x <= maximum``."""
+        return cls._create(None, (maximum, True))
+
+    @classmethod
+    def less_than(cls, maximum: T) -> "NumericRange[T]":
+        """Return the range ``x < maximum``."""
+        return cls._create(None, (maximum, False))
+
+    @classmethod
+    def _create(
+        cls, lower: tuple[T, bool] | None, upper: tuple[T, bool] | None
+    ) -> "NumericRange[T]":
+        for endpoint in (lower, upper):
+            if endpoint is None:
+                continue
+            value, _ = endpoint
+            if type(value) not in cls._SUPPORTED_BOUND_TYPES:
+                msg = "Numeric ranges require an int or float bound"
+                raise ValueError(msg)
+            cls._check_finite("bound", value)
+
+        minimum, minimum_inclusive = lower if lower is not None else (None, True)
+        maximum, maximum_inclusive = upper if upper is not None else (None, True)
+        if minimum is not None and maximum is not None:
+            if type(minimum) is not type(maximum):
                 msg = "Bounds must have the same type"
                 raise ValueError(msg)
-            if self.minimum > self.maximum:
+            if minimum > maximum:
                 msg = "minimum exceeds maximum"
                 raise ValueError(msg)
-            if self.minimum == self.maximum and not (
-                self.minimum_inclusive and self.maximum_inclusive
-            ):
+            if minimum == maximum and not (minimum_inclusive and maximum_inclusive):
                 msg = "Equal bounds must both be inclusive"
                 raise ValueError(msg)
+
+        rule = object.__new__(cls)
+        object.__setattr__(rule, "minimum", minimum)
+        object.__setattr__(rule, "maximum", maximum)
+        object.__setattr__(rule, "minimum_inclusive", minimum_inclusive)
+        object.__setattr__(rule, "maximum_inclusive", maximum_inclusive)
+        return rule
 
     def _check_type(self, key: str, config_type: type) -> None:
         for bound in (self.minimum, self.maximum):
@@ -162,7 +208,7 @@ class ConfigOption(Generic[T]):
         default: The default value for this configuration option
         required: Require an explicit non-null value; incompatible with a default.
         description: Meaning, units and usage notes for reference documentation.
-        constraint: One allowed-values or inclusive-range rule. It is checked for
+        constraint: One allowed-values or numeric-range rule. It is checked for
             non-null defaults at declaration and for converted values on option reads.
     """
 
