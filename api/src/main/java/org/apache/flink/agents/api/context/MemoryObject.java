@@ -49,6 +49,7 @@ public interface MemoryObject {
      * @param ref a reference to a data item in the memory
      * @return a MemoryObject instance pointing to the referenced field. Returns null if the path of
      *     the reference does not exist.
+     * @throws IllegalArgumentException if the reference has a different memory type
      * @throws Exception if an error occurs during state access
      */
     MemoryObject get(MemoryRef ref) throws Exception;

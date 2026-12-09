@@ -53,7 +53,9 @@ class FlinkMemoryObject(MemoryObject):
             if isinstance(path_or_ref, dict) and "path" in path_or_ref:
                 path_or_ref = MemoryRef.model_validate(path_or_ref)
             if isinstance(path_or_ref, MemoryRef):
-                j_result = self._j_memory_object.getByAbsolutePath(path_or_ref.path)
+                j_result = self._j_memory_object.getByAbsolutePath(
+                    path_or_ref.memory_type.name, path_or_ref.path
+                )
             else:
                 j_result = self._j_memory_object.get(path_or_ref)
             if j_result is None:
@@ -63,7 +65,7 @@ class FlinkMemoryObject(MemoryObject):
             else:
                 return j_result.getValue()
         except Exception as e:
-            msg = f"Failed to get field '{path_or_ref}' from short-term memory"
+            msg = f"Failed to get field '{path_or_ref}' from memory: {e}"
             raise MemoryObjectError(msg) from e
 
     def set(self, path: str, value: Any) -> MemoryRef:

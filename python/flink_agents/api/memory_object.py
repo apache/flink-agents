@@ -111,7 +111,7 @@ class MemoryObject(BaseModel, ABC):
         ----------
         path_or_ref: Union[str,MemoryRef]
           Relative path from the current object to the target field or
-          a MemoryRef instance.
+          a MemoryRef instance of the same memory type as the current object.
 
         Returns:
         -------

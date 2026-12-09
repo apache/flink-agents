@@ -273,6 +273,26 @@ public class MemoryRefTest {
     }
 
     @Test
+    void testGetRejectsReferenceFromDifferentMemoryType() throws Exception {
+        MemoryObject sensory =
+                new MemoryObjectImpl(
+                        MemoryObject.MemoryType.SENSORY,
+                        new IsolatedCachedMemoryStore(),
+                        MemoryObjectImpl.ROOT_KEY,
+                        new LinkedList<>());
+        MemoryRef ref = sensory.set("order.id", 17);
+        MemoryObject order = memory.newObject("order");
+        order.set("id", 99);
+
+        assertEquals(17, sensory.get(ref).getValue());
+        assertThrows(IllegalArgumentException.class, () -> memory.get(ref));
+        IllegalArgumentException failure =
+                assertThrows(IllegalArgumentException.class, () -> order.get(ref));
+        assertEquals(
+                "Cannot read a SENSORY MemoryRef from SHORT_TERM memory.", failure.getMessage());
+    }
+
+    @Test
     void testMemoryRefCreate() {
         String path = "a.b.c";
         String typeName = "String";

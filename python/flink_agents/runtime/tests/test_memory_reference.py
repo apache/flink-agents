@@ -17,9 +17,14 @@
 #################################################################################
 from unittest.mock import Mock
 
+import pytest
+
 from flink_agents.api.memory_object import MemoryType
 from flink_agents.api.memory_reference import MemoryRef
-from flink_agents.runtime.flink_memory_object import FlinkMemoryObject
+from flink_agents.runtime.flink_memory_object import (
+    FlinkMemoryObject,
+    MemoryObjectError,
+)
 from flink_agents.runtime.tests.local_memory_object import LocalMemoryObject
 
 
@@ -109,12 +114,29 @@ def test_flink_get_ref_from_nested_object() -> None:
     ref = order.set("id", 17)
 
     assert order.get(ref) == 17
-    java_order.getByAbsolutePath.assert_called_once_with("order.id")
+    java_order.getByAbsolutePath.assert_called_once_with("SHORT_TERM", "order.id")
     java_order.get.assert_not_called()
 
     java_order.get.return_value = java_value
     assert order.get("id") == 17
     java_order.get.assert_called_once_with("id")
+
+
+@pytest.mark.parametrize("serialized", [False, True])
+def test_flink_get_rejects_reference_from_different_memory_type(
+    serialized: bool,
+) -> None:
+    java_order = Mock()
+    mismatch = "Cannot read a SENSORY MemoryRef from SHORT_TERM memory."
+    java_order.getByAbsolutePath.side_effect = ValueError(mismatch)
+    order = FlinkMemoryObject(MemoryType.SHORT_TERM, java_order)
+    ref = MemoryRef.create(MemoryType.SENSORY, "order.id")
+
+    with pytest.raises(MemoryObjectError, match=mismatch):
+        order.get(ref.model_dump() if serialized else ref)
+
+    java_order.getByAbsolutePath.assert_called_once_with("SENSORY", "order.id")
+    java_order.get.assert_not_called()
 
 
 def test_get_with_non_existent_ref() -> None:
