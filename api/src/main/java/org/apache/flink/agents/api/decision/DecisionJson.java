@@ -18,18 +18,12 @@
 
 package org.apache.flink.agents.api.decision;
 
+import org.apache.flink.agents.api.utils.JsonValueCopy;
 import org.apache.flink.annotation.Internal;
 
 import javax.annotation.Nullable;
 
-import java.math.BigDecimal;
 import java.math.BigInteger;
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.IdentityHashMap;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
 
 /** Validates and snapshots JSON content used by decision requests and results. */
 @Internal
@@ -38,54 +32,7 @@ public final class DecisionJson {
 
     @Nullable
     public static Object copy(@Nullable Object value, String path) {
-        return copy(value, path, new IdentityHashMap<>());
-    }
-
-    @Nullable
-    private static Object copy(
-            @Nullable Object value, String path, IdentityHashMap<Object, Boolean> visiting) {
-        if (value == null || value instanceof String || value instanceof Boolean) {
-            return value;
-        }
-        if (value instanceof Byte
-                || value instanceof Short
-                || value instanceof Integer
-                || value instanceof Long
-                || value instanceof BigInteger
-                || value instanceof BigDecimal) {
-            return value;
-        }
-        if ((value instanceof Double && Double.isFinite((Double) value))
-                || (value instanceof Float && Float.isFinite((Float) value))) {
-            return value;
-        }
-        if (value instanceof Map || value instanceof List) {
-            if (visiting.put(value, Boolean.TRUE) != null) {
-                throw new IllegalArgumentException(path + " must not contain a cycle");
-            }
-            try {
-                if (value instanceof Map) {
-                    Map<String, Object> result = new LinkedHashMap<>();
-                    for (Map.Entry<?, ?> entry : ((Map<?, ?>) value).entrySet()) {
-                        if (!(entry.getKey() instanceof String)) {
-                            throw new IllegalArgumentException(
-                                    path + " requires string object keys");
-                        }
-                        String key = (String) entry.getKey();
-                        result.put(key, copy(entry.getValue(), path + "." + key, visiting));
-                    }
-                    return Collections.unmodifiableMap(result);
-                }
-                List<Object> result = new ArrayList<>();
-                for (Object item : (List<?>) value) {
-                    result.add(copy(item, path + "[" + result.size() + "]", visiting));
-                }
-                return Collections.unmodifiableList(result);
-            } finally {
-                visiting.remove(value);
-            }
-        }
-        throw new IllegalArgumentException(path + " must be finite JSON content");
+        return JsonValueCopy.copy(value, path, true);
     }
 
     static String string(@Nullable Object value, String field) {

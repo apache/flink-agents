@@ -20,6 +20,7 @@ package org.apache.flink.agents.runtime;
 
 import org.apache.flink.agents.api.context.AsyncFuture;
 import org.apache.flink.agents.api.context.RunnerContext;
+import org.apache.flink.agents.api.hooks.ToolCallRequest;
 import org.apache.flink.agents.api.hooks.ToolHookContext;
 import org.apache.flink.agents.api.tools.Tool;
 import org.apache.flink.agents.api.tools.ToolParameters;
@@ -47,12 +48,13 @@ final class AsyncHookedTool extends HookedTool implements AsyncTool {
             RunnerContext ctx, ToolParameters params, ToolCallContext callContext)
             throws Exception {
         ToolHookContext call = before(params);
+        ToolCallRequest snapshot = snapshotForPostHooks(call);
         if (call.getResult() != null) {
-            return AsyncFutureImpl.completed(ctx, after(call));
+            return AsyncFutureImpl.completed(ctx, after(snapshot, call.getResult()));
         }
         AsyncFuture<ToolResponse> source =
                 ((AsyncTool) delegate)
                         .callAsync(ctx, call.getRequest().getParameters(), callContext);
-        return AsyncFutureImpl.map(ctx, source, result -> after(call.withResult(result)));
+        return AsyncFutureImpl.map(ctx, source, result -> after(snapshot, result));
     }
 }

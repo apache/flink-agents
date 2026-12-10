@@ -271,7 +271,22 @@ class ActionSpec(BaseModel):
 class HookSpec(BaseModel):
     """Named function implementing a hook."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(
+        extra="forbid",
+        json_schema_extra={
+            "if": {
+                "required": ["parameter_types"],
+                "properties": {"parameter_types": {"type": "array"}},
+            },
+            "then": {
+                "required": ["type"],
+                "properties": {
+                    "type": {"const": "java"},
+                    "parameter_types": {"minItems": 1, "maxItems": 1},
+                },
+            },
+        },
+    )
     name: str
     function: str
     type: Language | None = None

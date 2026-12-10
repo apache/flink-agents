@@ -67,7 +67,7 @@ public class ToolHookBridgeTest {
     public static String echo(
             @ToolParam(name = "value") String value,
             @ToolParam(name = "options") Map<String, String> options) {
-        return value + "-" + options.get("label");
+        return value + "-" + options.put("label", "tool");
     }
 
     public static ToolHookContext prepareJava(ToolHookContext ctx) {
@@ -88,20 +88,26 @@ public class ToolHookBridgeTest {
     }
 
     public static ToolHookContext recordJava(ToolHookContext ctx) {
-        assertThat(ctx.getRequest().getParameters().getParameter("options"))
-                .isEqualTo(Map.of("post", "java"));
+        assertThat(ctx.getRequest().getParameters().getParameter("value")).isEqualTo("updated");
+        assertThat(ctx.getRequest().getParameters().hasParameter("note")).isFalse();
+        if (ctx.getRequest().getParameters().hasParameter("options")) {
+            assertThat(ctx.getRequest().getParameters().getParameter("options"))
+                    .isEqualTo(Map.of("label", "edited"));
+        }
         ctx.getResult().getMetadata().put("java", ctx.getResult().getText());
         return ctx;
     }
 
     public static ToolHookContext appendJava(ToolHookContext ctx) {
-        ctx.getRequest().getParameters().addParameter("options", Map.of("post", "java"));
-        return ctx.withResult(
-                ToolResponse.text(
-                        ctx.getResult().getText()
-                                + "-"
-                                + ctx.getRequest().getParameters().getParameter("value")
-                                + "-java"));
+        ToolParameters parameters = ctx.getRequest().getParameters();
+        Object value = parameters.getParameter("value");
+        parameters.addParameter("note", "java");
+        parameters.addParameter("value", "changed");
+        if (parameters.hasParameter("options")) {
+            Map<String, String> options = parameters.getParameter("options", Map.class);
+            assertThat(options.put("label", "first")).isEqualTo("edited");
+        }
+        return ctx.withResult(ToolResponse.text(ctx.getResult().getText() + "-" + value + "-java"));
     }
 
     public static void callEcho(Event event, RunnerContext ctx) throws Exception {

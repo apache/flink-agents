@@ -763,11 +763,10 @@ def decode_tool_hook_context(
     from flink_agents.api.hooks import ToolCallRequest, _ToolHookContext
     from flink_agents.plan.function import _decode_java_tool_result
 
-    ctx = _ToolHookContext(
-        ToolCallRequest(
-            data["name"], args, data["kwargs"] if kwargs is None else kwargs
-        )
+    request = ToolCallRequest(
+        data["name"], args, data["kwargs"] if kwargs is None else kwargs
     )
+    ctx = _ToolHookContext(request)
     if "result" in data:
         ctx = ctx.with_result(_decode_java_tool_result(data["result"]))
     if "rejection" in data:
@@ -777,16 +776,22 @@ def decode_tool_hook_context(
 
 def invoke_python_tool_hook(module: str, qualname: str, data: dict) -> dict:
     """Apply one Python hook to a Java tool call on the interpreter thread."""
+    from copy import deepcopy
+
     from flink_agents.api.function import PythonFunction
     from flink_agents.plan.tools.hooked_tool import HookedTool
 
     func = PythonFunction(module=module, qualname=qualname).as_callable()
-    updated = HookedTool.resolve_hook(func)(decode_tool_hook_context(data))
+    post = "result" in data
+    kwargs = deepcopy(data["kwargs"]) if post else data["kwargs"]
+    updated = HookedTool.resolve_hook(func)(
+        decode_tool_hook_context(data, kwargs=kwargs)
+    )
     if updated.request.args:
         msg = "Java tool calls require named arguments"
         raise ValueError(msg)
     return encode_tool_hook_context(
         updated,
-        updated.request.kwargs,
+        data["kwargs"] if post else updated.request.kwargs,
         data["name"] if data.get("require_tool_response") else None,
     )

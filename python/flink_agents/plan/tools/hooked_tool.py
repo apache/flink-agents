@@ -17,8 +17,10 @@
 #################################################################################
 """Tool view with ordered pre- and post-call transformations."""
 
+from copy import deepcopy
 from typing import Any, Callable
 
+from pydantic import ConfigDict, JsonValue, TypeAdapter, ValidationError
 from typing_extensions import override
 
 from flink_agents.api.hooks import (
@@ -33,6 +35,11 @@ from flink_agents.api.metric_group import MetricGroup
 from flink_agents.api.tools.tool import Tool, ToolType
 from flink_agents.api.tools.tool_response import ToolResponse
 from flink_agents.plan.exceptions import raise_if_framework_fault_or_cancellation
+
+_JSON_ARGUMENTS = TypeAdapter(
+    dict[str, JsonValue],
+    config=ConfigDict(strict=True, allow_inf_nan=False, hide_input_in_errors=True),
+)
 
 
 class HookedTool(Tool):
@@ -134,24 +141,45 @@ class HookedTool(Tool):
                 break
         return context
 
-    def _after(self, context: ToolHookContext) -> Any:
+    def _snapshot_for_post_hooks(
+        self, request: ToolCallRequest
+    ) -> ToolCallRequest | None:
+        if not self._post:
+            return None
+        try:
+            values = _JSON_ARGUMENTS.validate_python(
+                {"args": list(request.args), "kwargs": dict(request.kwargs)}
+            )
+        except ValidationError as error:
+            msg = (
+                f"Tool {self._target!r} requires JSON arguments for post-hooks: {error}"
+            )
+            raise ValueError(msg) from error
+        return ToolCallRequest(
+            request.tool_name, tuple(values["args"]), values["kwargs"]
+        )
+
+    def _after(self, snapshot: ToolCallRequest | None, result: Any) -> Any:
         if self._requires_tool_response:
-            require_tool_response(self._target, context.result)
-        for hook in self._post:
-            context = self._apply(hook, context)
-            if self._requires_tool_response:
-                require_tool_response(self._target, context.result)
-        return context.result
+            require_tool_response(self._target, result)
+        if snapshot is not None:
+            for hook in self._post:
+                context = _ToolHookContext(deepcopy(snapshot)).with_result(result)
+                result = self._apply(hook, context).result
+                if self._requires_tool_response:
+                    require_tool_response(self._target, result)
+        return result
 
     @override
     def call(self, *args: Any, **kwargs: Any) -> Any:
         context = self._before(args, kwargs)
+        snapshot = self._snapshot_for_post_hooks(context.request)
+        result = context.result
         if not context._has_result:
             result = self._delegate.call(
                 *context.request.args, **context.request.kwargs
             )
-            context = context.with_result(result)
-        return self._after(context)
+        return self._after(snapshot, result)
 
 
 def require_tool_response(target: str, result: Any) -> None:

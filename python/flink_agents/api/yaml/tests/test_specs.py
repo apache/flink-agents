@@ -548,6 +548,26 @@ def test_action_spec_rejects_parameter_types() -> None:
         )
 
 
+@pytest.mark.parametrize(
+    ("fields", "valid"),
+    [
+        ({}, True),
+        ({"type": "java"}, True),
+        ({"type": "java", "parameter_types": None}, True),
+        ({"type": "python", "parameter_types": None}, True),
+        ({"type": "java", "parameter_types": ["pkg.Context"]}, True),
+        ({"type": "java", "parameter_types": []}, False),
+        ({"type": "java", "parameter_types": ["pkg.A", "pkg.B"]}, False),
+        ({"type": "python", "parameter_types": ["pkg.Context"]}, False),
+        ({"parameter_types": ["pkg.Context"]}, False),
+    ],
+)
+def test_hook_parameter_types_schema(fields: dict, valid: bool) -> None:
+    document = {"hooks": [{"name": "check", "function": "pkg:check", **fields}]}
+    validator = jsonschema.Draft202012Validator(json.loads(export()))
+    assert validator.is_valid(document) == valid
+
+
 def test_tool_spec_accepts_parameter_types() -> None:
     spec = ToolSpec.model_validate(
         {"name": "t1", "type": "java", "parameter_types": ["a.B", "a.C"]}

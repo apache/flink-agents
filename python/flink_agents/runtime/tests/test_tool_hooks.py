@@ -160,6 +160,70 @@ def test_scoped_hook_execution() -> None:
     )
 
 
+def test_post_hooks_see_independent_snapshots_of_effective_arguments() -> None:
+    class MutatingTool(Tool):
+        def tool_type(self) -> ToolType:
+            return ToolType.FUNCTION
+
+        def call(self, filters: dict, *, options: list) -> str:
+            assert filters["regions"] == ["effective"]
+            filters["regions"].append("tool")
+            options.append("tool")
+            return "executed"
+
+    def prepare(ctx: ToolHookContext) -> ToolHookContext:
+        ctx.request.args[0]["regions"].append("effective")
+        return ctx
+
+    def first(ctx: ToolHookContext) -> ToolHookContext:
+        assert ctx.result == "executed"
+        assert ctx.request.args[0]["regions"] == ["effective"]
+        assert ctx.request.kwargs["options"] == []
+        ctx.request.kwargs["options"] = ["replacement"]
+        ctx.request.args[0]["regions"].append("first")
+        ctx.request.kwargs["options"].append("first")
+        return ctx.with_result("updated")
+
+    def second(ctx: ToolHookContext) -> ToolHookContext:
+        assert ctx.request.args == ({"regions": ["effective"]},)
+        assert ctx.request.kwargs == {"options": []}
+        return ctx
+
+    filters = {"regions": []}
+    options = []
+    wrapped = HookedTool("search", MutatingTool(), (prepare,), (first, second))
+    assert wrapped.call(filters, options=options) == "updated"
+    assert filters["regions"] == ["effective", "tool"]
+    assert options == ["tool"]
+
+
+@pytest.mark.parametrize("invalid", [object(), {1: "key"}, float("nan")])
+def test_only_post_hooks_require_json_before_execution(invalid: Any) -> None:
+    calls = []
+
+    class Echo(Tool):
+        def tool_type(self) -> ToolType:
+            return ToolType.FUNCTION
+
+        def call(self, value: Any) -> Any:
+            calls.append(value)
+            return value
+
+    def supply(ctx: ToolHookContext) -> ToolHookContext:
+        return ctx.with_result("cached")
+
+    def post(ctx: ToolHookContext) -> ToolHookContext:
+        pytest.fail("unexpected post-hook")
+
+    value = {"nested": invalid}
+    for pre in [(), (supply,)]:
+        with pytest.raises(ValueError, match="echo.*JSON arguments"):
+            HookedTool("echo", Echo(), pre, (post,)).call(value=value)
+    assert not calls
+    assert HookedTool("echo", Echo(), (), ()).call(value=value) is value
+    assert HookedTool("echo", Echo(), (supply,), ()).call(value=value) == "cached"
+
+
 def test_hooked_tool_exposes_delegates_current_metric_group() -> None:
     tool = cache_for(HookAgent()).get_resource("query_order", ResourceType.TOOL)
     group = MagicMock(spec=MetricGroup)
@@ -198,6 +262,57 @@ def test_java_hook_rewrites_optional_positional_only_arguments(
     pre = java_tool_hook(adapter, fn, delegate)
     tool = HookedTool("optional", delegate, (pre,), ())
     assert tool.call(*original) == expected
+
+
+class QueryOrderTool(Tool):
+    def tool_type(self) -> ToolType:
+        return ToolType.FUNCTION
+
+    def call(self, order_id: str) -> str:
+        return order_id
+
+
+@pytest.mark.parametrize(("args", "kwargs"), [(("A",), {}), ((), {"order_id": "A"})])
+def test_java_pre_hooks_can_exchange_an_extra_keyword(args, kwargs) -> None:
+    def invoke(_cls, method: str, _types, data: dict) -> dict:
+        params = data["kwargs"]
+        if method == "addNote":
+            assert params == {"order_id": "A"}
+            params["note"] = "checked"
+        else:
+            assert params.pop("note") == "checked"
+        return data
+
+    delegate = QueryOrderTool()
+    adapter = MagicMock()
+    adapter.invokeJavaToolHook.side_effect = invoke
+    hooks = tuple(
+        java_tool_hook(
+            adapter,
+            JavaFunction(
+                qualname="Hooks", method_name=name, parameter_types=["Context"]
+            ),
+            delegate,
+        )
+        for name in ("addNote", "consumeNote")
+    )
+    wrapped = HookedTool("query_order", delegate, hooks, ())
+    assert wrapped.call(*args, **kwargs) == "A"
+    assert adapter.invokeJavaToolHook.call_count == 2
+
+
+def test_java_pre_hook_rejects_duplicate_argument_before_crossing_bridge() -> None:
+    delegate = QueryOrderTool()
+    adapter = MagicMock()
+    fn = JavaFunction(
+        qualname="Hooks", method_name="check", parameter_types=["Context"]
+    )
+    pre = java_tool_hook(adapter, fn, delegate)
+    with pytest.raises(HookExecutionError) as caught:
+        HookedTool("query_order", delegate, (pre,), ()).call("A", order_id="B")
+    assert isinstance(caught.value.__cause__, TypeError)
+    assert "multiple values for argument 'order_id'" in str(caught.value.__cause__)
+    adapter.invokeJavaToolHook.assert_not_called()
 
 
 @pytest.mark.parametrize("stage", ["pre", "post"])
@@ -394,8 +509,16 @@ def test_async_tool_preserves_future_and_short_circuit() -> None:
         async def call_async(
             self, ctx, call_context, /, **kwargs: Any
         ) -> SchedulableFuture:
+            assert "invalid" not in kwargs
             future = SchedulableFuture(ctx)
-            future._complete(Outcome.success(kwargs["order_id"]))
+
+            result = Outcome.success(kwargs["order_id"])
+            if "steps" in kwargs:
+                loop = asyncio.get_running_loop()
+                loop.call_soon(kwargs["steps"].append, "tool")
+                loop.call_soon(future._complete, result)
+            else:
+                future._complete(result)
             return future
 
     agent = HookAgent()
@@ -408,14 +531,39 @@ def test_async_tool_preserves_future_and_short_circuit() -> None:
     cache.put("async", ResourceType.TOOL, AsyncEcho())
     wrapped = cache.get_resource("async", ResourceType.TOOL)
 
-    async def run(value) -> tuple:
+    async def run(value, **extra: Any) -> tuple:
         future = await wrapped.call_async(
-            MagicMock(), ToolCallContext(), order_id=value
+            MagicMock(), ToolCallContext(), order_id=value, **extra
         )
         return await future, await future
 
     assert asyncio.run(run("one")) == ("ONE:tag", "ONE:tag")
     assert asyncio.run(run("cached")) == ("None:tag", "None:tag")
+    with pytest.raises(ValueError, match="async.*JSON arguments"):
+        asyncio.run(run("one", invalid=object()))
+
+    def prepare(ctx: ToolHookContext) -> ToolHookContext:
+        ctx.request.kwargs["steps"].append("pre")
+        return ctx
+
+    def check_snapshot(ctx: ToolHookContext) -> ToolHookContext:
+        assert ctx.request.kwargs["steps"] == ["pre"]
+        return ctx.with_result("checked")
+
+    async def check_pending() -> None:
+        steps = []
+        snapshot_tool = type(wrapped)(
+            "async", wrapped.delegate, (prepare,), (check_snapshot,)
+        )
+        future = await snapshot_tool.call_async(
+            MagicMock(), ToolCallContext(), order_id="one", steps=steps
+        )
+        assert steps == ["pre"]
+        await asyncio.sleep(0)
+        assert steps == ["pre", "tool"]
+        assert await future == "checked"
+
+    asyncio.run(check_pending())
 
     wrapped = type(wrapped)(
         "async",

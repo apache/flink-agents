@@ -62,7 +62,7 @@ public final class ToolHookInvoker {
         Objects.requireNonNull(adapter, "Python tool hook needs a Python runtime");
         return (HookedTool.PythonHook)
                 (ctx, requireToolResponse) -> {
-                    Map<String, Object> data = encode(ctx);
+                    Map<String, Object> data = encode(ctx, arguments(ctx.getRequest()));
                     if (requireToolResponse) {
                         data.put("require_tool_response", true);
                     }
@@ -102,10 +102,10 @@ public final class ToolHookInvoker {
         return params;
     }
 
-    private static Map<String, Object> encode(ToolHookContext ctx) {
+    private static Map<String, Object> encode(ToolHookContext ctx, Map<String, Object> parameters) {
         Map<String, Object> data = new HashMap<>();
         data.put("name", ctx.getRequest().getToolName());
-        data.put("kwargs", arguments(ctx.getRequest()));
+        data.put("kwargs", parameters);
         if (ctx.getResult() != null) {
             data.put("result", encodeResult(ctx.getResult()));
         }
@@ -130,17 +130,25 @@ public final class ToolHookInvoker {
                 ToolCallRequest.of(
                         (String) data.get("name"),
                         new ToolParameters((Map<String, Object>) data.get("kwargs")));
-        ToolResponse result =
-                data.containsKey("result")
-                        ? PythonToolResultConverter.fromBridgeResult(data.get("result"))
-                        : null;
-        return new HookedTool.Context(request, result, (String) data.get("rejection"));
+        if (data.containsKey("result")) {
+            return new HookedTool.Context(
+                    request, PythonToolResultConverter.fromBridgeResult(data.get("result")), null);
+        }
+        return new HookedTool.Context(request, null, (String) data.get("rejection"));
     }
 
     public static Map<String, Object> applyJava(Method method, Map<String, Object> data) {
         ToolHookContext ctx = decode(data);
+        boolean post = data.containsKey("result");
+        if (post) {
+            ctx =
+                    new HookedTool.Context(
+                            HookedTool.postHookRequest(ctx.getRequest()), ctx.getResult(), null);
+        }
         ToolHookContext next = javaHook(method).apply(ctx);
         HookedTool.validateOutput(ctx, next);
-        return encode(next);
+        return encode(
+                next,
+                post ? (Map<String, Object>) data.get("kwargs") : arguments(next.getRequest()));
     }
 }

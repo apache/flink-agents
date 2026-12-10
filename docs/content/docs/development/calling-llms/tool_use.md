@@ -414,7 +414,9 @@ agent.addHooks(ResourceType.TOOL, "search", ToolHookPoint.POST_CALL, List.of("re
 A pre-hook receives the arguments that will be passed to the tool. It can
 replace the request, supply a result directly, or reject the call. A supplied
 result goes through the post-hooks. A rejection skips all remaining hooks.
-Post-hooks can keep or replace the result. Each stage runs in binding order.
+Tools with post-hooks require JSON-compatible arguments. Each post-hook receives
+a copy of the effective request. Only result updates are passed to the next hook.
+Each stage runs in binding order.
 When a child agent adds hooks to an inherited tool, the parent hooks run first
 in each stage.
 
