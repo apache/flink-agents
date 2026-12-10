@@ -25,6 +25,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.Event;
 import org.apache.flink.agents.api.OutputEvent;
 import org.apache.flink.agents.api.agents.AgentExecutionOptions;
+import org.apache.flink.agents.api.chat.messages.ChatResult;
 import org.apache.flink.agents.api.configuration.DurationUtils;
 import org.apache.flink.agents.api.configuration.ReadableConfiguration;
 import org.apache.flink.agents.api.context.AsyncFuture;
@@ -488,6 +489,12 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
         if (ltm != null) {
             ltm.switchContext(contextKey, observationId, observationSuppressed);
         }
+    }
+
+    /** Direct Java chat calls require the Java-specific runner context. */
+    @Override
+    public DurableFuture<ChatResult> chat(ChatRequestEvent request) {
+        throw new UnsupportedOperationException("Chat calls require an event-backed runtime");
     }
 
     @Override

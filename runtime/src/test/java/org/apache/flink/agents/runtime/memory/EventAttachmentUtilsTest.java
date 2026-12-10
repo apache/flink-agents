@@ -19,6 +19,7 @@ package org.apache.flink.agents.runtime.memory;
 
 import org.apache.flink.agents.api.Event;
 import org.apache.flink.agents.api.OutputEvent;
+import org.apache.flink.agents.api.chat.messages.ChatResult;
 import org.apache.flink.agents.api.configuration.ReadableConfiguration;
 import org.apache.flink.agents.api.context.AsyncFuture;
 import org.apache.flink.agents.api.context.DurableCallable;
@@ -28,10 +29,13 @@ import org.apache.flink.agents.api.context.MemoryRef;
 import org.apache.flink.agents.api.context.Outcome;
 import org.apache.flink.agents.api.context.RunnerContext;
 import org.apache.flink.agents.api.context.TimerMode;
+import org.apache.flink.agents.api.event.ChatRequestEvent;
 import org.apache.flink.agents.api.memory.BaseLongTermMemory;
 import org.apache.flink.agents.api.metrics.FlinkAgentsMetricGroup;
 import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceType;
+import org.apache.flink.agents.api.subagent.SubagentFuture;
+import org.apache.flink.agents.api.subagent.SubagentSetup;
 import org.apache.flink.api.common.ExecutionConfig;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.api.common.typeutils.TypeSerializer;
@@ -238,6 +242,23 @@ class EventAttachmentUtilsTest {
 
         MockRunnerContext(MemoryObject memoryObject) {
             this.memoryObject = memoryObject;
+        }
+
+        @Override
+        public DurableFuture<ChatResult> chat(ChatRequestEvent request) {
+            throw new UnsupportedOperationException("Chat is not supported by this test context.");
+        }
+
+        @Override
+        public SubagentFuture submitSubagent(
+                SubagentSetup setup, Object prompt, String sessionId, String callId) {
+            throw new UnsupportedOperationException(
+                    "Sub-agents are not supported by this test context.");
+        }
+
+        @Override
+        public boolean hasResource(String name, ResourceType type) {
+            return false;
         }
 
         @Override

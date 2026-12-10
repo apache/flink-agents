@@ -179,15 +179,11 @@ public interface RunnerContext {
     /**
      * Checks whether a resource of the given name and type is available, without creating it.
      *
-     * <p>Default returns {@code false} for contexts without resource support.
-     *
      * @param name the resource name
      * @param type the resource type
      * @return true if the resource is available
      */
-    default boolean hasResource(String name, ResourceType type) {
-        return false;
-    }
+    boolean hasResource(String name, ResourceType type);
 
     /**
      * Gets the configuration for Flink Agents.
@@ -304,9 +300,7 @@ public interface RunnerContext {
      * while the calling action waits. The serial execution engine rejects the call with {@link
      * UnsupportedOperationException} before starting the child graph to avoid deadlock.
      */
-    default DurableFuture<ChatResult> chat(ChatRequestEvent request) {
-        throw new UnsupportedOperationException("Chat calls require an event-backed runtime");
-    }
+    DurableFuture<ChatResult> chat(ChatRequestEvent request);
 
     /** Convenience overload for a chat without prompt arguments or an output schema. */
     default DurableFuture<ChatResult> chat(String model, List<ChatMessage> messages) {
@@ -319,11 +313,9 @@ public interface RunnerContext {
      * ID.
      */
     @Internal
-    default SubagentFuture submitSubagent(
+    SubagentFuture submitSubagent(
             SubagentSetup setup, Object prompt, @Nullable String sessionId, @Nullable String callId)
-            throws Exception {
-        throw new UnsupportedOperationException("Sub-agent calls require a runtime context");
-    }
+            throws Exception;
 
     /** Clean up the resource. */
     void close() throws Exception;
