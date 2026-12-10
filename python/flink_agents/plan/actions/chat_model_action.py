@@ -40,6 +40,7 @@ from flink_agents.api.core_options import (
 from flink_agents.api.events.chat_event import ChatRequestEvent, ChatResponseEvent
 from flink_agents.api.events.event import Event
 from flink_agents.api.events.tool_event import ToolRequestEvent, ToolResponseEvent
+from flink_agents.api.hooks import CallRejectedError, HookExecutionError
 from flink_agents.api.memory_object import MemoryObject
 from flink_agents.api.resource import ResourceType
 from flink_agents.api.runner_context import RunnerContext
@@ -54,6 +55,8 @@ from flink_agents.plan.actions import react_loop_budget_utils as budget_utils
 from flink_agents.plan.actions.action import Action
 from flink_agents.plan.actions.chat_retry_stats import RETRY_STATS_CONTEXT
 from flink_agents.plan.actions.utils import support_async
+from flink_agents.plan.chat.hooked_chat_model import unwrap_chat_model
+from flink_agents.plan.exceptions import raise_if_framework_fault_or_cancellation
 from flink_agents.plan.function import PythonFunction
 from flink_agents.plan.resource.java.java_chat_model import JavaChatModelSetup
 from flink_agents.plan.routing import escalation_evaluator
@@ -94,6 +97,7 @@ _FINALIZE_DIRECTIVE = (
     " Preserve its meaning and do not add or infer any new information.\n\n"
     "Response:\n"
 )
+
 
 _logger = logging.getLogger(__name__)
 
@@ -149,9 +153,14 @@ def _report_successful_response(
 
 
 def _require_invocation_response(
-    response: ChatResult | None, error: str | None
+    response: ChatResult | None, error: str | dict | None
 ) -> ChatResult:
     if error is not None:
+        if isinstance(error, dict):
+            failure_type = (
+                CallRejectedError if error["kind"] == "rejected" else HookExecutionError
+            )
+            raise failure_type(error["message"])
         raise _InvocationFailure(error)
     return _require_model_response(response)
 
@@ -170,7 +179,7 @@ def _invoke_chat(
     prompt_args: Dict | None,
     *,
     prepared: bool = False,
-) -> tuple[ChatResult | None, str | None]:
+) -> tuple[ChatResult | None, str | dict | None]:
     try:
         if prepared:
             # The prompt is already rendered, so the bound tools go in explicitly.
@@ -179,23 +188,39 @@ def _invoke_chat(
     except (CancelledError, InterruptedError):
         raise
     except Exception as error:
+        raise_if_framework_fault_or_cancellation(error)
         _logger.debug("Chat provider failed", exc_info=True)
-        return None, _error_text(error)
+        return None, (
+            {
+                "kind": "rejected" if isinstance(error, CallRejectedError) else "hook",
+                "message": _error_text(error),
+            }
+            if isinstance(error, CallRejectedError | HookExecutionError)
+            else _error_text(error)
+        )
 
 
 def _invoke_finalization(
     chat_model: "BaseChatModelSetup",
     messages: List[ChatMessage],
     output_schema: OutputSchema | None,
-) -> tuple[ChatResult | None, str | None]:
+) -> tuple[ChatResult | None, str | dict | None]:
     # Both soft finalization and native conversion use prepared messages without tools.
     try:
         return chat_model.chat(messages, tools=[], output_schema=output_schema), None
     except (CancelledError, InterruptedError):
         raise
     except Exception as error:
+        raise_if_framework_fault_or_cancellation(error)
         _logger.debug("Finalization provider failed", exc_info=True)
-        return None, _error_text(error)
+        return None, (
+            {
+                "kind": "rejected" if isinstance(error, CallRejectedError) else "hook",
+                "message": _error_text(error),
+            }
+            if isinstance(error, CallRejectedError | HookExecutionError)
+            else _error_text(error)
+        )
 
 
 async def _durable_invoke(
@@ -598,7 +623,10 @@ def _accept_model_response(
 
 
 def _chat_async(ctx: RunnerContext, chat_model: "BaseChatModelSetup") -> bool:
-    if isinstance(chat_model, JavaChatModelSetup) and not support_async():
+    if (
+        isinstance(unwrap_chat_model(chat_model), JavaChatModelSetup)
+        and not support_async()
+    ):
         return False
     return ctx.config.get(AgentExecutionOptions.CHAT_ASYNC)
 
@@ -682,13 +710,15 @@ async def _chat_with_retries(
     # answered and recovery replays it without rendering again. A Java candidate
     # renders on the Java side.
     render_in_call = (
-        gated and not final_turn and not isinstance(chat_model, JavaChatModelSetup)
+        gated
+        and not final_turn
+        and not isinstance(unwrap_chat_model(chat_model), JavaChatModelSetup)
     )
 
     @wraps(chat_model.chat)
     def invoke(
         messages: List[ChatMessage], prompt_args: Dict | None
-    ) -> tuple[ChatResult | None, str | None]:
+    ) -> tuple[ChatResult | None, str | dict | None]:
         return _invoke_chat(chat_model, messages, prompt_args)
 
     def invoke_rendered(
@@ -699,13 +729,27 @@ async def _chat_with_retries(
         except (CancelledError, InterruptedError):
             raise
         except Exception as error:
+            raise_if_framework_fault_or_cancellation(error)
             _logger.debug("Chat prompt rendering failed", exc_info=True)
-            return None, _error_text(error), None
+            return (
+                None,
+                (
+                    {
+                        "kind": "rejected"
+                        if isinstance(error, CallRejectedError)
+                        else "hook",
+                        "message": _error_text(error),
+                    }
+                    if isinstance(error, CallRejectedError | HookExecutionError)
+                    else _error_text(error)
+                ),
+                None,
+            )
         return (*_invoke_chat(chat_model, prepared, None, prepared=True), prepared)
 
     def invoke_final(
         prepared_messages: List[ChatMessage], schema: OutputSchema | None
-    ) -> tuple[ChatResult | None, str | None]:
+    ) -> tuple[ChatResult | None, str | dict | None]:
         return _invoke_finalization(chat_model, prepared_messages, schema)
 
     async def finalize_response(
@@ -730,7 +774,9 @@ async def _chat_with_retries(
     def retry_after(attempt: int, error: Exception) -> bool:
         """Account for a failed attempt; False once the retry budget is spent."""
         nonlocal actual_retry_count, total_wait_time_ms, final_error
-        if attempt == num_retries:
+        if attempt == num_retries or isinstance(
+            error, CallRejectedError | HookExecutionError
+        ):
             _logger.debug(
                 "Chat request %s failed (%d input messages).",
                 initial_request_id,

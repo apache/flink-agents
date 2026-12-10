@@ -22,6 +22,7 @@ import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import com.fasterxml.jackson.databind.annotation.JsonSerialize;
+import org.apache.flink.agents.api.hooks.ChatHookContext;
 import org.apache.flink.agents.api.hooks.HookContext;
 import org.apache.flink.agents.api.hooks.ToolHookContext;
 import org.apache.flink.agents.api.resource.ResourceType;
@@ -29,12 +30,15 @@ import org.apache.flink.agents.api.resource.SerializableResource;
 import org.apache.flink.agents.plan.Function;
 import org.apache.flink.agents.plan.JavaFunction;
 import org.apache.flink.agents.plan.PythonFunction;
+import org.apache.flink.agents.plan.chat.HookedChatModelSetup;
 import org.apache.flink.agents.plan.resource.python.PythonResourceAdapter;
 import org.apache.flink.agents.plan.serializer.FunctionJsonDeserializer;
 import org.apache.flink.agents.plan.serializer.FunctionJsonSerializer;
+import org.apache.flink.agents.plan.tools.HookedTool;
 
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.util.Objects;
 import java.util.function.UnaryOperator;
 
 /** Executable function resource for a named hook. */
@@ -100,33 +104,82 @@ public final class FunctionHook extends SerializableResource {
     }
 
     public UnaryOperator<ToolHookContext> forTool() {
-        if (function instanceof JavaFunction) {
-            JavaFunction fn = (JavaFunction) function;
-            if (!fn.getParameterTypes()[0].isAssignableFrom(ToolHookContext.class)) {
-                throw new IllegalArgumentException(
-                        "Incompatible tool hook: " + fn.getQualName() + "." + fn.getMethodName());
-            }
-        } else {
-            requirePythonResourceAdapter();
-        }
+        validateBinding(ToolHookContext.class, "tool");
         return this::call;
     }
 
-    private PythonResourceAdapter requirePythonResourceAdapter() {
-        if (adapter == null) {
-            throw new IllegalStateException("Python tool hook needs a Python runtime");
-        }
-        return adapter;
+    public UnaryOperator<ChatHookContext> forChat() {
+        validateBinding(ChatHookContext.class, "chat");
+        return this::call;
     }
 
-    public ToolHookContext call(ToolHookContext ctx) {
+    private void validateBinding(Class<? extends HookContext> context, String kind) {
+        if (function instanceof PythonFunction) {
+            if (adapter == null) {
+                throw new IllegalStateException("Python " + kind + " hook needs a Python runtime");
+            }
+            return;
+        }
+        JavaFunction fn = (JavaFunction) function;
+        if (!fn.getParameterTypes()[0].isAssignableFrom(context)) {
+            throw new IllegalArgumentException(
+                    "Incompatible "
+                            + kind
+                            + " hook: "
+                            + fn.getQualName()
+                            + "."
+                            + fn.getMethodName());
+        }
+    }
+
+    private ToolHookContext call(ToolHookContext ctx) {
+        ToolHookContext next;
         if (function instanceof PythonFunction) {
             PythonFunction fn = (PythonFunction) function;
-            return requirePythonResourceAdapter()
-                    .invokePythonToolHook(fn.getModule(), fn.getQualName(), ctx);
+            next = adapter.invokePythonToolHook(fn.getModule(), fn.getQualName(), ctx);
+        } else {
+            next = (ToolHookContext) invokeJava(ctx);
         }
+        if (next == null
+                || next.getRequest() == null
+                || next.getRequest().getParameters() == null
+                || !Objects.equals(ctx.getRequest().getToolName(), next.getRequest().getToolName())
+                || (next instanceof HookedTool.Context
+                        && ((HookedTool.Context) next).getRejection() != null
+                        && next.getResult() != null)
+                || (ctx.getResult() != null
+                        && (next.getRequest() != ctx.getRequest() || next.getResult() == null))) {
+            throw new IllegalArgumentException("Invalid hook result");
+        }
+        return next;
+    }
+
+    private ChatHookContext call(ChatHookContext ctx) {
+        ChatHookContext next;
+        if (function instanceof PythonFunction) {
+            PythonFunction fn = (PythonFunction) function;
+            next = adapter.invokePythonChatHook(fn.getModule(), fn.getQualName(), ctx);
+        } else {
+            next = (ChatHookContext) invokeJava(ctx);
+        }
+        if (next == null
+                || next.getRequest() == null
+                || next.getRequest().getArguments() == null
+                || !Objects.equals(
+                        ctx.getRequest().getModelName(), next.getRequest().getModelName())
+                || (next instanceof HookedChatModelSetup.Context
+                        && ((HookedChatModelSetup.Context) next).getRejection() != null
+                        && next.getResult() != null)
+                || (ctx.getResult() != null
+                        && (next.getRequest() != ctx.getRequest() || next.getResult() == null))) {
+            throw new IllegalArgumentException("Hook returned an invalid chat context");
+        }
+        return next;
+    }
+
+    private HookContext invokeJava(HookContext ctx) {
         try {
-            return (ToolHookContext) function.call(ctx);
+            return (HookContext) function.call(ctx);
         } catch (RuntimeException ex) {
             throw ex;
         } catch (Exception ex) {

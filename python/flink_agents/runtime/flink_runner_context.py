@@ -155,6 +155,7 @@ class FlinkRunnerContext(RunnerContext, ExecutionReporter):
         # The operator is starting: MCP tools and prompts are discovered now, and
         # an unreachable server fails the start instead of the plan build.
         try:
+            self.__resource_cache.validate_chat_hooks()
             discover_mcp_resources(self.__resource_cache)
             if j_resource_adapter is None:
                 self.__resource_cache.validate_tool_hooks()
@@ -430,6 +431,7 @@ class FlinkRunnerContext(RunnerContext, ExecutionReporter):
         )
         cache.set_java_resource_adapter(j_resource_adapter)
         try:
+            cache.validate_chat_hooks()
             discover_mcp_resources(cache)
             if j_resource_adapter is None:
                 cache.validate_tool_hooks()
@@ -454,6 +456,7 @@ class FlinkRunnerContext(RunnerContext, ExecutionReporter):
         Python-owned resources are built against its own plan rather than the
         root plan, where they do not exist.
         """
+        from flink_agents.plan.chat.hooked_chat_model import unwrap_chat_model
         from flink_agents.plan.resource_provider import is_python_owned
 
         type_ = ResourceType(resource_type)
@@ -471,6 +474,10 @@ class FlinkRunnerContext(RunnerContext, ExecutionReporter):
                 # Java-owned resources are materialized by the Java resource cache.
                 continue
             materialized[name] = cache.get_resource(name, type_)
+            if type_ == ResourceType.CHAT_MODEL:
+                # Java attaches its own scope's chain to this handle. Returning
+                # the Python view here would execute the same bindings twice.
+                materialized[name] = unwrap_chat_model(materialized[name])
             self.__observe_subagent_setup(materialized[name], cache)
         return materialized
 

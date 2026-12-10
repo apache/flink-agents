@@ -44,6 +44,7 @@ import org.apache.flink.agents.api.chat.model.routing.RoutingStrategy;
 import org.apache.flink.agents.api.chat.model.routing.RoutingStrategyType;
 import org.apache.flink.agents.api.chat.model.routing.Strategies;
 import org.apache.flink.agents.api.function.JavaFunctionUtils;
+import org.apache.flink.agents.api.hooks.ChatHookPoint;
 import org.apache.flink.agents.api.hooks.Hook;
 import org.apache.flink.agents.api.hooks.HookBinding;
 import org.apache.flink.agents.api.hooks.ToolHookPoint;
@@ -541,6 +542,7 @@ public class AgentPlan implements Serializable {
                 addResourceProvider(provider);
             } else if (method.isAnnotationPresent(ChatModelSetup.class)) {
                 extractResource(ResourceType.CHAT_MODEL, method);
+                bindChatHooks(method.getName(), method.getAnnotation(ChatModelSetup.class));
             } else if (method.isAnnotationPresent(ChatModelConnection.class)) {
                 extractResource(ResourceType.CHAT_MODEL_CONNECTION, method);
             } else if (method.isAnnotationPresent(DecisionModelSetup.class)) {
@@ -802,6 +804,25 @@ public class AgentPlan implements Serializable {
                             provider.getName(),
                             ResourceType.CHAT_MODEL,
                             ResourceType.MODEL_ROUTER));
+        }
+    }
+
+    private void bindChatHooks(String name, ChatModelSetup declaration) {
+        if (declaration.preHooks().length > 0) {
+            hookBindings.add(
+                    new HookBinding(
+                            ResourceType.CHAT_MODEL.getValue(),
+                            name,
+                            ChatHookPoint.PRE_CHAT,
+                            List.of(declaration.preHooks())));
+        }
+        if (declaration.postHooks().length > 0) {
+            hookBindings.add(
+                    new HookBinding(
+                            ResourceType.CHAT_MODEL.getValue(),
+                            name,
+                            ChatHookPoint.POST_CHAT,
+                            List.of(declaration.postHooks())));
         }
     }
 

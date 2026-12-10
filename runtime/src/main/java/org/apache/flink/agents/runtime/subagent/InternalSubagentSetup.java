@@ -203,6 +203,7 @@ public class InternalSubagentSetup extends SubagentSetup {
                                     rootResourceCache,
                                     scopeKey);
                     try {
+                        cache.validateChatHookTargets();
                         cache.initializeResourceScope(planJson);
                         cache.validateToolHookTargets();
                         return cache;

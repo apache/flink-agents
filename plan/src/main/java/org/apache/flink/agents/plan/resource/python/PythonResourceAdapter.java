@@ -20,6 +20,7 @@ package org.apache.flink.agents.plan.resource.python;
 
 import org.apache.flink.agents.api.chat.messages.ChatMessage;
 import org.apache.flink.agents.api.chat.messages.ChatResult;
+import org.apache.flink.agents.api.hooks.ChatHookContext;
 import org.apache.flink.agents.api.hooks.ToolHookContext;
 import org.apache.flink.agents.api.metrics.FlinkAgentsMetricGroup;
 import org.apache.flink.agents.api.resource.ResourceContext;
@@ -49,6 +50,11 @@ public interface PythonResourceAdapter {
      * @return the retrieved resource object
      */
     Object getResource(String resourceName, String resourceType);
+
+    default ChatHookContext invokePythonChatHook(
+            String module, String qualName, ChatHookContext context) {
+        throw new UnsupportedOperationException("Python chat hooks require runtime support");
+    }
 
     /**
      * Initializes a Python resource instance from the specified module and class.

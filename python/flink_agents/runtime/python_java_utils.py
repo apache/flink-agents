@@ -63,6 +63,7 @@ from flink_agents.plan.function_hook import (
     decode_tool_hook_context,
     encode_tool_hook_context,
 )
+from flink_agents.plan.hooks import _ChatHookContext
 from flink_agents.plan.resource.java.conversions import (
     from_java_chat_message as from_java_chat_message,
 )
@@ -753,3 +754,29 @@ def invoke_python_tool_hook(module: str, qualname: str, data: dict) -> dict:
         updated,
         data["kwargs"] if post else updated.request.kwargs,
     )
+
+
+def invoke_python_chat_hook(module: str, qualname: str, data: dict) -> dict:
+    """Invoke a Python hook from Java without returning Python object handles."""
+    from flink_agents.plan.chat.hook_context_codec import decode_context, encode_context
+    from flink_agents.plan.chat.hooked_chat_model import snapshot_request
+    from flink_agents.plan.exceptions import is_cancellation, raise_if_uncapturable
+
+    try:
+        context = decode_context(data)
+        if context.result is not None:
+            context = _ChatHookContext(
+                snapshot_request(context.request), context.result
+            )
+        updated = _compiled_python_hook(module, qualname).call(context)
+        encoded = encode_context(updated)
+    except BaseException as error:
+        raise_if_uncapturable(error)
+        if is_cancellation(error):
+            # Pemja otherwise erases Python cancellation types.
+            return {"cancelled": str(error)}
+        raise
+    else:
+        if context.result is not None:
+            return {**data, "result": encoded["result"]}
+        return encoded

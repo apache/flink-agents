@@ -150,21 +150,28 @@ def chat_model_connection(func: Callable) -> Callable:
     return func
 
 
-def chat_model_setup(func: Callable) -> Callable:
-    """Decorator for marking a function declaring a chat model setup.
+def chat_model_setup(
+    func: Callable | None = None,
+    *,
+    pre_hooks: Annotated[list[str] | None, Experimental(since=V1_0_0)] = None,
+    post_hooks: Annotated[list[str] | None, Experimental(since=V1_0_0)] = None,
+) -> Callable:
+    """Declare a chat model setup with optional ordered hooks.
 
     Parameters
     ----------
-    func : Callable
-        Function to be decorated.
-
-    Returns:
-    -------
-    Callable
-        Decorator function that marks the target function declare a chat model.
+    func : Callable, optional
+        Setup declaration when used as a bare decorator.
+    pre_hooks, post_hooks : list[str], optional
+        Named hooks to run before and after each chat call.
     """
-    func._is_chat_model_setup = True
-    return func
+
+    def decorate(target: Callable) -> Callable:
+        target._is_chat_model_setup = True
+        target._chat_hooks = (tuple(pre_hooks or ()), tuple(post_hooks or ()))
+        return target
+
+    return decorate(func) if func is not None else decorate
 
 
 def decision_model_connection(func: Callable) -> Callable:

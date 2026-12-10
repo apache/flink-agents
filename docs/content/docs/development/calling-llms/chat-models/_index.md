@@ -242,6 +242,74 @@ public class MyChatModelSetup extends BaseChatModelSetup {
 {{< /tab >}}
 {{< /tabs >}}
 
+## Model call hooks
+
+Hooks are synchronous functions that accept and return `ChatHookContext`.
+In Java, declare hook methods as `public static` in a public class.
+Register hooks as named `Hook` resources, then bind them to a setup.
+Use `dataclasses.replace()` in Python or `toBuilder()` in Java to update
+individual arguments.
+
+```python
+from dataclasses import replace
+from flink_agents.api.hooks import ChatHookContext, ChatHookPoint, Hook
+from flink_agents.api.resource import ResourceType
+
+def set_temperature(ctx: ChatHookContext) -> ChatHookContext:
+    args = ctx.request.arguments
+    params = {**args.model_params, "temperature": 0.5}
+    return ctx.with_arguments(replace(args, model_params=params))
+
+agent.add_resource(
+    "set_temperature", ResourceType.HOOK, Hook.from_callable(set_temperature)
+)
+agent.add_hooks(
+    ResourceType.CHAT_MODEL, "main_model",
+    hook_point=ChatHookPoint.PRE_CHAT, hooks=["set_temperature"],
+)
+```
+
+```java
+public static ChatHookContext setTemperature(ChatHookContext ctx) {
+    ChatCallArguments args = ctx.getRequest().getArguments();
+    return ctx.withArguments(args.toBuilder().setModelParam("temperature", 0.5).build());
+}
+```
+
+Chat model setups support only `ChatHookPoint.PRE_CHAT` and
+`ChatHookPoint.POST_CHAT`.
+
+Declarative bindings use Python's `@chat_model_setup(pre_hooks=[...], post_hooks=[...])`,
+Java's `@ChatModelSetup(preHooks = {...}, postHooks = {...})`, or YAML's
+`pre_hooks` / `post_hooks` inside an agent's `chat_model_setups`.
+YAML hook functions go in `hooks`. Top-level shared setups cannot declare
+bindings. Bind hooks programmatically on the consuming agent. A child agent
+can bind an inherited hook without changing the parent's bindings.
+
+- **Request and result:** Pre-hooks receive the arguments passed to
+  `setup.chat()`. They may replace the arguments, supply a
+  `ChatResult` and continue to post-hooks, or reject and stop the chain.
+  `model_name` is the setup's configured model or deployment identifier.
+  Hooks cannot change it. `tools=None` selects the bound prompt and tools.
+  `tools=[]` uses the supplied messages without tools.
+- **Order and isolation:** Inherited hooks run before local hooks, in binding
+  order. Post-hooks may only replace the result. Each sees an independent request
+  snapshot taken after pre-hooks; tool resources and executable schema types
+  retain their identities.
+- **Execution boundary:** Each resolved `setup.chat` call runs hooks, including
+  framework retries, tool follow-ups and structured-output calls. Direct
+  connection calls and SDK-internal retries do not. Durable replay skips the
+  entire chain; external hook effects must be idempotent.
+- **Failures:** Rejection raises `CallRejectedError`; hook failures raise
+  `HookExecutionError` (Java: `CallRejectedException` / `HookExecutionException`).
+  Neither retries the current model; configured fallback may advance to another.
+  Connection timeouts do not cover hooks. Best-effort logging hooks should catch
+  their own errors.
+- **Cross-language hooks** preserve message and result metadata and usage.
+  Requests passed to or returned by a hook support only `null` (Python `None`)
+  or empty tool lists and no output schema. With only a cross-language post-hook,
+  unsupported arguments cause failure after the model call.
+
 <span id="calling-chat-from-an-action"></span>
 
 ## Next Steps

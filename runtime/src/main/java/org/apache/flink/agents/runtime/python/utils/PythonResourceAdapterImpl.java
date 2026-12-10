@@ -19,6 +19,7 @@ package org.apache.flink.agents.runtime.python.utils;
 
 import org.apache.flink.agents.api.chat.messages.ChatMessage;
 import org.apache.flink.agents.api.chat.messages.ChatResult;
+import org.apache.flink.agents.api.hooks.ChatHookContext;
 import org.apache.flink.agents.api.hooks.ToolHookContext;
 import org.apache.flink.agents.api.metrics.FlinkAgentsMetricGroup;
 import org.apache.flink.agents.api.prompt.Prompt;
@@ -30,6 +31,7 @@ import org.apache.flink.agents.api.tools.ToolParameters;
 import org.apache.flink.agents.api.vectorstores.Document;
 import org.apache.flink.agents.api.vectorstores.VectorStoreQuery;
 import org.apache.flink.agents.api.vectorstores.VectorStoreQueryResult;
+import org.apache.flink.agents.plan.chat.HookedChatModelSetup;
 import org.apache.flink.agents.plan.resource.python.PythonMCPTool;
 import org.apache.flink.agents.plan.resource.python.PythonObjectScope;
 import org.apache.flink.agents.plan.resource.python.PythonResourceAdapter;
@@ -46,6 +48,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.ConcurrentHashMap;
 
 public class PythonResourceAdapterImpl implements PythonResourceAdapter, AutoCloseable {
@@ -137,6 +140,25 @@ public class PythonResourceAdapterImpl implements PythonResourceAdapter, AutoClo
         if (firstFailure != null) {
             ExceptionUtils.rethrowException(firstFailure);
         }
+    }
+
+    @Override
+    public ChatHookContext invokePythonChatHook(
+            String module, String qualName, ChatHookContext context) {
+        Map<String, Object> data =
+                (Map<String, Object>)
+                        interpreterManager.invoke(
+                                PYTHON_MODULE_PREFIX + "invoke_python_chat_hook",
+                                module,
+                                qualName,
+                                ChatHookContextCodec.encode(context));
+        if (data.containsKey("cancelled")) {
+            throw new CancellationException((String) data.get("cancelled"));
+        }
+        ChatHookContext updated = ChatHookContextCodec.decode(data);
+        return context.getResult() == null
+                ? updated
+                : new HookedChatModelSetup.Context(context.getRequest(), updated.getResult(), null);
     }
 
     public Object getResource(String resourceName, String resourceType) {

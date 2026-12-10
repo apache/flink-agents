@@ -20,11 +20,14 @@
 import inspect
 from collections.abc import Callable, Mapping
 from functools import partial
-from typing import Any, get_type_hints
+from typing import Any, TypeVar, get_type_hints
 
 from pydantic import PrivateAttr
 
+from flink_agents.api.chat_result import ChatResult
 from flink_agents.api.hooks import (
+    ChatCallRequest,
+    ChatHookContext,
     HookContext,
     HookExecutionError,
     ToolCallRequest,
@@ -39,14 +42,15 @@ from flink_agents.plan.function import (
     _decode_java_tool_result,
     _encode_python_tool_result,
 )
-from flink_agents.plan.hooks import _ToolHookContext
+from flink_agents.plan.hooks import _ChatHookContext, _ToolHookContext
 from flink_agents.plan.tools.function_tool import FunctionTool
 
+_Context = TypeVar("_Context", ToolHookContext, ChatHookContext)
 _NAMED_PARAMETERS_REQUIRED = "Java tool hooks require named tool parameters"
 
 
 class FunctionHook(SerializableResource):
-    """Resolve and execute a hook independently of its tool's hook chain."""
+    """Resolve and execute a hook independently of its hook chain."""
 
     function: PythonFunction | JavaFunction
     _context_type: type[HookContext] | None = PrivateAttr(default=None)
@@ -66,25 +70,33 @@ class FunctionHook(SerializableResource):
         if isinstance(self.function, PythonFunction):
             self._context_type = _context_type(self.function.as_callable())
 
-    def _validate_tool_context(self) -> None:
+    def _validate_context(self, context_type: type[HookContext], kind: str) -> None:
         if self._context_type is not None and not issubclass(
-            ToolHookContext, self._context_type
+            context_type, self._context_type
         ):
-            msg = f"Incompatible context type for tool hook {self.function.qualname}"
+            msg = f"Incompatible context type for {kind} hook {self.function.qualname}"
             raise TypeError(msg)
 
-    def _require_java_resource_adapter(self) -> Any:
+    def _require_java_resource_adapter(self, kind: str) -> Any:
         if self._adapter is None:
-            msg = "Java tool hook needs a Java runtime"
+            msg = f"Java {kind} hook needs a Java runtime"
             raise RuntimeError(msg)
         return self._adapter
 
-    def for_tool(self, tool: Tool) -> Callable:
+    def for_chat(self) -> Callable[[ChatHookContext], ChatHookContext]:
+        """Validate the binding and return the chat hook callable."""
+        if isinstance(self.function, PythonFunction):
+            self._validate_context(ChatHookContext, "chat")
+        else:
+            self._require_java_resource_adapter("chat")
+        return self.call
+
+    def for_tool(self, tool: Tool) -> Callable[[ToolHookContext], ToolHookContext]:
         """Bind positional argument handling to this particular Python tool."""
         if isinstance(self.function, PythonFunction):
-            self._validate_tool_context()
+            self._validate_context(ToolHookContext, "tool")
             return self.call
-        self._require_java_resource_adapter()
+        self._require_java_resource_adapter("tool")
         if tool.tool_type() == ToolType.MCP:
             return partial(self.call, is_mcp=True)
         func = (
@@ -100,18 +112,83 @@ class FunctionHook(SerializableResource):
 
     def call(
         self,
-        ctx: ToolHookContext,
+        ctx: _Context,
         *,
         signature: inspect.Signature | None = None,
         is_mcp: bool = False,
-    ) -> ToolHookContext:
-        """Execute one hook on the supplied context."""
+    ) -> _Context:
+        """Execute one hook and validate its result before returning to the caller."""
         if isinstance(self.function, PythonFunction):
-            self._validate_tool_context()
+            if isinstance(ctx, ChatHookContext):
+                self._validate_context(ChatHookContext, "chat")
+            else:
+                self._validate_context(ToolHookContext, "tool")
             updated = self.function(ctx)
-            _validate_output(ctx, updated)
-            return updated
-        adapter = self._require_java_resource_adapter()
+        elif isinstance(ctx, ChatHookContext):
+            updated = self._call_java_chat(ctx)
+        else:
+            updated = self._call_java_tool(ctx, signature, is_mcp=is_mcp)
+        self._validate_output(ctx, updated)
+        return updated
+
+    @staticmethod
+    def _validate_output(context: _Context, updated: _Context) -> None:
+        """Check identity, result type and the operations allowed at this stage."""
+        if isinstance(context, ChatHookContext):
+            if (
+                not isinstance(updated, ChatHookContext)
+                or not isinstance(updated.request, ChatCallRequest)
+                or updated.request.model_name != context.request.model_name
+                or (
+                    updated.result is not None
+                    and not isinstance(updated.result, ChatResult)
+                )
+            ):
+                msg = "Hook returned an invalid chat context"
+                raise HookExecutionError(msg)
+        elif (
+            not isinstance(updated, ToolHookContext)
+            or not isinstance(updated.request, ToolCallRequest)
+            or updated.request.tool_name != context.request.tool_name
+            or (
+                updated.result is not None
+                and not isinstance(updated.result, ToolResponse)
+            )
+        ):
+            msg = "Hook returned an invalid tool context"
+            raise HookExecutionError(msg)
+        if updated._rejection is not None and (
+            not isinstance(updated._rejection, str) or updated.result is not None
+        ):
+            msg = "Hook returned an invalid rejection"
+            raise HookExecutionError(msg)
+        if context.result is not None and (
+            updated.result is None
+            or updated.request is not context.request
+            or updated._rejection is not None
+        ):
+            msg = "A post-hook may only replace the result"
+            raise HookExecutionError(msg)
+
+    def _call_java_chat(self, ctx: ChatHookContext) -> ChatHookContext:
+        from flink_agents.plan.chat.hook_context_codec import (
+            decode_context,
+            encode_context,
+        )
+
+        fn = self.function
+        data = self._require_java_resource_adapter("chat").invokeJavaChatHook(
+            fn.qualname, fn.method_name, fn.parameter_types, encode_context(ctx)
+        )
+        updated = decode_context(data)
+        if ctx.result is not None:
+            return _ChatHookContext(ctx.request, updated.result)
+        return updated
+
+    def _call_java_tool(
+        self, ctx: ToolHookContext, signature: inspect.Signature | None, *, is_mcp: bool
+    ) -> ToolHookContext:
+        adapter = self._require_java_resource_adapter("tool")
         fn = self.function
         positional_only = (
             tuple(
@@ -230,25 +307,6 @@ def _context_type(func: Callable) -> type[HookContext]:
         )
         raise ValueError(msg)
     return context
-
-
-def _validate_output(context: ToolHookContext, updated: ToolHookContext) -> None:
-    """Validate the tool identity and the operations allowed at this stage."""
-    if (
-        not isinstance(updated, ToolHookContext)
-        or not isinstance(updated.request, ToolCallRequest)
-        or updated.request.tool_name != context.request.tool_name
-        or (updated.result is not None and not isinstance(updated.result, ToolResponse))
-    ):
-        msg = "Hook returned an invalid tool context"
-        raise HookExecutionError(msg)
-    if context.result is not None and (
-        updated.result is None
-        or updated.request is not context.request
-        or updated._rejection is not None
-    ):
-        msg = "A post-hook may only replace the result"
-        raise HookExecutionError(msg)
 
 
 def encode_tool_hook_context(ctx: ToolHookContext, kwargs: Mapping[str, Any]) -> dict:
