@@ -14,7 +14,7 @@ chat_model_connections:
   - name: shared_conn
     clazz: ollama
     type: java
-    endpoint: http://example
+    host: http://example
 
 actions:
   - name: shared_inc

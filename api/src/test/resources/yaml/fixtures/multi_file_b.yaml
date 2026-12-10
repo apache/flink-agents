@@ -9,4 +9,4 @@ chat_model_connections:
   - name: conn_from_b
     clazz: ollama
     type: java
-    endpoint: http://b
+    host: http://b

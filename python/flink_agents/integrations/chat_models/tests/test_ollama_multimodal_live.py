@@ -69,7 +69,7 @@ def _red_square_png() -> str:
 def test_image() -> None:
     """A base64 image is accepted."""
     connection = OllamaChatModelConnection(
-        endpoint="http://localhost:11434", request_timeout=120.0
+        host="http://localhost:11434", request_timeout=120.0
     )
     response = connection.chat(
         [

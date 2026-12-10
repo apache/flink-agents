@@ -113,7 +113,7 @@ public class CustomTypesAndResources {
     public static final ResourceDescriptor OLLAMA_SERVER_DESCRIPTOR =
             ResourceDescriptor.Builder.newBuilder(ResourceName.ChatModel.OLLAMA_CONNECTION)
                     .addInitialArgument("request_timeout", 120)
-                    .addInitialArgument("endpoint", "http://localhost:11434")
+                    .addInitialArgument("host", "http://localhost:11434")
                     .build();
 
     /** Data model representing a product review. */

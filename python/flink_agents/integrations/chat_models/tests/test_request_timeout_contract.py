@@ -38,7 +38,7 @@ from flink_agents.integrations.chat_models import (
 CONNECTIONS: Dict[str, Tuple[Type[BaseChatModelConnection], Dict[str, Any], float]] = {
     "Ollama": (
         ollama_chat_model.OllamaChatModelConnection,
-        {"endpoint": "http://localhost:11434"},
+        {"host": "http://localhost:11434"},
         ollama_chat_model.DEFAULT_REQUEST_TIMEOUT,
     ),
     "DashScope": (
@@ -74,18 +74,18 @@ def test_none_request_timeout_rejected(provider: str) -> None:
         cls(request_timeout=None, **kwargs)
 
 
-def test_ollama_requires_nonempty_endpoint() -> None:
-    with pytest.raises(TypeError, match="endpoint"):
+def test_ollama_requires_nonempty_host() -> None:
+    with pytest.raises(TypeError, match="host"):
         ollama_chat_model.OllamaChatModelConnection()
-    for endpoint in (None, ""):
-        with pytest.raises(ValidationError, match="endpoint"):
-            ollama_chat_model.OllamaChatModelConnection(endpoint=endpoint)
+    for host in (None, ""):
+        with pytest.raises(ValidationError, match="host"):
+            ollama_chat_model.OllamaChatModelConnection(host=host)
 
 
 def test_ollama_rejects_unknown_timeout_key() -> None:
     with pytest.raises(ValidationError, match="requestTimeout"):
         ollama_chat_model.OllamaChatModelConnection(
-            endpoint="http://localhost:11434", requestTimeout=5
+            host="http://localhost:11434", requestTimeout=5
         )
 
 
@@ -93,16 +93,16 @@ def test_ollama_rejects_unknown_timeout_key() -> None:
 def test_ollama_rejects_invalid_timeout(value: bool | int | float) -> None:
     with pytest.raises(ValidationError, match="request_timeout"):
         ollama_chat_model.OllamaChatModelConnection(
-            endpoint="http://localhost:11434", request_timeout=value
+            host="http://localhost:11434", request_timeout=value
         )
 
 
 @pytest.mark.parametrize(
     ("arguments", "host", "timeout"),
     [
-        ({"endpoint": "http://localhost:11434"}, "http://localhost:11434", 60.0),
+        ({"host": "http://localhost:11434"}, "http://localhost:11434", 60.0),
         (
-            {"endpoint": "http://ollama:11434", "request_timeout": 0.5},
+            {"host": "http://ollama:11434", "request_timeout": 0.5},
             "http://ollama:11434",
             0.5,
         ),

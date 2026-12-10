@@ -68,7 +68,7 @@ public class ChatModelCrossLanguageAgent extends Agent {
     @ChatModelConnection
     public static ResourceDescriptor javaChatModelConnection() {
         return ResourceDescriptor.Builder.newBuilder(ResourceName.ChatModel.OLLAMA_CONNECTION)
-                .addInitialArgument("endpoint", "http://localhost:11434")
+                .addInitialArgument("host", "http://localhost:11434")
                 .addInitialArgument("request_timeout", 240)
                 .build();
     }
@@ -77,7 +77,7 @@ public class ChatModelCrossLanguageAgent extends Agent {
     public static ResourceDescriptor pythonChatModelConnection() {
         return PythonResourceDescriptor.Builder.newBuilder(
                         ResourceName.ChatModel.Python.OLLAMA_CONNECTION)
-                .addInitialArgument("endpoint", "http://localhost:11434")
+                .addInitialArgument("host", "http://localhost:11434")
                 .addInitialArgument("request_timeout", 240)
                 .build();
     }

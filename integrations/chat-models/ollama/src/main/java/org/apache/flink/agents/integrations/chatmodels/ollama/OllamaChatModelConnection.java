@@ -62,7 +62,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
-import static org.apache.flink.agents.integrations.chatmodels.ollama.OllamaConnectionConfiguration.ENDPOINT;
+import static org.apache.flink.agents.integrations.chatmodels.ollama.OllamaConnectionConfiguration.HOST;
 import static org.apache.flink.agents.integrations.chatmodels.ollama.OllamaConnectionConfiguration.REQUEST_TIMEOUT;
 
 /**
@@ -83,7 +83,7 @@ import static org.apache.flink.agents.integrations.chatmodels.ollama.OllamaConne
  *   @ChatModelConnection
  *   public static ResourceDescriptor ollama() {
  *     return ResourceDescriptor.Builder.newBuilder(OllamaChatModelConnection.class.getName())
- *                 .addInitialArgument("endpoint", "http://localhost:11434") // the ollama server endpoint
+ *                 .addInitialArgument("host", "http://localhost:11434") // the ollama server host
  *                 .build();
  *   }
  * }
@@ -98,7 +98,7 @@ public class OllamaChatModelConnection extends BaseChatModelConnection {
      *
      * @param descriptor a resource descriptor contains the initial parameters
      * @param resourceContext the resource context
-     * @throws IllegalArgumentException if endpoint is null or empty, or request_timeout is invalid
+     * @throws IllegalArgumentException if host is null or empty, or request_timeout is invalid
      */
     public OllamaChatModelConnection(
             ResourceDescriptor descriptor, ResourceContext resourceContext) {
@@ -106,22 +106,21 @@ public class OllamaChatModelConnection extends BaseChatModelConnection {
         OllamaConnectionConfiguration config =
                 OllamaConnectionConfiguration.fromArguments(descriptor.getInitialArguments());
         this.caller =
-                new OllamaChatEndpointCaller(
-                        config.get(ENDPOINT), null, config.get(REQUEST_TIMEOUT));
+                new OllamaChatEndpointCaller(config.get(HOST), null, config.get(REQUEST_TIMEOUT));
     }
 
     /**
      * Creates a new ollama chat model connection.
      *
-     * @param endpoint the endpoint of the ollama server.
+     * @param host the host of the ollama server.
      * @param resourceContext the resource context
-     * @throws IllegalArgumentException if endpoint is null or empty
+     * @throws IllegalArgumentException if host is null or empty
      */
-    public OllamaChatModelConnection(String endpoint, ResourceContext resourceContext) {
+    public OllamaChatModelConnection(String host, ResourceContext resourceContext) {
         this(
                 new ResourceDescriptor(
                         OllamaChatModelConnection.class.getName(),
-                        Collections.singletonMap(ENDPOINT.getKey(), endpoint)),
+                        Collections.singletonMap(HOST.getKey(), host)),
                 resourceContext);
     }
 

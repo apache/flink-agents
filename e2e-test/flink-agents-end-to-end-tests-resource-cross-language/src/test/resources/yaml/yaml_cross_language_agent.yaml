@@ -16,14 +16,14 @@ agents:
       - name: ollama_connection_java
         clazz: ollama
         type: java
-        endpoint: http://localhost:11434
+        host: http://localhost:11434
         request_timeout: 240
       # Python-wrapped connection on the Java host. Default ``type:`` is python;
       # the loader resolves the alias to the Python FQN and embeds it through the
       # Java-side Python wrapper.
       - name: ollama_connection_python
         clazz: ollama
-        endpoint: http://localhost:11434
+        host: http://localhost:11434
         request_timeout: 240
 
     chat_model_setups:

@@ -136,7 +136,7 @@ class ReActAgent(Agent):
                     ResourceType.CHAT_MODEL_CONNECTION,
                     ResourceDescriptor(
                         clazz=ResourceName.ChatModel.OLLAMA_CONNECTION,
-                        endpoint="http://localhost:11434",
+                        host="http://localhost:11434",
                     ),
                 )
                 .add_resource("add", ResourceType.TOOL, add)

@@ -58,24 +58,24 @@ class YamlLoaderBuildersTest {
     void descriptorJavaResolvesAlias() throws Exception {
         DescriptorSpec spec =
                 M.readValue(
-                        "name: c\nclazz: ollama\ntype: java\nendpoint: http://x\n",
+                        "name: c\nclazz: ollama\ntype: java\nhost: http://x\n",
                         DescriptorSpec.class);
         ResourceDescriptor d = YamlLoader.buildDescriptor(spec, ResourceType.CHAT_MODEL_CONNECTION);
         assertThat(d.getClazz()).isEqualTo(ResourceName.ChatModel.OLLAMA_CONNECTION);
-        assertThat(d.getInitialArguments()).containsEntry("endpoint", "http://x");
+        assertThat(d.getInitialArguments()).containsEntry("host", "http://x");
     }
 
     @Test
     void descriptorPythonNamesImplementation() throws Exception {
         DescriptorSpec spec =
                 M.readValue(
-                        "name: c\nclazz: ollama\ntype: python\nendpoint: http://x\n",
+                        "name: c\nclazz: ollama\ntype: python\nhost: http://x\n",
                         DescriptorSpec.class);
         ResourceDescriptor d = YamlLoader.buildDescriptor(spec, ResourceType.CHAT_MODEL_CONNECTION);
         assertThat(d.getClazz()).isEqualTo("OllamaChatModelConnection");
         assertThat(d.getInitialArguments())
                 .doesNotContainKey("pythonClazz")
-                .containsEntry("endpoint", "http://x");
+                .containsEntry("host", "http://x");
     }
 
     @Test

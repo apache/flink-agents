@@ -29,8 +29,8 @@ import java.util.Map;
 public final class OllamaConnectionConfiguration extends ResourceConfiguration {
     public static final String RESOURCE_NAME = ResourceName.ChatModel.OLLAMA_CONNECTION;
 
-    public static final ResourceOption<String> ENDPOINT =
-            ResourceOption.builder("endpoint", String.class)
+    public static final ResourceOption<String> HOST =
+            ResourceOption.builder("host", String.class)
                     .required()
                     .description("Base URL of the Ollama server.")
                     .build();
@@ -44,8 +44,8 @@ public final class OllamaConnectionConfiguration extends ResourceConfiguration {
 
     private OllamaConnectionConfiguration(Map<String, Object> arguments) {
         super(arguments);
-        if (get(ENDPOINT).isEmpty()) {
-            throw new IllegalArgumentException(ENDPOINT.getKey() + ": expected a non-empty URL");
+        if (get(HOST).isEmpty()) {
+            throw new IllegalArgumentException(HOST.getKey() + ": expected a non-empty URL");
         }
     }
 

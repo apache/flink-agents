@@ -47,18 +47,18 @@ class OllamaTimeoutConfigurationTest {
     private static final ObjectMapper JSON = new ObjectMapper();
 
     @Test
-    void passesConfiguredEndpointAndTimeoutToSdk() {
-        String endpoint = "http://ollama.internal:11435";
+    void passesConfiguredHostAndTimeoutToSdk() {
+        String host = "http://ollama.internal:11435";
         try (MockedConstruction<OllamaChatEndpointCaller> callers =
                 mockConstruction(
                         OllamaChatEndpointCaller.class,
                         (mock, context) ->
                                 assertThat(context.arguments())
-                                        .isEqualTo(Arrays.asList(endpoint, null, 7L)))) {
+                                        .isEqualTo(Arrays.asList(host, null, 7L)))) {
             new OllamaChatModelConnection(
                     new ResourceDescriptor(
                             OllamaChatModelConnection.class.getName(),
-                            Map.of("endpoint", endpoint, "request_timeout", 7)),
+                            Map.of("host", host, "request_timeout", 7)),
                     null);
             assertThat(callers.constructed()).hasSize(1);
         }
@@ -69,24 +69,24 @@ class OllamaTimeoutConfigurationTest {
         ResourceDescriptor descriptor =
                 new ResourceDescriptor(
                         OllamaChatModelConnection.class.getName(),
-                        Map.of("endpoint", "http://localhost:11434", "requestTimeout", 5));
+                        Map.of("host", "http://localhost:11434", "requestTimeout", 5));
         assertThatThrownBy(() -> new OllamaChatModelConnection(descriptor, null))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("requestTimeout");
     }
 
     @Test
-    void requiresNonEmptyEndpoint() {
+    void requiresNonEmptyHost() {
         for (Map<String, Object> arguments :
                 List.of(
                         Map.<String, Object>of(),
-                        Collections.<String, Object>singletonMap("endpoint", null),
-                        Map.<String, Object>of("endpoint", ""))) {
+                        Collections.<String, Object>singletonMap("host", null),
+                        Map.<String, Object>of("host", ""))) {
             ResourceDescriptor descriptor =
                     new ResourceDescriptor(OllamaChatModelConnection.class.getName(), arguments);
             assertThatThrownBy(() -> new OllamaChatModelConnection(descriptor, null))
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessageContaining("endpoint");
+                    .hasMessageContaining("host");
         }
     }
 
@@ -94,7 +94,7 @@ class OllamaTimeoutConfigurationTest {
     void absentTimeoutUsesDefault() throws Exception {
         ResourceDescriptor descriptor =
                 ResourceDescriptor.Builder.newBuilder(OllamaChatModelConnection.class.getName())
-                        .addInitialArgument("endpoint", "http://localhost:11434")
+                        .addInitialArgument("host", "http://localhost:11434")
                         .build();
         OllamaChatModelConnection connection = new OllamaChatModelConnection(descriptor, null);
         try {
@@ -157,7 +157,7 @@ class OllamaTimeoutConfigurationTest {
             String yaml =
                     "name: connection\nclazz: "
                             + OllamaChatModelConnection.class.getName()
-                            + "\ntype: java\nendpoint: http://localhost:11434\nrequest_timeout: "
+                            + "\ntype: java\nhost: http://localhost:11434\nrequest_timeout: "
                             + value;
             DescriptorSpec spec =
                     new ObjectMapper(new YAMLFactory()).readValue(yaml, DescriptorSpec.class);
@@ -183,7 +183,7 @@ class OllamaTimeoutConfigurationTest {
 
     private static ResourceDescriptor descriptor(Object timeout) {
         return ResourceDescriptor.Builder.newBuilder(OllamaChatModelConnection.class.getName())
-                .addInitialArgument("endpoint", "http://localhost:11434")
+                .addInitialArgument("host", "http://localhost:11434")
                 .addInitialArgument("request_timeout", timeout)
                 .build();
     }

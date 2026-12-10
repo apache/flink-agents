@@ -99,7 +99,7 @@ class MyMCPAgent(Agent):
         """ChatModelConnection for Ollama."""
         return ResourceDescriptor(
             clazz=ResourceName.ChatModel.OLLAMA_CONNECTION,
-            endpoint="http://localhost:11434",
+            host="http://localhost:11434",
             request_timeout=240.0,
         )
 

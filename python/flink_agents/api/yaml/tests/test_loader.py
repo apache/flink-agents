@@ -267,7 +267,7 @@ def test_build_agents_resolves_event_alias_and_clazz_alias() -> None:
     assert conn.target_module == expected_module
     assert conn.target_clazz == expected_class
     assert conn.arguments == {
-        "endpoint": "http://localhost:11434",
+        "host": "http://localhost:11434",
         "request_timeout": 30,
     }
 
@@ -670,7 +670,7 @@ def test_build_agents_supports_type_java(tmp_path: Path) -> None:
         "      - name: java_conn\n"
         "        type: java\n"
         "        clazz: ollama\n"
-        "        endpoint: http://localhost:11434\n"
+        "        host: http://localhost:11434\n"
         "        request_timeout: 120\n"
     )
     p = tmp_path / "java_resource.yaml"
@@ -687,7 +687,7 @@ def test_build_agents_supports_type_java(tmp_path: Path) -> None:
     )
     assert "java_clazz" not in conn.arguments
     # other kwargs flow through
-    assert conn.arguments["endpoint"] == "http://localhost:11434"
+    assert conn.arguments["host"] == "http://localhost:11434"
     assert conn.arguments["request_timeout"] == 120
 
 
@@ -820,7 +820,7 @@ def test_clazz_alias_resolves_per_section(tmp_path: Path) -> None:
         "    chat_model_connections:\n"
         "      - name: conn\n"
         "        clazz: ollama\n"
-        "        endpoint: http://x\n"
+        "        host: http://x\n"
         "    chat_model_setups:\n"
         "      - name: setup\n"
         "        clazz: ollama\n"

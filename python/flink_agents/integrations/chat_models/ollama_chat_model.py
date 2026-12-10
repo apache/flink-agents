@@ -125,8 +125,8 @@ class OllamaConnectionConfiguration(ResourceConfiguration):
 
     RESOURCE_NAME: ClassVar[str] = ResourceName.ChatModel.OLLAMA_CONNECTION
 
-    ENDPOINT: ClassVar[ResourceOption[str]] = ResourceOption(
-        "endpoint", str, required=True, description="Base URL of the Ollama server."
+    HOST: ClassVar[ResourceOption[str]] = ResourceOption(
+        "host", str, required=True, description="Base URL of the Ollama server."
     )
     REQUEST_TIMEOUT: ClassVar[ResourceOption[float]] = ResourceOption(
         "request_timeout",
@@ -148,15 +148,15 @@ class OllamaChatModelConnection(BaseChatModelConnection):
 
     Attributes:
     ----------
-    endpoint : str
+    host : str
         Base url the model is hosted under.
     request_timeout : float
         The timeout for making http request to Ollama API server.
     """
 
-    endpoint: str = Field(
+    host: str = Field(
         min_length=1,
-        description=OllamaConnectionConfiguration.ENDPOINT.get_description(),
+        description=OllamaConnectionConfiguration.HOST.get_description(),
     )
     request_timeout: float = Field(
         default=OllamaConnectionConfiguration.REQUEST_TIMEOUT.get_default_value(),
@@ -167,7 +167,7 @@ class OllamaChatModelConnection(BaseChatModelConnection):
 
     def __init__(
         self,
-        endpoint: str,
+        host: str,
         request_timeout: float = OllamaConnectionConfiguration.REQUEST_TIMEOUT.get_default_value(),
         **kwargs: Any,
     ) -> None:
@@ -175,12 +175,12 @@ class OllamaChatModelConnection(BaseChatModelConnection):
         options = OllamaConnectionConfiguration
         config = options.from_arguments(
             {
-                options.ENDPOINT.get_key(): endpoint,
+                options.HOST.get_key(): host,
                 options.REQUEST_TIMEOUT.get_key(): request_timeout,
             }
         )
         super().__init__(
-            endpoint=config.get(options.ENDPOINT),
+            host=config.get(options.HOST),
             request_timeout=config.get(options.REQUEST_TIMEOUT),
             **kwargs,
         )
@@ -189,7 +189,7 @@ class OllamaChatModelConnection(BaseChatModelConnection):
     def client(self) -> Client:
         """Return ollama client."""
         if self.__client is None:
-            self.__client = Client(host=self.endpoint, timeout=self.request_timeout)
+            self.__client = Client(host=self.host, timeout=self.request_timeout)
         return self.__client
 
     @override

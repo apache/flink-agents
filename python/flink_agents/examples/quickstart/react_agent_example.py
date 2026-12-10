@@ -64,7 +64,7 @@ def main() -> None:
         ResourceType.CHAT_MODEL_CONNECTION,
         ResourceDescriptor(
             clazz=ResourceName.ChatModel.OLLAMA_CONNECTION,
-            endpoint="http://localhost:11434",
+            host="http://localhost:11434",
             request_timeout=120,
         ),
     ).add_resource(

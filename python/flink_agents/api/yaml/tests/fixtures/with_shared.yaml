@@ -12,7 +12,7 @@ agents:
 chat_model_connections:
   - name: shared_conn
     clazz: ollama
-    endpoint: http://example
+    host: http://example
 
 actions:
   - name: shared_inc

@@ -10,5 +10,5 @@ agents:
     chat_model_connections:
       - name: ollama_conn
         clazz: ollama
-        endpoint: http://localhost:11434
+        host: http://localhost:11434
         request_timeout: 30

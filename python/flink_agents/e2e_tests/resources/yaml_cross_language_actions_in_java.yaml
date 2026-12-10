@@ -11,12 +11,12 @@ agents:
     chat_model_connections:
       - name: ollama_connection
         clazz: ollama
-        endpoint: http://localhost:11434
+        host: http://localhost:11434
         request_timeout: 240.0
       - name: ollama_connection_java
         clazz: ollama
         type: java
-        endpoint: http://localhost:11434
+        host: http://localhost:11434
         request_timeout: 240
 
     chat_model_setups:

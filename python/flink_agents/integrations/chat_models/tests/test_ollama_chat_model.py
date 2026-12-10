@@ -47,7 +47,7 @@ client = pull_model(test_model)
 )
 def test_ollama_chat() -> None:
     server = OllamaChatModelConnection(
-        endpoint="http://localhost:11434", request_timeout=120.0
+        host="http://localhost:11434", request_timeout=120.0
     )
     response = server.chat(
         [ChatMessage.of(MessageRole.USER, "Hello!")], model=test_model
@@ -83,7 +83,7 @@ def get_tool(name: str, type: ResourceType) -> FunctionTool:
 )
 def test_ollama_chat_with_tools() -> None:
     connection = OllamaChatModelConnection(
-        endpoint="http://localhost:11434", request_timeout=120.0
+        host="http://localhost:11434", request_timeout=120.0
     )
 
     def get_resource(name: str, type: ResourceType) -> Resource:
@@ -137,7 +137,7 @@ def test_ollama_chat_with_output_schema() -> None:
     are not; asserting the values would depend on the model's accuracy.
     """
     server = OllamaChatModelConnection(
-        endpoint="http://localhost:11434", request_timeout=120.0
+        host="http://localhost:11434", request_timeout=120.0
     )
 
     response = server.chat(
@@ -206,7 +206,7 @@ def test_ollama_chat_with_extract_reasoning() -> None:
     # Configure mock client to return our mock response
     mock_client.chat.return_value = mock_response
     # Create model with mocked client
-    connection = OllamaChatModelConnection(endpoint="http://localhost:11434")
+    connection = OllamaChatModelConnection(host="http://localhost:11434")
 
     def get_resource(name: str, type: ResourceType) -> Resource:
         return connection

@@ -70,7 +70,7 @@ class ChatModelTestAgent(Agent):
         """ChatModelConnection responsible for ollama model service connection."""
         return ResourceDescriptor(
             clazz=ResourceName.ChatModel.OLLAMA_CONNECTION,
-            endpoint="http://localhost:11434",
+            host="http://localhost:11434",
             request_timeout=240.0,
         )
 

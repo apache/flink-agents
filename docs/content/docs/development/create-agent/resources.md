@@ -117,7 +117,7 @@ class ReviewAgent(Agent):
     def ollama_server() -> ResourceDescriptor:
         return ResourceDescriptor(
             clazz=ResourceName.ChatModel.OLLAMA_CONNECTION,
-            endpoint="http://localhost:11434",
+            host="http://localhost:11434",
         )
 
     @chat_model_setup
@@ -136,7 +136,7 @@ public class ReviewAgent extends Agent {
     @ChatModelConnection
     public static ResourceDescriptor ollamaServer() {
         return ResourceDescriptor.Builder.newBuilder(ResourceName.ChatModel.OLLAMA_CONNECTION)
-                .addInitialArgument("endpoint", "http://localhost:11434")
+                .addInitialArgument("host", "http://localhost:11434")
                 .build();
     }
 
@@ -175,7 +175,7 @@ agents_env.add_resource(
     ResourceType.CHAT_MODEL_CONNECTION,
     ResourceDescriptor(
         clazz=ResourceName.ChatModel.OLLAMA_CONNECTION,
-        endpoint="http://localhost:11434",
+        host="http://localhost:11434",
     ),
 )
 agent.add_resource(
@@ -199,7 +199,7 @@ agentsEnv.addResource(
         "ollama_server",
         ResourceType.CHAT_MODEL_CONNECTION,
         ResourceDescriptor.Builder.newBuilder(ResourceName.ChatModel.OLLAMA_CONNECTION)
-                .addInitialArgument("endpoint", "http://localhost:11434")
+                .addInitialArgument("host", "http://localhost:11434")
                 .build());
 agent.addResource(
         "review_model",
@@ -231,7 +231,7 @@ agents:
       - name: ollama_server
         clazz: ollama
         type: python
-        endpoint: http://localhost:11434
+        host: http://localhost:11434
     chat_model_setups:
       - name: review_model
         clazz: ollama
@@ -240,8 +240,7 @@ agents:
         model: qwen3:8b
 ```
 
-For the Java Ollama implementation, set `type: java` on both entries and use
-`endpoint` instead of `base_url` on the connection. To share Resources across Agents,
+For the Java Ollama implementation, set `type: java` on both entries. To share Resources across Agents,
 declare their sections at the file's top level. See the
 [YAML Resource reference]({{< ref "docs/development/create-agent/yaml#resources" >}})
 for fields and constraints, and [Loading and Running]({{< ref "docs/development/create-agent/yaml#loading-and-running" >}})
@@ -299,8 +298,7 @@ provider capabilities you need.
 
 Register the descriptor using the same name, resource type, and scope rules as
 other Resources. Configuration keys follow the **implementation's** API, not the
-language making the declaration. For example, the Java Ollama chat connection
-uses `endpoint`, while its Python counterpart uses `base_url`.
+language making the declaration. The Java and Python Ollama chat connections both use `host`.
 
 In YAML, select the implementation with `type: java` or `type: python` and the
 appropriate `clazz`; see [Selecting the implementation language]({{< ref "docs/development/create-agent/yaml#selecting-the-implementation-language" >}}).
@@ -323,7 +321,7 @@ class ReviewAgent(Agent):
     def chat_connection() -> ResourceDescriptor:
         return JavaResourceDescriptor(
             clazz=ResourceName.ChatModel.Java.OLLAMA_CONNECTION,
-            endpoint="http://localhost:11434",
+            host="http://localhost:11434",
         )
 
     @chat_model_setup
@@ -354,7 +352,7 @@ public class ReviewAgent extends Agent {
     public static ResourceDescriptor chatConnection() {
         return PythonResourceDescriptor.Builder.newBuilder(
                         ResourceName.ChatModel.Python.OLLAMA_CONNECTION)
-                .addInitialArgument("endpoint", "http://localhost:11434")
+                .addInitialArgument("host", "http://localhost:11434")
                 .build();
     }
 

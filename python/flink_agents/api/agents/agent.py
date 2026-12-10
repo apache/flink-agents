@@ -50,7 +50,7 @@ class Agent(ABC):
                 def my_connection() -> ResourceDescriptor:
                     return ResourceDescriptor(
                         clazz=ResourceName.ChatModel.OLLAMA_CONNECTION,
-                        endpoint="http://localhost:11434",
+                        host="http://localhost:11434",
                     )
 
                 @chat_model_setup
@@ -75,7 +75,7 @@ class Agent(ABC):
                 resource_type=ResourceType.CHAT_MODEL_CONNECTION,
                 instance=ResourceDescriptor(
                     clazz=ResourceName.ChatModel.OLLAMA_CONNECTION,
-                    endpoint="http://localhost:11434",
+                    host="http://localhost:11434",
                 ),
             ).add_resource(
                 name="my_chat_model",

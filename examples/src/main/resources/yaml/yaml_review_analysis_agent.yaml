@@ -20,7 +20,7 @@ agents:
       - name: ollama_server
         clazz: ollama
         type: java
-        endpoint: http://localhost:11434
+        host: http://localhost:11434
         request_timeout: 120
 
     prompts:
