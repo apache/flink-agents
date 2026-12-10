@@ -128,6 +128,6 @@ def test_provider_creates_plan_wrapper_and_passes_metric_binding():
     metrics = Mock()
     resource.set_metric_group(metrics)
     adapter.set_metric_group.assert_called_once_with(
-        adapter.getResource.return_value, metrics
+        adapter.unwrapChatModel.return_value, metrics
     )
     assert descriptor.arguments == {"model": "demo"}

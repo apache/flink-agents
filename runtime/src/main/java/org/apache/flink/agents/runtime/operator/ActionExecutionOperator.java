@@ -411,6 +411,8 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
                         getRuntimeContext().getUserCodeClassLoader(),
                         pythonBridge::getPythonInterpreterManager,
                         agentPlan.getConfig());
+        resourceCache.configureChatHooks(agentPlan.getHookBindings());
+        resourceCache.validateChatHookTargets();
         JavaMCPResourceDiscovery.discoverJavaMCPResources(
                 agentPlan.getResourceProviders(), resourceCache);
 
@@ -1014,7 +1016,8 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
             beginEvent = new AgentRunBeginEvent(contextKey, stm);
         } catch (RuntimeException | LinkageError e) {
             LOG.warn(
-                    "Skipping AgentRunBeginEvent because its value snapshot is not JSON-compatible ({})",
+                    "Skipping AgentRunBeginEvent because its value snapshot is not JSON-compatible"
+                            + " ({})",
                     e.getClass().getSimpleName());
             return;
         }

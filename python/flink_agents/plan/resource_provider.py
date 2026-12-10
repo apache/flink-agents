@@ -19,7 +19,7 @@ import importlib
 from abc import ABC, abstractmethod
 from typing import Any, Dict
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from flink_agents.api.resource import (
     Resource,
@@ -226,6 +226,8 @@ class JavaResourceProvider(ResourceProvider):
                 self.descriptor, resource_context
             )
         j_resource = self._j_resource_adapter.getResource(self.name, self.type.value)
+        if self.type == ResourceType.CHAT_MODEL:
+            j_resource = self._j_resource_adapter.unwrapChatModel(j_resource)
 
         class_path = JAVA_RESOURCE_MAPPING.get(self.type)
         if not class_path:
@@ -233,7 +235,9 @@ class JavaResourceProvider(ResourceProvider):
             raise ValueError(err_msg)
         module_path, class_name = class_path.rsplit(".", 1)
         cls = get_resource_class(module_path, class_name)
-        kwargs = self.descriptor.arguments
+        kwargs = dict(self.descriptor.arguments)
+        if self.type == ResourceType.CHAT_MODEL:
+            kwargs["managed"] = True
 
         return cls(
             **kwargs,
@@ -254,10 +258,36 @@ class JavaSerializableResourceProvider(SerializableResourceProvider):
     Currently, this class only used for deserializing Java agent plan json
     """
 
+    model_config = ConfigDict(serialize_by_alias=True)
+
+    # The Java runtime owns this payload; retain it verbatim across plan round trips.
+    serialized_resource: str | None = Field(
+        default=None, alias="serializedResource", exclude_if=lambda value: value is None
+    )
+
     def provide(
         self, resource_context: ResourceContext, config: AgentConfiguration
     ) -> Resource:
         """Get or deserialize resource in runtime."""
+        if self.type == ResourceType.HOOK and self.serialized_resource:
+            import json
+
+            from flink_agents.api.function import JavaFunction as ApiJavaFunction
+            from flink_agents.api.function import PythonFunction
+            from flink_agents.api.hooks import Hook
+
+            fn = json.loads(self.serialized_resource)["func"]
+            if fn["func_type"] == "JavaFunction":
+                return Hook(
+                    func=ApiJavaFunction(
+                        qualname=fn["qualName"],
+                        method_name=fn["methodName"],
+                        parameter_types=fn["parameterTypes"],
+                    )
+                )
+            return Hook(
+                func=PythonFunction(module=fn["module"], qualname=fn["qualName"])
+            )
         err_msg = (
             "Currently, flink-agents doesn't support create resource "
             "by JavaSerializableResourceProvider in python."

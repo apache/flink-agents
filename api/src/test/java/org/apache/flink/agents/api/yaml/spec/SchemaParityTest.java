@@ -81,7 +81,9 @@ class SchemaParityTest {
         Map<String, Class<?>> m = new HashMap<>();
         m.put("ActionSpec", ActionSpec.class);
         m.put("AgentSpec", AgentSpec.class);
+        m.put("HookSpec", HookSpec.class);
         m.put("DescriptorSpec", DescriptorSpec.class);
+        m.put("ChatModelSetupSpec", ChatModelSetupSpec.class);
         m.put("InternalSubagentSpec", InternalSubagentSpec.class);
         m.put("PromptMessage", PromptMessage.class);
         m.put("PromptSpec", PromptSpec.class);

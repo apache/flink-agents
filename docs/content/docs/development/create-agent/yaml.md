@@ -338,6 +338,34 @@ An Action can send a `ChatRequestEvent` naming `review_analysis_model` to use th
 which gets and calls the model Resource. This event-based path is provided by the built-in
 Action; registering a Resource alone does not create an Event handler for it.
 
+#### Hook declarations
+
+Python and Java hooks can both be declared under the top-level `hooks` key for
+sharing across agents or under `agents[].hooks` for a single agent. A local hook
+takes precedence over a shared hook with the same name. Registering a hook makes
+it available for binding.
+
+**Python hook**
+
+```yaml
+hooks:
+  - name: limit_range
+    type: python
+    function: my_app.hooks:limit_range
+```
+
+**Java hook**
+
+```yaml
+hooks:
+  - name: limit_range
+    type: java
+    function: com.example.Hooks:limitRange
+```
+
+For Java hooks, the parameter type defaults to `HookContext`. If the method takes
+a subtype, specify its fully qualified class name in `parameter_types`.
+
 #### Actions
 
 `actions:` is a list. Each entry is either an inline action **map** or, when reusing a shared action, a bare **string** referring to the shared action's name.

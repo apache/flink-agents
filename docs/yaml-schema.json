@@ -93,7 +93,7 @@
         },
         "chat_model_setups": {
           "items": {
-            "$ref": "#/$defs/DescriptorSpec"
+            "$ref": "#/$defs/ChatModelSetupSpec"
           },
           "title": "Chat Model Setups",
           "type": "array"
@@ -136,6 +136,13 @@
             "$ref": "#/$defs/DescriptorSpec"
           },
           "title": "Embedding Model Setups",
+          "type": "array"
+        },
+        "hooks": {
+          "items": {
+            "$ref": "#/$defs/HookSpec"
+          },
+          "title": "Hooks",
           "type": "array"
         },
         "mcp_servers": {
@@ -329,6 +336,58 @@
       "title": "Base64Source",
       "type": "object"
     },
+    "ChatModelSetupSpec": {
+      "additionalProperties": true,
+      "description": "A model setup with agent-scoped hook bindings.",
+      "properties": {
+        "clazz": {
+          "title": "Clazz",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "post_hooks": {
+          "items": {
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "title": "Post Hooks",
+          "type": "array"
+        },
+        "pre_hooks": {
+          "items": {
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "title": "Pre Hooks",
+          "type": "array"
+        },
+        "type": {
+          "anyOf": [
+            {
+              "enum": [
+                "python",
+                "java"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Type"
+        }
+      },
+      "required": [
+        "name",
+        "clazz"
+      ],
+      "title": "ChatModelSetupSpec",
+      "type": "object"
+    },
     "DescriptorSpec": {
       "additionalProperties": true,
       "description": "Schema for any ResourceDescriptor-backed resource.\n\nRequired: ``name`` and ``clazz``. ``type`` selects the implementation\nlanguage (``\"python\"`` or ``\"java\"``; ``None`` means Python). All\nremaining fields are forwarded verbatim to ``ResourceDescriptor`` as\nkwargs (or as the Java wrapper's kwargs when ``type: java``); the\nforwarding and language-aware wrapping is done by ``loader._build_descriptor``.",
@@ -443,6 +502,57 @@
         "type"
       ],
       "title": "DocumentBlock",
+      "type": "object"
+    },
+    "HookSpec": {
+      "additionalProperties": false,
+      "description": "Named function implementing a hook.",
+      "properties": {
+        "function": {
+          "title": "Function",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "parameter_types": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Parameter Types"
+        },
+        "type": {
+          "anyOf": [
+            {
+              "enum": [
+                "python",
+                "java"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Type"
+        }
+      },
+      "required": [
+        "name",
+        "function"
+      ],
+      "title": "HookSpec",
       "type": "object"
     },
     "ImageBlock": {
@@ -1040,7 +1150,15 @@
     },
     "chat_model_setups": {
       "items": {
-        "$ref": "#/$defs/DescriptorSpec"
+        "$ref": "#/$defs/ChatModelSetupSpec",
+        "properties": {
+          "post_hooks": {
+            "maxItems": 0
+          },
+          "pre_hooks": {
+            "maxItems": 0
+          }
+        }
       },
       "title": "Chat Model Setups",
       "type": "array"
@@ -1071,6 +1189,13 @@
         "$ref": "#/$defs/DescriptorSpec"
       },
       "title": "Embedding Model Setups",
+      "type": "array"
+    },
+    "hooks": {
+      "items": {
+        "$ref": "#/$defs/HookSpec"
+      },
+      "title": "Hooks",
       "type": "array"
     },
     "mcp_servers": {

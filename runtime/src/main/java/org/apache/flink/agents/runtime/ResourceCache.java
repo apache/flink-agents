@@ -18,11 +18,17 @@
 
 package org.apache.flink.agents.runtime;
 
+import org.apache.flink.agents.api.chat.model.BaseChatModelSetup;
 import org.apache.flink.agents.api.configuration.ReadableConfiguration;
+import org.apache.flink.agents.api.hooks.ChatHookContext;
+import org.apache.flink.agents.api.hooks.ChatHookPoint;
+import org.apache.flink.agents.api.hooks.Hook;
+import org.apache.flink.agents.api.hooks.HookBinding;
 import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.subagent.SubagentSetup;
 import org.apache.flink.agents.plan.AgentConfiguration;
+import org.apache.flink.agents.plan.chat.HookedChatModelSetup;
 import org.apache.flink.agents.plan.resource.python.PythonResourceAdapter;
 import org.apache.flink.agents.plan.resourceprovider.PythonResourceProvider;
 import org.apache.flink.agents.plan.resourceprovider.ResourceProvider;
@@ -43,6 +49,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
 
 import static org.apache.flink.util.Preconditions.checkState;
 
@@ -66,6 +73,9 @@ public class ResourceCache implements AutoCloseable {
     private volatile PythonActionExecutor pythonActionExecutor;
     private final ResourceContextImpl resourceContext;
     private final ResourceCache parent;
+    private final Map<String, List<HookBinding>> chatBindings = new HashMap<>();
+    private final Map<String, BaseChatModelSetup> chatViews = new HashMap<>();
+    private ClassLoader hookClassLoader;
 
     /**
      * Agent configuration that supplies the skill download/extraction limits. A sub-agent scope
@@ -172,6 +182,7 @@ public class ResourceCache implements AutoCloseable {
             Supplier<PythonInterpreterManager> interpreterManagerSupplier,
             @Nullable ReadableConfiguration config) {
         this.parent = parent;
+        this.hookClassLoader = classLoader;
         this.config =
                 config != null
                         ? config
@@ -296,6 +307,30 @@ public class ResourceCache implements AutoCloseable {
         return true;
     }
 
+    /** Bind model hooks before the first resource lookup. */
+    public void configureChatHooks(List<HookBinding> bindings) {
+        for (HookBinding binding : bindings) {
+            if (ResourceType.CHAT_MODEL.getValue().equals(binding.getResourceType())) {
+                if (!ChatHookPoint.PRE_CHAT.equals(binding.getHookPoint())
+                        && !ChatHookPoint.POST_CHAT.equals(binding.getHookPoint())) {
+                    throw new IllegalArgumentException(
+                            "Unknown chat hook point: " + binding.getHookPoint());
+                }
+                chatBindings
+                        .computeIfAbsent(binding.getTargetName(), k -> new ArrayList<>())
+                        .add(binding);
+            }
+        }
+    }
+
+    public void validateChatHookTargets() {
+        for (String target : chatBindings.keySet()) {
+            if (!hasResource(target, ResourceType.CHAT_MODEL)) {
+                throw new IllegalArgumentException("Unknown chat hook target: " + target);
+            }
+        }
+    }
+
     /**
      * Resolves a resource by name and type, creating it from its provider if not cached.
      *
@@ -305,6 +340,38 @@ public class ResourceCache implements AutoCloseable {
      * @throws Exception if the resource cannot be found or created
      */
     public synchronized Resource getResource(String name, ResourceType type) throws Exception {
+        if (type != ResourceType.CHAT_MODEL || !chatBindings.containsKey(name)) {
+            return resolveResource(name, type);
+        }
+        if (chatViews.containsKey(name)) {
+            return chatViews.get(name);
+        }
+        BaseChatModelSetup model = (BaseChatModelSetup) resolveResource(name, type);
+        List<UnaryOperator<ChatHookContext>> pre = new ArrayList<>();
+        List<UnaryOperator<ChatHookContext>> post = new ArrayList<>();
+        if (model instanceof HookedChatModelSetup) {
+            HookedChatModelSetup inherited = (HookedChatModelSetup) model;
+            pre.addAll(inherited.getPreHooks());
+            post.addAll(inherited.getPostHooks());
+            model = inherited.getDelegate();
+        }
+        for (HookBinding binding : chatBindings.get(name)) {
+            for (String hook : binding.getHooks()) {
+                (ChatHookPoint.PRE_CHAT.equals(binding.getHookPoint()) ? pre : post)
+                        .add(
+                                ChatHookInvoker.resolve(
+                                        (Hook) getResource(hook, ResourceType.HOOK),
+                                        hookClassLoader,
+                                        effectivePythonResourceAdapter(),
+                                        resourceContext));
+            }
+        }
+        BaseChatModelSetup view = new HookedChatModelSetup(name, model, pre, post);
+        chatViews.put(name, view);
+        return view;
+    }
+
+    private Resource resolveResource(String name, ResourceType type) throws Exception {
         // The reserved callable namespace is a view of AGENT resources in the current scope.
         if (type == ResourceType.TOOL && name.startsWith(SubagentConstants.TOOL_NAME_PREFIX)) {
             return resourceContext.getSubagentTool(
@@ -378,6 +445,9 @@ public class ResourceCache implements AutoCloseable {
      * @param resource the resource instance
      */
     public void put(String name, ResourceType type, Resource resource) {
+        if (type == ResourceType.CHAT_MODEL) {
+            chatViews.remove(name);
+        }
         cache.computeIfAbsent(type, k -> new ConcurrentHashMap<>()).put(name, resource);
     }
 
@@ -457,6 +527,7 @@ public class ResourceCache implements AutoCloseable {
                 }
             }
         }
+        chatViews.clear();
         cache.clear();
         subagentExecutors.clear();
         try {

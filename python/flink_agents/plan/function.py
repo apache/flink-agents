@@ -20,6 +20,7 @@ import importlib
 import inspect
 import logging
 from abc import ABC, abstractmethod
+from operator import attrgetter
 from typing import Any, Callable, Dict, List, Tuple, get_type_hints
 
 from pydantic import BaseModel, PrivateAttr, model_serializer
@@ -251,15 +252,7 @@ class PythonFunction(Function):
     def __get_func(self) -> Callable:
         if self.__func is None:
             module = importlib.import_module(self.module)
-            # TODO: support function of inner class.
-            if "." in self.qualname:
-                # Handle class methods (e.g., 'ClassName.method')
-                classname, methodname = self.qualname.rsplit(".", 1)
-                clazz = getattr(module, classname)
-                self.__func = getattr(clazz, methodname)
-            else:
-                # Handle standalone functions
-                self.__func = getattr(module, self.qualname)
+            self.__func = attrgetter(self.qualname)(module)
         return self.__func
 
     def is_cacheable(self) -> bool:

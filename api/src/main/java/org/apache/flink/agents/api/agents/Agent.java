@@ -18,8 +18,11 @@
 
 package org.apache.flink.agents.api.agents;
 
+import org.apache.flink.agents.api.annotation.Internal;
 import org.apache.flink.agents.api.function.Function;
 import org.apache.flink.agents.api.function.JavaFunction;
+import org.apache.flink.agents.api.hooks.Hook;
+import org.apache.flink.agents.api.hooks.HookBinding;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.resource.SerializableResource;
@@ -29,7 +32,9 @@ import org.apache.flink.api.java.tuple.Tuple3;
 import javax.annotation.Nullable;
 
 import java.lang.reflect.Method;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /** Base class for defining agent logic. */
@@ -37,6 +42,8 @@ public class Agent {
     private final Map<String, Tuple3<String[], Function, Map<String, Object>>> actions;
 
     private final Map<ResourceType, Map<String, Object>> resources;
+
+    private final List<HookBinding> hookBindings = new ArrayList<>();
 
     public Agent() {
         this.resources = new LinkedHashMap<>();
@@ -52,6 +59,11 @@ public class Agent {
 
     public Map<ResourceType, Map<String, Object>> getResources() {
         return resources;
+    }
+
+    @Internal
+    public List<HookBinding> getHookBindings() {
+        return List.copyOf(hookBindings);
     }
 
     /**
@@ -126,6 +138,15 @@ public class Agent {
                     merged.put(envEntry.getKey(), envEntry.getValue());
                 }
             }
+            if (type == ResourceType.HOOK) {
+                // Annotated hooks are local too, but enter the plan only after this merge.
+                for (Method method : getClass().getDeclaredMethods()) {
+                    if (method.isAnnotationPresent(
+                            org.apache.flink.agents.api.annotation.Hook.class)) {
+                        merged.remove(method.getName());
+                    }
+                }
+            }
             // Appended as a block so agent entries stay last and keep winning on duplicates.
             merged.putAll(existing);
             this.resources.put(type, merged);
@@ -151,6 +172,9 @@ public class Agent {
             instance =
                     new InternalSubagentResourceDescriptorBuilder().agent((Agent) instance).build();
         }
+        if (type == ResourceType.HOOK && !(instance instanceof Hook)) {
+            throw new IllegalArgumentException("Expected a Hook resource for " + name);
+        }
         if (instance instanceof SerializableResource) {
             resources.get(type).put(name, instance);
         } else if (instance instanceof ResourceDescriptor) {
@@ -159,6 +183,13 @@ public class Agent {
             throw new IllegalArgumentException(
                     String.format("Unsupported resource %s", instance.getClass().getName()));
         }
+        return this;
+    }
+
+    /** Append named hooks to a resource's hook point in this scope. */
+    public Agent addHooks(
+            ResourceType resourceType, String targetName, String hookPoint, List<String> hooks) {
+        hookBindings.add(new HookBinding(resourceType.getValue(), targetName, hookPoint, hooks));
         return this;
     }
 

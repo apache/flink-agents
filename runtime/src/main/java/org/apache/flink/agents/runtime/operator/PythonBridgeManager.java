@@ -20,6 +20,7 @@ package org.apache.flink.agents.runtime.operator;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.Event;
 import org.apache.flink.agents.api.agents.AgentExecutionOptions;
+import org.apache.flink.agents.api.hooks.Hook;
 import org.apache.flink.agents.api.memory.LongTermMemoryOptions;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.skills.Skills;
@@ -262,7 +263,30 @@ class PythonBridgeManager implements AutoCloseable {
         return planTree(plan).stream()
                 .flatMap(p -> p.getResourceProviders().values().stream())
                 .flatMap(resourceProviderMap -> resourceProviderMap.values().stream())
-                .anyMatch(ResourceProvider::isPythonOwned);
+                .anyMatch(
+                        provider -> {
+                            if (ResourceProvider.isPythonOwned(provider)) {
+                                return true;
+                            }
+                            if (provider.getType() != ResourceType.HOOK
+                                    || !(provider instanceof JavaSerializableResourceProvider)) {
+                                return false;
+                            }
+                            try {
+                                return new ObjectMapper()
+                                                .readValue(
+                                                        ((JavaSerializableResourceProvider)
+                                                                        provider)
+                                                                .getSerializedResource(),
+                                                        Hook.class)
+                                                .getFunc()
+                                        instanceof
+                                        org.apache.flink.agents.api.function.PythonFunction;
+                            } catch (IOException error) {
+                                throw new IllegalArgumentException(
+                                        "Invalid hook resource: " + provider.getName(), error);
+                            }
+                        });
     }
 
     /**
@@ -317,8 +341,8 @@ class PythonBridgeManager implements AutoCloseable {
         if (configured && containJavaAction && !supportAsync()) {
             throw new RuntimeException(
                     String.format(
-                            "Using Mem0 based Long-Term Memory in java requires flink version higher "
-                                    + "than %s. You can upgrade flink or use python api.",
+                            "Using Mem0 based Long-Term Memory in java requires flink version"
+                                    + " higher than %s. You can upgrade flink or use python api.",
                             requiredVersions));
         }
         return configured;
@@ -336,10 +360,10 @@ class PythonBridgeManager implements AutoCloseable {
         if (pyLtm == null) {
             throw new IllegalStateException(
                     String.format(
-                            "Mem0 long-term memory is configured on the Java side but the Python "
-                                    + "runner context returned no long-term memory. Verify that %s, "
-                                    + "%s, and %s all reference resources that exist and that the "
-                                    + "Python-side _init_long_term_memory succeeded.",
+                            "Mem0 long-term memory is configured on the Java side but the Python"
+                                    + " runner context returned no long-term memory. Verify that %s,"
+                                    + " %s, and %s all reference resources that exist and that the"
+                                    + " Python-side _init_long_term_memory succeeded.",
                             LongTermMemoryOptions.Mem0.CHAT_MODEL_SETUP.getKey(),
                             LongTermMemoryOptions.Mem0.EMBEDDING_MODEL_SETUP.getKey(),
                             LongTermMemoryOptions.Mem0.VECTOR_STORE.getKey()));

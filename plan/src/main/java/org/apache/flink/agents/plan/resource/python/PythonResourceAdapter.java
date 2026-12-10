@@ -49,6 +49,14 @@ public interface PythonResourceAdapter {
      */
     Object getResource(String resourceName, String resourceType);
 
+    default Map<String, Object> invokePythonChatHook(
+            String module,
+            String qualName,
+            Map<String, Object> context,
+            ResourceContext resources) {
+        throw new UnsupportedOperationException("Python chat hooks require runtime support");
+    }
+
     /**
      * Initializes a Python resource instance from the specified module and class.
      *

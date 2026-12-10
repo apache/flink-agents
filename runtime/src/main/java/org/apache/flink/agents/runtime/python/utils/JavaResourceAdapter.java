@@ -23,6 +23,9 @@ import org.apache.flink.agents.api.chat.messages.ChatResult;
 import org.apache.flink.agents.api.chat.messages.DataContentBlock;
 import org.apache.flink.agents.api.chat.messages.MessageRole;
 import org.apache.flink.agents.api.chat.model.BaseChatModelSetup;
+import org.apache.flink.agents.api.function.JavaFunction;
+import org.apache.flink.agents.api.hooks.ChatHookContext;
+import org.apache.flink.agents.api.hooks.Hook;
 import org.apache.flink.agents.api.prompt.Prompt;
 import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceContext;
@@ -34,7 +37,9 @@ import org.apache.flink.agents.api.tools.ToolParameterInjection;
 import org.apache.flink.agents.api.tools.ToolParameters;
 import org.apache.flink.agents.api.tools.ToolResponse;
 import org.apache.flink.agents.api.vectorstores.Document;
+import org.apache.flink.agents.plan.chat.HookedChatModelSetup;
 import org.apache.flink.agents.plan.tools.FunctionTool;
+import org.apache.flink.agents.runtime.ChatHookInvoker;
 import org.apache.flink.agents.runtime.skill.repository.ClasspathSkillMaterializer;
 import org.apache.flink.agents.runtime.skill.repository.SkillMaterializer;
 
@@ -44,6 +49,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 
 /** Adapter for managing Java resources and facilitating Python-Java interoperability. */
@@ -69,7 +75,7 @@ public class JavaResourceAdapter {
         this.userCodeClassLoader = userCodeClassLoader;
     }
 
-    JavaResourceAdapter withResourceContext(ResourceContext resourceContext) {
+    public JavaResourceAdapter withResourceContext(ResourceContext resourceContext) {
         return new JavaResourceAdapter(resourceContext, userCodeClassLoader);
     }
 
@@ -91,6 +97,38 @@ public class JavaResourceAdapter {
                         maxExtractEntryBytes,
                         maxExtractTotalBytes,
                         maxExtractEntries));
+    }
+
+    /** Python builds its own scoped chain around the same raw Java setup. */
+    public BaseChatModelSetup unwrapChatModel(BaseChatModelSetup model) {
+        return model instanceof HookedChatModelSetup
+                ? ((HookedChatModelSetup) model).getDelegate()
+                : model;
+    }
+
+    public Map<String, Object> invokeJavaChatHook(
+            String className,
+            String methodName,
+            List<String> parameterTypes,
+            Map<String, Object> data)
+            throws Exception {
+        ChatHookContext context = ChatHookInvoker.decode(data, resourceContext);
+        boolean post = context.getResult() != null;
+        UnaryOperator<ChatHookContext> hook =
+                ChatHookInvoker.resolve(
+                        new Hook(new JavaFunction(className, methodName, parameterTypes)),
+                        userCodeClassLoader,
+                        null,
+                        resourceContext);
+        ChatHookContext updated = hook.apply(context);
+        HookedChatModelSetup.validateOutput(context, updated);
+        Map<String, Object> encoded = ChatHookInvoker.encode(updated);
+        if (post) {
+            Map<String, Object> result = new HashMap<>(data);
+            result.put("result", encoded.get("result"));
+            return result;
+        }
+        return encoded;
     }
 
     /**

@@ -32,4 +32,9 @@ import java.lang.annotation.Target;
  */
 @Target(ElementType.METHOD)
 @Retention(RetentionPolicy.RUNTIME)
-public @interface ChatModelSetup {}
+public @interface ChatModelSetup {
+
+    String[] preHooks() default {};
+
+    String[] postHooks() default {};
+}

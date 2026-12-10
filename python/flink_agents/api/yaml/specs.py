@@ -64,6 +64,13 @@ class DescriptorSpec(BaseModel):
     type: Language | None = None
 
 
+class ChatModelSetupSpec(DescriptorSpec):
+    """A model setup with agent-scoped hook bindings."""
+
+    pre_hooks: List[Annotated[str, Field(pattern=r"\S")]] = Field(default_factory=list)
+    post_hooks: List[Annotated[str, Field(pattern=r"\S")]] = Field(default_factory=list)
+
+
 class InternalSubagentSpec(BaseModel):
     """Reference a child Agent in this file or already registered in the environment."""
 
@@ -266,6 +273,26 @@ class ActionSpec(BaseModel):
     type: Language | None = None
 
 
+class HookSpec(BaseModel):
+    """Named function implementing a hook."""
+
+    model_config = ConfigDict(extra="forbid")
+    name: str
+    function: str
+    type: Language | None = None
+
+    parameter_types: List[str] | None = None
+
+    @model_validator(mode="after")
+    def _validate_parameter_types(self) -> "HookSpec":
+        if self.parameter_types is not None and (
+            self.type != "java" or len(self.parameter_types) != 1
+        ):
+            msg = "Only a Java hook accepts parameter_types, with one context class"
+            raise ValueError(msg)
+        return self
+
+
 class AgentSpec(BaseModel):
     """One agent inside a YAML file's ``agents:`` list.
 
@@ -279,12 +306,13 @@ class AgentSpec(BaseModel):
     description: str | None = None
 
     prompts: List[PromptSpec] = Field(default_factory=list)
+    hooks: List[HookSpec] = Field(default_factory=list)
     tools: List[ToolSpec] = Field(default_factory=list)
     skills: List[SkillsSpec] = Field(default_factory=list)
     actions: List[ActionSpec | str] = Field(default_factory=list)
 
     chat_model_connections: List[DescriptorSpec] = Field(default_factory=list)
-    chat_model_setups: List[DescriptorSpec] = Field(default_factory=list)
+    chat_model_setups: List[ChatModelSetupSpec] = Field(default_factory=list)
     decision_model_connections: List[DescriptorSpec] = Field(default_factory=list)
     decision_model_setups: List[DescriptorSpec] = Field(default_factory=list)
     embedding_model_connections: List[DescriptorSpec] = Field(default_factory=list)
@@ -315,12 +343,25 @@ class YamlAgentsDocument(BaseModel):
     agents: List[AgentSpec] = Field(default_factory=list)
 
     prompts: List[PromptSpec] = Field(default_factory=list)
+    hooks: List[HookSpec] = Field(default_factory=list)
     tools: List[ToolSpec] = Field(default_factory=list)
     skills: List[SkillsSpec] = Field(default_factory=list)
     actions: List[ActionSpec] = Field(default_factory=list)
 
     chat_model_connections: List[DescriptorSpec] = Field(default_factory=list)
-    chat_model_setups: List[DescriptorSpec] = Field(default_factory=list)
+    chat_model_setups: List[
+        Annotated[
+            ChatModelSetupSpec,
+            Field(
+                json_schema_extra={
+                    "properties": {
+                        "pre_hooks": {"maxItems": 0},
+                        "post_hooks": {"maxItems": 0},
+                    }
+                }
+            ),
+        ]
+    ] = Field(default_factory=list)
     decision_model_connections: List[DescriptorSpec] = Field(default_factory=list)
     decision_model_setups: List[DescriptorSpec] = Field(default_factory=list)
     embedding_model_connections: List[DescriptorSpec] = Field(default_factory=list)
@@ -332,6 +373,17 @@ class YamlAgentsDocument(BaseModel):
     mcp_servers: List[DescriptorSpec] = Field(default_factory=list)
     model_routers: List[DescriptorSpec] = Field(default_factory=list)
     subagents: List[DescriptorSpec] = Field(default_factory=list)
+
+    @field_validator("chat_model_setups")
+    @classmethod
+    def _validate_shared_chat_hooks(
+        cls, setups: List[ChatModelSetupSpec]
+    ) -> List[ChatModelSetupSpec]:
+        for setup in setups:
+            if setup.pre_hooks or setup.post_hooks:
+                msg = f"Top-level model '{setup.name}' cannot bind hooks. Declare the binding on the agent."
+                raise ValueError(msg)
+        return setups
 
 
 _DISCRIMINATED_DEFS = (

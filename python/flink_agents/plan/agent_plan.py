@@ -17,13 +17,14 @@
 #################################################################################
 from typing import Any, Dict, List
 
-from pydantic import BaseModel, field_serializer, model_validator
+from pydantic import BaseModel, Field, field_serializer, model_validator
 
 from flink_agents.api.agents.agent import Agent
 from flink_agents.api.decorators import ActionDeclaration
 from flink_agents.api.function import Function as ApiFunction
 from flink_agents.api.function import JavaFunction as ApiJavaFunction
 from flink_agents.api.function import PythonFunction as ApiPythonFunction
+from flink_agents.api.hooks import Hook, HookBinding, _is_declared_hook
 from flink_agents.api.resource import (
     ResourceDescriptor,
     ResourceType,
@@ -73,6 +74,9 @@ class AgentPlan(BaseModel):
         Two level mapping of resource type to resource name to resource provider.
     """
 
+    hook_bindings: list[HookBinding] = Field(
+        default_factory=list, exclude_if=lambda value: not value
+    )
     actions: Dict[str, Action]
     resource_providers: Dict[ResourceType, Dict[str, ResourceProvider]] | None = None
     agent_name: str | None = None
@@ -171,11 +175,14 @@ class AgentPlan(BaseModel):
                 actions[action.name] = action
 
             resource_providers = {}
-            for provider in _get_resource_providers(agent, config):
+            for provider in _get_resource_providers(agent, config, plan.hook_bindings):
                 type = provider.type
                 if type not in resource_providers:
                     resource_providers[type] = {}
                 name = provider.name
+                if type == ResourceType.HOOK and name in resource_providers[type]:
+                    msg = f"Duplicate hook name: {name}"
+                    raise ValueError(msg)
                 assert name not in resource_providers[type], (
                     f"Duplicate resource name: {name}"
                 )
@@ -183,6 +190,7 @@ class AgentPlan(BaseModel):
 
             # Populate the placeholder in place so any references handed to
             # child plans during the walk above see the finished plan.
+            plan.hook_bindings.extend(agent.hook_bindings)
             plan.actions = actions
             plan.resource_providers = resource_providers
             plan.agent_name = (
@@ -192,10 +200,27 @@ class AgentPlan(BaseModel):
             from flink_agents.plan.routing.validation import validate_routing
 
             validate_routing(resource_providers)
+            if owner:
+                plan._validate_hook_bindings(plan)
+                for child in _subagent.compiled_plans():
+                    child._validate_hook_bindings(plan)
             return plan
         finally:
             if owner:
                 _subagent.end()
+
+    def _validate_hook_bindings(self, root: "AgentPlan") -> None:
+        """Check local declarations against this scope and the runtime's root cache."""
+        local = self.resource_providers or {}
+        shared = root.resource_providers or {}
+
+        for binding in self.hook_bindings:
+            for hook_name in binding.hooks:
+                if hook_name not in local.get(
+                    ResourceType.HOOK, {}
+                ) and hook_name not in shared.get(ResourceType.HOOK, {}):
+                    msg = f"Unknown hook '{hook_name}' on agent {self.agent_name}"
+                    raise ValueError(msg)
 
     def get_action_config(self, action_name: str) -> Dict[str, Any]:
         """Get config of the action.
@@ -358,12 +383,21 @@ def _check_tool_name_not_reserved(name: str) -> None:
 
 
 def _get_resource_providers(
-    agent: Agent, config: AgentConfiguration
+    agent: Agent, config: AgentConfiguration, hook_bindings: list[HookBinding]
 ) -> List[ResourceProvider]:
     resource_providers = []
     skills_descriptors = {}
     # retrieve resource declared by decorator
     for name, value in agent.__class__.__dict__.items():
+        if _is_declared_hook(value):
+            if not isinstance(value, staticmethod):
+                msg = f"Hook {name} must be a static method"
+                raise ValueError(msg)
+            resource_providers.append(
+                PythonSerializableResourceProvider.from_resource(
+                    name=name, resource=Hook.from_callable(value.__func__)
+                )
+            )
         if (
             hasattr(value, "_is_chat_model_setup")
             or hasattr(value, "_is_chat_model_connection")
@@ -376,6 +410,21 @@ def _get_resource_providers(
             or hasattr(value, "_is_media_model_setup")
             or hasattr(value, "_is_rerank_model")
         ):
+            pre, post = getattr(
+                value,
+                "_chat_hooks",
+                getattr(getattr(value, "__func__", None), "_chat_hooks", ((), ())),
+            )
+            for point, hooks in (("pre_chat", pre), ("post_chat", post)):
+                if hooks:
+                    hook_bindings.append(
+                        HookBinding(
+                            resource_type=ResourceType.CHAT_MODEL,
+                            target_name=name,
+                            hook_point=point,
+                            hooks=hooks,
+                        )
+                    )
             if isinstance(value, staticmethod):
                 value = value.__func__
 
@@ -448,6 +497,11 @@ def _get_resource_providers(
     for name, prompt in agent.resources[ResourceType.PROMPT].items():
         resource_providers.append(
             PythonSerializableResourceProvider.from_resource(name=name, resource=prompt)
+        )
+
+    for name, hook in agent.resources[ResourceType.HOOK].items():
+        resource_providers.append(
+            PythonSerializableResourceProvider.from_resource(name=name, resource=hook)
         )
 
     for name, tool in agent.resources[ResourceType.TOOL].items():
