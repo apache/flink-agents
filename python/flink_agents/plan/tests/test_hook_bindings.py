@@ -18,18 +18,31 @@
 """Hook declarations survive transport independently of resource discovery."""
 
 from collections.abc import AsyncIterator, Iterator
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from flink_agents.api.agents.agent import Agent
+from flink_agents.api.chat_message import ChatMessage
+from flink_agents.api.chat_result import ChatResult
 from flink_agents.api.decorators import hook
-from flink_agents.api.hooks import Hook, HookContext, ToolCallRequest
+from flink_agents.api.hooks import (
+    ChatCallArguments,
+    ChatCallRequest,
+    Hook,
+    HookContext,
+    HookExecutionError,
+    ToolCallRequest,
+)
 from flink_agents.api.resource import ResourceType
+from flink_agents.api.tools.tool_response import ToolResponse
 from flink_agents.api.yaml.loader import build_agents
 from flink_agents.plan.agent_plan import AgentPlan
 from flink_agents.plan.configuration import AgentConfiguration
-from flink_agents.plan.hooks import _ToolHookContext
+from flink_agents.plan.function import PythonFunction
+from flink_agents.plan.function_hook import FunctionHook
+from flink_agents.plan.hooks import _ChatHookContext, _ToolHookContext
 from flink_agents.plan.subagent import decode_plan
 
 
@@ -42,6 +55,31 @@ class SearchAgent(Agent):
 
 def audit(ctx: HookContext) -> HookContext:
     return ctx
+
+
+def missing_context(ctx: HookContext) -> HookContext:
+    return None
+
+
+def replace_request(ctx: HookContext) -> HookContext:
+    return replace(ctx, request=replace(ctx.request))
+
+
+@pytest.mark.parametrize(
+    "context",
+    [
+        _ToolHookContext(ToolCallRequest("search", (), {}), ToolResponse.text("ok")),
+        _ChatHookContext(
+            ChatCallRequest("model", ChatCallArguments(messages=[])),
+            ChatResult(message=ChatMessage.assistant("ok")),
+        ),
+    ],
+)
+@pytest.mark.parametrize("func", [missing_context, replace_request])
+def test_function_hook_rejects_invalid_post_results(context, func) -> None:
+    hook = FunctionHook(function=PythonFunction.from_callable(func))
+    with pytest.raises(HookExecutionError):
+        hook.call(context)
 
 
 def restore(agent: Agent) -> AgentPlan:

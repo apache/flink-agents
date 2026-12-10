@@ -24,7 +24,7 @@ from flink_agents.api.decorators import ActionDeclaration
 from flink_agents.api.function import Function as ApiFunction
 from flink_agents.api.function import JavaFunction as ApiJavaFunction
 from flink_agents.api.function import PythonFunction as ApiPythonFunction
-from flink_agents.api.hooks import HookBinding, ToolHookPoint
+from flink_agents.api.hooks import ChatHookPoint, HookBinding, ToolHookPoint
 from flink_agents.api.resource import (
     ResourceDescriptor,
     ResourceType,
@@ -415,6 +415,24 @@ def _get_resource_providers(
             or hasattr(value, "_is_media_model_setup")
             or hasattr(value, "_is_rerank_model")
         ):
+            pre, post = getattr(
+                value,
+                "_chat_hooks",
+                getattr(getattr(value, "__func__", None), "_chat_hooks", ((), ())),
+            )
+            for point, hooks in (
+                (ChatHookPoint.PRE_CHAT, pre),
+                (ChatHookPoint.POST_CHAT, post),
+            ):
+                if hooks:
+                    hook_bindings.append(
+                        HookBinding(
+                            resource_type=ResourceType.CHAT_MODEL,
+                            target_name=name,
+                            hook_point=point,
+                            hooks=hooks,
+                        )
+                    )
             if isinstance(value, staticmethod):
                 value = value.__func__
 

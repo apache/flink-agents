@@ -107,25 +107,13 @@ public class HookedTool extends Tool {
 
     private ToolHookContext apply(UnaryOperator<ToolHookContext> hook, ToolHookContext ctx) {
         try {
-            ToolHookContext next = hook.apply(ctx);
-            validateOutput(ctx, next);
-            return next;
+            return hook.apply(ctx);
         } catch (RuntimeException ex) {
             UncapturableException.rethrowIfPresent(ex);
-            if (CancellationUtils.isCancellation(ex)) {
+            if (CancellationUtils.isCancellation(ex) || ex instanceof HookExecutionException) {
                 throw ex;
             }
             throw new HookExecutionException("Hook failed for tool " + getName(), ex);
-        }
-    }
-
-    public static void validateOutput(ToolHookContext ctx, ToolHookContext next) {
-        if (next == null
-                || next.getRequest() == null
-                || !Objects.equals(ctx.getRequest().getToolName(), next.getRequest().getToolName())
-                || (ctx.getResult() != null
-                        && (next.getRequest() != ctx.getRequest() || next.getResult() == null))) {
-            throw new IllegalArgumentException("Invalid hook result");
         }
     }
 

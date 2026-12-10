@@ -204,6 +204,7 @@ public class InternalSubagentSetup extends SubagentSetup {
                                     rootResourceCache,
                                     planJson);
                     try {
+                        cache.validateChatHookTargets();
                         cache.discoverMCPResources();
                         cache.validateToolHookTargets();
                         return cache;

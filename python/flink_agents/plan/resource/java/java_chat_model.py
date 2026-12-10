@@ -128,17 +128,24 @@ class JavaChatModelSetup(BaseChatModelSetup):
 
     model_config = ConfigDict(arbitrary_types_allowed=True, extra="ignore")
 
+    _managed: bool = False
     _j_resource: Any
     _j_resource_adapter: JavaResourceAdapter
 
     def __init__(
-        self, j_resource: Any, j_resource_adapter: JavaResourceAdapter, **kwargs: Any
+        self,
+        j_resource: Any,
+        j_resource_adapter: JavaResourceAdapter,
+        *,
+        managed: bool = False,
+        **kwargs: Any,
     ) -> None:
         """Creates a new JavaChatModelSetup.
 
         Args:
             j_resource: The Java resource object
             j_resource_adapter: The Java resource adapter for method invocation
+            managed: Whether the Java resource cache owns initialization.
             **kwargs: Additional keyword arguments
         """
         if "connection" not in kwargs:
@@ -146,6 +153,7 @@ class JavaChatModelSetup(BaseChatModelSetup):
         kwargs["model"] = j_resource.getModel()
         super().__init__(**kwargs)
 
+        self._managed = managed
         self._j_resource = j_resource
         self._j_resource_adapter = j_resource_adapter
 
@@ -167,7 +175,8 @@ class JavaChatModelSetup(BaseChatModelSetup):
     @override
     def open(self) -> None:
         """Open the java resource."""
-        self._j_resource.open()
+        if not self._managed:
+            self._j_resource.open()
         resolved = self._j_resource.getSkills()
         self.skills = list(resolved) if resolved else None
 

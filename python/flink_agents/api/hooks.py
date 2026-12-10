@@ -18,19 +18,23 @@
 """Hook resources, contexts, and binding declarations."""
 
 from abc import ABC, abstractmethod
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 from typing import Any, Callable, TypeVar
 
 from pydantic import BaseModel, field_validator
 
+from flink_agents.api.agents.types import OutputSchema
 from flink_agents.api.api_versions import V1_0_0
+from flink_agents.api.chat_message import ChatMessage
+from flink_agents.api.chat_result import ChatResult
 from flink_agents.api.function import (
     JavaFunction,
     PythonFunction,
 )
 from flink_agents.api.resource import ResourceType, SerializableResource
 from flink_agents.api.stability import experimental, internal
+from flink_agents.api.tools.tool import Tool
 from flink_agents.api.tools.tool_response import ToolResponse
 
 
@@ -150,3 +154,98 @@ class HookBinding(BaseModel, frozen=True):
             msg = "Hook names must not be blank"
             raise ValueError(msg)
         return values
+
+
+@experimental(since=V1_0_0)
+class ChatHookPoint:
+    """Hook points surrounding one setup.chat invocation."""
+
+    PRE_CHAT = "pre_chat"
+    POST_CHAT = "post_chat"
+
+
+@experimental(since=V1_0_0)
+@dataclass(frozen=True)
+class ChatCallArguments:
+    """Arguments before the setup prepares the provider request.
+
+    tools=None selects the setup's bound prompt and tools. An empty sequence
+    sends the supplied messages without tools.
+    """
+
+    messages: Sequence[ChatMessage]
+    prompt_args: Mapping[str, Any] | None = None
+    model_params: Mapping[str, Any] = field(default_factory=dict)
+    tools: Sequence[Tool] | None = None
+    output_schema: OutputSchema | None = None
+
+    def __post_init__(self) -> None:
+        """Reject incompatible or incorrectly typed request arguments."""
+        if not isinstance(self.messages, Sequence) or any(
+            not isinstance(message, ChatMessage) for message in self.messages
+        ):
+            msg = "Chat hook messages must contain ChatMessage values"
+            raise TypeError(msg)
+        if self.prompt_args is not None and not isinstance(self.prompt_args, Mapping):
+            msg = "Chat hook prompt_args must be a mapping"
+            raise TypeError(msg)
+        if not isinstance(self.model_params, Mapping):
+            msg = "Chat hook model_params must be a mapping"
+            raise TypeError(msg)
+        if self.tools is not None and (
+            not isinstance(self.tools, Sequence)
+            or any(not isinstance(tool, Tool) for tool in self.tools)
+        ):
+            msg = "Chat hook tools must contain Tool resources"
+            raise TypeError(msg)
+        if self.output_schema is not None and not isinstance(
+            self.output_schema, OutputSchema
+        ):
+            msg = "Chat hook output_schema must be an OutputSchema"
+            raise TypeError(msg)
+        if self.tools is not None and self.prompt_args is not None:
+            msg = "prompt_args cannot be combined with tools"
+            raise ValueError(msg)
+
+
+@experimental(since=V1_0_0)
+@dataclass(frozen=True)
+class ChatCallRequest:
+    """The configured model or deployment identifier, if any, and call arguments."""
+
+    model_name: str | None
+    arguments: ChatCallArguments
+
+    def __post_init__(self) -> None:
+        """Validate the setup identifier and call arguments."""
+        if self.model_name is not None and (
+            not isinstance(self.model_name, str) or not self.model_name.strip()
+        ):
+            msg = "Chat hook model_name must not be blank"
+            raise ValueError(msg)
+        if not isinstance(self.arguments, ChatCallArguments):
+            msg = "Chat hooks require ChatCallArguments"
+            raise TypeError(msg)
+
+
+@experimental(since=V1_0_0)
+class ChatHookContext(HookContext, ABC):
+    """Framework-provided context for one model call.
+
+    Post-hooks may only replace the result.
+    """
+
+    request: ChatCallRequest
+    result: ChatResult | None
+
+    @abstractmethod
+    def with_arguments(self, arguments: ChatCallArguments) -> "ChatHookContext":
+        """Replace all arguments before calling the same setup."""
+
+    @abstractmethod
+    def with_result(self, result: ChatResult) -> "ChatHookContext":
+        """Supply a result or replace the current result."""
+
+    @abstractmethod
+    def reject(self, reason: str) -> "ChatHookContext":
+        """Reject before execution, skipping all remaining hooks."""

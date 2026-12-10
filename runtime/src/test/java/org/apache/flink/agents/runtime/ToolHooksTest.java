@@ -321,6 +321,21 @@ public class ToolHooksTest {
     }
 
     @Test
+    void hookExecutionExceptionIsPropagatedUnchanged() {
+        Tool raw = mock(Tool.class);
+        when(raw.getMetadata()).thenReturn(new ToolMetadata("search", "Search", "{}"));
+        IllegalStateException cause = new IllegalStateException("failed");
+        HookExecutionException failure = new HookExecutionException("audit failed", cause);
+        UnaryOperator<ToolHookContext> fail =
+                ctx -> {
+                    throw failure;
+                };
+        Tool wrapped = new HookedTool(raw, List.of(fail), List.of());
+
+        assertThatThrownBy(() -> wrapped.call(args("q"))).isSameAs(failure).hasCause(cause);
+    }
+
+    @Test
     void dynamicTargetValidationAndFailureCause() throws Exception {
         Agent agent =
                 new SearchAgent()

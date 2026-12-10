@@ -25,11 +25,15 @@ import org.apache.flink.agents.api.configuration.ReadableConfiguration;
 import org.apache.flink.agents.api.context.DurableCallable;
 import org.apache.flink.agents.api.context.MemoryObject;
 import org.apache.flink.agents.api.context.RunnerContext;
+import org.apache.flink.agents.api.hooks.CallRejectedException;
+import org.apache.flink.agents.api.hooks.HookExecutionException;
 import org.apache.flink.agents.api.metrics.FlinkAgentsMetricGroup;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.plan.ChatFixtures;
+import org.apache.flink.agents.plan.exceptions.UncapturableException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
@@ -54,6 +58,57 @@ import static org.mockito.Mockito.when;
 
 /** Tests for {@link ChatModelInvoker}. */
 class ChatModelInvokerTest {
+
+    @Test
+    void hookFailuresSkipRetryForOrdinaryAndFinalizingCalls() throws Exception {
+        for (boolean finalTurn : List.of(false, true)) {
+            for (RuntimeException error :
+                    List.of(
+                            new CallRejectedException("denied"),
+                            new HookExecutionException("broken", null),
+                            UncapturableException.wrap(
+                                    new IllegalStateException("framework failure")))) {
+                RunnerContext ctx = mock(RunnerContext.class);
+                when(ctx.getSensoryMemory()).thenReturn(mock(MemoryObject.class));
+                BaseChatModelSetup model = mock(BaseChatModelSetup.class);
+                ReadableConfiguration config = mock(ReadableConfiguration.class);
+                when(ctx.getConfig()).thenReturn(config);
+                when(config.get(AgentExecutionOptions.CHAT_ASYNC)).thenReturn(false);
+                when(ctx.getResource("model", ResourceType.CHAT_MODEL)).thenReturn(model);
+                when(model.chat(any(List.class), any(Map.class), any(Map.class))).thenThrow(error);
+                when(model.chat(any(List.class), any(List.class), any(Map.class), any()))
+                        .thenThrow(error);
+                when(model.prepareRequestMessages(any(), any())).thenReturn(List.of());
+                when(ctx.durableExecute(any()))
+                        .thenAnswer(
+                                invocation ->
+                                        ((DurableCallable<?>) invocation.getArgument(0)).call());
+                Executable invoke =
+                        () ->
+                                ChatModelInvoker.chatWithRetries(
+                                        UUID.randomUUID(),
+                                        "model",
+                                        "call",
+                                        List.of(),
+                                        Map.of(),
+                                        null,
+                                        false,
+                                        ctx,
+                                        3,
+                                        0L,
+                                        finalTurn);
+                if (error instanceof UncapturableException) {
+                    assertSame(error, assertThrows(UncapturableException.class, invoke));
+                } else {
+                    ChatModelInvoker.ChatAttemptFailed failure =
+                            assertThrows(ChatModelInvoker.ChatAttemptFailed.class, invoke);
+                    assertEquals(0, failure.retryCount);
+                    assertEquals(error.getClass(), failure.error.getClass());
+                }
+                verify(ctx, times(1)).durableExecute(any());
+            }
+        }
+    }
 
     @AfterEach
     void clearInterruptStatus() {
@@ -109,7 +164,7 @@ class ChatModelInvokerTest {
         when(ctx.getResource("test-model", ResourceType.CHAT_MODEL)).thenReturn(model);
         IllegalStateException failure = new IllegalStateException("state persistence failed");
         when(ctx.durableExecute(any())).thenThrow(failure);
-        org.junit.jupiter.api.Assertions.assertSame(
+        assertSame(
                 failure,
                 assertThrows(
                         IllegalStateException.class,
@@ -221,8 +276,7 @@ class ChatModelInvokerTest {
         when(ctx.durableExecute(any()))
                 .thenAnswer(
                         inv -> {
-                            org.apache.flink.agents.api.context.DurableCallable<?> callable =
-                                    inv.getArgument(0);
+                            DurableCallable<?> callable = inv.getArgument(0);
                             if (stored[0] == null) {
                                 stored[0] = mapper.writeValueAsBytes(callable.call());
                             }
@@ -531,8 +585,8 @@ class ChatModelInvokerTest {
                 List.of(
                         new RuntimeException(new java.nio.channels.ClosedByInterruptException()),
                         new RuntimeException(new InterruptedException()),
-                        new java.util.concurrent.CancellationException(),
-                        new RuntimeException(new java.util.concurrent.CancellationException()));
+                        new CancellationException(),
+                        new RuntimeException(new CancellationException()));
         for (int index = 0; index < failures.size(); index++) {
             Exception failure = failures.get(index);
             RunnerContext ctx = mock(RunnerContext.class);
@@ -546,12 +600,9 @@ class ChatModelInvokerTest {
             when(model.chat(any(), any(), any())).thenThrow(failure);
             when(ctx.durableExecute(any()))
                     .thenAnswer(
-                            invocation ->
-                                    ((org.apache.flink.agents.api.context.DurableCallable<?>)
-                                                    invocation.getArgument(0))
-                                            .call());
+                            invocation -> ((DurableCallable<?>) invocation.getArgument(0)).call());
             try {
-                org.junit.jupiter.api.Assertions.assertSame(
+                assertSame(
                         failure,
                         assertThrows(
                                 Exception.class,
@@ -567,7 +618,7 @@ class ChatModelInvokerTest {
                                                 3,
                                                 0L)));
                 verify(model, times(1)).chat(any(), any(), any());
-                org.junit.jupiter.api.Assertions.assertEquals(index < 2, Thread.interrupted());
+                assertEquals(index < 2, Thread.interrupted());
             } finally {
                 Thread.interrupted();
             }

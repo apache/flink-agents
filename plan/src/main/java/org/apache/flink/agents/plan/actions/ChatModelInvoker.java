@@ -26,11 +26,15 @@ import org.apache.flink.agents.api.chat.messages.TokenUsage;
 import org.apache.flink.agents.api.chat.model.BaseChatModelSetup;
 import org.apache.flink.agents.api.context.DurableCallable;
 import org.apache.flink.agents.api.context.RunnerContext;
+import org.apache.flink.agents.api.hooks.CallRejectedException;
+import org.apache.flink.agents.api.hooks.HookExecutionException;
 import org.apache.flink.agents.api.metrics.FlinkAgentsMetricGroup;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.trace.ExecutionReporter;
 import org.apache.flink.agents.api.trace.ExecutionReporters;
 import org.apache.flink.agents.api.trace.LLMExecutionMetadataKeys;
+import org.apache.flink.agents.plan.chat.HookedChatModelSetup;
+import org.apache.flink.agents.plan.exceptions.UncapturableException;
 import org.apache.flink.agents.plan.resource.python.PythonChatModelSetup;
 import org.apache.flink.agents.plan.routing.ModelRoutingResolver;
 import org.apache.flink.agents.plan.utils.CancellationUtils;
@@ -75,6 +79,7 @@ public final class ChatModelInvoker {
 
     /** JSON-serializable result of provider execution, including ordinary failures. */
     public static final class InvocationOutcome {
+        public String hookFailure;
         public ChatResult response;
         public String error;
 
@@ -325,7 +330,10 @@ public final class ChatModelInvoker {
         // gate inside the durable call and records it with the outcome, so recovery replays it
         // instead of rendering again. A Python setup renders on the Python side.
         boolean recordRendered =
-                deferOutputSchema && !finalTurn && !(chatModel instanceof PythonChatModelSetup);
+                deferOutputSchema
+                        && !finalTurn
+                        && !(HookedChatModelSetup.unwrap(chatModel)
+                                instanceof PythonChatModelSetup);
 
         int actualRetryCount = 0;
         long totalWaitTimeMs = 0;
@@ -356,6 +364,7 @@ public final class ChatModelInvoker {
                             outcome.renderedMessages = rendered;
                             return outcome;
                         } catch (Exception e) {
+                            UncapturableException.rethrowIfPresent(e);
                             if (Thread.currentThread().isInterrupted()
                                     || CancellationUtils.isCancellation(e)) {
                                 if (CancellationUtils.isInterruption(e)) {
@@ -364,7 +373,13 @@ public final class ChatModelInvoker {
                                 throw e;
                             }
                             LOG.debug("Chat provider failed", e);
-                            return new InvocationOutcome(null, errorText(e));
+                            InvocationOutcome failure = new InvocationOutcome(null, errorText(e));
+                            if (e instanceof CallRejectedException) {
+                                failure.hookFailure = "rejected";
+                            } else if (e instanceof HookExecutionException) {
+                                failure.hookFailure = "hook";
+                            }
+                            return failure;
                         }
                     }
                 };
@@ -407,6 +422,12 @@ public final class ChatModelInvoker {
                 } else {
                     try {
                         if (outcome.error != null) {
+                            if ("rejected".equals(outcome.hookFailure)) {
+                                throw new CallRejectedException(outcome.error);
+                            }
+                            if ("hook".equals(outcome.hookFailure)) {
+                                throw new HookExecutionException(outcome.error, null);
+                            }
                             throw new InvocationFailure(outcome.error);
                         }
                         response = outcome.response;
@@ -481,11 +502,14 @@ public final class ChatModelInvoker {
                     }
                     throw e;
                 }
-                if (attempt < numRetries) {
+                if (attempt < numRetries
+                        && !(e instanceof CallRejectedException)
+                        && !(e instanceof HookExecutionException)) {
                     actualRetryCount = attempt + 1;
                     long waitMillis = Math.multiplyExact(retryWaitMillis, 1L << attempt);
                     LOG.warn(
-                            "Chat request {} failed with error: {}, retrying {} / {}, waiting {} ms.",
+                            "Chat request {} failed with error: {}, retrying {} / {}, waiting {}"
+                                    + " ms.",
                             initialRequestId,
                             e,
                             actualRetryCount,
@@ -610,7 +634,8 @@ public final class ChatModelInvoker {
     /** Chat calls run asynchronously when configured, except for a Python setup that cannot. */
     private static boolean chatAsync(RunnerContext ctx, BaseChatModelSetup chatModel) {
         boolean chatAsync = ctx.getConfig().get(AgentExecutionOptions.CHAT_ASYNC);
-        if ((chatModel instanceof PythonChatModelSetup) && !supportAsync()) {
+        if ((HookedChatModelSetup.unwrap(chatModel) instanceof PythonChatModelSetup)
+                && !supportAsync()) {
             return false;
         }
         return chatAsync;
@@ -659,6 +684,7 @@ public final class ChatModelInvoker {
                                             finalizeMessages, List.of(), Map.of(), outputSchema),
                                     null);
                         } catch (Exception e) {
+                            UncapturableException.rethrowIfPresent(e);
                             if (Thread.currentThread().isInterrupted()
                                     || CancellationUtils.isCancellation(e)) {
                                 if (CancellationUtils.isInterruption(e)) {
@@ -667,7 +693,13 @@ public final class ChatModelInvoker {
                                 throw e;
                             }
                             LOG.debug("Finalization provider call failed", e);
-                            return new InvocationOutcome(null, errorText(e));
+                            InvocationOutcome failure = new InvocationOutcome(null, errorText(e));
+                            if (e instanceof CallRejectedException) {
+                                failure.hookFailure = "rejected";
+                            } else if (e instanceof HookExecutionException) {
+                                failure.hookFailure = "hook";
+                            }
+                            return failure;
                         }
                     }
                 };
@@ -693,6 +725,12 @@ public final class ChatModelInvoker {
         ChatResult response;
         try {
             if (outcome.error != null) {
+                if ("rejected".equals(outcome.hookFailure)) {
+                    throw new CallRejectedException(outcome.error);
+                }
+                if ("hook".equals(outcome.hookFailure)) {
+                    throw new HookExecutionException(outcome.error, null);
+                }
                 throw new InvocationFailure(outcome.error);
             }
             if (outcome.response == null) {

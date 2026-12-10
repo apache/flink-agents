@@ -15,13 +15,20 @@
 #  See the License for the specific language governing permissions and
 # limitations under the License.
 #################################################################################
-"""Internal hook declaration inspection and tool call state."""
+"""Internal hook declaration inspection and call state."""
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from flink_agents.api.hooks import ToolCallRequest, ToolHookContext
+from flink_agents.api.chat_result import ChatResult
+from flink_agents.api.hooks import (
+    ChatCallArguments,
+    ChatCallRequest,
+    ChatHookContext,
+    ToolCallRequest,
+    ToolHookContext,
+)
 from flink_agents.api.tools.tool_response import ToolResponse
 
 
@@ -69,5 +76,39 @@ class _ToolHookContext(ToolHookContext):
             raise ValueError(msg)
         if not isinstance(reason, str):
             msg = "Tool call rejection reason must be a string"
+            raise TypeError(msg)
+        return replace(self, _rejection=reason)
+
+
+@dataclass(frozen=True)
+class _ChatHookContext(ChatHookContext):
+    """Context for one model call. Post-hooks may only replace the result."""
+
+    request: ChatCallRequest
+    result: ChatResult | None = None
+    _rejection: str | None = field(default=None, repr=False)
+
+    def with_arguments(self, arguments: ChatCallArguments) -> "ChatHookContext":
+        """Replace all arguments before calling the same setup."""
+        if self.result is not None:
+            msg = "Can only replace arguments before calling the model"
+            raise ValueError(msg)
+        request = ChatCallRequest(self.request.model_name, arguments)
+        return replace(self, request=request, _rejection=None)
+
+    def with_result(self, result: ChatResult) -> "ChatHookContext":
+        """Supply a result or replace the current result."""
+        if not isinstance(result, ChatResult):
+            msg = "Chat hooks require a ChatResult"
+            raise TypeError(msg)
+        return replace(self, result=result, _rejection=None)
+
+    def reject(self, reason: str) -> "ChatHookContext":
+        """Reject before execution, skipping all remaining hooks."""
+        if self.result is not None:
+            msg = "Cannot reject a completed model call"
+            raise ValueError(msg)
+        if not isinstance(reason, str):
+            msg = "Model call rejection reason must be a string"
             raise TypeError(msg)
         return replace(self, _rejection=reason)
