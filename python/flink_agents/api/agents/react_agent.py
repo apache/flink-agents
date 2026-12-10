@@ -132,11 +132,15 @@ class ReActAgent(Agent):
             # register resource to execution environment
             (
                 agents_env.add_resource(
-                    "ollama",
-                    ResourceDescriptor(clazz=OllamaChatModelConnection, model=model),
+                    "ollama_server",
+                    ResourceType.CHAT_MODEL_CONNECTION,
+                    ResourceDescriptor(
+                        clazz=ResourceName.ChatModel.OLLAMA_CONNECTION,
+                        host="http://localhost:11434",
+                    ),
                 )
-                .add_resource("add", add)
-                .add_resource("multiply", multiply)
+                .add_resource("add", ResourceType.TOOL, add)
+                .add_resource("multiply", ResourceType.TOOL, multiply)
             )
 
             # prepare prompt
@@ -150,10 +154,10 @@ class ReActAgent(Agent):
             # create ReAct agent.
             agent = ReActAgent(
                 chat_model=ResourceDescriptor(
-                    clazz=OllamaChatModelSetup,
+                    clazz=ResourceName.ChatModel.OLLAMA_SETUP,
                     connection="ollama_server",
                     model="qwen3:8b",
-                    tools=["notify_shipping_manager"],
+                    tools=["add", "multiply"],
                 ),
                 prompt=prompt,
                 output_schema=OutputData,

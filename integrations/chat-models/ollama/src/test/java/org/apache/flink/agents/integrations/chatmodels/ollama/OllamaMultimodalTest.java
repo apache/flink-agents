@@ -58,7 +58,7 @@ class OllamaMultimodalTest {
     private static OllamaChatRequest request(ChatMessage message) {
         ResourceDescriptor descriptor =
                 ResourceDescriptor.Builder.newBuilder(OllamaChatModelConnection.class.getName())
-                        .addInitialArgument("endpoint", "http://localhost:11434")
+                        .addInitialArgument("host", "http://localhost:11434")
                         .build();
         return new OllamaChatModelConnection(
                         descriptor, TestResourceContexts.fromGetResource((a, b) -> null))
@@ -177,7 +177,7 @@ class OllamaMultimodalTest {
     private static ChatResult chat(ChatMessage message) {
         ResourceDescriptor descriptor =
                 ResourceDescriptor.Builder.newBuilder(OllamaChatModelConnection.class.getName())
-                        .addInitialArgument("endpoint", "http://localhost:11434")
+                        .addInitialArgument("host", "http://localhost:11434")
                         .build();
         return new OllamaChatModelConnection(
                         descriptor, TestResourceContexts.fromGetResource((a, b) -> null))

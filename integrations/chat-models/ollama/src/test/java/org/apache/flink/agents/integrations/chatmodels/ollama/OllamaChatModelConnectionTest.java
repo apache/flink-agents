@@ -110,7 +110,7 @@ class OllamaChatModelConnectionTest {
     private static OllamaChatModelConnection connection() {
         ResourceDescriptor desc =
                 ResourceDescriptor.Builder.newBuilder(OllamaChatModelConnection.class.getName())
-                        .addInitialArgument("endpoint", "http://localhost:11434")
+                        .addInitialArgument("host", "http://localhost:11434")
                         .build();
         return new OllamaChatModelConnection(desc, NOOP);
     }

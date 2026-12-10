@@ -48,42 +48,44 @@ class Agent(ABC):
                 @chat_model_connection
                 @staticmethod
                 def my_connection() -> ResourceDescriptor:
-                    return ResourceDescriptor(clazz=OllamaChatModelConnection,
-                                              model="qwen2:7b",
-                                              base_url="http://localhost:11434")
+                    return ResourceDescriptor(
+                        clazz=ResourceName.ChatModel.OLLAMA_CONNECTION,
+                        host="http://localhost:11434",
+                    )
 
                 @chat_model_setup
                 @staticmethod
                 def my_chat_model() -> ResourceDescriptor:
-                    return ResourceDescriptor(clazz=OllamaChatModel,
-                                              connection="my_connection")
+                    return ResourceDescriptor(
+                        clazz=ResourceName.ChatModel.OLLAMA_SETUP,
+                        connection="my_connection",
+                        model="qwen2:7b",
+                    )
 
         * Add actions and resources to an Agent instance
         ::
 
             my_agent = Agent()
-            my_agent.add_action(name="my_action",
-                                trigger_conditions=["_input_event"],
-                                func=action_function)
-                    .add_resource(name="my_connection",
-                                  instance=ResourceDescriptor(
-                                        clazz=OllamaChatModelConnection,
-                                        arg1=xxx
-                                )
-                    .add_resource(
-                        name="my_connection",
-                        instance=ResourceDescriptor(
-                            clazz=OllamaChatModelConnection,
-                            arg1=xxx
-                        )
-                    )
-                    .add_resource(
-                        name="my_chat_model",
-                        instance=ResourceDescriptor(
-                            clazz=OllamaChatModelSetup,
-                            connection="my_connection"
-                        )
-                    )
+            my_agent.add_action(
+                name="my_action",
+                trigger_conditions=["_input_event"],
+                func=action_function,
+            ).add_resource(
+                name="my_connection",
+                resource_type=ResourceType.CHAT_MODEL_CONNECTION,
+                instance=ResourceDescriptor(
+                    clazz=ResourceName.ChatModel.OLLAMA_CONNECTION,
+                    host="http://localhost:11434",
+                ),
+            ).add_resource(
+                name="my_chat_model",
+                resource_type=ResourceType.CHAT_MODEL,
+                instance=ResourceDescriptor(
+                    clazz=ResourceName.ChatModel.OLLAMA_SETUP,
+                    connection="my_connection",
+                    model="qwen2:7b",
+                ),
+            )
     """
 
     _actions: Dict[str, Tuple[List[str], Function, Dict[str, Any] | None]]

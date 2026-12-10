@@ -174,8 +174,15 @@ on the field with `@Deprecated(since = "...")` in Java or
 migration in the Java field's Javadoc or in a Python attribute docstring
 immediately after the option assignment.
 
-TODO: Add declaration rules and examples for `ResourceOption` once its API is
-finalized.
+Declare built-in Resource initialization parameters with `ResourceOption` on a
+`ResourceConfiguration` subclass. Set its `RESOURCE_NAME` class constant to the
+owning implementation's `ResourceName` constant in that language. Use public
+static final option fields in Java and class attributes in Python. The same
+classification and inheritance rules apply as for framework configuration options.
+
+Construct the configuration from descriptor arguments in Java or constructor
+arguments in Python. Read validated values with `get(option)` when initializing
+the SDK. Keep provider-specific conversions and defaults in the integration.
 
 ## Classification inheritance
 

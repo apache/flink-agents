@@ -71,7 +71,9 @@ class ChatModelCrossLanguageAgent(Agent):
     def ollama_connection_python() -> ResourceDescriptor:
         """ChatModelConnection responsible for ollama model service connection."""
         return ResourceDescriptor(
-            clazz=ResourceName.ChatModel.OLLAMA_CONNECTION, request_timeout=240.0
+            clazz=ResourceName.ChatModel.OLLAMA_CONNECTION,
+            host="http://localhost:11434",
+            request_timeout=240.0,
         )
 
     @chat_model_connection
@@ -80,8 +82,8 @@ class ChatModelCrossLanguageAgent(Agent):
         """ChatModelConnection responsible for ollama model service connection."""
         return JavaResourceDescriptor(
             clazz=ResourceName.ChatModel.Java.OLLAMA_CONNECTION,
-            endpoint="http://localhost:11434",
-            requestTimeout=120,
+            host="http://localhost:11434",
+            request_timeout=120,
         )
 
     @chat_model_setup

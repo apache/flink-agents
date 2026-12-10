@@ -43,7 +43,7 @@ public class ConfigOption<T> {
         this(key, type, defaultValue, false, "", null);
     }
 
-    private ConfigOption(
+    ConfigOption(
             String key,
             Class<T> type,
             @Nullable T defaultValue,
@@ -170,15 +170,15 @@ public class ConfigOption<T> {
     }
 
     /** Builds a typed option with an optional constraint and default. */
-    public static final class Builder<T> {
-        private final String key;
-        private final Class<T> type;
-        private boolean required;
-        private String description = "";
-        @Nullable private T defaultValue;
-        @Nullable private ValueConstraint<T> constraint;
+    public static class Builder<T> {
+        final String key;
+        final Class<T> type;
+        boolean required;
+        String description = "";
+        @Nullable T defaultValue;
+        @Nullable ValueConstraint<T> constraint;
 
-        private Builder(String key, Class<T> type) {
+        Builder(String key, Class<T> type) {
             this.key = Objects.requireNonNull(key);
             this.type = Objects.requireNonNull(type);
         }

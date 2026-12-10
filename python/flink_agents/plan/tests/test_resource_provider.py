@@ -179,7 +179,7 @@ def test_internal_descriptor_is_java_owned(
             "chat_model_connections",
             ResourceType.CHAT_MODEL_CONNECTION,
             "ollama",
-            "",
+            "        host: http://localhost:11434\n",
             "flink_agents.integrations.chat_models.ollama_chat_model",
         ),
         (
@@ -284,7 +284,7 @@ def test_request_timeout_from_config_and_descriptor(
     conf = {}
     if config_value is not _UNSET:
         conf["OllamaChatModelConnection.request_timeout"] = config_value
-    arguments = {}
+    arguments = {"host": "http://localhost:11434"}
     if descriptor_value is not _UNSET:
         arguments["request_timeout"] = descriptor_value
     provider = PythonResourceProvider.get(

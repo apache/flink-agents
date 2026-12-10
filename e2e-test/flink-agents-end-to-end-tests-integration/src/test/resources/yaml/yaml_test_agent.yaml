@@ -6,8 +6,8 @@ agents:
       - name: ollama_connection
         clazz: ollama
         type: java
-        endpoint: http://localhost:11434
-        requestTimeout: 240
+        host: http://localhost:11434
+        request_timeout: 240
 
     chat_model_setups:
       - name: math_chat_model

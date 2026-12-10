@@ -55,7 +55,7 @@ class Unrenderable(BaseModel):
 
 def _connection() -> OllamaChatModelConnection:
     """A connection whose Ollama client is a mock, so no server is contacted."""
-    conn = OllamaChatModelConnection()
+    conn = OllamaChatModelConnection(host="http://localhost:11434")
     response = MagicMock()
     response.done_reason = "stop"
     response.message.thinking = None
@@ -156,7 +156,7 @@ def test_query_recommends_native_for_every_model(model: str | None) -> None:
     The capability is the server's, not the model's, so there is no model name it
     can be keyed on and none it should report merely feasible for.
     """
-    conn = OllamaChatModelConnection()
+    conn = OllamaChatModelConnection(host="http://localhost:11434")
     assert (
         conn.supports_native_structured_output(
             OutputSchema(output_schema=Person), [], {"model": model}
@@ -254,7 +254,7 @@ def test_feasibility_is_asked_with_the_unstripped_kwargs() -> None:
                 output_schema, tools, model_kwargs
             )
 
-    conn = _CapturingConnection()
+    conn = _CapturingConnection(host="http://localhost:11434")
     response = MagicMock()
     response.done_reason = "stop"
     response.message.thinking = None

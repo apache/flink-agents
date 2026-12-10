@@ -62,14 +62,12 @@ class OllamaMultimodalLiveTest {
     @Test
     @DisplayName("A base64 image is accepted")
     void testImage() throws Exception {
-        String endpoint = System.getenv("OLLAMA_ENDPOINT");
+        String host = System.getenv("OLLAMA_ENDPOINT");
         ResourceDescriptor descriptor =
                 ResourceDescriptor.Builder.newBuilder(OllamaChatModelConnection.class.getName())
                         .addInitialArgument(
-                                "endpoint",
-                                endpoint == null || endpoint.isBlank()
-                                        ? "http://localhost:11434"
-                                        : endpoint)
+                                "host",
+                                host == null || host.isBlank() ? "http://localhost:11434" : host)
                         .build();
         OllamaChatModelConnection connection =
                 new OllamaChatModelConnection(

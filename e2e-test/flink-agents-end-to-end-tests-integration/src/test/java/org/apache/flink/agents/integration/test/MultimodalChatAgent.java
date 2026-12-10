@@ -55,8 +55,8 @@ public class MultimodalChatAgent extends Agent {
     @ChatModelConnection
     public static ResourceDescriptor visionConnection() {
         return ResourceDescriptor.Builder.newBuilder(ResourceName.ChatModel.OLLAMA_CONNECTION)
-                .addInitialArgument("endpoint", "http://localhost:11434")
-                .addInitialArgument("requestTimeout", 240)
+                .addInitialArgument("host", "http://localhost:11434")
+                .addInitialArgument("request_timeout", 240)
                 .build();
     }
 

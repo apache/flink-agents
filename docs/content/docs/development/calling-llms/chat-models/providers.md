@@ -833,8 +833,8 @@ Ollama server **0.9.0** or higher is required.
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `base_url` | str | `"http://localhost:11434"` | Ollama server URL |
-| `request_timeout` | float | `30.0` | HTTP request timeout in seconds |
+| `host` | str | Required | Ollama server URL |
+| `request_timeout` | float | `60.0` | HTTP timeout in seconds; must be positive. Fractional seconds are supported. |
 
 {{< /tab >}}
 
@@ -842,8 +842,8 @@ Ollama server **0.9.0** or higher is required.
 
 | Parameter        | Type   | Default                    | Description |
 |------------------|--------|----------------------------|-------------|
-| `endpoint`       | String | Required | Ollama server URL |
-| `requestTimeout` | long | `60` | HTTP request timeout in seconds; must be positive. |
+| `host`       | String | Required | Ollama server URL |
+| `request_timeout` | long | `60` | HTTP request timeout in seconds; must be positive. |
 
 {{< /tab >}}
 
@@ -891,7 +891,7 @@ class MyAgent(Agent):
     def ollama_connection() -> ResourceDescriptor:
         return ResourceDescriptor(
             clazz=ResourceName.ChatModel.OLLAMA_CONNECTION,
-            base_url="http://localhost:11434",
+            host="http://localhost:11434",
             request_timeout=120.0
         )
 
@@ -919,8 +919,8 @@ public class MyAgent extends Agent {
     @ChatModelConnection
     public static ResourceDescriptor ollamaConnection() {
         return ResourceDescriptor.Builder.newBuilder(ResourceName.ChatModel.OLLAMA_CONNECTION)
-                .addInitialArgument("endpoint", "http://localhost:11434")
-                .addInitialArgument("requestTimeout", 120)
+                .addInitialArgument("host", "http://localhost:11434")
+                .addInitialArgument("request_timeout", 120)
                 .build();
     }
 

@@ -49,6 +49,7 @@ if __name__ == "__main__":
         ResourceType.CHAT_MODEL_CONNECTION,
         ResourceDescriptor(
             clazz=ResourceName.ChatModel.OLLAMA_CONNECTION,
+            host="http://localhost:11434",
             request_timeout=240.0,
         ),
     )

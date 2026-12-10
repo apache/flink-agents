@@ -18,7 +18,7 @@
 import base64
 import binascii
 import uuid
-from typing import Any, Dict, List, Literal, Mapping, Sequence
+from typing import Any, ClassVar, Dict, List, Literal, Mapping, Sequence
 
 from ollama import Client, Image, Message
 from pydantic import Field
@@ -46,11 +46,15 @@ from flink_agents.api.chat_models.chat_model import (
     NativeStructuredOutputSupport,
 )
 from flink_agents.api.chat_result import ChatResult, TokenUsage
+from flink_agents.api.configuration import NumericRange
+from flink_agents.api.resource import ResourceName
+from flink_agents.api.resource_configuration import ResourceConfiguration
+from flink_agents.api.resource_option import ResourceOption
 from flink_agents.api.tools.tool import Tool
 from flink_agents.integrations.chat_models.chat_model_utils import to_openai_tool
 
 DEFAULT_CONTEXT_WINDOW = 2048
-DEFAULT_REQUEST_TIMEOUT = 30.0
+DEFAULT_REQUEST_TIMEOUT = 60.0
 _NULL_SCHEMA = {"type": "null"}
 
 
@@ -116,6 +120,23 @@ def _nullable_as_type_list(schema: Any) -> Any:
     return rewritten
 
 
+class OllamaConnectionConfiguration(ResourceConfiguration):
+    """Initialization parameters for the Ollama chat connection."""
+
+    RESOURCE_NAME: ClassVar[str] = ResourceName.ChatModel.OLLAMA_CONNECTION
+
+    HOST: ClassVar[ResourceOption[str]] = ResourceOption(
+        "host", str, required=True, description="Base URL of the Ollama server."
+    )
+    REQUEST_TIMEOUT: ClassVar[ResourceOption[float]] = ResourceOption(
+        "request_timeout",
+        float,
+        DEFAULT_REQUEST_TIMEOUT,
+        constraint=NumericRange.greater_than(0.0),
+        description="Request timeout in seconds.",
+    )
+
+
 class OllamaChatModelConnection(BaseChatModelConnection):
     """Ollama ChatModelServer which manage the connection to the Ollama server.
 
@@ -127,33 +148,40 @@ class OllamaChatModelConnection(BaseChatModelConnection):
 
     Attributes:
     ----------
-    base_url : str
+    host : str
         Base url the model is hosted under.
     request_timeout : float
         The timeout for making http request to Ollama API server.
     """
 
-    base_url: str = Field(
-        default="http://localhost:11434",
-        description="Base url the model is hosted under.",
+    host: str = Field(
+        min_length=1,
+        description=OllamaConnectionConfiguration.HOST.get_description(),
     )
     request_timeout: float = Field(
-        default=DEFAULT_REQUEST_TIMEOUT,
-        description="The timeout for making http request to Ollama API server.",
+        default=OllamaConnectionConfiguration.REQUEST_TIMEOUT.get_default_value(),
+        description=OllamaConnectionConfiguration.REQUEST_TIMEOUT.get_description(),
     )
 
     __client: Client = None
 
     def __init__(
         self,
-        base_url: str = "http://localhost:11434",
-        request_timeout: float = DEFAULT_REQUEST_TIMEOUT,
+        host: str,
+        request_timeout: float = OllamaConnectionConfiguration.REQUEST_TIMEOUT.get_default_value(),
         **kwargs: Any,
     ) -> None:
         """Init method."""
+        options = OllamaConnectionConfiguration
+        config = options.from_arguments(
+            {
+                options.HOST.get_key(): host,
+                options.REQUEST_TIMEOUT.get_key(): request_timeout,
+            }
+        )
         super().__init__(
-            base_url=base_url,
-            request_timeout=request_timeout,
+            host=config.get(options.HOST),
+            request_timeout=config.get(options.REQUEST_TIMEOUT),
             **kwargs,
         )
 
@@ -161,7 +189,7 @@ class OllamaChatModelConnection(BaseChatModelConnection):
     def client(self) -> Client:
         """Return ollama client."""
         if self.__client is None:
-            self.__client = Client(host=self.base_url, timeout=self.request_timeout)
+            self.__client = Client(host=self.host, timeout=self.request_timeout)
         return self.__client
 
     @override

@@ -19,11 +19,13 @@ package org.apache.flink.agents.integrations.chatmodels.ollama;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
+import io.github.ollama4j.models.request.OllamaChatEndpointCaller;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.yaml.YamlLoader;
 import org.apache.flink.agents.api.yaml.spec.DescriptorSpec;
 import org.junit.jupiter.api.Test;
+import org.mockito.MockedConstruction;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -32,20 +34,67 @@ import java.math.BigInteger;
 import java.net.URI;
 import java.net.http.HttpRequest;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mockConstruction;
 
 /** Checks numeric timeouts through declarations and SDK request configuration. */
 class OllamaTimeoutConfigurationTest {
     private static final ObjectMapper JSON = new ObjectMapper();
 
     @Test
+    void passesConfiguredHostAndTimeoutToSdk() {
+        String host = "http://ollama.internal:11435";
+        try (MockedConstruction<OllamaChatEndpointCaller> callers =
+                mockConstruction(
+                        OllamaChatEndpointCaller.class,
+                        (mock, context) ->
+                                assertThat(context.arguments())
+                                        .isEqualTo(Arrays.asList(host, null, 7L)))) {
+            new OllamaChatModelConnection(
+                    new ResourceDescriptor(
+                            OllamaChatModelConnection.class.getName(),
+                            Map.of("host", host, "request_timeout", 7)),
+                    null);
+            assertThat(callers.constructed()).hasSize(1);
+        }
+    }
+
+    @Test
+    void rejectsUnknownParameters() {
+        ResourceDescriptor descriptor =
+                new ResourceDescriptor(
+                        OllamaChatModelConnection.class.getName(),
+                        Map.of("host", "http://localhost:11434", "requestTimeout", 5));
+        assertThatThrownBy(() -> new OllamaChatModelConnection(descriptor, null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("requestTimeout");
+    }
+
+    @Test
+    void requiresNonEmptyHost() {
+        for (Map<String, Object> arguments :
+                List.of(
+                        Map.<String, Object>of(),
+                        Collections.<String, Object>singletonMap("host", null),
+                        Map.<String, Object>of("host", ""))) {
+            ResourceDescriptor descriptor =
+                    new ResourceDescriptor(OllamaChatModelConnection.class.getName(), arguments);
+            assertThatThrownBy(() -> new OllamaChatModelConnection(descriptor, null))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("host");
+        }
+    }
+
+    @Test
     void absentTimeoutUsesDefault() throws Exception {
         ResourceDescriptor descriptor =
                 ResourceDescriptor.Builder.newBuilder(OllamaChatModelConnection.class.getName())
-                        .addInitialArgument("endpoint", "http://localhost:11434")
+                        .addInitialArgument("host", "http://localhost:11434")
                         .build();
         OllamaChatModelConnection connection = new OllamaChatModelConnection(descriptor, null);
         try {
@@ -56,18 +105,20 @@ class OllamaTimeoutConfigurationTest {
     }
 
     @Test
+    void rejectsExplicitNullTimeout() throws Exception {
+        for (ResourceDescriptor input : directAndJsonDescriptors(null)) {
+            assertThatThrownBy(() -> new OllamaChatModelConnection(input, null))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("request_timeout")
+                    .hasMessageContaining("explicit null");
+        }
+    }
+
+    @Test
     void directAndJsonDeclarationsReachSdk() throws Exception {
-        for (Object value :
-                Arrays.asList(
-                        null, 1, 60L, new BigDecimal("1500.0"), (long) Integer.MAX_VALUE + 1)) {
-            ResourceDescriptor descriptor = descriptor(value);
-            long expected = value == null ? 60 : ((Number) value).longValue();
-            for (ResourceDescriptor input :
-                    List.of(
-                            descriptor,
-                            JSON.readValue(
-                                    JSON.writeValueAsString(descriptor),
-                                    ResourceDescriptor.class))) {
+        for (Object value : List.of(1, 60L, "7", (long) Integer.MAX_VALUE + 1)) {
+            long expected = Long.parseLong(value.toString());
+            for (ResourceDescriptor input : directAndJsonDescriptors(value)) {
                 OllamaChatModelConnection connection = new OllamaChatModelConnection(input, null);
                 try {
                     assertThat(sdkTimeout(connection)).as("timeout %s", value).isEqualTo(expected);
@@ -87,7 +138,8 @@ class OllamaTimeoutConfigurationTest {
                         1.5,
                         Double.NaN,
                         Double.POSITIVE_INFINITY,
-                        "60",
+                        3.0,
+                        new BigDecimal("1500.0"),
                         true,
                         new BigInteger("9223372036854775808"),
                         new BigDecimal("1.0000000000000000001"),
@@ -95,7 +147,7 @@ class OllamaTimeoutConfigurationTest {
             assertThatThrownBy(() -> new OllamaChatModelConnection(descriptor(value), null))
                     .as("timeout %s", value)
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessageContaining("requestTimeout");
+                    .hasMessageContaining("request_timeout");
         }
     }
 
@@ -105,7 +157,7 @@ class OllamaTimeoutConfigurationTest {
             String yaml =
                     "name: connection\nclazz: "
                             + OllamaChatModelConnection.class.getName()
-                            + "\ntype: java\nendpoint: http://localhost:11434\nrequestTimeout: "
+                            + "\ntype: java\nhost: http://localhost:11434\nrequest_timeout: "
                             + value;
             DescriptorSpec spec =
                     new ObjectMapper(new YAMLFactory()).readValue(yaml, DescriptorSpec.class);
@@ -121,10 +173,18 @@ class OllamaTimeoutConfigurationTest {
         }
     }
 
+    private static List<ResourceDescriptor> directAndJsonDescriptors(Object timeout)
+            throws Exception {
+        ResourceDescriptor descriptor = descriptor(timeout);
+        return List.of(
+                descriptor,
+                JSON.readValue(JSON.writeValueAsString(descriptor), ResourceDescriptor.class));
+    }
+
     private static ResourceDescriptor descriptor(Object timeout) {
         return ResourceDescriptor.Builder.newBuilder(OllamaChatModelConnection.class.getName())
-                .addInitialArgument("endpoint", "http://localhost:11434")
-                .addInitialArgument("requestTimeout", timeout)
+                .addInitialArgument("host", "http://localhost:11434")
+                .addInitialArgument("request_timeout", timeout)
                 .build();
     }
 
