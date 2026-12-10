@@ -39,9 +39,11 @@ class ToolHookResolver:
     def __init__(self, cache: ResourceCache, hook_bindings: list[HookBinding]) -> None:
         """Keep local bindings in declaration order."""
         self._cache = cache
-        self._tool_bindings = tuple(hook_bindings)
+        self._tool_bindings = tuple(
+            b for b in hook_bindings if b.target.resource_type == ResourceType.TOOL
+        )
         self._tool_views: dict[str, HookedTool] = {}
-        for binding in hook_bindings:
+        for binding in self._tool_bindings:
             point = binding.hook_point
             if point not in (ToolHookPoint.PRE_CALL, ToolHookPoint.POST_CALL):
                 msg = f"Unsupported tool hook point '{point}' for '{binding.target}'"

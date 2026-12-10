@@ -34,7 +34,7 @@ import java.util.Map;
  * #getExtras()} and forwarded as ResourceDescriptor init args by the loader.
  */
 @Internal
-public final class DescriptorSpec {
+public class DescriptorSpec {
     private final String name;
     private final String clazz;
     private final Language type;

@@ -38,6 +38,7 @@ import org.apache.flink.agents.api.tools.Tool;
 import org.apache.flink.agents.api.tools.ToolParameters;
 import org.apache.flink.agents.api.tools.ToolResponse;
 import org.apache.flink.agents.plan.AgentPlan;
+import org.apache.flink.agents.plan.tools.HookedTool;
 import org.apache.flink.agents.runtime.PythonMCPResourceDiscovery;
 import org.apache.flink.agents.runtime.ResourceCache;
 import org.apache.flink.agents.runtime.python.utils.JavaResourceAdapter;
@@ -82,6 +83,9 @@ public class ToolHookBridgeTest {
             parameters.addParameter("value", "updated");
             Map<String, String> options = (Map<String, String>) parameters.getParameter("options");
             options.put("label", "edited");
+            if ("replace-context".equals(value)) {
+                return new HookedTool.Context(ctx.getRequest(), ctx.getResult());
+            }
             return "cached".equals(value) ? ctx.setResult(ToolResponse.text("cached")) : ctx;
         }
         return ctx.replaceArguments(new ToolParameters(Map.of("value", "updated")))
@@ -372,6 +376,9 @@ public class ToolHookBridgeTest {
                     new JavaResourceAdapter(null, getClass().getClassLoader());
             assertThatThrownBy(() -> runJavaToolHooks(interpreter, adapter, "deny"))
                     .hasMessageContaining("blocked");
+            assertThatThrownBy(() -> runJavaToolHooks(interpreter, adapter, "replace-context"))
+                    .hasMessageContaining("HookExecutionError")
+                    .hasMessageContaining("Hook failed for tool echo");
             assertThat(runJavaToolHooks(interpreter, adapter, "ok"))
                     .isEqualTo("updated-edited-updated-java");
             assertThat(runJavaToolHooks(interpreter, adapter, "cached"))

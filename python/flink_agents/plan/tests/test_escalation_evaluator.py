@@ -15,6 +15,7 @@
 #  See the License for the specific language governing permissions and
 # limitations under the License.
 #################################################################################
+import asyncio
 from unittest.mock import MagicMock
 from uuid import uuid4
 
@@ -34,6 +35,8 @@ from flink_agents.api.chat_models.escalation import (
     QualitySignals,
 )
 from flink_agents.api.chat_result import ChatResult
+from flink_agents.plan.chat.hooked_chat_model import HookedChatModelSetup
+from flink_agents.plan.resource.java.java_chat_model import JavaChatModelSetup
 from flink_agents.plan.routing import escalation_evaluator as evaluator
 
 
@@ -109,11 +112,26 @@ def test_repeat_check_is_scoped_to_the_turn_and_ignores_key_order():
     assert not evaluator.repeats_previous_round([previous, result], [call(x=2)])
 
 
-def test_java_candidates_skip_the_tool_checks():
-    response = answer(call())
-    ctx = context(response, tools=[])
-    assert evaluator.structural(ctx).escalate
-    assert not evaluator.structural(ctx, tools_known=False).escalate
+@pytest.mark.parametrize("hooked", [False, True])
+def test_java_candidates_skip_the_tool_checks(hooked):
+    java = MagicMock(spec=JavaChatModelSetup)
+    model = HookedChatModelSetup(java, (lambda ctx: ctx,), ()) if hooked else java
+    decision = asyncio.run(
+        evaluator.evaluate(
+            Escalation.tiers("small", "big"),
+            uuid4(),
+            "router",
+            "small",
+            0,
+            [],
+            None,
+            answer(call()),
+            model,
+            MagicMock(),
+        )
+    )
+    assert decision is None
+    java._get_tools.assert_not_called()
 
 
 def test_verifier_input_lists_prompt_arguments_without_user_text():

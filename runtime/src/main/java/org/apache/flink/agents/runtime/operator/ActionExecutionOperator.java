@@ -490,6 +490,7 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
                             WORKER_IDLE_TIMEOUT_MS);
         }
 
+        resourceCache.validateChatHookBindings();
         resourceCache.validateToolHookBindings();
 
         // Capture the wired Mem0 long-term memory, if any, so it can be plumbed into the Java

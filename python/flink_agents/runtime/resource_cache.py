@@ -27,6 +27,7 @@ from flink_agents.plan.hook import Hook
 from flink_agents.plan.resource_provider import JavaResourceProvider, ResourceProvider
 from flink_agents.plan.subagent_constants import TOOL_NAME_PREFIX
 from flink_agents.plan.tools.function_tool import FunctionTool
+from flink_agents.runtime.chat_hook_resolver import ChatHookResolver
 from flink_agents.runtime.close_utils import failure_of, first_or_logged
 from flink_agents.runtime.resource_context import ResourceContextImpl
 from flink_agents.runtime.subagent_executor import SubagentExecutor
@@ -79,6 +80,7 @@ class ResourceCache:
         self._j_resource_adapter: Any = None
         self._resource_context = ResourceContextImpl(self)
         self._tool_hook_resolver = ToolHookResolver(self, hook_bindings or [])
+        self._chat_hook_resolver = ChatHookResolver(self, hook_bindings or [])
 
     def get_java_resource_adapter(self) -> Any:
         """Return this operator's Java bridge, or None in a standalone Python runner."""
@@ -148,6 +150,8 @@ class ResourceCache:
         self._cache.setdefault(type, {})[name] = resource
         if type == ResourceType.TOOL:
             self._tool_hook_resolver.invalidate(name)
+        elif type == ResourceType.CHAT_MODEL:
+            self._chat_hook_resolver.invalidate(name)
 
     def _local_mcp_server_for_tool(self, name: str) -> str | None:
         tool = self._cache.get(ResourceType.TOOL, {}).get(name)
@@ -173,7 +177,13 @@ class ResourceCache:
         """Return the resource with the calling scope's hook chain."""
         if type == ResourceType.TOOL:
             return self._tool_hook_resolver.resolve(name)
+        if type == ResourceType.CHAT_MODEL:
+            return self._chat_hook_resolver.resolve(name)
         return self._get_resource(name, type)
+
+    def validate_chat_hooks(self) -> None:
+        """Validate bound models without opening them."""
+        self._chat_hook_resolver.validate_bindings()
 
     def validate_tool_hooks(self) -> None:
         """Check tool bindings after local MCP tools have been discovered."""
@@ -275,6 +285,7 @@ class ResourceCache:
                     failure_of(resource.close), first_failure, "resource"
                 )
         self._tool_hook_resolver.clear()
+        self._chat_hook_resolver.clear()
         self._cache.clear()
         self._subagent_executors.clear()
         first_failure = first_or_logged(

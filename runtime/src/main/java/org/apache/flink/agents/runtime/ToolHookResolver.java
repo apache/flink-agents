@@ -46,8 +46,12 @@ final class ToolHookResolver {
 
     ToolHookResolver(ResourceCache cache, List<HookBinding> hookBindings) {
         this.cache = cache;
-        this.toolBindings = List.copyOf(hookBindings);
+        this.toolBindings = new ArrayList<>();
         for (HookBinding binding : hookBindings) {
+            if (binding.getTarget().targetType() != ResourceType.TOOL) {
+                continue;
+            }
+            toolBindings.add(binding);
             String point = binding.getHookPoint();
             if (!ToolHookPoint.PRE_CALL.equals(point) && !ToolHookPoint.POST_CALL.equals(point)) {
                 throw new IllegalArgumentException(

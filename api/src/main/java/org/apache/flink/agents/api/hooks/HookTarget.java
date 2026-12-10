@@ -76,8 +76,11 @@ public final class HookTarget implements Serializable {
             @Nullable List<String> names,
             @Nullable String pattern,
             @Nullable String mcpServer) {
-        if (resourceType != ResourceType.TOOL) {
-            throw new IllegalArgumentException("Expected hook target resource_type 'tool'");
+        if (resourceType != ResourceType.TOOL && resourceType != ResourceType.CHAT_MODEL) {
+            throw new IllegalArgumentException("Expected a tool or chat model hook target");
+        }
+        if (resourceType != ResourceType.TOOL && mcpServer != null) {
+            throw new IllegalArgumentException("Only tool targets accept mcp_server");
         }
         if (names != null && (names.isEmpty() || pattern != null || mcpServer != null)) {
             throw new IllegalArgumentException(
@@ -94,6 +97,27 @@ public final class HookTarget implements Serializable {
         return resourceType.getValue();
     }
 
+    @Internal
+    public ResourceType targetType() {
+        return resourceType;
+    }
+
+    /** Select all visible chat model setups. */
+    public static HookTarget allChatModels() {
+        return new HookTarget(ResourceType.CHAT_MODEL, null, null, null);
+    }
+
+    /** Select a nonempty list of exact chat model setup names. */
+    public static HookTarget chatModels(List<String> names) {
+        return new HookTarget(
+                ResourceType.CHAT_MODEL, requireNonBlankStrings(names, FIELD_NAMES), null, null);
+    }
+
+    /** Select chat model setups whose full name matches the regular expression. */
+    public static HookTarget chatModelsMatching(String pattern) {
+        return matching(ResourceType.CHAT_MODEL, pattern, null);
+    }
+
     /** Select all visible tools, including MCP and sub-agent tools. */
     public static HookTarget allTools() {
         return new HookTarget(ResourceType.TOOL, null, null, null);
@@ -107,7 +131,7 @@ public final class HookTarget implements Serializable {
 
     /** Select tools whose full resource name matches the regular expression. */
     public static HookTarget toolsMatching(String pattern) {
-        return matchingTools(pattern, null);
+        return matching(ResourceType.TOOL, pattern, null);
     }
 
     /** Select all tools discovered from the named MCP server. */
@@ -118,16 +142,13 @@ public final class HookTarget implements Serializable {
 
     /** Select tools from the named MCP server whose full name matches the expression. */
     public static HookTarget mcpTools(String serverName, String pattern) {
-        return matchingTools(pattern, requireNonBlank(serverName, FIELD_MCP_SERVER));
+        return matching(ResourceType.TOOL, pattern, requireNonBlank(serverName, FIELD_MCP_SERVER));
     }
 
-    private static HookTarget matchingTools(String pattern, @Nullable String mcpServer) {
+    private static HookTarget matching(
+            ResourceType type, String pattern, @Nullable String mcpServer) {
         HookTarget target =
-                new HookTarget(
-                        ResourceType.TOOL,
-                        null,
-                        requireNonBlank(pattern, FIELD_PATTERN),
-                        mcpServer);
+                new HookTarget(type, null, requireNonBlank(pattern, FIELD_PATTERN), mcpServer);
         // Validate local declarations. Plans may carry another language's regex.
         target.compiledPattern();
         return target;

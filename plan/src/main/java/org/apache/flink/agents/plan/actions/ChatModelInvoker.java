@@ -26,11 +26,15 @@ import org.apache.flink.agents.api.chat.messages.TokenUsage;
 import org.apache.flink.agents.api.chat.model.BaseChatModelSetup;
 import org.apache.flink.agents.api.context.DurableCallable;
 import org.apache.flink.agents.api.context.RunnerContext;
+import org.apache.flink.agents.api.hooks.CallRejectedException;
+import org.apache.flink.agents.api.hooks.HookExecutionException;
 import org.apache.flink.agents.api.metrics.FlinkAgentsMetricGroup;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.trace.ExecutionReporter;
 import org.apache.flink.agents.api.trace.ExecutionReporters;
 import org.apache.flink.agents.api.trace.LLMExecutionMetadataKeys;
+import org.apache.flink.agents.plan.chat.HookedChatModelSetup;
+import org.apache.flink.agents.plan.exceptions.UncapturableException;
 import org.apache.flink.agents.plan.resource.python.PythonChatModelSetup;
 import org.apache.flink.agents.plan.routing.ModelRoutingResolver;
 import org.apache.flink.agents.plan.utils.CancellationUtils;
@@ -75,6 +79,7 @@ public final class ChatModelInvoker {
 
     /** JSON-serializable result of provider execution, including ordinary failures. */
     public static final class InvocationOutcome {
+        public String hookFailure;
         public ChatResult response;
         public String error;
 
@@ -86,6 +91,34 @@ public final class ChatModelInvoker {
         InvocationOutcome(ChatResult response, String error) {
             this.response = response;
             this.error = error;
+        }
+
+        private static InvocationOutcome failure(Exception error) {
+            InvocationOutcome outcome = new InvocationOutcome();
+            if (error instanceof CallRejectedException) {
+                outcome.hookFailure = "rejected";
+            } else if (error instanceof HookExecutionException) {
+                outcome.hookFailure = "hook";
+            }
+            // throwIfFailed restores the hook exception type, so store only its message and causes.
+            outcome.error =
+                    outcome.hookFailure == null
+                            ? errorText(error)
+                            : appendCauses(error, String.valueOf(error.getMessage()));
+            return outcome;
+        }
+
+        private void throwIfFailed() throws InvocationFailure {
+            if (error == null) {
+                return;
+            }
+            if ("rejected".equals(hookFailure)) {
+                throw new CallRejectedException(error);
+            }
+            if ("hook".equals(hookFailure)) {
+                throw new HookExecutionException(error, null);
+            }
+            throw new InvocationFailure(error);
         }
     }
 
@@ -138,6 +171,10 @@ public final class ChatModelInvoker {
                                 || error instanceof ModelRoutingResolver.RoutingFailure
                         ? error.getMessage()
                         : error.getClass().getName() + ": " + String.valueOf(error.getMessage());
+        return appendCauses(error, message);
+    }
+
+    private static String appendCauses(Exception error, String message) {
         // Traverse the full cause chain so that deeply nested exceptions — such as
         // a RuntimeException wrapping an SDK transport error wrapping a
         // SocketTimeoutException — carry every layer's type and message. Once
@@ -325,7 +362,10 @@ public final class ChatModelInvoker {
         // gate inside the durable call and records it with the outcome, so recovery replays it
         // instead of rendering again. A Python setup renders on the Python side.
         boolean recordRendered =
-                deferOutputSchema && !finalTurn && !(chatModel instanceof PythonChatModelSetup);
+                deferOutputSchema
+                        && !finalTurn
+                        && !(HookedChatModelSetup.unwrap(chatModel)
+                                instanceof PythonChatModelSetup);
 
         int actualRetryCount = 0;
         long totalWaitTimeMs = 0;
@@ -356,6 +396,7 @@ public final class ChatModelInvoker {
                             outcome.renderedMessages = rendered;
                             return outcome;
                         } catch (Exception e) {
+                            UncapturableException.rethrowIfPresent(e);
                             if (Thread.currentThread().isInterrupted()
                                     || CancellationUtils.isCancellation(e)) {
                                 if (CancellationUtils.isInterruption(e)) {
@@ -364,7 +405,7 @@ public final class ChatModelInvoker {
                                 throw e;
                             }
                             LOG.debug("Chat provider failed", e);
-                            return new InvocationOutcome(null, errorText(e));
+                            return InvocationOutcome.failure(e);
                         }
                     }
                 };
@@ -406,9 +447,7 @@ public final class ChatModelInvoker {
                                     initialRequestId);
                 } else {
                     try {
-                        if (outcome.error != null) {
-                            throw new InvocationFailure(outcome.error);
-                        }
+                        outcome.throwIfFailed();
                         response = outcome.response;
                         Objects.requireNonNull(response, "ChatModel returned a null response.");
                     } catch (Throwable modelError) {
@@ -481,11 +520,14 @@ public final class ChatModelInvoker {
                     }
                     throw e;
                 }
-                if (attempt < numRetries) {
+                if (attempt < numRetries
+                        && !(e instanceof CallRejectedException)
+                        && !(e instanceof HookExecutionException)) {
                     actualRetryCount = attempt + 1;
                     long waitMillis = Math.multiplyExact(retryWaitMillis, 1L << attempt);
                     LOG.warn(
-                            "Chat request {} failed with error: {}, retrying {} / {}, waiting {} ms.",
+                            "Chat request {} failed with error: {}, retrying {} / {}, waiting {}"
+                                    + " ms.",
                             initialRequestId,
                             e,
                             actualRetryCount,
@@ -610,7 +652,8 @@ public final class ChatModelInvoker {
     /** Chat calls run asynchronously when configured, except for a Python setup that cannot. */
     private static boolean chatAsync(RunnerContext ctx, BaseChatModelSetup chatModel) {
         boolean chatAsync = ctx.getConfig().get(AgentExecutionOptions.CHAT_ASYNC);
-        if ((chatModel instanceof PythonChatModelSetup) && !supportAsync()) {
+        if ((HookedChatModelSetup.unwrap(chatModel) instanceof PythonChatModelSetup)
+                && !supportAsync()) {
             return false;
         }
         return chatAsync;
@@ -659,6 +702,7 @@ public final class ChatModelInvoker {
                                             finalizeMessages, List.of(), Map.of(), outputSchema),
                                     null);
                         } catch (Exception e) {
+                            UncapturableException.rethrowIfPresent(e);
                             if (Thread.currentThread().isInterrupted()
                                     || CancellationUtils.isCancellation(e)) {
                                 if (CancellationUtils.isInterruption(e)) {
@@ -667,7 +711,7 @@ public final class ChatModelInvoker {
                                 throw e;
                             }
                             LOG.debug("Finalization provider call failed", e);
-                            return new InvocationOutcome(null, errorText(e));
+                            return InvocationOutcome.failure(e);
                         }
                     }
                 };
@@ -692,9 +736,7 @@ public final class ChatModelInvoker {
         }
         ChatResult response;
         try {
-            if (outcome.error != null) {
-                throw new InvocationFailure(outcome.error);
-            }
+            outcome.throwIfFailed();
             if (outcome.response == null) {
                 throw new InvocationFailure("ChatModel returned a null response.");
             }

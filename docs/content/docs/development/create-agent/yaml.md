@@ -416,12 +416,37 @@ agents:
         pre_hooks: [limit_range]
 ```
 
+**Binding hooks on chat model declarations**
+
+For chat models, bind hooks under `agents[].chat_model_setups`. Top-level
+setups cannot declare bindings. This example uses the `ollama_server`
+connection and sets the temperature before each chat call.
+
+```yaml
+agents:
+  - name: chat_agent
+    hooks:
+      - name: set_temperature
+        function: my_app.hooks:set_temperature
+    chat_model_setups:
+      - name: main_model
+        clazz: ollama
+        connection: ollama_server
+        model: qwen3:8b
+        pre_hooks: [set_temperature]
+```
+
+For a Java method that takes `ChatHookContext`, specify
+`parameter_types: [org.apache.flink.agents.api.hooks.ChatHookContext]`.
+
 **Binding hooks independently**
 
-Use `agents[].hook_bindings` to bind hooks without changing tool declarations.
-Each binding requires a `target` with exactly one selector, a `hook_point`
-(`pre_call` or `post_call`), and a nonempty, ordered list of hook names in
-`hooks`. This example runs `limit_range` before calls to tools from the
+Use `agents[].hook_bindings` to bind hooks without changing tool or chat model declarations.
+Each binding requires a `target` with exactly one selector, a `hook_point`,
+and a nonempty, ordered list of hook names in `hooks`. For tools, use `pre_call`
+or `post_call`. For chat model setups, use `pre_chat` or `post_chat`.
+
+This example runs `limit_range` before calls to tools from the
 `my_mcp` server whose names start with `search_`.
 
 ```yaml
@@ -440,9 +465,13 @@ agents:
 | `{tools_matching: "search_.*"}` | Tools whose full names match the regular expression |
 | `{mcp_tools: {server: my_mcp}}` | All tools from the named MCP server |
 | `{mcp_tools: {server: my_mcp, pattern: "search_.*"}}` | Tools from that server whose full names match the regular expression |
+| `{chat_models: "*"}` | All visible chat model setups |
+| `{chat_models: [main_model]}` | Chat model setups with the specified names |
+| `{chat_models_matching: "support_.*"}` | Chat model setups whose full names match the regular expression |
 
 For hook signatures, execution order, and examples, see
-[Tool call hooks]({{< ref "docs/development/calling-llms/hooks#tool-call-hooks" >}}).
+[Tool call hooks]({{< ref "docs/development/calling-llms/hooks#tool-call-hooks" >}})
+and [Chat model hooks]({{< ref "docs/development/calling-llms/hooks#chat-model-hooks" >}}).
 
 #### Actions
 

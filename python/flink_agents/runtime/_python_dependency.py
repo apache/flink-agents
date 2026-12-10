@@ -182,7 +182,7 @@ def _clear_python_function_caches() -> None:
 
     bridge = sys.modules.get("flink_agents.runtime.python_java_utils")
     if bridge is not None:
-        bridge.clear_compiled_tool_caches()
+        bridge.clear_compiled_function_caches()
 
 
 def _evict_modules_from_generation(generation: str) -> None:

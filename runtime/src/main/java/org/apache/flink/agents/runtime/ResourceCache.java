@@ -72,6 +72,7 @@ public class ResourceCache implements AutoCloseable {
     private final ResourceContextImpl resourceContext;
     private final ResourceCache parent;
     private final ToolHookResolver toolHookResolver;
+    private final ChatHookResolver chatHookResolver;
     private final ClassLoader userClassLoader;
 
     /**
@@ -183,6 +184,7 @@ public class ResourceCache implements AutoCloseable {
         }
 
         this.toolHookResolver = new ToolHookResolver(this, hookBindings);
+        this.chatHookResolver = new ChatHookResolver(this, hookBindings);
         this.resourceContext =
                 new ResourceContextImpl(
                         (name, type) -> {
@@ -246,6 +248,11 @@ public class ResourceCache implements AutoCloseable {
     /** Validate tool hook bindings after dynamic tools are visible, without opening tools. */
     public void validateToolHookBindings() {
         toolHookResolver.validateBindings();
+    }
+
+    /** Validate chat hook bindings without opening the models. */
+    public void validateChatHookBindings() {
+        chatHookResolver.validateBindings();
     }
 
     public ResourceContextImpl getResourceContext() {
@@ -332,10 +339,13 @@ public class ResourceCache implements AutoCloseable {
      * @throws Exception if the resource cannot be found or created
      */
     public synchronized Resource getResource(String name, ResourceType type) throws Exception {
-        if (type != ResourceType.TOOL) {
-            return resolveResource(name, type);
+        if (type == ResourceType.TOOL) {
+            return toolHookResolver.resolve(name);
         }
-        return toolHookResolver.resolve(name);
+        if (type == ResourceType.CHAT_MODEL) {
+            return chatHookResolver.resolve(name);
+        }
+        return resolveResource(name, type);
     }
 
     Resource resolveResource(String name, ResourceType type) throws Exception {
@@ -422,6 +432,8 @@ public class ResourceCache implements AutoCloseable {
         cache.computeIfAbsent(type, k -> new ConcurrentHashMap<>()).put(name, resource);
         if (type == ResourceType.TOOL) {
             toolHookResolver.invalidate(name);
+        } else if (type == ResourceType.CHAT_MODEL) {
+            chatHookResolver.invalidate(name);
         }
     }
 
@@ -528,6 +540,7 @@ public class ResourceCache implements AutoCloseable {
             }
         }
         toolHookResolver.clear();
+        chatHookResolver.clear();
         cache.clear();
         subagentExecutors.clear();
         try {

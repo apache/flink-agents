@@ -164,6 +164,20 @@ _Name = Annotated[str, Field(pattern=r"\S")]
 
 
 @internal
+class ChatModelSetupSpec(DescriptorSpec):
+    """A model setup with agent-scoped hook bindings."""
+
+    pre_hooks: List[_Name] = Field(
+        default_factory=list,
+        json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0)),
+    )
+    post_hooks: List[_Name] = Field(
+        default_factory=list,
+        json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0)),
+    )
+
+
+@internal
 class ToolSpec(BaseModel):
     """Points ``function:`` at a callable tool.
 
@@ -387,6 +401,20 @@ class _MatchingTools(BaseModel, frozen=True, extra="forbid"):
     tools_matching: _Name
 
 
+class _ChatModels(BaseModel, frozen=True, extra="forbid"):
+    model_config = ConfigDict(
+        json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0))
+    )
+    chat_models: Literal["*"] | Annotated[tuple[_Name, ...], Field(min_length=1)]
+
+
+class _MatchingChatModels(BaseModel, frozen=True, extra="forbid"):
+    model_config = ConfigDict(
+        json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0))
+    )
+    chat_models_matching: _Name
+
+
 class _McpToolsByServer(BaseModel, frozen=True, extra="forbid"):
     model_config = ConfigDict(
         json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0))
@@ -406,7 +434,10 @@ class _McpTools(BaseModel, frozen=True, extra="forbid"):
 
 
 @internal
-class HookTargetSpec(RootModel[_Tools | _MatchingTools | _McpTools], frozen=True):
+class HookTargetSpec(
+    RootModel[_Tools | _MatchingTools | _McpTools | _ChatModels | _MatchingChatModels],
+    frozen=True,
+):
     """A single YAML selector for a hook binding."""
 
     model_config = ConfigDict(
@@ -422,6 +453,17 @@ class HookTargetSpec(RootModel[_Tools | _MatchingTools | _McpTools], frozen=True
                 HookTarget.all_tools()
                 if names == "*"
                 else HookTarget.tools(list(names))
+            )
+        elif isinstance(self.root, _ChatModels):
+            names = self.root.chat_models
+            self._target = (
+                HookTarget.all_chat_models()
+                if names == "*"
+                else HookTarget.chat_models(list(names))
+            )
+        elif isinstance(self.root, _MatchingChatModels):
+            self._target = HookTarget.chat_models_matching(
+                self.root.chat_models_matching
             )
         elif isinstance(self.root, _MatchingTools):
             self._target = HookTarget.tools_matching(self.root.tools_matching)
@@ -439,14 +481,22 @@ class HookTargetSpec(RootModel[_Tools | _MatchingTools | _McpTools], frozen=True
 
 @internal
 class HookBindingSpec(BaseModel, extra="forbid"):
-    """Agent-scoped hooks for a tool selection."""
+    """Agent-scoped hooks for a resource selection."""
 
     model_config = ConfigDict(
         json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0))
     )
     target: HookTargetSpec
-    hook_point: Literal["pre_call", "post_call"]
+    hook_point: Literal["pre_call", "post_call", "pre_chat", "post_chat"]
     hooks: tuple[_Name, ...] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _validate_point(self) -> "HookBindingSpec":
+        chat = isinstance(self.target.root, _ChatModels | _MatchingChatModels)
+        if chat != (self.hook_point in ("pre_chat", "post_chat")):
+            msg = "Hook point does not match the selected resource type"
+            raise ValueError(msg)
+        return self
 
 
 @internal
@@ -478,7 +528,7 @@ class AgentSpec(BaseModel):
     actions: List[ActionSpec | str] = Field(default_factory=list)
 
     chat_model_connections: List[DescriptorSpec] = Field(default_factory=list)
-    chat_model_setups: List[DescriptorSpec] = Field(default_factory=list)
+    chat_model_setups: List[ChatModelSetupSpec] = Field(default_factory=list)
     decision_model_connections: List[DescriptorSpec] = Field(
         default_factory=list,
         json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0)),
@@ -558,7 +608,19 @@ class YamlAgentsDocument(BaseModel):
     actions: List[ActionSpec] = Field(default_factory=list)
 
     chat_model_connections: List[DescriptorSpec] = Field(default_factory=list)
-    chat_model_setups: List[DescriptorSpec] = Field(default_factory=list)
+    chat_model_setups: List[
+        Annotated[
+            ChatModelSetupSpec,
+            Field(
+                json_schema_extra={
+                    "properties": {
+                        "pre_hooks": {"maxItems": 0},
+                        "post_hooks": {"maxItems": 0},
+                    }
+                }
+            ),
+        ]
+    ] = Field(default_factory=list)
     decision_model_connections: List[DescriptorSpec] = Field(
         default_factory=list,
         json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0)),
@@ -604,6 +666,17 @@ class YamlAgentsDocument(BaseModel):
                 msg = f"Top-level tool '{tool.name}' cannot bind hooks. Declare the binding on the agent."
                 raise ValueError(msg)
         return tools
+
+    @field_validator("chat_model_setups")
+    @classmethod
+    def _validate_shared_chat_hooks(
+        cls, setups: List[ChatModelSetupSpec]
+    ) -> List[ChatModelSetupSpec]:
+        for setup in setups:
+            if setup.pre_hooks or setup.post_hooks:
+                msg = f"Top-level model '{setup.name}' cannot bind hooks. Declare the binding on the agent."
+                raise ValueError(msg)
+        return setups
 
 
 # Apply these lifecycles only to the YAML export. Shared models and enums

@@ -20,13 +20,15 @@
 import re
 from abc import ABC, abstractmethod
 from collections.abc import Mapping, MutableMapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cached_property
 from typing import Annotated, Any, Callable, TypeVar
 
 from pydantic import BaseModel, Field, field_validator
 
 from flink_agents.api.api_versions import V1_0_0
+from flink_agents.api.chat_message import ChatMessage
+from flink_agents.api.chat_result import ChatResult
 from flink_agents.api.function import (
     JavaFunction,
     PythonFunction,
@@ -154,6 +156,24 @@ class HookTarget(BaseModel, frozen=True, extra="forbid"):
     mcp_server: _Name | None = Field(default=None, exclude_if=lambda v: v is None)
 
     @classmethod
+    def all_chat_models(cls) -> "HookTarget":
+        """Select all visible chat model setups."""
+        return cls(resource_type=ResourceType.CHAT_MODEL)
+
+    @classmethod
+    def chat_models(cls, names: list[str]) -> "HookTarget":
+        """Select a nonempty list of exact chat model setup names."""
+        if names is None:
+            msg = "Expected a list of chat model names"
+            raise ValueError(msg)
+        return cls(resource_type=ResourceType.CHAT_MODEL, names=names)
+
+    @classmethod
+    def chat_models_matching(cls, pattern: str) -> "HookTarget":
+        """Select chat model setups whose full name matches the regular expression."""
+        return cls._matching(ResourceType.CHAT_MODEL, pattern)
+
+    @classmethod
     def all_tools(cls) -> "HookTarget":
         """Select all visible tools, including MCP and sub-agent tools."""
         return cls(resource_type=ResourceType.TOOL)
@@ -169,10 +189,7 @@ class HookTarget(BaseModel, frozen=True, extra="forbid"):
     @classmethod
     def tools_matching(cls, pattern: str) -> "HookTarget":
         """Select tools whose full resource name matches the regular expression."""
-        if pattern is None:
-            msg = "Expected a tool name pattern"
-            raise ValueError(msg)
-        return cls._matching_tools(pattern, None)
+        return cls._matching(ResourceType.TOOL, pattern)
 
     @classmethod
     def mcp_tools(cls, server_name: str, pattern: str | None = None) -> "HookTarget":
@@ -182,12 +199,17 @@ class HookTarget(BaseModel, frozen=True, extra="forbid"):
             raise ValueError(msg)
         if pattern is None:
             return cls(resource_type=ResourceType.TOOL, mcp_server=server_name)
-        return cls._matching_tools(pattern, server_name)
+        return cls._matching(ResourceType.TOOL, pattern, server_name)
 
     @classmethod
-    def _matching_tools(cls, pattern: str, server_name: str | None) -> "HookTarget":
+    def _matching(
+        cls, resource_type: ResourceType, pattern: str, server_name: str | None = None
+    ) -> "HookTarget":
+        if pattern is None:
+            msg = "Expected a resource name pattern"
+            raise ValueError(msg)
         target = cls(
-            resource_type=ResourceType.TOOL, mcp_server=server_name, pattern=pattern
+            resource_type=resource_type, mcp_server=server_name, pattern=pattern
         )
         # Validate local declarations. Plans may carry another language's regex.
         _ = target._compiled_pattern
@@ -196,13 +218,16 @@ class HookTarget(BaseModel, frozen=True, extra="forbid"):
     @internal
     def model_post_init(self, context: Any) -> None:
         """Validate the structure of the selection."""
-        if self.resource_type != ResourceType.TOOL:
-            msg = "Expected hook target resource_type 'tool'"
+        if self.resource_type not in (ResourceType.TOOL, ResourceType.CHAT_MODEL):
+            msg = "Expected a tool or chat model hook target"
+            raise ValueError(msg)
+        if self.resource_type != ResourceType.TOOL and self.mcp_server is not None:
+            msg = "Only tool targets accept mcp_server"
             raise ValueError(msg)
         if self.names is not None and (
             self.pattern is not None or self.mcp_server is not None
         ):
-            msg = "Tool names cannot be combined with pattern or mcp_server"
+            msg = "Resource names cannot be combined with pattern or mcp_server"
             raise ValueError(msg)
 
     @cached_property
@@ -212,7 +237,9 @@ class HookTarget(BaseModel, frozen=True, extra="forbid"):
         try:
             return re.compile(self.pattern)
         except re.error as e:
-            msg = f"Invalid tool name pattern '{self.pattern}': {e}"
+            msg = (
+                f"Invalid {self.resource_type.value} name pattern '{self.pattern}': {e}"
+            )
             raise ValueError(msg) from e
 
     def _matches(self, name: str, mcp_server_name: str | None) -> bool:
@@ -253,3 +280,92 @@ class HookBinding(BaseModel, frozen=True, extra="forbid"):
         return value
 
     _validate_hooks = field_validator("hooks", mode="before")(_hook_names)
+
+
+@experimental(since=V1_0_0)
+class ChatHookPoint:
+    """Hook points surrounding one setup.chat invocation."""
+
+    PRE_CHAT = "pre_chat"
+    POST_CHAT = "post_chat"
+
+
+@experimental(since=V1_0_0)
+@dataclass(frozen=True)
+class ChatCallArguments:
+    """Chat arguments that a pre-hook can replace."""
+
+    messages: Sequence[ChatMessage]
+    prompt_args: MutableMapping[str, Any] | None = None
+    model_params: MutableMapping[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        """Reject incompatible or incorrectly typed request arguments."""
+        if not isinstance(self.messages, Sequence) or any(
+            not isinstance(message, ChatMessage) for message in self.messages
+        ):
+            msg = "Chat hook messages must contain ChatMessage values"
+            raise TypeError(msg)
+        if self.prompt_args is not None and not isinstance(self.prompt_args, Mapping):
+            msg = "Chat hook prompt_args must be a mapping"
+            raise TypeError(msg)
+        self._validate_model_params()
+
+    def _validate_model_params(self) -> None:
+        if not isinstance(self.model_params, Mapping):
+            msg = "Chat hook model_params must be a mapping"
+            raise TypeError(msg)
+        for name in ("messages", "prompt_args", "tools", "output_schema"):
+            if name in self.model_params:
+                msg = f"Chat hook model_params cannot contain {name}"
+                raise ValueError(msg)
+
+
+@experimental(since=V1_0_0)
+@dataclass(frozen=True)
+class ChatCallRequest:
+    """The configured model or deployment identifier, if any, and call arguments."""
+
+    model_name: str | None
+    arguments: ChatCallArguments
+
+    def __post_init__(self) -> None:
+        """Validate the setup identifier and call arguments."""
+        if self.model_name is not None and (
+            not isinstance(self.model_name, str) or not self.model_name.strip()
+        ):
+            msg = "Chat hook model_name must not be blank"
+            raise ValueError(msg)
+        if not isinstance(self.arguments, ChatCallArguments):
+            msg = "Chat hooks require ChatCallArguments"
+            raise TypeError(msg)
+
+
+@experimental(since=V1_0_0)
+class ChatHookContext(HookContext, ABC):
+    """Mutable context for one model call. Return the supplied context from the hook.
+
+    Post-hooks may only replace the result.
+    """
+
+    @property
+    @abstractmethod
+    def request(self) -> ChatCallRequest:
+        """The current request, including the fixed model name."""
+
+    @property
+    @abstractmethod
+    def result(self) -> ChatResult | None:
+        """The current result, or None before a result is supplied."""
+
+    @abstractmethod
+    def replace_arguments(self, arguments: ChatCallArguments) -> "ChatHookContext":
+        """Replace all arguments before calling the same setup."""
+
+    @abstractmethod
+    def set_result(self, result: ChatResult) -> "ChatHookContext":
+        """Supply a result or replace the current result."""
+
+    @abstractmethod
+    def reject_chat_call(self, reason: str) -> "ChatHookContext":
+        """Reject before execution, skipping all remaining hooks."""

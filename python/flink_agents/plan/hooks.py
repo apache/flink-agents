@@ -15,18 +15,41 @@
 #  See the License for the specific language governing permissions and
 # limitations under the License.
 #################################################################################
-"""Internal tool hook context and result validation."""
+"""Internal hook contexts and result validation."""
 
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any
 
-from flink_agents.api.hooks import HookExecutionError, ToolCallRequest, ToolHookContext
+from pydantic import ConfigDict, JsonValue, TypeAdapter
+
+from flink_agents.api.chat_result import ChatResult
+from flink_agents.api.hooks import (
+    ChatCallArguments,
+    ChatCallRequest,
+    ChatHookContext,
+    HookContext,
+    HookExecutionError,
+    ToolCallRequest,
+    ToolHookContext,
+)
 from flink_agents.api.tools.tool_response import ToolResponse
 
+_JSON_ARGUMENTS = TypeAdapter(
+    dict[str, JsonValue],
+    config=ConfigDict(strict=True, allow_inf_nan=False, hide_input_in_errors=True),
+)
 
-def _validate_hook_output(ctx: ToolHookContext, returned: ToolHookContext) -> None:
+
+def _copy_json_arguments(arguments: dict[str, Any]) -> dict[str, Any]:
+    """Validate and copy the JSON values in a hook request."""
+    return _JSON_ARGUMENTS.validate_python(arguments)
+
+
+def _validate_hook_output(ctx: HookContext, returned: HookContext) -> None:
     if returned is not ctx:
-        msg = "A tool hook must return the supplied context"
+        kind = "tool" if isinstance(ctx, ToolHookContext) else "chat"
+        msg = f"A {kind} hook must return the supplied context"
         raise HookExecutionError(msg)
 
 
@@ -84,6 +107,69 @@ class _ToolHookContext(ToolHookContext):
             raise ValueError(msg)
         if not isinstance(reason, str):
             msg = "Tool call rejection reason must be a string"
+            raise TypeError(msg)
+        self._rejection = reason
+        return self
+
+
+class _ChatHookContext(ChatHookContext):
+    """Mutable state for one chat hook invocation."""
+
+    def __init__(
+        self,
+        request: ChatCallRequest,
+        result: ChatResult | None = None,
+        rejection: str | None = None,
+    ) -> None:
+        self._request = request
+        self._result = result
+        self._rejection = rejection
+
+    @property
+    def request(self) -> ChatCallRequest:
+        return self._request
+
+    @property
+    def result(self) -> ChatResult | None:
+        return self._result
+
+    def _check_not_rejected(self) -> None:
+        if self._rejection is not None:
+            msg = "Chat call has already been rejected"
+            raise ValueError(msg)
+
+    def replace_arguments(self, arguments: ChatCallArguments) -> "ChatHookContext":
+        """Replace all arguments before calling the same setup."""
+        self._check_not_rejected()
+        if self.result is not None:
+            msg = "Can only replace arguments before calling the model"
+            raise ValueError(msg)
+        prompt_args = arguments.prompt_args
+        updated = replace(
+            arguments,
+            prompt_args=None if prompt_args is None else dict(prompt_args),
+            model_params=dict(arguments.model_params),
+        )
+        self._request = ChatCallRequest(self.request.model_name, updated)
+        return self
+
+    def set_result(self, result: ChatResult) -> "ChatHookContext":
+        """Supply a result or replace the current result."""
+        self._check_not_rejected()
+        if not isinstance(result, ChatResult):
+            msg = "Chat hooks require a ChatResult"
+            raise TypeError(msg)
+        self._result = result
+        return self
+
+    def reject_chat_call(self, reason: str) -> "ChatHookContext":
+        """Reject before execution, skipping all remaining hooks."""
+        self._check_not_rejected()
+        if self.result is not None:
+            msg = "Cannot reject a completed model call"
+            raise ValueError(msg)
+        if not isinstance(reason, str):
+            msg = "Model call rejection reason must be a string"
             raise TypeError(msg)
         self._rejection = reason
         return self

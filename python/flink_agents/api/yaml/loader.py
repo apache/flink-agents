@@ -36,7 +36,7 @@ from flink_agents.api.function import (
     JavaFunction,
     PythonFunction,
 )
-from flink_agents.api.hooks import Hook, HookTarget, ToolHookPoint
+from flink_agents.api.hooks import ChatHookPoint, Hook, HookTarget, ToolHookPoint
 from flink_agents.api.prompts.prompt import Prompt
 from flink_agents.api.resource import (
     JavaResourceDescriptor,
@@ -319,6 +319,14 @@ def _build_agent(agent_spec: AgentSpec) -> Agent:
     for attr in _DESCRIPTOR_TYPES:
         descriptors = getattr(agent_spec, attr)
         _add_descriptors_to_agent(agent, attr, descriptors)
+    for setup in agent_spec.chat_model_setups:
+        for point, hooks in (
+            (ChatHookPoint.PRE_CHAT, setup.pre_hooks),
+            (ChatHookPoint.POST_CHAT, setup.post_hooks),
+        ):
+            agent.add_hooks(
+                HookTarget.chat_models([setup.name]), hook_point=point, hooks=hooks
+            )
     for tool_spec in agent_spec.tools:
         agent.add_resource(
             tool_spec.name,

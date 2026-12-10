@@ -35,6 +35,7 @@ import org.apache.flink.agents.api.chat.messages.MessageRole;
 import org.apache.flink.agents.api.chat.messages.TextBlock;
 import org.apache.flink.agents.api.chat.messages.UrlSource;
 import org.apache.flink.agents.api.chat.messages.VideoBlock;
+import org.apache.flink.agents.api.hooks.ChatHookPoint;
 import org.apache.flink.agents.api.hooks.ToolHookPoint;
 import org.apache.flink.agents.api.tools.ToolParameterInjection;
 import org.apache.flink.agents.api.tools.ToolParameterSource;
@@ -91,6 +92,7 @@ class SchemaParityTest {
         m.put("HookBindingSpec", HookBindingSpec.class);
         m.put("HookSpec", HookSpec.class);
         m.put("DescriptorSpec", DescriptorSpec.class);
+        m.put("ChatModelSetupSpec", ChatModelSetupSpec.class);
         m.put("InternalSubagentSpec", InternalSubagentSpec.class);
         m.put("PromptMessage", PromptMessage.class);
         m.put("PromptSpec", PromptSpec.class);
@@ -133,6 +135,8 @@ class SchemaParityTest {
     private static final Map<String, Set<String>> HOOK_TARGET_FIELDS =
             Map.of(
                     "_Tools", Set.of("tools"),
+                    "_ChatModels", Set.of("chat_models"),
+                    "_MatchingChatModels", Set.of("chat_models_matching"),
                     "_MatchingTools", Set.of("tools_matching"),
                     "_McpTools", Set.of("mcp_tools"),
                     "_McpToolsByServer", Set.of("server"),
@@ -152,7 +156,11 @@ class SchemaParityTest {
             if ("HookTargetSpec".equals(name)) {
                 assertThat(def.path("anyOf").findValuesAsText("$ref"))
                         .containsExactlyInAnyOrder(
-                                "#/$defs/_Tools", "#/$defs/_MatchingTools", "#/$defs/_McpTools");
+                                "#/$defs/_Tools",
+                                "#/$defs/_MatchingTools",
+                                "#/$defs/_McpTools",
+                                "#/$defs/_ChatModels",
+                                "#/$defs/_MatchingChatModels");
                 continue;
             }
             if (HOOK_TARGET_FIELDS.containsKey(name)) {
@@ -358,7 +366,11 @@ class SchemaParityTest {
                 assertThat(schema.path("enum"))
                         .as(path)
                         .extracting(JsonNode::asText)
-                        .containsExactlyInAnyOrder(ToolHookPoint.PRE_CALL, ToolHookPoint.POST_CALL);
+                        .containsExactlyInAnyOrder(
+                                ToolHookPoint.PRE_CALL,
+                                ToolHookPoint.POST_CALL,
+                                ChatHookPoint.PRE_CHAT,
+                                ChatHookPoint.POST_CHAT);
             }
         } else if (raw == JsonNode.class) {
             assertJsonNodeWireType(path, schema);
