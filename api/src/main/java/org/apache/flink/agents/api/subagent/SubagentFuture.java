@@ -18,17 +18,22 @@
 
 package org.apache.flink.agents.api.subagent;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
+import org.apache.flink.agents.api.annotation.Internal;
 import org.apache.flink.agents.api.context.AsyncFuture;
 
 /**
  * Handle for one sub-agent invocation, identified by the {@code (sessionId, callId)} pair that keys
  * the invocation.
  */
+@Experimental(since = ApiVersions.V1_0_0)
 public abstract class SubagentFuture implements AsyncFuture<SubagentResult> {
 
     private final String sessionId;
     private final String callId;
 
+    @Internal
     protected SubagentFuture(String sessionId, String callId) {
         this.sessionId = sessionId;
         this.callId = callId;

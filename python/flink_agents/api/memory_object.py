@@ -21,6 +21,9 @@ from typing import TYPE_CHECKING, Any, Dict, List, Union
 
 from pydantic import BaseModel
 
+from flink_agents.api.api_versions import V1_0_0
+from flink_agents.api.stability import internal, stable
+
 if TYPE_CHECKING:
     from flink_agents.api.memory_reference import MemoryRef
 
@@ -33,6 +36,7 @@ if TYPE_CHECKING:
 _CHECKPOINT_STABLE_SCALARS = (bool, int, float, str, bytes)
 
 
+@internal
 def validate_memory_value(path: str, value: Any) -> None:
     """Reject memory values that are not recursively checkpoint-stable.
 
@@ -88,6 +92,7 @@ def _validate(value: Any, where: str) -> None:
     raise TypeError(msg)
 
 
+@stable(since=V1_0_0)
 class MemoryType(Enum):
     """Memory types based on MemoryObject."""
 
@@ -95,6 +100,7 @@ class MemoryType(Enum):
     SHORT_TERM = "short_term"
 
 
+@stable(since=V1_0_0)
 class MemoryObject(BaseModel, ABC):
     """Representation of an object in the short-term memory.
 

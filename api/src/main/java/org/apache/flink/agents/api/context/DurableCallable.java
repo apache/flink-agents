@@ -17,6 +17,10 @@
  */
 package org.apache.flink.agents.api.context;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
+import org.apache.flink.agents.api.annotation.Stable;
+
 import javax.annotation.Nullable;
 
 import java.util.concurrent.Callable;
@@ -30,6 +34,7 @@ import java.util.concurrent.Callable;
  *
  * @param <T> the type of the result
  */
+@Stable(since = ApiVersions.V1_0_0)
 public interface DurableCallable<T> {
 
     /**
@@ -71,6 +76,7 @@ public interface DurableCallable<T> {
      *       runtime persists and replays that recovered failure.
      * </ul>
      */
+    @Experimental(since = ApiVersions.V1_0_0)
     default @Nullable Callable<T> reconciler() {
         return null;
     }

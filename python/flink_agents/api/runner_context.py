@@ -19,9 +19,10 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import Enum
-from typing import TYPE_CHECKING, Any, Callable, Dict, Generic, TypeVar
+from typing import TYPE_CHECKING, Annotated, Any, Callable, Dict, Generic, TypeVar
 
 from flink_agents.api.agents.types import OutputSchema
+from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.chat_message import ChatMessage
 from flink_agents.api.chat_result import ChatResult
 from flink_agents.api.configuration import ReadableConfiguration
@@ -30,6 +31,7 @@ from flink_agents.api.memory.long_term_memory import BaseLongTermMemory
 from flink_agents.api.metric_group import MetricGroup
 from flink_agents.api.react_loop_budget import ReActLoopBudget
 from flink_agents.api.resource import Resource, ResourceType
+from flink_agents.api.stability import Experimental, experimental, internal, stable
 
 __all__ = [
     "AsyncFuture",
@@ -46,6 +48,7 @@ if TYPE_CHECKING:
     from flink_agents.api.subagent import SubagentFuture, SubagentSetup
 
 
+@experimental(since=V1_0_0)
 class TimerMode(Enum):
     """Control how a delayed Event is executed relative to the current agent run.
 
@@ -63,6 +66,7 @@ class TimerMode(Enum):
     CURRENT_RUN_WAIT_FOR_TRIGGER = "current_run_wait_for_trigger"
 
 
+@stable(since=V1_0_0)
 @dataclass(frozen=True)
 class Outcome:
     """Result or failure for one asynchronous batch entry."""
@@ -89,6 +93,7 @@ class Outcome:
         return self.error is not None
 
 
+@stable(since=V1_0_0)
 class AsyncFuture(ABC, Generic[T]):
     """A runtime-managed call handle, awaited without an asyncio event loop.
 
@@ -103,6 +108,7 @@ class AsyncFuture(ABC, Generic[T]):
     These handles do not participate in standard asyncio composition.
     """
 
+    @internal
     def __init__(self) -> None:
         """Initialize an unresolved async future."""
         self._done = False
@@ -160,6 +166,7 @@ class AsyncFuture(ABC, Generic[T]):
         """Resolve this future and return a generator consumed by ``__await__``."""
 
 
+@stable(since=V1_0_0)
 class DurableFuture(AsyncFuture[T]):
     """An AsyncFuture with durable result persistence and recovery replay.
 
@@ -169,6 +176,7 @@ class DurableFuture(AsyncFuture[T]):
     """
 
 
+@stable(since=V1_0_0)
 class RunnerContext(ABC):
     """Abstract base class providing context for agent execution.
 
@@ -192,6 +200,7 @@ class RunnerContext(ABC):
     def has_resource(self, name: str, type: ResourceType) -> bool:
         """Whether a resource is declared, without constructing or opening it."""
 
+    @experimental(since=V1_0_0)
     @abstractmethod
     def register_timer(
         self, timer_id: str, delay: timedelta, event: Event, mode: TimerMode
@@ -219,6 +228,7 @@ class RunnerContext(ABC):
                 TRIGGER_AFTER_CURRENT_RUN mode.
         """
 
+    @experimental(since=V1_0_0)
     @abstractmethod
     def register_timer_at(
         self, timer_id: str, deadline: datetime, event: Event, mode: TimerMode
@@ -235,6 +245,7 @@ class RunnerContext(ABC):
                 TRIGGER_AFTER_CURRENT_RUN mode.
         """
 
+    @experimental(since=V1_0_0)
     @abstractmethod
     def register_event_time_timer(
         self, timer_id: str, timestamp: datetime, event: Event
@@ -250,6 +261,7 @@ class RunnerContext(ABC):
         forwarded watermark produce late data.
         """
 
+    @experimental(since=V1_0_0)
     @abstractmethod
     def cancel_timer(self, timer_id: str) -> None:
         """Cancel at completion; ignore absent IDs and already delivered Events."""
@@ -383,7 +395,9 @@ class RunnerContext(ABC):
         self,
         func: Callable[[Any], Any],
         *args: Any,
-        reconciler: Callable[[], Any] | None = None,
+        reconciler: Annotated[
+            Callable[[], Any] | None, Experimental(since=V1_0_0)
+        ] = None,
         durable_id: str | None = None,
         **kwargs: Any,
     ) -> Any:
@@ -447,7 +461,9 @@ class RunnerContext(ABC):
         self,
         func: Callable[[Any], Any],
         *args: Any,
-        reconciler: Callable[[], Any] | None = None,
+        reconciler: Annotated[
+            Callable[[], Any] | None, Experimental(since=V1_0_0)
+        ] = None,
         durable_id: str | None = None,
         **kwargs: Any,
     ) -> "DurableFuture[Any]":
@@ -508,6 +524,7 @@ class RunnerContext(ABC):
             An awaitable object that yields the function result when awaited.
         """
 
+    @experimental(since=V1_0_0)
     @abstractmethod
     def gather(self, *futures: "AsyncFuture[Any]") -> "AsyncFuture[list[Outcome]]":
         """Compose ordinary, durable, Chat and built-in subagent calls into one batch.
@@ -534,6 +551,7 @@ class RunnerContext(ABC):
         their recorded state instead of replaying the timeout.
         """
 
+    @experimental(since=V1_0_0)
     @abstractmethod
     def chat(
         self,
@@ -572,6 +590,7 @@ class RunnerContext(ABC):
             The configuration for flink agents.
         """
 
+    @internal
     @abstractmethod
     async def submit_subagent(
         self,
@@ -586,6 +605,7 @@ class RunnerContext(ABC):
         allocated by the runtime; a call ID requires a session ID.
         """
 
+    @internal
     @abstractmethod
     def close(self) -> None:
         """Clean up the resources."""

@@ -17,9 +17,12 @@
  */
 package org.apache.flink.agents.api.memory;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Stable;
 import org.apache.flink.agents.api.configuration.ConfigOption;
 
 /** Config options for long-term memory. */
+@Stable(since = ApiVersions.V1_0_0)
 public class LongTermMemoryOptions {
 
     /** Configure all three options to enable Mem0-based long-term memory. */

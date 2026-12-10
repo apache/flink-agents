@@ -17,6 +17,9 @@
  */
 package org.apache.flink.agents.api.context;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Stable;
+
 /**
  * A handle for a deferred call with durable execution and recovery support.
  *
@@ -30,4 +33,5 @@ package org.apache.flink.agents.api.context;
  *
  * @param <T> the result type
  */
+@Stable(since = ApiVersions.V1_0_0)
 public interface DurableFuture<T> extends AsyncFuture<T> {}
