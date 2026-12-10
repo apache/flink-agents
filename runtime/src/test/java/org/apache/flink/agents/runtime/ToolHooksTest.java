@@ -40,6 +40,7 @@ import org.apache.flink.agents.plan.AgentPlan;
 import org.apache.flink.agents.plan.subagent.SubagentConstants;
 import org.apache.flink.agents.plan.tools.AsyncTool;
 import org.apache.flink.agents.plan.tools.FunctionTool;
+import org.apache.flink.agents.plan.tools.HookedTool;
 import org.apache.flink.agents.plan.tools.ToolCallContext;
 import org.apache.flink.agents.runtime.python.utils.JavaResourceAdapter;
 import org.junit.jupiter.api.Test;
@@ -47,12 +48,16 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.function.UnaryOperator;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 public class ToolHooksTest {
@@ -98,6 +103,84 @@ public class ToolHooksTest {
 
     private static ToolParameters args(String query) {
         return new ToolParameters(Map.of("query", query));
+    }
+
+    @Test
+    void postHooksSeeIndependentSnapshotsOfEffectiveArguments() {
+        Tool raw = mock(Tool.class);
+        when(raw.getMetadata()).thenReturn(new ToolMetadata("search", "Search", "{}"));
+        List<String> regions = new ArrayList<>();
+        ToolParameters original = new ToolParameters(Map.of("filters", Map.of("regions", regions)));
+        when(raw.call(original))
+                .thenAnswer(
+                        invocation -> {
+                            assertThat(regions).containsExactly("effective");
+                            regions.add("tool");
+                            return ToolResponse.text("executed");
+                        });
+        Tool wrapped =
+                new HookedTool(
+                        "search",
+                        raw,
+                        List.of(
+                                ctx -> {
+                                    regions.add("effective");
+                                    return ctx;
+                                }),
+                        List.of(
+                                ctx -> {
+                                    ToolParameters params = ctx.getRequest().getParameters();
+                                    Map<String, List<String>> filters =
+                                            params.getParameter("filters", Map.class);
+                                    assertThat(filters.get("regions")).containsExactly("effective");
+                                    filters.get("regions").add("first");
+                                    params.addParameter("filters", "replacement");
+                                    assertThat(ctx.getResult().getText()).isEqualTo("executed");
+                                    return ctx.withResult(ToolResponse.text("updated"));
+                                },
+                                ctx -> {
+                                    assertThat(
+                                                    ctx.getRequest()
+                                                            .getParameters()
+                                                            .getParameter("filters"))
+                                            .isEqualTo(Map.of("regions", List.of("effective")));
+                                    return ctx;
+                                }));
+        assertThat(wrapped.call(original).getText()).isEqualTo("updated");
+        assertThat(regions).containsExactly("effective", "tool");
+    }
+
+    @Test
+    void onlyPostHooksRequireJsonBeforeExecution() {
+        Tool raw = mock(Tool.class);
+        when(raw.getMetadata()).thenReturn(new ToolMetadata("search", "Search", "{}"));
+        ToolResponse result = ToolResponse.text("ok");
+        for (Object invalid : List.of(new Object(), Map.of(1, "key"), Double.NaN)) {
+            ToolParameters params =
+                    new ToolParameters(Map.of("filters", Map.of("nested", invalid)));
+            when(raw.call(params)).thenReturn(result);
+            UnaryOperator<ToolHookContext> supply = ctx -> ctx.withResult(result);
+            for (List<UnaryOperator<ToolHookContext>> pre :
+                    List.of(List.<UnaryOperator<ToolHookContext>>of(), List.of(supply))) {
+                HookedTool wrapped =
+                        new HookedTool(
+                                "search",
+                                raw,
+                                pre,
+                                List.of(
+                                        ctx -> {
+                                            throw new AssertionError("unexpected post-hook");
+                                        }));
+                assertThatThrownBy(() -> wrapped.call(params))
+                        .isInstanceOf(IllegalArgumentException.class)
+                        .hasMessageContaining("search.filters.nested");
+            }
+            verify(raw, never()).call(params);
+            assertThat(new HookedTool("search", raw, List.of(), List.of()).call(params))
+                    .isSameAs(result);
+            assertThat(new HookedTool("search", raw, List.of(supply), List.of()).call(params))
+                    .isSameAs(result);
+        }
     }
 
     @Test
@@ -221,7 +304,13 @@ public class ToolHooksTest {
             public AsyncFuture<ToolResponse> callAsync(
                     RunnerContext ctx, ToolParameters params, ToolCallContext callContext) {
                 calls++;
-                return () -> ToolResponse.text((String) params.getParameter("query"));
+                return () -> {
+                    if (params.hasParameter("steps")) {
+                        List<String> steps = params.getParameter("steps", List.class);
+                        steps.add("tool");
+                    }
+                    return ToolResponse.text((String) params.getParameter("query"));
+                };
             }
         }
         AsyncSearch raw = new AsyncSearch();
@@ -248,7 +337,43 @@ public class ToolHooksTest {
             assertThat(future.await()).isSameAs(result);
             assertThat(wrapped.callAsync(ctx, args("skip"), call).await().getText())
                     .isEqualTo("cached:tag");
+            AsyncHookedTool postOnly =
+                    new AsyncHookedTool("async", raw, List.of(), List.of(SearchAgent::tag));
+            assertThatThrownBy(
+                            () ->
+                                    postOnly.callAsync(
+                                            ctx,
+                                            new ToolParameters(Map.of("query", new Object())),
+                                            call))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("async.query");
             assertThat(raw.calls).isOne();
+
+            List<String> steps = new ArrayList<>();
+            AsyncTool snapshotTool =
+                    new AsyncHookedTool(
+                            "async",
+                            raw,
+                            List.of(
+                                    hook -> {
+                                        steps.add("pre");
+                                        return hook;
+                                    }),
+                            List.of(
+                                    hook -> {
+                                        assertThat(
+                                                        hook.getRequest()
+                                                                .getParameters()
+                                                                .getParameter("steps"))
+                                                .isEqualTo(List.of("pre"));
+                                        return hook.withResult(ToolResponse.text("checked"));
+                                    }));
+            AsyncFuture<ToolResponse> pending =
+                    snapshotTool.callAsync(
+                            ctx, new ToolParameters(Map.of("query", "q", "steps", steps)), call);
+            assertThat(steps).containsExactly("pre");
+            assertThat(pending.await().getText()).isEqualTo("checked");
+            assertThat(steps).containsExactly("pre", "tool");
         }
     }
 
