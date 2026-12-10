@@ -1603,6 +1603,74 @@ class DeploymentRoutingChatModelConnectionTest {
     }
 
     @Test
+    void interruptionWhileAMemberIsCreatedIsThrownAsItIs() {
+        // The task is stopping, which says nothing about the member: it is not reported as a
+        // member that cannot be used.
+        InterruptedException interruption = new InterruptedException("stopped");
+        declared.put(
+                "a",
+                () -> {
+                    throw sneak(interruption);
+                });
+        assertThatThrownBy(unopened(Map.of("members", List.of("a")))::open).isSameAs(interruption);
+
+        // The runtime wraps the failure of a constructor, so the interruption is in the causes.
+        RuntimeException wrapped = new RuntimeException(new InterruptedException("stopped"));
+        declared.put(
+                "b",
+                () -> {
+                    throw wrapped;
+                });
+        assertThatThrownBy(unopened(Map.of("members", List.of("b")))::open)
+                .isInstanceOf(InvocationTargetException.class)
+                .hasCause(wrapped);
+
+        CancellationException cancelled = new CancellationException("cancelled");
+        declared.put(
+                "c",
+                () -> {
+                    throw cancelled;
+                });
+        assertThatThrownBy(unopened(Map.of("members", List.of("c")))::open)
+                .isInstanceOf(InvocationTargetException.class)
+                .hasCause(cancelled);
+    }
+
+    @Test
+    void failureWhileAMemberIsCreatedOnAnInterruptedThreadIsThrownAsItIs() {
+        IllegalStateException failure = new IllegalStateException("connection closed");
+        declared.put(
+                "a",
+                () -> {
+                    Thread.currentThread().interrupt();
+                    throw failure;
+                });
+
+        assertThatThrownBy(unopened(Map.of("members", List.of("a")))::open)
+                .isInstanceOf(InvocationTargetException.class)
+                .hasCause(failure);
+        assertThat(Thread.currentThread().isInterrupted()).isTrue();
+    }
+
+    @Test
+    void memberCanBeResolvedAgainAfterAnInterruption() throws Exception {
+        // The name is released when the interruption is passed on, so a later open() of a
+        // connection with the same member is not taken for a connection that lists itself.
+        declared.put(
+                "a",
+                () -> {
+                    throw sneak(new InterruptedException("stopped"));
+                });
+        assertThatThrownBy(unopened(Map.of("members", List.of("a")))::open)
+                .isInstanceOf(InterruptedException.class);
+
+        member("a");
+        DeploymentRoutingChatModelConnection routing = routing(Map.of("members", List.of("a")));
+        routing.chat(MESSAGES, List.of(), new HashMap<>());
+        assertThat(takeCalls()).containsExactly("a");
+    }
+
+    @Test
     void connectionThatListsItselfIsRejectedInsteadOfRecursing() {
         declared.put("pool", () -> unopened(Map.of("members", List.of("pool"))));
 

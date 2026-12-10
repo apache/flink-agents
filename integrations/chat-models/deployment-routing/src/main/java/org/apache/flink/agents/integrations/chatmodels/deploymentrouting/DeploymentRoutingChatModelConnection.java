@@ -206,6 +206,8 @@ public class DeploymentRoutingChatModelConnection extends BaseChatModelConnectio
     /**
      * Resolves the members. A name that is not a Java chat model connection of the agent, or that
      * names a deployment routing connection, is rejected here, when the connection is first used.
+     * An interruption or a cancellation while a member is created is passed on as it is, like in a
+     * call.
      */
     @Override
     public void open() throws Exception {
@@ -223,6 +225,10 @@ public class DeploymentRoutingChatModelConnection extends BaseChatModelConnectio
                             resourceContext.getResource(
                                     member.name, ResourceType.CHAT_MODEL_CONNECTION);
                 } catch (Exception e) {
+                    if (Thread.currentThread().isInterrupted() || isCancellation(e)) {
+                        // The task is stopping, which says nothing about the member.
+                        throw e;
+                    }
                     throw new IllegalArgumentException(invalidMember(member.name, reasonOf(e)), e);
                 } finally {
                     resolving.remove(member.name);

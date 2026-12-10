@@ -144,12 +144,12 @@ class DeploymentRoutingE2ETest {
      */
     private void assertFailoverThenCooldown(
             AgentsExecutionEnvironment agentsEnv, DataStream<Object> output) throws Exception {
-        CloseableIterator<Object> results = output.collectAsync();
-        agentsEnv.execute();
-
         List<Object> answers = new ArrayList<>();
-        while (results.hasNext()) {
-            answers.add(results.next());
+        try (CloseableIterator<Object> results = output.collectAsync()) {
+            agentsEnv.execute();
+            while (results.hasNext()) {
+                answers.add(results.next());
+            }
         }
 
         assertThat(answers)
