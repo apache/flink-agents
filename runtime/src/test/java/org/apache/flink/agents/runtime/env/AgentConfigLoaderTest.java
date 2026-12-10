@@ -22,6 +22,7 @@ import org.apache.flink.agents.api.agents.AgentExecutionOptions;
 import org.apache.flink.agents.api.configuration.AgentConfigOptions;
 import org.apache.flink.agents.api.logger.TraceLogLevel;
 import org.apache.flink.agents.api.logger.TraceLogTarget;
+import org.apache.flink.agents.api.memory.ShortTermMemoryOptions;
 import org.apache.flink.agents.plan.AgentConfiguration;
 import org.apache.flink.agents.plan.AgentPlan;
 import org.apache.flink.configuration.GlobalConfiguration;
@@ -60,7 +61,7 @@ class AgentConfigLoaderTest {
             throws Exception {
         Files.writeString(
                 new File(tmpDir, FLINK_CONF_FILENAME).toPath(),
-                "agent:\n  retry-wait-interval: "
+                "agent:\n  model.retry-wait-interval: "
                         + yamlValue
                         + "\n  async.batch.timeout: "
                         + yamlValue
@@ -69,11 +70,11 @@ class AgentConfigLoaderTest {
                         + "\n");
         AgentConfiguration config =
                 AgentConfigLoader.loadAgentConfiguration(tmpDir.getAbsolutePath());
-        assertThat(config.get(AgentExecutionOptions.RETRY_WAIT_INTERVAL))
+        assertThat(config.get(AgentExecutionOptions.MODEL_RETRY_WAIT_INTERVAL))
                 .isEqualTo(Duration.ofMillis(millis));
         assertThat(config.get(AgentExecutionOptions.ASYNC_BATCH_TIMEOUT))
                 .isEqualTo(Duration.ofMillis(millis));
-        assertThat(config.get(AgentExecutionOptions.SHORT_TERM_MEMORY_STATE_TTL))
+        assertThat(config.get(ShortTermMemoryOptions.SHORT_TERM_MEMORY_STATE_TTL))
                 .isEqualTo(Duration.ofMillis(millis));
     }
 
@@ -82,12 +83,12 @@ class AgentConfigLoaderTest {
     void durationRejectsFloatingPointAndBooleanYamlValues(String value) throws Exception {
         Files.writeString(
                 new File(tmpDir, FLINK_CONF_FILENAME).toPath(),
-                "agent:\n  retry-wait-interval: " + value + "\n");
+                "agent:\n  model.retry-wait-interval: " + value + "\n");
         AgentConfiguration config =
                 AgentConfigLoader.loadAgentConfiguration(tmpDir.getAbsolutePath());
-        assertThatThrownBy(() -> config.get(AgentExecutionOptions.RETRY_WAIT_INTERVAL))
+        assertThatThrownBy(() -> config.get(AgentExecutionOptions.MODEL_RETRY_WAIT_INTERVAL))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("retry-wait-interval");
+                .hasMessageContaining("model.retry-wait-interval");
     }
 
     @Test
@@ -325,7 +326,7 @@ class AgentConfigLoaderTest {
         String nested =
                 "agent:\n"
                         + "  job-identifier: demo\n"
-                        + "  max-retries: 3\n"
+                        + "  model.max-retries: 3\n"
                         + "  trace-log:\n"
                         + "    pretty-print: true\n";
         for (String flat :
@@ -339,7 +340,7 @@ class AgentConfigLoaderTest {
                     .isEqualTo(flatFirst);
             assertThat(conf.getConfData())
                     .containsEntry("job-identifier", "demo")
-                    .containsEntry("max-retries", 3);
+                    .containsEntry("model.max-retries", 3);
             assertThat(
                             GlobalConfiguration.loadConfiguration(tmpDir.getAbsolutePath())
                                     .toMap()

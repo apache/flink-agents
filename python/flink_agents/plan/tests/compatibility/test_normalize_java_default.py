@@ -27,7 +27,7 @@ from typing import Any
 import pytest
 from py4j.protocol import Py4JError
 
-from flink_agents.api.core_options import ShortTermMemoryTtlUpdate
+from flink_agents.api.memory.short_term_memory import ShortTermMemoryTtlUpdate
 from flink_agents.plan.tests.compatibility.check_java_python_config_options_parity import (
     normalize_java_default,
 )
@@ -90,7 +90,7 @@ def test_java_enum_default_maps_to_the_declared_python_enum() -> None:
     assert (
         normalize_java_default(
             value,
-            "org.apache.flink.agents.api.agents.ShortTermMemoryTtlUpdate",
+            "org.apache.flink.agents.api.memory.ShortTermMemoryOptions$TtlUpdate",
             ShortTermMemoryTtlUpdate,
         )
         is ShortTermMemoryTtlUpdate.ON_READ_AND_WRITE
@@ -103,7 +103,7 @@ def test_enum_gateway_errors_surface() -> None:
     with pytest.raises(Py4JError, match=r"Method name"):
         normalize_java_default(
             value,
-            "org.apache.flink.agents.api.agents.ShortTermMemoryTtlUpdate",
+            "org.apache.flink.agents.api.memory.ShortTermMemoryOptions$TtlUpdate",
             ShortTermMemoryTtlUpdate,
         )
 

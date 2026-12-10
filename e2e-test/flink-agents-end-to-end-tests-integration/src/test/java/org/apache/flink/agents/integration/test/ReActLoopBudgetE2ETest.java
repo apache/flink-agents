@@ -189,7 +189,7 @@ public class ReActLoopBudgetE2ETest {
         AgentsExecutionEnvironment agents = AgentsExecutionEnvironment.getExecutionEnvironment(env);
         agents.getConfig().set(AgentExecutionOptions.CHAT_ASYNC, false);
         agents.getConfig().set(AgentExecutionOptions.TOOL_CALL_ASYNC, false);
-        agents.getConfig().set(AgentExecutionOptions.MAX_RETRIES, 0);
+        agents.getConfig().set(AgentExecutionOptions.MODEL_MAX_RETRIES, 0);
         var output =
                 agents.fromDataStream(env.fromElements(mode + ":" + limit), new InputKey())
                         .apply(agent())

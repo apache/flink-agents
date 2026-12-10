@@ -132,10 +132,16 @@ def test_agent_execution_options_include_parallel_tool_call_options() -> None:
     assert options["ASYNC_BATCH_TIMEOUT"].get_key() == "async.batch.timeout"
     assert options["ASYNC_BATCH_TIMEOUT"].get_type() is timedelta
     assert options["ASYNC_BATCH_TIMEOUT"].get_default_value() == timedelta(milliseconds=-1)
+    assert options["MODEL_RETRY_WAIT_INTERVAL"].get_type() is timedelta
+    assert options["MODEL_RETRY_WAIT_INTERVAL"].get_default_value() == timedelta(seconds=1)
+
+
+def test_short_term_memory_options_are_explicitly_declared() -> None:
+    from flink_agents.api.memory.short_term_memory import ShortTermMemoryOptions
+
+    options = _collect_config_options(ShortTermMemoryOptions)
     assert options["SHORT_TERM_MEMORY_STATE_TTL"].get_key() == "short-term-memory.state-ttl"
     assert options["SHORT_TERM_MEMORY_STATE_TTL"].get_default_value() == timedelta(0)
-    assert options["RETRY_WAIT_INTERVAL"].get_type() is timedelta
-    assert options["RETRY_WAIT_INTERVAL"].get_default_value() == timedelta(seconds=1)
 
 
 def test_unknown_agent_config_option_raises_attribute_error() -> None:

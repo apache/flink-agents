@@ -44,7 +44,7 @@ class ChatResponseEventTest {
                 (ChatResponseEvent) Event.fromJson(new ObjectMapper().writeValueAsString(event));
         assertThat(restored.getResponse().getText()).isEqualTo("ok");
         assertThat(restored.getStructuredOutput()).isEqualTo(Map.of("answer", 42));
-        assertThat(restored.getAttr("model_routing")).isEqualTo(Map.of("final_model", "selected"));
+        assertThat(restored.getRoutingMetadata()).isEqualTo(Map.of("final_model", "selected"));
     }
 
     @Test
@@ -87,6 +87,8 @@ class ChatResponseEventTest {
                                                                                                 "ok"))))))));
         assertThat(restored.isSuccess()).isTrue();
         assertThat(restored.getResponse().getText()).isEqualTo("ok");
+        assertThat(restored.getStructuredOutput()).isNull();
+        assertThat(restored.getRoutingMetadata()).isNull();
         assertThatThrownBy(restored::getError).isInstanceOf(IllegalStateException.class);
     }
 

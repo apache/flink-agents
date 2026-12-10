@@ -24,9 +24,6 @@ import org.apache.flink.streaming.api.datastream.DataStream;
 import org.apache.flink.table.api.Schema;
 import org.apache.flink.table.api.Table;
 
-import java.util.List;
-import java.util.Map;
-
 /**
  * Builder interface for integrating agents with input and output.
  *
@@ -101,17 +98,6 @@ public interface AgentBuilder {
     }
 
     /**
-     * Get output list of agent execution.
-     *
-     * <p>The elements in the list represent outputs produced by the agent. Each element is a Map
-     * with key-value pairs where the key represents the identifier for the input data and the value
-     * is the agent's output. This method is primarily used for local execution environments.
-     *
-     * @return List of Map containing outputs from agent execution in the format {key: output}.
-     */
-    List<Map<String, Object>> toList();
-
-    /**
      * Get output DataStream of agent execution.
      *
      * <p>This method converts the agent's output events into a Flink DataStream that can be further
@@ -154,19 +140,21 @@ public interface AgentBuilder {
     }
 
     /**
-     * Get output Table of agent execution, materializing the unrestricted view with an explicit
-     * physical schema.
+     * Returns agent output as a Table with an explicit physical schema.
      *
-     * <p>The table's row type is derived from the schema's physical columns, and a downstream
-     * conversion operator adapts each agent output element into a row matching those columns by
-     * name. An element may be a row, a map keyed by column name, an object exposing each column
-     * through a getter or field, or a scalar for a single-column schema. Computed and metadata
-     * columns declared in the schema are derived by the planner rather than read from the agent
-     * output. To declare the output with a type instead of a physical schema, use {@link
-     * #toTable(TypeInformation)} or {@link #toTable(Class)}.
+     * <p>The schema must contain at least one physical column. Outputs may be Rows, maps, POJOs, or
+     * scalars for a single-column schema. Maps and POJOs are read by column name; missing map keys
+     * produce null. Positional Rows must match the physical column count. Incompatible output
+     * values fail during job execution. Computed columns and supported metadata columns are handled
+     * by the Table API rather than read from the output values.
+     *
+     * <p>This method uses the {@code Object} output of {@link #toDataStream()}. To declare a
+     * concrete output type, use {@link #toTable(TypeInformation)} or {@link #toTable(Class)}.
      *
      * @param schema Schema indicating the structure of the output table.
      * @return Table containing outputs from agent execution.
+     * @throws IllegalArgumentException if the schema has no physical columns.
+     * @throws IllegalStateException if the operator already has a different output type.
      */
     Table toTable(Schema schema);
 

@@ -172,6 +172,10 @@ class ChatResponseEvent(Event):
         The total number of retries across all tool call rounds.
     total_retry_wait_ms : int
         The total time spent waiting during retries, in whole milliseconds.
+    structured_output : Any
+        Parsed final output, separate from the provider response. Omitted when None.
+    routing_metadata : dict[str, Any] | None
+        Routing details stored under ``model_routing``. Omitted when None.
     user_context : dict[str, Any] | None
         Application-defined data from the originating request. Omitted when unset.
     """
@@ -210,6 +214,9 @@ class ChatResponseEvent(Event):
         retry_count: int = 0,
         total_retry_wait_ms: int = 0,
         user_context: dict[str, Any] | None = None,
+        *,
+        structured_output: Any = None,
+        routing_metadata: dict[str, Any] | None = None,
     ) -> None:
         """Create a ChatResponseEvent."""
         if not (
@@ -239,6 +246,13 @@ class ChatResponseEvent(Event):
             self._RETRY_COUNT: retry_count,
             self._TOTAL_RETRY_WAIT_MS: total_retry_wait_ms,
         }
+        if structured_output is not None:
+            attributes[self._STRUCTURED_OUTPUT] = structured_output
+        if routing_metadata is not None:
+            if not isinstance(routing_metadata, dict):
+                msg = "routing_metadata must be a dict"
+                raise TypeError(msg)
+            attributes[self._MODEL_ROUTING] = routing_metadata
         if user_context is not None:
             attributes["user_context"] = copy_user_context(user_context)
         super().__init__(
@@ -254,6 +268,9 @@ class ChatResponseEvent(Event):
         retry_count: int = 0,
         total_retry_wait_ms: int = 0,
         user_context: dict[str, Any] | None = None,
+        *,
+        structured_output: Any = None,
+        routing_metadata: dict[str, Any] | None = None,
     ) -> "ChatResponseEvent":
         """Create a successful terminal response."""
         return cls(
@@ -263,6 +280,8 @@ class ChatResponseEvent(Event):
             retry_count=retry_count,
             total_retry_wait_ms=total_retry_wait_ms,
             user_context=user_context,
+            structured_output=structured_output,
+            routing_metadata=routing_metadata,
         )
 
     @classmethod
@@ -273,6 +292,9 @@ class ChatResponseEvent(Event):
         retry_count: int = 0,
         total_retry_wait_ms: int = 0,
         user_context: dict[str, Any] | None = None,
+        *,
+        structured_output: Any = None,
+        routing_metadata: dict[str, Any] | None = None,
     ) -> "ChatResponseEvent":
         """Create a failed terminal response."""
         return cls(
@@ -282,6 +304,8 @@ class ChatResponseEvent(Event):
             retry_count=retry_count,
             total_retry_wait_ms=total_retry_wait_ms,
             user_context=user_context,
+            structured_output=structured_output,
+            routing_metadata=routing_metadata,
         )
 
     @classmethod
@@ -305,12 +329,9 @@ class ChatResponseEvent(Event):
             retry_count=attributes.get(cls._RETRY_COUNT, 0),
             total_retry_wait_ms=attributes.get(cls._TOTAL_RETRY_WAIT_MS, 0),
             user_context=attributes.get("user_context"),
+            structured_output=attributes.get(cls._STRUCTURED_OUTPUT),
+            routing_metadata=attributes.get(cls._MODEL_ROUTING),
         )
-        result.attributes[cls._STRUCTURED_OUTPUT] = event.attributes.get(
-            cls._STRUCTURED_OUTPUT
-        )
-        if cls._MODEL_ROUTING in event.attributes:
-            result.attributes[cls._MODEL_ROUTING] = event.attributes[cls._MODEL_ROUTING]
         return result.reconstruct_from(event)
 
     @property
@@ -330,6 +351,11 @@ class ChatResponseEvent(Event):
     def structured_output(self) -> Any:
         """Parsed final output, separate from the provider response."""
         return self.attributes.get(self._STRUCTURED_OUTPUT)
+
+    @property
+    def routing_metadata(self) -> dict[str, Any] | None:
+        """Return routing details, or None when the response carries none."""
+        return self.get_attr(self._MODEL_ROUTING)
 
     @property
     def status(self) -> str:

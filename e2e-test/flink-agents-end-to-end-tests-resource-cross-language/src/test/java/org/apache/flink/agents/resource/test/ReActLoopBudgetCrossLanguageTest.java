@@ -251,7 +251,7 @@ public class ReActLoopBudgetCrossLanguageTest {
         }
         plan.getConfig().set(AgentExecutionOptions.CHAT_ASYNC, false);
         plan.getConfig().set(AgentExecutionOptions.TOOL_CALL_ASYNC, false);
-        plan.getConfig().set(AgentExecutionOptions.MAX_RETRIES, 0);
+        plan.getConfig().set(AgentExecutionOptions.MODEL_MAX_RETRIES, 0);
         return plan;
     }
 
@@ -265,7 +265,7 @@ public class ReActLoopBudgetCrossLanguageTest {
         AgentsExecutionEnvironment agents = AgentsExecutionEnvironment.getExecutionEnvironment(env);
         agents.getConfig().set(AgentExecutionOptions.CHAT_ASYNC, false);
         agents.getConfig().set(AgentExecutionOptions.TOOL_CALL_ASYNC, false);
-        agents.getConfig().set(AgentExecutionOptions.MAX_RETRIES, 0);
+        agents.getConfig().set(AgentExecutionOptions.MODEL_MAX_RETRIES, 0);
         var output =
                 agents.fromDataStream(
                                 env.fromElements(

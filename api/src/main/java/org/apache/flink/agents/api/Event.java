@@ -118,10 +118,12 @@ public class Event {
         return type;
     }
 
+    /** Returns the mutable attribute map. Changes to this map update the event directly. */
     public Map<String, Object> getAttributes() {
         return attributes;
     }
 
+    /** Returns the mutable attachment map. Changes to this map update the event directly. */
     public Map<String, Object> getAttachments() {
         return attachments;
     }

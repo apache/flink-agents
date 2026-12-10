@@ -125,8 +125,8 @@ async def decide_with_retries(
         return response, None
 
     decision_async = ctx.config.get(AgentExecutionOptions.DECISION_ASYNC)
-    max_retries = max(0, ctx.config.get(AgentExecutionOptions.MAX_RETRIES))
-    interval = ctx.config.get(AgentExecutionOptions.RETRY_WAIT_INTERVAL)
+    max_retries = max(0, ctx.config.get(AgentExecutionOptions.MODEL_MAX_RETRIES))
+    interval = ctx.config.get(AgentExecutionOptions.MODEL_RETRY_WAIT_INTERVAL)
     retry_wait_millis = max(0, interval // timedelta(milliseconds=1))
     retry_count = 0
     total_retry_wait_ms = 0

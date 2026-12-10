@@ -18,9 +18,13 @@
 
 package org.apache.flink.agents.api.agents;
 
+import com.fasterxml.jackson.core.JsonFactory;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.json.JsonWriteFeature;
 import com.fasterxml.jackson.databind.JsonMappingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.apache.commons.lang3.ClassUtils;
 import org.apache.flink.agents.api.Event;
 import org.apache.flink.agents.api.EventType;
@@ -39,6 +43,8 @@ import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.skills.Skills;
+import org.apache.flink.api.common.typeinfo.BasicTypeInfo;
+import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.api.java.typeutils.RowTypeInfo;
 import org.apache.flink.types.Row;
 import org.slf4j.Logger;
@@ -92,57 +98,32 @@ public class ReActAgent extends Agent {
 
     private static final ObjectMapper mapper = new ObjectMapper();
 
-    /** Creates a builder for a ReAct agent. */
-    public static Builder builder() {
-        return new Builder();
+    /** Writes lowercase hex digits in escapes, as Python's {@code json.dumps} does. */
+    private static final ObjectMapper ROW_SCHEMA_MAPPER =
+            new ObjectMapper(
+                    JsonFactory.builder().disable(JsonWriteFeature.WRITE_HEX_UPPER_CASE).build());
+
+    /** Creates a builder with a non-null chat model descriptor, which is never modified. */
+    public static Builder builder(ResourceDescriptor chatModel) {
+        return new Builder(chatModel);
     }
 
-    public ReActAgent(
-            ResourceDescriptor descriptor, @Nullable Prompt prompt, @Nullable Object outputSchema) {
-        this(descriptor, prompt, outputSchema, (List<String>) null);
-    }
-
-    /**
-     * Creates a ReAct agent whose chat model may use the given skills.
-     *
-     * <p>The skills are combined with the {@code skills} argument of {@code descriptor}: the
-     * descriptor's skills come first, followed by these, keeping only the first occurrence of each
-     * name. A {@code null} or empty list adds nothing, so the descriptor is used exactly as given.
-     * The descriptor itself is never modified.
-     *
-     * <p>Only skill names are combined. The {@code bash} tool's command policy, such as {@code
-     * allowed_commands}, stays owned by the chat model descriptor and is left unchanged.
-     *
-     * @param descriptor The descriptor of the chat model used in this agent.
-     * @param prompt Prompt to format the input into user messages.
-     * @param outputSchema A {@link RowTypeInfo} or a Pojo class the response must match.
-     * @param skills Names of the skills to expose to the chat model, each matching the {@code name}
-     *     of a {@code SKILL.md} available to the agent.
-     */
-    public ReActAgent(
-            ResourceDescriptor descriptor,
-            @Nullable Prompt prompt,
-            @Nullable Object outputSchema,
-            @Nullable List<String> skills) {
-        this(descriptor, prompt, outputSchema, skills, null);
-    }
-
-    private ReActAgent(
-            ResourceDescriptor descriptor,
-            @Nullable Prompt prompt,
-            @Nullable Object outputSchema,
-            @Nullable List<String> skills,
-            @Nullable ReActLoopBudget budget) {
+    private ReActAgent(Builder builder) {
+        ResourceDescriptor descriptor = withSkills(builder.chatModel, builder.skillNames);
         this.addResource(
-                DEFAULT_CHAT_MODEL, ResourceType.CHAT_MODEL, withSkills(descriptor, skills));
+                DEFAULT_CHAT_MODEL,
+                ResourceType.CHAT_MODEL,
+                withSkillsSources(descriptor, builder.skills));
+        Prompt prompt = builder.prompt;
+        Object outputSchema = builder.outputSchema;
         Map<String, Object> actionConfig = new HashMap<>();
 
-        if (budget != null) actionConfig.put("budget", budget);
+        if (builder.budget != null) actionConfig.put("budget", builder.budget);
         if (outputSchema != null) {
             String jsonSchema;
             if (outputSchema instanceof RowTypeInfo) {
                 RowTypeInfo rowType = (RowTypeInfo) outputSchema;
-                String rowSchema = RowTypeJsonSchema.render(rowType);
+                String rowSchema = renderRowTypeJsonSchema(rowType);
                 jsonSchema = rowSchema != null ? rowSchema : rowType.toString();
                 outputSchema = new OutputSchema(rowType);
             } else if (outputSchema instanceof Class) {
@@ -208,58 +189,62 @@ public class ReActAgent extends Agent {
             throw new IllegalStateException(
                     "Can't find the method startAction, this must be a bug.");
         }
+
+        if (builder.skills != null && !builder.skills.getSources().isEmpty()) {
+            this.addResource(SKILLS_RESOURCE_NAME, ResourceType.SKILLS, builder.skills);
+        }
     }
 
     /**
-     * Creates a ReAct agent whose chat model may use skills from the given sources.
+     * Returns the JSON Schema of {@code rowType}: every field required, with no additional
+     * properties.
      *
-     * <p>This is the {@code Skills}-object form. The constructor registers the {@code Skills}
-     * object as an agent-level resource so its sources are included in the merged {@code
-     * _skills_config}, and records the source declarations as a marker in the chat model
-     * descriptor. At runtime, the marker is expanded into skill names through {@code SkillManager}
-     * and merged with any explicitly named skills on the descriptor.
-     *
-     * <p>The descriptor itself is never modified. The {@code bash} tool's command policy stays
-     * owned by the chat model descriptor and is left unchanged.
-     *
-     * @param descriptor The descriptor of the chat model used in this agent.
-     * @param prompt Prompt to format the input into user messages.
-     * @param outputSchema A {@link RowTypeInfo} or a Pojo class the response must match.
-     * @param skills Skill sources to expose to the chat model — all skills from these sources
-     *     become available. A single {@code Skills} object may declare several sources, so it is
-     *     not limited to one source. To combine sources declared in separate objects, gather them
-     *     into one {@code Skills}, declare further {@code @Skills} methods, or register them on the
-     *     agent with {@code addResource}. May be {@code null} or empty, in which case no source
-     *     marker is recorded.
+     * @return the schema as compact JSON, or {@code null} when a field has no supported mapping in
+     *     this renderer, such as a char, date or instant field, which the caller then describes
+     *     another way.
      */
-    public ReActAgent(
-            ResourceDescriptor descriptor,
-            @Nullable Prompt prompt,
-            @Nullable Object outputSchema,
-            @Nullable Skills skills) {
-        this(descriptor, prompt, outputSchema, skills, null);
+    @Nullable
+    private static String renderRowTypeJsonSchema(RowTypeInfo rowType) {
+        ObjectNode schema = ROW_SCHEMA_MAPPER.createObjectNode();
+        schema.put("type", "object");
+        ObjectNode properties = schema.putObject("properties");
+        ArrayNode required = ROW_SCHEMA_MAPPER.createArrayNode();
+        String[] names = rowType.getFieldNames();
+        for (int i = 0; i < names.length; i++) {
+            String jsonType = jsonType(rowType.getTypeAt(i));
+            if (jsonType == null) {
+                return null;
+            }
+            properties.putObject(names[i]).put("type", jsonType);
+            required.add(names[i]);
+        }
+        schema.set("required", required);
+        schema.put("additionalProperties", false);
+        try {
+            return ROW_SCHEMA_MAPPER.writeValueAsString(schema);
+        } catch (JsonProcessingException e) {
+            throw new RuntimeException(e);
+        }
     }
 
-    private ReActAgent(
-            ResourceDescriptor descriptor,
-            @Nullable Prompt prompt,
-            @Nullable Object outputSchema,
-            @Nullable Skills skills,
-            @Nullable ReActLoopBudget budget) {
-        this(descriptor, prompt, outputSchema, (List<String>) null, budget);
-        if (skills != null && !skills.getSources().isEmpty()) {
-            this.addResource(SKILLS_RESOURCE_NAME, ResourceType.SKILLS, skills);
-            this.getResources()
-                    .get(ResourceType.CHAT_MODEL)
-                    .put(
-                            DEFAULT_CHAT_MODEL,
-                            withSkillsSources(
-                                    (ResourceDescriptor)
-                                            this.getResources()
-                                                    .get(ResourceType.CHAT_MODEL)
-                                                    .get(DEFAULT_CHAT_MODEL),
-                                    skills));
+    @Nullable
+    private static String jsonType(TypeInformation<?> type) {
+        if (BasicTypeInfo.STRING_TYPE_INFO.equals(type)) {
+            return "string";
+        } else if (BasicTypeInfo.BOOLEAN_TYPE_INFO.equals(type)) {
+            return "boolean";
+        } else if (BasicTypeInfo.BYTE_TYPE_INFO.equals(type)
+                || BasicTypeInfo.SHORT_TYPE_INFO.equals(type)
+                || BasicTypeInfo.INT_TYPE_INFO.equals(type)
+                || BasicTypeInfo.LONG_TYPE_INFO.equals(type)
+                || BasicTypeInfo.BIG_INT_TYPE_INFO.equals(type)) {
+            return "integer";
+        } else if (BasicTypeInfo.FLOAT_TYPE_INFO.equals(type)
+                || BasicTypeInfo.DOUBLE_TYPE_INFO.equals(type)
+                || BasicTypeInfo.BIG_DEC_TYPE_INFO.equals(type)) {
+            return "number";
         }
+        return null;
     }
 
     private static ResourceDescriptor withSkillsSources(
@@ -481,54 +466,63 @@ public class ReActAgent extends Agent {
 
     /** Named configuration for a ReAct agent and the budget of each loop it starts. */
     public static final class Builder {
-        private ResourceDescriptor chatModel;
+        private final ResourceDescriptor chatModel;
         @Nullable private Prompt prompt;
         @Nullable private Object outputSchema;
         @Nullable private List<String> skillNames;
         @Nullable private Skills skills;
         @Nullable private ReActLoopBudget budget;
 
-        private Builder() {}
-
-        public Builder chatModel(ResourceDescriptor chatModel) {
+        private Builder(ResourceDescriptor chatModel) {
             this.chatModel = Objects.requireNonNull(chatModel, "chatModel");
-            return this;
         }
 
+        /**
+         * Sets the prompt used to format inputs as user messages; null uses the default input
+         * handling.
+         */
         public Builder prompt(@Nullable Prompt prompt) {
             this.prompt = prompt;
             return this;
         }
 
+        /**
+         * Sets a POJO class or a flat {@link RowTypeInfo} with basic field types for structured
+         * output; null leaves the output unconstrained.
+         */
         public Builder outputSchema(@Nullable Object outputSchema) {
             this.outputSchema = outputSchema;
             return this;
         }
 
-        /** Adds skill names to those already declared by the model descriptor. */
+        /**
+         * Adds skill names after those declared by the model descriptor, keeping the first
+         * occurrence of each name. Null or empty adds nothing. Referenced skills must be registered
+         * on the agent or its environment.
+         */
         public Builder skillNames(@Nullable List<String> skillNames) {
             this.skillNames = skillNames == null ? null : new ArrayList<>(skillNames);
             return this;
         }
 
-        /** Exposes skills from the supplied sources. */
+        /**
+         * Registers the supplied skill sources on the agent and exposes all their skills to the
+         * model, alongside any explicit skill names. Null or empty adds nothing.
+         */
         public Builder skills(@Nullable Skills skills) {
             this.skills = skills;
             return this;
         }
 
+        /** Sets the budget for each chat loop; null uses the job-level defaults. */
         public Builder budget(@Nullable ReActLoopBudget budget) {
             this.budget = budget;
             return this;
         }
 
+        /** Creates an agent from the current configuration. */
         public ReActAgent build() {
-            return new ReActAgent(
-                    withSkills(Objects.requireNonNull(chatModel, "chatModel"), skillNames),
-                    prompt,
-                    outputSchema,
-                    skills,
-                    budget);
+            return new ReActAgent(this);
         }
     }
 }

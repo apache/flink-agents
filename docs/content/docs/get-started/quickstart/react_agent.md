@@ -164,15 +164,17 @@ review_analysis_react_agent = ReActAgent(
 {{< tab "Java" >}}
 ```java
 // Create react agent
-ReActAgent reviewAnalysisReactAgent = new ReActAgent(
-        ResourceDescriptor.Builder.newBuilder(ResourceName.ChatModel.OLLAMA_SETUP)
-                .addInitialArgument("connection", "ollamaChatModelConnection")
-                .addInitialArgument("model", "qwen3:8b")
-                .addInitialArgument(
-                        "tools", Collections.singletonList("notifyShippingManager"))
-                .build(),
-        reviewAnalysisReactPrompt(),
-        CustomTypesAndResources.ProductReviewAnalysisRes.class);
+ReActAgent reviewAnalysisReactAgent =
+        ReActAgent.builder(
+                        ResourceDescriptor.Builder.newBuilder(ResourceName.ChatModel.OLLAMA_SETUP)
+                                .addInitialArgument("connection", "ollamaChatModelConnection")
+                                .addInitialArgument("model", "qwen3:8b")
+                                .addInitialArgument(
+                                        "tools", Collections.singletonList("notifyShippingManager"))
+                                .build())
+                .prompt(reviewAnalysisReactPrompt())
+                .outputSchema(CustomTypesAndResources.ProductReviewAnalysisRes.class)
+                .build();
 ```
 {{< /tab >}}
 

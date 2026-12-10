@@ -165,10 +165,6 @@ public class RemoteExecutionEnvironmentTest {
                 AgentsExecutionEnvironment.getExecutionEnvironment(env, tableEnv);
         Table input = tableEnv.fromValues(DataTypes.STRING(), "same:first");
 
-        assertThatThrownBy(() -> agentsEnv.fromTable(input))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("key selector")
-                .hasMessageContaining("Table input");
         assertThatThrownBy(() -> agentsEnv.fromTable(input, null))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("key selector")

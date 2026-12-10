@@ -33,6 +33,7 @@ from flink_agents.api.duration import (
     parse_duration,
     positive_seconds,
 )
+from flink_agents.api.memory.short_term_memory import ShortTermMemoryOptions
 
 
 def _duration_cases_path() -> Path:
@@ -95,8 +96,8 @@ def test_large_integer_reports_overflow() -> None:
 
 
 def test_option_defaults_match_the_disable_sentinels() -> None:
-    assert AgentExecutionOptions.RETRY_WAIT_INTERVAL.get_key() == "retry-wait-interval"
-    assert AgentExecutionOptions.RETRY_WAIT_INTERVAL.get_default_value() == timedelta(
+    assert AgentExecutionOptions.MODEL_RETRY_WAIT_INTERVAL.get_key() == "model.retry-wait-interval"
+    assert AgentExecutionOptions.MODEL_RETRY_WAIT_INTERVAL.get_default_value() == timedelta(
         seconds=1
     )
     assert AgentExecutionOptions.ASYNC_BATCH_TIMEOUT.get_key() == "async.batch.timeout"
@@ -107,10 +108,10 @@ def test_option_defaults_match_the_disable_sentinels() -> None:
         AgentExecutionOptions.ASYNC_BATCH_TIMEOUT.get_default_value()
     ) is (False)
     assert (
-        AgentExecutionOptions.SHORT_TERM_MEMORY_STATE_TTL.get_key()
+        ShortTermMemoryOptions.SHORT_TERM_MEMORY_STATE_TTL.get_key()
         == "short-term-memory.state-ttl"
     )
-    assert AgentExecutionOptions.SHORT_TERM_MEMORY_STATE_TTL.get_default_value() == (
+    assert ShortTermMemoryOptions.SHORT_TERM_MEMORY_STATE_TTL.get_default_value() == (
         timedelta(0)
     )
 

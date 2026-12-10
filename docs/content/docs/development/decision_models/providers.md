@@ -159,5 +159,5 @@ they cannot replace its model, input, or questions.
 | `retry` | Retry settings, e.g. `{"max_retries": 0}` | Configure `max_retries` on the connection |
 
 Provider request failures raise errors. With event-driven calls, the built-in
-Action can also retry the entire call according to `max-retries`; account for
+Action can also retry the entire call according to `model.max-retries`; account for
 both retry settings when choosing latency and request budgets.

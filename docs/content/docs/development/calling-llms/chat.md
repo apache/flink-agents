@@ -262,6 +262,11 @@ When using events with structured output, read the parsed result from
 [Structured Output]({{< ref "docs/development/calling-llms/structured-output" >}})
 for schemas and provider support.
 
+Read routing details with `event.getRoutingMetadata()` (Java) or
+`event.routing_metadata` (Python); absent details return `null` / `None`.
+Python's constructor and `success()` / `failed()` factories accept optional
+`structured_output` and `routing_metadata` keyword arguments.
+
 Applications that need a fallback should handle the failed event or catch the
 exception, depending on the calling style. The built-in ReAct agent propagates
 the failure.

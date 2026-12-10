@@ -666,8 +666,8 @@ async def _chat_with_retries(
 
     chat_async = _chat_async(ctx, chat_model)
 
-    num_retries = max(0, ctx.config.get(AgentExecutionOptions.MAX_RETRIES))
-    interval = ctx.config.get(AgentExecutionOptions.RETRY_WAIT_INTERVAL)
+    num_retries = max(0, ctx.config.get(AgentExecutionOptions.MODEL_MAX_RETRIES))
+    interval = ctx.config.get(AgentExecutionOptions.MODEL_RETRY_WAIT_INTERVAL)
     retry_wait_millis = max(0, interval // timedelta(milliseconds=1))
 
     response = None
@@ -1164,10 +1164,9 @@ async def _chat_resolved(
             retry_count=total_retry_count,
             total_retry_wait_ms=total_retry_wait_ms,
             user_context=user_context,
+            structured_output=structured_output,
+            routing_metadata=routing_metadata,
         )
-        completed.attributes["structured_output"] = structured_output
-        if routing_metadata is not None:
-            completed.attributes["model_routing"] = routing_metadata
         ctx.send_event(completed)
 
 

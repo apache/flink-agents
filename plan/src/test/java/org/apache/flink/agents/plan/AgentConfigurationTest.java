@@ -29,6 +29,7 @@ import org.apache.flink.agents.api.configuration.NumericRange;
 import org.apache.flink.agents.api.logger.LoggerType;
 import org.apache.flink.agents.api.logger.TraceLogLevel;
 import org.apache.flink.agents.api.logger.TraceLogTarget;
+import org.apache.flink.agents.api.memory.ShortTermMemoryOptions;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
@@ -426,26 +427,29 @@ public class AgentConfigurationTest {
     @Test
     void durationOptionsUseDefaultsAndCanonicalStrings() throws Exception {
         AgentConfiguration config = new AgentConfiguration();
-        assertEquals(Duration.ofSeconds(1), config.get(AgentExecutionOptions.RETRY_WAIT_INTERVAL));
+        assertEquals(
+                Duration.ofSeconds(1), config.get(AgentExecutionOptions.MODEL_RETRY_WAIT_INTERVAL));
         assertEquals(Duration.ofMillis(-1), config.get(AgentExecutionOptions.ASYNC_BATCH_TIMEOUT));
-        assertEquals(Duration.ZERO, config.get(AgentExecutionOptions.SHORT_TERM_MEMORY_STATE_TTL));
+        assertEquals(Duration.ZERO, config.get(ShortTermMemoryOptions.SHORT_TERM_MEMORY_STATE_TTL));
         assertFalse(
                 DurationUtils.isPositive(config.get(AgentExecutionOptions.ASYNC_BATCH_TIMEOUT)));
         assertFalse(
                 DurationUtils.isPositive(
-                        config.get(AgentExecutionOptions.SHORT_TERM_MEMORY_STATE_TTL)));
+                        config.get(ShortTermMemoryOptions.SHORT_TERM_MEMORY_STATE_TTL)));
 
-        config.set(AgentExecutionOptions.RETRY_WAIT_INTERVAL, Duration.ofSeconds(30));
+        config.set(AgentExecutionOptions.MODEL_RETRY_WAIT_INTERVAL, Duration.ofSeconds(30));
         config.set(AgentExecutionOptions.ASYNC_BATCH_TIMEOUT, Duration.ofMinutes(5));
-        config.set(AgentExecutionOptions.SHORT_TERM_MEMORY_STATE_TTL, Duration.ZERO);
-        assertEquals("30 s", config.getConfData().get("retry-wait-interval"));
+        config.set(ShortTermMemoryOptions.SHORT_TERM_MEMORY_STATE_TTL, Duration.ZERO);
+        assertEquals("30 s", config.getConfData().get("model.retry-wait-interval"));
         assertEquals("5 min", config.getConfData().get("async.batch.timeout"));
         assertEquals("0 ms", config.getConfData().get("short-term-memory.state-ttl"));
-        assertEquals(Duration.ofSeconds(30), config.get(AgentExecutionOptions.RETRY_WAIT_INTERVAL));
+        assertEquals(
+                Duration.ofSeconds(30),
+                config.get(AgentExecutionOptions.MODEL_RETRY_WAIT_INTERVAL));
         assertEquals(Duration.ofMinutes(5), config.get(AgentExecutionOptions.ASYNC_BATCH_TIMEOUT));
         assertFalse(
                 DurationUtils.isPositive(
-                        config.get(AgentExecutionOptions.SHORT_TERM_MEMORY_STATE_TTL)));
+                        config.get(ShortTermMemoryOptions.SHORT_TERM_MEMORY_STATE_TTL)));
 
         ObjectMapper mapper = new ObjectMapper();
         AgentPlan restored =
@@ -467,14 +471,14 @@ public class AgentConfigurationTest {
                                 "-1 ms",
                                 "short-term-memory.state-ttl",
                                 "0 s",
-                                "retry-wait-interval",
+                                "model.retry-wait-interval",
                                 "0 s"));
         assertFalse(
                 DurationUtils.isPositive(disabled.get(AgentExecutionOptions.ASYNC_BATCH_TIMEOUT)));
         assertFalse(
                 DurationUtils.isPositive(
-                        disabled.get(AgentExecutionOptions.SHORT_TERM_MEMORY_STATE_TTL)));
-        assertEquals(Duration.ZERO, disabled.get(AgentExecutionOptions.RETRY_WAIT_INTERVAL));
+                        disabled.get(ShortTermMemoryOptions.SHORT_TERM_MEMORY_STATE_TTL)));
+        assertEquals(Duration.ZERO, disabled.get(AgentExecutionOptions.MODEL_RETRY_WAIT_INTERVAL));
 
         AgentConfiguration enabled =
                 new AgentConfiguration(Map.of("async.batch.timeout", "100 ms"));
@@ -487,9 +491,9 @@ public class AgentConfigurationTest {
                 assertThrows(
                         IllegalArgumentException.class,
                         () ->
-                                new AgentConfiguration(Map.of("retry-wait-interval", 1.5))
-                                        .get(AgentExecutionOptions.RETRY_WAIT_INTERVAL));
-        assertTrue(floatingPoint.getMessage().contains("retry-wait-interval"));
+                                new AgentConfiguration(Map.of("model.retry-wait-interval", 1.5))
+                                        .get(AgentExecutionOptions.MODEL_RETRY_WAIT_INTERVAL));
+        assertTrue(floatingPoint.getMessage().contains("model.retry-wait-interval"));
         assertTrue(floatingPoint.getMessage().contains("an integer"));
     }
 
@@ -501,33 +505,36 @@ public class AgentConfigurationTest {
                 Duration.ofNanos(1_500_000),
                 timeout.get(AgentExecutionOptions.ASYNC_BATCH_TIMEOUT));
 
-        AgentConfiguration retry = new AgentConfiguration(Map.of("retry-wait-interval", "1500 us"));
+        AgentConfiguration retry =
+                new AgentConfiguration(Map.of("model.retry-wait-interval", "1500 us"));
         assertEquals(
-                Duration.ofNanos(1_500_000), retry.get(AgentExecutionOptions.RETRY_WAIT_INTERVAL));
+                Duration.ofNanos(1_500_000),
+                retry.get(AgentExecutionOptions.MODEL_RETRY_WAIT_INTERVAL));
         assertEquals(
                 Duration.ofMillis(1500),
-                new AgentConfiguration(Map.of("retry-wait-interval", "1500 ms"))
-                        .get(AgentExecutionOptions.RETRY_WAIT_INTERVAL));
+                new AgentConfiguration(Map.of("model.retry-wait-interval", "1500 ms"))
+                        .get(AgentExecutionOptions.MODEL_RETRY_WAIT_INTERVAL));
 
         AgentConfiguration ttl =
                 new AgentConfiguration(Map.of("short-term-memory.state-ttl", "1500 us"));
         assertEquals(
                 Duration.ofNanos(1_500_000),
-                ttl.get(AgentExecutionOptions.SHORT_TERM_MEMORY_STATE_TTL));
+                ttl.get(ShortTermMemoryOptions.SHORT_TERM_MEMORY_STATE_TTL));
         assertEquals(
                 Duration.ofNanos(500_000),
                 new AgentConfiguration(Map.of("short-term-memory.state-ttl", "500 us"))
-                        .get(AgentExecutionOptions.SHORT_TERM_MEMORY_STATE_TTL));
+                        .get(ShortTermMemoryOptions.SHORT_TERM_MEMORY_STATE_TTL));
         assertEquals(
                 Duration.ofMillis(1),
                 new AgentConfiguration(Map.of("short-term-memory.state-ttl", "1000 us"))
-                        .get(AgentExecutionOptions.SHORT_TERM_MEMORY_STATE_TTL));
+                        .get(ShortTermMemoryOptions.SHORT_TERM_MEMORY_STATE_TTL));
 
         AgentConfiguration stored = new AgentConfiguration();
-        stored.set(AgentExecutionOptions.RETRY_WAIT_INTERVAL, Duration.ofNanos(1_500_000));
-        assertEquals("1500 us", stored.getConfData().get("retry-wait-interval"));
+        stored.set(AgentExecutionOptions.MODEL_RETRY_WAIT_INTERVAL, Duration.ofNanos(1_500_000));
+        assertEquals("1500 us", stored.getConfData().get("model.retry-wait-interval"));
         assertEquals(
-                Duration.ofNanos(1_500_000), stored.get(AgentExecutionOptions.RETRY_WAIT_INTERVAL));
+                Duration.ofNanos(1_500_000),
+                stored.get(AgentExecutionOptions.MODEL_RETRY_WAIT_INTERVAL));
     }
 
     @Test

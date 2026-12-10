@@ -22,6 +22,7 @@ import org.apache.flink.agents.api.agents.AgentExecutionOptions;
 import org.apache.flink.agents.api.chat.contextmanagement.ContextManagementOptions;
 import org.apache.flink.agents.api.configuration.AgentConfigOptions;
 import org.apache.flink.agents.api.configuration.DurationUtils;
+import org.apache.flink.agents.api.memory.ShortTermMemoryOptions;
 import org.apache.flink.agents.plan.AgentConfiguration;
 import org.apache.flink.agents.plan.AgentPlan;
 import org.apache.flink.agents.runtime.async.ContinuationActionExecutor;
@@ -157,7 +158,7 @@ public class CompileUtilsTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"retry-wait-interval", "short-term-memory.state-ttl"})
+    @ValueSource(strings = {"model.retry-wait-interval", "short-term-memory.state-ttl"})
     void connectToAgentRejectsMillisecondOverflow(String key) throws Exception {
         AgentPlan plan = planWithExecutionDurations("1 s", "1 ms");
         plan.getConfig().getConfData().put(key, "9223372036854775807 s");
@@ -307,8 +308,8 @@ public class CompileUtilsTest {
 
     private static AgentPlan planWithExecutionDurations(String retry, String ttl) {
         AgentConfiguration config = new AgentConfiguration();
-        config.set(AgentExecutionOptions.RETRY_WAIT_INTERVAL, DurationUtils.parse(retry));
-        config.set(AgentExecutionOptions.SHORT_TERM_MEMORY_STATE_TTL, DurationUtils.parse(ttl));
+        config.set(AgentExecutionOptions.MODEL_RETRY_WAIT_INTERVAL, DurationUtils.parse(retry));
+        config.set(ShortTermMemoryOptions.SHORT_TERM_MEMORY_STATE_TTL, DurationUtils.parse(ttl));
         return new AgentPlan(new HashMap<>(), new HashMap<>(), config);
     }
 

@@ -47,6 +47,7 @@ public class EventContext {
         return eventType;
     }
 
+    /** Returns the runtime observation time as an ISO-8601 string, not the record's event time. */
     public String getTimestamp() {
         return timestamp;
     }

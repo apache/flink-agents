@@ -189,15 +189,15 @@ agentsEnv
                         "notifyShippingManager", String.class, String.class)));
 
 // Create react agent with notify shipping manager tool.
-ReActAgent reviewAnalysisReactAgent = new ReActAgent(
-        ResourceDescriptor.Builder.newBuilder(ResourceName.ChatModel.OLLAMA_SETUP)
-                .addInitialArgument("connection", "ollamaChatModelConnection")
-                .addInitialArgument("model", "qwen3:8b")
-                .addInitialArgument(
-                        "tools", Collections.singletonList("notifyShippingManager")) // reference the tool by its name
-                .build(),
-        null,
-        null);
+ReActAgent reviewAnalysisReactAgent =
+        ReActAgent.builder(
+                        ResourceDescriptor.Builder.newBuilder(ResourceName.ChatModel.OLLAMA_SETUP)
+                                .addInitialArgument("connection", "ollamaChatModelConnection")
+                                .addInitialArgument("model", "qwen3:8b")
+                                .addInitialArgument(
+                                        "tools", Collections.singletonList("notifyShippingManager")) // reference the tool by its name
+                                .build())
+                .build();
 ```
 {{< /tab >}}
 

@@ -21,6 +21,7 @@ package org.apache.flink.agents.api.configuration;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.agents.AgentExecutionOptions;
+import org.apache.flink.agents.api.memory.ShortTermMemoryOptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -118,9 +119,9 @@ class DurationUtilsTest {
 
     @Test
     void optionDefaultsMatchTheDisableSentinels() {
-        assertThat(AgentExecutionOptions.RETRY_WAIT_INTERVAL.getKey())
-                .isEqualTo("retry-wait-interval");
-        assertThat(AgentExecutionOptions.RETRY_WAIT_INTERVAL.getDefaultValue())
+        assertThat(AgentExecutionOptions.MODEL_RETRY_WAIT_INTERVAL.getKey())
+                .isEqualTo("model.retry-wait-interval");
+        assertThat(AgentExecutionOptions.MODEL_RETRY_WAIT_INTERVAL.getDefaultValue())
                 .isEqualTo(Duration.ofSeconds(1));
         assertThat(AgentExecutionOptions.ASYNC_BATCH_TIMEOUT.getKey())
                 .isEqualTo("async.batch.timeout");
@@ -130,9 +131,9 @@ class DurationUtilsTest {
                         DurationUtils.isPositive(
                                 AgentExecutionOptions.ASYNC_BATCH_TIMEOUT.getDefaultValue()))
                 .isFalse();
-        assertThat(AgentExecutionOptions.SHORT_TERM_MEMORY_STATE_TTL.getKey())
+        assertThat(ShortTermMemoryOptions.SHORT_TERM_MEMORY_STATE_TTL.getKey())
                 .isEqualTo("short-term-memory.state-ttl");
-        assertThat(AgentExecutionOptions.SHORT_TERM_MEMORY_STATE_TTL.getDefaultValue())
+        assertThat(ShortTermMemoryOptions.SHORT_TERM_MEMORY_STATE_TTL.getDefaultValue())
                 .isEqualTo(Duration.ZERO);
     }
 

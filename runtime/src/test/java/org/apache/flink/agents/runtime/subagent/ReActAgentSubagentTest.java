@@ -242,13 +242,13 @@ public class ReActAgentSubagentTest {
 
         // The registration declares the child's schema, which carries it through open().
         ReActAgent parent =
-                new ReActAgent(
-                        ResourceDescriptor.Builder.newBuilder(ScriptedModelSetup.class.getName())
-                                .addInitialArgument("connection", "parent_conn")
-                                .addInitialArgument("subagents", List.of("child"))
-                                .build(),
-                        null,
-                        null);
+                ReActAgent.builder(
+                                ResourceDescriptor.Builder.newBuilder(
+                                                ScriptedModelSetup.class.getName())
+                                        .addInitialArgument("connection", "parent_conn")
+                                        .addInitialArgument("subagents", List.of("child"))
+                                        .build())
+                        .build();
         registerConnections(parent);
         parent.addResource(
                 "child", ResourceType.AGENT, declaredChild(bareReactAgent("child_conn")));
@@ -586,8 +586,7 @@ public class ReActAgentSubagentTest {
             List<String> tools,
             ReActLoopBudget budget) {
         ReActAgent parent =
-                ReActAgent.builder()
-                        .chatModel(
+                ReActAgent.builder(
                                 ResourceDescriptor.Builder.newBuilder(
                                                 ScriptedModelSetup.class.getName())
                                         .addInitialArgument("connection", "parent_conn")
@@ -624,8 +623,7 @@ public class ReActAgentSubagentTest {
     private static ReActAgent toolCallingReactAgent(boolean registerTool, ReActLoopBudget budget)
             throws Exception {
         ReActAgent child =
-                ReActAgent.builder()
-                        .chatModel(
+                ReActAgent.builder(
                                 ResourceDescriptor.Builder.newBuilder(
                                                 ScriptedModelSetup.class.getName())
                                         .addInitialArgument("connection", "child_conn")
@@ -648,12 +646,11 @@ public class ReActAgentSubagentTest {
     }
 
     private static ReActAgent bareReactAgent(String connectionName) {
-        return new ReActAgent(
-                ResourceDescriptor.Builder.newBuilder(ScriptedModelSetup.class.getName())
-                        .addInitialArgument("connection", connectionName)
-                        .build(),
-                null,
-                null);
+        return ReActAgent.builder(
+                        ResourceDescriptor.Builder.newBuilder(ScriptedModelSetup.class.getName())
+                                .addInitialArgument("connection", connectionName)
+                                .build())
+                .build();
     }
 
     private static String firstOutput(SubagentResult result) {

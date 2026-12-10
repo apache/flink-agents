@@ -43,6 +43,11 @@ from flink_agents.api.core_options import (
     TraceLogLevel,
     TraceLogScope,
 )
+from flink_agents.api.memory.short_term_memory import (
+    ShortTermMemoryOptions,
+    ShortTermMemoryTtlUpdate,
+    ShortTermMemoryTtlVisibility,
+)
 from flink_agents.api.skills import SkillOptions
 from flink_agents.api.trace_log import TraceLogTarget, _serialize_targets
 
@@ -55,6 +60,15 @@ _JAVA_PRIMITIVE_TYPE_TO_PYTHON: dict[str, type] = {
     "java.lang.Double": float,
     "java.time.Duration": timedelta,
     "java.util.List": list,
+}
+
+_JAVA_TTL_ENUM_TO_PYTHON: dict[str, type[Enum]] = {
+    "org.apache.flink.agents.api.memory.ShortTermMemoryOptions$TtlUpdate": (
+        ShortTermMemoryTtlUpdate
+    ),
+    "org.apache.flink.agents.api.memory.ShortTermMemoryOptions$TtlVisibility": (
+        ShortTermMemoryTtlVisibility
+    ),
 }
 
 
@@ -88,6 +102,8 @@ def collect_java_config_options(java_options_class: Any, jvm: Any) -> dict[str, 
 
 
 def _java_type_matches_python(java_type_name: str, python_config_type: type) -> bool:
+    if java_type_name in _JAVA_TTL_ENUM_TO_PYTHON:
+        return python_config_type is _JAVA_TTL_ENUM_TO_PYTHON[java_type_name]
     expected_primitive = _JAVA_PRIMITIVE_TYPE_TO_PYTHON.get(java_type_name)
     java_simple_name = java_type_name.rsplit(".", maxsplit=1)[-1]
     if "$" in java_simple_name:
@@ -572,6 +588,16 @@ def main() -> None:
         jvm,
     )
     assert_options_class_matches_java(SkillOptions, java_skill_options, jvm)
+    assert_options_class_matches_java(
+        ShortTermMemoryOptions,
+        class_loader.loadClass("org.apache.flink.agents.api.memory.ShortTermMemoryOptions"),
+        jvm,
+    )
+    for java_enum_name, python_enum in _JAVA_TTL_ENUM_TO_PYTHON.items():
+        assert_enum_matches_java(
+            python_enum,
+            class_loader.loadClass(java_enum_name),
+        )
     assert_option_contracts_match_java(jvm)
     assert_trace_log_target_factories_match_java(jvm)
     assert_trace_log_target_validation_matches_java(jvm)

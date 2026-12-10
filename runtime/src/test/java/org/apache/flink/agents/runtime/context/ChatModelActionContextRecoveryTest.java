@@ -228,8 +228,8 @@ class ChatModelActionContextRecoveryTest {
             throws Exception {
         RunnerContext ctx = mock(RunnerContext.class);
         AgentConfiguration config = new AgentConfiguration();
-        config.set(AgentExecutionOptions.MAX_RETRIES, 0);
-        config.set(AgentExecutionOptions.RETRY_WAIT_INTERVAL, Duration.ZERO);
+        config.set(AgentExecutionOptions.MODEL_MAX_RETRIES, 0);
+        config.set(AgentExecutionOptions.MODEL_RETRY_WAIT_INTERVAL, Duration.ZERO);
         config.set(AgentExecutionOptions.CHAT_ASYNC, false);
         if (agentToolResultMaxChars != null) {
             config.set(ContextManagementOptions.TOOL_RESULTS_MAX_CHARS, agentToolResultMaxChars);
