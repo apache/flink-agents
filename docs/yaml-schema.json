@@ -463,6 +463,16 @@
     "HookSpec": {
       "additionalProperties": false,
       "description": "Named function implementing a hook.",
+      "if": {
+        "properties": {
+          "parameter_types": {
+            "type": "array"
+          }
+        },
+        "required": [
+          "parameter_types"
+        ]
+      },
       "properties": {
         "function": {
           "title": "Function",
@@ -508,6 +518,20 @@
         "name",
         "function"
       ],
+      "then": {
+        "properties": {
+          "parameter_types": {
+            "maxItems": 1,
+            "minItems": 1
+          },
+          "type": {
+            "const": "java"
+          }
+        },
+        "required": [
+          "type"
+        ]
+      },
       "title": "HookSpec",
       "type": "object"
     },

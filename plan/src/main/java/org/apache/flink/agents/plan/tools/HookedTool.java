@@ -113,11 +113,22 @@ public class HookedTool extends Tool {
         return ctx;
     }
 
-    protected ToolResponse after(ToolHookContext ctx) {
+    protected ToolCallRequest snapshotForPostHooks(ToolHookContext ctx) {
+        return post.isEmpty() ? null : postHookRequest(ctx.getRequest());
+    }
+
+    public static ToolCallRequest postHookRequest(ToolCallRequest request) {
+        String name = request.getToolName();
+        return ToolCallRequest.of(name, request.getParameters().jsonCopy(name));
+    }
+
+    protected ToolResponse after(ToolCallRequest snapshot, ToolResponse result) {
+        Objects.requireNonNull(result);
         for (UnaryOperator<ToolHookContext> hook : post) {
-            ctx = apply(hook, ctx);
+            ToolHookContext ctx = new Context(postHookRequest(snapshot), result, null);
+            result = apply(hook, ctx).getResult();
         }
-        return ctx.getResult();
+        return result;
     }
 
     private ToolHookContext apply(UnaryOperator<ToolHookContext> hook, ToolHookContext ctx) {
@@ -151,9 +162,10 @@ public class HookedTool extends Tool {
     @Override
     public ToolResponse call(ToolParameters params) {
         ToolHookContext ctx = before(params);
-        if (ctx.getResult() == null) {
+        ToolCallRequest snapshot = snapshotForPostHooks(ctx);
+        ToolResponse result = ctx.getResult();
+        if (result == null) {
             ToolParameters parameters = ctx.getRequest().getParameters();
-            ToolResponse result;
             if (requirePythonToolResponse && delegate instanceof FunctionTool) {
                 result = ((FunctionTool) delegate).call(parameters, target);
             } else if (requirePythonToolResponse && delegate instanceof PythonMCPTool) {
@@ -161,9 +173,8 @@ public class HookedTool extends Tool {
             } else {
                 result = delegate.call(parameters);
             }
-            ctx = ctx.withResult(result);
         }
-        return after(ctx);
+        return after(snapshot, result);
     }
 
     public static final class Context implements ToolHookContext {
