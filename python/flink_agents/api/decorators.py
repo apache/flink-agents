@@ -215,6 +215,8 @@ def embedding_model_setup(func: Callable) -> Callable:
 def tool(
     func: Callable | None = None,
     *,
+    pre_hooks: list[str] | None = None,
+    post_hooks: list[str] | None = None,
     injected_args: dict[str, InjectedArg | dict] | None = None,
 ) -> Callable:
     """Decorator for marking a function declaring a tool.
@@ -223,6 +225,8 @@ def tool(
     ----------
     func : Callable
         Function to be decorated.
+    pre_hooks, post_hooks : list[str], optional
+        Named hooks to run in order before and after a call to this agent tool.
     injected_args : dict, optional
         Mapping from parameter name to its framework-owned value source.
         These arguments are hidden from the model-facing tool schema.
@@ -236,6 +240,7 @@ def tool(
 
     def decorator(target: Callable) -> Callable:
         validate_injected_arg_names(target, injected)
+        target._tool_hooks = (tuple(pre_hooks or ()), tuple(post_hooks or ()))
         target._is_tool = True
         target._injected_args = injected
         return target
@@ -259,6 +264,12 @@ def prompt(func: Callable) -> Callable:
         Decorator function that marks the target function declare a prompt.
     """
     func._is_prompt = True
+    return func
+
+
+def hook(func: Callable) -> Callable:
+    """Declare a named hook resource on an agent static method."""
+    func._is_hook = True
     return func
 
 

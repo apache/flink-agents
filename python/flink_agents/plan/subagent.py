@@ -62,6 +62,11 @@ def begin(root: Any) -> bool:
     return owner
 
 
+def compiled_plans() -> tuple["AgentPlan", ...]:
+    """Child plans collected during this compilation for root-scope validation."""
+    return tuple(_STATE.compiled.values())
+
+
 def end() -> None:
     """Clean up the thread-local state.
 

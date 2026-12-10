@@ -1,0 +1,418 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package org.apache.flink.agents.runtime;
+
+import org.apache.flink.agents.api.agents.Agent;
+import org.apache.flink.agents.api.annotation.ToolParam;
+import org.apache.flink.agents.api.context.AsyncFuture;
+import org.apache.flink.agents.api.context.RunnerContext;
+import org.apache.flink.agents.api.hooks.CallRejectedException;
+import org.apache.flink.agents.api.hooks.Hook;
+import org.apache.flink.agents.api.hooks.HookExecutionException;
+import org.apache.flink.agents.api.hooks.ToolCallRequest;
+import org.apache.flink.agents.api.hooks.ToolHookContext;
+import org.apache.flink.agents.api.hooks.ToolHookPoint;
+import org.apache.flink.agents.api.resource.ResourceType;
+import org.apache.flink.agents.api.subagent.SubagentSetup;
+import org.apache.flink.agents.api.tools.Tool;
+import org.apache.flink.agents.api.tools.ToolMetadata;
+import org.apache.flink.agents.api.tools.ToolParameters;
+import org.apache.flink.agents.api.tools.ToolResponse;
+import org.apache.flink.agents.api.tools.ToolType;
+import org.apache.flink.agents.api.yaml.YamlLoader;
+import org.apache.flink.agents.plan.AgentPlan;
+import org.apache.flink.agents.plan.subagent.SubagentConstants;
+import org.apache.flink.agents.plan.tools.AsyncTool;
+import org.apache.flink.agents.plan.tools.FunctionTool;
+import org.apache.flink.agents.plan.tools.HookedTool;
+import org.apache.flink.agents.plan.tools.ToolCallContext;
+import org.apache.flink.agents.runtime.python.utils.JavaResourceAdapter;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.function.UnaryOperator;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+public class ToolHooksTest {
+    public static class SearchAgent extends Agent {
+        @org.apache.flink.agents.api.annotation.Hook
+        public static ToolHookContext prepare(ToolHookContext ctx) {
+            String q = (String) ctx.getRequest().getParameters().getParameter("query");
+            if ("skip".equals(q)) {
+                return ctx.withResult(ToolResponse.text("cached"));
+            }
+            if ("deny".equals(q)) {
+                return ctx.reject("blocked");
+            }
+            return ctx.withRequest(
+                    ToolCallRequest.of(
+                            ctx.getRequest().getToolName(),
+                            new ToolParameters(Map.of("query", q + "!"))));
+        }
+
+        @org.apache.flink.agents.api.annotation.Hook
+        public static ToolHookContext tag(ToolHookContext ctx) {
+            return ctx.withResult(ToolResponse.text(ctx.getResult().getText() + ":tag"));
+        }
+
+        @org.apache.flink.agents.api.annotation.Tool(preHooks = "prepare", postHooks = "tag")
+        public static String search(@ToolParam(name = "query") String query) {
+            return query;
+        }
+    }
+
+    public static ToolHookContext invalid(ToolHookContext ctx) {
+        return ctx.reject("late");
+    }
+
+    private static ResourceCache open(Agent agent, ResourceCache parent) throws Exception {
+        AgentPlan plan = new AgentPlan(agent);
+        ResourceCache cache =
+                new ResourceCache(
+                        plan.getResourceProviders(), ToolHooksTest.class.getClassLoader(), parent);
+        cache.configureToolHooks(plan.getHookBindings());
+        return cache;
+    }
+
+    private static ToolParameters args(String query) {
+        return new ToolParameters(Map.of("query", query));
+    }
+
+    @Test
+    void postHooksSeeIndependentSnapshotsOfEffectiveArguments() {
+        Tool raw = mock(Tool.class);
+        when(raw.getMetadata()).thenReturn(new ToolMetadata("search", "Search", "{}"));
+        List<String> regions = new ArrayList<>();
+        ToolParameters original = new ToolParameters(Map.of("filters", Map.of("regions", regions)));
+        when(raw.call(original))
+                .thenAnswer(
+                        invocation -> {
+                            assertThat(regions).containsExactly("effective");
+                            regions.add("tool");
+                            return ToolResponse.text("executed");
+                        });
+        Tool wrapped =
+                new HookedTool(
+                        "search",
+                        raw,
+                        List.of(
+                                ctx -> {
+                                    regions.add("effective");
+                                    return ctx;
+                                }),
+                        List.of(
+                                ctx -> {
+                                    ToolParameters params = ctx.getRequest().getParameters();
+                                    Map<String, List<String>> filters =
+                                            params.getParameter("filters", Map.class);
+                                    assertThat(filters.get("regions")).containsExactly("effective");
+                                    filters.get("regions").add("first");
+                                    params.addParameter("filters", "replacement");
+                                    assertThat(ctx.getResult().getText()).isEqualTo("executed");
+                                    return ctx.withResult(ToolResponse.text("updated"));
+                                },
+                                ctx -> {
+                                    assertThat(
+                                                    ctx.getRequest()
+                                                            .getParameters()
+                                                            .getParameter("filters"))
+                                            .isEqualTo(Map.of("regions", List.of("effective")));
+                                    return ctx;
+                                }));
+        assertThat(wrapped.call(original).getText()).isEqualTo("updated");
+        assertThat(regions).containsExactly("effective", "tool");
+    }
+
+    @Test
+    void onlyPostHooksRequireJsonBeforeExecution() {
+        Tool raw = mock(Tool.class);
+        when(raw.getMetadata()).thenReturn(new ToolMetadata("search", "Search", "{}"));
+        ToolResponse result = ToolResponse.text("ok");
+        for (Object invalid : List.of(new Object(), Map.of(1, "key"), Double.NaN)) {
+            ToolParameters params =
+                    new ToolParameters(Map.of("filters", Map.of("nested", invalid)));
+            when(raw.call(params)).thenReturn(result);
+            UnaryOperator<ToolHookContext> supply = ctx -> ctx.withResult(result);
+            for (List<UnaryOperator<ToolHookContext>> pre :
+                    List.of(List.<UnaryOperator<ToolHookContext>>of(), List.of(supply))) {
+                HookedTool wrapped =
+                        new HookedTool(
+                                "search",
+                                raw,
+                                pre,
+                                List.of(
+                                        ctx -> {
+                                            throw new AssertionError("unexpected post-hook");
+                                        }));
+                assertThatThrownBy(() -> wrapped.call(params))
+                        .isInstanceOf(IllegalArgumentException.class)
+                        .hasMessageContaining("search.filters.nested");
+            }
+            verify(raw, never()).call(params);
+            assertThat(new HookedTool("search", raw, List.of(), List.of()).call(params))
+                    .isSameAs(result);
+            assertThat(new HookedTool("search", raw, List.of(supply), List.of()).call(params))
+                    .isSameAs(result);
+        }
+    }
+
+    @Test
+    void scopedViewsDoNotOwnTheSharedTool() throws Exception {
+        Agent root = new SearchAgent();
+        // The child inherits the tool and appends a local post hook.
+        Agent child =
+                new Agent()
+                        .addResource(
+                                "local",
+                                ResourceType.HOOK,
+                                Hook.fromMethod(
+                                        SearchAgent.class.getMethod("tag", ToolHookContext.class)));
+        child.addHooks(ResourceType.TOOL, "search", ToolHookPoint.POST_CALL, List.of("local"));
+        try (ResourceCache parent = open(root, null);
+                ResourceCache nested = open(child, parent);
+                ResourceCache sibling = open(new Agent(), parent)) {
+            Tool inherited = (Tool) nested.getResource("search", ResourceType.TOOL);
+            assertThat(nested.getResource("search", ResourceType.TOOL)).isSameAs(inherited);
+            assertThat(inherited.call(args("query")).getText()).isEqualTo("query!:tag:tag");
+            assertThat(inherited.call(args("skip")).getText()).isEqualTo("cached:tag:tag");
+            assertThatThrownBy(() -> inherited.call(args("deny")))
+                    .isInstanceOf(CallRejectedException.class)
+                    .hasMessage("blocked");
+            assertThat(
+                            ((Tool) sibling.getResource("search", ResourceType.TOOL))
+                                    .call(args("q"))
+                                    .getText())
+                    .isEqualTo("q!:tag");
+        }
+    }
+
+    @Test
+    void dynamicTargetValidationAndFailureCause() throws Exception {
+        Agent agent =
+                new SearchAgent()
+                        .addResource(
+                                "invalid",
+                                ResourceType.HOOK,
+                                Hook.fromMethod(
+                                        ToolHooksTest.class.getMethod(
+                                                "invalid", ToolHookContext.class)));
+        agent.addHooks(ResourceType.TOOL, "remote", ToolHookPoint.POST_CALL, List.of("invalid"));
+        try (ResourceCache cache = open(agent, null)) {
+            assertThatThrownBy(cache::validateToolHookTargets).hasMessageContaining("remote");
+            Tool raw =
+                    FunctionTool.fromStaticMethod(
+                            SearchAgent.class.getMethod("search", String.class));
+            cache.put("remote", ResourceType.TOOL, raw);
+            cache.validateToolHookTargets();
+            assertThatThrownBy(
+                            () ->
+                                    ((Tool) cache.getResource("remote", ResourceType.TOOL))
+                                            .call(args("q")))
+                    .isInstanceOf(HookExecutionException.class)
+                    .hasCauseInstanceOf(IllegalStateException.class);
+        }
+    }
+
+    @Test
+    void childInheritsHooksOnSubagentTool() throws Exception {
+        String target = SubagentConstants.TOOL_NAME_PREFIX + "reviewer";
+        Agent root =
+                new SearchAgent()
+                        .addHooks(
+                                ResourceType.TOOL,
+                                target,
+                                ToolHookPoint.PRE_CALL,
+                                List.of("prepare"));
+        Agent child =
+                new Agent()
+                        .addResource(
+                                "suffix",
+                                ResourceType.HOOK,
+                                Hook.fromMethod(
+                                        SearchAgent.class.getMethod("tag", ToolHookContext.class)))
+                        .addHooks(
+                                ResourceType.TOOL,
+                                target,
+                                ToolHookPoint.POST_CALL,
+                                List.of("suffix"));
+        try (ResourceCache parent = open(root, null);
+                ResourceCache nested = open(child, parent)) {
+            SubagentSetup setup = mock(SubagentSetup.class);
+            when(setup.getInputSchema()).thenReturn("{}");
+            parent.put("reviewer", ResourceType.AGENT, setup);
+            nested.validateToolHookTargets();
+            AsyncTool tool = (AsyncTool) nested.getResource(target, ResourceType.TOOL);
+            assertThat(nested.getResourceContext().getSubagentTool("reviewer")).isSameAs(tool);
+            assertThat(
+                            tool.callAsync(
+                                            mock(RunnerContext.class),
+                                            args("skip"),
+                                            new ToolCallContext("id", true))
+                                    .await()
+                                    .getText())
+                    .isEqualTo("cached:tag");
+        }
+    }
+
+    @Test
+    void asyncToolKeepsItsOwnExecutionBoundary() throws Exception {
+        class AsyncSearch extends Tool implements AsyncTool {
+            int calls;
+
+            AsyncSearch() {
+                super(new ToolMetadata("async", "Async search", "{}"));
+            }
+
+            @Override
+            public ToolType getToolType() {
+                return ToolType.FUNCTION;
+            }
+
+            @Override
+            public ToolResponse call(ToolParameters params) {
+                throw new AssertionError("Unexpected sync call");
+            }
+
+            @Override
+            public AsyncFuture<ToolResponse> callAsync(
+                    RunnerContext ctx, ToolParameters params, ToolCallContext callContext) {
+                calls++;
+                return () -> {
+                    if (params.hasParameter("steps")) {
+                        List<String> steps = params.getParameter("steps", List.class);
+                        steps.add("tool");
+                    }
+                    return ToolResponse.text((String) params.getParameter("query"));
+                };
+            }
+        }
+        AsyncSearch raw = new AsyncSearch();
+        Agent agent =
+                new SearchAgent()
+                        .addHooks(
+                                ResourceType.TOOL,
+                                "async",
+                                ToolHookPoint.PRE_CALL,
+                                List.of("prepare"))
+                        .addHooks(
+                                ResourceType.TOOL,
+                                "async",
+                                ToolHookPoint.POST_CALL,
+                                List.of("tag"));
+        try (ResourceCache cache = open(agent, null)) {
+            cache.put("async", ResourceType.TOOL, raw);
+            AsyncTool wrapped = (AsyncTool) cache.getResource("async", ResourceType.TOOL);
+            RunnerContext ctx = mock(RunnerContext.class);
+            ToolCallContext call = new ToolCallContext("id", true);
+            AsyncFuture<ToolResponse> future = wrapped.callAsync(ctx, args("q"), call);
+            ToolResponse result = future.await();
+            assertThat(result.getText()).isEqualTo("q!:tag");
+            assertThat(future.await()).isSameAs(result);
+            assertThat(wrapped.callAsync(ctx, args("skip"), call).await().getText())
+                    .isEqualTo("cached:tag");
+            AsyncHookedTool postOnly =
+                    new AsyncHookedTool("async", raw, List.of(), List.of(SearchAgent::tag));
+            assertThatThrownBy(
+                            () ->
+                                    postOnly.callAsync(
+                                            ctx,
+                                            new ToolParameters(Map.of("query", new Object())),
+                                            call))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("async.query");
+            assertThat(raw.calls).isOne();
+
+            List<String> steps = new ArrayList<>();
+            AsyncTool snapshotTool =
+                    new AsyncHookedTool(
+                            "async",
+                            raw,
+                            List.of(
+                                    hook -> {
+                                        steps.add("pre");
+                                        return hook;
+                                    }),
+                            List.of(
+                                    hook -> {
+                                        assertThat(
+                                                        hook.getRequest()
+                                                                .getParameters()
+                                                                .getParameter("steps"))
+                                                .isEqualTo(List.of("pre"));
+                                        return hook.withResult(ToolResponse.text("checked"));
+                                    }));
+            AsyncFuture<ToolResponse> pending =
+                    snapshotTool.callAsync(
+                            ctx, new ToolParameters(Map.of("query", "q", "steps", steps)), call);
+            assertThat(steps).containsExactly("pre");
+            assertThat(pending.await().getText()).isEqualTo("checked");
+            assertThat(steps).containsExactly("pre", "tool");
+        }
+    }
+
+    @Test
+    void yamlDeclarationRunsNamedPostHook(@TempDir Path dir) throws Exception {
+        String cls = SearchAgent.class.getName();
+        Path file = dir.resolve("agent.yaml");
+        Files.writeString(
+                file,
+                "agents:\n  - name: test\n    hooks:\n      - {name: tag, type: java, function: '"
+                        + cls
+                        + ":tag', parameter_types: ["
+                        + ToolHookContext.class.getName()
+                        + "]}\n    tools:\n      - {name: search, type: java, function: '"
+                        + cls
+                        + ":search', parameter_types: [java.lang.String], post_hooks: [tag]}\n");
+        try (ResourceCache cache =
+                open(YamlLoader.buildAgents(file).getAgents().get("test"), null)) {
+            assertThat(
+                            ((Tool) cache.getResource("search", ResourceType.TOOL))
+                                    .call(args("q"))
+                                    .getText())
+                    .isEqualTo("q:tag");
+        }
+    }
+
+    @Test
+    void pythonFacingAdapterInvokesJavaHook() throws Exception {
+        JavaResourceAdapter adapter =
+                new JavaResourceAdapter(null, ToolHooksTest.class.getClassLoader());
+        Map<String, Object> change =
+                adapter.invokeJavaToolHook(
+                        SearchAgent.class.getName(),
+                        "prepare",
+                        List.of(ToolHookContext.class.getName()),
+                        Map.of("name", "search", "kwargs", Map.of("query", "q")));
+        assertThat(change)
+                .hasSize(2)
+                .containsEntry("name", "search")
+                .containsEntry("kwargs", Map.of("query", "q!"));
+    }
+}

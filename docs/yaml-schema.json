@@ -138,6 +138,13 @@
           "title": "Embedding Model Setups",
           "type": "array"
         },
+        "hooks": {
+          "items": {
+            "$ref": "#/$defs/HookSpec"
+          },
+          "title": "Hooks",
+          "type": "array"
+        },
         "mcp_servers": {
           "items": {
             "$ref": "#/$defs/DescriptorSpec"
@@ -443,6 +450,81 @@
         "type"
       ],
       "title": "DocumentBlock",
+      "type": "object"
+    },
+    "HookSpec": {
+      "additionalProperties": false,
+      "description": "Named function implementing a hook.",
+      "if": {
+        "properties": {
+          "parameter_types": {
+            "type": "array"
+          }
+        },
+        "required": [
+          "parameter_types"
+        ]
+      },
+      "properties": {
+        "function": {
+          "title": "Function",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "parameter_types": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Parameter Types"
+        },
+        "type": {
+          "anyOf": [
+            {
+              "enum": [
+                "python",
+                "java"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Type"
+        }
+      },
+      "required": [
+        "name",
+        "function"
+      ],
+      "then": {
+        "properties": {
+          "parameter_types": {
+            "maxItems": 1,
+            "minItems": 1
+          },
+          "type": {
+            "const": "java"
+          }
+        },
+        "required": [
+          "type"
+        ]
+      },
+      "title": "HookSpec",
       "type": "object"
     },
     "ImageBlock": {
@@ -855,6 +937,20 @@
           "default": null,
           "title": "Parameter Types"
         },
+        "post_hooks": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Post Hooks",
+          "type": "array"
+        },
+        "pre_hooks": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Pre Hooks",
+          "type": "array"
+        },
         "type": {
           "anyOf": [
             {
@@ -1073,6 +1169,13 @@
       "title": "Embedding Model Setups",
       "type": "array"
     },
+    "hooks": {
+      "items": {
+        "$ref": "#/$defs/HookSpec"
+      },
+      "title": "Hooks",
+      "type": "array"
+    },
     "mcp_servers": {
       "items": {
         "$ref": "#/$defs/DescriptorSpec"
@@ -1131,7 +1234,15 @@
     },
     "tools": {
       "items": {
-        "$ref": "#/$defs/ToolSpec"
+        "$ref": "#/$defs/ToolSpec",
+        "properties": {
+          "post_hooks": {
+            "maxItems": 0
+          },
+          "pre_hooks": {
+            "maxItems": 0
+          }
+        }
       },
       "title": "Tools",
       "type": "array"

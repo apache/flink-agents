@@ -25,12 +25,15 @@ import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.tools.Tool;
+import org.apache.flink.agents.api.tools.ToolParameters;
 import org.apache.flink.agents.api.vectorstores.Document;
 import org.apache.flink.agents.api.vectorstores.VectorStoreQuery;
 import org.apache.flink.agents.api.vectorstores.VectorStoreQueryResult;
+import org.apache.flink.agents.plan.resource.python.PythonMCPTool;
 import org.apache.flink.agents.plan.resource.python.PythonObjectScope;
 import org.apache.flink.agents.plan.resource.python.PythonResourceAdapter;
 import org.apache.flink.agents.plan.resource.python.PythonResourceWrapper;
+import org.apache.flink.agents.plan.tools.HookedTool;
 import org.apache.flink.util.ExceptionUtils;
 import pemja.core.object.PyObject;
 
@@ -148,6 +151,17 @@ public class PythonResourceAdapterImpl implements PythonResourceAdapter, AutoClo
             PythonResourceWrapper pythonResource = (PythonResourceWrapper) resource;
             return pythonResource.getPythonResource();
         }
+        if (resource instanceof HookedTool) {
+            HookedTool target = (HookedTool) resource;
+            if (target.getDelegate() instanceof PythonMCPTool) {
+                PythonMCPTool mcp = (PythonMCPTool) target.getDelegate();
+                return interpreterManager.invoke(
+                        FROM_JAVA_TOOL,
+                        target,
+                        new MCPToolHandle(target),
+                        mcp.getToolExecutionMetadata(new ToolParameters()));
+            }
+        }
         if (resource instanceof Tool) {
             return convertToPythonTool((Tool) resource);
         }
@@ -155,6 +169,20 @@ public class PythonResourceAdapterImpl implements PythonResourceAdapter, AutoClo
             return convertToPythonPrompt((Prompt) resource);
         }
         return toPythonResource(resourceType, resource);
+    }
+
+    /** Non-owning handle used by the Python proxy to call the tool in its original scope. */
+    public static final class MCPToolHandle {
+        private final HookedTool target;
+
+        private MCPToolHandle(HookedTool target) {
+            this.target = target;
+        }
+
+        public Map<String, Object> call(Map<String, Object> arguments) throws Exception {
+            return JavaResourceAdapter.encodeToolResponse(
+                    target.call(new ToolParameters(arguments)));
+        }
     }
 
     private Object toPythonResource(String resourceType, Resource resource) {
@@ -327,7 +355,20 @@ public class PythonResourceAdapterImpl implements PythonResourceAdapter, AutoClo
     }
 
     @Override
-    public Object invokePythonTool(String module, String qualName, Map<String, Object> kwargs) {
-        return interpreterManager.invoke(INVOKE_PYTHON_TOOL, module, qualName, kwargs);
+    public Object invokePythonTool(
+            String module, String qualName, Map<String, Object> kwargs, String strictTarget) {
+        return interpreterManager.invoke(
+                INVOKE_PYTHON_TOOL, module, qualName, kwargs, strictTarget);
+    }
+
+    @Override
+    public Map<String, Object> invokePythonToolHook(
+            String module, String qualName, Map<String, Object> context) {
+        return (Map<String, Object>)
+                interpreterManager.invoke(
+                        PYTHON_MODULE_PREFIX + "invoke_python_tool_hook",
+                        module,
+                        qualName,
+                        context);
     }
 }

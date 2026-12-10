@@ -377,6 +377,60 @@ The built-in `tool_call_action` resolves injection before invoking a function to
 This resolution is part of the built-in tool-call flow. When calling a function
 tool directly, supply its required arguments yourself.
 
+## Tool call hooks
+
+Bind named hook resources to a tool to inspect or change individual calls.
+In an agent declaration, use `@tool(pre_hooks=[...], post_hooks=[...])` in
+Python or `@Tool(preHooks = {...}, postHooks = {...})` in Java. The following examples bind registered
+hooks to a tool by name using the built-in tool hook points.
+
+{{< tabs "Bind Tool Hooks" >}}
+{{< tab "Python" >}}
+```python
+from flink_agents.api.hooks import ToolHookPoint
+from flink_agents.api.resource import ResourceType
+
+agent.add_hooks(
+    ResourceType.TOOL, "search", hook_point=ToolHookPoint.PRE_CALL, hooks=["check"]
+)
+agent.add_hooks(
+    ResourceType.TOOL, "search", hook_point=ToolHookPoint.POST_CALL, hooks=["record"]
+)
+```
+{{< /tab >}}
+{{< tab "Java" >}}
+```java
+import org.apache.flink.agents.api.hooks.ToolHookPoint;
+import org.apache.flink.agents.api.resource.ResourceType;
+
+import java.util.List;
+
+agent.addHooks(ResourceType.TOOL, "search", ToolHookPoint.PRE_CALL, List.of("check"));
+agent.addHooks(ResourceType.TOOL, "search", ToolHookPoint.POST_CALL, List.of("record"));
+```
+{{< /tab >}}
+{{< /tabs >}}
+
+A pre-hook receives the arguments that will be passed to the tool. It can
+replace the request, supply a result directly, or reject the call. A supplied
+result goes through the post-hooks. A rejection skips all remaining hooks.
+Tools with post-hooks require JSON-compatible arguments. Each post-hook receives
+a copy of the effective request. Only result updates are passed to the next hook.
+Each stage runs in binding order.
+When a child agent adds hooks to an inherited tool, the parent hooks run first
+in each stage.
+
+When a Python tool has any Java pre- or post-hook, its result must be a
+`ToolResponse`. This also applies to results supplied or replaced by Python
+hooks in the same chain. The runtime checks the actual value when it becomes
+available, including when a pre-hook skips the tool.
+
+These bindings also apply to direct calls on a tool obtained from the runner
+context. For ordinary tools, replaying a completed durable call in the built-in
+tool action reuses the final result and skips the hook chain. An asynchronous
+tool manages its own durable calls, so its surrounding hooks can run again
+during recovery.
+
 ## Parallel Tool Calls
 
 A model may request several tool calls in one `ToolRequestEvent`. The built-in

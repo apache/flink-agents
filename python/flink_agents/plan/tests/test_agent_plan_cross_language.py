@@ -36,6 +36,7 @@ from flink_agents.api.function import (
 from flink_agents.api.function import (
     PythonFunction as ApiPythonFunction,
 )
+from flink_agents.api.hooks import Hook, HookContext, ToolHookPoint
 from flink_agents.api.resource import JavaResourceDescriptor, ResourceType
 from flink_agents.api.runner_context import RunnerContext
 from flink_agents.plan.agent_plan import AgentPlan
@@ -597,3 +598,35 @@ def test_python_internal_subagent_snapshot() -> None:
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(actual + "\n")
     assert json.loads(target.read_text()) == json.loads(actual)
+
+
+def _audit(ctx: HookContext) -> HookContext:
+    return ctx
+
+
+def test_python_hook_binding_snapshot() -> None:
+    agent = Agent()
+    agent.add_resource("audit", ResourceType.HOOK, Hook.from_callable(_audit))
+    agent.add_hooks(
+        ResourceType.TOOL, "search", hook_point=ToolHookPoint.PRE_CALL, hooks=["audit"]
+    )
+    actual = _plan_dump_json(AgentPlan.from_agent(agent, AgentConfiguration()))
+    target = _SNAPSHOT_DIR / "python" / "agent_plan_with_hook_binding.json"
+    if _regenerate_enabled():
+        target.write_text(actual + "\n")
+    assert json.loads(target.read_text()) == json.loads(actual)
+
+
+def test_python_can_read_and_rewrite_java_hook_binding() -> None:
+    source = (_SNAPSHOT_DIR / "java" / "agent_plan_with_hook_binding.json").read_text()
+    plan = AgentPlan.model_validate_json(source)
+    (binding,) = plan.hook_bindings
+    assert binding.resource_type == ResourceType.TOOL
+    assert binding.target_name == "search"
+    assert binding.hook_point == ToolHookPoint.PRE_CALL
+    assert binding.hooks == ("audit",)
+
+    provider = json.loads(source)["resource_providers"]["hook"]["audit"]
+    assert json.loads(provider["serializedResource"])["func"]["methodName"] == "audit"
+    rewritten = json.loads(_plan_dump_json(plan))["resource_providers"]["hook"]["audit"]
+    assert rewritten == provider

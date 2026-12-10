@@ -28,6 +28,10 @@ import org.apache.flink.agents.api.chat.model.routing.Strategies;
 import org.apache.flink.agents.api.configuration.AgentConfigOptions;
 import org.apache.flink.agents.api.configuration.AgentConfigOptions.ConditionEvaluationFailureStrategy;
 import org.apache.flink.agents.api.context.RunnerContext;
+import org.apache.flink.agents.api.hooks.Hook;
+import org.apache.flink.agents.api.hooks.HookBinding;
+import org.apache.flink.agents.api.hooks.HookContext;
+import org.apache.flink.agents.api.hooks.ToolHookPoint;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.plan.actions.Action;
@@ -455,6 +459,48 @@ class AgentPlanCrossLanguageTest {
         JsonNode actual = MAPPER.readTree(MAPPER.writeValueAsString(plan));
         JsonNode expected = MAPPER.readTree(Files.readString(committed));
         assertThat(actual).isEqualTo(expected);
+    }
+
+    public static HookContext audit(HookContext ctx) {
+        return ctx;
+    }
+
+    @Test
+    void javaHookBindingSnapshot() throws Exception {
+        Agent agent = new Agent();
+        agent.addResource(
+                "audit",
+                ResourceType.HOOK,
+                Hook.fromMethod(
+                        AgentPlanCrossLanguageTest.class.getMethod("audit", HookContext.class)));
+        agent.addHooks(ResourceType.TOOL, "search", ToolHookPoint.PRE_CALL, List.of("audit"));
+        JsonNode actual = MAPPER.readTree(MAPPER.writeValueAsString(new AgentPlan(agent)));
+        Path target = snapshotDir.resolve("java/agent_plan_with_hook_binding.json");
+        if (regenerateRequested()) {
+            Files.writeString(
+                    target,
+                    MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(actual) + "\n");
+        }
+        assertThat(actual).isEqualTo(MAPPER.readTree(Files.readString(target)));
+    }
+
+    @Test
+    void javaCanReadAndRewritePythonHookBinding() throws Exception {
+        String json =
+                Files.readString(snapshotDir.resolve("python/agent_plan_with_hook_binding.json"));
+        AgentPlan plan = MAPPER.readValue(json, AgentPlan.class);
+        assertThat(plan.getHookBindings()).hasSize(1);
+        HookBinding binding = plan.getHookBindings().get(0);
+        assertThat(binding.getResourceType()).isEqualTo(ResourceType.TOOL.getValue());
+        assertThat(binding.getTargetName()).isEqualTo("search");
+        assertThat(binding.getHookPoint()).isEqualTo(ToolHookPoint.PRE_CALL);
+        assertThat(binding.getHooks()).containsExactly("audit");
+
+        String providerPath = "/resource_providers/hook/audit";
+        JsonNode provider = MAPPER.readTree(json).at(providerPath);
+        assertThat(provider.at("/serialized/func/qualname").asText()).isEqualTo("_audit");
+        assertThat(MAPPER.readTree(MAPPER.writeValueAsString(plan)).at(providerPath))
+                .isEqualTo(provider);
     }
 
     @Test

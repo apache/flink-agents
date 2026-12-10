@@ -338,6 +338,52 @@ An Action can send a `ChatRequestEvent` naming `review_analysis_model` to use th
 which gets and calls the model Resource. This event-based path is provided by the built-in
 Action; registering a Resource alone does not create an Event handler for it.
 
+#### Hook declarations
+
+Python and Java hooks can both be declared under the top-level `hooks` key for
+sharing across agents or under `agents[].hooks` for a single agent. A local hook
+takes precedence over a shared hook with the same name. Registering a hook makes
+it available for binding.
+
+**Python hook**
+
+```yaml
+hooks:
+  - name: limit_range
+    type: python
+    function: my_app.hooks:limit_range
+```
+
+**Java hook**
+
+```yaml
+hooks:
+  - name: limit_range
+    type: java
+    function: com.example.Hooks:limitRange
+```
+
+For Java hooks, the parameter type defaults to `HookContext`. If the method takes
+a subtype, specify its fully qualified class name in `parameter_types`.
+
+Tool declarations inside an agent can bind ordered lists of local or shared hook names
+with `pre_hooks` and `post_hooks`. For example, to bind the shared `limit_range` hook:
+
+```yaml
+agents:
+  - name: search_agent
+    tools:
+      - name: search
+        function: my_app.tools:search
+        pre_hooks: [limit_range]
+```
+
+A pre-hook receives the effective arguments,
+including injected parameters. It can continue with an updated request,
+supply a result for the post-hooks, or reject the call. Post-hooks can keep or
+replace the result. A rejection or exception stops the chain. The same bindings
+apply when an action obtains the tool from its runner context and calls it directly.
+
 #### Actions
 
 `actions:` is a list. Each entry is either an inline action **map** or, when reusing a shared action, a bare **string** referring to the shared action's name.

@@ -196,8 +196,16 @@ public interface PythonResourceAdapter {
      * @param qualName the qualified name of the callable inside the module
      * @param kwargs keyword arguments to pass to the callable; LLM tool calls always arrive as
      *     keyword arguments
+     * @param strictTarget bound tool name for result validation, or null for ordinary calls
      * @return the bridge-encoded tool result; implementations may return a raw value for backward
      *     compatibility
      */
-    Object invokePythonTool(String module, String qualName, Map<String, Object> kwargs);
+    Object invokePythonTool(
+            String module, String qualName, Map<String, Object> kwargs, String strictTarget);
+
+    /** Apply a Python tool hook to the encoded context and return the updated context. */
+    default Map<String, Object> invokePythonToolHook(
+            String module, String qualName, Map<String, Object> context) {
+        throw new UnsupportedOperationException("Python tool hook execution is unavailable");
+    }
 }

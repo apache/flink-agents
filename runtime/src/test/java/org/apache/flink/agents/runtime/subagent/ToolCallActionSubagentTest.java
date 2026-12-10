@@ -51,7 +51,6 @@ import org.apache.flink.agents.plan.actions.ToolCallAction;
 import org.apache.flink.agents.plan.exceptions.UncapturableException;
 import org.apache.flink.agents.plan.subagent.SubagentConstants;
 import org.apache.flink.agents.plan.utils.CancellationUtils;
-import org.apache.flink.agents.runtime.resource.ResourceContextImpl;
 import org.apache.flink.agents.runtime.utils.ToolCallTestModel;
 import org.apache.flink.util.ExceptionUtils;
 import org.junit.jupiter.api.Test;
@@ -1034,20 +1033,12 @@ class ToolCallActionSubagentTest {
                         ToolCallTestModel.withTools(names.toArray(new String[0])), null);
             }
             if (type == ResourceType.TOOL && name.startsWith(SubagentConstants.TOOL_NAME_PREFIX)) {
-                return new ResourceContextImpl(
-                                (agentName, ignored) -> {
-                                    Resource agent = agents.get(agentName);
-                                    if (agent == null) {
-                                        throw new IllegalArgumentException(
-                                                "Resource does not exist: " + agentName);
-                                    }
-                                    return agent;
-                                },
-                                Thread.currentThread().getContextClassLoader(),
-                                () -> null,
-                                config)
-                        .getSubagentTool(
-                                name.substring(SubagentConstants.TOOL_NAME_PREFIX.length()));
+                String agentName = name.substring(SubagentConstants.TOOL_NAME_PREFIX.length());
+                Resource agent = agents.get(agentName);
+                if (agent == null) {
+                    throw new IllegalArgumentException("Resource does not exist: " + agentName);
+                }
+                return SubagentTool.of(agentName, agent, null);
             }
             Map<String, Resource> registry = type == ResourceType.AGENT ? agents : tools;
             Resource resource = registry.get(name);

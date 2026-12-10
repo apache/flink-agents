@@ -680,6 +680,60 @@ def test_flink_runner_context_async_writes_pending_on_await() -> None:
     assert j_runner_context.call_results[0].status == "SUCCEEDED"
 
 
+def test_async_tool_replays_internal_result_and_reruns_hooks() -> None:
+    from flink_agents.api.hooks import HookExecutionError, ToolHookContext
+    from flink_agents.api.tools.tool import ToolType
+    from flink_agents.plan.tools.async_tool import AsyncTool, ToolCallContext
+    from flink_agents.runtime.tool_hooks import AsyncHookedTool
+
+    events = []
+
+    def fetch() -> str:
+        events.append("fetch")
+        return "raw"
+
+    class DurableTool(Tool, AsyncTool):
+        @classmethod
+        def tool_type(cls) -> ToolType:
+            return ToolType.FUNCTION
+
+        def call(self, **kwargs: Any) -> str:
+            pytest.fail("unexpected synchronous tool call")
+
+        async def call_async(self, ctx, call_context, /, **kwargs: Any) -> AsyncFuture:
+            return ctx.durable_execute_async(fetch, durable_id="fetch")
+
+    def before(ctx: ToolHookContext) -> ToolHookContext:
+        events.append("pre")
+        return ctx
+
+    def after(ctx: ToolHookContext) -> ToolHookContext:
+        events.append("post")
+        if events.count("post") == 1:
+            msg = "failure after durable completion"
+            raise RuntimeError(msg)
+        return ctx.with_result(ctx.result + "-post")
+
+    def attempt(store: _FakeJavaRunnerContext) -> str:
+        ctx = _create_runner_context(store)
+        try:
+            tool = AsyncHookedTool("tool", DurableTool(), (before,), (after,))
+            future = _run_async(tool.call_async(ctx, ToolCallContext()))
+            return _run_async(future)
+        finally:
+            _close_runner_context(ctx)
+
+    first = _FakeJavaRunnerContext()
+    with pytest.raises(HookExecutionError):
+        attempt(first)
+    assert [slot.status for slot in first.call_results] == ["SUCCEEDED"]
+
+    restored = _FakeJavaRunnerContext()
+    restored.call_results = first.call_results.copy()
+    assert attempt(restored) == "raw-post"
+    assert events == ["pre", "fetch", "post", "pre", "post"]
+
+
 def test_flink_runner_context_async_future_is_deferred_and_reusable() -> None:
     j_runner_context = _FakeJavaRunnerContext()
     ctx = _create_runner_context(j_runner_context)

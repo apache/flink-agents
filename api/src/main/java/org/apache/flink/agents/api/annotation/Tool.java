@@ -39,4 +39,8 @@ public @interface Tool {
      * @return the description of the tool
      */
     String description() default "";
+    /** Hooks run before each call, in declaration order. */
+    String[] preHooks() default {};
+    /** Hooks run after a result is available, in declaration order. */
+    String[] postHooks() default {};
 }

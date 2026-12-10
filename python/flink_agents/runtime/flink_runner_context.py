@@ -147,13 +147,17 @@ class FlinkRunnerContext(RunnerContext, ExecutionReporter):
         self._j_runner_context = j_runner_context
         self.__agent_plan = AgentPlan.model_validate_json(agent_plan_json)
         self.__resource_cache = ResourceCache(
-            self.__agent_plan.resource_providers, self.__agent_plan.config
+            self.__agent_plan.resource_providers,
+            self.__agent_plan.config,
+            hook_bindings=self.__agent_plan.hook_bindings,
         )
         self.__resource_cache.set_java_resource_adapter(j_resource_adapter)
         # The operator is starting: MCP tools and prompts are discovered now, and
         # an unreachable server fails the start instead of the plan build.
         try:
             discover_mcp_resources(self.__resource_cache)
+            if j_resource_adapter is None:
+                self.__resource_cache.validate_tool_hooks()
         except Exception as failure:
             first_or_logged(
                 failure_of(self.__resource_cache.close), failure, "MCP startup cleanup"
@@ -357,10 +361,13 @@ class FlinkRunnerContext(RunnerContext, ExecutionReporter):
                 scoped_plan.resource_providers,
                 scoped_plan.config,
                 parent=self.__resource_cache,
+                hook_bindings=scoped_plan.hook_bindings,
             )
             cache.set_java_resource_adapter(self.__j_resource_adapter)
             try:
                 discover_mcp_resources(cache)
+                if self.__j_resource_adapter is None:
+                    cache.validate_tool_hooks()
             except Exception as failure:
                 first_or_logged(failure_of(cache.close), failure, "MCP scope cleanup")
                 raise
