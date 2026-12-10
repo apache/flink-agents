@@ -21,6 +21,8 @@ package org.apache.flink.agents.api;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Stable;
 
 import java.util.List;
 import java.util.Map;
@@ -31,6 +33,7 @@ import java.util.UUID;
  * data. Attachments are only supported on events passed between actions and cannot be carried by an
  * OutputEvent.
  */
+@Stable(since = ApiVersions.V1_0_0)
 public class OutputEvent extends Event {
 
     public static final String EVENT_TYPE = "_output_event";

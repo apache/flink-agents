@@ -16,7 +16,7 @@
 # limitations under the License.
 #################################################################################
 import json
-from typing import Any, ClassVar, Dict, List, Tuple
+from typing import Annotated, Any, ClassVar, Dict, List, Tuple
 
 try:
     from typing import override
@@ -24,11 +24,14 @@ except ImportError:
     from typing_extensions import override
 from uuid import UUID
 
+from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.chat_message import ToolCallBlock
 from flink_agents.api.events.event import BuiltInAttribute, Event, copy_user_context
+from flink_agents.api.stability import Experimental, experimental, stable
 from flink_agents.api.tools.tool_response import ToolResponse
 
 
+@stable(since=V1_0_0)
 class ToolRequestEvent(Event):
     """Event representing a tool call request.
 
@@ -57,7 +60,9 @@ class ToolRequestEvent(Event):
         self,
         model: str,
         tool_calls: List[ToolCallBlock],
-        user_context: dict[str, Any] | None = None,
+        user_context: Annotated[
+            dict[str, Any] | None, Experimental(since=V1_0_0)
+        ] = None,
     ) -> None:
         """Create a ToolRequestEvent."""
         tool_calls = [ToolCallBlock.model_validate(c) for c in tool_calls]
@@ -99,11 +104,13 @@ class ToolRequestEvent(Event):
         return self.get_attr("tool_calls")
 
     @property
+    @experimental(since=V1_0_0)
     def user_context(self) -> dict[str, Any] | None:
         """Return application-defined data to propagate to the response, if set."""
         return self.get_attr("user_context")
 
 
+@stable(since=V1_0_0)
 class ToolResponseEvent(Event):
     """Event representing a result from tool call.
 
@@ -137,7 +144,9 @@ class ToolResponseEvent(Event):
         responses: Dict[str, Any],
         success: Dict[str, bool] | None = None,
         error: Dict[str, str] | None = None,
-        user_context: dict[str, Any] | None = None,
+        user_context: Annotated[
+            dict[str, Any] | None, Experimental(since=V1_0_0)
+        ] = None,
     ) -> None:
         """Create a ToolResponseEvent."""
         responses = {
@@ -207,6 +216,7 @@ class ToolResponseEvent(Event):
         return self.get_attr("error")
 
     @property
+    @experimental(since=V1_0_0)
     def user_context(self) -> dict[str, Any] | None:
         """Return the originating request's application-defined data, if set."""
         return self.get_attr("user_context")

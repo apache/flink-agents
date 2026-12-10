@@ -25,11 +25,14 @@ from uuid import UUID
 from pydantic import JsonValue
 from typing_extensions import override
 
+from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.decision_models import DecisionRequest, DecisionResult
 from flink_agents.api.decision_models.decision_model import _validate_request_params
 from flink_agents.api.events.event import BuiltInAttribute, Event, copy_user_context
+from flink_agents.api.stability import experimental
 
 
+@experimental(since=V1_0_0)
 class DecisionRequestEvent(Event):
     """Request a decision from a registered DecisionModel setup resource.
 
@@ -108,6 +111,7 @@ class DecisionRequestEvent(Event):
         return self.get_attr("user_context")
 
 
+@experimental(since=V1_0_0)
 class DecisionResponseError(RuntimeError):
     """A failed decision result, retaining the request ID and textual error."""
 
@@ -117,6 +121,7 @@ class DecisionResponseError(RuntimeError):
         self.request_id = request_id
 
 
+@experimental(since=V1_0_0)
 class DecisionResponseEvent(Event):
     """Event representing a response from decision model.
 

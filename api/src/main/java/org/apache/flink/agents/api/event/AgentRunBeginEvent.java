@@ -22,6 +22,8 @@ import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import org.apache.flink.agents.api.Event;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
 
 import java.util.List;
 import java.util.Map;
@@ -37,6 +39,7 @@ import java.util.UUID;
  * {@code memory.generate-event} master switch. On the wire: {@code {id, type, attributes: {key,
  * value}}}.
  */
+@Experimental(since = ApiVersions.V1_0_0)
 public class AgentRunBeginEvent extends Event {
 
     public static final String EVENT_TYPE = "_agent_run_begin_event";

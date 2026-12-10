@@ -31,6 +31,10 @@ import org.apache.flink.agents.api.EventType;
 import org.apache.flink.agents.api.InputEvent;
 import org.apache.flink.agents.api.OutputEvent;
 import org.apache.flink.agents.api.annotation.Action;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
+import org.apache.flink.agents.api.annotation.Internal;
+import org.apache.flink.agents.api.annotation.Stable;
 import org.apache.flink.agents.api.chat.messages.ChatMessage;
 import org.apache.flink.agents.api.chat.messages.ChatResult;
 import org.apache.flink.agents.api.chat.messages.MessageRole;
@@ -70,6 +74,7 @@ import java.util.concurrent.CancellationException;
  * requiring JSON, and the schema is applied on the final conversion. Otherwise it asks for a JSON
  * response matching the schema.
  */
+@Stable(since = ApiVersions.V1_0_0)
 public class ReActAgent extends Agent {
     private static final Logger LOG = LoggerFactory.getLogger(ReActAgent.class);
 
@@ -292,6 +297,7 @@ public class ReActAgent extends Agent {
                 && ((Map<?, ?>) input).containsKey("input");
     }
 
+    @Internal
     public static void startAction(Event event, RunnerContext ctx) {
         // Built-in events reach an action as their concrete subclass (restored at the JSON
         // boundary), so the dispatched InputEvent is cast directly.
@@ -450,6 +456,7 @@ public class ReActAgent extends Agent {
     }
 
     @Action(EventType.ChatResponseEvent)
+    @Internal
     public static void stopAction(Event event, RunnerContext ctx) {
         ChatResponseEvent chatResponse = (ChatResponseEvent) event;
         ChatResult response = chatResponse.getResponse();
@@ -515,6 +522,7 @@ public class ReActAgent extends Agent {
         }
 
         /** Sets the budget for each chat loop; null uses the job-level defaults. */
+        @Experimental(since = ApiVersions.V1_0_0)
         public Builder budget(@Nullable ReActLoopBudget budget) {
             this.budget = budget;
             return this;

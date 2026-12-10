@@ -18,11 +18,15 @@
 
 package org.apache.flink.agents.api.agents;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
+import org.apache.flink.agents.api.annotation.Stable;
 import org.apache.flink.agents.api.configuration.ConfigOption;
 
 import java.time.Duration;
 
 /** Execution options for Flink Agents. */
+@Stable(since = ApiVersions.V1_0_0)
 public class AgentExecutionOptions {
 
     // Execution capacity.
@@ -48,6 +52,7 @@ public class AgentExecutionOptions {
      * Python actions never use the parallel engine regardless of this value. Set to {@code false}
      * to fall back to the serial engine.
      */
+    @Experimental(since = ApiVersions.V1_0_0)
     public static final ConfigOption<Boolean> PARALLEL_EXECUTION_ENABLED =
             new ConfigOption<>("parallel-execution.enabled", Boolean.class, true);
 
@@ -113,6 +118,7 @@ public class AgentExecutionOptions {
     // Lifecycle events.
 
     /** Opt-in lifecycle event emitted at the beginning of each agent run. */
+    @Experimental(since = ApiVersions.V1_0_0)
     public static final ConfigOption<Boolean> AGENT_RUN_BEGIN_EVENT =
             new ConfigOption<>("agent-run.begin-event", Boolean.class, false);
 }

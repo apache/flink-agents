@@ -15,7 +15,7 @@
 #  See the License for the specific language governing permissions and
 # limitations under the License.
 #################################################################################
-from typing import Any, ClassVar, List, Tuple
+from typing import Annotated, Any, ClassVar, List, Tuple
 
 try:
     from typing import override
@@ -23,10 +23,13 @@ except ImportError:
     from typing_extensions import override
 from uuid import UUID
 
+from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.events.event import BuiltInAttribute, Event, copy_user_context
+from flink_agents.api.stability import Experimental, experimental, stable
 from flink_agents.api.vector_stores.vector_store import Document
 
 
+@stable(since=V1_0_0)
 class ContextRetrievalRequestEvent(Event):
     """Event representing a request for context retrieval.
 
@@ -57,7 +60,9 @@ class ContextRetrievalRequestEvent(Event):
         query: str,
         vector_store: str,
         max_results: int = 3,
-        user_context: dict[str, Any] | None = None,
+        user_context: Annotated[
+            dict[str, Any] | None, Experimental(since=V1_0_0)
+        ] = None,
     ) -> None:
         """Create a ContextRetrievalRequestEvent.
 
@@ -119,11 +124,13 @@ class ContextRetrievalRequestEvent(Event):
         return self.get_attr("max_results")
 
     @property
+    @experimental(since=V1_0_0)
     def user_context(self) -> dict[str, Any] | None:
         """Return application-defined data to propagate to the response, if set."""
         return self.get_attr("user_context")
 
 
+@stable(since=V1_0_0)
 class ContextRetrievalResponseEvent(Event):
     """Event representing retrieved context results.
 
@@ -155,7 +162,9 @@ class ContextRetrievalResponseEvent(Event):
         request_id: UUID,
         query: str,
         documents: List[Document],
-        user_context: dict[str, Any] | None = None,
+        user_context: Annotated[
+            dict[str, Any] | None, Experimental(since=V1_0_0)
+        ] = None,
     ) -> None:
         """Create a ContextRetrievalResponseEvent."""
         attributes: dict[str, Any] = {
@@ -206,6 +215,7 @@ class ContextRetrievalResponseEvent(Event):
         return self.get_attr("documents")
 
     @property
+    @experimental(since=V1_0_0)
     def user_context(self) -> dict[str, Any] | None:
         """Return the originating request's application-defined data, if set."""
         return self.get_attr("user_context")

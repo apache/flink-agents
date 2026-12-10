@@ -21,10 +21,13 @@ from typing import Any, ClassVar, Dict, Tuple
 
 from typing_extensions import override
 
+from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.events.event import BuiltInAttribute, Event
 from flink_agents.api.events.memory_event import _observation_attributes
+from flink_agents.api.stability import experimental
 
 
+@experimental(since=V1_0_0)
 class AgentRunBeginEvent(Event):
     """Lifecycle event carrying one run's STM value snapshot.
 

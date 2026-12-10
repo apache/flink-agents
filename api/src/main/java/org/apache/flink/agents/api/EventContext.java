@@ -20,10 +20,13 @@ package org.apache.flink.agents.api;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Stable;
 
 import java.time.Instant;
 
 /** Runtime context for one observed event occurrence. */
+@Stable(since = ApiVersions.V1_0_0)
 public class EventContext {
     /** The event type observed by the runtime, matching {@link Event#getType()}. */
     private final String eventType;
