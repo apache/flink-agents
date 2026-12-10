@@ -565,4 +565,16 @@ try (TraceLogOTelExporter exporter =
 }
 ```
 
+The options are declared in `TraceLogOTelExporterOptions`. Each command-line flag is an option key with a leading `--`. When a flag is repeated, its last value wins, and an unknown flag is an error.
+
+| Key | Builder method | Default | Accepted values |
+|---|---|---|---|
+| `protocol` | `setProtocol` | `grpc` | `grpc` or `http/protobuf` |
+| `endpoint` | `setEndpoint` | `http://localhost:4317` for `grpc`, `http://localhost:4318/v1/traces` for `http/protobuf` | An `http://` or `https://` URL. For `http/protobuf`, include the `/v1/traces` path |
+| `service-name` | `setServiceName` | `flink-agents` | A non-blank string, reported as the `service.name` resource attribute |
+| `batch-size` | `setMaxExportBatchSize` | `512` | An integer of at least 1 |
+| `business-key-as-conversation-id` | `setBusinessKeyAsConversationId` | `false` | A boolean. On the command line, the flag takes no value and sets `true` |
+
+The builder rejects an invalid value when it is set; the endpoint URL itself is checked by the OpenTelemetry SDK when the exporter is built. The command line prints the error with the usage. An error about an option names it, and errors for a value outside the accepted values or range, an invalid endpoint URL, or `--batch-size` text that is not an integer also show the rejected value.
+
 The exporter currently produces spans only; capturing prompt and response content is follow-up work.
