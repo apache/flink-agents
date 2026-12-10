@@ -61,6 +61,12 @@ class Hook(SerializableResource):
         The single positional parameter and return value must be annotated
         with the same concrete HookContext type.
         """
+        cls._context_type(func)
+        return cls(func=PythonFunction.from_callable(func))
+
+    @staticmethod
+    def _context_type(func: Callable) -> type[HookContext]:
+        """Validate a hook declaration and resolve its accepted context type."""
         if not inspect.isfunction(func) or "<" in func.__qualname__:
             msg = "Hook must be a module function or a static method"
             raise ValueError(msg)
@@ -107,7 +113,7 @@ class Hook(SerializableResource):
                 "with the same HookContext type"
             )
             raise ValueError(msg)
-        return cls(func=PythonFunction.from_callable(func))
+        return context
 
 
 @internal
@@ -134,3 +140,11 @@ class HookBinding(BaseModel, frozen=True):
             msg = "Hook names must not be blank"
             raise ValueError(msg)
         return values
+
+
+class CallRejectedError(RuntimeError):
+    """A pre-hook rejected a call."""
+
+
+class HookExecutionError(RuntimeError):
+    """A hook failed to transform the context."""
