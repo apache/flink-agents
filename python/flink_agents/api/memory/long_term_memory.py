@@ -28,24 +28,24 @@ class LongTermMemoryOptions:
     """Config options for Long-Term Memory."""
 
     class Mem0:
-        """Config options for the Mem0-based Long-Term Memory backend."""
+        """Configure all three options to enable Mem0-based long-term memory."""
 
-        CHAT_MODEL_SETUP = ConfigOption(
+        CHAT_MODEL_SETUP: ConfigOption[str] = ConfigOption(
             key="long-term-memory.mem0.chat-model-setup",
             config_type=str,
-            default=None,
+            description="Name of the chat model setup used by Mem0 long-term memory.",
         )
 
-        EMBEDDING_MODEL_SETUP = ConfigOption(
+        EMBEDDING_MODEL_SETUP: ConfigOption[str] = ConfigOption(
             key="long-term-memory.mem0.embedding-model-setup",
             config_type=str,
-            default=None,
+            description="Name of the embedding model setup used by Mem0 long-term memory.",
         )
 
-        VECTOR_STORE = ConfigOption(
+        VECTOR_STORE: ConfigOption[str] = ConfigOption(
             key="long-term-memory.mem0.vector-store",
             config_type=str,
-            default=None,
+            description="Name of the vector store used by Mem0 long-term memory.",
         )
 
 

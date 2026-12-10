@@ -22,16 +22,22 @@ import org.apache.flink.agents.api.configuration.ConfigOption;
 /** Config options for long-term memory. */
 public class LongTermMemoryOptions {
 
-    /** Config options for the Mem0-based long-term memory backend. */
+    /** Configure all three options to enable Mem0-based long-term memory. */
     public static class Mem0 {
         public static final ConfigOption<String> CHAT_MODEL_SETUP =
-                new ConfigOption<>("long-term-memory.mem0.chat-model-setup", String.class, null);
+                ConfigOption.builder("long-term-memory.mem0.chat-model-setup", String.class)
+                        .description("Name of the chat model setup used by Mem0 long-term memory.")
+                        .build();
 
         public static final ConfigOption<String> EMBEDDING_MODEL_SETUP =
-                new ConfigOption<>(
-                        "long-term-memory.mem0.embedding-model-setup", String.class, null);
+                ConfigOption.builder("long-term-memory.mem0.embedding-model-setup", String.class)
+                        .description(
+                                "Name of the embedding model setup used by Mem0 long-term memory.")
+                        .build();
 
         public static final ConfigOption<String> VECTOR_STORE =
-                new ConfigOption<>("long-term-memory.mem0.vector-store", String.class, null);
+                ConfigOption.builder("long-term-memory.mem0.vector-store", String.class)
+                        .description("Name of the vector store used by Mem0 long-term memory.")
+                        .build();
     }
 }

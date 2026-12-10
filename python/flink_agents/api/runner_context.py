@@ -534,6 +534,7 @@ class RunnerContext(ABC):
         their recorded state instead of replaying the timeout.
         """
 
+    @abstractmethod
     def chat(
         self,
         model: str,
@@ -541,9 +542,13 @@ class RunnerContext(ABC):
         *,
         prompt_args: dict[str, Any] | None = None,
         output_schema: OutputSchema | None = None,
+        user_context: dict[str, Any] | None = None,
         budget: ReActLoopBudget | None = None,
     ) -> DurableFuture[ChatResult]:
         """Call the chat/tool event loop using this action's resources and memory.
+
+        ``user_context`` carries application data to the matching response without
+        adding it to messages or prompt arguments.
 
         The runtime records the terminal response when durable execution is enabled.
         Creating a future does not dispatch events or consume durable state.
@@ -555,8 +560,6 @@ class RunnerContext(ABC):
         Repeated awaits return the same ChatResult or raise ChatResponseError for
         a FAILED response.
         """
-        msg = "Chat calls require an event-backed runtime"
-        raise NotImplementedError(msg)
 
     @property
     @abstractmethod
@@ -569,6 +572,7 @@ class RunnerContext(ABC):
             The configuration for flink agents.
         """
 
+    @abstractmethod
     async def submit_subagent(
         self,
         setup: "SubagentSetup",
@@ -581,8 +585,6 @@ class RunnerContext(ABC):
         The setup must belong to this context's resource scope. Missing IDs are
         allocated by the runtime; a call ID requires a session ID.
         """
-        msg = "Sub-agent calls require a runtime context"
-        raise NotImplementedError(msg)
 
     @abstractmethod
     def close(self) -> None:
