@@ -41,9 +41,10 @@ class AsyncHookedTool(HookedTool, AsyncTool):
         self, ctx: RunnerContext, call_context: ToolCallContext, /, **kwargs: Any
     ) -> AsyncFuture:
         context = self._before((), kwargs)
+        snapshot = self._snapshot_for_post_hooks(context.request)
         if context._has_result:
             completed = SchedulableFuture(ctx)
-            completed._complete(Outcome.success(self._after(context)))
+            completed._complete(Outcome.success(self._after(snapshot, context.result)))
             return completed
         if context.request.args:
             msg = "Async tool calls require keyword arguments"
@@ -51,9 +52,7 @@ class AsyncHookedTool(HookedTool, AsyncTool):
         future = await self.delegate.call_async(
             ctx, call_context, **context.request.kwargs
         )
-        return map_future(
-            future, lambda result: self._after(context.with_result(result))
-        )
+        return map_future(future, lambda result: self._after(snapshot, result))
 
 
 def java_tool_hook(
@@ -98,14 +97,16 @@ def java_tool_hook(
         if ctx.request.args:
             if signature is None:
                 raise ValueError(_NAMED_PARAMETERS_REQUIRED)
-            signature.bind_partial(*ctx.request.args, **kwargs)
-            positional_names = tuple(signature.parameters)[: len(ctx.request.args)]
-            if any(
-                signature.parameters[n].kind is inspect.Parameter.VAR_POSITIONAL
-                for n in positional_names
-            ):
-                raise ValueError(_NAMED_PARAMETERS_REQUIRED)
-            kwargs.update(zip(positional_names, ctx.request.args, strict=True))
+            # Bind only positional values: later pre-hooks can consume extra keywords.
+            bound = signature.bind_partial(*ctx.request.args)
+            positional_names = tuple(bound.arguments)
+            for name, value in bound.arguments.items():
+                if signature.parameters[name].kind is inspect.Parameter.VAR_POSITIONAL:
+                    raise ValueError(_NAMED_PARAMETERS_REQUIRED)
+                if name in kwargs:
+                    msg = f"multiple values for argument {name!r}"
+                    raise TypeError(msg)
+                kwargs[name] = value
         data = adapter.invokeJavaToolHook(
             fn.qualname,
             fn.method_name,

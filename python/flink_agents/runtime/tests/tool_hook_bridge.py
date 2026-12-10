@@ -33,7 +33,9 @@ from flink_agents.runtime.resource_cache import ResourceCache
 
 
 def echo(value: str, options: dict[str, str]) -> Any:
-    return ToolResponse.text(value + "-" + options["label"])
+    label = options["label"]
+    options["label"] = "tool"
+    return ToolResponse.text(value + "-" + label)
 
 
 def raw_echo(value: str, options: dict[str, str]) -> str:
@@ -57,10 +59,11 @@ def prepare_python(ctx: ToolHookContext) -> ToolHookContext:
 
 
 def append_python(ctx: ToolHookContext) -> ToolHookContext:
-    ctx.request.kwargs["post"] = "python"
-    return ctx.with_result(
-        ctx.result.get_text() + "-" + ctx.request.kwargs["value"] + "-python"
-    )
+    value = ctx.request.kwargs["value"]
+    ctx.request.kwargs["value"] = "changed"
+    if "options" in ctx.request.kwargs:
+        ctx.request.kwargs["options"]["label"] = "first"
+    return ctx.with_result(ctx.result.get_text() + "-" + value + "-python")
 
 
 def invalid_mixed_post(ctx: ToolHookContext) -> ToolHookContext:
@@ -71,14 +74,17 @@ def invalid_mixed_post(ctx: ToolHookContext) -> ToolHookContext:
 
 
 def record_python(ctx: ToolHookContext) -> ToolHookContext:
-    assert ctx.request.kwargs["post"] == "python"
+    assert ctx.request.kwargs["value"] in ("updated", "none")
+    if "options" in ctx.request.kwargs:
+        label = "original" if ctx.request.kwargs["value"] == "none" else "edited"
+        assert ctx.request.kwargs["options"] == {"label": label}
     ctx.result.metadata["python"] = ctx.result.get_text()
     return ctx
 
 
 def verify_returned_request(ctx: ToolHookContext) -> ToolHookContext:
     assert ctx.request.args == ("updated",)
-    assert ctx.request.kwargs["options"] == {"post": "java"}
+    assert "note" not in ctx.request.kwargs
     return ctx
 
 
