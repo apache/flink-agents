@@ -19,17 +19,23 @@
 package org.apache.flink.agents.api.subagent;
 
 import org.apache.flink.agents.api.agents.Agent;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
+import org.apache.flink.agents.api.annotation.Internal;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 
 import java.util.Objects;
 
 /** Builds an ordinary resource descriptor declaring an internal sub-agent. */
+@Experimental(since = ApiVersions.V1_0_0)
 public final class InternalSubagentResourceDescriptorBuilder {
+    @Internal
     public static final String SETUP_CLASS =
             "org.apache.flink.agents.runtime.subagent.InternalSubagentSetup";
-    public static final String AGENT = "agent";
-    public static final String PLAN = "plan";
-    public static final String SCOPE = "scope";
+
+    @Internal public static final String AGENT = "agent";
+    @Internal public static final String PLAN = "plan";
+    @Internal public static final String SCOPE = "scope";
 
     private Agent agent;
     private String description = "";

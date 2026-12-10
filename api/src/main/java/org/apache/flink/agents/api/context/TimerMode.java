@@ -17,7 +17,11 @@
  */
 package org.apache.flink.agents.api.context;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
+
 /** Controls how a delayed Event is executed relative to the current agent run. */
+@Experimental(since = ApiVersions.V1_0_0)
 public enum TimerMode {
     /**
      * Delivers the Event through the same-key input queue to start a new run with fresh sensory

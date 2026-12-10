@@ -21,10 +21,11 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from datetime import timedelta
 from enum import Enum
-from typing import TYPE_CHECKING, Any, Callable, final
+from typing import TYPE_CHECKING, Annotated, Any, Callable, final
 
 from pydantic import BaseModel, field_validator, model_validator
 
+from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.duration import parse_duration
 from flink_agents.api.resource import (
     JavaResourceDescriptor,
@@ -33,6 +34,7 @@ from flink_agents.api.resource import (
     ResourceType,
 )
 from flink_agents.api.runner_context import AsyncFuture
+from flink_agents.api.stability import Internal, experimental, internal
 
 if TYPE_CHECKING:
     from flink_agents.api.agents.agent import Agent
@@ -82,6 +84,7 @@ def _input_schema_from(input_type: type) -> str | None:
     return json.dumps(schema)
 
 
+@experimental(since=V1_0_0)
 @dataclass
 class SubagentResult:
     """Outcome of a sub-agent call issued through :class:`SubagentSetup`.
@@ -134,6 +137,7 @@ class SubagentResult:
         return None if self.success else RuntimeError(self.error_message)
 
 
+@experimental(since=V1_0_0)
 @dataclass(frozen=True)
 class SubagentCall:
     """Deferred subagent execution with optional reconciliation of pending calls.
@@ -147,11 +151,13 @@ class SubagentCall:
     reconciler: Callable[[], SubagentResult] | None = None
 
 
+@experimental(since=V1_0_0)
 class SubagentFuture(AsyncFuture[SubagentResult]):
     """Handle for one sub-agent invocation, identified by the
     ``(session_id, call_id)`` pair that keys the invocation.
     """
 
+    @internal
     def __init__(self, session_id: str, call_id: str) -> None:
         """Initialize with the invocation identity."""
         super().__init__()
@@ -169,6 +175,7 @@ class SubagentFuture(AsyncFuture[SubagentResult]):
         return self._call_id
 
     @property
+    @internal
     def identity(self) -> str:
         """The ``session_id#call_id`` string keying this invocation."""
         return f"{self._session_id}#{self._call_id}"
@@ -203,6 +210,7 @@ class SubagentFuture(AsyncFuture[SubagentResult]):
         raise NotImplementedError(message)
 
 
+@experimental(since=V1_0_0)
 class SubagentFutures(ABC):
     """A group of sub-agent handles to be resolved together.
 
@@ -229,6 +237,7 @@ class SubagentFutures(ABC):
         """
 
 
+@experimental(since=V1_0_0)
 class SubagentSetup(Resource):
     """Caller-facing definition of a sub-agent, registered as an AGENT resource.
 
@@ -299,7 +308,7 @@ class SubagentSetup(Resource):
         ctx: "RunnerContext",
         prompt: Any,
         session_id: str | None = None,
-        call_id: str | None = None,
+        call_id: Annotated[str | None, Internal()] = None,
     ) -> SubagentFuture:
         """Issue one invocation and return its handle.
 
@@ -321,6 +330,7 @@ class SubagentSetup(Resource):
         return await ctx.submit_subagent(self, prompt, session_id, call_id)
 
 
+@experimental(since=V1_0_0)
 class BaseDeferredSubagentSetup(SubagentSetup, ABC):
     """External sub-agent whose request runs when its handle is awaited."""
 
@@ -336,6 +346,7 @@ class BaseDeferredSubagentSetup(SubagentSetup, ABC):
         """
 
 
+@experimental(since=V1_0_0)
 class RunStatus:
     """Remote run status; result payloads are fetched separately."""
 
@@ -383,6 +394,7 @@ class RunStatus:
         return self._error
 
 
+@experimental(since=V1_0_0)
 class BaseAsyncSubagentSetup(SubagentSetup, ABC):
     """External sub-agent with separate submit, status, and result operations.
 
@@ -396,6 +408,7 @@ class BaseAsyncSubagentSetup(SubagentSetup, ABC):
 
     @field_validator("status_poll_interval", mode="before")
     @classmethod
+    @internal
     def validate_poll_interval(cls, value: Any) -> timedelta:
         """Parse a non-negative polling interval."""
         interval = parse_duration(value)
@@ -441,11 +454,12 @@ class BaseAsyncSubagentSetup(SubagentSetup, ABC):
         """Cancel the remote run idempotently. Defaults to a no-op."""
 
 
-INTERNAL_SUBAGENT_SETUP_CLASS = (
+INTERNAL_SUBAGENT_SETUP_CLASS: Annotated[str, Internal()] = (
     "org.apache.flink.agents.runtime.subagent.InternalSubagentSetup"
 )
 
 
+@experimental(since=V1_0_0)
 class InternalSubagentResourceDescriptorBuilder:
     """Build an ordinary resource descriptor declaring an internal child agent."""
 

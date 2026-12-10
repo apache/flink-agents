@@ -17,26 +17,29 @@
 #################################################################################
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, Annotated, Any, ClassVar
 
 from pydantic import BaseModel, ConfigDict, model_serializer
 
+from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.memory_object import MemoryType
+from flink_agents.api.stability import Internal, stable
 
 if TYPE_CHECKING:
     from flink_agents.api.runner_context import RunnerContext
 
 
+@stable(since=V1_0_0)
 class MemoryRef(BaseModel):
     """Reference to a specific data item in the Short-Term Memory."""
 
-    TYPE_FIELD: ClassVar[str] = "@type"
-    TYPE_VALUE: ClassVar[str] = "memory_ref"
+    TYPE_FIELD: Annotated[ClassVar[str], Internal()] = "@type"
+    TYPE_VALUE: Annotated[ClassVar[str], Internal()] = "memory_ref"
 
     memory_type: MemoryType = MemoryType.SHORT_TERM
     path: str
 
-    model_config = ConfigDict(frozen=True)
+    model_config: Annotated[ClassVar[ConfigDict], Internal()] = ConfigDict(frozen=True)
 
     @staticmethod
     def create(memory_type: MemoryType, path: str) -> MemoryRef:

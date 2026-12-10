@@ -21,12 +21,14 @@ import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import com.fasterxml.jackson.databind.annotation.JsonSerialize;
+import org.apache.flink.agents.api.annotation.Internal;
 
 import java.io.Serializable;
 import java.util.Objects;
 
 @JsonSerialize()
 @JsonDeserialize()
+@Internal
 public class MemoryUpdate implements Serializable {
     private static final long serialVersionUID = 1L;
 
