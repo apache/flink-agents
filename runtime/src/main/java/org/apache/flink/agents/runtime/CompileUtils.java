@@ -25,6 +25,7 @@ import org.apache.flink.agents.api.agents.ReActLoopBudget;
 import org.apache.flink.agents.api.agents.ReActLoopBudgetOptions;
 import org.apache.flink.agents.api.configuration.ConfigOption;
 import org.apache.flink.agents.api.configuration.DurationUtils;
+import org.apache.flink.agents.api.memory.ShortTermMemoryOptions;
 import org.apache.flink.agents.plan.AgentConfiguration;
 import org.apache.flink.agents.plan.AgentPlan;
 import org.apache.flink.agents.plan.contextmanagement.ContextManager;
@@ -238,16 +239,16 @@ public class CompileUtils {
                 .mode(config.get(ReActLoopBudgetOptions.LOOP_BUDGET_MODE))
                 .build();
 
-        Duration retry = config.get(AgentExecutionOptions.RETRY_WAIT_INTERVAL);
+        Duration retry = config.get(AgentExecutionOptions.MODEL_RETRY_WAIT_INTERVAL);
         if (DurationUtils.isPositive(retry)) {
-            checkedMillis(AgentExecutionOptions.RETRY_WAIT_INTERVAL, retry);
+            checkedMillis(AgentExecutionOptions.MODEL_RETRY_WAIT_INTERVAL, retry);
         }
 
-        Duration ttl = config.get(AgentExecutionOptions.SHORT_TERM_MEMORY_STATE_TTL);
+        Duration ttl = config.get(ShortTermMemoryOptions.SHORT_TERM_MEMORY_STATE_TTL);
         if (DurationUtils.isPositive(ttl)
-                && checkedMillis(AgentExecutionOptions.SHORT_TERM_MEMORY_STATE_TTL, ttl) == 0) {
+                && checkedMillis(ShortTermMemoryOptions.SHORT_TERM_MEMORY_STATE_TTL, ttl) == 0) {
             throw new IllegalArgumentException(
-                    AgentExecutionOptions.SHORT_TERM_MEMORY_STATE_TTL.getKey()
+                    ShortTermMemoryOptions.SHORT_TERM_MEMORY_STATE_TTL.getKey()
                             + " must be greater than 0 ms after conversion to milliseconds,"
                             + " or zero or negative to disable TTL, got "
                             + DurationUtils.format(ttl));

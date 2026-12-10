@@ -18,10 +18,10 @@
 
 package org.apache.flink.agents.runtime.operator;
 
-import org.apache.flink.agents.api.agents.AgentExecutionOptions;
-import org.apache.flink.agents.api.agents.ShortTermMemoryTtlUpdate;
 import org.apache.flink.agents.api.configuration.DurationUtils;
 import org.apache.flink.agents.api.context.MemoryObject;
+import org.apache.flink.agents.api.memory.ShortTermMemoryOptions;
+import org.apache.flink.agents.api.memory.ShortTermMemoryOptions.TtlUpdate;
 import org.apache.flink.agents.plan.AgentConfiguration;
 import org.apache.flink.agents.plan.AgentPlan;
 import org.apache.flink.agents.runtime.memory.CachedMemoryStore;
@@ -58,7 +58,7 @@ import static org.mockito.Mockito.mock;
 class OperatorStateManagerShortTermMemoryTtlTest {
 
     private static final String OPTION_KEY =
-            AgentExecutionOptions.SHORT_TERM_MEMORY_STATE_TTL.getKey();
+            ShortTermMemoryOptions.SHORT_TERM_MEMORY_STATE_TTL.getKey();
 
     @ParameterizedTest
     @ValueSource(strings = {"0 ms", "0 s", "-1 ms", "-1 us"})
@@ -96,10 +96,9 @@ class OperatorStateManagerShortTermMemoryTtlTest {
         "false, ON_CREATE_AND_WRITE",
         "true, ON_CREATE_AND_WRITE"
     })
-    void fieldEnumerationRespectsTtl(boolean rocksDb, ShortTermMemoryTtlUpdate updateType)
-            throws Exception {
+    void fieldEnumerationRespectsTtl(boolean rocksDb, TtlUpdate updateType) throws Exception {
         AgentConfiguration config = configuration("100 ms");
-        config.set(AgentExecutionOptions.SHORT_TERM_MEMORY_STATE_TTL_UPDATE_TYPE, updateType);
+        config.set(ShortTermMemoryOptions.SHORT_TERM_MEMORY_STATE_TTL_UPDATE_TYPE, updateType);
         AgentPlan plan = new AgentPlan(Map.of(), Map.of(), config);
         try (KeyedOneInputStreamOperatorTestHarness<String, String, Object> harness =
                 new KeyedOneInputStreamOperatorTestHarness<>(
@@ -139,7 +138,7 @@ class OperatorStateManagerShortTermMemoryTtlTest {
             // Only the read at 150 ms can keep "fresh" visible at 230 ms.
             harness.setStateTtlProcessingTime(230);
             assertThat(memory.isExist("fresh"))
-                    .isEqualTo(updateType == ShortTermMemoryTtlUpdate.ON_READ_AND_WRITE);
+                    .isEqualTo(updateType == TtlUpdate.ON_READ_AND_WRITE);
         }
     }
 

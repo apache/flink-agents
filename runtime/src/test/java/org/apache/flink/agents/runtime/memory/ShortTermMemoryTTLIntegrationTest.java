@@ -22,12 +22,12 @@ import org.apache.flink.agents.api.EventType;
 import org.apache.flink.agents.api.InputEvent;
 import org.apache.flink.agents.api.OutputEvent;
 import org.apache.flink.agents.api.agents.Agent;
-import org.apache.flink.agents.api.agents.AgentExecutionOptions;
-import org.apache.flink.agents.api.agents.ShortTermMemoryTtlUpdate;
-import org.apache.flink.agents.api.agents.ShortTermMemoryTtlVisibility;
 import org.apache.flink.agents.api.annotation.Action;
 import org.apache.flink.agents.api.context.MemoryObject;
 import org.apache.flink.agents.api.context.RunnerContext;
+import org.apache.flink.agents.api.memory.ShortTermMemoryOptions;
+import org.apache.flink.agents.api.memory.ShortTermMemoryOptions.TtlUpdate;
+import org.apache.flink.agents.api.memory.ShortTermMemoryOptions.TtlVisibility;
 import org.apache.flink.agents.plan.AgentConfiguration;
 import org.apache.flink.streaming.api.datastream.DataStream;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
@@ -136,15 +136,14 @@ class ShortTermMemoryTTLIntegrationTest {
     void testDefaultUpdateTypeRefreshesTtlOnRead() throws Exception {
         List<String> defaultResults = runReadRefreshScenario(null);
         List<String> onCreateAndWriteResults =
-                runReadRefreshScenario(ShortTermMemoryTtlUpdate.ON_CREATE_AND_WRITE);
+                runReadRefreshScenario(TtlUpdate.ON_CREATE_AND_WRITE);
 
         assertEquals(List.of("event1|NEW", "event1|EXISTING", "event1|EXISTING"), defaultResults);
         assertEquals(
                 List.of("event1|NEW", "event1|EXISTING", "event1|NEW"), onCreateAndWriteResults);
     }
 
-    private static List<String> runReadRefreshScenario(ShortTermMemoryTtlUpdate updateType)
-            throws Exception {
+    private static List<String> runReadRefreshScenario(TtlUpdate updateType) throws Exception {
         StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
         env.setParallelism(1);
 
@@ -152,10 +151,10 @@ class ShortTermMemoryTTLIntegrationTest {
                 AgentsExecutionEnvironment.getExecutionEnvironment(env);
         AgentConfiguration agentsConfig = (AgentConfiguration) agentEnv.getConfig();
         agentsConfig.set(
-                AgentExecutionOptions.SHORT_TERM_MEMORY_STATE_TTL, Duration.ofMillis(3000));
+                ShortTermMemoryOptions.SHORT_TERM_MEMORY_STATE_TTL, Duration.ofMillis(3000));
         if (updateType != null) {
             agentsConfig.set(
-                    AgentExecutionOptions.SHORT_TERM_MEMORY_STATE_TTL_UPDATE_TYPE, updateType);
+                    ShortTermMemoryOptions.SHORT_TERM_MEMORY_STATE_TTL_UPDATE_TYPE, updateType);
         }
 
         List<TestInput> testData = new ArrayList<>();
@@ -187,15 +186,15 @@ class ShortTermMemoryTTLIntegrationTest {
         AgentConfiguration agentsConfig = (AgentConfiguration) agentEnv.getConfig();
         if (configureTtlMs) {
             agentsConfig.set(
-                    AgentExecutionOptions.SHORT_TERM_MEMORY_STATE_TTL, Duration.ofMillis(ttlMs));
+                    ShortTermMemoryOptions.SHORT_TERM_MEMORY_STATE_TTL, Duration.ofMillis(ttlMs));
         }
         if (configureTtlOptions) {
             agentsConfig.set(
-                    AgentExecutionOptions.SHORT_TERM_MEMORY_STATE_TTL_UPDATE_TYPE,
-                    ShortTermMemoryTtlUpdate.ON_CREATE_AND_WRITE);
+                    ShortTermMemoryOptions.SHORT_TERM_MEMORY_STATE_TTL_UPDATE_TYPE,
+                    TtlUpdate.ON_CREATE_AND_WRITE);
             agentsConfig.set(
-                    AgentExecutionOptions.SHORT_TERM_MEMORY_STATE_TTL_VISIBILITY,
-                    ShortTermMemoryTtlVisibility.NEVER_RETURN_EXPIRED);
+                    ShortTermMemoryOptions.SHORT_TERM_MEMORY_STATE_TTL_VISIBILITY,
+                    TtlVisibility.NEVER_RETURN_EXPIRED);
         }
 
         List<TestInput> testData = new ArrayList<>();

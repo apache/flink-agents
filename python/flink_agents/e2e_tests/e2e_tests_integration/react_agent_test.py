@@ -99,7 +99,7 @@ def test_react_agent_on_remote_runner(
         env=stream_env, t_env=t_env
     )
 
-    env.get_config().set(AgentExecutionOptions.MAX_RETRIES, 3)
+    env.get_config().set(AgentExecutionOptions.MODEL_MAX_RETRIES, 3)
 
     log_dir = tmp_path / "trace_logs"
     log_dir.mkdir(parents=True, exist_ok=True)
@@ -222,7 +222,7 @@ def test_react_agent_no_output_schema_on_remote_runner(
         env=stream_env, t_env=t_env
     )
 
-    env.get_config().set(AgentExecutionOptions.MAX_RETRIES, 3)
+    env.get_config().set(AgentExecutionOptions.MODEL_MAX_RETRIES, 3)
 
     log_dir = tmp_path / "trace_logs"
     log_dir.mkdir(parents=True, exist_ok=True)
@@ -298,7 +298,7 @@ def test_react_agent_native_structured_output_on_remote_runner(
 
     env = AgentsExecutionEnvironment.get_execution_environment(env=stream_env)
 
-    env.get_config().set(AgentExecutionOptions.MAX_RETRIES, 3)
+    env.get_config().set(AgentExecutionOptions.MODEL_MAX_RETRIES, 3)
 
     log_dir = tmp_path / "trace_logs"
     log_dir.mkdir(parents=True, exist_ok=True)

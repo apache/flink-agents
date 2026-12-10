@@ -70,8 +70,8 @@ def _runner(chat_model: Any, max_retries: int = 0) -> tuple[MagicMock, list, _Me
     chat_model.will_apply_native_structured_output = MagicMock(return_value=False)
     config = MagicMock()
     options = {
-        id(AgentExecutionOptions.MAX_RETRIES): max_retries,
-        id(AgentExecutionOptions.RETRY_WAIT_INTERVAL): timedelta(0),
+        id(AgentExecutionOptions.MODEL_MAX_RETRIES): max_retries,
+        id(AgentExecutionOptions.MODEL_RETRY_WAIT_INTERVAL): timedelta(0),
         id(AgentExecutionOptions.CHAT_ASYNC): False,
     }
     config.get = MagicMock(

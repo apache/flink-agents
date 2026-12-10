@@ -336,8 +336,8 @@ public class DecisionModelCrossLanguageTest {
             PythonInterpreter interpreter)
             throws Exception {
         plan.getConfig().set(AgentExecutionOptions.DECISION_ASYNC, false);
-        plan.getConfig().set(AgentExecutionOptions.MAX_RETRIES, 1);
-        plan.getConfig().set(AgentExecutionOptions.RETRY_WAIT_INTERVAL, Duration.ZERO);
+        plan.getConfig().set(AgentExecutionOptions.MODEL_MAX_RETRIES, 1);
+        plan.getConfig().set(AgentExecutionOptions.MODEL_RETRY_WAIT_INTERVAL, Duration.ZERO);
         for (String input : List.of("cancel", "async-cancel", "interrupt")) {
             DecisionRequest cancelled = request(input);
             boolean interrupted = input.equals("interrupt");

@@ -312,9 +312,10 @@ public class ChatModelActionRoutingTest {
         }
 
         FakeRunnerContext withRetryBudget(int maxRetries, int waitIntervalSec) {
-            config.set(AgentExecutionOptions.MAX_RETRIES, maxRetries);
+            config.set(AgentExecutionOptions.MODEL_MAX_RETRIES, maxRetries);
             config.set(
-                    AgentExecutionOptions.RETRY_WAIT_INTERVAL, Duration.ofSeconds(waitIntervalSec));
+                    AgentExecutionOptions.MODEL_RETRY_WAIT_INTERVAL,
+                    Duration.ofSeconds(waitIntervalSec));
             return this;
         }
 

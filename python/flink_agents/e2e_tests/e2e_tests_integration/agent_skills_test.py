@@ -253,7 +253,7 @@ def test_react_agent_with_skills(tmp_path: Path) -> None:
         env=stream_env, t_env=t_env
     )
 
-    env.get_config().set(AgentExecutionOptions.MAX_RETRIES, 3)
+    env.get_config().set(AgentExecutionOptions.MODEL_MAX_RETRIES, 3)
 
     # register resource to execution environment
     (

@@ -74,8 +74,7 @@ public class ReActAgentTest {
     void builderConfiguresBudgetAndOptionalArgumentsWithoutAmbiguousNulls() {
         var budget = ReActLoopBudget.builder().maxTurns(2).build();
         var agent =
-                ReActAgent.builder()
-                        .chatModel(chatModelDescriptor())
+                ReActAgent.builder(chatModelDescriptor())
                         .prompt(Prompt.fromText("Task: {input}"))
                         .outputSchema(WithCount.class)
                         .skillNames(null)
@@ -87,14 +86,13 @@ public class ReActAgentTest {
                 .containsEntry("has_user_prompt", true)
                 .containsEntry("output_schema", WithCount.class);
         assertThat(
-                        ReActAgent.builder()
-                                .chatModel(chatModelDescriptor())
+                        ReActAgent.builder(chatModelDescriptor())
                                 .build()
                                 .getActions()
                                 .get("startAction")
                                 .f2)
                 .isEmpty();
-        assertThatThrownBy(() -> ReActAgent.builder().build())
+        assertThatThrownBy(() -> ReActAgent.builder(null))
                 .isInstanceOf(NullPointerException.class)
                 .hasMessage("chatModel");
     }
@@ -104,7 +102,7 @@ public class ReActAgentTest {
         var model = descriptor(Map.of("skills", List.of("a")));
         var names = new ArrayList<>(List.of("b"));
         var skills = Skills.fromLocalDir("/tmp/builder-skills");
-        var builder = ReActAgent.builder().chatModel(model).skillNames(names).skills(skills);
+        var builder = ReActAgent.builder(model).skillNames(names).skills(skills);
         names.add("not-copied");
         var agent = builder.build();
         var configured =
@@ -133,6 +131,33 @@ public class ReActAgentTest {
         String json = mapper.writeValueAsString(schema);
         OutputSchema deserialized = mapper.readValue(json, OutputSchema.class);
         Assertions.assertEquals(typeInfo, deserialized.getSchema());
+    }
+
+    @Test
+    void reusingBuilderDoesNotChangeAnExistingAgent() {
+        var budget = ReActLoopBudget.builder().maxTurns(2).build();
+        var builder =
+                ReActAgent.builder(chatModelDescriptor())
+                        .prompt(Prompt.fromText("First: {input}"))
+                        .outputSchema(WithCount.class)
+                        .skillNames(List.of("first"))
+                        .budget(budget);
+        var first = builder.build();
+        var second =
+                builder.prompt(null)
+                        .outputSchema(null)
+                        .skillNames(List.of("second"))
+                        .budget(null)
+                        .build();
+
+        assertThat(first.getActions().get("startAction").f2)
+                .containsEntry("budget", budget)
+                .containsEntry("has_user_prompt", true)
+                .containsEntry("output_schema", WithCount.class);
+        assertThat(second.getActions().get("startAction").f2).isEmpty();
+        assertThat(chatModelOf(first).<List<String>>getArgument("skills")).containsExactly("first");
+        assertThat(chatModelOf(second).<List<String>>getArgument("skills"))
+                .containsExactly("second");
     }
 
     @Test
@@ -181,7 +206,10 @@ public class ReActAgentTest {
             "An agent built on a RowTypeInfo schema registers the native prompt with its JSON Schema")
     public void testRowTypeSchemaRegistersNativeSchemaPrompt() {
         assertThat(nativeSchemaPromptOf(agentWithSchema(rowTypeInfo())))
-                .isEqualTo(NATIVE_SCHEMA_INSTRUCTION + RowTypeJsonSchema.render(rowTypeInfo()));
+                .isEqualTo(
+                        NATIVE_SCHEMA_INSTRUCTION
+                                + "{\"type\":\"object\",\"properties\":{\"count\":{\"type\":\"integer\"}},"
+                                + "\"required\":[\"count\"],\"additionalProperties\":false}");
     }
 
     @Test
@@ -462,12 +490,12 @@ public class ReActAgentTest {
     }
 
     @Test
-    @DisplayName("Without constructor skills the descriptor is used exactly as given")
+    @DisplayName("Without builder skills the descriptor is used exactly as given")
     public void testDescriptorOnlySkills() {
         ResourceDescriptor chatModel = descriptor(Map.of("skills", List.of("a")));
 
         assertThat(chatModelOf(agentWithSkills(chatModel, null))).isSameAs(chatModel);
-        assertThat(chatModelOf(new ReActAgent(chatModel, null, null))).isSameAs(chatModel);
+        assertThat(chatModelOf(ReActAgent.builder(chatModel).build())).isSameAs(chatModel);
     }
 
     @Test
@@ -482,7 +510,7 @@ public class ReActAgentTest {
     }
 
     @Test
-    @DisplayName("Descriptor skills come first, then constructor skills, each name kept once")
+    @DisplayName("Descriptor skills come first, then builder skills, each name kept once")
     public void testCombinedSkillsAreOrderedAndDeduplicated() {
         ResourceDescriptor chatModel = descriptor(Map.of("skills", List.of("a", "b")));
 
@@ -494,7 +522,7 @@ public class ReActAgentTest {
     }
 
     @Test
-    @DisplayName("Agents sharing one descriptor each get only their own constructor skills")
+    @DisplayName("Agents sharing one descriptor each get only their own builder skills")
     public void testDescriptorSharedAcrossAgentsStaysIndependent() {
         // Writable collections, as a caller typically builds them, so a merge done in place would
         // show up as one agent's skills leaking into the other instead of an immutable-write error.
@@ -642,8 +670,10 @@ public class ReActAgentTest {
     @DisplayName("A configured agent declares its built-in prompts in the start action config")
     public void testConfiguredAgentDeclaresBuiltInPromptsInActionConfig() {
         ReActAgent agent =
-                new ReActAgent(
-                        chatModelDescriptor(), Prompt.fromText("Task: {input}"), WithCount.class);
+                ReActAgent.builder(chatModelDescriptor())
+                        .prompt(Prompt.fromText("Task: {input}"))
+                        .outputSchema(WithCount.class)
+                        .build();
 
         Map<String, Object> config = agent.getActions().get("startAction").f2;
         assertThat(config).containsEntry("has_user_prompt", true);
@@ -733,7 +763,7 @@ public class ReActAgentTest {
     }
 
     private static ReActAgent bareAgent() {
-        return new ReActAgent(chatModelDescriptor(), null, null);
+        return ReActAgent.builder(chatModelDescriptor()).build();
     }
 
     private static ResourceDescriptor chatModelDescriptor() {
@@ -766,15 +796,16 @@ public class ReActAgentTest {
     }
 
     private static ReActAgent agentWithSchema(Object outputSchema, @Nullable Prompt prompt) {
-        return new ReActAgent(
-                ResourceDescriptor.Builder.newBuilder("com.example.ChatModel").build(),
-                prompt,
-                outputSchema);
+        return ReActAgent.builder(
+                        ResourceDescriptor.Builder.newBuilder("com.example.ChatModel").build())
+                .prompt(prompt)
+                .outputSchema(outputSchema)
+                .build();
     }
 
     private static ReActAgent agentWithSkills(
             ResourceDescriptor chatModel, @Nullable List<String> skills) {
-        return new ReActAgent(chatModel, null, null, skills);
+        return ReActAgent.builder(chatModel).skillNames(skills).build();
     }
 
     /** An immutable argument map, so any write to the caller's descriptor fails the test. */
@@ -806,7 +837,7 @@ public class ReActAgentTest {
         ResourceDescriptor chatModel = descriptor(Map.of("model", "qwen3:8b"));
         Skills skills = Skills.fromLocalDir("/tmp/skill-a", "/tmp/skill-b");
 
-        ReActAgent agent = new ReActAgent(chatModel, null, null, skills);
+        ReActAgent agent = ReActAgent.builder(chatModel).skills(skills).build();
         ResourceDescriptor actual = chatModelOf(agent);
 
         @SuppressWarnings("unchecked")
@@ -827,7 +858,7 @@ public class ReActAgentTest {
     public void testNullSkillsObjectIsNoOp() {
         ResourceDescriptor chatModel = descriptor(Map.of("model", "qwen3:8b"));
 
-        ReActAgent agent = new ReActAgent(chatModel, null, null, (Skills) null);
+        ReActAgent agent = ReActAgent.builder(chatModel).skills(null).build();
         ResourceDescriptor actual = chatModelOf(agent);
 
         assertThat(actual).isSameAs(chatModel);
@@ -841,7 +872,7 @@ public class ReActAgentTest {
         ResourceDescriptor chatModel = descriptor(Map.of("model", "qwen3:8b"));
         Skills empty = new Skills(List.of());
 
-        ReActAgent agent = new ReActAgent(chatModel, null, null, empty);
+        ReActAgent agent = ReActAgent.builder(chatModel).skills(empty).build();
         ResourceDescriptor actual = chatModelOf(agent);
 
         assertThat(actual).isSameAs(chatModel);
@@ -855,7 +886,7 @@ public class ReActAgentTest {
                 descriptor(Map.of("skills", List.of("a", "b"), "model", "qwen3:8b"));
         Skills skills = Skills.fromLocalDir("/tmp/skill-c");
 
-        ReActAgent agent = new ReActAgent(chatModel, null, null, skills);
+        ReActAgent agent = ReActAgent.builder(chatModel).skills(skills).build();
         ResourceDescriptor actual = chatModelOf(agent);
 
         // Explicit skills are preserved on the descriptor.
@@ -869,7 +900,7 @@ public class ReActAgentTest {
     }
 
     @Test
-    @DisplayName("Skills-object constructor keeps the descriptor language")
+    @DisplayName("Skills builder keeps the descriptor language")
     public void testSkillsObjectKeepsDescriptorLanguage() {
         ResourceDescriptor chatModel =
                 PythonResourceDescriptor.Builder.newBuilder("my_module.MyChatModel")
@@ -877,7 +908,7 @@ public class ReActAgentTest {
                         .build();
         Skills skills = Skills.fromLocalDir("/tmp/skill-b");
 
-        ReActAgent agent = new ReActAgent(chatModel, null, null, skills);
+        ReActAgent agent = ReActAgent.builder(chatModel).skills(skills).build();
         ResourceDescriptor actual = chatModelOf(agent);
 
         assertThat(actual)

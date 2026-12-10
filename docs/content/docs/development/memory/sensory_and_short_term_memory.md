@@ -308,8 +308,8 @@ With the default update type `ON_READ_AND_WRITE`, every read refreshes an entry'
 ```python
 from datetime import timedelta
 
-from flink_agents.api.core_options import (
-    AgentExecutionOptions,
+from flink_agents.api.memory.short_term_memory import (
+    ShortTermMemoryOptions,
     ShortTermMemoryTtlUpdate,
     ShortTermMemoryTtlVisibility,
 )
@@ -318,13 +318,13 @@ from flink_agents.api.execution_environment import AgentsExecutionEnvironment
 agents_env = AgentsExecutionEnvironment.get_execution_environment(env=env)
 agents_config = agents_env.get_config()
 
-agents_config.set(AgentExecutionOptions.SHORT_TERM_MEMORY_STATE_TTL, timedelta(minutes=1))
+agents_config.set(ShortTermMemoryOptions.SHORT_TERM_MEMORY_STATE_TTL, timedelta(minutes=1))
 agents_config.set(
-    AgentExecutionOptions.SHORT_TERM_MEMORY_STATE_TTL_UPDATE_TYPE,
+    ShortTermMemoryOptions.SHORT_TERM_MEMORY_STATE_TTL_UPDATE_TYPE,
     ShortTermMemoryTtlUpdate.ON_READ_AND_WRITE,
 )
 agents_config.set(
-    AgentExecutionOptions.SHORT_TERM_MEMORY_STATE_TTL_VISIBILITY,
+    ShortTermMemoryOptions.SHORT_TERM_MEMORY_STATE_TTL_VISIBILITY,
     ShortTermMemoryTtlVisibility.NEVER_RETURN_EXPIRED,
 )
 ```
@@ -333,17 +333,20 @@ agents_config.set(
 {{< tab "Java" >}}
 ```java
 import java.time.Duration;
+import org.apache.flink.agents.api.memory.ShortTermMemoryOptions;
+import org.apache.flink.agents.api.memory.ShortTermMemoryOptions.TtlUpdate;
+import org.apache.flink.agents.api.memory.ShortTermMemoryOptions.TtlVisibility;
 
 AgentsExecutionEnvironment agentsEnv = AgentsExecutionEnvironment.getExecutionEnvironment(env);
 Configuration agentsConfig = agentsEnv.getConfig();
 
-agentsConfig.set(AgentExecutionOptions.SHORT_TERM_MEMORY_STATE_TTL, Duration.ofMinutes(1));
+agentsConfig.set(ShortTermMemoryOptions.SHORT_TERM_MEMORY_STATE_TTL, Duration.ofMinutes(1));
 agentsConfig.set(
-        AgentExecutionOptions.SHORT_TERM_MEMORY_STATE_TTL_UPDATE_TYPE,
-        ShortTermMemoryTtlUpdate.ON_READ_AND_WRITE);
+        ShortTermMemoryOptions.SHORT_TERM_MEMORY_STATE_TTL_UPDATE_TYPE,
+        TtlUpdate.ON_READ_AND_WRITE);
 agentsConfig.set(
-        AgentExecutionOptions.SHORT_TERM_MEMORY_STATE_TTL_VISIBILITY,
-        ShortTermMemoryTtlVisibility.NEVER_RETURN_EXPIRED);
+        ShortTermMemoryOptions.SHORT_TERM_MEMORY_STATE_TTL_VISIBILITY,
+        TtlVisibility.NEVER_RETURN_EXPIRED);
 ```
 {{< /tab >}}
 

@@ -29,6 +29,7 @@ from flink_agents.api.core_options import (
     LoggerType,
     ReActLoopBudgetOptions,
 )
+from flink_agents.api.memory.short_term_memory import ShortTermMemoryOptions
 from flink_agents.api.trace_log import TraceLogLevel, TraceLogTarget
 from flink_agents.api.version_compatibility import flink_version_manager
 from flink_agents.plan.agent_plan import AgentPlan
@@ -258,7 +259,7 @@ def test_config_yaml_uses_file_order(
     nested = (
         "agent:\n"
         "  job-identifier: demo\n"
-        "  max-retries: 3\n"
+        "  model.max-retries: 3\n"
         "  trace-log:\n"
         "    pretty-print: true\n"
     )
@@ -268,7 +269,7 @@ def test_config_yaml_uses_file_order(
 
     assert conf.get(AgentConfigOptions.TRACE_LOG_OUTPUT_PRETTY_PRINT) is flat_first
     assert conf.get_str("job-identifier") == "demo"
-    assert conf.get_int("max-retries") == 3
+    assert conf.get_int("model.max-retries") == 3
 
 
 @pytest.mark.parametrize("flink_version", [FLINK_1_20, FLINK_2_3])
@@ -599,30 +600,30 @@ def test_duration_yaml_integer_and_string_values(tmp_path, flink_2, value):
     _write_config_yaml(
         tmp_path,
         "agent:",
-        f"  retry-wait-interval: {value}",
+        f"  model.retry-wait-interval: {value}",
         f"  async.batch.timeout: {value}",
         f"  short-term-memory.state-ttl: {value}",
     )
     config = load_agent_configuration(str(tmp_path))
     expected = timedelta(milliseconds=int(value.strip('"')))
     for option in (
-        AgentExecutionOptions.RETRY_WAIT_INTERVAL,
+        AgentExecutionOptions.MODEL_RETRY_WAIT_INTERVAL,
         AgentExecutionOptions.ASYNC_BATCH_TIMEOUT,
-        AgentExecutionOptions.SHORT_TERM_MEMORY_STATE_TTL,
+        ShortTermMemoryOptions.SHORT_TERM_MEMORY_STATE_TTL,
     ):
         assert config.get(option) == expected
     restored = AgentPlan.model_validate_json(
         AgentPlan(actions={}, config=config).model_dump_json()
     )
-    assert restored.config.get(AgentExecutionOptions.RETRY_WAIT_INTERVAL) == expected
+    assert restored.config.get(AgentExecutionOptions.MODEL_RETRY_WAIT_INTERVAL) == expected
 
 
 @pytest.mark.parametrize("value", ["1000.0", "true", "false"])
 def test_duration_yaml_rejects_float_and_boolean(tmp_path, flink_2, value):
-    _write_config_yaml(tmp_path, "agent:", f"  retry-wait-interval: {value}")
+    _write_config_yaml(tmp_path, "agent:", f"  model.retry-wait-interval: {value}")
     config = load_agent_configuration(str(tmp_path))
-    with pytest.raises(ValueError, match="retry-wait-interval"):
-        config.get(AgentExecutionOptions.RETRY_WAIT_INTERVAL)
+    with pytest.raises(ValueError, match="model.retry-wait-interval"):
+        config.get(AgentExecutionOptions.MODEL_RETRY_WAIT_INTERVAL)
 
 
 def test_nested_budget_defaults_loaded_from_yaml(tmp_path):

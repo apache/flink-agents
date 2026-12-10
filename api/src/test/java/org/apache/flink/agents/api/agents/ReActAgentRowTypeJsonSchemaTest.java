@@ -18,6 +18,9 @@
 
 package org.apache.flink.agents.api.agents;
 
+import org.apache.flink.agents.api.prompt.Prompt;
+import org.apache.flink.agents.api.resource.ResourceDescriptor;
+import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.api.common.typeinfo.BasicTypeInfo;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.api.java.typeutils.RowTypeInfo;
@@ -25,11 +28,15 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import java.util.Arrays;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** Tests for {@link RowTypeJsonSchema}. */
-class RowTypeJsonSchemaTest {
+/** Tests for the row schema prompts produced by {@link ReActAgent}. */
+class ReActAgentRowTypeJsonSchemaTest {
+
+    private static final String SCHEMA_INSTRUCTION =
+            "The final response should be json format, and match the schema ";
 
     /** The same row's schema is asserted in the Python test_render_row_type_json_schema.py. */
     static final String MIXED_ROW_SCHEMA =
@@ -68,7 +75,7 @@ class RowTypeJsonSchemaTest {
                         },
                         new String[] {"name", "count", "score", "ok"});
 
-        assertThat(RowTypeJsonSchema.render(row)).isEqualTo(MIXED_ROW_SCHEMA);
+        assertThat(schemaPromptOf(row)).isEqualTo(SCHEMA_INSTRUCTION + MIXED_ROW_SCHEMA);
     }
 
     @Test
@@ -86,9 +93,10 @@ class RowTypeJsonSchemaTest {
                         },
                         new String[] {"b", "s", "l", "bi", "f", "bd"});
 
-        assertThat(RowTypeJsonSchema.render(row))
+        assertThat(schemaPromptOf(row))
                 .isEqualTo(
-                        "{\"type\":\"object\",\"properties\":{\"b\":{\"type\":\"integer\"},"
+                        SCHEMA_INSTRUCTION
+                                + "{\"type\":\"object\",\"properties\":{\"b\":{\"type\":\"integer\"},"
                                 + "\"s\":{\"type\":\"integer\"},\"l\":{\"type\":\"integer\"},"
                                 + "\"bi\":{\"type\":\"integer\"},\"f\":{\"type\":\"number\"},"
                                 + "\"bd\":{\"type\":\"number\"}},\"required\":[\"b\",\"s\",\"l\","
@@ -96,8 +104,8 @@ class RowTypeJsonSchemaTest {
     }
 
     @Test
-    @DisplayName("A field with no supported mapping leaves the row unrendered")
-    void returnsNullForFieldsWithoutJsonType() {
+    @DisplayName("A field with no JSON Schema mapping keeps the row's string form in the prompt")
+    void usesRowStringForFieldsWithoutJsonType() {
         for (TypeInformation<?> type :
                 new TypeInformation<?>[] {
                     BasicTypeInfo.CHAR_TYPE_INFO,
@@ -110,7 +118,7 @@ class RowTypeJsonSchemaTest {
                             new TypeInformation[] {BasicTypeInfo.STRING_TYPE_INFO, type},
                             new String[] {"name", "other"});
 
-            assertThat(RowTypeJsonSchema.render(row)).as(type.toString()).isNull();
+            assertThat(schemaPromptOf(row)).as(type.toString()).isEqualTo(SCHEMA_INSTRUCTION + row);
         }
     }
 
@@ -131,8 +139,8 @@ class RowTypeJsonSchemaTest {
         TypeInformation<?>[] types = new TypeInformation<?>[names.length];
         Arrays.fill(types, BasicTypeInfo.STRING_TYPE_INFO);
 
-        assertThat(RowTypeJsonSchema.render(new RowTypeInfo(types, names)))
-                .isEqualTo(ESCAPED_ROW_SCHEMA);
+        assertThat(schemaPromptOf(new RowTypeInfo(types, names)))
+                .isEqualTo(SCHEMA_INSTRUCTION + ESCAPED_ROW_SCHEMA);
     }
 
     @Test
@@ -141,6 +149,19 @@ class RowTypeJsonSchemaTest {
         RowTypeInfo row =
                 new RowTypeInfo(BasicTypeInfo.STRING_TYPE_INFO, BasicTypeInfo.INT_TYPE_INFO);
 
-        assertThat(RowTypeJsonSchema.render(row)).isEqualTo(UNNAMED_ROW_SCHEMA);
+        assertThat(schemaPromptOf(row)).isEqualTo(SCHEMA_INSTRUCTION + UNNAMED_ROW_SCHEMA);
+    }
+
+    private static String schemaPromptOf(RowTypeInfo row) {
+        ReActAgent agent =
+                ReActAgent.builder(
+                                ResourceDescriptor.Builder.newBuilder("com.example.ChatModel")
+                                        .build())
+                        .outputSchema(row)
+                        .build();
+        Prompt prompt =
+                (Prompt)
+                        agent.getResources().get(ResourceType.PROMPT).get("_default_schema_prompt");
+        return prompt.formatString(Map.of());
     }
 }

@@ -225,8 +225,8 @@ def render_row_type_json_schema(row_type: RowTypeInfo) -> str | None:
     """Render a flat ``RowTypeInfo`` as a JSON Schema object.
 
     Every field is required and no additional properties are allowed. The Java
-    ``RowTypeJsonSchema`` produces the same text for the same row, so both
-    languages describe a row to the model identically.
+    ``ReActAgent.renderRowTypeJsonSchema`` produces the same text for the same row,
+    so both languages describe a row to the model identically.
 
     Returns ``None`` when a field has no supported mapping in this renderer,
     such as a char or instant field, or when the names are duplicated or don't

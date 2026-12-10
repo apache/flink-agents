@@ -21,7 +21,7 @@ from pyflink.common.typeinfo import RowTypeInfo, Types
 
 from flink_agents.api.agents.types import render_row_type_json_schema
 
-# The same row's schema is asserted in the Java RowTypeJsonSchemaTest.
+# The same row's schema is asserted in the Java ReActAgentRowTypeJsonSchemaTest.
 _MIXED_ROW_SCHEMA = (
     '{"type":"object","properties":{"name":{"type":"string"},'
     '"count":{"type":"integer"},"score":{"type":"number"},'
@@ -29,14 +29,14 @@ _MIXED_ROW_SCHEMA = (
     '"ok"],"additionalProperties":false}'
 )
 
-# The same row's schema is asserted in the Java RowTypeJsonSchemaTest.
+# The same row's schema is asserted in the Java ReActAgentRowTypeJsonSchemaTest.
 _UNNAMED_ROW_SCHEMA = (
     '{"type":"object","properties":{"f0":{"type":"string"},'
     '"f1":{"type":"integer"}},"required":["f0","f1"],'
     '"additionalProperties":false}'
 )
 
-# The same row's schema is asserted in the Java RowTypeJsonSchemaTest.
+# The same row's schema is asserted in the Java ReActAgentRowTypeJsonSchemaTest.
 _ESCAPED_ROW_SCHEMA = (
     '{"type":"object","properties":{"a\\"b":{"type":"string"},'
     '"c\\\\d":{"type":"string"},"e\\u000bf":{"type":"string"},'

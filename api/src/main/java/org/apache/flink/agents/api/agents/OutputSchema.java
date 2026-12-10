@@ -30,7 +30,6 @@ import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import com.fasterxml.jackson.databind.annotation.JsonSerialize;
 import com.fasterxml.jackson.databind.deser.std.StdDeserializer;
 import com.fasterxml.jackson.databind.ser.std.StdSerializer;
-import org.apache.flink.annotation.VisibleForTesting;
 import org.apache.flink.api.common.typeinfo.BasicTypeInfo;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.api.java.typeutils.RowTypeInfo;
@@ -44,7 +43,6 @@ import java.util.List;
  *
  * <p>Currently, only support row contains basic type.
  */
-@VisibleForTesting
 @JsonSerialize(using = OutputSchema.OutputSchemaJsonSerializer.class)
 @JsonDeserialize(using = OutputSchema.OutputSchemaJsonDeserializer.class)
 public class OutputSchema {

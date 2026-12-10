@@ -40,7 +40,6 @@ import org.apache.flink.types.Row;
 
 import javax.annotation.Nullable;
 
-import java.util.List;
 import java.util.Map;
 
 /**
@@ -74,12 +73,6 @@ public class RemoteExecutionEnvironment extends AgentsExecutionEnvironment {
     @Override
     public AgentConfiguration getConfig() {
         return config;
-    }
-
-    @Override
-    public AgentBuilder fromList(List<Object> input) {
-        throw new UnsupportedOperationException(
-                "RemoteExecutionEnvironment does not support fromList. Use fromDataStream or fromTable instead.");
     }
 
     @Override
@@ -210,12 +203,6 @@ public class RemoteExecutionEnvironment extends AgentsExecutionEnvironment {
                                 + "Did you forget to call env.loadYaml(...) or env.getAgents().put(...) first?");
             }
             return applyAgent(agent, agentName, uid);
-        }
-
-        @Override
-        public List<Map<String, Object>> toList() {
-            throw new UnsupportedOperationException(
-                    "RemoteAgentBuilder does not support toList. Use toDataStream or toTable instead.");
         }
 
         @Override

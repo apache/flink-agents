@@ -100,7 +100,7 @@ class ReActLoopBudgetRecoveryTest {
             throws Exception {
         AgentPlan plan = new AgentPlan(new Agent());
         plan.getConfig().set(AgentExecutionOptions.CHAT_ASYNC, false);
-        plan.getConfig().set(AgentExecutionOptions.MAX_RETRIES, 0);
+        plan.getConfig().set(AgentExecutionOptions.MODEL_MAX_RETRIES, 0);
         RunnerContextImpl ctx =
                 spy(
                         new RunnerContextImpl(
@@ -519,7 +519,7 @@ class ReActLoopBudgetRecoveryTest {
             throws Exception {
         AgentPlan plan = new AgentPlan(new Agent());
         plan.getConfig().set(AgentExecutionOptions.CHAT_ASYNC, true);
-        plan.getConfig().set(AgentExecutionOptions.MAX_RETRIES, 0);
+        plan.getConfig().set(AgentExecutionOptions.MODEL_MAX_RETRIES, 0);
         JavaRunnerContextImpl ctx =
                 spy(
                         new JavaRunnerContextImpl(

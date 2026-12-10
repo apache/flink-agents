@@ -50,7 +50,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
-import static org.apache.flink.agents.api.agents.AgentExecutionOptions.MAX_RETRIES;
+import static org.apache.flink.agents.api.agents.AgentExecutionOptions.MODEL_MAX_RETRIES;
 
 /**
  * End-to-end tests for agent skills. Mirrors the Python {@code
@@ -159,7 +159,7 @@ public class SkillsIntegrationTest {
                                 .build())
                 .addResource("my_skill", ResourceType.SKILLS, Skills.fromLocalDir(skillsPath));
 
-        agentsEnv.getConfig().set(MAX_RETRIES, 3);
+        agentsEnv.getConfig().set(MODEL_MAX_RETRIES, 3);
 
         // The skill is named on the ReActAgent constructor below, while the bash command policy
         // stays on the chat model descriptor that owns it.
@@ -191,8 +191,11 @@ public class SkillsIntegrationTest {
                         new String[] {"result"});
 
         Agent agent =
-                new ReActAgent(
-                        chatModelDescriptor, prompt, outputTypeInfo, List.of("math-calculator"));
+                ReActAgent.builder(chatModelDescriptor)
+                        .prompt(prompt)
+                        .outputSchema(outputTypeInfo)
+                        .skillNames(List.of("math-calculator"))
+                        .build();
 
         Table inputTable =
                 tableEnv.fromValues(

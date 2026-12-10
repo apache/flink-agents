@@ -307,7 +307,7 @@ class ChatModelActionRetryTest {
     void timeLimitAllowsCurrentRoundRetriesAndConversion(boolean soft) throws Exception {
         configureRetryStrategy(1, 0);
         ((AgentConfiguration) mockCtx.getConfig())
-                .set(AgentExecutionOptions.RETRY_WAIT_INTERVAL, Duration.ofMillis(100));
+                .set(AgentExecutionOptions.MODEL_RETRY_WAIT_INTERVAL, Duration.ofMillis(100));
         ChatRequestEvent request =
                 new ChatRequestEvent("test-model", List.of(ChatMessage.user("hi")))
                         .withOutputSchema(Map.class);
@@ -941,8 +941,8 @@ class ChatModelActionRetryTest {
     @Test
     void chatRetryOfOneHundredMillisRecordsOneHundred() throws Exception {
         AgentConfiguration config = new AgentConfiguration();
-        config.set(AgentExecutionOptions.MAX_RETRIES, 1);
-        config.set(AgentExecutionOptions.RETRY_WAIT_INTERVAL, Duration.ofMillis(100));
+        config.set(AgentExecutionOptions.MODEL_MAX_RETRIES, 1);
+        config.set(AgentExecutionOptions.MODEL_RETRY_WAIT_INTERVAL, Duration.ofMillis(100));
         config.set(AgentExecutionOptions.CHAT_ASYNC, false);
         when(mockCtx.getConfig()).thenReturn(config);
 
@@ -1020,7 +1020,7 @@ class ChatModelActionRetryTest {
 
     @Test
     void retryWaitIntervalDefaultValue() {
-        assertThat(AgentExecutionOptions.RETRY_WAIT_INTERVAL.getDefaultValue())
+        assertThat(AgentExecutionOptions.MODEL_RETRY_WAIT_INTERVAL.getDefaultValue())
                 .isEqualTo(Duration.ofSeconds(1));
     }
 
@@ -1933,9 +1933,9 @@ class ChatModelActionRetryTest {
     private AgentConfiguration readableConfig(
             int maxRetries, int retryWaitIntervalSec, boolean async) {
         AgentConfiguration config = new AgentConfiguration();
-        config.set(AgentExecutionOptions.MAX_RETRIES, maxRetries);
+        config.set(AgentExecutionOptions.MODEL_MAX_RETRIES, maxRetries);
         config.set(
-                AgentExecutionOptions.RETRY_WAIT_INTERVAL,
+                AgentExecutionOptions.MODEL_RETRY_WAIT_INTERVAL,
                 Duration.ofSeconds(retryWaitIntervalSec));
         config.set(AgentExecutionOptions.CHAT_ASYNC, async);
         return config;

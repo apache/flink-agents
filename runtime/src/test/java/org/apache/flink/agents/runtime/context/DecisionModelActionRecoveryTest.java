@@ -206,8 +206,8 @@ class DecisionModelActionRecoveryTest {
             throws Exception {
         AgentPlan plan = new AgentPlan(Map.of());
         plan.getConfig().set(AgentExecutionOptions.DECISION_ASYNC, async);
-        plan.getConfig().set(AgentExecutionOptions.MAX_RETRIES, 1);
-        plan.getConfig().set(AgentExecutionOptions.RETRY_WAIT_INTERVAL, Duration.ZERO);
+        plan.getConfig().set(AgentExecutionOptions.MODEL_MAX_RETRIES, 1);
+        plan.getConfig().set(AgentExecutionOptions.MODEL_RETRY_WAIT_INTERVAL, Duration.ZERO);
         ResourceCache resources = mock(ResourceCache.class);
         when(resources.getResource("decision", ResourceType.DECISION_MODEL)).thenReturn(model);
         FlinkAgentsMetricGroupImpl metrics =

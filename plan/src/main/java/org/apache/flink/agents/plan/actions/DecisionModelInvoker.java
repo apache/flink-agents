@@ -134,8 +134,8 @@ public final class DecisionModelInvoker {
         boolean async =
                 ctx.getConfig().get(AgentExecutionOptions.DECISION_ASYNC)
                         && setup.supportsAsyncExecution();
-        int maxRetries = Math.max(0, ctx.getConfig().get(AgentExecutionOptions.MAX_RETRIES));
-        Duration interval = ctx.getConfig().get(AgentExecutionOptions.RETRY_WAIT_INTERVAL);
+        int maxRetries = Math.max(0, ctx.getConfig().get(AgentExecutionOptions.MODEL_MAX_RETRIES));
+        Duration interval = ctx.getConfig().get(AgentExecutionOptions.MODEL_RETRY_WAIT_INTERVAL);
         long retryWaitMillis = interval.isNegative() ? 0L : interval.toMillis();
         FlinkAgentsMetricGroup actionMetrics = ctx.getActionMetricGroup();
         FlinkAgentsMetricGroup resourceMetrics =

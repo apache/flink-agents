@@ -254,7 +254,7 @@ class ChatModelInvokerTest {
     @CsvSource({"1500,3", "500,0", "-1500,0", "0,0"})
     void retriesTruncateBeforeExponentialBackoff(long micros, long totalMillis) throws Exception {
         RunnerContext ctx = syncContext(mock(BaseChatModelSetup.class));
-        when(ctx.getConfig().get(AgentExecutionOptions.RETRY_WAIT_INTERVAL))
+        when(ctx.getConfig().get(AgentExecutionOptions.MODEL_RETRY_WAIT_INTERVAL))
                 .thenReturn(Duration.ofNanos(micros * 1000));
         when(ctx.durableExecute(any()))
                 .thenReturn(new ChatModelInvoker.InvocationOutcome(null, "transient"));

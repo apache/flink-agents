@@ -162,6 +162,7 @@ public class ChatResponseEvent extends Event {
         return FAILED.equals(getStatus());
     }
 
+    /** Returns the result, or throws {@link ChatResponseException} if the request failed. */
     @JsonIgnore
     public ChatResult getResponse() {
         if (isFailed()) {
@@ -170,6 +171,7 @@ public class ChatResponseEvent extends Event {
         return (ChatResult) getAttr(RESPONSE);
     }
 
+    /** Returns the error, or throws {@link IllegalStateException} if the request succeeded. */
     @JsonIgnore
     public String getError() {
         if (!isFailed()) {
@@ -191,6 +193,14 @@ public class ChatResponseEvent extends Event {
     @JsonIgnore
     public Object getStructuredOutput() {
         return getAttr(STRUCTURED_OUTPUT);
+    }
+
+    /** Returns the routing metadata, or null when it is absent. */
+    @JsonIgnore
+    @Nullable
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> getRoutingMetadata() {
+        return (Map<String, Object>) getAttr(MODEL_ROUTING);
     }
 
     /**

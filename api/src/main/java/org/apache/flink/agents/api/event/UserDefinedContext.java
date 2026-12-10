@@ -45,7 +45,6 @@ final class UserDefinedContext {
 
     private UserDefinedContext() {}
 
-    @SuppressWarnings("unchecked")
     static void set(Event event, @Nullable Map<String, Object> userContext) {
         if (userContext == null) {
             event.getAttributes().remove(ATTRIBUTE);

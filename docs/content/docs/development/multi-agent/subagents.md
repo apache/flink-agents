@@ -317,13 +317,12 @@ parent.add_resource(
 {{< tab "Java" >}}
 ```java
 ReActAgent reviewer =
-        new ReActAgent(
-                ResourceDescriptor.Builder.newBuilder(ResourceName.ChatModel.OLLAMA_SETUP)
-                        .addInitialArgument("connection", "reviewerConnection")
-                        .addInitialArgument("model", "qwen3:8b")
-                        .build(),
-                null,
-                null);
+        ReActAgent.builder(
+                        ResourceDescriptor.Builder.newBuilder(ResourceName.ChatModel.OLLAMA_SETUP)
+                                .addInitialArgument("connection", "reviewerConnection")
+                                .addInitialArgument("model", "qwen3:8b")
+                                .build())
+                .build();
 reviewer.addResource(
         "reviewerConnection",
         ResourceType.CHAT_MODEL_CONNECTION,
@@ -390,14 +389,14 @@ parent.add_resource(
 {{< tab "Java" >}}
 ```java
 ReActAgent reviewer =
-        new ReActAgent(
-                ResourceDescriptor.Builder.newBuilder(ResourceName.ChatModel.OLLAMA_SETUP)
-                        .addInitialArgument("connection", "reviewerConnection")
-                        .addInitialArgument("model", "qwen3:8b")
-                        .build(),
-                Prompt.fromText(
-                        "Review the following code diff and report any problems:\n\n{diff}"),
-                null);
+        ReActAgent.builder(
+                        ResourceDescriptor.Builder.newBuilder(ResourceName.ChatModel.OLLAMA_SETUP)
+                                .addInitialArgument("connection", "reviewerConnection")
+                                .addInitialArgument("model", "qwen3:8b")
+                                .build())
+                .prompt(Prompt.fromText(
+                        "Review the following code diff and report any problems:\n\n{diff}"))
+                .build();
 
 parent.addResource(
         "reviewer",

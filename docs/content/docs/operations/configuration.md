@@ -51,7 +51,7 @@ config.set_int("kafkaActionStateTopicNumPartitions", 128)
 
 # Set framework-level configuration using a predefined ConfigOption class
 # This ensures type safety and better integration with the framework.
-config.set(AgentExecutionOptions.MAX_RETRIES, 3)
+config.set(AgentExecutionOptions.MODEL_MAX_RETRIES, 3)
 ```
 
 {{< /tab >}}
@@ -72,7 +72,7 @@ config.setInt("kafkaActionStateTopicNumPartitions", 128);  // Kafka topic partit
 config.set(AgentConfigOptions.EVENT_LISTENERS, List.of(MyCustomListener.class.getName()));
 
 // Set framework configuration using ConfigOption (predefined option class)
-config.set(AgentExecutionOptions.MAX_RETRIES, 3);
+config.set(AgentExecutionOptions.MODEL_MAX_RETRIES, 3);
 ```
 
 {{< /tab >}}
@@ -90,7 +90,7 @@ In `config.yaml`, nest Flink Agents settings under the `agent` key:
 ```yaml
 agent:
   # Agent-specific configurations
-  max-retries: 3
+  model.max-retries: 3
   chat:
     async: true
 ```
@@ -98,7 +98,7 @@ agent:
 Settings can also be written as flattened keys prefixed with `agent.`:
 
 ```yaml
-agent.max-retries: 3
+agent.model.max-retries: 3
 agent.chat.async: true
 ```
 
@@ -225,13 +225,13 @@ for retry metrics.
 | --- | --- | --- | --- |
 | `chat.async` | true | boolean | Enable durable async execution for built-in Chat model calls, including routing judge calls. `false` selects synchronous execution. |
 | `decision.async` | true | boolean | Enable durable async execution for built-in Decision Model calls. `false` selects synchronous execution. |
-| `max-retries` | 0 | int | Maximum retries after the initial attempt of a built-in Chat or Decision Model call, including routing judge calls. Non-positive values disable retries. |
+| `model.max-retries` | 0 | int | Maximum retries after the initial attempt of a built-in Chat or Decision Model call, including routing judge calls. Non-positive values disable retries. |
 | `rag.async` | true | boolean | Enable durable async execution for vector-store queries made by the built-in context retrieval Action. `false` selects synchronous execution. |
 | `react-loop.budget.max-time` | none | duration | Elapsed time since loop start, including recovery downtime (e.g. `60 s`); must be a positive whole number of milliseconds. Unlimited if unset. |
 | `react-loop.budget.max-tokens` | none | long | Cumulative reported input and output tokens of the loop. Unlimited if unset. |
 | `react-loop.budget.max-turns` | none | int | Maximum turns per chat request. Unlimited if unset. |
 | `react-loop.budget.mode` | `soft` | enum | `soft` allows one extra turn with tools disabled; `hard` returns a failed chat response. See [Loop budgets]({{< ref "docs/development/calling-llms/chat#loop-budgets" >}}). |
-| `retry-wait-interval` | `1 s` | duration | Initial wait between retries controlled by `max-retries`, doubled for each subsequent retry. Truncated to milliseconds. Non-positive values and values below `1 ms` retry without waiting. |
+| `model.retry-wait-interval` | `1 s` | duration | Initial wait between retries controlled by `model.max-retries`, doubled for each subsequent retry. Truncated to milliseconds. Non-positive values and values below `1 ms` retry without waiting. |
 | `tool-call.async` | true | boolean | Enable asynchronous tool execution in the built-in Tool Call Action. With `false`, tool calls execute sequentially. See [Tool Use]({{< ref "docs/development/calling-llms/tool_use#parallel-tool-calls" >}}) for batch behavior. |
 
 These async switches select how built-in calls execute. Synchronous calls still
@@ -243,7 +243,7 @@ cross-language async call. See [Execution Requirements]({{< ref "docs/developmen
 for cross-language async requirements.
 
 The `ErrorHandlingStrategy` API and `error-handling-strategy` option have been
-removed. Configure retries with `max-retries`; see Chat for terminal failure handling.
+removed. Configure retries with `model.max-retries`; see Chat for terminal failure handling.
 
 ### Context management
 
@@ -315,8 +315,8 @@ for TTL behavior and setup examples.
 | Key | Default | Type | Description |
 | --- | --- | --- | --- |
 | `short-term-memory.state-ttl` | `0 ms` | duration | Short-term memory TTL. Non-positive values disable expiration. Positive values must be at least `1 ms` and are truncated to milliseconds. |
-| `short-term-memory.state-ttl.update-type` | `ON_READ_AND_WRITE` | ShortTermMemoryTtlUpdate | When TTL is enabled, refresh expiration on creation and writes (`ON_CREATE_AND_WRITE`), or also on reads (`ON_READ_AND_WRITE`). |
-| `short-term-memory.state-ttl.visibility` | `NEVER_RETURN_EXPIRED` | ShortTermMemoryTtlVisibility | When TTL is enabled, never return expired state (`NEVER_RETURN_EXPIRED`), or allow it until cleanup (`RETURN_EXPIRED_IF_NOT_CLEANED_UP`). |
+| `short-term-memory.state-ttl.update-type` | `ON_READ_AND_WRITE` | TtlUpdate (Java) / ShortTermMemoryTtlUpdate (Python) | When TTL is enabled, refresh expiration on creation and writes (`ON_CREATE_AND_WRITE`), or also on reads (`ON_READ_AND_WRITE`). |
+| `short-term-memory.state-ttl.visibility` | `NEVER_RETURN_EXPIRED` | TtlVisibility (Java) / ShortTermMemoryTtlVisibility (Python) | When TTL is enabled, never return expired state (`NEVER_RETURN_EXPIRED`), or allow it until cleanup (`RETURN_EXPIRED_IF_NOT_CLEANED_UP`). |
 
 ### Action consistency
 

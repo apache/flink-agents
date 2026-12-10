@@ -118,7 +118,7 @@ class ChatCallIntegrationTest {
         agents.getConfig().set(AgentExecutionOptions.NUM_ASYNC_THREADS, 4);
         agents.getConfig().set(AgentExecutionOptions.CHAT_ASYNC, async);
         agents.getConfig().set(AgentExecutionOptions.TOOL_CALL_ASYNC, async);
-        agents.getConfig().set(AgentExecutionOptions.MAX_RETRIES, 0);
+        agents.getConfig().set(AgentExecutionOptions.MODEL_MAX_RETRIES, 0);
         DataStream<Object> output =
                 agents.fromDataStream(env.fromElements(inputs), new InputKeySelector())
                         .apply(new ChatAgent())

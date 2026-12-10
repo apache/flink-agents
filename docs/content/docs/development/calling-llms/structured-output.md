@@ -86,7 +86,11 @@ public class Review {
 }
 
 // ReAct Agent
-ReActAgent agent = new ReActAgent(chatModelDescriptor, prompt, Review.class);
+ReActAgent agent =
+        ReActAgent.builder(chatModelDescriptor)
+                .prompt(prompt)
+                .outputSchema(Review.class)
+                .build();
 
 // Custom action
 ctx.sendEvent(
