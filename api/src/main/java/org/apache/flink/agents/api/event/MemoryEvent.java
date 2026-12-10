@@ -23,6 +23,8 @@ import com.fasterxml.jackson.core.json.JsonWriteFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.json.JsonMapper;
 import org.apache.flink.agents.api.Event;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
 
 import java.io.IOException;
 import java.util.LinkedHashMap;
@@ -40,6 +42,7 @@ import java.util.function.BiFunction;
  * value} — the operation's folded JSON value map. On the wire the event serializes as {@code {id,
  * type, attributes: {key, value}}}.
  */
+@Experimental(since = ApiVersions.V1_0_0)
 public abstract class MemoryEvent extends Event {
 
     private static final ObjectMapper MAPPER =

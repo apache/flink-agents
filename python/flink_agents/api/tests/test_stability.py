@@ -27,6 +27,7 @@ import pytest
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Iterator
 
+from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.stability import (
     Deprecated,
     Experimental,
@@ -42,7 +43,7 @@ from flink_agents.api.stability import (
 @pytest.mark.parametrize(
     ("decorate", "metadata"),
     [
-        (stable(since="1.0.0"), Stable(since="1.0.0")),
+        (stable(since=V1_0_0), Stable(since="1.0.0")),
         (experimental(since="1.1.0"), Experimental(since="1.1.0")),
         (experimental(in_progress=True), Experimental(in_progress=True)),
         (internal, Internal()),
@@ -75,7 +76,7 @@ def test_class_marker_preserves_construction_and_dataclass_metadata_is_immutable
         def __init__(self, value) -> None:
             self.value = value
 
-    marked = stable(since="1.0.0")(Example)
+    marked = stable(since=V1_0_0)(Example)
     assert marked is Example
     assert type(marked(7)) is Example
     assert marked(7).value == 7
@@ -91,7 +92,7 @@ def test_deprecation_preserves_stability_in_either_order(deprecation_outermost):
         return "still supported"
 
     signature = inspect.signature(target)
-    decorators = [stable(since="1.0.0"), deprecated(since="1.2.0")]
+    decorators = [stable(since=V1_0_0), deprecated(since="1.2.0")]
     if not deprecation_outermost:
         decorators.reverse()
     for decorate in decorators:
@@ -109,7 +110,7 @@ def test_deprecation_preserves_stability_in_either_order(deprecation_outermost):
 
 def test_deprecation_on_classes():
     @deprecated(since="1.2.0")
-    @stable(since="1.0.0")
+    @stable(since=V1_0_0)
     class Example:
         pass
 
@@ -129,7 +130,7 @@ def test_async_and_generator_functions_are_not_wrapped():
         yield 9
 
     for function in (async_function, generator, async_generator):
-        assert stable(since="1.0.0")(function) is function
+        assert stable(since=V1_0_0)(function) is function
     assert inspect.iscoroutinefunction(async_function)
     assert inspect.isgeneratorfunction(generator)
     assert inspect.isasyncgenfunction(async_generator)
@@ -191,7 +192,7 @@ def test_property_setter_behavior_is_preserved():
         def __init__(self) -> None:
             self._value = 1
 
-        @stable(since="1.0.0")
+        @stable(since=V1_0_0)
         @property
         def value(self) -> int:
             return self._value
@@ -214,9 +215,9 @@ def test_abstract_method_remains_abstract(marker_outermost):
         return 1
 
     if marker_outermost:
-        method = stable(since="1.0.0")(abstractmethod(method))
+        method = stable(since=V1_0_0)(abstractmethod(method))
     else:
-        method = abstractmethod(stable(since="1.0.0")(method))
+        method = abstractmethod(stable(since=V1_0_0)(method))
 
     class Base(ABC):  # noqa: B024 -- abstract method is assigned below
         required = method
@@ -234,13 +235,13 @@ def test_abstract_method_remains_abstract(marker_outermost):
 def test_abstract_classmethod_and_property_remain_abstract():
     class Base(ABC):
         @classmethod
-        @experimental(since="1.0.0")
+        @experimental(since=V1_0_0)
         @abstractmethod
         def create(cls) -> None:
             pass
 
         @property
-        @stable(since="1.0.0")
+        @stable(since=V1_0_0)
         @abstractmethod
         def value(self) -> None:
             pass
@@ -251,7 +252,7 @@ def test_abstract_classmethod_and_property_remain_abstract():
 
 
 def test_enclosing_type_metadata_and_explicit_member_override_are_distinct():
-    @stable(since="1.0.0")
+    @stable(since=V1_0_0)
     class Example:
         def existing(self) -> None:
             pass
@@ -277,9 +278,9 @@ def test_enclosing_type_metadata_and_explicit_member_override_are_distinct():
 
 
 def test_subclass_does_not_implicitly_acquire_or_mutate_base_metadata():
-    @stable(since="1.0.0")
+    @stable(since=V1_0_0)
     class Base:
-        @stable(since="1.0.0")
+        @stable(since=V1_0_0)
         def method(self) -> None:
             pass
 
@@ -305,7 +306,7 @@ def test_unmarked_declarations_remain_unmarked():
 
 
 def test_annotated_fields_preserve_values_and_expose_independent_lifecycles():
-    @stable(since="1.0.0")
+    @stable(since=V1_0_0)
     class Names:
         EXISTING: str = "existing"
         NEW: Annotated[str, Experimental(since="1.1.0")] = "new"
@@ -331,8 +332,8 @@ def test_annotated_fields_preserve_values_and_expose_independent_lifecycles():
 @pytest.mark.parametrize(
     ("first", "second"),
     [
-        (stable(since="1.0.0"), experimental(since="1.1.0")),
-        (internal, stable(since="1.0.0")),
+        (stable(since=V1_0_0), experimental(since="1.1.0")),
+        (internal, stable(since=V1_0_0)),
         (deprecated(since="1.1.0"), deprecated(since="1.2.0")),
     ],
 )
@@ -350,4 +351,4 @@ def test_conflicting_markers_are_rejected(first, second):
 @pytest.mark.parametrize("value", ["field", 42, object(), property()])
 def test_decorators_reject_unsupported_targets(value):
     with pytest.raises(TypeError, match="use Annotated for fields"):
-        stable(since="1.0.0")(value)
+        stable(since=V1_0_0)(value)

@@ -22,6 +22,9 @@ import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import org.apache.flink.agents.api.Event;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
+import org.apache.flink.agents.api.annotation.Stable;
 
 import javax.annotation.Nullable;
 
@@ -30,6 +33,7 @@ import java.util.Map;
 import java.util.UUID;
 
 /** Event representing a request for context retrieval. */
+@Stable(since = ApiVersions.V1_0_0)
 public class ContextRetrievalRequestEvent extends Event {
 
     public static final String EVENT_TYPE = "_context_retrieval_request_event";
@@ -109,6 +113,7 @@ public class ContextRetrievalRequestEvent extends Event {
      * Sets application-defined data propagated to the response. {@code null} omits it. Returns this
      * event.
      */
+    @Experimental(since = ApiVersions.V1_0_0)
     public ContextRetrievalRequestEvent withUserContext(@Nullable Map<String, Object> userContext) {
         UserDefinedContext.set(this, userContext);
         return this;
@@ -135,6 +140,7 @@ public class ContextRetrievalRequestEvent extends Event {
      */
     @JsonIgnore
     @Nullable
+    @Experimental(since = ApiVersions.V1_0_0)
     public Map<String, Object> getUserContext() {
         return UserDefinedContext.get(this);
     }

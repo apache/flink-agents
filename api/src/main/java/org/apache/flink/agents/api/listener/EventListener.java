@@ -20,6 +20,7 @@ package org.apache.flink.agents.api.listener;
 
 import org.apache.flink.agents.api.Event;
 import org.apache.flink.agents.api.EventContext;
+import org.apache.flink.agents.api.annotation.Experimental;
 
 /**
  * Interface for listeners notified when Events are received for processing.
@@ -35,6 +36,7 @@ import org.apache.flink.agents.api.EventContext;
  * <p><strong>Note:</strong> Implementing classes must provide a public no-argument constructor to
  * allow for dynamic instantiation by the agent.
  */
+@Experimental(inProgress = true)
 public interface EventListener {
     /**
      * Called when an event is being processed.

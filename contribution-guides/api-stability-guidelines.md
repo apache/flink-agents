@@ -44,20 +44,32 @@ Import `Stable`, `Experimental`, and `Internal` from
 `org.apache.flink.agents.api.annotation`. They support types, methods,
 constructors, and fields. Use Java's standard `Deprecated` separately.
 
+Use fixed release constants from `ApiVersions` for lifecycle versions, for example
+`@Stable(since = ApiVersions.V1_0_0)`. Add constants as new releases are needed;
+never change an existing constant's value or use a moving current-version alias,
+because these versions record API history.
+
+The Java examples below assume the referenced release constants have been added
+to `ApiVersions`.
+
 ```java
-@Stable(since = "1.0.0")
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
+import org.apache.flink.agents.api.annotation.Stable;
+
+@Stable(since = ApiVersions.V1_0_0)
 public interface Example {
     void existingMethod();
 
-    @Experimental(since = "1.1.0")
+    @Experimental(since = ApiVersions.V1_1_0)
     default void newMethod() {}
 
     @Experimental(inProgress = true)
     default void incompleteMethod() {}
 
     /** @deprecated Since 1.2.0. Use existingMethod() instead. */
-    @Stable(since = "1.0.0")
-    @Deprecated(since = "1.2.0")
+    @Stable(since = ApiVersions.V1_0_0)
+    @Deprecated(since = ApiVersions.V1_2_0)
     void oldMethod();
 }
 ```
@@ -70,15 +82,20 @@ Import `stable`, `experimental`, `internal`, and `deprecated` from
 `flink_agents.api.stability`. Use them on classes, functions, and methods.
 For fields, use `typing.Annotated` as described below.
 
+Import fixed version constants from `flink_agents.api.api_versions`. Add constants
+as releases are needed and never change an existing value. The Python examples
+below assume the referenced release constants have been defined.
+
 ```python
+from flink_agents.api.api_versions import V1_0_0, V1_1_0, V1_2_0
 from flink_agents.api.stability import deprecated, experimental, stable
 
-@stable(since="1.0.0")
+@stable(since=V1_0_0)
 class Example:
     def existing_method(self):
         ...
 
-    @experimental(since="1.1.0")
+    @experimental(since=V1_1_0)
     def new_method(self):
         ...
 
@@ -86,8 +103,8 @@ class Example:
     def incomplete_method(self):
         ...
 
-    @deprecated(since="1.2.0")
-    @stable(since="1.0.0")
+    @deprecated(since=V1_2_0)
+    @stable(since=V1_0_0)
     def old_method(self):
         """Use existing_method instead."""
         ...
@@ -99,7 +116,7 @@ For abstract methods, keep `abstractmethod` directly on the function:
 
 ```python
 @classmethod
-@experimental(since="1.1.0")
+@experimental(since=V1_1_0)
 @abstractmethod
 def create(cls):
     ...
@@ -112,19 +129,25 @@ the decorators. The field's value and runtime type remain unchanged.
 
 ```python
 from typing import Annotated
+from flink_agents.api.api_versions import V1_0_0, V1_1_0, V1_2_0
 from flink_agents.api.stability import Deprecated, Experimental, Stable, stable
 
-@stable(since="1.0.0")
+@stable(since=V1_0_0)
 class Names:
     EXISTING: str = "existing"
-    NEW: Annotated[str, Experimental(since="1.1.0")] = "new"
+    NEW: Annotated[str, Experimental(since=V1_1_0)] = "new"
     OLD: Annotated[
-        str, Stable(since="1.0.0"),
-        Deprecated(since="1.2.0"),
+        str, Stable(since=V1_0_0),
+        Deprecated(since=V1_2_0),
     ] = "old"
 ```
 
 `Internal()` and `Experimental(in_progress=True)` work in `Annotated` as well.
+
+Use the same metadata on parameter types when a `Stable` constructor or factory
+accepts an experimental option, for example
+`budget: Annotated[ReActLoopBudget | None, Experimental(since=V1_0_0)] = None`.
+The parameter's explicit classification takes precedence over the callable's.
 
 ## YAML declarations
 
@@ -138,7 +161,7 @@ the field. In Python, use `typing.Annotated` on the field type. When adding an
 option to a published configuration class, explicitly mark it `Experimental`.
 
 ```java
-@Experimental(since = "1.1.0")
+@Experimental(since = ApiVersions.V1_1_0)
 public static final ConfigOption<Integer> MAX_ATTEMPTS =
         ConfigOption.builder("request.max-attempts", Integer.class)
                 .defaultValue(3)
@@ -147,7 +170,7 @@ public static final ConfigOption<Integer> MAX_ATTEMPTS =
 ```
 
 ```python
-MAX_ATTEMPTS: Annotated[ConfigOption[int], Experimental(since="1.1.0")] = ConfigOption(
+MAX_ATTEMPTS: Annotated[ConfigOption[int], Experimental(since=V1_1_0)] = ConfigOption(
     "request.max-attempts",
     int,
     default=3,
@@ -169,8 +192,8 @@ Making an existing option required or narrowing its accepted values can break
 previously valid configurations.
 
 To deprecate a configuration option, record its first deprecated release
-on the field with `@Deprecated(since = "...")` in Java or
-`Deprecated(since="...")` in Python's `Annotated` metadata. Describe the
+on the field with `@Deprecated(since = ApiVersions.V1_2_0)` in Java or
+`Deprecated(since=V1_2_0)` in Python's `Annotated` metadata. Describe the
 migration in the Java field's Javadoc or in a Python attribute docstring
 immediately after the option assignment.
 
@@ -199,17 +222,17 @@ For example, suppose `Example` and `existing_method` were published in 1.0.0,
 and `new_method` is added in 1.1.0:
 
 ```python
-@stable(since="1.0.0")
+@stable(since=V1_0_0)
 class Example:
     def existing_method(self):
         ...
 
-    @experimental(since="1.1.0")
+    @experimental(since=V1_1_0)
     def new_method(self):
         ...
 ```
 
-`existing_method` uses the class's `Stable` classification and `since="1.0.0"`.
+`existing_method` uses the class's `Stable` classification and `since=V1_0_0`.
 `new_method` is `Experimental` since 1.1.0; the class's `Stable` marker does not
 make it stable.
 

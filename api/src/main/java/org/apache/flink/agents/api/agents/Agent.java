@@ -18,6 +18,9 @@
 
 package org.apache.flink.agents.api.agents;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Internal;
+import org.apache.flink.agents.api.annotation.Stable;
 import org.apache.flink.agents.api.function.Function;
 import org.apache.flink.agents.api.function.JavaFunction;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
@@ -33,6 +36,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /** Base class for defining agent logic. */
+@Stable(since = ApiVersions.V1_0_0)
 public class Agent {
     private final Map<String, Tuple3<String[], Function, Map<String, Object>>> actions;
 
@@ -46,10 +50,12 @@ public class Agent {
         this.actions = new LinkedHashMap<>();
     }
 
+    @Internal
     public Map<String, Tuple3<String[], Function, Map<String, Object>>> getActions() {
         return actions;
     }
 
+    @Internal
     public Map<ResourceType, Map<String, Object>> getResources() {
         return resources;
     }
@@ -113,6 +119,7 @@ public class Agent {
      * and win instead — the opposite of the contract above. Environment entries the agent overrides
      * are therefore dropped, and the agent's own entries are appended as a block.
      */
+    @Internal
     public void addResourcesIfAbsent(Map<ResourceType, Map<String, Object>> resources) {
         for (ResourceType type : resources.keySet()) {
             Map<String, Object> envTyped = resources.get(type);
@@ -168,6 +175,7 @@ public class Agent {
      * call site, so the failure points at the user's own {@code addResource} line; {@code
      * AgentPlan} re-validates as a backstop.
      */
+    @Internal
     public static void checkNoChatModelRouterNameClash(
             String name, ResourceType type, Map<ResourceType, Map<String, Object>> resources) {
         ResourceType clashing =
@@ -185,5 +193,5 @@ public class Agent {
         }
     }
 
-    public static String STRUCTURED_OUTPUT = "structured_output";
+    @Internal public static String STRUCTURED_OUTPUT = "structured_output";
 }

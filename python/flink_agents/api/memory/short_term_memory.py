@@ -18,9 +18,12 @@
 from datetime import timedelta
 from enum import Enum
 
+from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.configuration import ConfigOption
+from flink_agents.api.stability import stable
 
 
+@stable(since=V1_0_0)
 class ShortTermMemoryTtlUpdate(Enum):
     """Update policy for short-term memory TTL."""
 
@@ -28,6 +31,7 @@ class ShortTermMemoryTtlUpdate(Enum):
     ON_READ_AND_WRITE = "ON_READ_AND_WRITE"
 
 
+@stable(since=V1_0_0)
 class ShortTermMemoryTtlVisibility(Enum):
     """Visibility policy for expired short-term memory state."""
 
@@ -35,6 +39,7 @@ class ShortTermMemoryTtlVisibility(Enum):
     RETURN_EXPIRED_IF_NOT_CLEANED_UP = "RETURN_EXPIRED_IF_NOT_CLEANED_UP"
 
 
+@stable(since=V1_0_0)
 class ShortTermMemoryOptions:
     """Configuration options for short-term memory."""
 
@@ -60,4 +65,3 @@ class ShortTermMemoryOptions:
         config_type=ShortTermMemoryTtlVisibility,
         default=ShortTermMemoryTtlVisibility.NEVER_RETURN_EXPIRED,
     )
-

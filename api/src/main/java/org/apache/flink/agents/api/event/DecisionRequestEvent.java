@@ -23,6 +23,8 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.Event;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
 import org.apache.flink.agents.api.decision.DecisionJson;
 import org.apache.flink.agents.api.decision.DecisionRequest;
 
@@ -35,6 +37,7 @@ import java.util.Objects;
 import java.util.UUID;
 
 /** Requests a decision from a registered DecisionModel setup resource. */
+@Experimental(since = ApiVersions.V1_0_0)
 public class DecisionRequestEvent extends Event {
     public static final String EVENT_TYPE = "_decision_request_event";
 

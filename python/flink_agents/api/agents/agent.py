@@ -16,8 +16,9 @@
 # limitations under the License.
 #################################################################################
 from abc import ABC
-from typing import Any, Callable, Dict, List, Tuple, Union
+from typing import Annotated, Any, Callable, Dict, List, Tuple, Union
 
+from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.function import Function, PythonFunction
 from flink_agents.api.resource import (
     ResourceDescriptor,
@@ -25,10 +26,12 @@ from flink_agents.api.resource import (
     SerializableResource,
     check_model_name_collision,
 )
+from flink_agents.api.stability import Internal, internal, stable
 
-STRUCTURED_OUTPUT = "structured_output"
+STRUCTURED_OUTPUT: Annotated[str, Internal()] = "structured_output"
 
 
+@stable(since=V1_0_0)
 class Agent(ABC):
     """Base class for defining agent logic.
 
@@ -99,6 +102,7 @@ class Agent(ABC):
             self._resources[type] = {}
 
     @property
+    @internal
     def actions(
         self,
     ) -> Dict[str, Tuple[List[str], Function, Dict[str, Any] | None]]:
@@ -106,6 +110,7 @@ class Agent(ABC):
         return self._actions
 
     @property
+    @internal
     def resources(self) -> Dict[ResourceType, Dict[str, Any]]:
         """Get added resources."""
         return self._resources

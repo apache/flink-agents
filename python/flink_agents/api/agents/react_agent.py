@@ -18,7 +18,7 @@
 import logging
 from collections.abc import Sequence
 from concurrent.futures import CancelledError
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Annotated, cast
 
 from pydantic import (
     BaseModel,
@@ -32,6 +32,7 @@ from flink_agents.api.agents.types import (
     render_output_schema,
     render_row_type_json_schema,
 )
+from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.chat_message import (
     ChatMessage,
     MessageRole,
@@ -47,6 +48,7 @@ from flink_agents.api.react_loop_budget import ReActLoopBudget
 from flink_agents.api.resource import ResourceDescriptor, ResourceType
 from flink_agents.api.runner_context import RunnerContext
 from flink_agents.api.skills import Skills
+from flink_agents.api.stability import Experimental, internal, stable
 
 if TYPE_CHECKING:
     from flink_agents.api.events.chat_event import ChatResponseEvent
@@ -101,6 +103,7 @@ def _with_skills_sources(
         }
     )
 
+
 # Kept byte-identical to the Java NATIVE_SCHEMA_PROMPT_PREFIX.
 _NATIVE_SCHEMA_PROMPT_PREFIX = (
     "The final response must include the information for every required field of"
@@ -108,6 +111,7 @@ _NATIVE_SCHEMA_PROMPT_PREFIX = (
 )
 
 
+@stable(since=V1_0_0)
 class ReActAgent(Agent):
     """Built-in implementation of ReAct agent which is based on the function
     call ability of llm.
@@ -171,7 +175,7 @@ class ReActAgent(Agent):
         prompt: Prompt | None = None,
         output_schema: type[BaseModel] | RowTypeInfo | None = None,
         skills: Sequence[str] | Skills | None = None,
-        budget: ReActLoopBudget | None = None,
+        budget: Annotated[ReActLoopBudget | None, Experimental(since=V1_0_0)] = None,
     ) -> None:
         """Init method of ReActAgent.
 
@@ -226,9 +230,7 @@ class ReActAgent(Agent):
         # a list of skill names (merge into descriptor's "skills" argument).
         if isinstance(skills, Skills):
             if skills.sources:
-                self.add_resource(
-                    _SKILLS_RESOURCE_NAME, ResourceType.SKILLS, skills
-                )
+                self.add_resource(_SKILLS_RESOURCE_NAME, ResourceType.SKILLS, skills)
                 chat_model = _with_skills_sources(chat_model, skills)
             # else: empty Skills — pass descriptor unchanged
         else:
@@ -275,6 +277,7 @@ class ReActAgent(Agent):
         )
 
     @staticmethod
+    @internal
     def start_action(event: Event, ctx: RunnerContext) -> None:
         """Start action to format user input and send chat request event."""
         # Built-in events reach an action as their concrete subclass (restored
@@ -384,6 +387,7 @@ class ReActAgent(Agent):
 
     @action(EventType.ChatResponseEvent)
     @staticmethod
+    @internal
     def stop_action(event: Event, ctx: RunnerContext) -> None:
         """Stop action to output result."""
         event = cast("ChatResponseEvent", event)

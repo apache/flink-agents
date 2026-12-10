@@ -23,6 +23,9 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.Event;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
+import org.apache.flink.agents.api.annotation.Stable;
 import org.apache.flink.agents.api.chat.messages.ToolCallBlock;
 
 import javax.annotation.Nullable;
@@ -35,6 +38,7 @@ import java.util.Map;
 import java.util.UUID;
 
 /** Event representing a tool call request */
+@Stable(since = ApiVersions.V1_0_0)
 public class ToolRequestEvent extends Event {
 
     public static final String EVENT_TYPE = "_tool_request_event";
@@ -77,6 +81,7 @@ public class ToolRequestEvent extends Event {
      * Sets application-defined data propagated to the response. {@code null} omits it. Returns this
      * event.
      */
+    @Experimental(since = ApiVersions.V1_0_0)
     public ToolRequestEvent withUserContext(@Nullable Map<String, Object> userContext) {
         UserDefinedContext.set(this, userContext);
         return this;
@@ -99,6 +104,7 @@ public class ToolRequestEvent extends Event {
      */
     @JsonIgnore
     @Nullable
+    @Experimental(since = ApiVersions.V1_0_0)
     public Map<String, Object> getUserContext() {
         return UserDefinedContext.get(this);
     }

@@ -21,6 +21,8 @@ package org.apache.flink.agents.api.event;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
 
 import javax.annotation.Nullable;
 
@@ -36,6 +38,7 @@ import java.util.UUID;
  * by memory set in {@code value}; {@code cleared_sets} identifies whole-set deletes. See {@link
  * MemoryEvent} for the common attribute contract.
  */
+@Experimental(since = ApiVersions.V1_0_0)
 public class LongTermUpdateEvent extends MemoryEvent {
 
     public static final String EVENT_TYPE = "_long_term_update_event";

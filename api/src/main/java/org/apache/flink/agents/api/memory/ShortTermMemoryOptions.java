@@ -18,11 +18,14 @@
 
 package org.apache.flink.agents.api.memory;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Stable;
 import org.apache.flink.agents.api.configuration.ConfigOption;
 
 import java.time.Duration;
 
 /** Configuration options for short-term memory. */
+@Stable(since = ApiVersions.V1_0_0)
 public final class ShortTermMemoryOptions {
     private ShortTermMemoryOptions() {}
 

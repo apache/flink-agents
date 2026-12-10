@@ -22,6 +22,8 @@ import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import org.apache.flink.agents.api.Event;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
 
 import javax.annotation.Nullable;
 
@@ -41,6 +43,7 @@ import java.util.UUID;
  * has <b>no built-in consumer</b> and does <b>not</b> drive dispatch. Removing every listener of
  * this event does not change which model runs.
  */
+@Experimental(since = ApiVersions.V1_0_0)
 public class ModelRoutingEvent extends Event {
 
     public static final String EVENT_TYPE = "_model_routing_event";

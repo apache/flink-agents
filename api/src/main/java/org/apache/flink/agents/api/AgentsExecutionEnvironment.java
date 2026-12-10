@@ -19,6 +19,9 @@
 package org.apache.flink.agents.api;
 
 import org.apache.flink.agents.api.agents.Agent;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Internal;
+import org.apache.flink.agents.api.annotation.Stable;
 import org.apache.flink.agents.api.configuration.Configuration;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceType;
@@ -40,11 +43,17 @@ import java.util.Map;
  *
  * <p>This class provides the main entry point for integrating Flink Agents with different types of
  * Flink data sources (DataStream or Table).
+ *
+ * <p>Applications obtain an instance through {@link
+ * #getExecutionEnvironment(StreamExecutionEnvironment)}. Implementations are provided by the
+ * framework; this class is not a user extension point.
  */
+@Stable(since = ApiVersions.V1_0_0)
 public abstract class AgentsExecutionEnvironment {
-    protected final Map<ResourceType, Map<String, Object>> resources;
-    protected final Map<String, Agent> agents = new HashMap<>();
+    @Internal protected final Map<ResourceType, Map<String, Object>> resources;
+    @Internal protected final Map<String, Agent> agents = new HashMap<>();
 
+    @Internal
     protected AgentsExecutionEnvironment() {
         this.resources = new HashMap<>();
         for (ResourceType type : ResourceType.values()) {
@@ -58,6 +67,7 @@ public abstract class AgentsExecutionEnvironment {
      * <p>Populated by {@link #loadYaml(java.nio.file.Path...)} and friends. This mutable registry
      * is used internally by YAML loading and named-agent lookup.
      */
+    @Internal
     public Map<String, Agent> getAgents() {
         return agents;
     }
@@ -68,6 +78,7 @@ public abstract class AgentsExecutionEnvironment {
      * <p>Exposed primarily so YAML loading code (in a sibling package) and tests can inspect
      * registered shared resources without subclassing.
      */
+    @Internal
     public Map<ResourceType, Map<String, Object>> getResources() {
         return resources;
     }

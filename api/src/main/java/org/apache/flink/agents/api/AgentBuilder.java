@@ -19,6 +19,8 @@
 package org.apache.flink.agents.api;
 
 import org.apache.flink.agents.api.agents.Agent;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Stable;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.streaming.api.datastream.DataStream;
 import org.apache.flink.table.api.Schema;
@@ -29,7 +31,11 @@ import org.apache.flink.table.api.Table;
  *
  * <p>This interface provides a fluent API for configuring agents and producing different types of
  * outputs from agent execution.
+ *
+ * <p>Applications obtain builders from {@link AgentsExecutionEnvironment}. Implementations are
+ * provided by the framework; this interface is not a user extension point.
  */
+@Stable(since = ApiVersions.V1_0_0)
 public interface AgentBuilder {
 
     /**

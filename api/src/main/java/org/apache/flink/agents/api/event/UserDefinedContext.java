@@ -19,6 +19,7 @@
 package org.apache.flink.agents.api.event;
 
 import org.apache.flink.agents.api.Event;
+import org.apache.flink.agents.api.annotation.Internal;
 
 import javax.annotation.Nullable;
 
@@ -39,6 +40,7 @@ import java.util.Map;
  * the caller's object does not change an event that already holds the value. Other values are
  * stored as given.
  */
+@Internal
 final class UserDefinedContext {
 
     static final String ATTRIBUTE = "user_context";

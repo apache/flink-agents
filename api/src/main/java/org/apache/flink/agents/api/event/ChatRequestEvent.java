@@ -27,6 +27,9 @@ import com.fasterxml.jackson.databind.cfg.CoercionInputShape;
 import com.fasterxml.jackson.databind.type.LogicalType;
 import org.apache.flink.agents.api.Event;
 import org.apache.flink.agents.api.agents.ReActLoopBudget;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
+import org.apache.flink.agents.api.annotation.Stable;
 import org.apache.flink.agents.api.chat.contextmanagement.ContextManagementPolicy;
 import org.apache.flink.agents.api.chat.messages.ChatMessage;
 import org.apache.flink.agents.api.utils.JacksonMapperFactory;
@@ -40,6 +43,7 @@ import java.util.Map;
 import java.util.UUID;
 
 /** Event representing a request for chat. */
+@Stable(since = ApiVersions.V1_0_0)
 public class ChatRequestEvent extends Event {
 
     public static final String EVENT_TYPE = "_chat_request_event";
@@ -130,6 +134,7 @@ public class ChatRequestEvent extends Event {
     }
 
     /** Sets the structured-output schema. {@code null} omits it. Returns this event. */
+    @Experimental(since = ApiVersions.V1_0_0)
     public ChatRequestEvent withOutputSchema(@Nullable Object outputSchema) {
         if (outputSchema == null) {
             getAttributes().remove("output_schema");
@@ -143,12 +148,14 @@ public class ChatRequestEvent extends Event {
      * Sets application-defined data propagated to the response. {@code null} omits it. Returns this
      * event.
      */
+    @Experimental(since = ApiVersions.V1_0_0)
     public ChatRequestEvent withUserContext(@Nullable Map<String, Object> userContext) {
         UserDefinedContext.set(this, userContext);
         return this;
     }
 
     /** Sets the request budget. {@code null} omits it. Returns this event. */
+    @Experimental(since = ApiVersions.V1_0_0)
     public ChatRequestEvent withBudget(@Nullable ReActLoopBudget budget) {
         if (budget == null) {
             getAttributes().remove("budget");
@@ -164,6 +171,7 @@ public class ChatRequestEvent extends Event {
      *
      * @return this event
      */
+    @Experimental(since = ApiVersions.V1_0_0)
     public ChatRequestEvent withContextManagement(@Nullable ContextManagementPolicy policy) {
         if (policy == null) {
             getAttributes().remove(CONTEXT_MANAGEMENT);
@@ -193,6 +201,7 @@ public class ChatRequestEvent extends Event {
 
     @JsonIgnore
     @Nullable
+    @Experimental(since = ApiVersions.V1_0_0)
     public Object getOutputSchema() {
         return getAttr("output_schema");
     }
@@ -204,12 +213,14 @@ public class ChatRequestEvent extends Event {
      */
     @JsonIgnore
     @Nullable
+    @Experimental(since = ApiVersions.V1_0_0)
     public Map<String, Object> getUserContext() {
         return UserDefinedContext.get(this);
     }
 
     @JsonIgnore
     @Nullable
+    @Experimental(since = ApiVersions.V1_0_0)
     public ReActLoopBudget getBudget() {
         return (ReActLoopBudget) getAttr("budget");
     }
@@ -220,6 +231,7 @@ public class ChatRequestEvent extends Event {
      */
     @JsonIgnore
     @Nullable
+    @Experimental(since = ApiVersions.V1_0_0)
     public ContextManagementPolicy getContextManagement() {
         return (ContextManagementPolicy) getAttr(CONTEXT_MANAGEMENT);
     }

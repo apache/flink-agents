@@ -18,9 +18,12 @@
 import os
 from datetime import timedelta
 from enum import Enum
+from typing import Annotated
 
+from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.configuration import ConfigOption
 from flink_agents.api.react_loop_budget import BudgetMode
+from flink_agents.api.stability import Experimental, experimental, stable
 from flink_agents.api.trace_log import TraceLogLevel as TraceLogLevel
 from flink_agents.api.trace_log import TraceLogScope as TraceLogScope
 from flink_agents.api.trace_log import TraceLogTarget
@@ -270,6 +273,7 @@ class MemoryEventOptions:
     )
 
 
+@stable(since=V1_0_0)
 class AgentExecutionOptions:
     """Execution options for Flink Agents."""
 
@@ -295,7 +299,9 @@ class AgentExecutionOptions:
     # Only consulted for pure-Java agents without coroutine support; plans
     # containing Python actions never use the parallel engine regardless of
     # this value.
-    PARALLEL_EXECUTION_ENABLED = ConfigOption(
+    PARALLEL_EXECUTION_ENABLED: Annotated[
+        ConfigOption[bool], Experimental(since=V1_0_0)
+    ] = ConfigOption(
         key="parallel-execution.enabled",
         config_type=bool,
         default=True,
@@ -370,11 +376,14 @@ class AgentExecutionOptions:
 
     # Lifecycle events.
 
-    AGENT_RUN_BEGIN_EVENT = ConfigOption(
+    AGENT_RUN_BEGIN_EVENT: Annotated[
+        ConfigOption[bool], Experimental(since=V1_0_0)
+    ] = ConfigOption(
         key="agent-run.begin-event", config_type=bool, default=False
     )
 
 
+@experimental(since=V1_0_0)
 class ReActLoopBudgetOptions:
     """Job-level defaults for per-chat loop budgets."""
 

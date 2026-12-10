@@ -23,6 +23,9 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.Event;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
+import org.apache.flink.agents.api.annotation.Stable;
 import org.apache.flink.agents.api.chat.messages.ChatResult;
 
 import javax.annotation.Nullable;
@@ -32,6 +35,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 
+@Stable(since = ApiVersions.V1_0_0)
 public class ChatResponseEvent extends Event {
 
     public static final String EVENT_TYPE = "_chat_response_event";
@@ -124,6 +128,7 @@ public class ChatResponseEvent extends Event {
     }
 
     /** Sets the routing metadata and returns this event. */
+    @Experimental(since = ApiVersions.V1_0_0)
     public ChatResponseEvent withRoutingMetadata(Map<String, Object> value) {
         setAttr(MODEL_ROUTING, value);
         return this;
@@ -133,6 +138,7 @@ public class ChatResponseEvent extends Event {
      * Attaches application-defined data from the originating chat request. {@code null} omits it.
      * The value is not derived from event attachments.
      */
+    @Experimental(since = ApiVersions.V1_0_0)
     public ChatResponseEvent withUserContext(@Nullable Map<String, Object> userContext) {
         UserDefinedContext.set(this, userContext);
         return this;
@@ -199,6 +205,7 @@ public class ChatResponseEvent extends Event {
     @JsonIgnore
     @Nullable
     @SuppressWarnings("unchecked")
+    @Experimental(since = ApiVersions.V1_0_0)
     public Map<String, Object> getRoutingMetadata() {
         return (Map<String, Object>) getAttr(MODEL_ROUTING);
     }
@@ -209,6 +216,7 @@ public class ChatResponseEvent extends Event {
      */
     @JsonIgnore
     @Nullable
+    @Experimental(since = ApiVersions.V1_0_0)
     public Map<String, Object> getUserContext() {
         return UserDefinedContext.get(this);
     }
