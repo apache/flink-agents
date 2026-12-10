@@ -125,6 +125,12 @@ public final class YamlLoader {
             DescriptorSpec spec, ResourceType resourceType) {
         Language language = spec.getType() == null ? Language.PYTHON : spec.getType();
         Map<String, Object> extras = new LinkedHashMap<>(spec.getExtras());
+        if (resourceType == ResourceType.CHAT_MODEL) {
+            spec.chatHooks("pre_hooks");
+            spec.chatHooks("post_hooks");
+            extras.remove("pre_hooks");
+            extras.remove("post_hooks");
+        }
 
         if (language == Language.PYTHON) {
             if (!java.util.Set.of(
@@ -509,7 +515,7 @@ public final class YamlLoader {
     private static void addSharedDescriptors(
             Map<ResourceType, Map<String, Object>> sharedResources,
             ResourceType type,
-            List<DescriptorSpec> specs,
+            List<? extends DescriptorSpec> specs,
             Path path) {
         Map<String, Object> bucket = sharedResources.get(type);
         for (DescriptorSpec s : specs) {
@@ -525,6 +531,22 @@ public final class YamlLoader {
         addAgentDescriptors(
                 agent, ResourceType.CHAT_MODEL_CONNECTION, spec.getChatModelConnections());
         addAgentDescriptors(agent, ResourceType.CHAT_MODEL, spec.getChatModelSetups());
+        for (DescriptorSpec setup : spec.getChatModelSetups()) {
+            if (!setup.chatHooks("pre_hooks").isEmpty()) {
+                agent.addHooks(
+                        ResourceType.CHAT_MODEL,
+                        setup.getName(),
+                        "pre_chat",
+                        setup.chatHooks("pre_hooks"));
+            }
+            if (!setup.chatHooks("post_hooks").isEmpty()) {
+                agent.addHooks(
+                        ResourceType.CHAT_MODEL,
+                        setup.getName(),
+                        "post_chat",
+                        setup.chatHooks("post_hooks"));
+            }
+        }
         for (HookSpec hook : spec.getHooks()) {
             agent.addResource(hook.getName(), ResourceType.HOOK, buildHook(hook));
         }
@@ -563,7 +585,7 @@ public final class YamlLoader {
     }
 
     private static void addAgentDescriptors(
-            Agent agent, ResourceType type, List<DescriptorSpec> specs) {
+            Agent agent, ResourceType type, List<? extends DescriptorSpec> specs) {
         for (DescriptorSpec s : specs) {
             agent.addResource(s.getName(), type, buildDescriptor(s, type));
         }

@@ -240,6 +240,57 @@ public class MyChatModelSetup extends BaseChatModelSetup {
 
 <span id="calling-chat-from-an-action"></span>
 
+## Model call hooks
+
+Hooks are synchronous functions that accept and return `ChatHookContext`.
+Register them as named `Hook` resources, then bind them to a setup:
+
+```python
+from dataclasses import replace
+from flink_agents.api.hooks import ChatHookContext, ChatHookPoint, Hook
+from flink_agents.api.resource import ResourceType
+
+def limit_tokens(ctx: ChatHookContext) -> ChatHookContext:
+    params = dict(ctx.request.model_params)
+    params["max_tokens"] = min(params.get("max_tokens", 256), 256)
+    return ctx.with_request(replace(ctx.request, model_params=params))
+
+agent.add_resource("limit_tokens", ResourceType.HOOK, Hook.from_callable(limit_tokens))
+agent.add_hooks(
+    ResourceType.CHAT_MODEL, "main_model",
+    hook_point=ChatHookPoint.PRE_CHAT, hooks=["limit_tokens"],
+)
+```
+
+Declarative bindings use Python's `@chat_model_setup(pre_hooks=[...], post_hooks=[...])`,
+Java's `@ChatModelSetup(preHooks = {...}, postHooks = {...})`, or YAML's
+`pre_hooks` / `post_hooks` inside an agent's `chat_model_setups`.
+YAML hook functions go in `hooks`. Top-level shared setups cannot declare
+bindings; bind them programmatically on the consuming agent.
+
+- **Request and result:** Pre-hooks receive the setup's call arguments before
+  prompt rendering or parameter merging. They may replace the request, supply a
+  `ChatResult` and continue to post-hooks, or reject and stop the chain.
+  `model_name` cannot change. `tools=None` selects bound prompt/tools;
+  `tools=[]` uses the supplied messages without tools.
+- **Order and isolation:** Inherited hooks run before local hooks, in binding
+  order. Post-hooks may only replace the result. Each sees an independent request
+  snapshot taken after pre-hooks; tool resources and executable schema types
+  retain their identities.
+- **Execution boundary:** Each resolved `setup.chat` call runs hooks, including
+  framework retries, tool follow-ups and structured-output calls. Direct
+  connection calls and SDK-internal retries do not. Durable replay skips the
+  entire chain; external hook effects must be idempotent.
+- **Failures:** Rejection raises `CallRejectedError`; hook failures raise
+  `HookExecutionError` (Java: `CallRejectedException` / `HookExecutionException`).
+  Neither retries the current model; configured fallback may advance to another.
+  Connection timeouts do not cover hooks. Best-effort logging hooks should catch
+  their own errors.
+- **Cross-language calls:** Messages/results preserve usage and metadata.
+  Explicit tools must be named resources visible in the hook's scope. Output
+  schemas support `OutputSchema` wrapping `RowTypeInfo`; native Python/Java
+  schema classes require same-language hooks.
+
 ## Next Steps
 
 - Follow [Chat with Models]({{< ref "docs/development/calling-llms/chat" >}}) to send messages to a model and handle its responses.

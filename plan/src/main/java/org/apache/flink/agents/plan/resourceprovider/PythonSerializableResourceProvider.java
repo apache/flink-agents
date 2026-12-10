@@ -18,6 +18,9 @@
 
 package org.apache.flink.agents.plan.resourceprovider;
 
+import org.apache.flink.agents.api.function.JavaFunction;
+import org.apache.flink.agents.api.function.PythonFunction;
+import org.apache.flink.agents.api.hooks.Hook;
 import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceType;
@@ -25,6 +28,7 @@ import org.apache.flink.agents.api.resource.SerializableResource;
 import org.apache.flink.agents.plan.resource.python.PythonPrompt;
 import org.apache.flink.agents.plan.resource.python.PythonTool;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
@@ -74,6 +78,18 @@ public class PythonSerializableResourceProvider extends SerializableResourceProv
                 resource = PythonPrompt.fromSerializedMap(serialized);
             } else if (this.getType() == ResourceType.TOOL) {
                 resource = PythonTool.fromSerializedMap(serialized);
+            } else if (this.getType() == ResourceType.HOOK) {
+                Map<String, Object> fn = (Map<String, Object>) serialized.get("func");
+                resource =
+                        new Hook(
+                                "PythonFunction".equals(fn.get("func_type"))
+                                        ? PythonFunction.of(
+                                                (String) fn.get("module"),
+                                                (String) fn.get("qualname"))
+                                        : new JavaFunction(
+                                                (String) fn.get("qualname"),
+                                                (String) fn.get("method_name"),
+                                                (List<String>) fn.get("parameter_types")));
             } else {
                 throw new UnsupportedOperationException(
                         "Unsupported resource type: " + this.getType());

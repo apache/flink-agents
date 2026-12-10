@@ -203,6 +203,8 @@ public class InternalSubagentSetup extends SubagentSetup {
                                     rootResourceCache,
                                     planJson);
                     try {
+                        cache.configureChatHooks(plan.getHookBindings());
+                        cache.validateChatHookTargets();
                         cache.discoverMCPResources();
                         return cache;
                     } catch (Exception failure) {

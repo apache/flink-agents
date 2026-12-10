@@ -21,6 +21,7 @@ package org.apache.flink.agents.api.yaml.spec;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 
 import java.util.Collections;
 import java.util.List;
@@ -98,7 +99,9 @@ public final class YamlAgentsDocument {
             @JsonProperty("skills") List<SkillsSpec> skills,
             @JsonProperty("actions") List<ActionSpec> actions,
             @JsonProperty("chat_model_connections") List<DescriptorSpec> chatModelConnections,
-            @JsonProperty("chat_model_setups") List<DescriptorSpec> chatModelSetups,
+            @JsonProperty("chat_model_setups")
+                    @JsonDeserialize(contentAs = ChatModelSetupSpec.class)
+                    List<DescriptorSpec> chatModelSetups,
             @JsonProperty("decision_model_connections")
                     List<DescriptorSpec> decisionModelConnections,
             @JsonProperty("decision_model_setups") List<DescriptorSpec> decisionModelSetups,
@@ -120,6 +123,15 @@ public final class YamlAgentsDocument {
         this.actions = orEmpty(actions);
         this.chatModelConnections = orEmpty(chatModelConnections);
         this.chatModelSetups = orEmpty(chatModelSetups);
+        for (DescriptorSpec setup : this.chatModelSetups) {
+            if (!setup.chatHooks("pre_hooks").isEmpty()
+                    || !setup.chatHooks("post_hooks").isEmpty()) {
+                throw new IllegalArgumentException(
+                        "Top-level model '"
+                                + setup.getName()
+                                + "' cannot bind hooks. Declare the binding on the agent.");
+            }
+        }
         this.decisionModelConnections = orEmpty(decisionModelConnections);
         this.decisionModelSetups = orEmpty(decisionModelSetups);
         this.embeddingModelConnections = orEmpty(embeddingModelConnections);

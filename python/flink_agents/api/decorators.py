@@ -148,7 +148,12 @@ def chat_model_connection(func: Callable) -> Callable:
     return func
 
 
-def chat_model_setup(func: Callable) -> Callable:
+def chat_model_setup(
+    func: Callable | None = None,
+    *,
+    pre_hooks: list[str] | None = None,
+    post_hooks: list[str] | None = None,
+) -> Callable:
     """Decorator for marking a function declaring a chat model setup.
 
     Parameters
@@ -161,8 +166,13 @@ def chat_model_setup(func: Callable) -> Callable:
     Callable
         Decorator function that marks the target function declare a chat model.
     """
-    func._is_chat_model_setup = True
-    return func
+
+    def decorate(target: Callable) -> Callable:
+        target._is_chat_model_setup = True
+        target._chat_hooks = (tuple(pre_hooks or ()), tuple(post_hooks or ()))
+        return target
+
+    return decorate(func) if func is not None else decorate
 
 
 def decision_model_connection(func: Callable) -> Callable:

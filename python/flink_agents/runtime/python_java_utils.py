@@ -728,3 +728,12 @@ def call_rerank_model(
         model_parameters=params,
         timeout=timeout,
     )
+
+
+def invoke_python_chat_hook(
+    module: str, qualname: str, data: dict, adapter: Any
+) -> dict:
+    """Invoke a chat hook through the flat runtime bridge."""
+    from flink_agents.runtime.chat_hooks import invoke_python_chat_hook as invoke
+
+    return invoke(module, qualname, data, adapter)

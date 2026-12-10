@@ -17,8 +17,11 @@
 #################################################################################
 from typing import Any, Dict
 
+from flink_agents.api.function import JavaFunction as ApiJavaFunction
+from flink_agents.api.hooks import ChatHookPoint, Hook, HookBinding
 from flink_agents.api.resource import Resource, ResourceType
 from flink_agents.api.subagent import SubagentSetup
+from flink_agents.plan.chat.hooked_chat_model import HookedChatModelSetup, resolve_hook
 from flink_agents.plan.configuration import AgentConfiguration
 from flink_agents.plan.function import JavaFunction
 from flink_agents.plan.resource_provider import JavaResourceProvider, ResourceProvider
@@ -44,6 +47,7 @@ class ResourceCache:
         resource_providers: Dict[ResourceType, Dict[str, ResourceProvider]],
         config: AgentConfiguration | None = None,
         parent: "ResourceCache | None" = None,
+        hook_bindings: list[HookBinding] | None = None,
     ) -> None:
         """Create a ResourceCache from the given resource providers and config.
 
@@ -65,6 +69,17 @@ class ResourceCache:
             if parent is not None
             else AgentConfiguration()
         )
+        self._chat_bindings = {}
+        self._chat_views = {}
+        for binding in hook_bindings or ():
+            if binding.resource_type == ResourceType.CHAT_MODEL:
+                if binding.hook_point not in (
+                    ChatHookPoint.PRE_CHAT,
+                    ChatHookPoint.POST_CHAT,
+                ):
+                    msg = f"Unknown chat hook point: {binding.hook_point}"
+                    raise ValueError(msg)
+                self._chat_bindings.setdefault(binding.target_name, []).append(binding)
         self._parent = parent
         self._cache: Dict[ResourceType, Dict[str, Resource]] = {}
         self._subagent_executors: dict[int, SubagentExecutor] = {}
@@ -92,6 +107,7 @@ class ResourceCache:
         from flink_agents.runtime.java_resource_adapter import JavaResourceAdapterImpl
 
         self._j_resource_adapter = JavaResourceAdapterImpl(j_resource_adapter)
+        self._chat_views.clear()
 
     def get_resource_providers(self, type: ResourceType) -> Dict[str, ResourceProvider]:
         """Return the providers declared for ``type``, keyed by resource name."""
@@ -124,8 +140,49 @@ class ResourceCache:
     def put(self, name: str, type: ResourceType, resource: Resource) -> None:
         """Cache an already built resource, so ``close()`` releases it."""
         self._cache.setdefault(type, {})[name] = resource
+        if type == ResourceType.CHAT_MODEL:
+            self._chat_views.pop(name, None)
+
+    def validate_chat_hooks(self) -> None:
+        """Validate bound models without opening them."""
+        for target in self._chat_bindings:
+            if not self.has_resource(target, ResourceType.CHAT_MODEL):
+                msg = f"Unknown chat hook target: {target}"
+                raise ValueError(msg)
 
     def get_resource(self, name: str, type: ResourceType) -> Resource:
+        """Return a model view using this calling scope's hook bindings."""
+        if type != ResourceType.CHAT_MODEL or name not in self._chat_bindings:
+            return self._get_resource(name, type)
+        if name not in self._chat_views:
+            model = self._get_resource(name, type)
+            inherited = model if isinstance(model, HookedChatModelSetup) else None
+            delegate = inherited._delegate if inherited else model
+            pre = list(inherited._pre) if inherited else []
+            post = list(inherited._post) if inherited else []
+            for binding in self._chat_bindings[name]:
+                for hook_name in binding.hooks:
+                    hook = self.get_resource(hook_name, ResourceType.HOOK)
+                    if not isinstance(hook, Hook):
+                        msg = "Expected a Hook resource"
+                        raise TypeError(msg)
+                    if isinstance(hook.func, ApiJavaFunction):
+                        from flink_agents.runtime.chat_hooks import java_chat_hook
+
+                        apply = java_chat_hook(
+                            self._j_resource_adapter, hook.func, self
+                        )
+                    else:
+                        apply = resolve_hook(hook.func.as_callable())
+                    (
+                        pre if binding.hook_point == ChatHookPoint.PRE_CHAT else post
+                    ).append(apply)
+            self._chat_views[name] = HookedChatModelSetup(
+                name, delegate, tuple(pre), tuple(post)
+            )
+        return self._chat_views[name]
+
+    def _get_resource(self, name: str, type: ResourceType) -> Resource:
         """Get resource by name and type, creating it from its provider if not cached.
 
         Local chat-model/router names shadow both model types in parent scopes,
@@ -208,6 +265,7 @@ class ResourceCache:
                 first_failure = first_or_logged(
                     failure_of(resource.close), first_failure, "resource"
                 )
+        self._chat_views.clear()
         self._cache.clear()
         self._subagent_executors.clear()
         first_failure = first_or_logged(

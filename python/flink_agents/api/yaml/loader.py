@@ -290,6 +290,15 @@ def _build_agent(agent_spec: AgentSpec) -> Agent:
     for attr in _DESCRIPTOR_TYPES:
         descriptors = getattr(agent_spec, attr)
         _add_descriptors_to_agent(agent, attr, descriptors)
+    for setup in agent_spec.chat_model_setups:
+        for point, hooks in (
+            ("pre_chat", setup.pre_hooks),
+            ("post_chat", setup.post_hooks),
+        ):
+            if hooks:
+                agent.add_hooks(
+                    ResourceType.CHAT_MODEL, setup.name, hook_point=point, hooks=hooks
+                )
     for tool_spec in agent_spec.tools:
         agent.add_resource(
             tool_spec.name,

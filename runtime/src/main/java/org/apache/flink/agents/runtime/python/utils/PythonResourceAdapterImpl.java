@@ -133,6 +133,21 @@ public class PythonResourceAdapterImpl implements PythonResourceAdapter, AutoClo
         }
     }
 
+    @Override
+    public Map<String, Object> invokePythonChatHook(
+            String module,
+            String qualName,
+            Map<String, Object> context,
+            ResourceContext resources) {
+        return (Map<String, Object>)
+                interpreterManager.invoke(
+                        PYTHON_MODULE_PREFIX + "invoke_python_chat_hook",
+                        module,
+                        qualName,
+                        context,
+                        javaResourceAdapter.withResourceContext(resources));
+    }
+
     public Object getResource(String resourceName, String resourceType) {
         Resource resource;
         try {

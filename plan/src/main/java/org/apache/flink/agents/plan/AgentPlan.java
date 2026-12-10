@@ -541,6 +541,23 @@ public class AgentPlan implements Serializable {
                 addResourceProvider(provider);
             } else if (method.isAnnotationPresent(ChatModelSetup.class)) {
                 extractResource(ResourceType.CHAT_MODEL, method);
+                ChatModelSetup annotation = method.getAnnotation(ChatModelSetup.class);
+                if (annotation.preHooks().length > 0) {
+                    hookBindings.add(
+                            new HookBinding(
+                                    ResourceType.CHAT_MODEL.getValue(),
+                                    method.getName(),
+                                    "pre_chat",
+                                    Arrays.asList(annotation.preHooks())));
+                }
+                if (annotation.postHooks().length > 0) {
+                    hookBindings.add(
+                            new HookBinding(
+                                    ResourceType.CHAT_MODEL.getValue(),
+                                    method.getName(),
+                                    "post_chat",
+                                    Arrays.asList(annotation.postHooks())));
+                }
             } else if (method.isAnnotationPresent(ChatModelConnection.class)) {
                 extractResource(ResourceType.CHAT_MODEL_CONNECTION, method);
             } else if (method.isAnnotationPresent(DecisionModelSetup.class)) {
@@ -587,7 +604,8 @@ public class AgentPlan implements Serializable {
                     extractJavaMCPServer(method);
                 } else {
                     LOG.warn(
-                            "Using the Python MCP server with cross-language support. The Java version is "
+                            "Using the Python MCP server with cross-language support. The Java"
+                                    + " version is "
                                     + javaVersion);
                     extractResource(
                             ResourceType.MCP_SERVER,

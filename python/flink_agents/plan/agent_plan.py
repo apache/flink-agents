@@ -175,7 +175,7 @@ class AgentPlan(BaseModel):
                 actions[action.name] = action
 
             resource_providers = {}
-            for provider in _get_resource_providers(agent, config):
+            for provider in _get_resource_providers(agent, config, plan.hook_bindings):
                 type = provider.type
                 if type not in resource_providers:
                     resource_providers[type] = {}
@@ -383,7 +383,7 @@ def _check_tool_name_not_reserved(name: str) -> None:
 
 
 def _get_resource_providers(
-    agent: Agent, config: AgentConfiguration
+    agent: Agent, config: AgentConfiguration, hook_bindings: list[HookBinding]
 ) -> List[ResourceProvider]:
     resource_providers = []
     skills_descriptors = {}
@@ -410,6 +410,21 @@ def _get_resource_providers(
             or hasattr(value, "_is_media_model_setup")
             or hasattr(value, "_is_rerank_model")
         ):
+            pre, post = getattr(
+                value,
+                "_chat_hooks",
+                getattr(getattr(value, "__func__", None), "_chat_hooks", ((), ())),
+            )
+            for point, hooks in (("pre_chat", pre), ("post_chat", post)):
+                if hooks:
+                    hook_bindings.append(
+                        HookBinding(
+                            resource_type=ResourceType.CHAT_MODEL,
+                            target_name=name,
+                            hook_point=point,
+                            hooks=hooks,
+                        )
+                    )
             if isinstance(value, staticmethod):
                 value = value.__func__
 
