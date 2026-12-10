@@ -92,4 +92,20 @@ class BedrockChatModelSetupTest {
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("Chat model setup model must not be blank.");
     }
+
+    @Test
+    void missingModelIsRejectedAtConstruction() {
+        for (boolean explicitNull : new boolean[] {false, true}) {
+            ResourceDescriptor.Builder builder =
+                    ResourceDescriptor.Builder.newBuilder(BedrockChatModelSetup.class.getName())
+                            .addInitialArgument("connection", "connection");
+            if (explicitNull) {
+                builder.addInitialArgument("model", null);
+            }
+            ResourceDescriptor descriptor = builder.build();
+            assertThatThrownBy(() -> new BedrockChatModelSetup(descriptor, NOOP))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("model");
+        }
+    }
 }

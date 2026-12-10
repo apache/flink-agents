@@ -317,7 +317,6 @@ The Amazon Bedrock chat integration currently has a Java implementation only. To
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `region` | String | `"us-east-1"` | AWS region for the Bedrock service |
-| `model` | String | None | Default model ID (can be overridden per setup) |
 | `max_retries` | int | `5` | Maximum number of API retry attempts (retries on throttling, 429, 503) |
 
 {{< /tab >}}
@@ -431,7 +430,6 @@ Anthropic provides cloud-based chat models featuring the Claude family, known fo
 | `api_key` | String | Required | Anthropic API key for authentication |
 | `timeout` | Duration / String / Number | None | API request timeout in [duration format]({{< ref "docs/operations/configuration#duration-values" >}}); `0` disables timeouts. Integers and unitless integer strings are interpreted as milliseconds. |
 | `max_retries` | int | `2` | Maximum number of API retry attempts |
-| `model` | String | None | Default model to use if not specified in setup |
 
 {{< /tab >}}
 
@@ -736,7 +734,6 @@ The Gemini integration currently has a Java implementation only. To use Gemini f
 |-----------|------|---------|-------------|
 | `api_key` | String | Required unless `base_url` is set or `vertex_ai` is `true` | Gemini Developer API key |
 | `base_url` | String | None | Custom endpoint, such as a proxy that injects credentials |
-| `model` | String | None | Default model name, used when no model is supplied per setup |
 | `timeout` | int | None | API request timeout in milliseconds; `0` disables it. |
 | `vertex_ai` | boolean | `false` | Use the experimental Vertex AI backend; not yet verified end to end |
 | `project` | String | None | Vertex AI project id |
@@ -996,7 +993,6 @@ OpenAI provides cloud-based chat models with state-of-the-art performance for a 
 | `max_retries` | int | `3` | Maximum number of API retry attempts; must be non-negative |
 | `timeout` | Duration / String / Number | `Duration.ofSeconds(60)` | API request timeout in [duration format]({{< ref "docs/operations/configuration#duration-values" >}}); `0` disables timeouts. Integers and unitless integer strings are interpreted as milliseconds. |
 | `default_headers` | Map<String, String> | None | Default headers for API requests |
-| `model` | String | None | Default model to use if not specified in setup |
 
 {{< /tab >}}
 
@@ -1153,7 +1149,6 @@ differ from the Chat Completions integration above, even when both connect to Op
 | `max_retries` | int | `3` | Maximum number of API retry attempts; must be non-negative |
 | `timeout` | Duration / String / Number | `Duration.ofSeconds(60)` | API request timeout in [duration format]({{< ref "docs/operations/configuration#duration-values" >}}); `0` disables timeouts. Integers and unitless integer strings are interpreted as milliseconds. |
 | `default_headers` | Map<String, String> | None | Default headers for API requests |
-| `model` | String | None | Default model to use if not specified in setup |
 
 {{< /tab >}}
 

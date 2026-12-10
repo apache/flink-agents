@@ -272,4 +272,20 @@ class AzureOpenAIChatModelSetupTest {
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("Chat model setup model must not be blank.");
     }
+
+    @Test
+    void missingModelIsRejectedAtConstruction() {
+        for (boolean explicitNull : new boolean[] {false, true}) {
+            ResourceDescriptor.Builder builder =
+                    ResourceDescriptor.Builder.newBuilder(AzureOpenAIChatModelSetup.class.getName())
+                            .addInitialArgument("connection", "connection");
+            if (explicitNull) {
+                builder.addInitialArgument("model", null);
+            }
+            ResourceDescriptor descriptor = builder.build();
+            assertThatThrownBy(() -> new AzureOpenAIChatModelSetup(descriptor, NOOP))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("model");
+        }
+    }
 }

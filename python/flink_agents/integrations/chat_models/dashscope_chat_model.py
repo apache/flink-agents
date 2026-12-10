@@ -439,19 +439,8 @@ class DashScopeChatModelConnection(DashScopeClientMixin, BaseChatModelConnection
     def _effective_model_for(
         self, model_kwargs: Mapping[str, Any] | None
     ) -> str | None:
-        """The ``model`` parameter, falling back to ``DEFAULT_MODEL`` when absent.
-
-        ``chat`` resolves the model it calls the same way, so reading the parameter
-        alone would answer ``None`` for every call that names no model, and report the
-        default model incapable without ever asking about it.
-
-        The fallback stands in for an absent parameter only, matching the request: a
-        parameter that is present but empty is passed through, so the helper and the
-        request agree on that input too.
-        """
-        if model_kwargs is None:
-            return DEFAULT_MODEL
-        return model_kwargs.get("model", DEFAULT_MODEL)
+        """Return the model specified in the request parameters."""
+        return None if model_kwargs is None else model_kwargs.get("model")
 
     def _can_apply_native_structured_output(
         self,
@@ -550,7 +539,10 @@ class DashScopeChatModelConnection(DashScopeClientMixin, BaseChatModelConnection
                 "expected 'asr', 'image_generation', or None."
             )
             raise ValueError(msg)
-        model_name = kwargs.pop("model", DEFAULT_MODEL)
+        model_name = kwargs.pop("model", None)
+        if not isinstance(model_name, str) or not model_name.strip():
+            msg = "'model' must be a non-blank string."
+            raise ValueError(msg)
         api_type = _resolve_api_type(
             kwargs.pop("api_type", "text"), model_name, task=task
         )
@@ -775,7 +767,7 @@ class DashScopeChatModelSetup(BaseChatModelSetup):
     def __init__(
         self,
         connection: str,
-        model: str = DEFAULT_MODEL,
+        model: str | None = DEFAULT_MODEL,
         temperature: float = 0.7,
         additional_kwargs: Dict[str, Any] | None = None,
         extract_reasoning: bool | None = False,
@@ -788,7 +780,7 @@ class DashScopeChatModelSetup(BaseChatModelSetup):
             additional_kwargs = {}
         super().__init__(
             connection=connection,
-            model=model,
+            model=DEFAULT_MODEL if model is None else model,
             temperature=temperature,
             additional_kwargs=additional_kwargs,
             extract_reasoning=extract_reasoning,

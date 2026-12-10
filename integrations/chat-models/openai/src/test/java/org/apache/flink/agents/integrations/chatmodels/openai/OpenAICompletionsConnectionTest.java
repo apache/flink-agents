@@ -572,15 +572,12 @@ class OpenAICompletionsConnectionTest {
     }
 
     @Test
-    @DisplayName("The query judges the connection default when the model parameter is unset")
-    void testQueryFallsBackToTheDefaultModel() {
-        // buildRequest applies the same fallback to pick the model the request is issued against,
-        // so an answer taken without it would judge a different model. The default gpt-4o is
-        // capable, whereas an unresolved model is not.
+    @DisplayName("The query evaluates the request model")
+    void queryEvaluatesRequestModel() {
         for (Map<String, Object> modelParams :
                 List.<Map<String, Object>>of(new HashMap<>(), params(null), params("   "))) {
             assertThat(support(connection(), modelParams))
-                    .isEqualTo(NativeStructuredOutputSupport.NATIVE_RECOMMENDED);
+                    .isEqualTo(NativeStructuredOutputSupport.FEASIBLE);
         }
     }
 
@@ -608,8 +605,7 @@ class OpenAICompletionsConnectionTest {
                 };
 
         for (Map<String, Object> modelParams :
-                List.<Map<String, Object>>of(
-                        params("gpt-4o-mini"), params("   "), new HashMap<>())) {
+                List.<Map<String, Object>>of(params("gpt-4o-mini"), params("gpt-4o"))) {
             judged.set(null);
             support(connection, modelParams);
             String queried = judged.get();
@@ -817,6 +813,21 @@ class OpenAICompletionsConnectionTest {
         @Override
         public ToolResponse call(ToolParameters parameters) {
             return ToolResponse.success(List.of());
+        }
+    }
+
+    @Test
+    void invalidRequestModelsAreRejected() {
+        for (Object model : Arrays.asList(null, "", "   ", 42)) {
+            Map<String, Object> parameters = new HashMap<>();
+            parameters.put("model", model);
+            assertThatThrownBy(
+                            () ->
+                                    connection()
+                                            .buildRequest(
+                                                    userMessage(), List.of(), parameters, null))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("model");
         }
     }
 }

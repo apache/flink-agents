@@ -150,12 +150,12 @@ class BaseChatModelConnection(Resource, ABC):
     - Service address (base_url)
     - API key (api_key)
     - Connection timeout (timeout)
-    - Model name (model_name)
     - Authentication information, etc.
 
     Provides the basic chat interface for direct communication with model services.
 
-    One connection can be shared in multiple chat model setup.
+    Model selection and defaults belong to the setup. Direct calls supply the model
+    with each request. One connection can be shared by multiple chat model setups.
     """
 
     DEFAULT_REASONING_PATTERNS: ClassVar[Tuple[re.Pattern[str], ...]] = (
@@ -202,9 +202,9 @@ class BaseChatModelConnection(Resource, ABC):
         answers ``FEASIBLE`` for a name it does not recognize.
 
         The effective model is the one the request would actually run on, which need
-        not be the ``model`` parameter verbatim: a connection with a configured default
-        model applies that fallback, and a deployment-based provider judges the model
-        backing the deployment rather than the deployment name the request targets.
+        not be the ``model`` parameter verbatim: a deployment-based provider judges
+        the model backing the deployment rather than the deployment name.
+        The setup resolves model defaults before querying the connection.
 
         An override must answer from the same logic its own request path uses to decide
         the native branch, so that the answer cannot drift from what the request ends up

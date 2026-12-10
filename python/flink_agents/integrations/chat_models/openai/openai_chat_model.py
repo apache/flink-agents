@@ -471,7 +471,7 @@ class OpenAIChatModelSetup(BaseChatModelSetup):
     def __init__(
         self,
         *,
-        model: str = DEFAULT_OPENAI_MODEL,
+        model: str | None = DEFAULT_OPENAI_MODEL,
         temperature: float | None = None,
         max_completion_tokens: int | None = None,
         additional_kwargs: Dict[str, Any] | None = None,
@@ -482,7 +482,7 @@ class OpenAIChatModelSetup(BaseChatModelSetup):
         """Init method."""
         additional_kwargs = additional_kwargs or {}
         super().__init__(
-            model=model,
+            model=DEFAULT_OPENAI_MODEL if model is None else model,
             temperature=temperature,
             max_completion_tokens=max_completion_tokens,
             additional_kwargs=additional_kwargs,

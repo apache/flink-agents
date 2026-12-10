@@ -205,7 +205,6 @@ class BedrockMultimodalTest {
         ResourceDescriptor descriptor =
                 ResourceDescriptor.Builder.newBuilder(BedrockChatModelConnection.class.getName())
                         .addInitialArgument("region", "us-east-1")
-                        .addInitialArgument("model", "us.anthropic.claude-sonnet-4-20250514-v1:0")
                         .build();
         BedrockChatModelConnection connection =
                 new BedrockChatModelConnection(
@@ -215,9 +214,11 @@ class BedrockMultimodalTest {
         ChatMessage malformed =
                 ChatMessage.user(List.of(ImageBlock.fromBase64("image/png", "not base64!")));
 
-        assertThatThrownBy(() -> connection.chat(List.of(httpsImage), List.of(), Map.of()))
+        Map<String, Object> params = Map.of("model", "us.anthropic.claude-sonnet-4-20250514-v1:0");
+        assertThatThrownBy(() -> connection.chat(List.of(httpsImage), List.of(), params))
                 .isExactlyInstanceOf(UnsupportedContentBlockException.class);
-        assertThatThrownBy(() -> connection.chat(List.of(malformed), List.of(), Map.of()))
-                .isExactlyInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> connection.chat(List.of(malformed), List.of(), params))
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("base64");
     }
 }

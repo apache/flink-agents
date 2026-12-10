@@ -448,7 +448,6 @@ class GeminiMultimodalTest {
         ResourceDescriptor descriptor =
                 ResourceDescriptor.Builder.newBuilder(GeminiChatModelConnection.class.getName())
                         .addInitialArgument("api_key", "test-key")
-                        .addInitialArgument("model", "gemini-3-pro-preview")
                         .build();
         GeminiChatModelConnection connection =
                 new GeminiChatModelConnection(
@@ -469,13 +468,16 @@ class GeminiMultimodalTest {
                                 List.of(new ToolCallBlock("call-1", "lookup", Map.of()))),
                         toolResult(false, AudioBlock.fromBase64("audio/wav", BASE64)));
 
-        assertThatThrownBy(() -> connection.chat(List.of(assistant), List.of(), Map.of()))
+        Map<String, Object> params = Map.of("model", "gemini-3-pro-preview");
+        assertThatThrownBy(() -> connection.chat(List.of(assistant), List.of(), params))
                 .isExactlyInstanceOf(UnsupportedContentBlockException.class);
-        assertThatThrownBy(() -> connection.chat(List.of(malformed), List.of(), Map.of()))
-                .isExactlyInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> connection.chat(malformedToolResult, List.of(), Map.of()))
-                .isExactlyInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> connection.chat(audioToolResult, List.of(), Map.of()))
+        assertThatThrownBy(() -> connection.chat(List.of(malformed), List.of(), params))
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("base64");
+        assertThatThrownBy(() -> connection.chat(malformedToolResult, List.of(), params))
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("base64");
+        assertThatThrownBy(() -> connection.chat(audioToolResult, List.of(), params))
                 .isExactlyInstanceOf(UnsupportedContentBlockException.class);
     }
 }
