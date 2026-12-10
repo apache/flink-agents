@@ -65,7 +65,7 @@ dependencies = [
     # incompatible with the protobuf runtimes selected by supported PyFlink releases.
     "googleapis-common-protos<1.72.1",
     "chromadb==1.0.21",
-    "mem0ai>=0.1.74,<2.0.0",
+    "mem0ai>=1.0.11,<2.0.0",
     "onnxruntime<1.24.1;python_version<'3.11'",
 ]
 
