@@ -21,6 +21,7 @@ package org.apache.flink.agents.integrations.chatmodels.ollama;
 import org.apache.flink.agents.api.chat.model.BaseChatModelSetup;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
+import org.apache.flink.agents.api.utils.StringValidationUtils;
 
 import java.util.HashMap;
 import java.util.List;
@@ -58,6 +59,7 @@ public class OllamaChatModelSetup extends BaseChatModelSetup {
 
     public OllamaChatModelSetup(ResourceDescriptor descriptor, ResourceContext resourceContext) {
         super(descriptor, resourceContext);
+        this.model = StringValidationUtils.requireNonBlank(this.model, "model");
         this.think = descriptor.getArgument("think", true);
         this.extractReasoning = descriptor.getArgument("extract_reasoning", true);
     }

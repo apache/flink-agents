@@ -52,6 +52,7 @@ class _JavaResourceAdapter:
 
 def test_callable_names_come_from_initialized_java_setup() -> None:
     java_setup = Mock()
+    java_setup.getModel.return_value = "resolved-model"
     java_setup.getToolNames.return_value = ["search", "load_skill", "_subagent_review"]
     wrapper = JavaChatModelSetup(java_setup, Mock(), tools=["stale"])
     assert wrapper.get_tool_names() == ["search", "load_skill", "_subagent_review"]
@@ -160,6 +161,7 @@ def _java_chat_model_setup(
     **arguments: Any,
 ) -> tuple[JavaChatModelSetup, Mock, Mock]:
     j_resource = Mock()
+    j_resource.getModel.return_value = "model"
     adapter = Mock()
     setup = JavaChatModelSetup(
         j_resource=j_resource,
@@ -168,6 +170,8 @@ def _java_chat_model_setup(
         model="model",
         **arguments,
     )
+    j_resource.getModel.assert_called_once_with()
+    j_resource.reset_mock()
     return setup, j_resource, adapter
 
 
@@ -175,13 +179,16 @@ def test_java_chat_model_setup_builds_without_a_model() -> None:
     """A Java setup declared from Python may omit the model and let the Java
     setup apply its default, so the wrapper must not reject the omission.
     """
+    java_setup = Mock()
+    java_setup.getModel.return_value = "resolved-model"
     setup = JavaChatModelSetup(
-        j_resource=Mock(),
+        j_resource=java_setup,
         j_resource_adapter=Mock(),
         connection="connection",
     )
 
     assert setup.connection == "connection"
+    assert setup.model == "resolved-model"
 
 
 @pytest.mark.parametrize("strategy", [None, "auto", "PROMPT"])

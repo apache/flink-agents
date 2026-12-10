@@ -39,6 +39,7 @@ import org.apache.flink.agents.api.chat.model.BaseChatModelConnection;
 import org.apache.flink.agents.api.chat.model.NativeStructuredOutputSupport;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
+import org.apache.flink.agents.api.utils.StringValidationUtils;
 import org.apache.flink.agents.integrations.chatmodels.common.PojoJsonSchemaGenerator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -84,7 +85,6 @@ public class AnthropicChatModelConnection extends BaseChatModelConnection {
     private static final Logger LOG = LoggerFactory.getLogger(AnthropicChatModelConnection.class);
 
     private final AnthropicClient client;
-    private final String defaultModel;
 
     public AnthropicChatModelConnection(
             ResourceDescriptor descriptor, ResourceContext resourceContext) {
@@ -107,7 +107,6 @@ public class AnthropicChatModelConnection extends BaseChatModelConnection {
             builder.maxRetries(maxRetries);
         }
 
-        this.defaultModel = descriptor.getArgument("model");
         this.client = builder.build();
     }
 
@@ -118,7 +117,8 @@ public class AnthropicChatModelConnection extends BaseChatModelConnection {
         }
         if (timeout.isNegative() || timeout.compareTo(Duration.ofMillis(Integer.MAX_VALUE)) > 0) {
             throw new IllegalArgumentException(
-                    "timeout must be between Duration.ZERO and Duration.ofMillis(Integer.MAX_VALUE).");
+                    "timeout must be between Duration.ZERO and"
+                            + " Duration.ofMillis(Integer.MAX_VALUE).");
         }
         // Avoid turning a positive sub-millisecond timeout into an unlimited timeout.
         long millis = timeout.toMillis();
@@ -210,17 +210,10 @@ public class AnthropicChatModelConnection extends BaseChatModelConnection {
                                                 || effectiveModel.startsWith(prefix + "-"));
     }
 
-    /**
-     * The {@code model} parameter, falling back to the model configured on the connection when the
-     * call names none, which is how the request itself resolves the model it is issued against.
-     */
+    /** The request model, or null when the capability query does not name a valid model. */
     private String effectiveModelFor(Map<String, Object> modelParams) {
-        Object modelObj = modelParams != null ? modelParams.get("model") : null;
-        String modelName = modelObj != null ? modelObj.toString() : null;
-        if (modelName == null || modelName.isBlank()) {
-            return this.defaultModel;
-        }
-        return modelName;
+        Object model = modelParams != null ? modelParams.get("model") : null;
+        return model instanceof String && !((String) model).isBlank() ? (String) model : null;
     }
 
     /**
@@ -536,11 +529,8 @@ public class AnthropicChatModelConnection extends BaseChatModelConnection {
         Map<String, Object> modelParams =
                 rawModelParams != null ? new HashMap<>(rawModelParams) : new HashMap<>();
 
-        Object modelObj = modelParams.remove("model");
-        String modelName = modelObj != null ? modelObj.toString() : this.defaultModel;
-        if (modelName == null || modelName.isBlank()) {
-            modelName = this.defaultModel;
-        }
+        String modelName =
+                StringValidationUtils.requireNonBlank(modelParams.remove("model"), "model");
 
         List<TextBlockParam> systemBlocks = AnthropicChatUtils.extractSystemMessages(messages);
 

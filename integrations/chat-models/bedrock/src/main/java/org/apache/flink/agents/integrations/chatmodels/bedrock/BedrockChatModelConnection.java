@@ -29,6 +29,7 @@ import org.apache.flink.agents.api.chat.model.NativeStructuredOutputSupport;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.tools.Tool;
+import org.apache.flink.agents.api.utils.StringValidationUtils;
 import org.apache.flink.agents.integrations.chatmodels.common.PojoJsonSchemaGenerator;
 import software.amazon.awssdk.auth.credentials.DefaultCredentialsProvider;
 import software.amazon.awssdk.regions.Region;
@@ -65,7 +66,6 @@ import java.util.stream.Collectors;
  *
  * <ul>
  *   <li><b>region</b> (optional): AWS region (defaults to us-east-1)
- *   <li><b>model</b> (optional): Default model ID (e.g. us.anthropic.claude-sonnet-4-20250514-v1:0)
  * </ul>
  *
  * <p>Example usage:
@@ -156,7 +156,6 @@ public class BedrockChatModelConnection extends BaseChatModelConnection {
     private static final Pattern INFERENCE_PROFILE_PREFIX = Pattern.compile("^[a-z0-9-]+\\.(.+)$");
 
     private final BedrockRuntimeClient client;
-    private final String defaultModel;
     private final RetryExecutor retryExecutor;
 
     public BedrockChatModelConnection(
@@ -174,7 +173,6 @@ public class BedrockChatModelConnection extends BaseChatModelConnection {
                         .credentialsProvider(DefaultCredentialsProvider.create())
                         .build();
 
-        this.defaultModel = descriptor.getArgument("model");
         Integer retries = descriptor.getArgument("max_retries");
         this.retryExecutor =
                 RetryExecutor.builder()
@@ -229,19 +227,10 @@ public class BedrockChatModelConnection extends BaseChatModelConnection {
         return profile.matches() && NATIVE_STRUCTURED_OUTPUT_MODELS.contains(profile.group(1));
     }
 
-    /**
-     * The {@code model} parameter, falling back to the model configured on the connection when the
-     * call names none, which is how the request itself resolves the model it is issued against.
-     *
-     * <p>Resolving to nothing comes back null rather than raising the way {@code resolveModel}
-     * does, because the capability check reports a null model not capable.
-     */
+    /** The request model, or null when the capability query does not name a valid model. */
     private String effectiveModelFor(Map<String, Object> modelParams) {
-        String model = modelParams != null ? (String) modelParams.get("model") : null;
-        if (model == null || model.isBlank()) {
-            return this.defaultModel;
-        }
-        return model;
+        Object model = modelParams != null ? modelParams.get("model") : null;
+        return model instanceof String && !((String) model).isBlank() ? (String) model : null;
     }
 
     /**
@@ -449,13 +438,7 @@ public class BedrockChatModelConnection extends BaseChatModelConnection {
     }
 
     private String resolveModel(Map<String, Object> modelParams) {
-        String model = modelParams != null ? (String) modelParams.get("model") : null;
-        if (model == null || model.isBlank()) {
-            model = this.defaultModel;
-        }
-        if (model == null || model.isBlank()) {
-            throw new IllegalArgumentException("No model specified for Bedrock.");
-        }
-        return model;
+        return StringValidationUtils.requireNonBlank(
+                modelParams != null ? modelParams.get("model") : null, "model");
     }
 }

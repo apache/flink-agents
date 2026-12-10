@@ -181,7 +181,10 @@ def test_dashscope_connection_lifetime(
                         },
                     )
                 )
-                assert connection.chat([ChatMessage.user("hi")]).text == "ok"
+                assert (
+                    connection.chat([ChatMessage.user("hi")], model="qwen-plus").text
+                    == "ok"
+                )
             else:
                 responses.append(
                     httpx.Response(
@@ -229,7 +232,8 @@ def test_dashscope_native_http_failure_is_not_retried(
     connection = connection_type(api_key="test-key", workspace="ws-FA")
     try:
         if isinstance(connection, DashScopeChatModelConnection):
-            invoke, payload = connection.chat, [ChatMessage.user("hi")]
+            invoke = partial(connection.chat, model="qwen-plus")
+            payload = [ChatMessage.user("hi")]
         else:
             invoke = partial(connection.embed, model="text-embedding-v4")
             payload = "hi"
@@ -261,7 +265,8 @@ def test_dashscope_unknown_service_error_preserves_message_and_cause(
     connection = connection_type(api_key="test-key")
     try:
         if isinstance(connection, DashScopeChatModelConnection):
-            invoke, payload = connection.chat, [ChatMessage.user("Hello")]
+            invoke = partial(connection.chat, model="qwen-plus")
+            payload = [ChatMessage.user("Hello")]
         else:
             invoke = partial(connection.embed, model="text-embedding-v4")
             payload = "Hello"
@@ -299,7 +304,8 @@ def test_invalid_request_timeout_fails_before_request(
         connection_type("test-key", timeout)
     connection = connection_type("test-key")
     if isinstance(connection, DashScopeChatModelConnection):
-        invoke, payload = connection.chat, [ChatMessage.user("Hello")]
+        invoke = partial(connection.chat, model="qwen-plus")
+        payload = [ChatMessage.user("Hello")]
     else:
         invoke = partial(connection.embed, model="text-embedding-v4")
         payload = "Hello"

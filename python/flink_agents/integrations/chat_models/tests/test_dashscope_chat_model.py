@@ -843,6 +843,11 @@ def test_request_timeout_reaches_sdk_transport(
     connection = DashScopeChatModelConnection(api_key="fake-key", **connection_options)
     requests, responses = http_calls
     responses.append(_response(_assistant_output("ok")))
-    connection.chat([ChatMessage.user("Hello")], api_type=api_type, **call_options)
+    connection.chat(
+        [ChatMessage.user("Hello")],
+        model=DEFAULT_MODEL,
+        api_type=api_type,
+        **call_options,
+    )
     assert set(requests[0].extensions["timeout"].values()) == {expected}
     connection.close()

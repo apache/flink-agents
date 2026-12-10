@@ -468,7 +468,10 @@ class WatsonxChatModelConnection(BaseChatModelConnection):
         # being built.
         raw_kwargs = dict(kwargs)
 
-        model_name = kwargs.pop("model", DEFAULT_MODEL)
+        model_name = kwargs.pop("model", None)
+        if not isinstance(model_name, str) or not model_name.strip():
+            msg = "'model' must be a non-blank string."
+            raise ValueError(msg)
         extract_reasoning = bool(kwargs.pop("extract_reasoning", False))
         tool_choice = kwargs.pop("tool_choice", None)
         tool_choice_option = kwargs.pop("tool_choice_option", None)
@@ -605,7 +608,7 @@ class WatsonxChatModelSetup(BaseChatModelSetup):
     def __init__(
         self,
         *,
-        model: str = DEFAULT_MODEL,
+        model: str | None = DEFAULT_MODEL,
         temperature: float = DEFAULT_TEMPERATURE,
         max_tokens: int | None = None,
         additional_kwargs: Dict[str, Any] | None = None,
@@ -616,7 +619,7 @@ class WatsonxChatModelSetup(BaseChatModelSetup):
         if additional_kwargs is None:
             additional_kwargs = {}
         super().__init__(
-            model=model,
+            model=DEFAULT_MODEL if model is None else model,
             temperature=temperature,
             max_tokens=max_tokens,
             additional_kwargs=additional_kwargs,

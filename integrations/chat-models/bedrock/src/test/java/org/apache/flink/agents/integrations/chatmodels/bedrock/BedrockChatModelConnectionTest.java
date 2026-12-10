@@ -144,19 +144,15 @@ class BedrockChatModelConnectionTest {
     }
 
     @Test
-    @DisplayName("the query judges the configured default when the model parameter is unset")
-    void testQueryFallsBackToTheConfiguredDefault() {
-        // buildRequest resolves the model the same way before judging capability. The configured
-        // default is capable, so an unresolved model would answer differently.
+    @DisplayName("The query evaluates the request model")
+    void queryEvaluatesRequestModel() {
         BedrockChatModelConnection configuredCapable =
                 new BedrockChatModelConnection(descriptor("us-east-1", CAPABLE_MODEL), NOOP);
 
         assertThat(support(configuredCapable, new HashMap<>()))
-                .isEqualTo(NativeStructuredOutputSupport.NATIVE_RECOMMENDED);
-        // A blank model is not a model. resolveModel substitutes the default for it, so the query
-        // has to as well or the two disagree on exactly this input.
+                .isEqualTo(NativeStructuredOutputSupport.FEASIBLE);
         assertThat(support(configuredCapable, params("   ")))
-                .isEqualTo(NativeStructuredOutputSupport.NATIVE_RECOMMENDED);
+                .isEqualTo(NativeStructuredOutputSupport.FEASIBLE);
         assertThat(support(configuredCapable, params(INCAPABLE_MODEL)))
                 .isEqualTo(NativeStructuredOutputSupport.FEASIBLE);
     }
@@ -178,7 +174,7 @@ class BedrockChatModelConnectionTest {
         return connection.supportsNativeStructuredOutput(Profile.class, null, modelParams);
     }
 
-    /** The query's answer for {@code model} on a connection with no configured default. */
+    /** The query's answer for the request model. */
     private static NativeStructuredOutputSupport supportFor(String model) {
         // Without a default, a null or blank model reaches the capability check unresolved.
         return support(
@@ -240,9 +236,9 @@ class BedrockChatModelConnectionTest {
     void testBuildRequestResolvesModelId() {
         List<ChatMessage> messages = List.of(ChatMessage.user("hello"));
 
-        ConverseRequest fromConnection = connection().buildRequest(messages, null, Map.of(), null);
-        assertThat(fromConnection.modelId())
-                .isEqualTo("us.anthropic.claude-sonnet-4-20250514-v1:0");
+        assertThatThrownBy(() -> connection().buildRequest(messages, null, Map.of(), null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("model");
 
         ConverseRequest fromCall =
                 connection().buildRequest(messages, null, Map.of("model", "per-call-model"), null);
@@ -257,7 +253,7 @@ class BedrockChatModelConnectionTest {
                         .buildRequest(
                                 List.of(ChatMessage.user("hello")),
                                 List.of(new SchemaOnlyTool("{\"type\": \"object\"}")),
-                                Map.of(),
+                                Map.of("model", INCAPABLE_MODEL),
                                 null);
 
         assertThat(request.toolConfig()).isNotNull();
@@ -277,7 +273,7 @@ class BedrockChatModelConnectionTest {
                         .buildRequest(
                                 List.of(ChatMessage.system("be terse"), ChatMessage.user("hello")),
                                 null,
-                                Map.of(),
+                                Map.of("model", INCAPABLE_MODEL),
                                 null);
 
         assertThat(request.system()).hasSize(1);
@@ -295,12 +291,22 @@ class BedrockChatModelConnectionTest {
         ConverseRequest configured =
                 connection()
                         .buildRequest(
-                                messages, null, Map.of("temperature", 0.7, "max_tokens", 64), null);
+                                messages,
+                                null,
+                                Map.of(
+                                        "model",
+                                        INCAPABLE_MODEL,
+                                        "temperature",
+                                        0.7,
+                                        "max_tokens",
+                                        64),
+                                null);
         assertThat(configured.inferenceConfig()).isNotNull();
         assertThat(configured.inferenceConfig().temperature()).isEqualTo(0.7f);
         assertThat(configured.inferenceConfig().maxTokens()).isEqualTo(64);
 
-        ConverseRequest bare = connection().buildRequest(messages, null, Map.of(), null);
+        ConverseRequest bare =
+                connection().buildRequest(messages, null, Map.of("model", INCAPABLE_MODEL), null);
         assertThat(bare.inferenceConfig()).isNull();
     }
 
@@ -315,7 +321,7 @@ class BedrockChatModelConnectionTest {
                                         toolMessage("call-1", "first result"),
                                         toolMessage("call-2", "second result")),
                                 null,
-                                Map.of(),
+                                Map.of("model", INCAPABLE_MODEL),
                                 null);
 
         assertThat(request.messages()).hasSize(2);
@@ -465,8 +471,7 @@ class BedrockChatModelConnectionTest {
     @MethodSource("capableModels")
     @DisplayName("every documented model is recommended native")
     void testCapableModelsAreRecommendedNative(String model) {
-        // connection() is configured with a model that is not on the list, so a query judging the
-        // configured model rather than the named one disagrees with itself here.
+        // Each listed request model is recommended for native structured output.
         assertThat(support(connection(), params(model)))
                 .isEqualTo(NativeStructuredOutputSupport.NATIVE_RECOMMENDED);
     }
@@ -682,9 +687,8 @@ class BedrockChatModelConnectionTest {
     @DisplayName("the query is infeasible exactly when the native branch is skipped")
     void testQueryAgreesWithTheNativeBranch() {
         // Comparing the answer against what the request ends up carrying, rather than against a
-        // literal, is what keeps the query and the branch from drifting in step. The query
-        // duplicates resolveModel rather than calling it, so a blank or absent model resolving to
-        // a capable or an incapable configured default is part of what moves.
+        // literal, is what keeps the query and the branch from drifting in step. The schema,
+        // tools and request model vary across the cases.
         for (String configured : List.of(CAPABLE_MODEL, INCAPABLE_MODEL)) {
             BedrockChatModelConnection connection =
                     new BedrockChatModelConnection(descriptor("us-east-1", configured), NOOP);
@@ -695,8 +699,7 @@ class BedrockChatModelConnectionTest {
                                 List.<Tool>of(),
                                 List.<Tool>of(new SchemaOnlyTool("{\"type\":\"object\"}")),
                                 null)) {
-                    for (String model :
-                            Arrays.asList(CAPABLE_MODEL, INCAPABLE_MODEL, "   ", null)) {
+                    for (String model : Arrays.asList(CAPABLE_MODEL, INCAPABLE_MODEL)) {
                         Map<String, Object> modelParams =
                                 model == null ? new HashMap<>() : params(model);
                         NativeStructuredOutputSupport answer =
@@ -796,7 +799,26 @@ class BedrockChatModelConnectionTest {
         assertThat(message.getText()).isEmpty();
         message = ChatMessage.fromMap(message.toMap());
         ConverseRequest replay =
-                connection.buildRequest(List.of(message), List.of(), Map.of(), null);
+                connection.buildRequest(
+                        List.of(message), List.of(), Map.of("model", INCAPABLE_MODEL), null);
         assertThat(replay.messages().get(0).content()).containsExactly(signed, redacted);
+    }
+
+    @Test
+    void invalidRequestModelsAreRejected() {
+        for (Object model : Arrays.asList(null, "", "   ", 42)) {
+            Map<String, Object> parameters = new HashMap<>();
+            parameters.put("model", model);
+            assertThatThrownBy(
+                            () ->
+                                    connection()
+                                            .buildRequest(
+                                                    List.of(ChatMessage.user("hi")),
+                                                    null,
+                                                    parameters,
+                                                    null))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("model");
+        }
     }
 }
