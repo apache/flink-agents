@@ -930,7 +930,8 @@ public class ToolCallActionTest {
 
     private static ToolRequestEvent toolRequest(String toolName, Map<String, Object> userContext) {
         ToolRequestEvent base = toolRequest(toolName);
-        return new ToolRequestEvent(base.getModel(), base.getToolCalls(), userContext);
+        return new ToolRequestEvent(base.getModel(), base.getToolCalls())
+                .withUserContext(userContext);
     }
 
     private static ToolRequestEvent toolRequest(String toolName, String... ids) {

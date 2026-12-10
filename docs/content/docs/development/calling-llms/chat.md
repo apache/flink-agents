@@ -107,9 +107,9 @@ InputEvent → request Action → ChatRequestEvent
 
 A `ChatRequestEvent` can name a model router instead of a chat model. The built-in action selects the model first and emits a `ModelRoutingEvent`; see [Model Routing]({{< ref "docs/development/calling-llms/model_routing" >}}).
 
-Pass an optional `user_context` map to the `ChatRequestEvent` constructor (Python `user_context`, Java `userContext`) to carry application-defined data from a request to its corresponding response. Telling responses apart is one use, including when requests come from one Action or from several. The map is propagated to the corresponding `ChatResponseEvent`, including after tool-call rounds, retries, model fallback, and a failed response. It is not added to the prompt. Values follow the same rules as other Event attributes; see [Serialization and Typed Values]({{< ref "docs/development/create-agent/events#json-serialization" >}}) and [User context]({{< ref "docs/development/create-agent/events#user-context" >}}).
+Use the Python `user_context` constructor argument or Java `withUserContext(...)` method to carry application-defined data from a request to its corresponding response. Telling responses apart is one use, including when requests come from one Action or from several. The map is propagated to the corresponding `ChatResponseEvent`, including after tool-call rounds, retries, model fallback, and a failed response. It is not added to the prompt. Values follow the same rules as other Event attributes; see [Serialization and Typed Values]({{< ref "docs/development/create-agent/events#json-serialization" >}}) and [User context]({{< ref "docs/development/create-agent/events#user-context" >}}).
 
-Pass an optional `budget` to `ChatRequestEvent` to limit the request's model and tool loop; see [Loop budgets](#loop-budgets).
+Use the Python `budget` constructor argument or Java `withBudget(...)` method to limit the request's model and tool loop; see [Loop budgets](#loop-budgets).
 
 ### Example {#usage-example}
 
@@ -488,13 +488,10 @@ ReActLoopBudget budget = ReActLoopBudget.builder()
         .maxTurns(2)
         .maxTime(Duration.ofSeconds(60))
         .build();
-ChatRequestEvent request = new ChatRequestEvent(
-        "reviewModel",
-        List.of(ChatMessage.user("What is stream processing?")),
-        null, // promptArgs
-        null, // outputSchema
-        null, // userContext
-        budget);
+ChatRequestEvent request =
+        new ChatRequestEvent(
+                "reviewModel", List.of(ChatMessage.user("What is stream processing?")))
+                .withBudget(budget);
 
 // Await the answer in the calling Action.
 ChatResult response = ctx.chat(request).await();

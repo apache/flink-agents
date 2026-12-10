@@ -138,13 +138,8 @@ public class ReActLoopBudgetE2ETest {
                 throw new IllegalArgumentException("Unknown budget: " + args[1]);
         }
         ctx.sendEvent(
-                new ChatRequestEvent(
-                        "model",
-                        List.of(ChatMessage.user("hello:" + args[1])),
-                        null,
-                        null,
-                        null,
-                        builder.build()));
+                new ChatRequestEvent("model", List.of(ChatMessage.user("hello:" + args[1])))
+                        .withBudget(builder.build()));
     }
 
     public static void receive(Event event, RunnerContext ctx) {

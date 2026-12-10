@@ -48,18 +48,10 @@ public class ToolRequestEvent extends Event {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
-    public ToolRequestEvent(
-            String model,
-            List<ToolCallBlock> toolCalls,
-            @Nullable Map<String, Object> userContext) {
+    public ToolRequestEvent(String model, List<ToolCallBlock> toolCalls) {
         super(EVENT_TYPE);
         setAttr("model", model);
         setAttr("tool_calls", validate(toolCalls));
-        UserDefinedContext.set(this, userContext);
-    }
-
-    public ToolRequestEvent(String model, List<ToolCallBlock> toolCalls) {
-        this(model, toolCalls, null);
     }
 
     @JsonCreator
@@ -79,6 +71,15 @@ public class ToolRequestEvent extends Event {
     public static ToolRequestEvent fromEvent(Event event) {
         validateAttributeSchema(EVENT_TYPE, event.getAttributes(), ATTRIBUTE_SCHEMA);
         return reconstructFrom(event, ToolRequestEvent::new);
+    }
+
+    /**
+     * Sets application-defined data propagated to the response. {@code null} omits it. Returns this
+     * event.
+     */
+    public ToolRequestEvent withUserContext(@Nullable Map<String, Object> userContext) {
+        UserDefinedContext.set(this, userContext);
+        return this;
     }
 
     @JsonIgnore
@@ -102,6 +103,17 @@ public class ToolRequestEvent extends Event {
         return UserDefinedContext.get(this);
     }
 
+    @Override
+    public String toString() {
+        return "ToolRequestEvent{"
+                + "model='"
+                + getModel()
+                + '\''
+                + ", toolCalls="
+                + getToolCalls()
+                + '}';
+    }
+
     private static List<ToolCallBlock> restoreToolCalls(List<?> values) {
         List<ToolCallBlock> calls = new ArrayList<>();
         for (Object value : values) {
@@ -121,16 +133,5 @@ public class ToolRequestEvent extends Event {
             }
         }
         return new ArrayList<>(calls);
-    }
-
-    @Override
-    public String toString() {
-        return "ToolRequestEvent{"
-                + "model='"
-                + getModel()
-                + '\''
-                + ", toolCalls="
-                + getToolCalls()
-                + '}';
     }
 }

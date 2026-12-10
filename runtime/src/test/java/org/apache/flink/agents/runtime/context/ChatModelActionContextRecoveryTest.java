@@ -125,8 +125,8 @@ class ChatModelActionContextRecoveryTest {
         MemoryObject sensory = newMemory(updates);
         RunnerContext ctx = context(sensory, sentEvents, agentToolResultMaxChars);
         ChatRequestEvent request =
-                new ChatRequestEvent(
-                                "test-model", List.of(ChatMessage.user("hi")), null, null, context)
+                new ChatRequestEvent("test-model", List.of(ChatMessage.user("hi")))
+                        .withUserContext(context)
                         .withContextManagement(requestPolicy);
         BaseChatModelSetup chatModel = mock(BaseChatModelSetup.class);
         when(ctx.getResource(anyString(), eq(ResourceType.CHAT_MODEL))).thenReturn(chatModel);

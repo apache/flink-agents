@@ -310,8 +310,8 @@ class CrossLanguageEventSnapshotTest {
                                 new TypeInformation[] {BasicTypeInfo.STRING_TYPE_INFO},
                                 new String[] {"name"}));
         ChatRequestEvent event =
-                new ChatRequestEvent(
-                        "test-model", List.of(new ChatMessage(MessageRole.USER, "hi")), schema);
+                new ChatRequestEvent("test-model", List.of(new ChatMessage(MessageRole.USER, "hi")))
+                        .withOutputSchema(schema);
         String json = MAPPER.writeValueAsString(event);
 
         // Pin Java's local shape so a future regression can't silently change it. The gap with
@@ -348,7 +348,9 @@ class CrossLanguageEventSnapshotTest {
 
     private static ChatResponseEvent buildFailedChatResponseEvent() {
         ChatResponseEvent failed =
-                ChatResponseEvent.failed(FIXED_REQUEST_ID, "TimeoutError: timed out", 2, 3);
+                ChatResponseEvent.failed(FIXED_REQUEST_ID, "TimeoutError: timed out")
+                        .withRetryCount(2)
+                        .withTotalRetryWaitMs(3);
         return new ChatResponseEvent(FIXED_EVENT_ID, failed.getAttributes());
     }
 
@@ -415,11 +417,9 @@ class CrossLanguageEventSnapshotTest {
     private static ChatRequestEvent buildChatRequestEventWithContext() {
         ChatRequestEvent event =
                 new ChatRequestEvent(
-                        "test-model",
-                        List.of(new ChatMessage(MessageRole.USER, "hello world")),
-                        null,
-                        null,
-                        snapshotContext());
+                                "test-model",
+                                List.of(new ChatMessage(MessageRole.USER, "hello world")))
+                        .withUserContext(snapshotContext());
         return new ChatRequestEvent(FIXED_EVENT_ID, event.getAttributes());
     }
 
@@ -915,22 +915,25 @@ class CrossLanguageEventSnapshotTest {
         Map<String, Event> events = new LinkedHashMap<>();
         events.put(
                 "decision_request_event.json",
-                new DecisionRequestEvent(
-                        "registered-model",
-                        request,
-                        Map.of(
-                                "timeout",
-                                4.0,
-                                "extra_headers",
-                                Map.of("X-Trace-ID", "review-1"),
-                                "safety_identifier",
-                                "review-user")));
+                new DecisionRequestEvent("registered-model", request)
+                        .withRequestParams(
+                                Map.of(
+                                        "timeout",
+                                        4.0,
+                                        "extra_headers",
+                                        Map.of("X-Trace-ID", "review-1"),
+                                        "safety_identifier",
+                                        "review-user")));
         events.put(
                 "decision_response_event.json",
-                DecisionResponseEvent.success(FIXED_REQUEST_ID, result, 1, 2));
+                DecisionResponseEvent.success(FIXED_REQUEST_ID, result)
+                        .withRetryCount(1)
+                        .withTotalRetryWaitMs(2));
         events.put(
                 "decision_response_failed_event.json",
-                DecisionResponseEvent.failed(FIXED_REQUEST_ID, "TimeoutError: timed out", 2, 3));
+                DecisionResponseEvent.failed(FIXED_REQUEST_ID, "TimeoutError: timed out")
+                        .withRetryCount(2)
+                        .withTotalRetryWaitMs(3));
         events.replaceAll(
                 (name, event) ->
                         BuiltInEvents.restore(

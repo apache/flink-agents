@@ -259,11 +259,10 @@ public static ResourceDescriptor reviewModel() {
 @Action(EventType.InputEvent)
 public static void processInput(Event event, RunnerContext ctx) throws Exception {
     InputEvent input = InputEvent.fromEvent(event);
-    ctx.sendEvent(new ChatRequestEvent(
-            "reviewModel",
-            List.of(ChatMessage.user(String.valueOf(input.getInput()))),
-            Map.of("language", "English"),
-            null));
+    ctx.sendEvent(
+            new ChatRequestEvent(
+                    "reviewModel", List.of(ChatMessage.user(String.valueOf(input.getInput()))))
+                    .withPromptArgs(Map.of("language", "English")));
 }
 ```
 {{< /tab >}}

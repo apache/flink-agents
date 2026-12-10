@@ -407,8 +407,9 @@ public class ReActAgent extends Agent {
 
         ReActLoopBudget budget = (ReActLoopBudget) ctx.getActionConfigValue("budget");
         ctx.sendEvent(
-                new ChatRequestEvent(
-                        DEFAULT_CHAT_MODEL, inputMessages, null, outputSchema, null, budget));
+                new ChatRequestEvent(DEFAULT_CHAT_MODEL, inputMessages)
+                        .withOutputSchema(outputSchema)
+                        .withBudget(budget));
     }
 
     @Nullable

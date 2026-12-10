@@ -68,43 +68,6 @@ public class ToolResponseEvent extends Event {
         super(id, EVENT_TYPE, normalizeAttributes(attributes));
     }
 
-    /** Converts nested attributes back to their typed forms. */
-    @SuppressWarnings("unchecked")
-    private static Map<String, Object> normalizeAttributes(Map<String, Object> attributes) {
-        Object rawId = attributes.get("request_id");
-        if (rawId instanceof String) {
-            attributes.put("request_id", UUID.fromString((String) rawId));
-        }
-        Map<String, ?> rawResponses = (Map<String, ?>) attributes.get("responses");
-        if (rawResponses != null) {
-            Object rawSuccess = attributes.get("success");
-            Map<?, ?> success = rawSuccess instanceof Map ? (Map<?, ?>) rawSuccess : Map.of();
-            Map<String, ToolResponse> responses = new HashMap<>();
-            for (Map.Entry<String, ?> entry : rawResponses.entrySet()) {
-                Object v = entry.getValue();
-                if (v instanceof ToolResponse) {
-                    responses.put(entry.getKey(), (ToolResponse) v);
-                } else if (v instanceof Map) {
-                    responses.put(entry.getKey(), MAPPER.convertValue(v, ToolResponse.class));
-                } else if (Boolean.FALSE.equals(success.get(entry.getKey()))) {
-                    // The Python runtime records a failed call as the text it shows the model in
-                    // `responses`, with `success` false and the diagnostic in `error`. Keep that
-                    // text as the error so Java consumers show the model the same thing.
-                    responses.put(entry.getKey(), ToolResponse.error(String.valueOf(v)));
-                } else {
-                    responses.put(
-                            entry.getKey(),
-                            ToolResponse.text(
-                                    v instanceof String
-                                            ? (String) v
-                                            : MAPPER.valueToTree(v).toString()));
-                }
-            }
-            attributes.put("responses", responses);
-        }
-        return attributes;
-    }
-
     /**
      * Reconstructs a typed ToolResponseEvent from a base Event, deserializing nested types.
      *
@@ -114,6 +77,15 @@ public class ToolResponseEvent extends Event {
     public static ToolResponseEvent fromEvent(Event event) {
         validateAttributeSchema(EVENT_TYPE, event.getAttributes(), ATTRIBUTE_SCHEMA);
         return reconstructFrom(event, ToolResponseEvent::new);
+    }
+
+    /**
+     * Attaches application-defined data from the originating tool request. {@code null} omits it.
+     * Per-call success and error maps are independent of this value.
+     */
+    public ToolResponseEvent withUserContext(@Nullable Map<String, Object> userContext) {
+        UserDefinedContext.set(this, userContext);
+        return this;
     }
 
     @JsonIgnore
@@ -149,15 +121,6 @@ public class ToolResponseEvent extends Event {
     }
 
     /**
-     * Attaches application-defined data from the originating tool request. {@code null} omits it.
-     * Per-call success and error maps are independent of this value.
-     */
-    public ToolResponseEvent withUserContext(@Nullable Map<String, Object> userContext) {
-        UserDefinedContext.set(this, userContext);
-        return this;
-    }
-
-    /**
      * Returns the originating request's application-defined data, or {@code null} when it was
      * omitted.
      */
@@ -179,5 +142,42 @@ public class ToolResponseEvent extends Event {
                 + ", timestamp="
                 + getAttr("timestamp")
                 + '}';
+    }
+
+    /** Converts nested attributes back to their typed forms. */
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> normalizeAttributes(Map<String, Object> attributes) {
+        Object rawId = attributes.get("request_id");
+        if (rawId instanceof String) {
+            attributes.put("request_id", UUID.fromString((String) rawId));
+        }
+        Map<String, ?> rawResponses = (Map<String, ?>) attributes.get("responses");
+        if (rawResponses != null) {
+            Object rawSuccess = attributes.get("success");
+            Map<?, ?> success = rawSuccess instanceof Map ? (Map<?, ?>) rawSuccess : Map.of();
+            Map<String, ToolResponse> responses = new HashMap<>();
+            for (Map.Entry<String, ?> entry : rawResponses.entrySet()) {
+                Object v = entry.getValue();
+                if (v instanceof ToolResponse) {
+                    responses.put(entry.getKey(), (ToolResponse) v);
+                } else if (v instanceof Map) {
+                    responses.put(entry.getKey(), MAPPER.convertValue(v, ToolResponse.class));
+                } else if (Boolean.FALSE.equals(success.get(entry.getKey()))) {
+                    // The Python runtime records a failed call as the text it shows the model in
+                    // `responses`, with `success` false and the diagnostic in `error`. Keep that
+                    // text as the error so Java consumers show the model the same thing.
+                    responses.put(entry.getKey(), ToolResponse.error(String.valueOf(v)));
+                } else {
+                    responses.put(
+                            entry.getKey(),
+                            ToolResponse.text(
+                                    v instanceof String
+                                            ? (String) v
+                                            : MAPPER.valueToTree(v).toString()));
+                }
+            }
+            attributes.put("responses", responses);
+        }
+        return attributes;
     }
 }

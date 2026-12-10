@@ -48,31 +48,10 @@ public class DecisionRequestEvent extends Event {
 
     /** The model is the registered resource name, not a provider model identifier. */
     public DecisionRequestEvent(String model, DecisionRequest request) {
-        this(model, request, Map.of());
-    }
-
-    /** Requests a decision with provider-specific parameters for this call. */
-    public DecisionRequestEvent(
-            String model, DecisionRequest request, @Nullable Map<String, Object> requestParams) {
-        this(model, request, requestParams, null);
-    }
-
-    /**
-     * Requests a decision with provider-specific parameters and application-defined data.
-     *
-     * <p>{@code userContext} is propagated to the response and is not part of {@code request} or
-     * {@code requestParams}. {@code null} omits it.
-     */
-    public DecisionRequestEvent(
-            String model,
-            DecisionRequest request,
-            @Nullable Map<String, Object> requestParams,
-            @Nullable Map<String, Object> userContext) {
         super(EVENT_TYPE);
         setAttr("model", Objects.requireNonNull(model, "model"));
         setAttr("request", Objects.requireNonNull(request, "request"));
-        setAttr("request_params", normalizeRequestParams(requestParams));
-        UserDefinedContext.set(this, userContext);
+        setAttr("request_params", normalizeRequestParams(null));
     }
 
     @JsonCreator
@@ -82,35 +61,28 @@ public class DecisionRequestEvent extends Event {
         super(id, EVENT_TYPE, normalizeAttributes(attributes));
     }
 
-    private static Map<String, Object> normalizeAttributes(Map<String, Object> attributes) {
-        attributes = new HashMap<>(attributes);
-        Object request = attributes.get("request");
-        if (request instanceof Map) {
-            request = MAPPER.convertValue(request, DecisionRequest.class);
-            attributes.put("request", request);
-        }
-        if (!(request instanceof DecisionRequest)) {
-            throw new IllegalArgumentException(
-                    "request must be a DecisionRequest or its serialized map");
-        }
-        attributes.put("request_params", normalizeRequestParams(attributes.get("request_params")));
-        return attributes;
-    }
-
-    private static Map<String, Object> normalizeRequestParams(@Nullable Object requestParams) {
-        if (requestParams == null) {
-            return Map.of();
-        }
-        if (!(requestParams instanceof Map)) {
-            throw new IllegalArgumentException("request_params must be a JSON object");
-        }
-        return (Map<String, Object>) DecisionJson.copy(requestParams, "request_params");
-    }
-
     /** Restores the typed request while preserving event identity, lineage and attachments. */
     public static DecisionRequestEvent fromEvent(Event event) {
         validateAttributeSchema(EVENT_TYPE, event.getAttributes(), ATTRIBUTE_SCHEMA);
         return reconstructFrom(event, DecisionRequestEvent::new);
+    }
+
+    /**
+     * Sets provider-specific parameters for this call. {@code null} resets them to an empty map.
+     * Returns this event.
+     */
+    public DecisionRequestEvent withRequestParams(@Nullable Map<String, Object> requestParams) {
+        setAttr("request_params", normalizeRequestParams(requestParams));
+        return this;
+    }
+
+    /**
+     * Sets application-defined data propagated to the response. {@code null} omits it. Returns this
+     * event.
+     */
+    public DecisionRequestEvent withUserContext(@Nullable Map<String, Object> userContext) {
+        UserDefinedContext.set(this, userContext);
+        return this;
     }
 
     @JsonIgnore
@@ -137,5 +109,30 @@ public class DecisionRequestEvent extends Event {
     @Nullable
     public Map<String, Object> getUserContext() {
         return UserDefinedContext.get(this);
+    }
+
+    private static Map<String, Object> normalizeAttributes(Map<String, Object> attributes) {
+        attributes = new HashMap<>(attributes);
+        Object request = attributes.get("request");
+        if (request instanceof Map) {
+            request = MAPPER.convertValue(request, DecisionRequest.class);
+            attributes.put("request", request);
+        }
+        if (!(request instanceof DecisionRequest)) {
+            throw new IllegalArgumentException(
+                    "request must be a DecisionRequest or its serialized map");
+        }
+        attributes.put("request_params", normalizeRequestParams(attributes.get("request_params")));
+        return attributes;
+    }
+
+    private static Map<String, Object> normalizeRequestParams(@Nullable Object requestParams) {
+        if (requestParams == null) {
+            return Map.of();
+        }
+        if (!(requestParams instanceof Map)) {
+            throw new IllegalArgumentException("request_params must be a JSON object");
+        }
+        return (Map<String, Object>) DecisionJson.copy(requestParams, "request_params");
     }
 }

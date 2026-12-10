@@ -61,28 +61,7 @@ public class ChatResponseEvent extends Event {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
-    public static ChatResponseEvent success(UUID requestId, ChatResult response) {
-        return success(requestId, response, 0, 0);
-    }
-
-    public static ChatResponseEvent success(
-            UUID requestId, ChatResult response, int retryCount, long totalRetryWaitMs) {
-        return new ChatResponseEvent(
-                requestId, SUCCESS, response, null, retryCount, totalRetryWaitMs);
-    }
-
-    public static ChatResponseEvent failed(
-            UUID requestId, String error, int retryCount, long totalRetryWaitMs) {
-        return new ChatResponseEvent(requestId, FAILED, null, error, retryCount, totalRetryWaitMs);
-    }
-
-    private ChatResponseEvent(
-            UUID requestId,
-            String status,
-            ChatResult response,
-            String error,
-            int retryCount,
-            long totalRetryWaitMs) {
+    private ChatResponseEvent(UUID requestId, String status, ChatResult response, String error) {
         super(EVENT_TYPE);
         Objects.requireNonNull(requestId, REQUEST_ID);
         validate(status, response, error);
@@ -90,8 +69,8 @@ public class ChatResponseEvent extends Event {
         setAttr(STATUS, status);
         setAttr(RESPONSE, response);
         setAttr(ERROR, error);
-        setAttr(RETRY_COUNT, retryCount);
-        setAttr(TOTAL_RETRY_WAIT_MS, totalRetryWaitMs);
+        setAttr(RETRY_COUNT, 0);
+        setAttr(TOTAL_RETRY_WAIT_MS, 0L);
     }
 
     @JsonCreator
@@ -99,6 +78,129 @@ public class ChatResponseEvent extends Event {
             @JsonProperty("id") UUID id,
             @JsonProperty("attributes") Map<String, Object> attributes) {
         super(id, EVENT_TYPE, normalizeAttributes(attributes));
+    }
+
+    public static ChatResponseEvent success(UUID requestId, ChatResult response) {
+        return new ChatResponseEvent(requestId, SUCCESS, response, null);
+    }
+
+    public static ChatResponseEvent failed(UUID requestId, String error) {
+        return new ChatResponseEvent(requestId, FAILED, null, error);
+    }
+
+    /**
+     * Reconstructs a typed ChatResponseEvent from a base Event, deserializing nested types.
+     *
+     * <p>Enforces the fixed cross-language schema: {@code request_id} and {@code status} are
+     * required and no attribute outside the schema is allowed. The {@code request_id} UUID type and
+     * the SUCCESS-with-response / FAILED-with-error consistency are enforced by {@link
+     * #normalizeAttributes(Map)} in the {@code @JsonCreator} constructor invoked below.
+     *
+     * @param event the base event containing chat response data in attributes
+     * @return a typed ChatResponseEvent
+     * @throws IllegalArgumentException if the event violates the schema
+     */
+    public static ChatResponseEvent fromEvent(Event event) {
+        validateAttributeSchema(EVENT_TYPE, event.getAttributes(), ATTRIBUTE_SCHEMA);
+        return reconstructFrom(event, ChatResponseEvent::new);
+    }
+
+    /** Sets the retry count, which defaults to zero. Returns this event. */
+    public ChatResponseEvent withRetryCount(int retryCount) {
+        setAttr(RETRY_COUNT, retryCount);
+        return this;
+    }
+
+    /** Sets the total retry wait in milliseconds, which defaults to zero. Returns this event. */
+    public ChatResponseEvent withTotalRetryWaitMs(long totalRetryWaitMs) {
+        setAttr(TOTAL_RETRY_WAIT_MS, totalRetryWaitMs);
+        return this;
+    }
+
+    /** Sets the structured output and returns this event. */
+    public ChatResponseEvent withStructuredOutput(Object value) {
+        setAttr(STRUCTURED_OUTPUT, value);
+        return this;
+    }
+
+    /** Sets the routing metadata and returns this event. */
+    public ChatResponseEvent withRoutingMetadata(Map<String, Object> value) {
+        setAttr(MODEL_ROUTING, value);
+        return this;
+    }
+
+    /**
+     * Attaches application-defined data from the originating chat request. {@code null} omits it.
+     * The value is not derived from event attachments.
+     */
+    public ChatResponseEvent withUserContext(@Nullable Map<String, Object> userContext) {
+        UserDefinedContext.set(this, userContext);
+        return this;
+    }
+
+    @JsonIgnore
+    public UUID getRequestId() {
+        Object val = getAttr(REQUEST_ID);
+        if (val instanceof String) {
+            return UUID.fromString((String) val);
+        }
+        return (UUID) val;
+    }
+
+    @JsonIgnore
+    public String getStatus() {
+        return (String) getAttr(STATUS);
+    }
+
+    @JsonIgnore
+    public boolean isSuccess() {
+        return SUCCESS.equals(getStatus());
+    }
+
+    @JsonIgnore
+    public boolean isFailed() {
+        return FAILED.equals(getStatus());
+    }
+
+    @JsonIgnore
+    public ChatResult getResponse() {
+        if (isFailed()) {
+            throw new ChatResponseException(getRequestId(), getError());
+        }
+        return (ChatResult) getAttr(RESPONSE);
+    }
+
+    @JsonIgnore
+    public String getError() {
+        if (!isFailed()) {
+            throw new IllegalStateException("A successful chat response has no error.");
+        }
+        return (String) getAttr(ERROR);
+    }
+
+    @JsonIgnore
+    public int getRetryCount() {
+        return ((Number) getAttr(RETRY_COUNT)).intValue();
+    }
+
+    @JsonIgnore
+    public long getTotalRetryWaitMs() {
+        return ((Number) getAttr(TOTAL_RETRY_WAIT_MS)).longValue();
+    }
+
+    @JsonIgnore
+    public Object getStructuredOutput() {
+        return getAttr(STRUCTURED_OUTPUT);
+    }
+
+    /**
+     * Returns the originating request's application-defined data, or {@code null} when it was
+     * omitted.
+     */
+    @JsonIgnore
+    @Nullable
+    public Map<String, Object> getUserContext() {
+        return UserDefinedContext.get(this);
     }
 
     /** Converts nested attributes back to their typed forms. */
@@ -137,61 +239,6 @@ public class ChatResponseEvent extends Event {
                 "Chat response requires SUCCESS with response or FAILED with error.");
     }
 
-    public void setStructuredOutput(Object value) {
-        setAttr(STRUCTURED_OUTPUT, value);
-    }
-
-    @JsonIgnore
-    public Object getStructuredOutput() {
-        return getAttr(STRUCTURED_OUTPUT);
-    }
-
-    public void setRoutingMetadata(Map<String, Object> value) {
-        setAttr(MODEL_ROUTING, value);
-    }
-
-    /**
-     * Attaches application-defined data from the originating chat request. {@code null} omits it.
-     * The value is not derived from event attachments.
-     */
-    public ChatResponseEvent withUserContext(@Nullable Map<String, Object> userContext) {
-        UserDefinedContext.set(this, userContext);
-        return this;
-    }
-
-    /**
-     * Returns the originating request's application-defined data, or {@code null} when it was
-     * omitted.
-     */
-    @JsonIgnore
-    @Nullable
-    public Map<String, Object> getUserContext() {
-        return UserDefinedContext.get(this);
-    }
-
-    @JsonIgnore
-    public String getStatus() {
-        return (String) getAttr(STATUS);
-    }
-
-    @JsonIgnore
-    public boolean isSuccess() {
-        return SUCCESS.equals(getStatus());
-    }
-
-    @JsonIgnore
-    public boolean isFailed() {
-        return FAILED.equals(getStatus());
-    }
-
-    @JsonIgnore
-    public String getError() {
-        if (!isFailed()) {
-            throw new IllegalStateException("A successful chat response has no error.");
-        }
-        return (String) getAttr(ERROR);
-    }
-
     /** Failure received from a chat request; the original exception is stored as text only. */
     public static class ChatResponseException extends RuntimeException {
         private final UUID requestId;
@@ -204,49 +251,5 @@ public class ChatResponseEvent extends Event {
         public UUID getRequestId() {
             return requestId;
         }
-    }
-
-    /**
-     * Reconstructs a typed ChatResponseEvent from a base Event, deserializing nested types.
-     *
-     * <p>Enforces the fixed cross-language schema: {@code request_id} and {@code status} are
-     * required and no attribute outside the schema is allowed. The {@code request_id} UUID type and
-     * the SUCCESS-with-response / FAILED-with-error consistency are enforced by {@link
-     * #normalizeAttributes(Map)} in the {@code @JsonCreator} constructor invoked below.
-     *
-     * @param event the base event containing chat response data in attributes
-     * @return a typed ChatResponseEvent
-     * @throws IllegalArgumentException if the event violates the schema
-     */
-    public static ChatResponseEvent fromEvent(Event event) {
-        validateAttributeSchema(EVENT_TYPE, event.getAttributes(), ATTRIBUTE_SCHEMA);
-        return reconstructFrom(event, ChatResponseEvent::new);
-    }
-
-    @JsonIgnore
-    public UUID getRequestId() {
-        Object val = getAttr(REQUEST_ID);
-        if (val instanceof String) {
-            return UUID.fromString((String) val);
-        }
-        return (UUID) val;
-    }
-
-    @JsonIgnore
-    public ChatResult getResponse() {
-        if (isFailed()) {
-            throw new ChatResponseException(getRequestId(), getError());
-        }
-        return (ChatResult) getAttr(RESPONSE);
-    }
-
-    @JsonIgnore
-    public int getRetryCount() {
-        return ((Number) getAttr(RETRY_COUNT)).intValue();
-    }
-
-    @JsonIgnore
-    public long getTotalRetryWaitMs() {
-        return ((Number) getAttr(TOTAL_RETRY_WAIT_MS)).longValue();
     }
 }

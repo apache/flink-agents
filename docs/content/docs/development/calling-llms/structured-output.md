@@ -96,8 +96,8 @@ ctx.sendEvent(
                         ChatMessage.user(
                                 "Review the text below. Reply in JSON with the fields"
                                         + " summary and sentiment.\n\n"
-                                        + text)),
-                Review.class));
+                                        + text)))
+                .withOutputSchema(Review.class));
 ```
 {{< /tab >}}
 

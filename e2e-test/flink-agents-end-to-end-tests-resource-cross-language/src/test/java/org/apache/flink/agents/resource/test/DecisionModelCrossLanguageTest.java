@@ -149,8 +149,8 @@ public class DecisionModelCrossLanguageTest {
         public static void decide(Event event, RunnerContext ctx) {
             Object input = InputEvent.fromEvent(event).getInput();
             ctx.sendEvent(
-                    new DecisionRequestEvent(
-                            "first", request(input), requestParams(input.toString())));
+                    new DecisionRequestEvent("first", request(input))
+                            .withRequestParams(requestParams(input.toString())));
         }
 
         @Action(DecisionResponseEvent.EVENT_TYPE)

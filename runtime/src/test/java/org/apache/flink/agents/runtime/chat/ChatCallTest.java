@@ -206,7 +206,9 @@ class ChatCallTest {
                         Map.of("provider", "test"));
         ChatResponseEvent response =
                 failed
-                        ? ChatResponseEvent.failed(requestId, "provider refused", 2, 3)
+                        ? ChatResponseEvent.failed(requestId, "provider refused")
+                                .withRetryCount(2)
+                                .withTotalRetryWaitMs(3)
                         : ChatResponseEvent.success(requestId, result);
         chatCall(context, id).dispatch(response);
         poll(context, id);

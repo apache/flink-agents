@@ -377,16 +377,12 @@ class ReActLoopBudgetRecoveryTest {
         when(model.chat(any(), any(), any()))
                 .thenReturn(new ChatResult(ChatMessage.assistant("done")));
         ChatRequestEvent request =
-                new ChatRequestEvent(
-                        "model",
-                        List.of(ChatMessage.user("hi")),
-                        null,
-                        null,
-                        null,
-                        ReActLoopBudget.builder()
-                                .maxTime(Duration.ofMillis(300))
-                                .mode(ReActLoopBudget.BudgetMode.HARD)
-                                .build());
+                new ChatRequestEvent("model", List.of(ChatMessage.user("hi")))
+                        .withBudget(
+                                ReActLoopBudget.builder()
+                                        .maxTime(Duration.ofMillis(300))
+                                        .mode(ReActLoopBudget.BudgetMode.HARD)
+                                        .build());
         RunnerContextImpl original = context(new ActionState(null), null, false);
         AtomicInteger writes = new AtomicInteger();
         original.setDurableExecutionContext(
@@ -426,13 +422,9 @@ class ReActLoopBudgetRecoveryTest {
     @Test
     void initializationReplaysPersistedStartWithoutExtendingDeadline() throws Exception {
         ChatRequestEvent request =
-                new ChatRequestEvent(
-                        "model",
-                        List.of(ChatMessage.user("hi")),
-                        null,
-                        null,
-                        null,
-                        ReActLoopBudget.builder().maxTime(Duration.ofMinutes(1)).build());
+                new ChatRequestEvent("model", List.of(ChatMessage.user("hi")))
+                        .withBudget(
+                                ReActLoopBudget.builder().maxTime(Duration.ofMinutes(1)).build());
         RunnerContextImpl original = context(new ActionState(null), null, true);
         assertThatThrownBy(() -> ReActLoopBudgetUtils.initialize(original, request))
                 .isInstanceOf(Crash.class);
@@ -461,16 +453,12 @@ class ReActLoopBudgetRecoveryTest {
         Map<String, Object> previous = state(true, "HARD");
         RunnerContextImpl ctx = context(new ActionState(null), saved ? previous : null, false);
         ChatRequestEvent request =
-                new ChatRequestEvent(
-                        "model",
-                        List.of(ChatMessage.user("hi")),
-                        null,
-                        null,
-                        null,
-                        ReActLoopBudget.builder()
-                                .maxTurns(2)
-                                .maxTime(Duration.ofMinutes(1))
-                                .build());
+                new ChatRequestEvent("model", List.of(ChatMessage.user("hi")))
+                        .withBudget(
+                                ReActLoopBudget.builder()
+                                        .maxTurns(2)
+                                        .maxTime(Duration.ofMinutes(1))
+                                        .build());
         // Use the actual request identity for initialization.
         if (saved)
             ReActLoopBudgetUtils.saveBudgetState(ctx.getSensoryMemory(), request.getId(), previous);
