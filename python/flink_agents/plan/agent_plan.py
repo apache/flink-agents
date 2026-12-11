@@ -32,6 +32,7 @@ from flink_agents.api.skills import (
     BASH_TOOL,
     LOAD_SKILL_TOOL,
     Skills,
+    SkillSourceSpec,
 )
 from flink_agents.api.tools.function_tool import FunctionTool as ApiFunctionTool
 from flink_agents.api.tools.tool import Tool
@@ -164,22 +165,16 @@ class AgentPlan(BaseModel):
             plan = AgentPlan(actions={})
 
             actions = {}
-            for action in _get_actions(agent) + BUILT_IN_ACTIONS:
+            agent_actions, router_skill_bindings = _get_actions(agent)
+            for action in agent_actions + BUILT_IN_ACTIONS:
                 if action.name in actions:
                     msg = f"Duplicate action name: {action.name}"
                     raise RuntimeError(msg)
                 actions[action.name] = action
 
-            resource_providers = {}
-            for provider in _get_resource_providers(agent, config):
-                type = provider.type
-                if type not in resource_providers:
-                    resource_providers[type] = {}
-                name = provider.name
-                assert name not in resource_providers[type], (
-                    f"Duplicate resource name: {name}"
-                )
-                resource_providers[type][name] = provider
+            resource_providers = _get_resource_providers(
+                agent, config, router_skill_bindings
+            )
 
             # Populate the placeholder in place so any references handed to
             # child plans during the walk above see the finished plan.
@@ -260,8 +255,12 @@ def _is_action_attr(value: Any) -> bool:
     )
 
 
-def _get_actions(agent: Agent) -> List[Action]:
-    """Extract all registered agent actions from an agent.
+_ROUTER_SKILL_BINDINGS_CONFIG_KEY = "_router_skill_bindings"
+_DEFAULT_CHAT_MODEL = "_default_chat_model"
+
+
+def _get_actions(agent: Agent) -> tuple[List[Action], Dict[str, Dict[str, Any]]]:
+    """Extract all registered agent actions and compile-time router skill bindings.
 
     Parameters
     ----------
@@ -270,8 +269,9 @@ def _get_actions(agent: Agent) -> List[Action]:
 
     Returns:
     -------
-    List[Action]
-        List of Action defined in the agent.
+    tuple[List[Action], Dict[str, Dict[str, Any]]]
+        Extracted actions (with compile-time ``_router_skill_bindings`` stripped
+        from cloned configs) and the collected router skill bindings.
     """
     # __dict__ skips inherited @action members; reject loudly.
     agent_class = agent.__class__
@@ -287,6 +287,7 @@ def _get_actions(agent: Agent) -> List[Action]:
                 raise RuntimeError(msg)
 
     actions = []
+    router_skill_bindings: Dict[str, Dict[str, Any]] = {}
     for name, value in agent_class.__dict__.items():
         if isinstance(value, ActionDeclaration):
             # Cross-language: the attribute holds an immutable declaration that
@@ -311,15 +312,32 @@ def _get_actions(agent: Agent) -> List[Action]:
             )
         )
     for name, action_tuple in agent.actions.items():
+        raw_config = action_tuple[2]
+        action_config: Dict[str, Any] | None = raw_config
+        if (
+            isinstance(raw_config, dict)
+            and _ROUTER_SKILL_BINDINGS_CONFIG_KEY in raw_config
+        ):
+            cloned_config = dict(raw_config)
+            extracted = cloned_config.pop(_ROUTER_SKILL_BINDINGS_CONFIG_KEY)
+            if isinstance(extracted, dict):
+                router_skill_bindings.update(
+                    {
+                        router_name: binding
+                        for router_name, binding in extracted.items()
+                        if isinstance(binding, dict)
+                    }
+                )
+            action_config = cloned_config or None
         actions.append(
             Action(
                 name=name,
                 exec=_to_plan_function(action_tuple[1]),
                 trigger_conditions=list(action_tuple[0]),
-                config=action_tuple[2],
+                config=action_config,
             )
         )
-    return actions
+    return actions, router_skill_bindings
 
 
 def _to_plan_function(func: ApiFunction) -> PythonFunction | JavaFunction:
@@ -357,12 +375,122 @@ def _check_tool_name_not_reserved(name: str) -> None:
         raise ValueError(msg)
 
 
+def _put_provider(
+    providers: Dict[ResourceType, Dict[str, ResourceProvider]],
+    provider: ResourceProvider,
+) -> None:
+    providers.setdefault(provider.type, {})[provider.name] = provider
+
+
+def _descriptor_has_skills(descriptor: ResourceDescriptor) -> bool:
+    skills = descriptor.arguments.get("skills")
+    skills_sources = descriptor.arguments.get("skills_sources")
+    return bool(skills) or bool(skills_sources)
+
+
+def _augment_router_candidates(
+    providers: Dict[ResourceType, Dict[str, ResourceProvider]],
+    router_skill_bindings: Dict[str, Dict[str, Any]],
+) -> tuple[list[_subagent.AncestorFrame], list[_subagent.AncestorFrame]]:
+    """Augment router candidates with agent skills, localizing from root if needed.
+
+    Returns ``(localized_all_owners, localized_skill_bearing_owners)``.
+    """
+    localized_all_owners: list[_subagent.AncestorFrame] = []
+    localized_skill_bearing_owners: list[_subagent.AncestorFrame] = []
+    seen_all_depths: set[int] = set()
+    seen_skill_bearing_depths: set[int] = set()
+
+    if not router_skill_bindings:
+        return localized_all_owners, localized_skill_bearing_owners
+
+    router_providers = providers.get(ResourceType.MODEL_ROUTER, {})
+
+    for router_name, binding in router_skill_bindings.items():
+        router_provider = router_providers.get(router_name)
+        if not isinstance(
+            router_provider, PythonResourceProvider | JavaResourceProvider
+        ):
+            continue
+        candidates = router_provider.descriptor.arguments.get("candidates")
+        if not isinstance(candidates, list):
+            continue
+
+        binding_skill_names = list(binding.get("skills") or [])
+        binding_skill_sources = [
+            SkillSourceSpec.model_validate(s)
+            for s in (binding.get("skills_sources") or [])
+        ]
+        if not binding_skill_names and not binding_skill_sources:
+            continue
+
+        for candidate_name in candidates:
+            if not isinstance(candidate_name, str):
+                continue
+
+            base_desc: ResourceDescriptor | None = None
+            existing = providers.get(ResourceType.CHAT_MODEL, {}).get(candidate_name)
+            if existing is not None:
+                if isinstance(existing, PythonResourceProvider | JavaResourceProvider):
+                    base_desc = existing.descriptor
+            elif candidate_name in router_providers:
+                # Local MODEL_ROUTER shadows <root>, matching ResourceCache.
+                continue
+            elif _subagent.has_ancestors():
+                owner_frame, root_desc = _subagent.lookup_root_candidate(candidate_name)
+                if owner_frame is not None and root_desc is not None:
+                    base_desc = root_desc
+                    if owner_frame.depth not in seen_all_depths:
+                        seen_all_depths.add(owner_frame.depth)
+                        localized_all_owners.append(owner_frame)
+                    if (
+                        _descriptor_has_skills(root_desc)
+                        and owner_frame.depth not in seen_skill_bearing_depths
+                    ):
+                        seen_skill_bearing_depths.add(owner_frame.depth)
+                        localized_skill_bearing_owners.append(owner_frame)
+
+            if base_desc is None:
+                continue
+
+            cloned_args = dict(base_desc.arguments)
+            if binding_skill_names:
+                declared_skills = list(cloned_args.get("skills") or [])
+                cloned_args["skills"] = list(
+                    dict.fromkeys([*declared_skills, *binding_skill_names])
+                )
+            if binding_skill_sources:
+                declared_sources = [
+                    SkillSourceSpec.model_validate(s)
+                    for s in (cloned_args.get("skills_sources") or [])
+                ]
+                cloned_args["skills_sources"] = list(
+                    dict.fromkeys([*declared_sources, *binding_skill_sources])
+                )
+
+            augmented_desc = base_desc.model_copy(update={"arguments": cloned_args})
+            provider_cls = (
+                JavaResourceProvider
+                if augmented_desc.language == "java"
+                else PythonResourceProvider
+            )
+            providers.setdefault(ResourceType.CHAT_MODEL, {})[candidate_name] = (
+                provider_cls.get(
+                    candidate_name, augmented_desc, ResourceType.CHAT_MODEL
+                )
+            )
+
+    return localized_all_owners, localized_skill_bearing_owners
+
+
 def _get_resource_providers(
-    agent: Agent, config: AgentConfiguration
-) -> List[ResourceProvider]:
-    resource_providers = []
-    skills_descriptors = {}
-    # retrieve resource declared by decorator
+    agent: Agent,
+    config: AgentConfiguration,
+    router_skill_bindings: Dict[str, Dict[str, Any]] | None = None,
+) -> Dict[ResourceType, Dict[str, ResourceProvider]]:
+    providers: Dict[ResourceType, Dict[str, ResourceProvider]] = {}
+    skills_descriptors: Dict[str, Skills] = {}
+    # Phase 2B: collect all non-AGENT resources first (decorators + programmatic).
     for name, value in agent.__class__.__dict__.items():
         if (
             hasattr(value, "_is_chat_model_setup")
@@ -403,7 +531,7 @@ def _get_resource_providers(
                     if descriptor.language == "java"
                     else PythonResourceProvider
                 )
-                resource_providers.append(provider.get(name, descriptor, resource_type))
+                _put_provider(providers, provider.get(name, descriptor, resource_type))
 
         elif hasattr(value, "_is_tool"):
             _check_tool_name_not_reserved(name)
@@ -415,44 +543,50 @@ def _get_resource_providers(
             if callable(value):
                 # TODO: support other tool type.
                 tool = Tool.from_callable(func=value, injected_args=injected_args)
-                resource_providers.append(
+                _put_provider(
+                    providers,
                     PythonSerializableResourceProvider.from_resource(
                         name=name,
                         resource=FunctionTool(
                             func=_to_plan_function(tool.func),
                             injected_args=dict(tool.injected_args),
                         ),
-                    )
+                    ),
                 )
         elif hasattr(value, "_is_prompt"):
             if isinstance(value, staticmethod):
                 value = value.__func__
             prompt = value()
-            resource_providers.append(
+            _put_provider(
+                providers,
                 PythonSerializableResourceProvider.from_resource(
                     name=name, resource=prompt
-                )
+                ),
             )
         elif hasattr(value, "_is_mcp_server"):
             if isinstance(value, staticmethod):
                 value = value.__func__
 
             descriptor = value()
-            _add_mcp_server(name, resource_providers, descriptor)
+            _add_mcp_server(name, providers, descriptor)
         elif hasattr(value, "_is_skills"):
             if isinstance(value, staticmethod):
                 value = value.__func__
             skills_descriptors[name] = value()
 
-    # retrieve resource declared by add interface
+    # Retrieve non-AGENT resources declared programmatically via add_resource.
     for name, prompt in agent.resources[ResourceType.PROMPT].items():
-        resource_providers.append(
-            PythonSerializableResourceProvider.from_resource(name=name, resource=prompt)
+        _put_provider(
+            providers,
+            PythonSerializableResourceProvider.from_resource(
+                name=name, resource=prompt
+            ),
         )
 
     for name, tool in agent.resources[ResourceType.TOOL].items():
         _check_tool_name_not_reserved(name)
-        resource_providers.append(
+        _put_provider(
+            providers,
             PythonSerializableResourceProvider.from_resource(
                 name=name,
                 resource=(
@@ -463,40 +597,11 @@ def _get_resource_providers(
                     if isinstance(tool, ApiFunctionTool)
                     else tool
                 ),
-            )
+            ),
         )
 
     for name, descriptor in agent.resources[ResourceType.MCP_SERVER].items():
-        _add_mcp_server(name, resource_providers, descriptor)
-
-    # Merge decorator-based and programmatic skills. A name declared both ways resolves
-    # to the programmatic declaration and moves to the end: the flattened source order
-    # decides which declaration wins, and decorator declarations are the lowest level.
-    all_skills: Dict[str, Skills] = dict(skills_descriptors)
-    for name, skills in agent.resources[ResourceType.SKILLS].items():
-        all_skills.pop(name, None)
-        all_skills[name] = skills
-    _add_skills(all_skills, resource_providers)
-
-    for name, descriptor in agent.resources[ResourceType.AGENT].items():
-        if not isinstance(descriptor, ResourceDescriptor):
-            msg = (
-                f"AGENT resource '{name}' must be a ResourceDescriptor; "
-                "setup instances cannot be registered"
-            )
-            raise TypeError(msg)
-        descriptor = _subagent.compile_descriptor(
-            name, descriptor, lambda child: AgentPlan.from_agent(child, config)
-        )
-        resource_providers.append(
-            JavaResourceProvider(
-                name=name, type=ResourceType.AGENT, descriptor=descriptor
-            )
-            if descriptor.language == "java"
-            else PythonResourceProvider.get(
-                name=name, descriptor=descriptor, resource_type=ResourceType.AGENT
-            )
-        )
+        _add_mcp_server(name, providers, descriptor)
 
     for resource_type in [
         ResourceType.MODEL_ROUTER,
@@ -523,38 +628,146 @@ def _get_resource_providers(
                 if descriptor.language == "java"
                 else PythonResourceProvider
             )
-            resource_providers.append(provider.get(name, descriptor, resource_type))
+            _put_provider(providers, provider.get(name, descriptor, resource_type))
 
-    _add_builtin_tools(resource_providers)
-    return resource_providers
+    # Merge decorator-based and programmatic skills without emitting _skills_config yet.
+    all_skills: Dict[str, Skills] = dict(skills_descriptors)
+    for name, skills in agent.resources[ResourceType.SKILLS].items():
+        all_skills.pop(name, None)
+        all_skills[name] = skills
 
-
-def _add_builtin_tools(resource_providers: List[ResourceProvider]) -> None:
-    if not any(
-        provider.type == ResourceType.CHAT_MODEL
+    own_skill_sources = tuple(
+        dict.fromkeys(
+            source
+            for skills_obj in all_skills.values()
+            for source in skills_obj.sources
+        )
+    )
+    unaugmented_chat_models = {
+        name: provider.descriptor
+        for name, provider in providers.get(ResourceType.CHAT_MODEL, {}).items()
+        if name != _DEFAULT_CHAT_MODEL
         and isinstance(provider, PythonResourceProvider | JavaResourceProvider)
+    }
+    model_router_names = frozenset(providers.get(ResourceType.MODEL_ROUTER, {}).keys())
+    frame = _subagent.AncestorFrame(
+        depth=_subagent.current_depth(),
+        unaugmented_chat_models=unaugmented_chat_models,
+        model_router_names=model_router_names,
+        own_skill_sources=own_skill_sources,
+        effective_skill_sources=own_skill_sources,
+    )
+
+    # Phase 2C: compile child AGENT resources with unaugmented ancestor snapshot.
+    _subagent.push_frame(frame)
+    try:
+        for name, descriptor in agent.resources[ResourceType.AGENT].items():
+            if not isinstance(descriptor, ResourceDescriptor):
+                msg = (
+                    f"AGENT resource '{name}' must be a ResourceDescriptor; "
+                    "setup instances cannot be registered"
+                )
+                raise TypeError(msg)
+            descriptor = _subagent.compile_descriptor(
+                name, descriptor, lambda child: AgentPlan.from_agent(child, config)
+            )
+            _put_provider(
+                providers,
+                JavaResourceProvider(
+                    name=name, type=ResourceType.AGENT, descriptor=descriptor
+                )
+                if descriptor.language == "java"
+                else PythonResourceProvider.get(
+                    name=name, descriptor=descriptor, resource_type=ResourceType.AGENT
+                ),
+            )
+    finally:
+        _subagent.pop_frame()
+
+    # Phase 2E: augment router candidates AFTER AGENT compilation and BEFORE
+    # _add_skills / _add_builtin_tools / validate_routing.
+    bindings = router_skill_bindings or {}
+    localized_all_owners, localized_skill_bearing_owners = _augment_router_candidates(
+        providers, bindings
+    )
+
+    prepend_skill_sources: list[SkillSourceSpec] = []
+    if all_skills:
+        # Case 1: child has own SKILLS shadowing <root>._skills_config.
+        has_explicit_skill_names = any(bool(b.get("skills")) for b in bindings.values())
+        owners_to_merge: list[_subagent.AncestorFrame] = list(
+            localized_skill_bearing_owners
+        )
+        if has_explicit_skill_names:
+            seen_depths = {owner.depth for owner in owners_to_merge}
+            for owner in localized_all_owners:
+                if owner.depth not in seen_depths:
+                    seen_depths.add(owner.depth)
+                    owners_to_merge.append(owner)
+        owners_to_merge.sort(key=lambda o: o.depth)
+        prepend_skill_sources = list(
+            dict.fromkeys(
+                source
+                for owner in owners_to_merge
+                for source in owner.effective_skill_sources
+            )
+        )
+    elif localized_all_owners:
+        # Case 2 & Case 3: child has no own SKILLS but localized at least one
+        # candidate; always record NEAREST_INHERITED_SKILLS dependency.
+        child_inherited_skills = _subagent.record_inherited_skills_dependency()
+        divergent_owners = [
+            owner
+            for owner in localized_skill_bearing_owners
+            if owner.effective_skill_sources != child_inherited_skills
+        ]
+        if divergent_owners:
+            divergent_owners.sort(key=lambda o: o.depth)
+            prepend_skill_sources = list(
+                dict.fromkeys(
+                    [
+                        *(
+                            source
+                            for owner in divergent_owners
+                            for source in owner.effective_skill_sources
+                        ),
+                        *child_inherited_skills,
+                    ]
+                )
+            )
+
+    _add_skills(all_skills, providers, prepend_sources=prepend_skill_sources)
+    _add_builtin_tools(providers)
+    return providers
+
+
+def _add_builtin_tools(
+    providers: Dict[ResourceType, Dict[str, ResourceProvider]],
+) -> None:
+    chat_providers = providers.get(ResourceType.CHAT_MODEL, {})
+    if not any(
+        isinstance(provider, PythonResourceProvider | JavaResourceProvider)
         and BASH_TOOL in (provider.descriptor.arguments.get("tools") or [])
-        for provider in resource_providers
+        for provider in chat_providers.values()
     ):
         return
-    if not any(
-        provider.type == ResourceType.TOOL and provider.name == BASH_TOOL
-        for provider in resource_providers
-    ):
-        resource_providers.append(
+    tool_providers = providers.get(ResourceType.TOOL, {})
+    if BASH_TOOL not in tool_providers:
+        _put_provider(
+            providers,
             PythonResourceProvider.get(
                 name=BASH_TOOL,
                 resource_type=ResourceType.TOOL,
                 descriptor=ResourceDescriptor(
                     clazz=f"{BashTool.__module__}.{BashTool.__name__}",
                 ),
-            )
+            ),
         )
 
 
 def _add_mcp_server(
     name: str,
-    resource_providers: List[ResourceProvider],
+    providers: Dict[ResourceType, Dict[str, ResourceProvider]],
     descriptor: ResourceDescriptor,
 ) -> None:
     """Register the MCP server only.
@@ -562,8 +775,8 @@ def _add_mcp_server(
     The server is not contacted here. Its tools and prompts are discovered when
     the operator starts, see ``flink_agents.runtime.mcp_resource_discovery``.
     """
-    resource_providers.append(
-        PythonResourceProvider.get(name=name, descriptor=descriptor)
+    _put_provider(
+        providers, PythonResourceProvider.get(name=name, descriptor=descriptor)
     )
 
 
@@ -572,29 +785,30 @@ SKILLS_CONFIG = "_skills_config"
 
 def _add_skills(
     skills_objects: Dict[str, Skills],
-    resource_providers: List[ResourceProvider],
+    providers: Dict[ResourceType, Dict[str, ResourceProvider]],
+    prepend_sources: List[SkillSourceSpec] | None = None,
 ) -> None:
     """Register skill configuration and skill tools.
 
-    Merges all Skills objects into a single Skills config resource,
-    and registers the built-in load_skill tool.
-
-
+    Merges all Skills objects (and any inherited ancestor sources prepended ahead
+    of them) into a single Skills config resource, and registers the built-in
+    load_skill tool.
     """
-    if len(skills_objects) == 0:
+    extra_sources = list(prepend_sources or [])
+    if len(skills_objects) == 0 and len(extra_sources) == 0:
         return
 
     # Register skill tools via descriptor (no runtime import needed).
     # The tool classes live in flink_agents.runtime.skill_tools and will
     # be instantiated at runtime by PythonResourceProvider.
-
-    resource_providers.append(
+    _put_provider(
+        providers,
         PythonResourceProvider.get(
             name=LOAD_SKILL_TOOL,
             descriptor=ResourceDescriptor(
                 clazz="flink_agents.runtime.skill.skill_tools.LoadSkillTool",
             ),
-        )
+        ),
     )
 
     # TODO: Currently, we construct a global agent skill manager for all skill
@@ -603,14 +817,15 @@ def _add_skills(
     #  skill names and which skill manager they belong to when declaring a chat
     #  model setup. MCP prompts and tools face the same situation, we can refactor
     #  them as a whole.
-    sources = []
+    sources = list(extra_sources)
     for skills_obj in skills_objects.values():
         sources.extend(skills_obj.sources)
 
     merged = Skills(sources=list(dict.fromkeys(sources)))
 
-    resource_providers.append(
+    _put_provider(
+        providers,
         PythonSerializableResourceProvider.from_resource(
             name=SKILLS_CONFIG, resource=merged
-        )
+        ),
     )

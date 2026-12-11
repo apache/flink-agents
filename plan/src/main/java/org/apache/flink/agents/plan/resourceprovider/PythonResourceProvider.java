@@ -22,6 +22,7 @@ import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceType;
+import org.apache.flink.agents.api.skills.SkillSourceSpec;
 import org.apache.flink.agents.plan.resource.python.PythonChatModelConnection;
 import org.apache.flink.agents.plan.resource.python.PythonChatModelSetup;
 import org.apache.flink.agents.plan.resource.python.PythonCollectionManageableVectorStore;
@@ -37,7 +38,10 @@ import org.apache.flink.agents.plan.resource.python.PythonResourceAdapter;
 import org.apache.flink.util.ExceptionUtils;
 import pemja.core.object.PyObject;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
@@ -119,6 +123,7 @@ public class PythonResourceProvider extends ResourceProvider {
         }
 
         HashMap<String, Object> kwargs = new HashMap<>(descriptor.getInitialArguments());
+        normalizeSkillSourcesForPemja(kwargs);
         String pyModule = descriptor.getModule();
         String pyClazz = descriptor.getClazz();
 
@@ -136,6 +141,37 @@ public class PythonResourceProvider extends ResourceProvider {
             ExceptionUtils.rethrowException(constructionFailure);
             throw new AssertionError("Unreachable after rethrowing resource construction failure");
         }
+    }
+
+    private static void normalizeSkillSourcesForPemja(Map<String, Object> kwargs) {
+        Object rawSources = kwargs.get("skills_sources");
+        if (!(rawSources instanceof List)) {
+            return;
+        }
+        List<?> sourceList = (List<?>) rawSources;
+        boolean hasSpec = false;
+        for (Object item : sourceList) {
+            if (item instanceof SkillSourceSpec) {
+                hasSpec = true;
+                break;
+            }
+        }
+        if (!hasSpec) {
+            return;
+        }
+        List<Object> flattened = new ArrayList<>(sourceList.size());
+        for (Object item : sourceList) {
+            if (item instanceof SkillSourceSpec) {
+                SkillSourceSpec spec = (SkillSourceSpec) item;
+                Map<String, Object> entry = new LinkedHashMap<>();
+                entry.put("scheme", spec.getScheme());
+                entry.put("params", new LinkedHashMap<>(spec.getParams()));
+                flattened.add(entry);
+            } else {
+                flattened.add(item);
+            }
+        }
+        kwargs.put("skills_sources", flattened);
     }
 
     @Override

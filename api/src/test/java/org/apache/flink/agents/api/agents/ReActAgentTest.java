@@ -29,12 +29,15 @@ import org.apache.flink.agents.api.chat.model.BaseChatModelConnection;
 import org.apache.flink.agents.api.chat.model.BaseChatModelSetup;
 import org.apache.flink.agents.api.chat.model.NativeStructuredOutputSupport;
 import org.apache.flink.agents.api.chat.model.StructuredOutputStrategy;
+import org.apache.flink.agents.api.chat.model.routing.ModelRouter;
+import org.apache.flink.agents.api.chat.model.routing.Strategies;
 import org.apache.flink.agents.api.context.RunnerContext;
 import org.apache.flink.agents.api.event.ChatRequestEvent;
 import org.apache.flink.agents.api.prompt.Prompt;
 import org.apache.flink.agents.api.resource.PythonResourceDescriptor;
 import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
+import org.apache.flink.agents.api.resource.ResourceName;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.skills.SkillSourceSpec;
 import org.apache.flink.agents.api.skills.Skills;
@@ -95,6 +98,9 @@ public class ReActAgentTest {
         assertThatThrownBy(() -> ReActAgent.builder(null))
                 .isInstanceOf(NullPointerException.class)
                 .hasMessage("chatModel");
+        assertThatThrownBy(() -> ReActAgent.builderWithModelRouter(null))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessage("modelRouter");
     }
 
     @Test
@@ -918,6 +924,147 @@ public class ReActAgentTest {
         @SuppressWarnings("unchecked")
         List<SkillSourceSpec> sources = actual.getArgument("skills_sources");
         assertThat(sources).hasSize(1);
+    }
+
+    private static ResourceDescriptor sampleRouterDescriptor() {
+        return ModelRouter.of("small", "big")
+                .strategy(Strategies.rules(Map.of("big", "\\bcode\\b")))
+                .defaultModel("small")
+                .fallback(true)
+                .build();
+    }
+
+    @Test
+    void builderModelRouterRegistersRouterAndFlagsWithoutNativePrompt() {
+        ResourceDescriptor router = sampleRouterDescriptor();
+        Skills skills = Skills.fromLocalDir("/tmp/router-skills");
+
+        ReActAgent agent =
+                ReActAgent.builderWithModelRouter(router)
+                        .outputSchema(WithCount.class)
+                        .skillNames(List.of("alpha", "beta", "alpha"))
+                        .skills(skills)
+                        .build();
+
+        assertThat(agent.getResources().get(ResourceType.MODEL_ROUTER))
+                .containsEntry("_default_model_router", router);
+        assertThat(agent.getResources().get(ResourceType.CHAT_MODEL)).isEmpty();
+        assertThat(agent.getResources().get(ResourceType.PROMPT))
+                .containsKey("_default_schema_prompt")
+                .doesNotContainKey("_default_native_schema_prompt");
+        assertThat(agent.getResources().get(ResourceType.SKILLS))
+                .containsEntry("_react_agent_skills", skills);
+
+        Map<String, Object> actionConfig = agent.getActions().get("startAction").f2;
+        assertThat(actionConfig).containsEntry("use_model_router", true);
+        @SuppressWarnings("unchecked")
+        Map<String, Map<String, Object>> bindings =
+                (Map<String, Map<String, Object>>) actionConfig.get("_router_skill_bindings");
+        assertThat(bindings).containsKey("_default_model_router");
+        assertThat(bindings.get("_default_model_router").get("skills"))
+                .isEqualTo(List.of("alpha", "beta"));
+        assertThat(bindings.get("_default_model_router").get("skills_sources"))
+                .isEqualTo(skills.getSources());
+    }
+
+    @Test
+    void builderModelRouterOmitsSkillBindingsWhenNoSkillsProvided() {
+        ReActAgent agent = ReActAgent.builderWithModelRouter(sampleRouterDescriptor()).build();
+        assertThat(agent.getActions().get("startAction").f2)
+                .containsExactlyEntriesOf(Map.of("use_model_router", true));
+    }
+
+    @Test
+    void chatModelRejectsJavaAndPythonRouterDescriptors() {
+        List<ResourceDescriptor> routerDescriptors =
+                List.of(
+                        sampleRouterDescriptor(),
+                        new ResourceDescriptor(
+                                "org.apache.flink.agents.plan.routing.ModelRouter", Map.of()),
+                        new ResourceDescriptor(ModelRouter.class.getName(), Map.of()),
+                        PythonResourceDescriptor.Builder.newBuilder(
+                                        "flink_agents.plan.routing.model_router.ModelRouter")
+                                .build(),
+                        PythonResourceDescriptor.Builder.newBuilder(
+                                        "flink_agents.api.chat_models.routing.ModelRouter")
+                                .build());
+        for (ResourceDescriptor router : routerDescriptors) {
+            assertThatThrownBy(() -> ReActAgent.builder(router).build())
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("builderWithModelRouter");
+        }
+    }
+
+    @Test
+    void modelRouterRejectsNonRouterPythonAndMalformedDescriptors() {
+        assertThatThrownBy(() -> ReActAgent.builderWithModelRouter(chatModelDescriptor()).build())
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("ModelRouter.of");
+
+        ResourceDescriptor pythonRouter =
+                PythonResourceDescriptor.Builder.newBuilder(
+                                "flink_agents.plan.routing.model_router.ModelRouter")
+                        .addInitialArgument("candidates", List.of("small"))
+                        .build();
+        assertThatThrownBy(() -> ReActAgent.builderWithModelRouter(pythonRouter).build())
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Java descriptor");
+
+        ResourceDescriptor missingStrategy =
+                new ResourceDescriptor(
+                        ResourceName.ModelRouter.MODEL_ROUTER,
+                        Map.of("candidates", List.of("small")));
+        assertThatThrownBy(() -> ReActAgent.builderWithModelRouter(missingStrategy).build())
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("strategy_type");
+
+        for (String reserved : List.of("_default_chat_model", "_default_model_router")) {
+            ResourceDescriptor reservedCandidate =
+                    ModelRouter.of(reserved)
+                            .strategy(Strategies.rules(Map.of()))
+                            .defaultModel(reserved)
+                            .build();
+            assertThatThrownBy(() -> ReActAgent.builderWithModelRouter(reservedCandidate).build())
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("reserved");
+        }
+
+        ResourceDescriptor badRule =
+                new ResourceDescriptor(
+                        "org.apache.flink.agents.plan.routing.ModelRouter",
+                        Map.of(
+                                "candidates",
+                                List.of("small"),
+                                "strategy_type",
+                                "rule_based",
+                                "strategy_args",
+                                Map.of("rules", Map.of("unknown", ".*"))));
+        assertThatThrownBy(() -> ReActAgent.builderWithModelRouter(badRule).build())
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("unknown");
+    }
+
+    @Test
+    void startActionWithModelRouterEmitsRouterTargetAndUsesJsonSchemaPrompt() throws Exception {
+        RunnerContext ctx = mock(RunnerContext.class);
+        when(ctx.getActionConfigValue("use_model_router")).thenReturn(true);
+        when(ctx.getActionConfigValue("output_schema")).thenReturn(WithCount.class);
+        when(ctx.getResource("_default_schema_prompt", ResourceType.PROMPT))
+                .thenReturn(Prompt.fromText("JSON schema instruction"));
+
+        ReActAgent.startAction(new InputEvent("hello"), ctx);
+
+        verify(ctx, never()).getResource(eq("_default_chat_model"), eq(ResourceType.CHAT_MODEL));
+        ArgumentCaptor<Event> captor = ArgumentCaptor.forClass(Event.class);
+        verify(ctx).sendEvent(captor.capture());
+        ChatRequestEvent sent = (ChatRequestEvent) captor.getValue();
+        assertThat(sent.getModel()).isEqualTo("_default_model_router");
+        assertThat(sent.getOutputSchema()).isEqualTo(WithCount.class);
+        assertThat(sent.getMessages())
+                .extracting(ChatMessage::getRole, ChatMessage::getText)
+                .containsExactly(
+                        tuple(MessageRole.SYSTEM, "JSON schema instruction"),
+                        tuple(MessageRole.USER, "hello"));
     }
 
     /** A class with no members at all, which Jackson refuses to render rather than rendering. */

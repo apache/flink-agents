@@ -39,13 +39,21 @@ import org.apache.flink.agents.api.chat.messages.ChatMessage;
 import org.apache.flink.agents.api.chat.messages.ChatResult;
 import org.apache.flink.agents.api.chat.messages.MessageRole;
 import org.apache.flink.agents.api.chat.model.BaseChatModelSetup;
+import org.apache.flink.agents.api.chat.model.routing.Escalation;
+import org.apache.flink.agents.api.chat.model.routing.ModelRouter;
+import org.apache.flink.agents.api.chat.model.routing.RoutingCandidateValidator;
+import org.apache.flink.agents.api.chat.model.routing.RoutingStrategy;
+import org.apache.flink.agents.api.chat.model.routing.RoutingStrategyType;
+import org.apache.flink.agents.api.chat.model.routing.Strategies;
 import org.apache.flink.agents.api.context.RunnerContext;
 import org.apache.flink.agents.api.event.ChatRequestEvent;
 import org.apache.flink.agents.api.event.ChatResponseEvent;
 import org.apache.flink.agents.api.prompt.Prompt;
 import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
+import org.apache.flink.agents.api.resource.ResourceName;
 import org.apache.flink.agents.api.resource.ResourceType;
+import org.apache.flink.agents.api.skills.SkillSourceSpec;
 import org.apache.flink.agents.api.skills.Skills;
 import org.apache.flink.api.common.typeinfo.BasicTypeInfo;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
@@ -58,7 +66,9 @@ import javax.annotation.Nullable;
 
 import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -79,6 +89,7 @@ public class ReActAgent extends Agent {
     private static final Logger LOG = LoggerFactory.getLogger(ReActAgent.class);
 
     private static final String DEFAULT_CHAT_MODEL = "_default_chat_model";
+    private static final String DEFAULT_MODEL_ROUTER = "_default_model_router";
     private static final String DEFAULT_SCHEMA_PROMPT = "_default_schema_prompt";
     private static final String DEFAULT_NATIVE_SCHEMA_PROMPT = "_default_native_schema_prompt";
     private static final String DEFAULT_USER_PROMPT = "_default_user_prompt";
@@ -91,6 +102,21 @@ public class ReActAgent extends Agent {
     private static final String SKILLS_ARGUMENT = "skills";
     private static final String SKILLS_SOURCES_ARGUMENT = "skills_sources";
     private static final String SKILLS_RESOURCE_NAME = "_react_agent_skills";
+    private static final String USE_MODEL_ROUTER = "use_model_router";
+    private static final String ROUTER_SKILL_BINDINGS_CONFIG_KEY = "_router_skill_bindings";
+
+    private static final Set<String> RESERVED_MODEL_NAMES =
+            Set.of(DEFAULT_CHAT_MODEL, DEFAULT_MODEL_ROUTER);
+    private static final Set<String> JAVA_ROUTER_TARGETS =
+            Set.of(
+                    ResourceName.ModelRouter.MODEL_ROUTER,
+                    "org.apache.flink.agents.plan.routing.ModelRouter",
+                    ModelRouter.class.getName());
+    private static final Set<String> PYTHON_ROUTER_TARGETS =
+            Set.of(
+                    ":" + ResourceName.ModelRouter.Python.MODEL_ROUTER,
+                    "flink_agents.plan.routing.model_router:ModelRouter",
+                    "flink_agents.api.chat_models.routing:ModelRouter");
 
     /**
      * Action config flag recording that this agent registered {@link #DEFAULT_USER_PROMPT}, as
@@ -110,18 +136,56 @@ public class ReActAgent extends Agent {
 
     /** Creates a builder with a non-null chat model descriptor, which is never modified. */
     public static Builder builder(ResourceDescriptor chatModel) {
-        return new Builder(chatModel);
+        return new Builder(Objects.requireNonNull(chatModel, "chatModel"), null);
+    }
+
+    /** Creates a builder with a non-null model router descriptor, which is never modified. */
+    @Experimental(since = ApiVersions.V1_0_0)
+    public static Builder builderWithModelRouter(ResourceDescriptor modelRouter) {
+        return new Builder(null, Objects.requireNonNull(modelRouter, "modelRouter"));
     }
 
     private ReActAgent(Builder builder) {
-        ResourceDescriptor descriptor = withSkills(builder.chatModel, builder.skillNames);
-        this.addResource(
-                DEFAULT_CHAT_MODEL,
-                ResourceType.CHAT_MODEL,
-                withSkillsSources(descriptor, builder.skills));
+        ResourceDescriptor chatModel = builder.chatModel;
+        ResourceDescriptor modelRouter = builder.modelRouter;
+        List<String> skillNames = builder.skillNames;
+        Skills skills = builder.skills;
         Prompt prompt = builder.prompt;
         Object outputSchema = builder.outputSchema;
         Map<String, Object> actionConfig = new HashMap<>();
+
+        if (modelRouter == null) {
+            Objects.requireNonNull(chatModel, "chatModel");
+            if (isRouterDescriptor(chatModel)) {
+                throw new IllegalArgumentException(
+                        "chatModel received a ModelRouter descriptor; configure it via"
+                                + " ReActAgent.builderWithModelRouter(...) instead.");
+            }
+            ResourceDescriptor configured = withSkills(chatModel, skillNames);
+            configured = withSkillsSources(configured, skills);
+            this.addResource(DEFAULT_CHAT_MODEL, ResourceType.CHAT_MODEL, configured);
+        } else {
+            validateModelRouterDescriptor(modelRouter);
+            this.addResource(DEFAULT_MODEL_ROUTER, ResourceType.MODEL_ROUTER, modelRouter);
+            actionConfig.put(USE_MODEL_ROUTER, true);
+
+            List<String> normalizedSkillNames =
+                    skillNames == null || skillNames.isEmpty()
+                            ? List.of()
+                            : new ArrayList<>(new LinkedHashSet<>(skillNames));
+            List<SkillSourceSpec> skillSources =
+                    skills != null && !skills.getSources().isEmpty()
+                            ? new ArrayList<>(skills.getSources())
+                            : List.of();
+            if (!normalizedSkillNames.isEmpty() || !skillSources.isEmpty()) {
+                Map<String, Object> binding = new LinkedHashMap<>();
+                binding.put(SKILLS_ARGUMENT, normalizedSkillNames);
+                binding.put(SKILLS_SOURCES_ARGUMENT, skillSources);
+                Map<String, Object> bindings = new LinkedHashMap<>();
+                bindings.put(DEFAULT_MODEL_ROUTER, binding);
+                actionConfig.put(ROUTER_SKILL_BINDINGS_CONFIG_KEY, bindings);
+            }
+        }
 
         if (builder.budget != null) actionConfig.put("budget", builder.budget);
         if (outputSchema != null) {
@@ -174,10 +238,12 @@ public class ReActAgent extends Agent {
                                     "The final response should be json format, and match the schema %s",
                                     jsonSchema));
             this.addResource(DEFAULT_SCHEMA_PROMPT, ResourceType.PROMPT, schemaPrompt);
-            this.addResource(
-                    DEFAULT_NATIVE_SCHEMA_PROMPT,
-                    ResourceType.PROMPT,
-                    Prompt.fromText(NATIVE_SCHEMA_PROMPT_PREFIX + jsonSchema));
+            if (modelRouter == null) {
+                this.addResource(
+                        DEFAULT_NATIVE_SCHEMA_PROMPT,
+                        ResourceType.PROMPT,
+                        Prompt.fromText(NATIVE_SCHEMA_PROMPT_PREFIX + jsonSchema));
+            }
             actionConfig.put("output_schema", outputSchema);
         }
 
@@ -197,6 +263,167 @@ public class ReActAgent extends Agent {
 
         if (builder.skills != null && !builder.skills.getSources().isEmpty()) {
             this.addResource(SKILLS_RESOURCE_NAME, ResourceType.SKILLS, builder.skills);
+        }
+    }
+
+    private static boolean isJavaRouterDescriptor(ResourceDescriptor descriptor) {
+        return !"python".equals(descriptor.getLanguage())
+                && descriptor.getClazz() != null
+                && JAVA_ROUTER_TARGETS.contains(descriptor.getClazz());
+    }
+
+    private static boolean isPythonRouterDescriptor(ResourceDescriptor descriptor) {
+        if (!"python".equals(descriptor.getLanguage())) {
+            return false;
+        }
+        String module = descriptor.getModule() == null ? "" : descriptor.getModule();
+        String clazz = descriptor.getClazz() == null ? "" : descriptor.getClazz();
+        return PYTHON_ROUTER_TARGETS.contains(module + ":" + clazz);
+    }
+
+    private static boolean isRouterDescriptor(ResourceDescriptor descriptor) {
+        return isJavaRouterDescriptor(descriptor) || isPythonRouterDescriptor(descriptor);
+    }
+
+    private static void validateModelRouterDescriptor(ResourceDescriptor descriptor) {
+        if ("python".equals(descriptor.getLanguage())) {
+            throw new IllegalArgumentException(
+                    "Model router in a Java ReActAgent must be a Java descriptor (got language"
+                            + " 'python').");
+        }
+        if (!isJavaRouterDescriptor(descriptor)) {
+            throw new IllegalArgumentException(
+                    String.format(
+                            "modelRouter must be built with ModelRouter.of(...).build(), got target"
+                                    + " '%s'.",
+                            descriptor.getClazz()));
+        }
+        Map<String, Object> args = descriptor.getInitialArguments();
+        if (args == null) {
+            throw new IllegalArgumentException(
+                    String.format(
+                            "ModelRouter declares no arguments; it needs at least '%s'.",
+                            ModelRouter.CANDIDATES_KEY));
+        }
+        Object typeTagValue = args.get(ModelRouter.STRATEGY_TYPE_KEY);
+        if (typeTagValue != null && !(typeTagValue instanceof String)) {
+            throw new IllegalArgumentException(
+                    String.format(
+                            "ModelRouter declares '%s' as %s; expected a strategy type tag string.",
+                            ModelRouter.STRATEGY_TYPE_KEY,
+                            typeTagValue.getClass().getSimpleName()));
+        }
+        String typeTag = (String) typeTagValue;
+
+        Object strategyArgsValue = args.get(ModelRouter.STRATEGY_ARGS_KEY);
+        if (strategyArgsValue != null && !(strategyArgsValue instanceof Map)) {
+            throw new IllegalArgumentException(
+                    String.format(
+                            "ModelRouter declares '%s' as %s; expected a map.",
+                            ModelRouter.STRATEGY_ARGS_KEY,
+                            strategyArgsValue.getClass().getSimpleName()));
+        }
+        Object executorClassValue = args.get(ModelRouter.STRATEGY_EXECUTOR_CLASS_KEY);
+        if (executorClassValue != null && !(executorClassValue instanceof String)) {
+            throw new IllegalArgumentException(
+                    String.format(
+                            "ModelRouter declares '%s' as %s; expected a class name string.",
+                            ModelRouter.STRATEGY_EXECUTOR_CLASS_KEY,
+                            executorClassValue.getClass().getSimpleName()));
+        }
+
+        Escalation escalation = Escalation.fromArguments("ModelRouter", args).orElse(null);
+        if (escalation != null) {
+            escalation.validate("ModelRouter");
+        }
+        if (typeTag == null && escalation == null) {
+            throw new IllegalArgumentException(
+                    String.format(
+                            "ModelRouter declares no routing strategy ('%s' missing from its"
+                                    + " descriptor) and no escalation tiers.",
+                            ModelRouter.STRATEGY_TYPE_KEY));
+        }
+
+        RoutingStrategy strategy;
+        if (typeTag == null) {
+            strategy = Strategies.rules(Collections.emptyMap());
+        } else {
+            @SuppressWarnings("unchecked")
+            Map<String, Object> strategyArgs =
+                    strategyArgsValue == null
+                            ? Collections.emptyMap()
+                            : (Map<String, Object>) strategyArgsValue;
+            strategy =
+                    RoutingStrategy.parse(
+                            RoutingStrategyType.fromTag(typeTag),
+                            strategyArgs,
+                            (String) executorClassValue);
+            strategy.validate();
+        }
+
+        Object rawCandidates = args.get(ModelRouter.CANDIDATES_KEY);
+        if (!(rawCandidates instanceof List)) {
+            String shape =
+                    rawCandidates == null ? "missing" : rawCandidates.getClass().getSimpleName();
+            throw new IllegalArgumentException(
+                    String.format(
+                            "ModelRouter declares '%s' as %s; expected a list of candidate names.",
+                            ModelRouter.CANDIDATES_KEY, shape));
+        }
+        List<?> candidates = (List<?>) rawCandidates;
+        RoutingCandidateValidator.validate(
+                "ModelRouter", candidates, args.get(ModelRouter.DEFAULT_MODEL_KEY));
+
+        @SuppressWarnings("unchecked")
+        List<String> candidateNames = (List<String>) candidates;
+        for (String candidateName : candidateNames) {
+            if (RESERVED_MODEL_NAMES.contains(candidateName)) {
+                throw new IllegalArgumentException(
+                        String.format(
+                                "Model router candidate name '%s' is reserved for internal"
+                                        + " ReActAgent resources.",
+                                candidateName));
+            }
+        }
+
+        if (escalation != null) {
+            escalation.requireTiersAreCandidates("ModelRouter", candidateNames);
+        }
+
+        Object candidateDescriptions = args.get(ModelRouter.CANDIDATE_DESCRIPTIONS_KEY);
+        if (candidateDescriptions != null && !(candidateDescriptions instanceof Map)) {
+            throw new IllegalArgumentException(
+                    String.format(
+                            "ModelRouter declares '%s' as %s; expected a map of candidate name to"
+                                    + " description.",
+                            ModelRouter.CANDIDATE_DESCRIPTIONS_KEY,
+                            candidateDescriptions.getClass().getSimpleName()));
+        }
+        if (candidateDescriptions != null) {
+            RoutingCandidateValidator.requireStringDescriptions(
+                    "ModelRouter", candidateNames, (Map<?, ?>) candidateDescriptions);
+        }
+
+        if (strategy.getType() == RoutingStrategyType.RULE_BASED) {
+            Object rawRules = strategy.getArguments().get(RoutingStrategy.ARG_RULES);
+            if (rawRules instanceof Map) {
+                Set<String> allowed = new LinkedHashSet<>(candidateNames);
+                for (Object ruleTarget : ((Map<?, ?>) rawRules).keySet()) {
+                    if (!allowed.contains(ruleTarget)) {
+                        throw new IllegalArgumentException(
+                                String.format(
+                                        "ModelRouter has a rule targeting '%s', which is not a"
+                                                + " declared candidate (%s).",
+                                        ruleTarget, candidateNames));
+                    }
+                }
+            }
+        } else if (strategy.getType() == RoutingStrategyType.DECISION_MODEL) {
+            RoutingCandidateValidator.requireDescriptionsForDecisionStrategy(
+                    "ModelRouter",
+                    strategy,
+                    candidateNames,
+                    candidateDescriptions == null ? null : (Map<?, ?>) candidateDescriptions);
         }
     }
 
@@ -397,8 +624,10 @@ public class ReActAgent extends Agent {
         }
 
         ReActLoopBudget budget = (ReActLoopBudget) ctx.getActionConfigValue("budget");
+        boolean useModelRouter = Boolean.TRUE.equals(ctx.getActionConfigValue(USE_MODEL_ROUTER));
+        String targetModel = useModelRouter ? DEFAULT_MODEL_ROUTER : DEFAULT_CHAT_MODEL;
         ctx.sendEvent(
-                new ChatRequestEvent(DEFAULT_CHAT_MODEL, inputMessages)
+                new ChatRequestEvent(targetModel, inputMessages)
                         .withOutputSchema(outputSchema)
                         .withBudget(budget));
     }
@@ -415,10 +644,15 @@ public class ReActAgent extends Agent {
     /**
      * Whether the default chat model enforces the schema through the provider. If so, the loop is
      * told the schema's fields without being asked for JSON, and the schema is applied on the final
-     * conversion. Any failure to answer, other than cancellation, keeps the JSON instruction: an
-     * infeasible NATIVE strategy is reported by the chat model call itself.
+     * conversion. When routing through a {@code ModelRouter}, returns {@code false} so the JSON
+     * instruction is kept during reasoning while each selected candidate still applies native
+     * finalization where supported. Any failure to answer, other than cancellation, keeps the JSON
+     * instruction: an infeasible NATIVE strategy is reported by the chat model call itself.
      */
     private static boolean appliesSchemaNatively(RunnerContext ctx, Object outputSchema) {
+        if (Boolean.TRUE.equals(ctx.getActionConfigValue(USE_MODEL_ROUTER))) {
+            return false;
+        }
         try {
             Resource chatModel = ctx.getResource(DEFAULT_CHAT_MODEL, ResourceType.CHAT_MODEL);
             return chatModel instanceof BaseChatModelSetup
@@ -473,15 +707,18 @@ public class ReActAgent extends Agent {
 
     /** Named configuration for a ReAct agent and the budget of each loop it starts. */
     public static final class Builder {
-        private final ResourceDescriptor chatModel;
+        @Nullable private final ResourceDescriptor chatModel;
+        @Nullable private final ResourceDescriptor modelRouter;
         @Nullable private Prompt prompt;
         @Nullable private Object outputSchema;
         @Nullable private List<String> skillNames;
         @Nullable private Skills skills;
         @Nullable private ReActLoopBudget budget;
 
-        private Builder(ResourceDescriptor chatModel) {
-            this.chatModel = Objects.requireNonNull(chatModel, "chatModel");
+        private Builder(
+                @Nullable ResourceDescriptor chatModel, @Nullable ResourceDescriptor modelRouter) {
+            this.chatModel = chatModel;
+            this.modelRouter = modelRouter;
         }
 
         /**
@@ -503,7 +740,7 @@ public class ReActAgent extends Agent {
         }
 
         /**
-         * Adds skill names after those declared by the model descriptor, keeping the first
+         * Adds skill names after those declared by the model descriptor(s), keeping the first
          * occurrence of each name. Null or empty adds nothing. Referenced skills must be registered
          * on the agent or its environment.
          */
@@ -514,7 +751,8 @@ public class ReActAgent extends Agent {
 
         /**
          * Registers the supplied skill sources on the agent and exposes all their skills to the
-         * model, alongside any explicit skill names. Null or empty adds nothing.
+         * model (or router candidates), alongside any explicit skill names. Null or empty adds
+         * nothing.
          */
         public Builder skills(@Nullable Skills skills) {
             this.skills = skills;
