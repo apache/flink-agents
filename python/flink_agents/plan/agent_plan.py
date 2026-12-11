@@ -24,7 +24,7 @@ from flink_agents.api.decorators import ActionDeclaration
 from flink_agents.api.function import Function as ApiFunction
 from flink_agents.api.function import JavaFunction as ApiJavaFunction
 from flink_agents.api.function import PythonFunction as ApiPythonFunction
-from flink_agents.api.hooks import Hook, HookBinding, ToolHookPoint, _is_declared_hook
+from flink_agents.api.hooks import Hook, HookBinding, ToolHookPoint
 from flink_agents.api.resource import (
     ResourceDescriptor,
     ResourceName,
@@ -45,6 +45,7 @@ from flink_agents.plan.actions.decision_model_action import DECISION_MODEL_ACTIO
 from flink_agents.plan.actions.tool_call_action import TOOL_CALL_ACTION
 from flink_agents.plan.configuration import AgentConfiguration
 from flink_agents.plan.function import JavaFunction, PythonFunction
+from flink_agents.plan.hooks import _is_declared_hook
 from flink_agents.plan.resource_provider import (
     JavaResourceProvider,
     JavaSerializableResourceProvider,

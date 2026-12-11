@@ -18,6 +18,7 @@
 
 package org.apache.flink.agents.api.hooks;
 
+import org.apache.flink.agents.api.tools.ToolParameters;
 import org.apache.flink.agents.api.tools.ToolResponse;
 
 import javax.annotation.Nullable;
@@ -29,7 +30,8 @@ public interface ToolHookContext extends HookContext {
     @Nullable
     ToolResponse getResult();
 
-    ToolHookContext withRequest(ToolCallRequest request);
+    /** Replace all arguments before execution, preserving the target tool. */
+    ToolHookContext withArguments(ToolParameters arguments);
 
     ToolHookContext withResult(ToolResponse result);
 

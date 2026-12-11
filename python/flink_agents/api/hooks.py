@@ -20,7 +20,7 @@
 import inspect
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass
 from typing import Any, Callable, TypeVar, get_type_hints
 
 from pydantic import BaseModel, field_validator
@@ -31,13 +31,7 @@ from flink_agents.api.function import (
 )
 from flink_agents.api.resource import ResourceType, SerializableResource
 from flink_agents.api.stability import internal
-
-
-def _is_declared_hook(member: object) -> bool:
-    return hasattr(member, "_is_hook") or (
-        isinstance(member, staticmethod | classmethod)
-        and hasattr(member.__func__, "_is_hook")
-    )
+from flink_agents.api.tools.tool_response import ToolResponse
 
 
 class HookContext:
@@ -61,9 +55,9 @@ class HookExecutionError(RuntimeError):
 
 @dataclass(frozen=True)
 class ToolCallRequest:
-    """Arguments supplied to a named tool."""
+    """Arguments and the tool's own name, or None for an unnamed tool."""
 
-    tool_name: str
+    tool_name: str | None
     args: tuple[Any, ...]
     kwargs: Mapping[str, Any]
 
@@ -72,50 +66,27 @@ class ToolHookContext(HookContext, ABC):
     """Framework-provided context for a single tool call."""
 
     request: ToolCallRequest
-    result: Any
+    result: ToolResponse | None
 
     @abstractmethod
-    def with_request(self, request: ToolCallRequest) -> "ToolHookContext":
-        """Continue with the supplied arguments."""
+    def with_arguments(
+        self,
+        *,
+        args: tuple[Any, ...] = (),
+        kwargs: Mapping[str, Any] | None = None,
+    ) -> "ToolHookContext":
+        """Replace all arguments before execution, preserving the target tool.
+
+        Omitted positional or keyword arguments become empty.
+        """
 
     @abstractmethod
-    def with_result(self, result: Any) -> "ToolHookContext":
-        """Supply a result or replace the current result."""
+    def with_result(self, result: ToolResponse) -> "ToolHookContext":
+        """Supply or replace a response; None represents no result and is rejected."""
 
     @abstractmethod
     def reject(self, reason: str) -> "ToolHookContext":
         """Stop this call before the tool executes."""
-
-
-@dataclass(frozen=True)
-class _ToolHookContext(ToolHookContext):
-    """The effective request and result of one tool call."""
-
-    request: ToolCallRequest
-    result: Any = None
-    _has_result: bool = field(default=False, repr=False)
-    _rejection: str | None = field(default=None, repr=False)
-
-    def with_request(self, request: ToolCallRequest) -> "ToolHookContext":
-        """Continue with the supplied arguments."""
-        if self._has_result or request.tool_name != self.request.tool_name:
-            msg = "Can only replace the request before calling the same tool"
-            raise ValueError(msg)
-        return replace(self, request=request, _rejection=None)
-
-    def with_result(self, result: Any) -> "ToolHookContext":
-        """Supply a result or replace the current result."""
-        return replace(self, result=result, _has_result=True, _rejection=None)
-
-    def reject(self, reason: str) -> "ToolHookContext":
-        """Stop this call before the tool executes."""
-        if self._has_result:
-            msg = "Cannot reject a completed tool call"
-            raise ValueError(msg)
-        if not isinstance(reason, str):
-            msg = "Tool call rejection reason must be a string"
-            raise TypeError(msg)
-        return replace(self, _rejection=reason)
 
 
 _Context = TypeVar("_Context", bound=HookContext)

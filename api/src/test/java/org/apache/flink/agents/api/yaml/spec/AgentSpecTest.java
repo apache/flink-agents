@@ -22,6 +22,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import org.apache.flink.agents.api.hooks.HookContext;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.List;
 
@@ -30,27 +32,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 class AgentSpecTest {
     private static final ObjectMapper M = new ObjectMapper(new YAMLFactory());
 
-    @Test
-    void originalConstructorAndResourceAccessorsRemainUsable() {
-        List<ToolSpec> tools = List.of();
-        List<DescriptorSpec> setups = List.of();
-        AgentSpec spec =
-                new AgentSpec(
-                        "agent", null, null, tools, null, null, null, setups, null, null, null,
-                        null, null, null, null, null, null, null, null);
-        List<ToolSpec> declaredTools = spec.getTools();
-        List<DescriptorSpec> declaredSetups = spec.getChatModelSetups();
-        assertThat(declaredTools).isEmpty();
-        assertThat(declaredSetups).isEmpty();
-        assertThat(spec.getHooks()).isEmpty();
-    }
-
-    @Test
-    void minimalAgentParses() throws Exception {
-        AgentSpec spec = M.readValue("name: a\n", AgentSpec.class);
+    @ParameterizedTest
+    @ValueSource(strings = {"", "hooks: null\n", "hooks: []\n"})
+    void minimalAgentParses(String hooks) throws Exception {
+        AgentSpec spec = M.readValue("name: a\n" + hooks, AgentSpec.class);
         assertThat(spec.getName()).isEqualTo("a");
         assertThat(spec.getActions()).isEmpty();
         assertThat(spec.getTools()).isEmpty();
+        assertThat(spec.getHooks()).isEmpty();
+        assertThat(spec.getChatModelSetups()).isEmpty();
         assertThat(spec.getChatModelConnections()).isEmpty();
     }
 

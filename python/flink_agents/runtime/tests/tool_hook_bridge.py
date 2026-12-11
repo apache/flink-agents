@@ -17,7 +17,6 @@
 #################################################################################
 """Deterministic tool hook functions for the embedded interpreter test."""
 
-from dataclasses import replace
 from typing import Any
 from unittest.mock import patch
 
@@ -25,11 +24,15 @@ from flink_agents.api.agents.agent import Agent
 from flink_agents.api.function import JavaFunction
 from flink_agents.api.hooks import Hook, ToolHookContext, ToolHookPoint
 from flink_agents.api.resource import ResourceType
-from flink_agents.api.tools.tool import Tool
+from flink_agents.api.tools.tool import Tool, ToolType
 from flink_agents.api.tools.tool_response import ToolResponse
 from flink_agents.plan.agent_plan import AgentPlan
 from flink_agents.plan.configuration import AgentConfiguration
+from flink_agents.plan.tools.hooked_tool import HookedTool
 from flink_agents.runtime.resource_cache import ResourceCache
+from flink_agents.runtime.tool_hooks import java_tool_hook
+
+_JAVA_TOOL_HOOK_CONTEXT = "org.apache.flink.agents.api.hooks.ToolHookContext"
 
 
 def echo(value: str, options: dict[str, str]) -> Any:
@@ -42,20 +45,40 @@ def raw_echo(value: str, options: dict[str, str]) -> str:
     return value
 
 
+def run_unnamed_tool_hooks(adapter, class_name: str) -> str:
+    class UnnamedTool(Tool):
+        def tool_type(self) -> ToolType:
+            return ToolType.FUNCTION
+
+        def call(self, value: str) -> str:
+            return value
+
+    delegate = UnnamedTool()
+    fn = JavaFunction(
+        qualname=class_name,
+        method_name="unnamedJava",
+        parameter_types=[_JAVA_TOOL_HOOK_CONTEXT],
+    )
+    hook = java_tool_hook(adapter, fn, delegate)
+    return HookedTool(delegate, (hook,), (hook,)).call(value="ok").get_text()
+
+
 def prepare_python(ctx: ToolHookContext) -> ToolHookContext:
     kwargs = ctx.request.kwargs
     value = kwargs["value"]
     if value == "deny":
         return ctx.reject("blocked")
     if value == "none":
-        return ctx.with_result(None)
+        return ctx.with_result(ToolResponse.text("null"))
     if value != "skip":
         kwargs["value"] = "updated"
         kwargs["options"]["label"] = "edited"
-        return ctx.with_result("cached") if value == "cached" else ctx
-    return ctx.with_request(
-        replace(ctx.request, kwargs={"value": "updated"})
-    ).with_result("cached")
+        return (
+            ctx.with_result(ToolResponse.text("cached")) if value == "cached" else ctx
+        )
+    return ctx.with_arguments(
+        args=ctx.request.args, kwargs={"value": "updated"}
+    ).with_result(ToolResponse.text("cached"))
 
 
 def append_python(ctx: ToolHookContext) -> ToolHookContext:
@@ -63,14 +86,9 @@ def append_python(ctx: ToolHookContext) -> ToolHookContext:
     ctx.request.kwargs["value"] = "changed"
     if "options" in ctx.request.kwargs:
         ctx.request.kwargs["options"]["label"] = "first"
-    return ctx.with_result(ctx.result.get_text() + "-" + value + "-python")
-
-
-def invalid_mixed_post(ctx: ToolHookContext) -> ToolHookContext:
-    assert ctx.result.get_text() != "cached", (
-        "invalid pre-hook result reached post-hook"
+    return ctx.with_result(
+        ToolResponse.text(ctx.result.get_text() + "-" + value + "-python")
     )
-    return append_python(ctx)
 
 
 def record_python(ctx: ToolHookContext) -> ToolHookContext:
@@ -93,7 +111,7 @@ def run_java_tool_hooks(adapter, class_name: str, value: str) -> str:
     fn = JavaFunction(
         qualname=class_name,
         method_name="appendJava",
-        parameter_types=["org.apache.flink.agents.api.hooks.ToolHookContext"],
+        parameter_types=[_JAVA_TOOL_HOOK_CONTEXT],
     )
     agent.add_resource(
         "prepare",
