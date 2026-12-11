@@ -61,7 +61,10 @@ class PythonResourceProviderTest {
         PythonResourceAdapter adapter = mock(PythonResourceAdapter.class);
         PyObject pythonResource = mock(PyObject.class);
         ResourceDescriptor descriptor =
-                new PythonResourceDescriptor("example.module", "ExampleModel", Map.of());
+                new PythonResourceDescriptor(
+                        "example.module",
+                        "ExampleModel",
+                        type == ResourceType.CHAT_MODEL ? Map.of("connection", "test") : Map.of());
         PythonResourceProvider provider = new PythonResourceProvider("model", type, descriptor);
         provider.setPythonResourceAdapter(adapter);
         ResourceContext context = mock(ResourceContext.class);
@@ -115,7 +118,7 @@ class PythonResourceProviderTest {
         assertThat(failure)
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage(
-                        "Unknown structured output strategy 'invalid'. Expected one of: AUTO, NATIVE, PROMPT.");
+                        "structured_output_strategy: Expected one of [AUTO, NATIVE, PROMPT], got 'invalid'");
         verify(pythonResource).close();
     }
 
@@ -135,7 +138,7 @@ class PythonResourceProviderTest {
         assertThat(failure)
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage(
-                        "Unknown structured output strategy 'invalid'. Expected one of: AUTO, NATIVE, PROMPT.");
+                        "structured_output_strategy: Expected one of [AUTO, NATIVE, PROMPT], got 'invalid'");
         assertThat(failure.getSuppressed()).containsExactly(closeFailure);
         verify(pythonResource).close();
     }
@@ -146,7 +149,7 @@ class PythonResourceProviderTest {
                 new PythonResourceDescriptor(
                         "example.module",
                         "ExampleModel",
-                        Map.of("structured_output_strategy", "invalid"));
+                        Map.of("connection", "test", "structured_output_strategy", "invalid"));
         PythonResourceProvider provider =
                 new PythonResourceProvider("model", ResourceType.CHAT_MODEL, descriptor);
         provider.setPythonResourceAdapter(adapter);

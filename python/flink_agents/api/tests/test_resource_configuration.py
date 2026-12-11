@@ -61,6 +61,17 @@ def test_rejects_invalid_values_before_reading(value: object) -> None:
         Options.from_arguments({"host": "demo", "count": value})
 
 
+def test_subclass_resolves_inherited_and_own_options() -> None:
+    class ExtendedOptions(Options):
+        EXTRA = ResourceOption("extra", str)
+
+    configuration = ExtendedOptions.from_arguments({"host": "demo", "extra": "new"})
+    assert isinstance(configuration, ExtendedOptions)
+    assert configuration.get(Options.HOST) == "demo"
+    assert configuration.get(Options.COUNT) == 2
+    assert configuration.get(ExtendedOptions.EXTRA) == "new"
+
+
 def test_checks_missing_unknown_and_duplicate_keys() -> None:
     with pytest.raises(ValidationError, match="host"):
         Options.from_arguments({})

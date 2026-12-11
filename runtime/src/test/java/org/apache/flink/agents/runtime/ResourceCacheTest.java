@@ -142,6 +142,7 @@ public class ResourceCacheTest {
         @ChatModelSetup
         public static ResourceDescriptor chatModel() {
             return ResourceDescriptor.Builder.newBuilder(TestChatModel.class.getName())
+                    .addInitialArgument("connection", "test")
                     .addInitialArgument("model", "test-model")
                     .build();
         }
@@ -150,7 +151,9 @@ public class ResourceCacheTest {
 
         @ChatModelSetup
         public static ResourceDescriptor pythonChatModel() {
-            return PythonResourceDescriptor.Builder.newBuilder("test.module.TestClazz").build();
+            return PythonResourceDescriptor.Builder.newBuilder("test.module.TestClazz")
+                    .addInitialArgument("connection", "test")
+                    .build();
         }
 
         @org.apache.flink.agents.api.annotation.Action(EventType.InputEvent)

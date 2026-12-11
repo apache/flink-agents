@@ -49,7 +49,8 @@ class AzureOpenAIChatModelSetupTest {
             new ObjectMapper().enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION);
 
     private static ResourceDescriptor.Builder descriptorBuilder() {
-        return ResourceDescriptor.Builder.newBuilder(AzureOpenAIChatModelSetup.class.getName());
+        return ResourceDescriptor.Builder.newBuilder(AzureOpenAIChatModelSetup.class.getName())
+                .addInitialArgument("connection", "test");
     }
 
     private static ResourceDescriptor.Builder chatDescriptor() {

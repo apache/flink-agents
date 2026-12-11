@@ -251,6 +251,7 @@ public class ChatCallTest {
                 "model",
                 ResourceType.CHAT_MODEL,
                 ResourceDescriptor.Builder.newBuilder(Model.class.getName())
+                        .addInitialArgument("connection", "test")
                         .addInitialArgument("tools", List.of("echo"))
                         .build());
         agent.addResource(
@@ -547,6 +548,7 @@ public class ChatCallTest {
                 "model",
                 ResourceType.CHAT_MODEL,
                 ResourceDescriptor.Builder.newBuilder(Model.class.getName())
+                        .addInitialArgument("connection", "test")
                         .addInitialArgument("tools", List.of("echo"))
                         .build());
         child.addResource(

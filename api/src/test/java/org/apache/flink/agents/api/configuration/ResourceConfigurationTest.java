@@ -70,6 +70,15 @@ class ResourceConfigurationTest {
         }
     }
 
+    private static class ExtendedOptions extends Options {
+        public static final ResourceOption<String> EXTRA =
+                ResourceOption.builder("extra", String.class).build();
+
+        ExtendedOptions(Map<String, Object> arguments) {
+            super(arguments);
+        }
+    }
+
     private static class Duplicate extends Options {
         public static final ResourceOption<String> OTHER =
                 ResourceOption.builder("host", String.class).build();
@@ -77,6 +86,14 @@ class ResourceConfigurationTest {
         Duplicate() {
             super(Map.of());
         }
+    }
+
+    @Test
+    void subclassResolvesInheritedAndOwnOptions() {
+        ExtendedOptions configuration = new ExtendedOptions(Map.of("host", "demo", "extra", "new"));
+        assertThat(configuration.get(Options.HOST)).isEqualTo("demo");
+        assertThat(configuration.get(Options.COUNT)).isEqualTo(2L);
+        assertThat(configuration.get(ExtendedOptions.EXTRA)).isEqualTo("new");
     }
 
     @Test
@@ -101,7 +118,7 @@ class ResourceConfigurationTest {
                 .isThrownBy(() -> new Options(Map.of()))
                 .withMessageContaining("host");
         assertThatIllegalArgumentException()
-                .isThrownBy(() -> new Options(Map.of("typo", 3)))
+                .isThrownBy(() -> new Options(Map.of("host", "demo", "typo", 3)))
                 .withMessageContaining("typo");
         Map<String, Object> args = new HashMap<>(Map.of("host", "demo"));
         for (Object value :
