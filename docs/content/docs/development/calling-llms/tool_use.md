@@ -384,6 +384,9 @@ In an agent declaration, use `@tool(pre_hooks=[...], post_hooks=[...])` in
 Python or `@Tool(preHooks = {...}, postHooks = {...})` in Java. The following examples bind registered
 hooks to a tool by name using the built-in tool hook points.
 
+Bindings use the registered resource name; the hook context reports the tool's
+own name, or `null`/`None` if it has none.
+
 {{< tabs "Bind Tool Hooks" >}}
 {{< tab "Python" >}}
 ```python
@@ -412,18 +415,19 @@ agent.addHooks(ResourceType.TOOL, "search", ToolHookPoint.POST_CALL, List.of("re
 {{< /tabs >}}
 
 A pre-hook receives the arguments that will be passed to the tool. It can
-replace the request, supply a result directly, or reject the call. A supplied
-result goes through the post-hooks. A rejection skips all remaining hooks.
+replace the arguments, supply a result directly, or reject the call. The target
+tool remains fixed. A supplied result goes through the post-hooks. A rejection
+skips all remaining hooks.
 Tools with post-hooks require JSON-compatible arguments. Each post-hook receives
 a copy of the effective request. Only result updates are passed to the next hook.
 Each stage runs in binding order.
 When a child agent adds hooks to an inherited tool, the parent hooks run first
 in each stage.
 
-When a Python tool has any Java pre- or post-hook, its result must be a
-`ToolResponse`. This also applies to results supplied or replaced by Python
-hooks in the same chain. The runtime checks the actual value when it becomes
-available, including when a pre-hook skips the tool.
+In both languages, the context result is a `ToolResponse`, or `null`/`None` before
+a result is available. In Python, a direct tool call preserves the tool's original
+result unless a pre-hook supplies a result or a post-hook runs. In either case,
+the final result is a `ToolResponse`.
 
 These bindings also apply to direct calls on a tool obtained from the runner
 context. For ordinary tools, replaying a completed durable call in the built-in

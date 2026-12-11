@@ -19,7 +19,6 @@
 package org.apache.flink.agents.api.hooks;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
-import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
@@ -34,7 +33,6 @@ import java.lang.reflect.Modifier;
 import java.util.Objects;
 
 /** A named function that transforms a hook context. */
-@JsonIgnoreProperties({"resourceContext", "resourceType"})
 public final class Hook extends SerializableResource {
     private final Function func;
 

@@ -29,12 +29,13 @@ from flink_agents.api.hooks import (
     HookExecutionError,
     ToolCallRequest,
     ToolHookContext,
-    _ToolHookContext,
 )
 from flink_agents.api.metric_group import MetricGroup
 from flink_agents.api.tools.tool import Tool, ToolType
 from flink_agents.api.tools.tool_response import ToolResponse
+from flink_agents.plan.actions.tool_result_utils import to_tool_response
 from flink_agents.plan.exceptions import raise_if_framework_fault_or_cancellation
+from flink_agents.plan.hooks import _ToolHookContext
 
 _JSON_ARGUMENTS = TypeAdapter(
     dict[str, JsonValue],
@@ -48,26 +49,20 @@ class HookedTool(Tool):
     _delegate: Tool
     _pre: tuple
     _post: tuple
-    _target: str
 
     def __init__(
         self,
-        name: str,
         delegate: Tool,
         pre: tuple,
         post: tuple,
-        *,
-        requires_tool_response: bool = False,
     ) -> None:
         """Create a view without taking ownership of the delegate."""
         super().__init__(
             metadata=delegate.metadata, resource_context=delegate.resource_context
         )
-        self._target = name
         self._delegate = delegate
         self._pre = pre
         self._post = post
-        self._requires_tool_response = requires_tool_response
 
     @override
     def tool_type(self) -> ToolType:
@@ -120,11 +115,15 @@ class HookedTool(Tool):
             not isinstance(updated, ToolHookContext)
             or not isinstance(updated.request, ToolCallRequest)
             or updated.request.tool_name != context.request.tool_name
+            or (
+                updated.result is not None
+                and not isinstance(updated.result, ToolResponse)
+            )
         ):
             msg = "Hook returned an invalid tool context"
             raise HookExecutionError(msg)
-        if context._has_result and (
-            not updated._has_result
+        if context.result is not None and (
+            updated.result is None
             or updated.request is not context.request
             or updated._rejection is not None
         ):
@@ -132,12 +131,13 @@ class HookedTool(Tool):
             raise HookExecutionError(msg)
 
     def _before(self, args: tuple, kwargs: dict) -> ToolHookContext:
-        context = _ToolHookContext(ToolCallRequest(self._target, args, kwargs))
+        name = self.name if self.metadata is not None else None
+        context = _ToolHookContext(ToolCallRequest(name, args, kwargs))
         for hook in self._pre:
             context = self._apply(hook, context)
             if context._rejection is not None:
                 raise CallRejectedError(context._rejection)
-            if context._has_result:
+            if context.result is not None:
                 break
         return context
 
@@ -151,23 +151,19 @@ class HookedTool(Tool):
                 {"args": list(request.args), "kwargs": dict(request.kwargs)}
             )
         except ValidationError as error:
-            msg = (
-                f"Tool {self._target!r} requires JSON arguments for post-hooks: {error}"
-            )
+            msg = f"Tool {request.tool_name!r} requires JSON arguments for post-hooks: {error}"
             raise ValueError(msg) from error
         return ToolCallRequest(
             request.tool_name, tuple(values["args"]), values["kwargs"]
         )
 
     def _after(self, snapshot: ToolCallRequest | None, result: Any) -> Any:
-        if self._requires_tool_response:
-            require_tool_response(self._target, result)
-        if snapshot is not None:
-            for hook in self._post:
-                context = _ToolHookContext(deepcopy(snapshot)).with_result(result)
-                result = self._apply(hook, context).result
-                if self._requires_tool_response:
-                    require_tool_response(self._target, result)
+        if snapshot is None:
+            return result
+        result = to_tool_response(result)
+        for hook in self._post:
+            context = _ToolHookContext(deepcopy(snapshot)).with_result(result)
+            result = self._apply(hook, context).result
         return result
 
     @override
@@ -175,18 +171,8 @@ class HookedTool(Tool):
         context = self._before(args, kwargs)
         snapshot = self._snapshot_for_post_hooks(context.request)
         result = context.result
-        if not context._has_result:
+        if result is None:
             result = self._delegate.call(
                 *context.request.args, **context.request.kwargs
             )
         return self._after(snapshot, result)
-
-
-def require_tool_response(target: str, result: Any) -> None:
-    """Check a Python result before passing it through a Java-bound hook chain."""
-    if not isinstance(result, ToolResponse):
-        msg = (
-            f"Tool {target!r} has a Java hook and requires a ToolResponse result, "
-            f"got {type(result).__name__}"
-        )
-        raise TypeError(msg)

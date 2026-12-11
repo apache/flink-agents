@@ -61,7 +61,7 @@ import java.util.Objects;
  *                 .build());
  * }</pre>
  */
-@JsonIgnoreProperties({"resourceContext", "toolType"})
+@JsonIgnoreProperties({"toolType"})
 public class VectorStoreSearchTool extends Tool {
 
     static final String NO_RESULTS_MESSAGE = "No relevant documents found.";

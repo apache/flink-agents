@@ -42,7 +42,7 @@ class AsyncHookedTool(HookedTool, AsyncTool):
     ) -> AsyncFuture:
         context = self._before((), kwargs)
         snapshot = self._snapshot_for_post_hooks(context.request)
-        if context._has_result:
+        if context.result is not None:
             completed = SchedulableFuture(ctx)
             completed._complete(Outcome.success(self._after(snapshot, context.result)))
             return completed
@@ -52,6 +52,8 @@ class AsyncHookedTool(HookedTool, AsyncTool):
         future = await self.delegate.call_async(
             ctx, call_context, **context.request.kwargs
         )
+        if snapshot is None:
+            return future
         return map_future(future, lambda result: self._after(snapshot, result))
 
 

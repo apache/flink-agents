@@ -27,9 +27,7 @@ import org.apache.flink.agents.api.tools.Tool;
 import org.apache.flink.agents.api.tools.ToolParameters;
 import org.apache.flink.agents.api.tools.ToolResponse;
 import org.apache.flink.agents.api.tools.ToolType;
-import org.apache.flink.agents.plan.PythonFunction;
 import org.apache.flink.agents.plan.exceptions.UncapturableException;
-import org.apache.flink.agents.plan.resource.python.PythonMCPTool;
 import org.apache.flink.agents.plan.utils.CancellationUtils;
 
 import java.util.List;
@@ -38,43 +36,19 @@ import java.util.function.UnaryOperator;
 
 /** A non-owning view of a tool and its effective hook chain in one agent scope. */
 public class HookedTool extends Tool {
-    /** A cross-language hook checks Python-produced results before encoding them for Java. */
-    @FunctionalInterface
-    public interface PythonHook extends UnaryOperator<ToolHookContext> {
-        ToolHookContext apply(ToolHookContext context, boolean requireToolResponse);
-
-        @Override
-        default ToolHookContext apply(ToolHookContext context) {
-            return apply(context, false);
-        }
-    }
-
     protected final Tool delegate;
-    private final boolean requirePythonToolResponse;
-    private final String target;
     private final List<UnaryOperator<ToolHookContext>> pre;
     private final List<UnaryOperator<ToolHookContext>> post;
 
     public HookedTool(
-            String target,
             Tool delegate,
             List<UnaryOperator<ToolHookContext>> pre,
             List<UnaryOperator<ToolHookContext>> post) {
         super(delegate.getMetadata());
         this.resourceContext = delegate.getResourceContext();
-        this.target = target;
         this.delegate = delegate;
         this.pre = List.copyOf(pre);
         this.post = List.copyOf(post);
-        boolean pythonTool =
-                delegate instanceof PythonMCPTool
-                        || (delegate instanceof FunctionTool
-                                && ((FunctionTool) delegate).getFunction()
-                                        instanceof PythonFunction);
-        this.requirePythonToolResponse =
-                pythonTool
-                        && (pre.stream().anyMatch(h -> !(h instanceof PythonHook))
-                                || post.stream().anyMatch(h -> !(h instanceof PythonHook)));
     }
 
     public Tool getDelegate() {
@@ -100,7 +74,7 @@ public class HookedTool extends Tool {
     }
 
     protected ToolHookContext before(ToolParameters params) {
-        ToolHookContext ctx = new Context(ToolCallRequest.of(target, params), null, null);
+        ToolHookContext ctx = new Context(ToolCallRequest.of(getName(), params), null, null);
         for (UnaryOperator<ToolHookContext> hook : pre) {
             ctx = apply(hook, ctx);
             if (ctx instanceof Context && ((Context) ctx).rejection != null) {
@@ -133,10 +107,6 @@ public class HookedTool extends Tool {
 
     private ToolHookContext apply(UnaryOperator<ToolHookContext> hook, ToolHookContext ctx) {
         try {
-            if (hook instanceof PythonHook) {
-                // Request identity can only be validated on the side that executes the hook.
-                return ((PythonHook) hook).apply(ctx, requirePythonToolResponse);
-            }
             ToolHookContext next = hook.apply(ctx);
             validateOutput(ctx, next);
             return next;
@@ -145,14 +115,14 @@ public class HookedTool extends Tool {
             if (CancellationUtils.isCancellation(ex)) {
                 throw ex;
             }
-            throw new HookExecutionException("Hook failed for tool " + target, ex);
+            throw new HookExecutionException("Hook failed for tool " + getName(), ex);
         }
     }
 
     public static void validateOutput(ToolHookContext ctx, ToolHookContext next) {
         if (next == null
                 || next.getRequest() == null
-                || !ctx.getRequest().getToolName().equals(next.getRequest().getToolName())
+                || !Objects.equals(ctx.getRequest().getToolName(), next.getRequest().getToolName())
                 || (ctx.getResult() != null
                         && (next.getRequest() != ctx.getRequest() || next.getResult() == null))) {
             throw new IllegalArgumentException("Invalid hook result");
@@ -166,13 +136,7 @@ public class HookedTool extends Tool {
         ToolResponse result = ctx.getResult();
         if (result == null) {
             ToolParameters parameters = ctx.getRequest().getParameters();
-            if (requirePythonToolResponse && delegate instanceof FunctionTool) {
-                result = ((FunctionTool) delegate).call(parameters, target);
-            } else if (requirePythonToolResponse && delegate instanceof PythonMCPTool) {
-                result = ((PythonMCPTool) delegate).call(parameters, target);
-            } else {
-                result = delegate.call(parameters);
-            }
+            result = delegate.call(parameters);
         }
         return after(snapshot, result);
     }
@@ -203,12 +167,12 @@ public class HookedTool extends Tool {
         }
 
         @Override
-        public ToolHookContext withRequest(ToolCallRequest next) {
-            if (result != null || !request.getToolName().equals(next.getToolName())) {
+        public ToolHookContext withArguments(ToolParameters arguments) {
+            if (result != null) {
                 throw new IllegalArgumentException(
-                        "Can only replace the request before calling the same tool");
+                        "Can only replace arguments before calling the tool");
             }
-            return new Context(next, null, null);
+            return new Context(ToolCallRequest.of(request.getToolName(), arguments), null, null);
         }
 
         @Override

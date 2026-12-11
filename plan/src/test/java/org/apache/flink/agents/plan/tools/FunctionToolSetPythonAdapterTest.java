@@ -33,7 +33,6 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -124,7 +123,7 @@ class FunctionToolSetPythonAdapterTest {
         PythonFunction function = new PythonFunction("pkg.mod", "notify");
         FunctionTool tool = new FunctionTool(PYTHON_TOOL_METADATA, function);
         PythonResourceAdapter adapter = pythonAdapter();
-        when(adapter.invokePythonTool(eq("pkg.mod"), eq("notify"), eq(Map.of("id", "1")), isNull()))
+        when(adapter.invokePythonTool(eq("pkg.mod"), eq("notify"), eq(Map.of("id", "1"))))
                 .thenReturn(
                         Map.of(
                                 "__flink_agents_tool_result__", "response",
@@ -147,7 +146,7 @@ class FunctionToolSetPythonAdapterTest {
         PythonFunction function = new PythonFunction("pkg.mod", "notify");
         FunctionTool tool = new FunctionTool(PYTHON_TOOL_METADATA, function);
         PythonResourceAdapter adapter = pythonAdapter();
-        when(adapter.invokePythonTool(eq("pkg.mod"), eq("notify"), eq(Map.of("id", "1")), isNull()))
+        when(adapter.invokePythonTool(eq("pkg.mod"), eq("notify"), eq(Map.of("id", "1"))))
                 .thenReturn(
                         Map.of(
                                 "__flink_agents_tool_result__",
@@ -177,7 +176,7 @@ class FunctionToolSetPythonAdapterTest {
         PythonResourceAdapter adapter = pythonAdapter();
         Map<String, Object> rawResult =
                 Map.of("__flink_agents_tool_result__", "response", "value", "raw");
-        when(adapter.invokePythonTool(eq("pkg.mod"), eq("notify"), eq(Map.of("id", "1")), isNull()))
+        when(adapter.invokePythonTool(eq("pkg.mod"), eq("notify"), eq(Map.of("id", "1"))))
                 .thenReturn(Map.of("__flink_agents_tool_result__", "raw", "result", rawResult));
         tool.setPythonResourceAdapter(adapter);
 

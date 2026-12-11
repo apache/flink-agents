@@ -27,7 +27,6 @@ import org.apache.flink.agents.api.annotation.ToolParam;
 import org.apache.flink.agents.api.context.RunnerContext;
 import org.apache.flink.agents.api.function.PythonFunction;
 import org.apache.flink.agents.api.hooks.Hook;
-import org.apache.flink.agents.api.hooks.ToolCallRequest;
 import org.apache.flink.agents.api.hooks.ToolHookContext;
 import org.apache.flink.agents.api.hooks.ToolHookPoint;
 import org.apache.flink.agents.api.resource.ResourceType;
@@ -82,8 +81,7 @@ public class ToolHookBridgeTest {
             options.put("label", "edited");
             return "cached".equals(value) ? ctx.withResult(ToolResponse.text("cached")) : ctx;
         }
-        return ctx.withRequest(
-                        ToolCallRequest.of("echo", new ToolParameters(Map.of("value", "updated"))))
+        return ctx.withArguments(new ToolParameters(Map.of("value", "updated")))
                 .withResult(ToolResponse.text("cached"));
     }
 
@@ -115,6 +113,14 @@ public class ToolHookBridgeTest {
         ToolResponse result =
                 tool.call(parameters((String) InputEvent.fromEvent(event).getInput()));
         ctx.sendEvent(new OutputEvent(result.getText()));
+    }
+
+    public static ToolHookContext unnamedJava(ToolHookContext ctx) {
+        assertThat(ctx.getRequest().getToolName()).isNull();
+        if (ctx.getResult() == null) {
+            return ctx.withArguments(new ToolParameters(Map.of("value", "updated")));
+        }
+        return ctx.withResult(ToolResponse.text(ctx.getResult().getText() + "-java"));
     }
 
     @Test
@@ -198,7 +204,7 @@ public class ToolHookBridgeTest {
     }
 
     @Test
-    void javaHostChecksThePythonResultOnlyInTheBoundScope() throws Exception {
+    void javaHostNormalizesPythonResultsForMixedHooks() throws Exception {
         PythonInterpreterConfig config = interpreterConfig();
         PythonInterpreter interpreter = new PythonInterpreter(config);
         Agent agent = new Agent();
@@ -217,9 +223,7 @@ public class ToolHookBridgeTest {
                 ResourceType.HOOK,
                 new Hook(PythonFunction.of(MODULE, "prepare_python")));
         agent.addResource(
-                "append",
-                ResourceType.HOOK,
-                new Hook(PythonFunction.of(MODULE, "invalid_mixed_post")));
+                "append", ResourceType.HOOK, new Hook(PythonFunction.of(MODULE, "append_python")));
         agent.addResource(
                 "record",
                 ResourceType.HOOK,
@@ -239,19 +243,15 @@ public class ToolHookBridgeTest {
                     plan.getResourceProviders(), adapter, cache);
             cache.configureToolHooks(plan.getHookBindings());
             Tool tool = (Tool) cache.getResource("echo", ResourceType.TOOL);
-            assertThatThrownBy(() -> tool.call(parameters("ok")))
-                    .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage(
-                            "Tool 'echo' has a Java hook and requires a ToolResponse result, got str");
+            assertThat(tool.call(parameters("ok")).getText()).isEqualTo("updated");
             assertThat(tool.call(parameters("cached")).getText()).isEqualTo("cached");
             Tool plain = (Tool) cache.getResource("plain", ResourceType.TOOL);
             assertThat(plain.call(parameters("ok")).getText()).isEqualTo("ok");
             Tool mixed = (Tool) cache.getResource("mixed", ResourceType.TOOL);
-            for (String value : List.of("cached", "ok")) {
-                assertThatThrownBy(() -> mixed.call(parameters(value)))
-                        .hasRootCauseMessage(
-                                "Tool 'mixed' has a Java hook and requires a ToolResponse result, got str");
-            }
+            assertThat(mixed.call(parameters("cached")).getText())
+                    .isEqualTo("cached-updated-python");
+            assertThat(mixed.call(parameters("ok")).getText())
+                    .isEqualTo("updated-edited-updated-python");
         }
     }
 
@@ -313,6 +313,10 @@ public class ToolHookBridgeTest {
                     .isEqualTo("cached-updated-java");
             assertThat(runJavaToolHooks(interpreter, adapter, "skip"))
                     .isEqualTo("cached-updated-java");
+            assertThat(
+                            interpreter.invoke(
+                                    "bridge.run_unnamed_tool_hooks", adapter, getClass().getName()))
+                    .isEqualTo("updated-java");
         }
     }
 

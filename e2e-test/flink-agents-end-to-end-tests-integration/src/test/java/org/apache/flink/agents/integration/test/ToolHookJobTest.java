@@ -21,7 +21,6 @@ import org.apache.flink.agents.api.AgentsExecutionEnvironment;
 import org.apache.flink.agents.api.agents.ReActAgent;
 import org.apache.flink.agents.api.annotation.ToolParam;
 import org.apache.flink.agents.api.hooks.Hook;
-import org.apache.flink.agents.api.hooks.ToolCallRequest;
 import org.apache.flink.agents.api.hooks.ToolHookContext;
 import org.apache.flink.agents.api.hooks.ToolHookPoint;
 import org.apache.flink.agents.api.resource.ResourceType;
@@ -49,10 +48,7 @@ public class ToolHookJobTest {
 
     public static ToolHookContext prepare(ToolHookContext ctx) {
         String value = ctx.getRequest().getParameters().getParameter("value", String.class);
-        return ctx.withRequest(
-                ToolCallRequest.of(
-                        ctx.getRequest().getToolName(),
-                        new ToolParameters(Map.of("value", "pre(" + value + ")"))));
+        return ctx.withArguments(new ToolParameters(Map.of("value", "pre(" + value + ")")));
     }
 
     public static ToolHookContext finish(ToolHookContext ctx) {
@@ -62,8 +58,7 @@ public class ToolHookJobTest {
     @Test
     @Timeout(60)
     void runsBothHooksThroughTheBuiltInToolAction(@TempDir Path dir) throws Exception {
-        ReActAgent agent =
-                ReActAgent.builder().chatModel(ChatCallIntegrationTest.ChatAgent.model()).build();
+        ReActAgent agent = ReActAgent.builder(ChatCallIntegrationTest.ChatAgent.model()).build();
         agent.addResource(
                 "connection",
                 ResourceType.CHAT_MODEL_CONNECTION,

@@ -36,11 +36,10 @@ import java.util.function.UnaryOperator;
 /** An async view that preserves the delegate's durable boundary. */
 final class AsyncHookedTool extends HookedTool implements AsyncTool {
     AsyncHookedTool(
-            String name,
             Tool delegate,
             List<UnaryOperator<ToolHookContext>> pre,
             List<UnaryOperator<ToolHookContext>> post) {
-        super(name, delegate, pre, post);
+        super(delegate, pre, post);
     }
 
     @Override

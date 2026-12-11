@@ -683,6 +683,7 @@ def test_flink_runner_context_async_writes_pending_on_await() -> None:
 def test_async_tool_replays_internal_result_and_reruns_hooks() -> None:
     from flink_agents.api.hooks import HookExecutionError, ToolHookContext
     from flink_agents.api.tools.tool import ToolType
+    from flink_agents.api.tools.tool_response import ToolResponse
     from flink_agents.plan.tools.async_tool import AsyncTool, ToolCallContext
     from flink_agents.runtime.tool_hooks import AsyncHookedTool
 
@@ -712,14 +713,14 @@ def test_async_tool_replays_internal_result_and_reruns_hooks() -> None:
         if events.count("post") == 1:
             msg = "failure after durable completion"
             raise RuntimeError(msg)
-        return ctx.with_result(ctx.result + "-post")
+        return ctx.with_result(ToolResponse.text(ctx.result.get_text() + "-post"))
 
     def attempt(store: _FakeJavaRunnerContext) -> str:
         ctx = _create_runner_context(store)
         try:
-            tool = AsyncHookedTool("tool", DurableTool(), (before,), (after,))
+            tool = AsyncHookedTool(DurableTool(), (before,), (after,))
             future = _run_async(tool.call_async(ctx, ToolCallContext()))
-            return _run_async(future)
+            return _run_async(future).get_text()
         finally:
             _close_runner_context(ctx)
 
