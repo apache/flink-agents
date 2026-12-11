@@ -60,15 +60,17 @@ public final class ToolHookInvoker {
         }
         PythonFunction fn = (PythonFunction) hook.getFunc();
         Objects.requireNonNull(adapter, "Python tool hook needs a Python runtime");
-        return (HookedTool.PythonHook)
-                (ctx, requireToolResponse) -> {
-                    Map<String, Object> data = encode(ctx, arguments(ctx.getRequest()));
-                    if (requireToolResponse) {
-                        data.put("require_tool_response", true);
-                    }
-                    return decode(
-                            adapter.invokePythonToolHook(fn.getModule(), fn.getQualName(), data));
-                };
+        return ctx -> {
+            Map<String, Object> data = encode(ctx, arguments(ctx.getRequest()));
+            ToolHookContext next =
+                    decode(adapter.invokePythonToolHook(fn.getModule(), fn.getQualName(), data));
+            if (ctx.getResult() != null) {
+                // Python validates the post-hook's request identity before crossing the bridge.
+                // Preserve the Java request identity when restoring its result.
+                return ctx.withResult(next.getResult());
+            }
+            return next;
+        };
     }
 
     private static UnaryOperator<ToolHookContext> javaHook(Method method) {

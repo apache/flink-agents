@@ -398,8 +398,8 @@ public class ResourceCache implements AutoCloseable {
         }
         view =
                 delegate instanceof AsyncTool
-                        ? new AsyncHookedTool(name, delegate, pre, post)
-                        : new HookedTool(name, delegate, pre, post);
+                        ? new AsyncHookedTool(delegate, pre, post)
+                        : new HookedTool(delegate, pre, post);
         toolViews.put(name, view);
         return view;
     }

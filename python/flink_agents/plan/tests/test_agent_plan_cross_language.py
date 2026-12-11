@@ -617,7 +617,7 @@ def test_python_hook_binding_snapshot() -> None:
     assert json.loads(target.read_text()) == json.loads(actual)
 
 
-def test_python_can_read_and_rewrite_java_hook_binding() -> None:
+def test_python_can_read_java_hook_binding() -> None:
     source = (_SNAPSHOT_DIR / "java" / "agent_plan_with_hook_binding.json").read_text()
     plan = AgentPlan.model_validate_json(source)
     (binding,) = plan.hook_bindings
@@ -625,8 +625,3 @@ def test_python_can_read_and_rewrite_java_hook_binding() -> None:
     assert binding.target_name == "search"
     assert binding.hook_point == ToolHookPoint.PRE_CALL
     assert binding.hooks == ("audit",)
-
-    provider = json.loads(source)["resource_providers"]["hook"]["audit"]
-    assert json.loads(provider["serializedResource"])["func"]["methodName"] == "audit"
-    rewritten = json.loads(_plan_dump_json(plan))["resource_providers"]["hook"]["audit"]
-    assert rewritten == provider

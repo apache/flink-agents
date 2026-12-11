@@ -73,7 +73,6 @@ class ToolHookRecoveryTest {
                 };
         HookedTool hooked =
                 new HookedTool(
-                        "search",
                         tool,
                         List.of(
                                 ctx -> {

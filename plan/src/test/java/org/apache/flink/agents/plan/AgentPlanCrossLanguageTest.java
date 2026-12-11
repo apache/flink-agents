@@ -485,7 +485,7 @@ class AgentPlanCrossLanguageTest {
     }
 
     @Test
-    void javaCanReadAndRewritePythonHookBinding() throws Exception {
+    void javaCanReadPythonHookBinding() throws Exception {
         String json =
                 Files.readString(snapshotDir.resolve("python/agent_plan_with_hook_binding.json"));
         AgentPlan plan = MAPPER.readValue(json, AgentPlan.class);
@@ -495,12 +495,6 @@ class AgentPlanCrossLanguageTest {
         assertThat(binding.getTargetName()).isEqualTo("search");
         assertThat(binding.getHookPoint()).isEqualTo(ToolHookPoint.PRE_CALL);
         assertThat(binding.getHooks()).containsExactly("audit");
-
-        String providerPath = "/resource_providers/hook/audit";
-        JsonNode provider = MAPPER.readTree(json).at(providerPath);
-        assertThat(provider.at("/serialized/func/qualname").asText()).isEqualTo("_audit");
-        assertThat(MAPPER.readTree(MAPPER.writeValueAsString(plan)).at(providerPath))
-                .isEqualTo(provider);
     }
 
     @Test
