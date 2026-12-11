@@ -268,7 +268,7 @@ def test_build_agents_resolves_event_alias_and_clazz_alias() -> None:
     assert conn.target_clazz == expected_class
     assert conn.arguments == {
         "host": "http://localhost:11434",
-        "request_timeout": 30,
+        "timeout": 30,
     }
 
 
@@ -671,7 +671,7 @@ def test_build_agents_supports_type_java(tmp_path: Path) -> None:
         "        type: java\n"
         "        clazz: ollama\n"
         "        host: http://localhost:11434\n"
-        "        request_timeout: 120\n"
+        "        timeout: 120\n"
     )
     p = tmp_path / "java_resource.yaml"
     p.write_text(yaml_text)
@@ -688,7 +688,7 @@ def test_build_agents_supports_type_java(tmp_path: Path) -> None:
     assert "java_clazz" not in conn.arguments
     # other kwargs flow through
     assert conn.arguments["host"] == "http://localhost:11434"
-    assert conn.arguments["request_timeout"] == 120
+    assert conn.arguments["timeout"] == 120
 
 
 def test_build_agents_resolves_mcp_alias_at_both_scopes(tmp_path: Path) -> None:

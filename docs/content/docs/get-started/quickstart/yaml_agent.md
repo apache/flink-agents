@@ -82,7 +82,7 @@ agents:
       - name: ollama_server
         clazz: ollama
         host: http://localhost:11434
-        request_timeout: 120
+        timeout: 120
 
     prompts:
       - name: review_analysis_prompt
@@ -156,7 +156,7 @@ agents:
         clazz: ollama
         type: java
         host: http://localhost:11434
-        request_timeout: 120
+        timeout: 120
 
     prompts:
       - name: review_analysis_prompt

@@ -26,6 +26,7 @@ from flink_agents.api.resource import ResourceName
 from flink_agents.api.resource_option import ResourceOption
 from flink_agents.integrations.chat_models.ollama_chat_model import (
     OllamaConnectionConfiguration,
+    OllamaSetupConfiguration,
 )
 from flink_agents.plan.tests.compatibility.check_java_python_config_options_parity import (
     assert_python_option_matches_java,
@@ -85,6 +86,14 @@ def main() -> None:
         jvm,
         {},
     )
+    assert_resource_options_match_java(
+        OllamaSetupConfiguration,
+        class_loader.loadClass(
+            "org.apache.flink.agents.integrations.chatmodels.ollama.OllamaSetupConfiguration"
+        ),
+        jvm,
+        {},
+    )
     java_configuration = class_loader.loadClass(
         "org.apache.flink.agents.integrations.chatmodels.ollama.OllamaConnectionConfiguration"
     )
@@ -100,7 +109,7 @@ def main() -> None:
         java_configuration,
         jvm,
         {
-            "REQUEST_TIMEOUT": {
+            "TIMEOUT": {
                 "config_type": (float, int),
                 "default": (60.0, 60),
                 "constraint": (

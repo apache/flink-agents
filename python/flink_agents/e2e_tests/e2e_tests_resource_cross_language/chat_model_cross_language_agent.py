@@ -73,7 +73,7 @@ class ChatModelCrossLanguageAgent(Agent):
         return ResourceDescriptor(
             clazz=ResourceName.ChatModel.OLLAMA_CONNECTION,
             host="http://localhost:11434",
-            request_timeout=240.0,
+            timeout=240.0,
         )
 
     @chat_model_connection
@@ -83,7 +83,7 @@ class ChatModelCrossLanguageAgent(Agent):
         return JavaResourceDescriptor(
             clazz=ResourceName.ChatModel.Java.OLLAMA_CONNECTION,
             host="http://localhost:11434",
-            request_timeout=120,
+            timeout=120,
         )
 
     @chat_model_setup
