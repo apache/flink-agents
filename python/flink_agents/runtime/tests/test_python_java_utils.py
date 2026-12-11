@@ -24,6 +24,7 @@ from unittest.mock import Mock
 import cloudpickle
 import pytest
 
+from flink_agents.api.chat_message import ChatMessage, MessageRole
 from flink_agents.api.decision_models import (
     DecisionRequest,
     DecisionResult,
@@ -37,10 +38,12 @@ from flink_agents.api.embedding_models.embedding_model import (
 )
 from flink_agents.api.events.event import Event
 from flink_agents.api.tools import InjectedArg, ToolResponse
+from flink_agents.plan.resource.java.java_resource_wrapper import JavaPrompt
 from flink_agents.runtime.python_java_utils import (
     call_decision_model,
     call_embedding,
     convert_to_python_key_text,
+    from_java_prompt,
     get_python_tool_metadata,
     invoke_python_tool,
     invoke_python_tool_instance,
@@ -70,6 +73,20 @@ def successful_python_tool(value: str) -> ToolResponse:
 class _FailedTool:
     def call(self, value: str) -> ToolResponse:
         return failed_python_tool(value)
+
+
+class _PromptBridge:
+    """Stand-in for the Java bridge a JavaPrompt formats through."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[Any, str, dict[str, str]]] = []
+
+    def formatPromptMessages(
+        self, prompt: Any, role_value: str, variables: dict[str, str]
+    ) -> list[dict]:
+        self.calls.append((prompt, role_value, variables))
+        text = f"sum {variables['a']} and {variables['b']}"
+        return [{"role": "user", "blocks": [{"type": "text", "text": text}]}]
 
 
 def test_get_python_tool_metadata_merges_callable_injected_args() -> None:
@@ -137,9 +154,7 @@ def test_invoke_python_tool_instance_preserves_explicit_failure() -> None:
 
 
 class _UsageAwareEmbeddingModel:
-    def embed(
-        self, text: str, **kwargs: object
-    ) -> EmbeddingResult[list[float]]:
+    def embed(self, text: str, **kwargs: object) -> EmbeddingResult[list[float]]:
         assert text == "hello"
         assert kwargs == {"model": "test-model"}
         return EmbeddingResult(
@@ -195,6 +210,22 @@ def test_to_python_memory_set_carries_the_action_context() -> None:
     assert memory_set.partition_key == "owner"
     assert memory_set.observation_id == "owner-action"
     assert memory_set.observation_suppressed is True
+
+
+def test_from_java_prompt_wraps_the_bridge_and_formats_through_it() -> None:
+    bridge = _PromptBridge()
+    j_prompt = object()
+
+    prompt = from_java_prompt(j_prompt, bridge)
+    messages = prompt.format_messages(
+        role=MessageRole.USER, variables={"a": "3", "b": "4"}
+    )
+
+    # The wrapper keeps the Java prompt and formats it through the bridge, so
+    # Java resolves the role and maps the messages.
+    assert isinstance(prompt, JavaPrompt)
+    assert bridge.calls == [(j_prompt, "user", {"a": "3", "b": "4"})]
+    assert messages == [ChatMessage.user("sum 3 and 4")]
 
 
 def test_bridge_uses_function_tool_call() -> None:

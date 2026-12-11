@@ -19,15 +19,16 @@
 package org.apache.flink.agents.runtime.operator;
 
 import org.apache.flink.agents.api.Event;
-import org.apache.flink.agents.api.agents.AgentExecutionOptions;
-import org.apache.flink.agents.api.agents.ShortTermMemoryTtlUpdate;
-import org.apache.flink.agents.api.agents.ShortTermMemoryTtlVisibility;
 import org.apache.flink.agents.api.configuration.DurationUtils;
 import org.apache.flink.agents.api.context.TimerMode;
+import org.apache.flink.agents.api.memory.ShortTermMemoryOptions;
+import org.apache.flink.agents.api.memory.ShortTermMemoryOptions.TtlUpdate;
+import org.apache.flink.agents.api.memory.ShortTermMemoryOptions.TtlVisibility;
 import org.apache.flink.agents.plan.AgentConfiguration;
 import org.apache.flink.agents.plan.AgentPlan;
 import org.apache.flink.agents.runtime.memory.MemoryObjectImpl;
 import org.apache.flink.agents.runtime.timer.TimerOperation;
+import org.apache.flink.agents.runtime.timer.TimerOperationSerializer;
 import org.apache.flink.api.common.state.ListState;
 import org.apache.flink.api.common.state.ListStateDescriptor;
 import org.apache.flink.api.common.state.MapState;
@@ -36,6 +37,8 @@ import org.apache.flink.api.common.state.StateTtlConfig;
 import org.apache.flink.api.common.state.ValueState;
 import org.apache.flink.api.common.state.ValueStateDescriptor;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
+import org.apache.flink.api.common.typeutils.TypeSerializer;
+import org.apache.flink.api.common.typeutils.base.StringSerializer;
 import org.apache.flink.runtime.state.KeyGroupRange;
 import org.apache.flink.runtime.state.KeyGroupRangeAssignment;
 import org.apache.flink.runtime.state.KeyedStateBackend;
@@ -73,8 +76,9 @@ import static org.apache.flink.agents.runtime.utils.StateUtil.*;
  * <p>Lifecycle: instantiated by the operator's {@code initializeState()} (the Flink lifecycle runs
  * {@code initializeState} before {@code open}). Both {@link
  * #initializeKeyedStates(org.apache.flink.api.common.functions.RuntimeContext, AgentPlan)} and
- * {@link #initializeOperatorStates(OperatorStateBackend)} are invoked later from the operator's
- * {@code open()}. There is no explicit close — the underlying state handles are owned by Flink.
+ * {@link #initializeOperatorStates(OperatorStateBackend, TypeSerializer)} are invoked later from
+ * the operator's {@code open()}. There is no explicit close — the underlying state handles are
+ * owned by Flink.
  *
  * <p>Design constraint: package-private; no manager-to-manager held references. Cross-cutting data
  * flows via method parameters (see for example {@link ActionTaskContextManager#transferContexts}
@@ -85,7 +89,9 @@ class OperatorStateManager {
     static final String ACTION_TASK_STATE_NAME = "actionTasks";
     static final String IN_FLIGHT_ACTION_TASK_STATE_NAME = "inFlightActionTasks";
     static final String PENDING_INPUT_EVENT_STATE_NAME = "pendingInputEvents";
-    static final String TIMER_REGISTRATIONS_STATE_NAME = "timerRegistrations";
+    private static final String TIMER_REGISTRATIONS_STATE_NAME = "timerRegistrations";
+
+    static final String PROCESSING_KEYS_STATE_NAME = "currentProcessingKeys";
 
     private ListState<ActionTask> actionTasksKState;
     private MapState<Long, ActionTask> inFlightActionTasksKState;
@@ -146,17 +152,12 @@ class OperatorStateManager {
                                 PENDING_INPUT_EVENT_STATE_NAME, TypeInformation.of(Event.class)));
 
         // init timer registrations
-        timerRegistrations =
-                runtimeContext.getMapState(
-                        new MapStateDescriptor<>(
-                                TIMER_REGISTRATIONS_STATE_NAME,
-                                String.class,
-                                TimerOperation.class));
+        timerRegistrations = runtimeContext.getMapState(timerRegistrationsDescriptor());
     }
 
     /**
      * Attaches Flink {@link StateTtlConfig} when {@link
-     * AgentExecutionOptions#SHORT_TERM_MEMORY_STATE_TTL} is positive. The duration is truncated
+     * ShortTermMemoryOptions#SHORT_TERM_MEMORY_STATE_TTL} is positive. The duration is truncated
      * with {@link Duration#toMillis()}, which is the precision Flink state TTL stores. Unset, null,
      * zero, and negative values disable TTL. A positive duration that converts to {@code 0} ms is
      * rejected at job submission before this operator is constructed.
@@ -164,19 +165,19 @@ class OperatorStateManager {
     private void maybeEnableShortTermMemoryTTL(
             MapStateDescriptor<String, MemoryObjectImpl.MemoryItem> descriptor,
             AgentConfiguration agentConfiguration) {
-        Duration ttl = agentConfiguration.get(AgentExecutionOptions.SHORT_TERM_MEMORY_STATE_TTL);
+        Duration ttl = agentConfiguration.get(ShortTermMemoryOptions.SHORT_TERM_MEMORY_STATE_TTL);
         if (!DurationUtils.isPositive(ttl)) {
             return;
         }
         Duration truncated = Duration.ofMillis(ttl.toMillis());
 
-        ShortTermMemoryTtlUpdate updateType =
+        TtlUpdate updateType =
                 agentConfiguration.get(
-                        AgentExecutionOptions.SHORT_TERM_MEMORY_STATE_TTL_UPDATE_TYPE);
+                        ShortTermMemoryOptions.SHORT_TERM_MEMORY_STATE_TTL_UPDATE_TYPE);
 
-        ShortTermMemoryTtlVisibility stateVisibility =
+        TtlVisibility stateVisibility =
                 agentConfiguration.get(
-                        AgentExecutionOptions.SHORT_TERM_MEMORY_STATE_TTL_VISIBILITY);
+                        ShortTermMemoryOptions.SHORT_TERM_MEMORY_STATE_TTL_VISIBILITY);
 
         StateTtlConfig ttlConfig =
                 StateTtlConfig.newBuilder(truncated)
@@ -187,7 +188,7 @@ class OperatorStateManager {
         descriptor.enableTimeToLive(ttlConfig);
     }
 
-    private StateTtlConfig.UpdateType toFlinkUpdateType(ShortTermMemoryTtlUpdate updateType) {
+    private StateTtlConfig.UpdateType toFlinkUpdateType(TtlUpdate updateType) {
         switch (updateType) {
             case ON_CREATE_AND_WRITE:
                 return StateTtlConfig.UpdateType.OnCreateAndWrite;
@@ -198,8 +199,7 @@ class OperatorStateManager {
         }
     }
 
-    private StateTtlConfig.StateVisibility toFlinkStateVisibility(
-            ShortTermMemoryTtlVisibility stateVisibility) {
+    private StateTtlConfig.StateVisibility toFlinkStateVisibility(TtlVisibility stateVisibility) {
         switch (stateVisibility) {
             case NEVER_RETURN_EXPIRED:
                 return StateTtlConfig.StateVisibility.NeverReturnExpired;
@@ -214,22 +214,19 @@ class OperatorStateManager {
     /**
      * Registers operator-level (non-keyed) state.
      *
-     * <p>Registers the {@code currentProcessingKeys} union-list state. A union-list lets every
-     * subtask see all keys after a rescale; the operator filters out keys that do not belong to the
-     * current subtask's key-group range during recovery. Called from the operator's {@code open()}
-     * method (after {@code super.open()} and after the keyed-state setup).
-     *
-     * @param operatorStateBackend the operator state backend used to obtain operator state.
+     * <p>A union-list lets every subtask see all keys after a rescale. The operator filters
+     * restored keys by key-group ownership before resuming work.
      */
-    void initializeOperatorStates(OperatorStateBackend operatorStateBackend) throws Exception {
-        // We use UnionList here to ensure that the task can access all keys after parallelism
-        // modifications.
-        // Subsequent steps {@link #tryResumeProcessActionTasks} will then filter out keys that do
-        // not belong to the key range of current task.
+    void initializeOperatorStates(
+            OperatorStateBackend operatorStateBackend, TypeSerializer<?> inputKeySerializer)
+            throws Exception {
+        // Every value in this list is a key from the operator's keyed backend.
+        @SuppressWarnings("unchecked")
+        TypeSerializer<Object> keySerializer = (TypeSerializer<Object>) inputKeySerializer;
         currentProcessingKeysOpState =
                 operatorStateBackend.getUnionListState(
                         new ListStateDescriptor<>(
-                                "currentProcessingKeys", TypeInformation.of(Object.class)));
+                                PROCESSING_KEYS_STATE_NAME, keySerializer.duplicate()));
     }
 
     /**
@@ -443,8 +440,14 @@ class OperatorStateManager {
                 .applyToAllKeys(
                         VoidNamespace.INSTANCE,
                         VoidNamespaceSerializer.INSTANCE,
-                        new MapStateDescriptor<>(
-                                TIMER_REGISTRATIONS_STATE_NAME, String.class, TimerOperation.class),
+                        timerRegistrationsDescriptor(),
                         function);
+    }
+
+    private static MapStateDescriptor<String, TimerOperation> timerRegistrationsDescriptor() {
+        return new MapStateDescriptor<>(
+                TIMER_REGISTRATIONS_STATE_NAME,
+                StringSerializer.INSTANCE,
+                TimerOperationSerializer.INSTANCE);
     }
 }

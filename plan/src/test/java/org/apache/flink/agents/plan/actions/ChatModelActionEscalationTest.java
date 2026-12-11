@@ -160,8 +160,9 @@ class ChatModelActionEscalationTest {
                         .register("small", small)
                         .register("big", big);
         ChatRequestEvent request =
-                new ChatRequestEvent(
-                        "router", List.of(ChatMessage.user("hi")), Map.of(), Map.class);
+                new ChatRequestEvent("router", List.of(ChatMessage.user("hi")))
+                        .withPromptArgs(Map.of())
+                        .withOutputSchema(Map.class);
         ReActLoopBudgetUtils.saveBudgetState(
                 ctx.getSensoryMemory(),
                 request.getId(),
@@ -184,8 +185,9 @@ class ChatModelActionEscalationTest {
                         .register("small", small)
                         .register("big", big);
         ChatRequestEvent request =
-                new ChatRequestEvent(
-                        "router", List.of(ChatMessage.user("hi")), Map.of(), Map.class);
+                new ChatRequestEvent("router", List.of(ChatMessage.user("hi")))
+                        .withPromptArgs(Map.of())
+                        .withOutputSchema(Map.class);
         ReActLoopBudgetUtils.saveBudgetState(
                 ctx.getSensoryMemory(), request.getId(), Map.of("turns_left", 0L, "mode", "SOFT"));
         ChatModelAction.processChatRequestOrToolResponse(request, ctx);
@@ -386,8 +388,9 @@ class ChatModelActionEscalationTest {
 
     private static void sendWithSchema(FakeRunnerContext ctx, String text) throws Exception {
         ChatModelAction.processChatRequestOrToolResponse(
-                new ChatRequestEvent(
-                        "router", List.of(ChatMessage.user(text)), Map.of(), Map.class),
+                new ChatRequestEvent("router", List.of(ChatMessage.user(text)))
+                        .withPromptArgs(Map.of())
+                        .withOutputSchema(Map.class),
                 ctx);
     }
 
@@ -709,8 +712,9 @@ class ChatModelActionEscalationTest {
                         .register("small", small)
                         .register("big", big);
         ChatModelAction.processChatRequestOrToolResponse(
-                new ChatRequestEvent(
-                        "router", List.of(ChatMessage.user("hello")), Map.of(), "not a schema"),
+                new ChatRequestEvent("router", List.of(ChatMessage.user("hello")))
+                        .withPromptArgs(Map.of())
+                        .withOutputSchema("not a schema"),
                 ctx);
 
         // The failure would recur on every tier: the request fails, no tier is tried for it.
@@ -771,8 +775,9 @@ class ChatModelActionEscalationTest {
                         .register("small", small)
                         .register("big", big);
         ChatModelAction.processChatRequestOrToolResponse(
-                new ChatRequestEvent(
-                        "router", List.of(ChatMessage.user("hello")), Map.of(), schema),
+                new ChatRequestEvent("router", List.of(ChatMessage.user("hello")))
+                        .withPromptArgs(Map.of())
+                        .withOutputSchema(schema),
                 ctx);
 
         ChatResponseEvent response = ctx.chatResponse();
@@ -799,8 +804,9 @@ class ChatModelActionEscalationTest {
                         .register("small", small)
                         .register("big", big);
         ChatModelAction.processChatRequestOrToolResponse(
-                new ChatRequestEvent(
-                        "router", List.of(ChatMessage.user("hello")), Map.of(), schema),
+                new ChatRequestEvent("router", List.of(ChatMessage.user("hello")))
+                        .withPromptArgs(Map.of())
+                        .withOutputSchema(schema),
                 ctx);
 
         ChatResponseEvent response = ctx.chatResponse();
@@ -823,8 +829,9 @@ class ChatModelActionEscalationTest {
         // Valid JSON, but an interface has no deserializer: the schema is the problem, and the
         // problem would recur on every tier.
         ChatModelAction.processChatRequestOrToolResponse(
-                new ChatRequestEvent(
-                        "router", List.of(ChatMessage.user("hello")), Map.of(), Runnable.class),
+                new ChatRequestEvent("router", List.of(ChatMessage.user("hello")))
+                        .withPromptArgs(Map.of())
+                        .withOutputSchema(Runnable.class),
                 ctx);
 
         assertThat(ctx.chatResponse().isFailed()).isTrue();
@@ -858,10 +865,10 @@ class ChatModelActionEscalationTest {
                         () ->
                                 ChatModelAction.processChatRequestOrToolResponse(
                                         new ChatRequestEvent(
-                                                "router",
-                                                List.of(ChatMessage.user("hello")),
-                                                Map.of(),
-                                                CancellingTarget.class),
+                                                        "router",
+                                                        List.of(ChatMessage.user("hello")))
+                                                .withPromptArgs(Map.of())
+                                                .withOutputSchema(CancellingTarget.class),
                                         ctx))
                 .satisfies(thrown -> assertThat(CancellationUtils.isCancellation(thrown)).isTrue());
         assertThat(big.callCount).isZero();
@@ -1435,7 +1442,8 @@ class ChatModelActionEscalationTest {
                         .register("big", new FakeChatModel(ChatFixtures.response("unused")));
         // The task arrives as prompt arguments only; the candidate's bound prompt renders it.
         ChatModelAction.processChatRequestOrToolResponse(
-                new ChatRequestEvent("router", List.of(), Map.of("input", "Hello"), null), ctx);
+                new ChatRequestEvent("router", List.of()).withPromptArgs(Map.of("input", "Hello")),
+                ctx);
         assertThat(received.get(0).get(0).getText()).isEqualTo("Translate this into French: Hello");
         assertThat(ctx.chatResponse().getResponse().getText()).isEqualTo("Bonjour");
         assertThat(String.valueOf(dm.requests.get(0).getInput()))

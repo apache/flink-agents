@@ -22,7 +22,7 @@
 # finish or remain RUNNING for a bounded stability period. Examples are
 # auto-discovered from the examples directories.
 #
-# Env: FLINK_VERSION (default 2.3.0), FLINK_HOME (reuse existing install),
+# Env: FLINK_VERSION (default 2.3.1), FLINK_HOME (reuse existing install),
 #      JOB_STARTUP_TIMEOUT (default 60), JOB_STABLE_RUNNING_SECONDS (default 20),
 #      JOB_STATUS_POLL_INTERVAL (default 2), VERBOSE=1 (set -x).
 
@@ -52,7 +52,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/../.."; pwd)"
 log_info "Project root: $ROOT_DIR"
 
-FLINK_VERSION="${FLINK_VERSION:-2.3.0}"
+FLINK_VERSION="${FLINK_VERSION:-2.3.1}"
 FLINK_MAJOR_MINOR="${FLINK_VERSION%.*}"
 SUBMIT_TIMEOUT="${SUBMIT_TIMEOUT:-180}"
 JOB_FINISH_TIMEOUT="${JOB_FINISH_TIMEOUT:-300}"

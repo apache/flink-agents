@@ -20,9 +20,12 @@ package org.apache.flink.agents.plan;
 import org.apache.flink.agents.api.configuration.AgentConfigOptions;
 import org.apache.flink.agents.api.configuration.ConfigOption;
 import org.apache.flink.agents.api.configuration.Configuration;
+import org.apache.flink.agents.api.configuration.ConfigurationValueConverter;
 import org.apache.flink.agents.api.configuration.DurationUtils;
 import org.apache.flink.agents.api.logger.TraceLogTarget;
 import org.apache.flink.configuration.ConfigurationUtils;
+
+import javax.annotation.Nullable;
 
 import java.time.Duration;
 import java.util.HashMap;
@@ -156,8 +159,13 @@ public class AgentConfiguration implements Configuration {
     }
 
     @Override
-    @SuppressWarnings("unchecked")
     public <T> T get(ConfigOption<T> option) {
+        return option.validate(readValue(option));
+    }
+
+    @SuppressWarnings("unchecked")
+    @Nullable
+    private <T> T readValue(ConfigOption<T> option) {
         if (AgentConfigOptions.TRACE_LOG_TARGETS.equals(option)) {
             return (T)
                     TraceLogTarget.parseTargets(
@@ -168,41 +176,31 @@ public class AgentConfiguration implements Configuration {
             return option.getDefaultValue();
         }
 
-        Class<T> targetType = option.getType();
-
-        // Strings and Duration objects share parse(), including microsecond alignment.
-        // Retry-wait and short-term memory TTL rules are applied at job submission.
-        if (Duration.class.equals(targetType)) {
-            final Duration parsed;
-            try {
-                parsed = DurationUtils.parse(rawValue);
-            } catch (IllegalArgumentException e) {
+        Class<T> type = option.getType();
+        try {
+            return type.cast(
+                    ConfigurationValueConverter.convert(
+                            rawValue, type, AgentConfiguration::convertOtherValue));
+        } catch (IllegalArgumentException e) {
+            if (type == Duration.class) {
                 throw invalidDuration(option.getKey(), e);
             }
-            return targetType.cast(parsed);
-        } else if (targetType.isAssignableFrom(rawValue.getClass())) {
-            return targetType.cast(rawValue);
-        } else if (String.class.equals(targetType)) {
-            return targetType.cast(rawValue.toString());
-        } else if (Integer.class.equals(targetType)) {
-            return targetType.cast(Integer.parseInt(rawValue.toString()));
-        } else if (Long.class.equals(targetType)) {
-            return targetType.cast(Long.parseLong(rawValue.toString()));
-        } else if (Float.class.equals(targetType)) {
-            return targetType.cast(Float.parseFloat(rawValue.toString()));
-        } else if (Double.class.equals(targetType)) {
-            return targetType.cast(Double.parseDouble(rawValue.toString()));
-        } else if (Boolean.class.equals(targetType)) {
-            return targetType.cast(Boolean.parseBoolean(rawValue.toString()));
-        } else if (targetType.isEnum()) {
-            return ConfigurationUtils.convertValue(rawValue, targetType);
-        } else {
-            throw new ClassCastException(
-                    "Unsupported type conversion from "
-                            + rawValue.getClass().getName()
-                            + " to "
-                            + targetType.getName());
+            throw e;
         }
+    }
+
+    private static Object convertOtherValue(Object rawValue, Class<?> type) {
+        if (type == Boolean.class) {
+            return Boolean.parseBoolean(rawValue.toString());
+        }
+        if (type.isEnum()) {
+            return ConfigurationUtils.convertValue(rawValue, type);
+        }
+        throw new ClassCastException(
+                "Unsupported type conversion from "
+                        + rawValue.getClass().getName()
+                        + " to "
+                        + type.getName());
     }
 
     private static Object normalizeDurationValue(Object value) {

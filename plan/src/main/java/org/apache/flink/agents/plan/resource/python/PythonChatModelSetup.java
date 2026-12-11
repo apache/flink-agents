@@ -45,8 +45,6 @@ import static org.apache.flink.util.Preconditions.checkState;
 public class PythonChatModelSetup extends BaseChatModelSetup implements PythonResourceWrapper {
     static final String FROM_JAVA_CHAT_MESSAGE = "python_java_utils.from_java_chat_message";
 
-    static final String TO_JAVA_CHAT_MESSAGE = "python_java_utils.to_java_chat_message";
-
     private final PyObject chatModelSetup;
     private final PythonResourceAdapter adapter;
     private boolean closed;

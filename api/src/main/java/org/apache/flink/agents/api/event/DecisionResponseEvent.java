@@ -23,6 +23,8 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.Event;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
 import org.apache.flink.agents.api.decision.DecisionResult;
 
 import javax.annotation.Nullable;
@@ -33,6 +35,7 @@ import java.util.Objects;
 import java.util.UUID;
 
 /** A terminal decision result or request failure, correlated with its request event. */
+@Experimental(since = ApiVersions.V1_0_0)
 public class DecisionResponseEvent extends Event {
 
     public static final String EVENT_TYPE = "_decision_response_event";
@@ -58,25 +61,8 @@ public class DecisionResponseEvent extends Event {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
-    public static DecisionResponseEvent success(
-            UUID requestId, DecisionResult response, int retryCount, long totalRetryWaitMs) {
-        return new DecisionResponseEvent(
-                requestId, SUCCESS, response, null, retryCount, totalRetryWaitMs);
-    }
-
-    public static DecisionResponseEvent failed(
-            UUID requestId, String error, int retryCount, long totalRetryWaitMs) {
-        return new DecisionResponseEvent(
-                requestId, FAILED, null, error, retryCount, totalRetryWaitMs);
-    }
-
     private DecisionResponseEvent(
-            UUID requestId,
-            String status,
-            DecisionResult response,
-            String error,
-            int retryCount,
-            long totalRetryWaitMs) {
+            UUID requestId, String status, DecisionResult response, String error) {
         super(EVENT_TYPE);
         Objects.requireNonNull(requestId, REQUEST_ID);
         validate(status, response, error);
@@ -84,8 +70,8 @@ public class DecisionResponseEvent extends Event {
         setAttr(STATUS, status);
         setAttr(RESPONSE, response);
         setAttr(ERROR, error);
-        setAttr(RETRY_COUNT, retryCount);
-        setAttr(TOTAL_RETRY_WAIT_MS, totalRetryWaitMs);
+        setAttr(RETRY_COUNT, 0);
+        setAttr(TOTAL_RETRY_WAIT_MS, 0L);
     }
 
     @JsonCreator
@@ -93,6 +79,112 @@ public class DecisionResponseEvent extends Event {
             @JsonProperty("id") UUID id,
             @JsonProperty("attributes") Map<String, Object> attributes) {
         super(id, EVENT_TYPE, normalizeAttributes(attributes));
+    }
+
+    public static DecisionResponseEvent success(UUID requestId, DecisionResult response) {
+        return new DecisionResponseEvent(requestId, SUCCESS, response, null);
+    }
+
+    public static DecisionResponseEvent failed(UUID requestId, String error) {
+        return new DecisionResponseEvent(requestId, FAILED, null, error);
+    }
+
+    /**
+     * Reconstructs a typed DecisionResponseEvent from a base Event, deserializing nested types.
+     *
+     * <p>Enforces the fixed cross-language schema: {@code request_id} and {@code status} are
+     * required and no attribute outside the schema is allowed. The {@code request_id} UUID type and
+     * the SUCCESS-with-response / FAILED-with-error consistency are enforced by {@link
+     * #normalizeAttributes(Map)} in the {@code @JsonCreator} constructor invoked below.
+     *
+     * @param event the base event containing decision response data in attributes
+     * @return a typed DecisionResponseEvent
+     * @throws IllegalArgumentException if the event violates the schema
+     */
+    public static DecisionResponseEvent fromEvent(Event event) {
+        validateAttributeSchema(EVENT_TYPE, event.getAttributes(), ATTRIBUTE_SCHEMA);
+        return reconstructFrom(event, DecisionResponseEvent::new);
+    }
+
+    /** Sets the retry count, which defaults to zero. Returns this event. */
+    public DecisionResponseEvent withRetryCount(int retryCount) {
+        setAttr(RETRY_COUNT, retryCount);
+        return this;
+    }
+
+    /** Sets the total retry wait in milliseconds, which defaults to zero. Returns this event. */
+    public DecisionResponseEvent withTotalRetryWaitMs(long totalRetryWaitMs) {
+        setAttr(TOTAL_RETRY_WAIT_MS, totalRetryWaitMs);
+        return this;
+    }
+
+    /**
+     * Attaches application-defined data from the originating decision request. {@code null} omits
+     * it. Present on both successful and failed responses.
+     */
+    public DecisionResponseEvent withUserContext(@Nullable Map<String, Object> userContext) {
+        UserDefinedContext.set(this, userContext);
+        return this;
+    }
+
+    @JsonIgnore
+    public UUID getRequestId() {
+        Object val = getAttr(REQUEST_ID);
+        if (val instanceof String) {
+            return UUID.fromString((String) val);
+        }
+        return (UUID) val;
+    }
+
+    @JsonIgnore
+    public String getStatus() {
+        return (String) getAttr(STATUS);
+    }
+
+    @JsonIgnore
+    public boolean isSuccess() {
+        return SUCCESS.equals(getStatus());
+    }
+
+    @JsonIgnore
+    public boolean isFailed() {
+        return FAILED.equals(getStatus());
+    }
+
+    @JsonIgnore
+    public DecisionResult getResponse() {
+        if (isFailed()) {
+            throw new DecisionResponseException(getRequestId(), getError());
+        }
+        return (DecisionResult) getAttr(RESPONSE);
+    }
+
+    @JsonIgnore
+    public String getError() {
+        if (!isFailed()) {
+            throw new IllegalStateException("A successful decision response has no error.");
+        }
+        return (String) getAttr(ERROR);
+    }
+
+    @JsonIgnore
+    public int getRetryCount() {
+        return ((Number) getAttr(RETRY_COUNT)).intValue();
+    }
+
+    @JsonIgnore
+    public long getTotalRetryWaitMs() {
+        return ((Number) getAttr(TOTAL_RETRY_WAIT_MS)).longValue();
+    }
+
+    /**
+     * Returns the originating request's application-defined data, or {@code null} when it was
+     * omitted.
+     */
+    @JsonIgnore
+    @Nullable
+    public Map<String, Object> getUserContext() {
+        return UserDefinedContext.get(this);
     }
 
     /** Converts nested attributes back to their typed forms. */
@@ -133,29 +225,6 @@ public class DecisionResponseEvent extends Event {
                 "Decision response requires SUCCESS with response or FAILED with error.");
     }
 
-    @JsonIgnore
-    public String getStatus() {
-        return (String) getAttr(STATUS);
-    }
-
-    @JsonIgnore
-    public boolean isSuccess() {
-        return SUCCESS.equals(getStatus());
-    }
-
-    @JsonIgnore
-    public boolean isFailed() {
-        return FAILED.equals(getStatus());
-    }
-
-    @JsonIgnore
-    public String getError() {
-        if (!isFailed()) {
-            throw new IllegalStateException("A successful decision response has no error.");
-        }
-        return (String) getAttr(ERROR);
-    }
-
     /** Failure received from a decision request; the original exception is stored as text only. */
     public static class DecisionResponseException extends RuntimeException {
         private final UUID requestId;
@@ -168,68 +237,5 @@ public class DecisionResponseEvent extends Event {
         public UUID getRequestId() {
             return requestId;
         }
-    }
-
-    /**
-     * Reconstructs a typed DecisionResponseEvent from a base Event, deserializing nested types.
-     *
-     * <p>Enforces the fixed cross-language schema: {@code request_id} and {@code status} are
-     * required and no attribute outside the schema is allowed. The {@code request_id} UUID type and
-     * the SUCCESS-with-response / FAILED-with-error consistency are enforced by {@link
-     * #normalizeAttributes(Map)} in the {@code @JsonCreator} constructor invoked below.
-     *
-     * @param event the base event containing decision response data in attributes
-     * @return a typed DecisionResponseEvent
-     * @throws IllegalArgumentException if the event violates the schema
-     */
-    public static DecisionResponseEvent fromEvent(Event event) {
-        validateAttributeSchema(EVENT_TYPE, event.getAttributes(), ATTRIBUTE_SCHEMA);
-        return reconstructFrom(event, DecisionResponseEvent::new);
-    }
-
-    @JsonIgnore
-    public UUID getRequestId() {
-        Object val = getAttr(REQUEST_ID);
-        if (val instanceof String) {
-            return UUID.fromString((String) val);
-        }
-        return (UUID) val;
-    }
-
-    @JsonIgnore
-    public DecisionResult getResponse() {
-        if (isFailed()) {
-            throw new DecisionResponseException(getRequestId(), getError());
-        }
-        return (DecisionResult) getAttr(RESPONSE);
-    }
-
-    @JsonIgnore
-    public int getRetryCount() {
-        return ((Number) getAttr(RETRY_COUNT)).intValue();
-    }
-
-    @JsonIgnore
-    public long getTotalRetryWaitMs() {
-        return ((Number) getAttr(TOTAL_RETRY_WAIT_MS)).longValue();
-    }
-
-    /**
-     * Attaches application-defined data from the originating decision request. {@code null} omits
-     * it. Present on both successful and failed responses.
-     */
-    public DecisionResponseEvent withUserContext(@Nullable Map<String, Object> userContext) {
-        UserDefinedContext.set(this, userContext);
-        return this;
-    }
-
-    /**
-     * Returns the originating request's application-defined data, or {@code null} when it was
-     * omitted.
-     */
-    @JsonIgnore
-    @Nullable
-    public Map<String, Object> getUserContext() {
-        return UserDefinedContext.get(this);
     }
 }

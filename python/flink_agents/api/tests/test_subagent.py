@@ -18,6 +18,9 @@
 """Tests registering sub-agents as AGENT resources."""
 
 import json
+import subprocess
+import sys
+import textwrap
 
 import pytest
 from pydantic import ValidationError
@@ -31,6 +34,30 @@ from flink_agents.api.tests.subagent_test_utils import (
 )
 
 DECLARED_SCHEMA = '{"type":"object","properties":{"path":{"type":"string"}}}'
+
+
+def test_external_implementations_import_without_plan_or_runtime() -> None:
+    """The external setups used by E2E jobs depend only on public APIs."""
+    script = textwrap.dedent("""
+        import importlib.abc
+        import sys
+
+        class ApiOnlyImports(importlib.abc.MetaPathFinder):
+            def find_spec(self, fullname, path=None, target=None):
+                if fullname.startswith(("flink_agents.plan", "flink_agents.runtime")):
+                    raise ImportError(f"External implementation imports {fullname}")
+
+        sys.meta_path.insert(0, ApiOnlyImports())
+        from flink_agents.e2e_tests.e2e_tests_integration.subagent_external_integration_agent import (
+            InMemoryAsyncSubagentSetup,
+            InMemoryDeferredSubagentSetup,
+        )
+        InMemoryAsyncSubagentSetup()
+        InMemoryDeferredSubagentSetup()
+    """)
+    subprocess.run(
+        [sys.executable, "-c", script], check=True, capture_output=True, text=True
+    )
 
 
 def test_duplicate_name_throws() -> None:

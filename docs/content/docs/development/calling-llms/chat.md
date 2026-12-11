@@ -107,9 +107,9 @@ InputEvent → request Action → ChatRequestEvent
 
 A `ChatRequestEvent` can name a model router instead of a chat model. The built-in action selects the model first and emits a `ModelRoutingEvent`; see [Model Routing]({{< ref "docs/development/calling-llms/model_routing" >}}).
 
-Pass an optional `user_context` map to the `ChatRequestEvent` constructor (Python `user_context`, Java `userContext`) to carry application-defined data from a request to its corresponding response. Telling responses apart is one use, including when requests come from one Action or from several. The map is propagated to the corresponding `ChatResponseEvent`, including after tool-call rounds, retries, model fallback, and a failed response. It is not added to the prompt. Values follow the same rules as other Event attributes; see [Serialization and Typed Values]({{< ref "docs/development/create-agent/events#json-serialization" >}}) and [User context]({{< ref "docs/development/create-agent/events#user-context" >}}).
+Use the Python `user_context` constructor argument or Java `withUserContext(...)` method to carry application-defined data from a request to its corresponding response. Telling responses apart is one use, including when requests come from one Action or from several. The map is propagated to the corresponding `ChatResponseEvent`, including after tool-call rounds, retries, model fallback, and a failed response. It is not added to the prompt. Values follow the same rules as other Event attributes; see [Serialization and Typed Values]({{< ref "docs/development/create-agent/events#json-serialization" >}}) and [User context]({{< ref "docs/development/create-agent/events#user-context" >}}).
 
-Pass an optional `budget` to `ChatRequestEvent` to limit the request's model and tool loop; see [Loop budgets](#loop-budgets).
+Use the Python `budget` constructor argument or Java `withBudget(...)` method to limit the request's model and tool loop; see [Loop budgets](#loop-budgets).
 
 ### Example {#usage-example}
 
@@ -261,6 +261,11 @@ When using events with structured output, read the parsed result from
 `event.getStructuredOutput()` (Java) or `event.structured_output` (Python). See
 [Structured Output]({{< ref "docs/development/calling-llms/structured-output" >}})
 for schemas and provider support.
+
+Read routing details with `event.getRoutingMetadata()` (Java) or
+`event.routing_metadata` (Python); absent details return `null` / `None`.
+Python's constructor and `success()` / `failed()` factories accept optional
+`structured_output` and `routing_metadata` keyword arguments.
 
 Applications that need a fallback should handle the failed event or catch the
 exception, depending on the calling style. The built-in ReAct agent propagates
@@ -420,6 +425,12 @@ When the model requests tools, the framework executes them, adds their results t
 
 The built-in `chat_model_action` and `tool_call_action` coordinate this cycle. For this flow, you do not need to send or handle `ToolRequestEvent` and `ToolResponseEvent` yourself. For details on tool execution and results, see [Built-in Events and Actions in Tool Use]({{< ref "docs/development/calling-llms/tool_use#built-in-events-and-actions" >}}).
 
+## Context Management
+
+As a conversation grows, sending the full history on every model call can increase token usage and put pressure on the model's context window. Context management lets you configure policies that control the conversation content sent to the model while preserving the full conversation history.
+
+See [Context Management]({{< ref "docs/development/calling-llms/context_management" >}}) for available policies and configuration.
+
 ## Loop budgets {#loop-budgets}
 
 A chat request may run a loop with multiple rounds of model inference and tool calls. Budgets limit this loop to prevent indefinite execution and uncontrolled resource consumption. Three limits are supported:
@@ -482,13 +493,10 @@ ReActLoopBudget budget = ReActLoopBudget.builder()
         .maxTurns(2)
         .maxTime(Duration.ofSeconds(60))
         .build();
-ChatRequestEvent request = new ChatRequestEvent(
-        "reviewModel",
-        List.of(ChatMessage.user("What is stream processing?")),
-        null, // promptArgs
-        null, // outputSchema
-        null, // userContext
-        budget);
+ChatRequestEvent request =
+        new ChatRequestEvent(
+                "reviewModel", List.of(ChatMessage.user("What is stream processing?")))
+                .withBudget(budget);
 
 // Await the answer in the calling Action.
 ChatResult response = ctx.chat(request).await();

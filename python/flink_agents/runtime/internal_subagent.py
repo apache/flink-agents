@@ -20,37 +20,38 @@
 from typing import Any
 
 from flink_agents.api.runner_context import RunnerContext
-from flink_agents.api.subagent import SubagentFuture
+from flink_agents.api.subagent import SubagentFuture, SubagentSetup
 from flink_agents.plan.agent_plan import AgentPlan
-from flink_agents.runtime.base_subagent import BaseSubagentSetup
-from flink_agents.runtime.subagent_handles import SubagentFutureImpl
+from flink_agents.runtime.subagent_handles import (
+    PendingSubagentCallRegistry,
+    SubagentFutureImpl,
+)
 from flink_agents.runtime.subgraph_future import SubgraphFuture
 
 
-class InternalSubagentSetup(BaseSubagentSetup):
+class InternalSubagentSetup(SubagentSetup):
     """Compiled internal sub-agent, produced during ``AgentPlan`` compilation.
 
     Holds the child agent's compiled ``plan`` and its ``scope`` (the
     resource name used for runtime resolution). The handle delegates to the shared
-    subgraph future, which drives child work through the operator. Identity
-    assignment and the pending-call registry are inherited from
-    :class:`~flink_agents.runtime.base_subagent.BaseSubagentSetup`.
+    subgraph future, which drives child work through the operator.
     """
 
     plan: AgentPlan
     scope: str
 
-    async def submit_with_identity(
+    async def execute(
         self,
         ctx: RunnerContext,
         prompt: Any,
         session_id: str,
         call_id: str,
+        registry: PendingSubagentCallRegistry | None,
     ) -> SubagentFuture:
         """Return the handle issuing this call when it is resolved."""
         return SubagentFutureImpl(
             session_id,
             call_id,
             SubgraphFuture.subagent(ctx, self.scope, session_id, call_id, prompt),
-            self.pending_call_registry(),
+            registry,
         )

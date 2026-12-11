@@ -22,7 +22,11 @@ from typing import Any, Callable
 from pydantic import BaseModel, ConfigDict, model_serializer, model_validator
 from pyflink.common.typeinfo import BasicType, BasicTypeInfo, RowTypeInfo
 
+from flink_agents.api.api_versions import V1_0_0
+from flink_agents.api.stability import experimental, internal
 
+
+@experimental(since=V1_0_0)
 class OutputSchema(BaseModel):
     """Util class to help serialize and deserialize output schema json."""
 
@@ -68,6 +72,7 @@ class OutputSchema(BaseModel):
         return self
 
 
+@internal
 def native_output_model(output_schema: OutputSchema | None) -> type[BaseModel] | None:
     """The Pydantic model an output schema would be sent natively as, or ``None``.
 
@@ -93,6 +98,7 @@ def native_output_model(output_schema: OutputSchema | None) -> type[BaseModel] |
     return model
 
 
+@internal
 def render_output_schema(
     model: type[BaseModel], render: Callable[[type[BaseModel]], dict[str, Any]]
 ) -> dict[str, Any]:
@@ -156,6 +162,7 @@ def render_output_schema(
     return schema
 
 
+@internal
 def contains_open_object(model: type[BaseModel]) -> bool:
     """Whether ``model``'s JSON Schema admits keys it does not declare, at any depth.
 
@@ -221,12 +228,13 @@ _ROW_JSON_SCHEMA_TYPES = {
 }
 
 
+@internal
 def render_row_type_json_schema(row_type: RowTypeInfo) -> str | None:
     """Render a flat ``RowTypeInfo`` as a JSON Schema object.
 
     Every field is required and no additional properties are allowed. The Java
-    ``RowTypeJsonSchema`` produces the same text for the same row, so both
-    languages describe a row to the model identically.
+    ``ReActAgent.renderRowTypeJsonSchema`` produces the same text for the same row,
+    so both languages describe a row to the model identically.
 
     Returns ``None`` when a field has no supported mapping in this renderer,
     such as a char or instant field, or when the names are duplicated or don't

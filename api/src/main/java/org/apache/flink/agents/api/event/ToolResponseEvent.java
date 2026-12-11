@@ -23,6 +23,9 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.Event;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
+import org.apache.flink.agents.api.annotation.Stable;
 import org.apache.flink.agents.api.tools.ToolResponse;
 
 import javax.annotation.Nullable;
@@ -33,6 +36,7 @@ import java.util.Map;
 import java.util.UUID;
 
 /** Event representing a result from tool call */
+@Stable(since = ApiVersions.V1_0_0)
 public class ToolResponseEvent extends Event {
 
     public static final String EVENT_TYPE = "_tool_response_event";
@@ -66,6 +70,84 @@ public class ToolResponseEvent extends Event {
             @JsonProperty("id") UUID id,
             @JsonProperty("attributes") Map<String, Object> attributes) {
         super(id, EVENT_TYPE, normalizeAttributes(attributes));
+    }
+
+    /**
+     * Reconstructs a typed ToolResponseEvent from a base Event, deserializing nested types.
+     *
+     * @param event the base event containing tool response data in attributes
+     * @return a typed ToolResponseEvent
+     */
+    public static ToolResponseEvent fromEvent(Event event) {
+        validateAttributeSchema(EVENT_TYPE, event.getAttributes(), ATTRIBUTE_SCHEMA);
+        return reconstructFrom(event, ToolResponseEvent::new);
+    }
+
+    /**
+     * Attaches application-defined data from the originating tool request. {@code null} omits it.
+     * Per-call success and error maps are independent of this value.
+     */
+    @Experimental(since = ApiVersions.V1_0_0)
+    public ToolResponseEvent withUserContext(@Nullable Map<String, Object> userContext) {
+        UserDefinedContext.set(this, userContext);
+        return this;
+    }
+
+    @JsonIgnore
+    public UUID getRequestId() {
+        Object val = getAttr("request_id");
+        if (val instanceof String) {
+            return UUID.fromString((String) val);
+        }
+        return (UUID) val;
+    }
+
+    @JsonIgnore
+    @SuppressWarnings("unchecked")
+    public Map<String, ToolResponse> getResponses() {
+        return (Map<String, ToolResponse>) getAttr("responses");
+    }
+
+    @JsonIgnore
+    @SuppressWarnings("unchecked")
+    public Map<String, Boolean> getSuccess() {
+        return (Map<String, Boolean>) getAttr("success");
+    }
+
+    @JsonIgnore
+    @SuppressWarnings("unchecked")
+    public Map<String, String> getError() {
+        return (Map<String, String>) getAttr("error");
+    }
+
+    @JsonIgnore
+    public long getTimestamp() {
+        return ((Number) getAttr("timestamp")).longValue();
+    }
+
+    /**
+     * Returns the originating request's application-defined data, or {@code null} when it was
+     * omitted.
+     */
+    @JsonIgnore
+    @Nullable
+    @Experimental(since = ApiVersions.V1_0_0)
+    public Map<String, Object> getUserContext() {
+        return UserDefinedContext.get(this);
+    }
+
+    @Override
+    public String toString() {
+        return "ToolResponseEvent{"
+                + "requestId="
+                + getRequestId()
+                + ", response="
+                + getResponses()
+                + ", success="
+                + getAttr("success")
+                + ", timestamp="
+                + getAttr("timestamp")
+                + '}';
     }
 
     /** Converts nested attributes back to their typed forms. */
@@ -103,81 +185,5 @@ public class ToolResponseEvent extends Event {
             attributes.put("responses", responses);
         }
         return attributes;
-    }
-
-    /**
-     * Reconstructs a typed ToolResponseEvent from a base Event, deserializing nested types.
-     *
-     * @param event the base event containing tool response data in attributes
-     * @return a typed ToolResponseEvent
-     */
-    public static ToolResponseEvent fromEvent(Event event) {
-        validateAttributeSchema(EVENT_TYPE, event.getAttributes(), ATTRIBUTE_SCHEMA);
-        return reconstructFrom(event, ToolResponseEvent::new);
-    }
-
-    @JsonIgnore
-    public UUID getRequestId() {
-        Object val = getAttr("request_id");
-        if (val instanceof String) {
-            return UUID.fromString((String) val);
-        }
-        return (UUID) val;
-    }
-
-    @JsonIgnore
-    @SuppressWarnings("unchecked")
-    public Map<String, ToolResponse> getResponses() {
-        return (Map<String, ToolResponse>) getAttr("responses");
-    }
-
-    @JsonIgnore
-    @SuppressWarnings("unchecked")
-    public Map<String, Boolean> getSuccess() {
-        return (Map<String, Boolean>) getAttr("success");
-    }
-
-    @JsonIgnore
-    @SuppressWarnings("unchecked")
-    public Map<String, String> getError() {
-        return (Map<String, String>) getAttr("error");
-    }
-
-    @JsonIgnore
-    public long getTimestamp() {
-        return ((Number) getAttr("timestamp")).longValue();
-    }
-
-    /**
-     * Attaches application-defined data from the originating tool request. {@code null} omits it.
-     * Per-call success and error maps are independent of this value.
-     */
-    public ToolResponseEvent withUserContext(@Nullable Map<String, Object> userContext) {
-        UserDefinedContext.set(this, userContext);
-        return this;
-    }
-
-    /**
-     * Returns the originating request's application-defined data, or {@code null} when it was
-     * omitted.
-     */
-    @JsonIgnore
-    @Nullable
-    public Map<String, Object> getUserContext() {
-        return UserDefinedContext.get(this);
-    }
-
-    @Override
-    public String toString() {
-        return "ToolResponseEvent{"
-                + "requestId="
-                + getRequestId()
-                + ", response="
-                + getResponses()
-                + ", success="
-                + getAttr("success")
-                + ", timestamp="
-                + getAttr("timestamp")
-                + '}';
     }
 }

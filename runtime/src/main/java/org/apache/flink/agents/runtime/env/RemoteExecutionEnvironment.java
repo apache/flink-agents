@@ -26,7 +26,6 @@ import org.apache.flink.agents.plan.AgentConfiguration;
 import org.apache.flink.agents.plan.AgentPlan;
 import org.apache.flink.agents.runtime.CompileUtils;
 import org.apache.flink.agents.runtime.OutputTypeUtils;
-import org.apache.flink.api.common.functions.MapFunction;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.api.java.functions.KeySelector;
 import org.apache.flink.api.java.typeutils.RowTypeInfo;
@@ -41,7 +40,6 @@ import org.apache.flink.types.Row;
 
 import javax.annotation.Nullable;
 
-import java.util.List;
 import java.util.Map;
 
 /**
@@ -75,12 +73,6 @@ public class RemoteExecutionEnvironment extends AgentsExecutionEnvironment {
     @Override
     public AgentConfiguration getConfig() {
         return config;
-    }
-
-    @Override
-    public AgentBuilder fromList(List<Object> input) {
-        throw new UnsupportedOperationException(
-                "RemoteExecutionEnvironment does not support fromList. Use fromDataStream or fromTable instead.");
     }
 
     @Override
@@ -121,7 +113,7 @@ public class RemoteExecutionEnvironment extends AgentsExecutionEnvironment {
 
         private AgentPlan agentPlan;
         private @Nullable String agentUid;
-        private DataStream<Object> outputDataStream;
+        private DataStream<?> outputDataStream;
 
         // Constructor for DataStream input
         public RemoteAgentBuilder(
@@ -214,59 +206,50 @@ public class RemoteExecutionEnvironment extends AgentsExecutionEnvironment {
         }
 
         @Override
-        public List<Map<String, Object>> toList() {
-            throw new UnsupportedOperationException(
-                    "RemoteAgentBuilder does not support toList. Use toDataStream or toTable instead.");
+        public DataStream<Object> toDataStream() {
+            return toDataStream(Object.class);
+        }
+
+        @SuppressWarnings("unchecked")
+        private KeyedStream<T, ?> keyedInput() {
+            if (keySelector != null) {
+                return inputDataStream.keyBy(keySelector);
+            }
+            if (inputDataStream instanceof KeyedStream) {
+                return (KeyedStream<T, ?>) inputDataStream;
+            }
+            throw new IllegalArgumentException(
+                    "A key selector must be provided when the input DataStream is not keyed; "
+                            + "pass a KeyedStream or a key selector to fromDataStream.");
         }
 
         @Override
         @SuppressWarnings("unchecked")
-        public DataStream<Object> toDataStream() {
+        public <V> DataStream<V> toDataStream(TypeInformation<V> typeInformation) {
             if (agentPlan == null) {
                 throw new IllegalStateException("Must apply agent before calling toDataStream");
             }
 
             if (outputDataStream == null) {
-                if (keySelector != null) {
-                    outputDataStream =
-                            CompileUtils.connectToAgent(
-                                    inputDataStream, keySelector, agentPlan, agentUid);
-                } else if (inputDataStream instanceof KeyedStream) {
-                    // An already-keyed input carries its business key; connect through the
-                    // keyed-stream path to preserve that key, instead of replacing it with a
-                    // pass-through selector that would split a session across its messages.
-                    outputDataStream =
-                            CompileUtils.connectToAgent(
-                                    (KeyedStream<T, ?>) inputDataStream, agentPlan, agentUid);
-                } else {
-                    // Without a key selector there is no business key to key the agent by;
-                    // keying by the whole record would silently split sessions, so require
-                    // the caller to pass a keyed stream or a selector, as documented.
-                    throw new IllegalArgumentException(
-                            "A key selector must be provided when the input DataStream is not"
-                                    + " keyed; pass a KeyedStream or a key selector to"
-                                    + " fromDataStream.");
-                }
+                outputDataStream =
+                        CompileUtils.connectToAgent(
+                                keyedInput(), agentPlan, typeInformation, agentUid);
+            } else if (!outputDataStream.getType().equals(typeInformation)) {
+                throw new IllegalStateException(
+                        "The agent output type was already declared as "
+                                + outputDataStream.getType()
+                                + "; requested "
+                                + typeInformation
+                                + ".");
             }
-
-            return outputDataStream;
-        }
-
-        @Override
-        public <V> DataStream<V> toDataStream(TypeInformation<V> typeInformation) {
-            // Layer a downstream conversion operator on the shared raw stream instead of
-            // retyping it, so the raw Object view stays unrestricted and heterogeneous output
-            // remains available through toDataStream(). Each call is independent, so several
-            // typed views of different types can coexist on one execution.
-            return toDataStream().map(new OutputCaster<V>()).returns(typeInformation);
+            return (DataStream<V>) outputDataStream;
         }
 
         @Override
         public Table toTable(Schema schema) {
             // Convert each agent output into a Row matching the schema's physical columns before
             // handing the stream to the planner, so named columns declared in the schema resolve
-            // against the emitted values. The conversion is a downstream operator on the shared
-            // raw stream, so the unrestricted toDataStream() view stays unaffected.
+            // against the emitted values.
             RowTypeInfo rowType = OutputTypeUtils.schemaToRowTypeInfo(schema);
             DataStream<Row> rowStream =
                     toDataStream()
@@ -277,27 +260,7 @@ public class RemoteExecutionEnvironment extends AgentsExecutionEnvironment {
 
         @Override
         public <V> Table toTable(TypeInformation<V> typeInformation) {
-            // Derive the physical schema from the declared type: fromDataStream reads the
-            // table structure off the typed stream's TypeInformation (a POJO's fields become
-            // columns). The type is applied by a downstream operator on the shared raw stream,
-            // so the unrestricted toDataStream() view is unaffected.
             return getTableEnvironment().fromDataStream(toDataStream(typeInformation));
-        }
-    }
-
-    /**
-     * Casts the unrestricted agent output objects to the type declared by a typed terminal. The
-     * elements are already instances of the declared type; the operator exists so the declared type
-     * is attached downstream of the shared raw stream rather than welded onto it.
-     */
-    private static final class OutputCaster<T> implements MapFunction<Object, T> {
-
-        private static final long serialVersionUID = 1L;
-
-        @Override
-        @SuppressWarnings("unchecked")
-        public T map(Object value) {
-            return (T) value;
         }
     }
 }

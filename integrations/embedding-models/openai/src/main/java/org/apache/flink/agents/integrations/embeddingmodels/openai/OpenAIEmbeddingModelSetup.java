@@ -77,7 +77,8 @@ public class OpenAIEmbeddingModelSetup extends BaseEmbeddingModelSetup {
     /**
      * Validates {@code connection} and {@code model} before {@link BaseEmbeddingModelSetup} casts
      * them to Strings, so a missing or non-string value fails here with a named error instead of a
-     * {@link ClassCastException} or a lookup failure at {@code open()}.
+     * {@link ClassCastException} or a lookup failure at {@code open()}. A blank {@code model} is
+     * left to {@link BaseEmbeddingModelSetup}, which rejects it the same way for every provider.
      */
     private static ResourceDescriptor validate(ResourceDescriptor descriptor) {
         Object connection = descriptor.getArgument(CONNECTION);
@@ -87,7 +88,10 @@ public class OpenAIEmbeddingModelSetup extends BaseEmbeddingModelSetup {
                     "OpenAI embedding requires a non-empty 'connection' on the embedding model setup.");
         }
         Object model = descriptor.getArgument(OpenAIEmbeddingModelConnection.MODEL);
-        OpenAIEmbeddingModelConnection.parseModel(model);
+        boolean blank = model instanceof String && ((String) model).isBlank();
+        if (!blank) {
+            OpenAIEmbeddingModelConnection.parseModel(model);
+        }
         return descriptor;
     }
 

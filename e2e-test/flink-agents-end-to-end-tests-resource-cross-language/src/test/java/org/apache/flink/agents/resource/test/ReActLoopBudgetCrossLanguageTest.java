@@ -187,13 +187,8 @@ public class ReActLoopBudgetCrossLanguageTest {
         if (args[1].startsWith("token")) builder.maxTokens(args[1].endsWith("-replay") ? 10L : 5L);
         builder.maxTime(Duration.ofMillis(args[1].equals("time-job") ? 10000 : 60000));
         ctx.sendEvent(
-                new ChatRequestEvent(
-                        "model",
-                        List.of(ChatMessage.user("hello:" + args[1])),
-                        null,
-                        null,
-                        null,
-                        builder.build()));
+                new ChatRequestEvent("model", List.of(ChatMessage.user("hello:" + args[1])))
+                        .withBudget(builder.build()));
     }
 
     public static void receive(Event event, RunnerContext ctx) {
@@ -256,7 +251,7 @@ public class ReActLoopBudgetCrossLanguageTest {
         }
         plan.getConfig().set(AgentExecutionOptions.CHAT_ASYNC, false);
         plan.getConfig().set(AgentExecutionOptions.TOOL_CALL_ASYNC, false);
-        plan.getConfig().set(AgentExecutionOptions.MAX_RETRIES, 0);
+        plan.getConfig().set(AgentExecutionOptions.MODEL_MAX_RETRIES, 0);
         return plan;
     }
 
@@ -270,7 +265,7 @@ public class ReActLoopBudgetCrossLanguageTest {
         AgentsExecutionEnvironment agents = AgentsExecutionEnvironment.getExecutionEnvironment(env);
         agents.getConfig().set(AgentExecutionOptions.CHAT_ASYNC, false);
         agents.getConfig().set(AgentExecutionOptions.TOOL_CALL_ASYNC, false);
-        agents.getConfig().set(AgentExecutionOptions.MAX_RETRIES, 0);
+        agents.getConfig().set(AgentExecutionOptions.MODEL_MAX_RETRIES, 0);
         var output =
                 agents.fromDataStream(
                                 env.fromElements(

@@ -20,11 +20,15 @@ package org.apache.flink.agents.runtime.operator;
 import org.apache.flink.agents.plan.AgentPlan;
 import org.apache.flink.agents.runtime.actionstate.ActionStateStore;
 import org.apache.flink.annotation.VisibleForTesting;
+import org.apache.flink.api.common.ExecutionConfig;
+import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.streaming.api.operators.AbstractStreamOperatorFactory;
 import org.apache.flink.streaming.api.operators.ChainingStrategy;
 import org.apache.flink.streaming.api.operators.OneInputStreamOperatorFactory;
 import org.apache.flink.streaming.api.operators.StreamOperator;
 import org.apache.flink.streaming.api.operators.StreamOperatorParameters;
+
+import javax.annotation.Nullable;
 
 import static org.apache.flink.util.Preconditions.checkArgument;
 
@@ -40,8 +44,17 @@ public class ActionExecutionOperatorFactory<IN, OUT> extends AbstractStreamOpera
 
     private final ActionStateStore actionStateStore;
 
+    private final TypeInformation<?> pythonOutputType;
+
+    /**
+     * Output type of the agent operator on Java pipelines, captured from {@link
+     * #setOutputType(TypeInformation, ExecutionConfig)} when the stream graph is built. {@code
+     * null} until then.
+     */
+    private @Nullable TypeInformation<OUT> javaOutputType;
+
     public ActionExecutionOperatorFactory(AgentPlan agentPlan, Boolean inputIsJava) {
-        this(agentPlan, inputIsJava, false, null);
+        this(agentPlan, inputIsJava, false, null, null);
         checkArgument(
                 Boolean.TRUE.equals(inputIsJava),
                 "PyFlink input must provide whether its logical key uses pickle serialization");
@@ -49,24 +62,34 @@ public class ActionExecutionOperatorFactory<IN, OUT> extends AbstractStreamOpera
 
     public ActionExecutionOperatorFactory(
             AgentPlan agentPlan, Boolean inputIsJava, boolean pythonKeyIsPickled) {
-        this(agentPlan, inputIsJava, pythonKeyIsPickled, null);
+        this(agentPlan, inputIsJava, pythonKeyIsPickled, null, null);
+    }
+
+    public ActionExecutionOperatorFactory(
+            AgentPlan agentPlan,
+            Boolean inputIsJava,
+            boolean pythonKeyIsPickled,
+            TypeInformation<?> pythonOutputType) {
+        this(agentPlan, inputIsJava, pythonKeyIsPickled, null, pythonOutputType);
     }
 
     @VisibleForTesting
     public ActionExecutionOperatorFactory(
             AgentPlan agentPlan, Boolean inputIsJava, ActionStateStore actionStateStore) {
-        this(agentPlan, inputIsJava, false, actionStateStore);
+        this(agentPlan, inputIsJava, false, actionStateStore, null);
     }
 
     private ActionExecutionOperatorFactory(
             AgentPlan agentPlan,
             Boolean inputIsJava,
             boolean pythonKeyIsPickled,
-            ActionStateStore actionStateStore) {
+            ActionStateStore actionStateStore,
+            TypeInformation<?> pythonOutputType) {
         this.agentPlan = agentPlan;
         this.inputIsJava = inputIsJava;
         this.pythonKeyIsPickled = pythonKeyIsPickled;
         this.actionStateStore = actionStateStore;
+        this.pythonOutputType = pythonOutputType;
         this.chainingStrategy = ChainingStrategy.ALWAYS;
     }
 
@@ -80,12 +103,23 @@ public class ActionExecutionOperatorFactory<IN, OUT> extends AbstractStreamOpera
                         pythonKeyIsPickled,
                         parameters.getProcessingTimeService(),
                         parameters.getMailboxExecutor(),
-                        actionStateStore);
+                        actionStateStore,
+                        inputIsJava ? javaOutputType : pythonOutputType);
         op.setup(
                 parameters.getContainingTask(),
                 parameters.getStreamConfig(),
                 parameters.getOutput());
         return (T) op;
+    }
+
+    @Override
+    public boolean isOutputTypeConfigurable() {
+        return true;
+    }
+
+    @Override
+    public void setOutputType(TypeInformation<OUT> type, ExecutionConfig executionConfig) {
+        this.javaOutputType = type;
     }
 
     @Override

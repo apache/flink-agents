@@ -27,21 +27,20 @@ import java.util.Map;
 
 /** An embedding model setup for Ollama powered by the ollama4j client. */
 public class OllamaEmbeddingModelSetup extends BaseEmbeddingModelSetup {
+    private static final String DEFAULT_MODEL = "nomic-embed-text";
 
     public OllamaEmbeddingModelSetup(
             ResourceDescriptor descriptor, ResourceContext resourceContext) {
         super(descriptor, resourceContext);
+        if (model == null) {
+            model = DEFAULT_MODEL;
+        }
     }
 
     @Override
     public Map<String, Object> getParameters() {
         Map<String, Object> parameters = new HashMap<>();
-
-        // Add the model name if specified
-        if (model != null) {
-            parameters.put("model", model);
-        }
-
+        parameters.put("model", model);
         return parameters;
     }
 }

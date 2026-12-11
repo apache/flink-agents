@@ -19,7 +19,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Any, Dict, Generic, Sequence, TypeVar, cast
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from typing_extensions import override
 
 from flink_agents.api.chat_message import (
@@ -105,7 +105,7 @@ class BaseEmbeddingModelConnection(Resource, ABC):
         Args:
             content: A string or data content block, or a batch of independent inputs.
                 The selected model determines which media it accepts.
-            **kwargs: Additional parameters passed to the embedding model.
+            **kwargs: Provider-specific parameters passed to the embedding service.
 
         Returns:
             A result containing one vector for a single input, or a list of vectors
@@ -120,13 +120,23 @@ class BaseEmbeddingModelSetup(Resource, ABC):
     - Connection to embedding model service (connection)
     - Model name (model)
 
-    Provides the embedding interface with setup defaults.
+    Each setup must have a model. Concrete implementations may use a default
+    when the user does not specify one.
     """
 
     connection: str | BaseEmbeddingModelConnection = Field(
         description="The referenced connection."
     )
     model: str = Field(description="Name of the embedding model to use.")
+
+    @field_validator("model")
+    @classmethod
+    def _reject_blank_model(cls, value: str) -> str:
+        """Reject a model name that is empty or whitespace only."""
+        if not value.strip():
+            msg = "Embedding model setup model must not be blank."
+            raise ValueError(msg)
+        return value
 
     @classmethod
     @override
@@ -161,7 +171,8 @@ class BaseEmbeddingModelSetup(Resource, ABC):
 
         Args:
             content: A string or data content block, or a batch of independent inputs.
-            **kwargs: Additional parameters passed to the embedding model.
+            **kwargs: Optional overrides of this setup's settings for this call,
+                such as model.
 
         Returns:
             A result containing one vector for a single input, or a list of vectors

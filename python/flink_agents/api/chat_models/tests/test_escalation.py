@@ -63,15 +63,28 @@ def test_declaration_writes_the_java_descriptor_arguments():
     assert Escalation.from_arguments("router", args) == escalation
 
 
-def test_plan_rejects_built_tiers_until_python_executes_them():
+def test_plan_accepts_built_tiers():
     router = (
         ModelRouter.of("small", "big")
         .escalation(Escalation.tiers("small", "big"))
         .build()
     )
     agent = Agent().add_resource("orders_router", ResourceType.MODEL_ROUTER, router)
+    plan = AgentPlan.from_agent(agent, AgentConfiguration())
+    provider = plan.resource_providers[ResourceType.MODEL_ROUTER]["orders_router"]
+    resource = provider.provide(Mock(spec=ResourceContext), AgentConfiguration())
+    assert resource.escalation == Escalation.tiers("small", "big")
+    assert resource.strategy is None
+    # Tiers without a declared default start on the first tier.
+    assert resource.default_model == "small"
+
+
+def test_plan_rejects_a_tier_that_is_not_a_candidate():
+    router = ModelRouter.of("small", "big").strategy(Strategies.rules({})).build()
+    router.arguments["escalation_tiers"] = ["small", "huge"]
+    agent = Agent().add_resource("orders_router", ResourceType.MODEL_ROUTER, router)
     with pytest.raises(
-        ValueError, match=r"^Model router 'orders_router' .*not supported in Python yet"
+        ValueError, match="^Model router 'orders_router' escalation tier 'huge'"
     ):
         AgentPlan.from_agent(agent, AgentConfiguration())
 
@@ -161,11 +174,13 @@ def rules_router(**extra: object) -> dict[str, object]:
     }
 
 
-def test_router_resource_rejects_merged_escalation_arguments():
+def test_router_resource_decodes_merged_escalation_arguments():
     # The provider merges ModelRouter.* configuration into these arguments, so the
-    # resource itself must not accept tiers it would ignore.
-    with pytest.raises(ValueError, match="escalation"):
-        RouterResource(**rules_router(escalation_tiers=["small", "big"]))
+    # resource decodes the policy from the effective arguments.
+    resource = RouterResource(**rules_router(escalation_tiers=["small", "big"]))
+    assert resource.escalation == Escalation.tiers("small", "big")
+    with pytest.raises(ValueError, match="not one of the candidates"):
+        RouterResource(**rules_router(escalation_tiers=["small", "huge"]))
 
 
 def test_router_resource_without_escalation_still_builds():
@@ -211,15 +226,15 @@ def test_fluent_cap_must_be_an_integer():
             Escalation.tiers("a", "b").max_escalations(cap)
 
 
-def test_configured_tiers_are_rejected_when_the_router_is_provided():
+def test_configured_tiers_apply_when_the_router_is_provided():
     router = ModelRouter.of("small", "big").strategy(Strategies.rules({})).build()
     agent = Agent().add_resource("router", ResourceType.MODEL_ROUTER, router)
     plan = AgentPlan.from_agent(agent, AgentConfiguration())
     restored = AgentPlan.model_validate_json(plan.model_dump_json())
     provider = restored.resource_providers[ResourceType.MODEL_ROUTER]["router"]
     config = AgentConfiguration({"ModelRouter.escalation_tiers": ["small", "big"]})
-    with pytest.raises(ValueError, match="not supported in Python yet"):
-        provider.provide(Mock(spec=ResourceContext), config)
+    resource = provider.provide(Mock(spec=ResourceContext), config)
+    assert resource.escalation == Escalation.tiers("small", "big")
 
 
 def test_malformed_tiers_get_the_decoder_diagnostic():

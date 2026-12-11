@@ -106,8 +106,7 @@ class ReActAgentModelRouterPlanTest {
                         .build();
 
         ReActAgent agent =
-                ReActAgent.builder()
-                        .modelRouter(router)
+                ReActAgent.builderWithModelRouter(router)
                         .skillNames(List.of("agent-skill"))
                         .skills(reactSkills)
                         .build();
@@ -179,8 +178,8 @@ class ReActAgentModelRouterPlanTest {
         // ignores 'midOnly' on intermediate parent (root-only runtime inheritance),
         // and respects local MODEL_ROUTER shadowing on 'shadowed'.
         ReActAgent child =
-                ReActAgent.builder()
-                        .modelRouter(rulesRouter("shared", "plain", "midOnly", "shadowed"))
+                ReActAgent.builderWithModelRouter(
+                                rulesRouter("shared", "plain", "midOnly", "shadowed"))
                         .skills(childSkills)
                         .build();
         child.addResource("shadowed", ResourceType.MODEL_ROUTER, rulesRouter("shared"));
@@ -190,8 +189,7 @@ class ReActAgentModelRouterPlanTest {
         mid.addResource("child", ResourceType.AGENT, childDescriptor(child));
 
         ReActAgent root =
-                ReActAgent.builder()
-                        .modelRouter(rulesRouter("shared"))
+                ReActAgent.builderWithModelRouter(rulesRouter("shared"))
                         .skillNames(List.of("root-only-skill"))
                         .skills(rootSkills)
                         .build();
@@ -249,18 +247,16 @@ class ReActAgentModelRouterPlanTest {
         // Case 1 plain: child has only Skills (no explicit skillNames) and localizes plain
         // candidate.
         ReActAgent childPlain =
-                ReActAgent.builder().modelRouter(rulesRouter("plain")).skills(childSkills).build();
+                ReActAgent.builderWithModelRouter(rulesRouter("plain")).skills(childSkills).build();
         // Case 1(b): child has BOTH explicit skillNames and Skills and localizes plain candidate.
         ReActAgent childBoth =
-                ReActAgent.builder()
-                        .modelRouter(rulesRouter("plain"))
+                ReActAgent.builderWithModelRouter(rulesRouter("plain"))
                         .skillNames(List.of("from-root"))
                         .skills(childSkills)
                         .build();
         // Case 3: child has NO own Skills and localizes plain candidate via skillNames.
         ReActAgent childCase3 =
-                ReActAgent.builder()
-                        .modelRouter(rulesRouter("plain"))
+                ReActAgent.builderWithModelRouter(rulesRouter("plain"))
                         .skillNames(List.of("from-root"))
                         .build();
 

@@ -64,7 +64,7 @@ def _route(*, fallback: bool = True) -> ResolvedModelRoute:
 def _attempts(failing: set[str]) -> tuple[Callable, list]:
     calls = []
 
-    async def attempt(candidate: str, durable_id: str) -> str:
+    async def attempt(candidate: str, durable_id: str, *, gated: bool) -> str:
         calls.append((candidate, durable_id))
         if candidate in failing:
             raise CandidateAttemptFailed(RuntimeError(f"{candidate} down"))

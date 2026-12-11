@@ -32,17 +32,12 @@ import java.util.Map;
  * Abstraction of embedding model connection.
  *
  * <p>Responsible for managing embedding model service connection configurations, such as Service
- * address, API key, Connection timeout, Model name, Authentication information, etc.
+ * address, API key, connection timeout, and authentication information. Model selection and
+ * defaults belong to the setup.
  *
- * <p>This class follows the parameter pattern where additional configuration options can be passed
- * through a Map&lt;String, Object&gt; parameters argument. Common parameters include:
- *
- * <ul>
- *   <li>model - The model name to use for embeddings
- *   <li>encoding_format - The format for encoding (e.g., "float", "base64")
- *   <li>timeout - Request timeout in milliseconds
- *   <li>batch_size - Maximum number of texts to process in a single request
- * </ul>
+ * <p>Provider-specific parameters are passed to the embedding service through the {@code
+ * parameters} argument of {@code embed}. Supported parameters are documented by each concrete
+ * connection.
  */
 public abstract class BaseEmbeddingModelConnection extends Resource {
 
@@ -56,12 +51,20 @@ public abstract class BaseEmbeddingModelConnection extends Resource {
         return ResourceType.EMBEDDING_MODEL_CONNECTION;
     }
 
-    /** Generate one vector for text, with optional provider token usage. */
+    /**
+     * Generate one vector for text, with optional provider token usage.
+     *
+     * @param parameters provider-specific parameters passed to the embedding service
+     */
     public EmbeddingResult<float[]> embed(String text, Map<String, Object> parameters) {
         return embed(new TextBlock(text), parameters);
     }
 
-    /** Generate one vector for a supported block by invoking the batch implementation. */
+    /**
+     * Generate one vector for a supported block by invoking the batch implementation.
+     *
+     * @param parameters provider-specific parameters passed to the embedding service
+     */
     public EmbeddingResult<float[]> embed(DataContentBlock block, Map<String, Object> parameters) {
         return EmbeddingModelUtils.singleResult(embed(List.of(block), parameters));
     }
@@ -71,6 +74,8 @@ public abstract class BaseEmbeddingModelConnection extends Resource {
      *
      * <p>Providers must reject unsupported content before making service calls. Text-only providers
      * can use {@link EmbeddingModelUtils#requireTextInputs(List, String)}.
+     *
+     * @param parameters provider-specific parameters passed to the embedding service
      */
     public abstract EmbeddingResult<List<float[]>> embed(
             List<? extends DataContentBlock> blocks, Map<String, Object> parameters);

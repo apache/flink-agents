@@ -45,7 +45,7 @@ answer it received does not pass a quality check.
 Routers are declared with the Programmatic API or YAML in Java and Python.
 Register them on an Agent or its execution environment, or pass a router directly
 to the built-in `ReActAgent` via `model_router` (Python) or
-`ReActAgent.builder().modelRouter(...)` (Java). Python supports the rules
+`ReActAgent.builderWithModelRouter(...)` (Java). Python supports the rules
 and custom strategies; the LLM judge, decision model strategies, and quality-triggered
 escalation are Java only.
 Java annotations and Python decorators are not supported.
@@ -157,8 +157,7 @@ ResourceDescriptor router =
                 .build();
 
 ReActAgent agent =
-        ReActAgent.builder()
-                .modelRouter(router)
+        ReActAgent.builderWithModelRouter(router)
                 .skillNames(List.of("math-calculator"))
                 .build();
 ```
@@ -234,6 +233,10 @@ router's candidate or judge, or as a chat model connection.
 Choose rules for text matching, an LLM judge or a decision model for semantic
 selection, or a custom executor for application-specific logic. All strategies
 use the same [selection and failure rules](#default-model-and-fallback).
+
+When a [context management policy]({{< ref "docs/development/calling-llms/context_management" >}})
+is configured, it is applied before routing, so the routing strategy evaluates the
+processed messages.
 
 ### Rules
 

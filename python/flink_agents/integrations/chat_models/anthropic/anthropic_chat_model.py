@@ -779,7 +779,7 @@ class AnthropicChatModelSetup(BaseChatModelSetup):
     def __init__(
         self,
         connection: str,
-        model: str = DEFAULT_ANTHROPIC_MODEL,
+        model: str | None = DEFAULT_ANTHROPIC_MODEL,
         max_tokens: int = DEFAULT_MAX_TOKENS,
         temperature: float = DEFAULT_TEMPERATURE,
         *,
@@ -789,7 +789,7 @@ class AnthropicChatModelSetup(BaseChatModelSetup):
         """Init method."""
         super().__init__(
             connection=connection,
-            model=model,
+            model=DEFAULT_ANTHROPIC_MODEL if model is None else model,
             max_tokens=max_tokens,
             temperature=temperature,
             json_prefill=json_prefill,

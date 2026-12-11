@@ -19,20 +19,23 @@
 package org.apache.flink.agents.api;
 
 import org.apache.flink.agents.api.agents.Agent;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Stable;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.streaming.api.datastream.DataStream;
 import org.apache.flink.table.api.Schema;
 import org.apache.flink.table.api.Table;
-
-import java.util.List;
-import java.util.Map;
 
 /**
  * Builder interface for integrating agents with input and output.
  *
  * <p>This interface provides a fluent API for configuring agents and producing different types of
  * outputs from agent execution.
+ *
+ * <p>Applications obtain builders from {@link AgentsExecutionEnvironment}. Implementations are
+ * provided by the framework; this interface is not a user extension point.
  */
+@Stable(since = ApiVersions.V1_0_0)
 public interface AgentBuilder {
 
     /**
@@ -101,24 +104,14 @@ public interface AgentBuilder {
     }
 
     /**
-     * Get output list of agent execution.
-     *
-     * <p>The elements in the list represent outputs produced by the agent. Each element is a Map
-     * with key-value pairs where the key represents the identifier for the input data and the value
-     * is the agent's output. This method is primarily used for local execution environments.
-     *
-     * @return List of Map containing outputs from agent execution in the format {key: output}.
-     */
-    List<Map<String, Object>> toList();
-
-    /**
      * Get output DataStream of agent execution.
      *
      * <p>This method converts the agent's output events into a Flink DataStream that can be further
-     * processed in the Flink pipeline. The returned view is unrestricted: its elements are whatever
-     * the agent emitted ({@code Object}). To obtain a typed view, declare the output type with
-     * {@link #toDataStream(TypeInformation)} or {@link #toDataStream(Class)}.
+     * processed in the Flink pipeline. This overload uses {@code Object} as the operator's output
+     * type, which requires Flink generic types. To declare a concrete type, use {@link
+     * #toDataStream(TypeInformation)} or {@link #toDataStream(Class)}.
      *
+     * @throws IllegalStateException if the operator already has a different output type.
      * @return DataStream containing outputs from agent execution.
      */
     DataStream<Object> toDataStream();
@@ -126,14 +119,13 @@ public interface AgentBuilder {
     /**
      * Get output DataStream of agent execution, typed as {@code T}.
      *
-     * <p>The agent operator keeps emitting {@code Object} on the shared raw stream and the declared
-     * type is applied by a downstream conversion operator, so the unrestricted {@link
-     * #toDataStream()} view is unaffected and heterogeneous output stays available through it. Each
-     * call is independent, so several typed views of different types can coexist on one execution.
+     * <p>The declared type is applied directly to the agent operator. Each builder creates one
+     * operator with one output type. Repeated calls with the same type reuse that stream.
      *
      * @param typeInformation the declared type of the agent's output elements.
      * @param <T> the declared output element type.
      * @return DataStream whose elements are typed as {@code T}.
+     * @throws IllegalStateException if the operator already has a different output type.
      */
     <T> DataStream<T> toDataStream(TypeInformation<T> typeInformation);
 
@@ -147,25 +139,28 @@ public interface AgentBuilder {
      * @param outputType the declared class of the agent's output elements.
      * @param <T> the declared output element type.
      * @return DataStream whose elements are typed as {@code T}.
+     * @throws IllegalStateException if the operator already has a different output type.
      */
     default <T> DataStream<T> toDataStream(Class<T> outputType) {
         return toDataStream(TypeInformation.of(outputType));
     }
 
     /**
-     * Get output Table of agent execution, materializing the unrestricted view with an explicit
-     * physical schema.
+     * Returns agent output as a Table with an explicit physical schema.
      *
-     * <p>The table's row type is derived from the schema's physical columns, and a downstream
-     * conversion operator adapts each agent output element into a row matching those columns by
-     * name. An element may be a row, a map keyed by column name, an object exposing each column
-     * through a getter or field, or a scalar for a single-column schema. Computed and metadata
-     * columns declared in the schema are derived by the planner rather than read from the agent
-     * output. To declare the output with a type instead of a physical schema, use {@link
-     * #toTable(TypeInformation)} or {@link #toTable(Class)}.
+     * <p>The schema must contain at least one physical column. Outputs may be Rows, maps, POJOs, or
+     * scalars for a single-column schema. Maps and POJOs are read by column name; missing map keys
+     * produce null. Positional Rows must match the physical column count. Incompatible output
+     * values fail during job execution. Computed columns and supported metadata columns are handled
+     * by the Table API rather than read from the output values.
+     *
+     * <p>This method uses the {@code Object} output of {@link #toDataStream()}. To declare a
+     * concrete output type, use {@link #toTable(TypeInformation)} or {@link #toTable(Class)}.
      *
      * @param schema Schema indicating the structure of the output table.
      * @return Table containing outputs from agent execution.
+     * @throws IllegalArgumentException if the schema has no physical columns.
+     * @throws IllegalStateException if the operator already has a different output type.
      */
     Table toTable(Schema schema);
 
@@ -173,8 +168,8 @@ public interface AgentBuilder {
      * Get output Table of agent execution, typed as {@code T}, deriving the physical schema from
      * the declared type (for example, a POJO's fields become columns).
      *
-     * <p>The declared type is applied by a downstream conversion operator on the shared raw stream,
-     * so the unrestricted {@link #toDataStream()} view is unaffected.
+     * <p>The declared type configures the agent operator as in {@link
+     * #toDataStream(TypeInformation)}.
      *
      * @param typeInformation the declared type of the agent's output elements.
      * @param <T> the declared output element type.

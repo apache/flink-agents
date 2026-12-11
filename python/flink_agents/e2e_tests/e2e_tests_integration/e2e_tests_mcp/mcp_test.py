@@ -98,7 +98,9 @@ class MyMCPAgent(Agent):
     def ollama_connection() -> ResourceDescriptor:
         """ChatModelConnection for Ollama."""
         return ResourceDescriptor(
-            clazz=ResourceName.ChatModel.OLLAMA_CONNECTION, request_timeout=240.0
+            clazz=ResourceName.ChatModel.OLLAMA_CONNECTION,
+            host="http://localhost:11434",
+            request_timeout=240.0,
         )
 
     @chat_model_setup

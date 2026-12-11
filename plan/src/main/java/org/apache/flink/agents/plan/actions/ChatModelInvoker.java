@@ -78,6 +78,9 @@ public final class ChatModelInvoker {
         public ChatResult response;
         public String error;
 
+        /** A gated attempt's rendered request, so recovery need not render its prompt again. */
+        @Nullable public List<ChatMessage> renderedMessages;
+
         public InvocationOutcome() {}
 
         InvocationOutcome(ChatResult response, String error) {
@@ -169,6 +172,12 @@ public final class ChatModelInvoker {
         /** Whether shaping this answer requires a separate native-schema call. */
         public final boolean nativeSchema;
 
+        /**
+         * A gated attempt's messages with its prompt rendered, recorded with its outcome for the
+         * quality gate; null for any other attempt.
+         */
+        @Nullable public List<ChatMessage> renderedMessages;
+
         ChatAttemptResult(
                 String model,
                 BaseChatModelSetup chatModel,
@@ -218,14 +227,14 @@ public final class ChatModelInvoker {
 
     /** The request-level retry budget. */
     public static int configuredRetries(RunnerContext ctx) {
-        return Math.max(ctx.getConfig().get(AgentExecutionOptions.MAX_RETRIES), 0);
+        return Math.max(ctx.getConfig().get(AgentExecutionOptions.MODEL_MAX_RETRIES), 0);
     }
 
     /**
      * The request-level retry backoff in whole milliseconds, with negative values treated as zero.
      */
     public static long configuredRetryWaitMillis(RunnerContext ctx) {
-        Duration interval = ctx.getConfig().get(AgentExecutionOptions.RETRY_WAIT_INTERVAL);
+        Duration interval = ctx.getConfig().get(AgentExecutionOptions.MODEL_RETRY_WAIT_INTERVAL);
         return interval.isNegative() ? 0L : interval.toMillis();
     }
 
@@ -312,6 +321,11 @@ public final class ChatModelInvoker {
         FlinkAgentsMetricGroup requestMetricGroup = ctx.getActionMetricGroup();
 
         boolean chatAsync = chatAsync(ctx, chatModel);
+        // A gated attempt (its schema deferred to the quality gate) renders its prompt for the
+        // gate inside the durable call and records it with the outcome, so recovery replays it
+        // instead of rendering again. A Python setup renders on the Python side.
+        boolean recordRendered =
+                deferOutputSchema && !finalTurn && !(chatModel instanceof PythonChatModelSetup);
 
         int actualRetryCount = 0;
         long totalWaitTimeMs = 0;
@@ -332,8 +346,15 @@ public final class ChatModelInvoker {
                     @Override
                     public InvocationOutcome call() throws Exception {
                         try {
-                            return new InvocationOutcome(
-                                    chatModel.chat(messages, promptArgs, Map.of()), null);
+                            List<ChatMessage> rendered =
+                                    recordRendered
+                                            ? chatModel.prepareRequestMessages(messages, promptArgs)
+                                            : null;
+                            InvocationOutcome outcome =
+                                    new InvocationOutcome(
+                                            chatModel.chat(messages, promptArgs, Map.of()), null);
+                            outcome.renderedMessages = rendered;
+                            return outcome;
                         } catch (Exception e) {
                             if (Thread.currentThread().isInterrupted()
                                     || CancellationUtils.isCancellation(e)) {
@@ -420,6 +441,9 @@ public final class ChatModelInvoker {
                                 actualRetryCount,
                                 totalWaitTimeMs,
                                 nativeSchema && !finalTurn);
+                if (outcome != null) {
+                    result.renderedMessages = outcome.renderedMessages;
+                }
                 if (outputSchema != null && !deferOutputSchema) {
                     result =
                             withOutputSchema(
@@ -568,6 +592,7 @@ public final class ChatModelInvoker {
                         attempt.retryCount,
                         attempt.totalRetryWaitMs,
                         attempt.nativeSchema);
+        result.renderedMessages = attempt.renderedMessages;
         try {
             result.structuredOutput =
                     ChatModelAction.generateStructuredOutputWithReport(ctx, response, outputSchema);

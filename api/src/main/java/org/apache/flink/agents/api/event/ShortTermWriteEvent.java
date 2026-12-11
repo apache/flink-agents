@@ -20,6 +20,8 @@ package org.apache.flink.agents.api.event;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
 
 import java.util.Map;
 import java.util.UUID;
@@ -28,6 +30,7 @@ import java.util.UUID;
  * Memory observation event: a write to short-term memory. See {@link MemoryEvent} for the attribute
  * contract.
  */
+@Experimental(since = ApiVersions.V1_0_0)
 public class ShortTermWriteEvent extends MemoryEvent {
 
     public static final String EVENT_TYPE = "_short_term_write_event";

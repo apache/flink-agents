@@ -21,6 +21,7 @@ package org.apache.flink.agents.integrations.chatmodels.bedrock;
 import org.apache.flink.agents.api.chat.model.BaseChatModelSetup;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
+import org.apache.flink.agents.api.utils.StringValidationUtils;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -61,6 +62,7 @@ public class BedrockChatModelSetup extends BaseChatModelSetup {
 
     public BedrockChatModelSetup(ResourceDescriptor descriptor, ResourceContext resourceContext) {
         super(descriptor, resourceContext);
+        this.model = StringValidationUtils.requireNonBlank(this.model, "model");
         this.temperature =
                 Optional.ofNullable(descriptor.<Number>getArgument("temperature"))
                         .map(Number::doubleValue)

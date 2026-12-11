@@ -128,10 +128,9 @@ class JavaEmbeddingModelSetup(BaseEmbeddingModelSetup):
             j_resource_adapter: The Java resource adapter for method invocation
             **kwargs: Additional keyword arguments
         """
-        # connection,model are required parameters for BaseEmbeddingModelSetup
         connection = kwargs.pop("connection", "")
-        model = kwargs.pop("model", "")
-        super().__init__(connection=connection, model=model, **kwargs)
+        kwargs["model"] = j_resource.getModel()
+        super().__init__(connection=connection, **kwargs)
 
         self._j_resource = j_resource
         self._j_resource_adapter = j_resource_adapter

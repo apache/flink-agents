@@ -109,7 +109,7 @@ def test_python_budget_job(tmp_path: Path, mode: str, limit: str) -> None:
     agents = AgentsExecutionEnvironment.get_execution_environment(env=env)
     agents.get_config().set(AgentExecutionOptions.CHAT_ASYNC, False)
     agents.get_config().set(AgentExecutionOptions.TOOL_CALL_ASYNC, False)
-    agents.get_config().set(AgentExecutionOptions.MAX_RETRIES, 0)
+    agents.get_config().set(AgentExecutionOptions.MODEL_MAX_RETRIES, 0)
     output = (
         agents.from_datastream(
             input=env.from_collection([f"{mode}:{limit}"]),

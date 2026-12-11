@@ -70,6 +70,12 @@ def _stored_call(
 
 
 class _FakeJavaRunnerContext:
+    def checkMailboxThread(self) -> None:
+        pass
+
+    def getActiveScopePlanJson(self) -> None:
+        return None
+
     def __init__(self) -> None:
         self.call_results: list[_StoredCallResult] = []
         self.current_call_index = 0
@@ -365,8 +371,8 @@ def test_native_finalization_replays_both_calls_without_provider_calls(
         ctx.config.get = MagicMock(
             side_effect=lambda option: {
                 id(AgentExecutionOptions.CHAT_ASYNC): asynchronous,
-                id(AgentExecutionOptions.MAX_RETRIES): finalization_failures,
-                id(AgentExecutionOptions.RETRY_WAIT_INTERVAL): timedelta(0),
+                id(AgentExecutionOptions.MODEL_MAX_RETRIES): finalization_failures,
+                id(AgentExecutionOptions.MODEL_RETRY_WAIT_INTERVAL): timedelta(0),
             }.get(id(option), option.get_default_value())
         )
         ctx.durable_execute = runner.durable_execute

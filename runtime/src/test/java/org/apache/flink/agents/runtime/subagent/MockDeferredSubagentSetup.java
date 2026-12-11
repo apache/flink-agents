@@ -21,6 +21,7 @@ package org.apache.flink.agents.runtime.subagent;
 import org.apache.flink.agents.api.context.RunnerContext;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
+import org.apache.flink.agents.api.subagent.BaseDeferredSubagentSetup;
 import org.apache.flink.agents.api.subagent.SubagentCall;
 import org.apache.flink.agents.api.subagent.SubagentResult;
 
@@ -100,8 +101,7 @@ public class MockDeferredSubagentSetup extends BaseDeferredSubagentSetup {
     }
 
     @Override
-    protected SubagentCall prepare(
-            RunnerContext ctx, Object prompt, String sessionId, String callId) {
+    public SubagentCall prepare(RunnerContext ctx, Object prompt, String sessionId, String callId) {
         CAPTURES.add(new Capture(sessionId, callId, prompt));
         return () -> {
             EXECUTION_COUNT.incrementAndGet();

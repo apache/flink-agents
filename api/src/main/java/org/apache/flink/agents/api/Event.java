@@ -27,6 +27,9 @@ import com.fasterxml.jackson.databind.JsonDeserializer;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Internal;
+import org.apache.flink.agents.api.annotation.Stable;
 import org.apache.flink.agents.api.context.MemoryRef;
 
 import java.io.IOException;
@@ -41,6 +44,7 @@ import java.util.UUID;
 import java.util.function.BiFunction;
 
 /** Base class for all event types in the system. */
+@Stable(since = ApiVersions.V1_0_0)
 public class Event {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -118,10 +122,12 @@ public class Event {
         return type;
     }
 
+    /** Returns the mutable attribute map. Changes to this map update the event directly. */
     public Map<String, Object> getAttributes() {
         return attributes;
     }
 
+    /** Returns the mutable attachment map. Changes to this map update the event directly. */
     public Map<String, Object> getAttachments() {
         return attachments;
     }
@@ -149,23 +155,27 @@ public class Event {
     }
 
     @JsonIgnore
+    @Internal
     public boolean hasSourceTimestamp() {
         return sourceTimestamp != null;
     }
 
     @JsonIgnore
+    @Internal
     public Long getSourceTimestamp() {
         return sourceTimestamp;
     }
 
     /** Sets the source timestamp, or clears it when {@code timestamp} is null. */
     @JsonIgnore
+    @Internal
     public void setSourceTimestamp(Long timestamp) {
         this.sourceTimestamp = timestamp;
     }
 
     /** Returns this occurrence's runtime-assigned lineage identity, or {@code null} if unset. */
     @JsonIgnore
+    @Internal
     public String getOccurrenceId() {
         return occurrenceId;
     }
@@ -176,6 +186,7 @@ public class Event {
      * user-facing API.
      */
     @JsonIgnore
+    @Internal
     public void setOccurrenceId(String occurrenceId) {
         this.occurrenceId = occurrenceId;
     }
@@ -388,6 +399,7 @@ public class Event {
      *
      * @throws IllegalArgumentException if the attributes violate the attribute schema
      */
+    @Internal
     protected static void validateAttributeSchema(
             String type, Map<String, Object> attributes, List<BuiltInAttribute> schema) {
         Set<String> required = new LinkedHashSet<>();
@@ -439,6 +451,7 @@ public class Event {
      * ever assemble an attribute schema and hand it to their {@code fromEvent} reconstruction
      * method.
      */
+    @Internal
     public static final class BuiltInAttribute {
 
         /** The shape a built-in attribute value takes at the JSON boundary. */
@@ -533,6 +546,7 @@ public class Event {
     }
 
     /** Deserializes one attachment value, preserving explicitly tagged memory references. */
+    @Internal
     static final class AttachmentValueDeserializer extends JsonDeserializer<Object> {
 
         @Override

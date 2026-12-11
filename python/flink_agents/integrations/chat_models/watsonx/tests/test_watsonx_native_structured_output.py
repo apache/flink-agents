@@ -124,6 +124,7 @@ def _sent_params(
 ) -> Dict[str, Any]:
     """The params dict one chat call hands to the provider."""
     connection, provider_model = _mocked_connection(monkeypatch)
+    kwargs.setdefault("model", test_model)
     connection.chat(
         [ChatMessage.of(role=MessageRole.USER, content="Hello!")],
         output_schema=output_schema,
@@ -200,6 +201,7 @@ def test_row_type_info_schema_returns_and_sends_no_response_format(
 
     response = connection.chat(
         [ChatMessage.of(role=MessageRole.USER, content="Hello!")],
+        model=test_model,
         output_schema=schema,
         temperature=0.5,
     )
@@ -410,10 +412,13 @@ def test_query_agrees_with_the_native_branch(
         None,
     ):
         for tools in (None, [], [tool]):
-            support = conn.supports_native_structured_output(schema, tools, {})
+            support = conn.supports_native_structured_output(
+                schema, tools, {"model": test_model}
+            )
 
             conn.chat(
                 [ChatMessage.of(role=MessageRole.USER, content="Hello!")],
+                model=test_model,
                 tools=tools,
                 output_schema=schema,
             )

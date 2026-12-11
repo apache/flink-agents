@@ -30,7 +30,9 @@ import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import com.fasterxml.jackson.databind.annotation.JsonSerialize;
 import com.fasterxml.jackson.databind.deser.std.StdDeserializer;
 import com.fasterxml.jackson.databind.ser.std.StdSerializer;
-import org.apache.flink.annotation.VisibleForTesting;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
+import org.apache.flink.agents.api.annotation.Internal;
 import org.apache.flink.api.common.typeinfo.BasicTypeInfo;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.api.java.typeutils.RowTypeInfo;
@@ -44,7 +46,7 @@ import java.util.List;
  *
  * <p>Currently, only support row contains basic type.
  */
-@VisibleForTesting
+@Experimental(since = ApiVersions.V1_0_0)
 @JsonSerialize(using = OutputSchema.OutputSchemaJsonSerializer.class)
 @JsonDeserialize(using = OutputSchema.OutputSchemaJsonDeserializer.class)
 public class OutputSchema {
@@ -64,6 +66,7 @@ public class OutputSchema {
         return schema;
     }
 
+    @Internal
     public static class OutputSchemaJsonSerializer extends StdSerializer<OutputSchema> {
 
         protected OutputSchemaJsonSerializer() {
@@ -98,6 +101,7 @@ public class OutputSchema {
         }
     }
 
+    @Internal
     public static class OutputSchemaJsonDeserializer extends StdDeserializer<OutputSchema> {
         private static final ObjectMapper mapper = new ObjectMapper();
 

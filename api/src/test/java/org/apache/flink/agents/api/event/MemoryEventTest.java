@@ -222,8 +222,8 @@ public class MemoryEventTest {
     @Test
     void testLongTermUpdateCarriesClearedSets() {
         LongTermUpdateEvent event =
-                new LongTermUpdateEvent(
-                        "k", Map.of("prefs", Map.of("m2", "new")), List.of("prefs"));
+                new LongTermUpdateEvent("k", Map.of("prefs", Map.of("m2", "new")))
+                        .withClearedSets(List.of("prefs"));
 
         assertEquals(List.of("prefs"), event.getClearedSets());
         assertEquals(Map.of("m2", "new"), event.getValue().get("prefs"));
@@ -239,8 +239,8 @@ public class MemoryEventTest {
         // must therefore stay structurally modifiable, while getClearedSets() still hands callers
         // an unmodifiable view.
         LongTermUpdateEvent event =
-                new LongTermUpdateEvent(
-                        "k", Map.of("prefs", Map.of("m2", "new")), List.of("prefs"));
+                new LongTermUpdateEvent("k", Map.of("prefs", Map.of("m2", "new")))
+                        .withClearedSets(List.of("prefs"));
 
         @SuppressWarnings("unchecked")
         List<String> backing = (List<String>) event.getAttributes().get("cleared_sets");

@@ -23,6 +23,9 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.Event;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
+import org.apache.flink.agents.api.annotation.Stable;
 import org.apache.flink.agents.api.vectorstores.Document;
 
 import javax.annotation.Nullable;
@@ -33,6 +36,7 @@ import java.util.Map;
 import java.util.UUID;
 
 /** Event representing retrieved context results. */
+@Stable(since = ApiVersions.V1_0_0)
 public class ContextRetrievalResponseEvent extends Event {
 
     public static final String EVENT_TYPE = "_context_retrieval_response_event";
@@ -64,28 +68,6 @@ public class ContextRetrievalResponseEvent extends Event {
         super(id, EVENT_TYPE, normalizeAttributes(attributes));
     }
 
-    /** Converts nested attributes back to their typed forms. */
-    @SuppressWarnings("unchecked")
-    private static Map<String, Object> normalizeAttributes(Map<String, Object> attributes) {
-        Object rawId = attributes.get("request_id");
-        if (rawId instanceof String) {
-            attributes.put("request_id", UUID.fromString((String) rawId));
-        }
-        List<?> rawDocs = (List<?>) attributes.get("documents");
-        if (rawDocs != null) {
-            List<Document> documents = new ArrayList<>();
-            for (Object d : rawDocs) {
-                if (d instanceof Document) {
-                    documents.add((Document) d);
-                } else if (d instanceof Map) {
-                    documents.add(MAPPER.convertValue(d, Document.class));
-                }
-            }
-            attributes.put("documents", documents);
-        }
-        return attributes;
-    }
-
     /**
      * Reconstructs a typed ContextRetrievalResponseEvent from a base Event, deserializing nested
      * types.
@@ -102,6 +84,17 @@ public class ContextRetrievalResponseEvent extends Event {
     public static ContextRetrievalResponseEvent fromEvent(Event event) {
         validateAttributeSchema(EVENT_TYPE, event.getAttributes(), ATTRIBUTE_SCHEMA);
         return reconstructFrom(event, ContextRetrievalResponseEvent::new);
+    }
+
+    /**
+     * Attaches application-defined data from the originating retrieval request. {@code null} omits
+     * it.
+     */
+    @Experimental(since = ApiVersions.V1_0_0)
+    public ContextRetrievalResponseEvent withUserContext(
+            @Nullable Map<String, Object> userContext) {
+        UserDefinedContext.set(this, userContext);
+        return this;
     }
 
     @JsonIgnore
@@ -125,21 +118,12 @@ public class ContextRetrievalResponseEvent extends Event {
     }
 
     /**
-     * Attaches application-defined data from the originating retrieval request. {@code null} omits
-     * it.
-     */
-    public ContextRetrievalResponseEvent withUserContext(
-            @Nullable Map<String, Object> userContext) {
-        UserDefinedContext.set(this, userContext);
-        return this;
-    }
-
-    /**
      * Returns the originating request's application-defined data, or {@code null} when it was
      * omitted.
      */
     @JsonIgnore
     @Nullable
+    @Experimental(since = ApiVersions.V1_0_0)
     public Map<String, Object> getUserContext() {
         return UserDefinedContext.get(this);
     }
@@ -155,5 +139,27 @@ public class ContextRetrievalResponseEvent extends Event {
                 + ", documents="
                 + getDocuments()
                 + '}';
+    }
+
+    /** Converts nested attributes back to their typed forms. */
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> normalizeAttributes(Map<String, Object> attributes) {
+        Object rawId = attributes.get("request_id");
+        if (rawId instanceof String) {
+            attributes.put("request_id", UUID.fromString((String) rawId));
+        }
+        List<?> rawDocs = (List<?>) attributes.get("documents");
+        if (rawDocs != null) {
+            List<Document> documents = new ArrayList<>();
+            for (Object d : rawDocs) {
+                if (d instanceof Document) {
+                    documents.add((Document) d);
+                } else if (d instanceof Map) {
+                    documents.add(MAPPER.convertValue(d, Document.class));
+                }
+            }
+            attributes.put("documents", documents);
+        }
+        return attributes;
     }
 }

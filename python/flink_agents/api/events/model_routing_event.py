@@ -22,9 +22,12 @@ from numbers import Real
 from typing import Any, ClassVar
 from uuid import UUID
 
+from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.events.event import BuiltInAttribute, Event
+from flink_agents.api.stability import experimental
 
 
+@experimental(since=V1_0_0)
 class ModelRoutingEvent(Event):
     """Describe a selection; this event never drives model dispatch."""
 

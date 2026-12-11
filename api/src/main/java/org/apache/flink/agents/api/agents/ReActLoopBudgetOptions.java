@@ -18,11 +18,14 @@
 
 package org.apache.flink.agents.api.agents;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
 import org.apache.flink.agents.api.configuration.ConfigOption;
 
 import java.time.Duration;
 
 /** Job-level defaults for per-chat loop budgets. */
+@Experimental(since = ApiVersions.V1_0_0)
 public final class ReActLoopBudgetOptions {
     private ReActLoopBudgetOptions() {}
 

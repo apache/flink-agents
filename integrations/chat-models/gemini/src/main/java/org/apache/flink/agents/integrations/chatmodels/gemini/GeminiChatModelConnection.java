@@ -34,6 +34,7 @@ import org.apache.flink.agents.api.chat.model.BaseChatModelConnection;
 import org.apache.flink.agents.api.chat.model.NativeStructuredOutputSupport;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
+import org.apache.flink.agents.api.utils.StringValidationUtils;
 import org.apache.flink.agents.integrations.chatmodels.common.PojoJsonSchemaGenerator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -70,7 +71,6 @@ import java.util.stream.Collectors;
  *   <li><b>base_url</b> (optional): Custom endpoint, e.g. a local proxy such as {@code
  *       http://127.0.0.1:15721}. When set, requests are routed there instead of the default Google
  *       endpoint.
- *   <li><b>model</b> (optional): Default model name, used when no model is supplied per request.
  *   <li><b>timeout</b> (optional): Request timeout in integer milliseconds; 0 disables it.
  *   <li><b>vertex_ai</b> (optional): When true, use the Vertex AI backend together with {@code
  *       project} and {@code location}. The Vertex path wires the SDK builder flags and is
@@ -119,7 +119,6 @@ public class GeminiChatModelConnection extends BaseChatModelConnection {
             Set.of("-image", "-tts", "-audio", "-live", "-transcribe", "-embedding", "-omni");
 
     private final Client client;
-    private final String defaultModel;
 
     public GeminiChatModelConnection(
             ResourceDescriptor descriptor, ResourceContext resourceContext) {
@@ -176,7 +175,6 @@ public class GeminiChatModelConnection extends BaseChatModelConnection {
             }
         }
 
-        this.defaultModel = descriptor.getArgument("model");
         this.client = builder.build();
     }
 
@@ -253,20 +251,10 @@ public class GeminiChatModelConnection extends BaseChatModelConnection {
                 && effectiveModel.length() > NATIVE_STRUCTURED_OUTPUT_FAMILY_PREFIX.length();
     }
 
-    /**
-     * The {@code model} parameter, falling back to the model configured on the connection when the
-     * call names none, which is how the request itself resolves the model it is issued against.
-     *
-     * <p>Resolving to nothing comes back null rather than raising the way request building does,
-     * because the capability check reports a null model not capable.
-     */
+    /** The request model, or null when the capability query does not name a valid model. */
     private String effectiveModelFor(Map<String, Object> modelParams) {
-        Object modelObj = modelParams != null ? modelParams.get("model") : null;
-        String modelName = modelObj != null ? modelObj.toString() : null;
-        if (modelName == null || modelName.isBlank()) {
-            return this.defaultModel;
-        }
-        return modelName;
+        Object model = modelParams != null ? modelParams.get("model") : null;
+        return model instanceof String && !((String) model).isBlank() ? (String) model : null;
     }
 
     /**
@@ -330,14 +318,7 @@ public class GeminiChatModelConnection extends BaseChatModelConnection {
         // copies before consuming, so the caller's map is still never mutated.
         Map<String, Object> callerArgs = arguments != null ? arguments : new HashMap<>();
 
-        Object modelObj = callerArgs.get("model");
-        String modelName = modelObj != null ? modelObj.toString() : this.defaultModel;
-        if (modelName == null || modelName.isBlank()) {
-            modelName = this.defaultModel;
-        }
-        if (modelName == null || modelName.isBlank()) {
-            throw new IllegalArgumentException("model name must be provided for Gemini.");
-        }
+        String modelName = StringValidationUtils.requireNonBlank(callerArgs.get("model"), "model");
 
         // Gemini requires the function name in tool results. Recover it from the matching
         // assistant tool call using the shared call ID.

@@ -18,6 +18,7 @@
 
 package org.apache.flink.agents.api;
 
+import org.apache.flink.agents.api.annotation.Internal;
 import org.apache.flink.agents.api.event.AgentRunBeginEvent;
 import org.apache.flink.agents.api.event.ChatRequestEvent;
 import org.apache.flink.agents.api.event.ChatResponseEvent;
@@ -68,6 +69,7 @@ import java.util.function.UnaryOperator;
  * <p>The memory observation types all dispatch through {@link MemoryEvent#fromEvent(Event)}, which
  * selects the concrete subclass from the event type.
  */
+@Internal
 public final class BuiltInEvents {
 
     /** Built-in event type to its reconstructor. Memory subtypes share {@link MemoryEvent}. */

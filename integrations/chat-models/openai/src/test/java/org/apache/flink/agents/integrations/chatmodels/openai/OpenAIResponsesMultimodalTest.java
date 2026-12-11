@@ -353,7 +353,10 @@ class OpenAIResponsesMultimodalTest {
 
         for (ChatMessage message :
                 List.of(ChatMessage.user(List.of(audio)), toolResult(false, audio))) {
-            assertThatThrownBy(() -> connection.chat(List.of(message), List.of(), Map.of()))
+            assertThatThrownBy(
+                            () ->
+                                    connection.chat(
+                                            List.of(message), List.of(), Map.of("model", "gpt-4o")))
                     .isExactlyInstanceOf(UnsupportedContentBlockException.class);
         }
     }

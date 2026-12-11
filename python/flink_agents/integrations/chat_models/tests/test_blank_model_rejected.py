@@ -23,9 +23,11 @@ own module.
 """
 
 from typing import Dict, Type
+from unittest.mock import Mock
 
 import pytest
 
+from flink_agents.api.chat_message import ChatMessage
 from flink_agents.api.chat_models.chat_model import BaseChatModelSetup
 from flink_agents.integrations.chat_models import dashscope_chat_model
 from flink_agents.integrations.chat_models.anthropic.anthropic_chat_model import (
@@ -39,6 +41,7 @@ from flink_agents.integrations.chat_models.ollama_chat_model import (
     OllamaChatModelSetup,
 )
 from flink_agents.integrations.chat_models.openai.openai_chat_model import (
+    DEFAULT_OPENAI_MODEL,
     OpenAIChatModelSetup,
 )
 from flink_agents.integrations.chat_models.watsonx import watsonx_chat_model
@@ -52,8 +55,8 @@ SETUPS: Dict[str, Type[BaseChatModelSetup]] = {
     "DashScope": dashscope_chat_model.DashScopeChatModelSetup,
 }
 
-# OpenAI pins its default in its own test module.
 DEFAULT_MODELS: Dict[str, str] = {
+    "OpenAI": DEFAULT_OPENAI_MODEL,
     "Anthropic": DEFAULT_ANTHROPIC_MODEL,
     "IBM watsonx.ai": watsonx_chat_model.DEFAULT_MODEL,
     "DashScope": dashscope_chat_model.DEFAULT_MODEL,
@@ -74,3 +77,47 @@ def test_omitted_model_uses_the_default(provider: str) -> None:
     setup = SETUPS[provider](connection="conn")
 
     assert setup.model == DEFAULT_MODELS[provider]
+
+
+@pytest.mark.parametrize("provider", list(DEFAULT_MODELS))
+def test_null_model_uses_the_default(provider: str) -> None:
+    """Explicit null resolves to the same default as omission."""
+    setup = SETUPS[provider](connection="conn", model=None)
+    assert setup.model == DEFAULT_MODELS[provider]
+    assert setup.model_kwargs["model"] == DEFAULT_MODELS[provider]
+
+
+@pytest.mark.parametrize("provider", list(DEFAULT_MODELS))
+def test_resolved_default_and_override_reach_connection(provider: str) -> None:
+    """Setup defaults and per-call models follow the actual chat delegation path."""
+    setup = SETUPS[provider](connection="conn", model=None)
+    connection = Mock()
+    setup._resolved_connection = connection
+    messages = [ChatMessage.user("hello")]
+
+    setup.chat(messages, tools=[])
+    assert connection.chat.call_args.kwargs["model"] == DEFAULT_MODELS[provider]
+    setup.chat(messages, tools=[], model="override-model")
+    assert connection.chat.call_args.kwargs["model"] == "override-model"
+    assert setup.model == DEFAULT_MODELS[provider]
+    assert setup.model_kwargs["model"] == DEFAULT_MODELS[provider]
+
+
+@pytest.mark.parametrize(
+    "connection_type",
+    [
+        dashscope_chat_model.DashScopeChatModelConnection,
+        watsonx_chat_model.WatsonxChatModelConnection,
+    ],
+)
+@pytest.mark.parametrize(
+    "parameters", [{}, {"model": None}, {"model": ""}, {"model": "   "}, {"model": 42}]
+)
+def test_connection_requires_model_before_client_access(
+    connection_type: type,
+    parameters: dict,
+) -> None:
+    """An invalid request model is rejected before contacting the provider."""
+    connection = connection_type.model_construct(api_key="test-key")
+    with pytest.raises(ValueError, match="model.*non-blank string"):
+        connection.chat([ChatMessage.user("hello")], **parameters)

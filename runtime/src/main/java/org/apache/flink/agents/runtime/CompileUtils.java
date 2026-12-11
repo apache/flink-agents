@@ -25,8 +25,10 @@ import org.apache.flink.agents.api.agents.ReActLoopBudget;
 import org.apache.flink.agents.api.agents.ReActLoopBudgetOptions;
 import org.apache.flink.agents.api.configuration.ConfigOption;
 import org.apache.flink.agents.api.configuration.DurationUtils;
+import org.apache.flink.agents.api.memory.ShortTermMemoryOptions;
 import org.apache.flink.agents.plan.AgentConfiguration;
 import org.apache.flink.agents.plan.AgentPlan;
+import org.apache.flink.agents.plan.contextmanagement.ContextManager;
 import org.apache.flink.agents.runtime.operator.ActionExecutionOperatorFactory;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.api.java.functions.KeySelector;
@@ -52,20 +54,20 @@ public class CompileUtils {
     private static final String DEFAULT_OPERATOR_NAME = "action-execute-operator";
 
     // ============================ invoke by python ====================================
-    public static DataStream<byte[]> connectToAgent(
-            KeyedStream<Row, Row> inputDataStream, String agentPlanJson)
-            throws JsonProcessingException {
-        return connectToAgent(inputDataStream, agentPlanJson, null);
-    }
-
     /**
-     * Same as {@link #connectToAgent(KeyedStream, String)}, with a stable UID on the agent
-     * operator.
+     * Connects a Python agent with an optional declared output type.
      *
+     * @param outputType The declared output type, or {@code null} for the default pickle-byte
+     *     output. When omitted, {@code OUT} must be {@code byte[]}. An explicitly declared {@code
+     *     byte[]} type emits the payload's bytes rather than pickle bytes.
      * @param uid The operator UID, or {@code null} to leave it unset.
      */
-    public static DataStream<byte[]> connectToAgent(
-            KeyedStream<Row, Row> inputDataStream, String agentPlanJson, @Nullable String uid)
+    @SuppressWarnings("unchecked")
+    public static <OUT> DataStream<OUT> connectToAgent(
+            KeyedStream<Row, Row> inputDataStream,
+            String agentPlanJson,
+            @Nullable TypeInformation<OUT> outputType,
+            @Nullable String uid)
             throws JsonProcessingException {
         TypeInformation<?> inputType = inputDataStream.getType();
         checkArgument(
@@ -76,15 +78,21 @@ public class CompileUtils {
                         + "to Flink Agents, but got %s",
                 inputType);
 
+        TypeInformation<OUT> streamOutputType =
+                outputType == null
+                        ? (TypeInformation<OUT>) TypeInformation.of(byte[].class)
+                        : outputType;
+
         // deserialize agent plan json.
         AgentPlan agentPlan = new ObjectMapper().readValue(agentPlanJson, AgentPlan.class);
         return connectToAgent(
                 inputDataStream,
                 agentPlan,
-                TypeInformation.of(byte[].class),
+                streamOutputType,
                 false,
                 isPickledPythonFieldType(inputDataStream.getKeyType(), PYTHON_KEY_FIELD_INDEX),
-                uid);
+                uid,
+                outputType);
     }
 
     // ============================ invoke by java ====================================
@@ -121,7 +129,22 @@ public class CompileUtils {
     public static <IN, K> DataStream<Object> connectToAgent(
             KeyedStream<IN, K> keyedInputStream, AgentPlan agentPlan, @Nullable String uid) {
         return connectToAgent(
-                keyedInputStream, agentPlan, TypeInformation.of(Object.class), true, false, uid);
+                keyedInputStream,
+                agentPlan,
+                TypeInformation.of(Object.class),
+                true,
+                false,
+                uid,
+                null);
+    }
+
+    /** Connects a keyed Java stream with an explicit agent output type. */
+    public static <IN, K, OUT> DataStream<OUT> connectToAgent(
+            KeyedStream<IN, K> keyedInputStream,
+            AgentPlan agentPlan,
+            TypeInformation<OUT> outputType,
+            @Nullable String uid) {
+        return connectToAgent(keyedInputStream, agentPlan, outputType, true, false, uid, null);
     }
 
     /**
@@ -165,7 +188,8 @@ public class CompileUtils {
             TypeInformation<OUT> outTypeInformation,
             boolean inputIsJava,
             boolean pythonKeyIsPickled,
-            @Nullable String uid) {
+            @Nullable String uid,
+            @Nullable TypeInformation<?> pythonOutputType) {
         validateOperatorUid(uid);
         // Java plans and Python plan JSON both reach this method before the operator exists.
         validateExecutionOptions(agentPlan.getConfig());
@@ -178,7 +202,10 @@ public class CompileUtils {
                                 operatorName,
                                 outTypeInformation,
                                 new ActionExecutionOperatorFactory(
-                                        agentPlan, inputIsJava, pythonKeyIsPickled))
+                                        agentPlan,
+                                        inputIsJava,
+                                        pythonKeyIsPickled,
+                                        pythonOutputType))
                         .setParallelism(keyedInputStream.getParallelism());
         if (uid != null) {
             agentStream.uid(uid);
@@ -212,20 +239,24 @@ public class CompileUtils {
                 .mode(config.get(ReActLoopBudgetOptions.LOOP_BUDGET_MODE))
                 .build();
 
-        Duration retry = config.get(AgentExecutionOptions.RETRY_WAIT_INTERVAL);
+        Duration retry = config.get(AgentExecutionOptions.MODEL_RETRY_WAIT_INTERVAL);
         if (DurationUtils.isPositive(retry)) {
-            checkedMillis(AgentExecutionOptions.RETRY_WAIT_INTERVAL, retry);
+            checkedMillis(AgentExecutionOptions.MODEL_RETRY_WAIT_INTERVAL, retry);
         }
 
-        Duration ttl = config.get(AgentExecutionOptions.SHORT_TERM_MEMORY_STATE_TTL);
+        Duration ttl = config.get(ShortTermMemoryOptions.SHORT_TERM_MEMORY_STATE_TTL);
         if (DurationUtils.isPositive(ttl)
-                && checkedMillis(AgentExecutionOptions.SHORT_TERM_MEMORY_STATE_TTL, ttl) == 0) {
+                && checkedMillis(ShortTermMemoryOptions.SHORT_TERM_MEMORY_STATE_TTL, ttl) == 0) {
             throw new IllegalArgumentException(
-                    AgentExecutionOptions.SHORT_TERM_MEMORY_STATE_TTL.getKey()
+                    ShortTermMemoryOptions.SHORT_TERM_MEMORY_STATE_TTL.getKey()
                             + " must be greater than 0 ms after conversion to milliseconds,"
                             + " or zero or negative to disable TTL, got "
                             + DurationUtils.format(ttl));
         }
+
+        // Reading the agent's default context management policy applies its rules, so a value
+        // that is out of range fails the submission, not the first chat request.
+        ContextManager.defaultPolicy(config);
     }
 
     private static long checkedMillis(ConfigOption<Duration> option, Duration duration) {

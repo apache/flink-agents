@@ -43,7 +43,9 @@ from flink_agents.plan.agent_plan import AgentPlan
 from flink_agents.plan.configuration import AgentConfiguration
 from flink_agents.runtime.agent_config_loader import load_agent_configuration
 from flink_agents.runtime.output_type_utils import (
+    _output_types_equal,
     _unwrap_type_info,
+    is_java_convertible_type,
     is_structured_declaration,
     reconstruct_instance,
     resolve_row_type_info,
@@ -58,14 +60,8 @@ _AGENT_PLAN_JSON_VALIDATOR_METHOD = "validateAgentPlan"
 
 
 def _row_types_equal(left: RowTypeInfo, right: RowTypeInfo) -> bool:
-    """Whether two row types describe the same fields (names and types).
-
-    Java ``RowTypeInfo.equals`` ignores field names, so names are compared
-    separately while the Java check covers the (possibly nested) field types.
-    """
-    return list(left.get_field_names()) == list(right.get_field_names()) and bool(
-        left.get_java_type_info().equals(right.get_java_type_info())
-    )
+    """Whether two row types describe the same fields, including nested names."""
+    return _output_types_equal(left, right)
 
 
 class RemoteAgentBuilder(AgentBuilder):
@@ -74,7 +70,8 @@ class RemoteAgentBuilder(AgentBuilder):
     __input: DataStream
     __agent_plan_json: str | None = None
     __agent_uid: str | None = None
-    __raw_output: DataStream = None
+    __output_stream: DataStream | None = None
+    __output_type: Any = None
     __t_env: StreamTableEnvironment
     __config: AgentConfiguration
     __resources: Dict[ResourceType, Dict[str, Any]] = None
@@ -182,46 +179,49 @@ class RemoteAgentBuilder(AgentBuilder):
             raise ValueError(error_message)
 
     def _raw_output_stream(self) -> DataStream:
-        """Return the shared, untyped agent output stream (pickled bytes).
+        """Return the agent's pickle output for undeclared or Python-class outputs."""
+        return self._agent_output_stream(None)
 
-        Every terminal layers its own conversion operator on this single cached
-        stream, so requesting a typed view never re-runs the agent operator and
-        never changes the element type of the unrestricted view. Caching here, at
-        the untyped boundary, is what removes the previous bug where the first
-        requested ``output_type`` was silently reused by every later terminal.
-        """
+    def _agent_output_stream(self, output_type: Any) -> DataStream:
+        """Create one agent operator; its first terminal determines the wire type."""
         if self.__agent_plan_json is None:
             err_msg = "Must apply agent before call to_datastream/to_table."
             raise RuntimeError(err_msg)
-        if self.__raw_output is None:
-            j_data_stream_output = invoke_method(
-                None,
-                "org.apache.flink.agents.runtime.CompileUtils",
-                "connectToAgent",
-                [
-                    self.__input._j_data_stream,
-                    self.__agent_plan_json,
-                    self.__agent_uid,
-                ],
-                [
-                    "org.apache.flink.streaming.api.datastream.KeyedStream",
-                    "java.lang.String",
-                    "java.lang.String",
-                ],
-            )
-            self.__raw_output = DataStream(j_data_stream_output)
-        return self.__raw_output
+        if self.__output_stream is not None:
+            if not _output_types_equal(self.__output_type, output_type):
+                msg = (
+                    f"The agent output type was already declared as {self.__output_type}; "
+                    f"requested {output_type}. Use a separate builder for another type."
+                )
+                raise ValueError(msg)
+            return self.__output_stream
+        j_data_stream_output = invoke_method(
+            None,
+            "org.apache.flink.agents.runtime.CompileUtils",
+            "connectToAgent",
+            [
+                self.__input._j_data_stream,
+                self.__agent_plan_json,
+                output_type.get_java_type_info() if output_type is not None else None,
+                self.__agent_uid,
+            ],
+            [
+                "org.apache.flink.streaming.api.datastream.KeyedStream",
+                "java.lang.String",
+                "org.apache.flink.api.common.typeinfo.TypeInformation",
+                "java.lang.String",
+            ],
+        )
+        self.__output_stream = DataStream(j_data_stream_output)
+        self.__output_type = output_type
+        return self.__output_stream
 
     def _row_stream(self, row_type_info: RowTypeInfo) -> DataStream:
-        """Conversion operator adapting the raw output to physical ``Row``s.
-
-        Only the picklable nested field-name shape is captured in the closure;
-        the py4j-backed ``RowTypeInfo`` stays on the driver and is handed to the
-        operator as ``ExternalTypeInfo`` for the Table/Row serializer.
-        """
-        raw = self._raw_output_stream()
+        """Emit physical rows converted directly from the Java Event payload."""
+        if is_java_convertible_type(row_type_info):
+            return self._agent_output_stream(row_type_info)
         shape = row_shape(row_type_info)
-        return raw.map(
+        return self._raw_output_stream().map(
             lambda b: to_row(cloudpickle.loads(b), shape),
             output_type=ExternalTypeInfo(row_type_info),
         )
@@ -229,40 +229,44 @@ class RemoteAgentBuilder(AgentBuilder):
     def to_datastream(self, output_type: Any = None) -> DataStream:
         """Get the output datastream of agent execution.
 
-        The typed view is a downstream conversion operator on the shared, cached
-        raw stream, so it never re-runs the agent operator nor changes the element
-        type of the unrestricted view, and several typed views of different types
-        can coexist on one execution.
+        A supported Flink TypeInformation declares the agent operator's output directly,
+        without a downstream decoding map. A builder has one output wire type;
+        later calls must use the same type. Undeclared outputs and Python class
+        declarations retain the pickle decoding path, as do types unsupported by
+        the Java payload conversion.
 
         Parameters
         ----------
         output_type : Any
             Optional output-type declaration. When omitted, the unrestricted view
-            carries whatever the agent emitted; when given, a downstream conversion
-            operator materializes each element as that type.
+            carries whatever the agent emitted. Flink types are applied to the
+            agent operator; Python classes are reconstructed after pickle decoding.
 
         Returns:
         -------
         DataStream
             Output datastream of agent execution.
         """
-        raw = self._raw_output_stream()
         if output_type is None:
             # Unrestricted view: keep the agent's own output elements.
-            return raw.map(lambda b: cloudpickle.loads(b))
+            return self._raw_output_stream().map(lambda b: cloudpickle.loads(b))
         if is_structured_declaration(output_type):
             # Typed view of a python structured type: rebuild declared instances.
             # A Pydantic model has no native Flink TypeInformation, so the stream
             # stays pickle-typed and the increment is the validated instances.
             model_cls = output_type
-            return raw.map(
+            return self._raw_output_stream().map(
                 lambda b: reconstruct_instance(model_cls, cloudpickle.loads(b))
             )
         declared = _unwrap_type_info(output_type)
         if isinstance(declared, RowTypeInfo):
             return self._row_stream(declared)
         # Scalar / other explicit TypeInformation: elements already match the type.
-        return raw.map(lambda b: cloudpickle.loads(b), output_type=output_type)
+        if is_java_convertible_type(output_type):
+            return self._agent_output_stream(output_type)
+        return self._raw_output_stream().map(
+            lambda b: cloudpickle.loads(b), output_type=output_type
+        )
 
     def to_table(self, schema: Schema | None = None, output_type: Any = None) -> Table:
         """Get output Table of agent execution.

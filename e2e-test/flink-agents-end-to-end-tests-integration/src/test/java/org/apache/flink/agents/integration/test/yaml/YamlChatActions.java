@@ -107,8 +107,7 @@ public final class YamlChatActions {
         ctx.sendEvent(
                 new ChatRequestEvent(
                         modelName,
-                        Collections.singletonList(new ChatMessage(MessageRole.USER, data.text)),
-                        null));
+                        Collections.singletonList(new ChatMessage(MessageRole.USER, data.text))));
     }
 
     /**
@@ -122,8 +121,7 @@ public final class YamlChatActions {
         ctx.sendEvent(
                 new ChatRequestEvent(
                         "chat_model",
-                        Collections.singletonList(new ChatMessage(MessageRole.USER, data.text)),
-                        null));
+                        Collections.singletonList(new ChatMessage(MessageRole.USER, data.text))));
     }
 
     /** Emit the model's text response, tagged with the original input id. */
@@ -155,7 +153,6 @@ public final class YamlChatActions {
         ctx.sendEvent(
                 new ChatRequestEvent(
                         "chat_model",
-                        Collections.singletonList(new ChatMessage(MessageRole.USER, prompt)),
-                        null));
+                        Collections.singletonList(new ChatMessage(MessageRole.USER, prompt))));
     }
 }

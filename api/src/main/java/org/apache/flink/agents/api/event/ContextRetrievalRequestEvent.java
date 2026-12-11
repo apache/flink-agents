@@ -22,6 +22,9 @@ import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import org.apache.flink.agents.api.Event;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
+import org.apache.flink.agents.api.annotation.Stable;
 
 import javax.annotation.Nullable;
 
@@ -30,6 +33,7 @@ import java.util.Map;
 import java.util.UUID;
 
 /** Event representing a request for context retrieval. */
+@Stable(since = ApiVersions.V1_0_0)
 public class ContextRetrievalRequestEvent extends Event {
 
     public static final String EVENT_TYPE = "_context_retrieval_request_event";
@@ -43,42 +47,12 @@ public class ContextRetrievalRequestEvent extends Event {
                     BuiltInAttribute.optional("max_results", Number.class),
                     BuiltInAttribute.optional(UserDefinedContext.ATTRIBUTE, Map.class));
 
+    /** Creates a retrieval request with the default maximum of three results. */
     public ContextRetrievalRequestEvent(String query, String vectorStore) {
-        this(query, vectorStore, DEFAULT_MAX_RESULTS);
-    }
-
-    /**
-     * Creates a new context retrieval request event.
-     *
-     * @param query the search query text
-     * @param vectorStore the name of the vector store to query
-     * @param maxResults the maximum number of results to return; must be positive
-     * @param userContext application-defined data propagated to the response; {@code null} omits it
-     * @throws IllegalArgumentException if {@code maxResults} is non-positive
-     */
-    public ContextRetrievalRequestEvent(
-            String query,
-            String vectorStore,
-            int maxResults,
-            @Nullable Map<String, Object> userContext) {
         super(EVENT_TYPE);
-        validateMaxResults(maxResults);
         setAttr("query", query);
         setAttr("vector_store", vectorStore);
-        setAttr("max_results", maxResults);
-        UserDefinedContext.set(this, userContext);
-    }
-
-    /**
-     * Creates a new context retrieval request event.
-     *
-     * @param query the search query text
-     * @param vectorStore the name of the vector store to query
-     * @param maxResults the maximum number of results to return; must be positive
-     * @throws IllegalArgumentException if {@code maxResults} is non-positive
-     */
-    public ContextRetrievalRequestEvent(String query, String vectorStore, int maxResults) {
-        this(query, vectorStore, maxResults, null);
+        setAttr("max_results", DEFAULT_MAX_RESULTS);
     }
 
     /**
@@ -103,13 +77,6 @@ public class ContextRetrievalRequestEvent extends Event {
         }
     }
 
-    private static void validateMaxResults(int maxResults) {
-        if (maxResults <= 0) {
-            throw new IllegalArgumentException(
-                    String.format("`max_results` must be positive, but was %d.", maxResults));
-        }
-    }
-
     /**
      * Reconstructs a typed ContextRetrievalRequestEvent from a base Event.
      *
@@ -129,6 +96,27 @@ public class ContextRetrievalRequestEvent extends Event {
             validateMaxResults(((Number) maxResults).intValue());
         }
         return reconstructFrom(event, ContextRetrievalRequestEvent::new);
+    }
+
+    /**
+     * Sets the maximum number of results and returns this event.
+     *
+     * @throws IllegalArgumentException if {@code maxResults} is non-positive
+     */
+    public ContextRetrievalRequestEvent withMaxResults(int maxResults) {
+        validateMaxResults(maxResults);
+        setAttr("max_results", maxResults);
+        return this;
+    }
+
+    /**
+     * Sets application-defined data propagated to the response. {@code null} omits it. Returns this
+     * event.
+     */
+    @Experimental(since = ApiVersions.V1_0_0)
+    public ContextRetrievalRequestEvent withUserContext(@Nullable Map<String, Object> userContext) {
+        UserDefinedContext.set(this, userContext);
+        return this;
     }
 
     @JsonIgnore
@@ -152,6 +140,7 @@ public class ContextRetrievalRequestEvent extends Event {
      */
     @JsonIgnore
     @Nullable
+    @Experimental(since = ApiVersions.V1_0_0)
     public Map<String, Object> getUserContext() {
         return UserDefinedContext.get(this);
     }
@@ -168,5 +157,12 @@ public class ContextRetrievalRequestEvent extends Event {
                 + ", maxResults="
                 + getMaxResults()
                 + '}';
+    }
+
+    private static void validateMaxResults(int maxResults) {
+        if (maxResults <= 0) {
+            throw new IllegalArgumentException(
+                    String.format("`max_results` must be positive, but was %d.", maxResults));
+        }
     }
 }

@@ -480,6 +480,7 @@ def _connect_to_agent_call(
     _, class_name, method_name, args, parameter_types = connect_call.args
     assert class_name == "org.apache.flink.agents.runtime.CompileUtils"
     assert method_name == "connectToAgent"
+    assert args[2] is None
     return args, parameter_types
 
 
@@ -490,10 +491,11 @@ def test_apply_with_uid_passes_uid_to_java_connect_to_agent() -> None:
         builder, (_agent_with_conditions(["_input_event"]),), uid="my-agent-uid"
     )
 
-    assert args[2] == "my-agent-uid"
+    assert args[3] == "my-agent-uid"
     assert parameter_types == [
         "org.apache.flink.streaming.api.datastream.KeyedStream",
         "java.lang.String",
+        "org.apache.flink.api.common.typeinfo.TypeInformation",
         "java.lang.String",
     ]
 
@@ -510,7 +512,7 @@ def test_apply_by_name_with_uid_passes_uid_to_java_connect_to_agent() -> None:
 
     args, _ = _connect_to_agent_call(builder, ("named", "my-agent-uid"))
 
-    assert args[2] == "my-agent-uid"
+    assert args[3] == "my-agent-uid"
 
 
 def test_yaml_loaded_agent_with_uid_passes_uid_to_java(tmp_path: Path) -> None:
@@ -532,7 +534,7 @@ def test_yaml_loaded_agent_with_uid_passes_uid_to_java(tmp_path: Path) -> None:
 
     args, _ = _connect_to_agent_call(builder, ("named",), uid="my-agent-uid")
 
-    assert args[2] == "my-agent-uid"
+    assert args[3] == "my-agent-uid"
 
 
 def test_table_input_with_uid_passes_uid_to_java() -> None:
@@ -546,7 +548,7 @@ def test_table_input_with_uid_passes_uid_to_java() -> None:
         builder, (_agent_with_conditions(["_input_event"]),), uid="my-agent-uid"
     )
 
-    assert args[2] == "my-agent-uid"
+    assert args[3] == "my-agent-uid"
 
 
 def test_apply_without_uid_passes_none_to_java_connect_to_agent() -> None:
@@ -557,7 +559,7 @@ def test_apply_without_uid_passes_none_to_java_connect_to_agent() -> None:
         builder, (_agent_with_conditions(["_input_event"]),)
     )
 
-    assert args[2] is None
+    assert args[3] is None
 
 
 @pytest.mark.parametrize("uid", ["", " ", "   ", "\t", "\n"])
@@ -635,11 +637,36 @@ def test_to_datastream_raw_view_is_untyped():
 
 def test_to_datastream_scalar_type():
     long_ti = Types.LONG()
-    with _applied_builder() as (builder, raw_mock, _, _):
-        builder.to_datastream(long_ti)
-    func, output_type = _last_map(raw_mock)
-    assert output_type is long_ti
-    assert func(cloudpickle.dumps(42)) == 42
+    with _applied_builder() as (builder, raw_mock, _, invoke):
+        assert builder.to_datastream(long_ti) is raw_mock
+        assert builder.to_datastream(Types.LONG()) is raw_mock
+    raw_mock.map.assert_not_called()
+    assert invoke.call_count == 2
+    call = invoke.call_args.args
+    assert call[2] == "connectToAgent"
+    assert call[3][2] == long_ti.get_java_type_info()
+
+
+def test_explicit_bytes_output_passes_type_instead_of_pickle_default():
+    output_type = Types.PRIMITIVE_ARRAY(Types.BYTE())
+    with _applied_builder() as (builder, raw_mock, _, invoke):
+        assert builder.to_datastream(output_type) is raw_mock
+    raw_mock.map.assert_not_called()
+    assert invoke.call_args.args[2] == "connectToAgent"
+    assert invoke.call_args.args[3][2] == output_type.get_java_type_info()
+
+
+@pytest.mark.parametrize(
+    "output_type",
+    [Types.SQL_DATE(), Types.LIST(Types.SQL_DATE())],
+)
+def test_to_datastream_unsupported_bridge_types_keep_decode_map(output_type):
+    with _applied_builder() as (builder, raw_mock, _, invoke):
+        builder.to_datastream(output_type)
+    assert invoke.call_args.args[2] == "connectToAgent"
+    func, declared = _last_map(raw_mock)
+    assert declared == output_type
+    assert func(cloudpickle.dumps([1, 2])) == [1, 2]
 
 
 def test_to_datastream_structured_model_yields_instances():
@@ -657,41 +684,78 @@ def test_to_datastream_structured_model_yields_instances():
 
 def test_to_datastream_row_type_info_yields_rows():
     row_ti = infer_row_type_info(ModelOutput)
-    with _applied_builder() as (builder, raw_mock, _, _):
-        builder.to_datastream(row_ti)
-    func, output_type = _last_map(raw_mock)
-    assert isinstance(output_type, ExternalTypeInfo)
-    payload = cloudpickle.dumps({"id": 1, "label": "a", "score": 1.5})
-    assert list(func(payload)) == [1, "a", 1.5]
-    # The closure captures only the picklable shape, not the py4j RowTypeInfo.
-    restored = cloudpickle.loads(cloudpickle.dumps(func))
-    assert list(restored(payload)) == [1, "a", 1.5]
+    with _applied_builder() as (builder, raw_mock, _, invoke):
+        assert builder.to_datastream(row_ti) is raw_mock
+    raw_mock.map.assert_not_called()
+    assert invoke.call_args.args[3][2] == row_ti.get_java_type_info()
 
 
 def test_to_datastream_external_row_type_info_yields_rows():
     # An ExternalTypeInfo-wrapped RowTypeInfo (the form a Table terminal hands
     # back) is unwrapped to its inner row type before the row conversion.
     wrapped = ExternalTypeInfo(infer_row_type_info(ModelOutput))
-    with _applied_builder() as (builder, raw_mock, _, _):
-        builder.to_datastream(wrapped)
-    func, output_type = _last_map(raw_mock)
-    assert isinstance(output_type, ExternalTypeInfo)
-    payload = cloudpickle.dumps({"id": 1, "label": "a", "score": 1.5})
-    assert list(func(payload)) == [1, "a", 1.5]
+    with _applied_builder() as (builder, raw_mock, _, invoke):
+        assert builder.to_datastream(wrapped) is raw_mock
+    raw_mock.map.assert_not_called()
+    assert (
+        invoke.call_args.args[3][2]
+        == infer_row_type_info(ModelOutput).get_java_type_info()
+    )
 
 
-def test_to_datastream_caches_raw_stream_without_welding_type():
-    long_ti = Types.LONG()
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [(None, Types.LONG()), (Types.LONG(), None), (Types.LONG(), Types.STRING())],
+)
+def test_to_datastream_rejects_conflicting_output_types(first, second):
     with _applied_builder() as (builder, raw_mock, _, invoke_mock):
-        builder.to_datastream()
-        builder.to_datastream(long_ti)
-    # The agent operator is connected once; each view maps its own conversion.
+        builder.to_datastream(first)
+        with pytest.raises(ValueError, match="already declared"):
+            builder.to_datastream(second)
     assert invoke_mock.call_count == 2
-    assert raw_mock.map.call_count == 2
-    first_type = raw_mock.map.call_args_list[0].kwargs.get("output_type")
-    second_type = raw_mock.map.call_args_list[1].kwargs.get("output_type")
-    assert first_type is None
-    assert second_type is long_ti
+    assert raw_mock.map.call_count == (1 if first is None else 0)
+
+
+@pytest.mark.parametrize(
+    "wrap",
+    [
+        lambda row: row,
+        lambda row: Types.ROW_NAMED(["outer"], [row]),
+        lambda row: Types.TUPLE([row]),
+        Types.LIST,
+        Types.OBJECT_ARRAY,
+        lambda row: Types.MAP(Types.STRING(), row),
+        ExternalTypeInfo,
+    ],
+    ids=["row", "nested-row", "tuple", "list", "array", "map", "external-row"],
+)
+def test_builder_reuse_checks_nested_row_names(wrap):
+    first = wrap(Types.ROW_NAMED(["left"], [Types.INT()]))
+    same = wrap(Types.ROW_NAMED(["left"], [Types.INT()]))
+    conflicting = wrap(Types.ROW_NAMED(["right"], [Types.INT()]))
+    with _applied_builder() as (builder, raw_mock, _, invoke):
+        assert builder.to_datastream(first) is raw_mock
+        assert builder.to_datastream(same) is raw_mock
+        with pytest.raises(ValueError, match="already declared"):
+            builder.to_datastream(conflicting)
+    assert invoke.call_count == 2
+    raw_mock.map.assert_not_called()
+
+
+@pytest.mark.parametrize("table_first", [False, True])
+def test_stream_and_table_reuse_checks_row_names(table_first):
+    first = Types.ROW_NAMED(["left"], [Types.INT()])
+    conflicting = Types.ROW_NAMED(["right"], [Types.INT()])
+    with _applied_builder() as (builder, _, _, invoke):
+        if table_first:
+            builder.to_table(output_type=first)
+            with pytest.raises(ValueError, match="already declared"):
+                builder.to_datastream(conflicting)
+        else:
+            builder.to_datastream(first)
+            with pytest.raises(ValueError, match="already declared"):
+                builder.to_table(output_type=conflicting)
+    assert invoke.call_count == 2
 
 
 def test_multiple_typed_datastreams_of_different_types_coexist():
@@ -722,16 +786,14 @@ def test_to_table_schema_only_builds_row_stream():
     schema = _output_schema()
     with _applied_builder() as (builder, raw_mock, t_env, _):
         builder.to_table(schema)
-    func, output_type = _last_map(raw_mock)
-    assert isinstance(output_type, ExternalTypeInfo)
-    payload = cloudpickle.dumps({"id": 1, "label": "a", "score": 1.5})
-    assert isinstance(func(payload), Row)
+    raw_mock.map.assert_not_called()
+    assert t_env.from_data_stream.call_args.args[0] is raw_mock
     # The caller's Schema is passed through to preserve Table-domain information.
     assert t_env.from_data_stream.call_args.args[1] is schema
 
 
 @pytest.mark.parametrize("use_schema", [False, True])
-def test_scalar_table_view_preserves_scalar_datastream_views(use_schema):
+def test_scalar_table_view_rejects_conflicting_scalar_datastream(use_schema):
     schema = (
         Schema.new_builder()
         .column("result", DataTypes.INT())
@@ -739,21 +801,15 @@ def test_scalar_table_view_preserves_scalar_datastream_views(use_schema):
         .build()
     )
     with _applied_builder() as (builder, raw_mock, _, _):
-        builder.to_datastream()
         builder.to_datastream(Types.INT())
-        if use_schema:
-            builder.to_table(schema=schema)
-        else:
-            builder.to_table(output_type=Types.ROW_NAMED(["result"], [Types.INT()]))
-    payload = cloudpickle.dumps(42)
-    raw_view, scalar_view, row_view = raw_mock.map.call_args_list
-    assert raw_view.args[0](payload) == 42
-    assert scalar_view.args[0](payload) == 42
-    assert row_view.args[0](payload) == Row(42)
-    assert isinstance(row_view.kwargs["output_type"], ExternalTypeInfo)
-    # The worker closure remains picklable; only physical columns consume values.
-    restored = cloudpickle.loads(cloudpickle.dumps(row_view.args[0]))
-    assert restored(payload) == Row(42)
+        kwargs = (
+            {"schema": schema}
+            if use_schema
+            else {"output_type": Types.ROW_NAMED(["result"], [Types.INT()])}
+        )
+        with pytest.raises(ValueError, match="already declared"):
+            builder.to_table(**kwargs)
+    raw_mock.map.assert_not_called()
 
 
 def test_to_table_output_type_derives_schema():
@@ -814,10 +870,13 @@ def test_datastream_to_table_uses_input_environment(provide_table_env, use_schem
     env = StreamExecutionEnvironment.get_execution_environment()
     t_env = StreamTableEnvironment.create(env) if provide_table_env else None
     remote_env = RemoteExecutionEnvironment(env=env, t_env=t_env)
-    payload = cloudpickle.dumps({"id": 1, "label": "a", "score": 1.5})
-    raw = env.from_collection([payload])
+    raw = env.from_collection(
+        [Row(1, "a", 1.5)], type_info=infer_row_type_info(ModelOutput)
+    )
     builder = remote_env.from_datastream(raw, key_selector=lambda _: "key")
-    with patch.object(RemoteAgentBuilder, "_raw_output_stream", return_value=raw):
+    with (
+        patch.object(RemoteAgentBuilder, "_agent_output_stream", return_value=raw),
+    ):
         if use_schema:
             table = builder.to_table(schema=_output_schema())
         else:

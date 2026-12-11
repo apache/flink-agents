@@ -719,7 +719,7 @@ class GeminiChatModelConnectionTest {
         assertThat(supportFor(model)).isEqualTo(NativeStructuredOutputSupport.FEASIBLE);
     }
 
-    /** The query's answer for a POJO and no tools, on a connection with no configured default. */
+    /** The query's answer for a POJO, no tools, and the request model. */
     private static NativeStructuredOutputSupport supportFor(String model) {
         // Without a default, a null or blank model reaches the capability check unresolved.
         GeminiChatModelConnection connection =
@@ -929,23 +929,19 @@ class GeminiChatModelConnectionTest {
 
         assertThatThrownBy(() -> conn.chat(List.of(ChatMessage.user("hi")), null, params()))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("model name must be provided");
+                .hasMessageContaining("model");
     }
 
     @Test
-    @DisplayName("The query judges the configured default when the model parameter is unset")
-    void queryFallsBackToTheConfiguredDefault() {
-        // chat resolves the model the same way before judging capability. The configured default
-        // is capable, so an unresolved model would answer differently. A blank model is not a
-        // model either: the request path substitutes the default for it, so the query has to as
-        // well or the two disagree on exactly this input.
+    @DisplayName("The query evaluates the request model")
+    void queryEvaluatesRequestModel() {
         for (Map<String, Object> modelParams :
                 List.<Map<String, Object>>of(params(), paramsWithModel("   "))) {
             assertThat(
                             connection()
                                     .supportsNativeStructuredOutput(
                                             Report.class, List.of(), modelParams))
-                    .isEqualTo(NativeStructuredOutputSupport.NATIVE_RECOMMENDED);
+                    .isEqualTo(NativeStructuredOutputSupport.FEASIBLE);
         }
     }
 
@@ -989,9 +985,7 @@ class GeminiChatModelConnectionTest {
                     for (Map<String, Object> modelParams :
                             List.<Map<String, Object>>of(
                                     paramsWithModel(CAPABLE_MODEL),
-                                    paramsWithModel(INCAPABLE_MODEL),
-                                    paramsWithModel("   "),
-                                    params())) {
+                                    paramsWithModel(INCAPABLE_MODEL))) {
                         NativeStructuredOutputSupport answer =
                                 connection.supportsNativeStructuredOutput(
                                         Report.class, List.of(), modelParams);
@@ -1075,13 +1069,19 @@ class GeminiChatModelConnectionTest {
         // whose answer tools can move.
         GeminiChatModelConnection connection = connection();
 
-        assertThat(connection.supportsNativeStructuredOutput(Report.class, List.of(), params()))
-                .isEqualTo(NativeStructuredOutputSupport.NATIVE_RECOMMENDED);
-        assertThat(connection.supportsNativeStructuredOutput(Report.class, null, params()))
+        assertThat(
+                        connection.supportsNativeStructuredOutput(
+                                Report.class, List.of(), paramsWithModel(CAPABLE_MODEL)))
                 .isEqualTo(NativeStructuredOutputSupport.NATIVE_RECOMMENDED);
         assertThat(
                         connection.supportsNativeStructuredOutput(
-                                Report.class, List.of(new SchemaOnlyTool()), params()))
+                                Report.class, null, paramsWithModel(CAPABLE_MODEL)))
+                .isEqualTo(NativeStructuredOutputSupport.NATIVE_RECOMMENDED);
+        assertThat(
+                        connection.supportsNativeStructuredOutput(
+                                Report.class,
+                                List.of(new SchemaOnlyTool()),
+                                paramsWithModel(CAPABLE_MODEL)))
                 .isEqualTo(NativeStructuredOutputSupport.INFEASIBLE);
     }
 
@@ -1117,5 +1117,16 @@ class GeminiChatModelConnectionTest {
 
         assertThat(tools).hasSize(1);
         assertThat(arguments).isEqualTo(Map.of("model", CAPABLE_MODEL, "temperature", 0.5));
+    }
+
+    @Test
+    void invalidRequestModelsAreRejected() {
+        for (Object model : Arrays.asList(null, "", "   ", 42)) {
+            Map<String, Object> parameters = new HashMap<>();
+            parameters.put("model", model);
+            assertThatThrownBy(() -> connection().chat(userMessage(), null, parameters))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("model");
+        }
     }
 }

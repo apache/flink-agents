@@ -17,6 +17,8 @@
 #################################################################################
 """Unit tests for output type inference and conversion helpers."""
 
+from unittest.mock import patch
+
 import pytest
 from pydantic import BaseModel
 from pyflink.common import Row
@@ -25,7 +27,9 @@ from pyflink.table import DataTypes, Schema
 
 from flink_agents.api.events.event import Event, OutputEvent
 from flink_agents.runtime.output_type_utils import (
+    _output_types_equal,
     infer_row_type_info,
+    is_java_convertible_type,
     is_structured_declaration,
     reconstruct_instance,
     resolve_row_type_info,
@@ -40,6 +44,58 @@ from flink_agents.runtime.tests.output_type_fixtures import (
     NtOutput,
     TdOutput,
 )
+
+
+def test_output_type_comparison_includes_row_names_without_java():
+    left = Types.ROW_NAMED(["left", "right"], [Types.INT(), Types.INT()])
+    swapped = Types.ROW_NAMED(["right", "left"], [Types.INT(), Types.INT()])
+    with patch(
+        "pyflink.common.typeinfo.get_gateway",
+        side_effect=AssertionError("Type comparison should not call Java"),
+    ):
+        assert not _output_types_equal(left, swapped)
+        assert not _output_types_equal(
+            Types.MAP(left, Types.STRING()), Types.MAP(swapped, Types.STRING())
+        )
+        assert _output_types_equal(ExternalTypeInfo(left), left)
+        assert _output_types_equal(None, None)
+        assert not _output_types_equal(None, left)
+
+
+@pytest.mark.parametrize(
+    ("output_type", "supported"),
+    [
+        (Types.INT(), True),
+        (Types.PRIMITIVE_ARRAY(Types.BYTE()), True),
+        (Types.ROW([Types.STRING(), Types.LIST(Types.INT())]), True),
+        (ExternalTypeInfo(Types.ROW([Types.INT()])), True),
+        (Types.TUPLE([Types.INT(), Types.STRING()]), True),
+        (Types.BASIC_ARRAY(Types.STRING()), True),
+        (Types.OBJECT_ARRAY(Types.INT()), True),
+        (Types.MAP(Types.STRING(), Types.LIST(Types.INT())), True),
+        (Types.SQL_DATE(), False),
+        (Types.BIG_DEC(), False),
+        (Types.PRIMITIVE_ARRAY(Types.INT()), False),
+        (Types.ROW([Types.SQL_DATE()]), False),
+        (Types.LIST(Types.ROW([Types.INT()])), True),
+        (Types.MAP(Types.STRING(), Types.LIST(Types.ROW([Types.INT()]))), True),
+        (Types.OBJECT_ARRAY(Types.TUPLE([Types.INT()])), True),
+        (Types.MAP(Types.INT(), Types.ROW([Types.INT()])), True),
+        (Types.MAP(Types.ROW([Types.INT()]), Types.STRING()), False),
+    ],
+)
+def test_direct_output_support_is_checked_without_java(output_type, supported):
+    with (
+        patch(
+            "pyflink.common.typeinfo.get_gateway",
+            side_effect=AssertionError("No JVM access"),
+        ),
+        patch(
+            "flink_agents.runtime.output_type_utils.get_gateway",
+            side_effect=AssertionError("No JVM access"),
+        ),
+    ):
+        assert is_java_convertible_type(output_type) is supported
 
 
 def _row_spec(typeinfo: RowTypeInfo) -> tuple:

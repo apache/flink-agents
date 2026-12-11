@@ -138,13 +138,8 @@ public class ReActLoopBudgetE2ETest {
                 throw new IllegalArgumentException("Unknown budget: " + args[1]);
         }
         ctx.sendEvent(
-                new ChatRequestEvent(
-                        "model",
-                        List.of(ChatMessage.user("hello:" + args[1])),
-                        null,
-                        null,
-                        null,
-                        builder.build()));
+                new ChatRequestEvent("model", List.of(ChatMessage.user("hello:" + args[1])))
+                        .withBudget(builder.build()));
     }
 
     public static void receive(Event event, RunnerContext ctx) {
@@ -194,7 +189,7 @@ public class ReActLoopBudgetE2ETest {
         AgentsExecutionEnvironment agents = AgentsExecutionEnvironment.getExecutionEnvironment(env);
         agents.getConfig().set(AgentExecutionOptions.CHAT_ASYNC, false);
         agents.getConfig().set(AgentExecutionOptions.TOOL_CALL_ASYNC, false);
-        agents.getConfig().set(AgentExecutionOptions.MAX_RETRIES, 0);
+        agents.getConfig().set(AgentExecutionOptions.MODEL_MAX_RETRIES, 0);
         var output =
                 agents.fromDataStream(env.fromElements(mode + ":" + limit), new InputKey())
                         .apply(agent())

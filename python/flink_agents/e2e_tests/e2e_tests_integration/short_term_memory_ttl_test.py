@@ -27,15 +27,15 @@ from pyflink.common import Configuration
 from pyflink.datastream import KeySelector, StreamExecutionEnvironment
 
 from flink_agents.api.agents.agent import Agent
-from flink_agents.api.core_options import (
-    AgentExecutionOptions,
-    ShortTermMemoryTtlUpdate,
-    ShortTermMemoryTtlVisibility,
-)
 from flink_agents.api.decorators import action
 from flink_agents.api.events.event import Event, InputEvent, OutputEvent
 from flink_agents.api.events.event_type import EventType
 from flink_agents.api.execution_environment import AgentsExecutionEnvironment
+from flink_agents.api.memory.short_term_memory import (
+    ShortTermMemoryOptions,
+    ShortTermMemoryTtlUpdate,
+    ShortTermMemoryTtlVisibility,
+)
 from flink_agents.api.runner_context import RunnerContext
 
 current_dir = Path(__file__).parent
@@ -104,16 +104,16 @@ def run_scenario(
     agents_config = agents_env.get_config()
     if configure_ttl_ms:
         agents_config.set(
-            AgentExecutionOptions.SHORT_TERM_MEMORY_STATE_TTL,
+            ShortTermMemoryOptions.SHORT_TERM_MEMORY_STATE_TTL,
             timedelta(milliseconds=ttl_ms),
         )
     if configure_ttl_options:
         agents_config.set(
-            AgentExecutionOptions.SHORT_TERM_MEMORY_STATE_TTL_UPDATE_TYPE,
+            ShortTermMemoryOptions.SHORT_TERM_MEMORY_STATE_TTL_UPDATE_TYPE,
             ShortTermMemoryTtlUpdate.ON_CREATE_AND_WRITE,
         )
         agents_config.set(
-            AgentExecutionOptions.SHORT_TERM_MEMORY_STATE_TTL_VISIBILITY,
+            ShortTermMemoryOptions.SHORT_TERM_MEMORY_STATE_TTL_VISIBILITY,
             ShortTermMemoryTtlVisibility.NEVER_RETURN_EXPIRED,
         )
 

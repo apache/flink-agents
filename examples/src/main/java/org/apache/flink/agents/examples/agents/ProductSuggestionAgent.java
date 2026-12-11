@@ -91,8 +91,8 @@ public class ProductSuggestionAgent extends Agent {
         ChatMessage msg = new ChatMessage(MessageRole.USER, "");
 
         ctx.sendEvent(
-                new ChatRequestEvent(
-                        "generateSuggestionModel", List.of(msg), Map.of("input", content), null));
+                new ChatRequestEvent("generateSuggestionModel", List.of(msg))
+                        .withPromptArgs(Map.of("input", content)));
     }
 
     /** Process chat response event. */

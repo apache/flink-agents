@@ -324,6 +324,7 @@ def test_real_startup_timeout_without_a_json_rpc_response() -> None:
                 clazz="flink_agents.integrations.mcp.mcp.MCPServer",
                 endpoint=f"http://127.0.0.1:{server.server_port}/mcp",
                 timeout=timedelta(seconds=1),
+                max_retries=0,
             ),
         )
         plan = AgentPlan.from_agent(agent, AgentConfiguration())

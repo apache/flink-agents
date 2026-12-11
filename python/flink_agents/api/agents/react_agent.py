@@ -18,7 +18,7 @@
 import logging
 from collections.abc import Sequence
 from concurrent.futures import CancelledError
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Annotated, Any, cast
 
 from pydantic import (
     BaseModel,
@@ -32,6 +32,7 @@ from flink_agents.api.agents.types import (
     render_output_schema,
     render_row_type_json_schema,
 )
+from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.chat_message import (
     ChatMessage,
     MessageRole,
@@ -52,6 +53,7 @@ from flink_agents.api.resource import (
 )
 from flink_agents.api.runner_context import RunnerContext
 from flink_agents.api.skills import Skills
+from flink_agents.api.stability import Experimental, internal, stable
 
 if TYPE_CHECKING:
     from flink_agents.api.events.chat_event import ChatResponseEvent
@@ -172,6 +174,7 @@ _NATIVE_SCHEMA_PROMPT_PREFIX = (
 )
 
 
+@stable(since=V1_0_0)
 class ReActAgent(Agent):
     """Built-in implementation of ReAct agent which is based on the function
     call ability of llm.
@@ -196,11 +199,15 @@ class ReActAgent(Agent):
             # register resource to execution environment
             (
                 agents_env.add_resource(
-                    "ollama",
-                    ResourceDescriptor(clazz=OllamaChatModelConnection, model=model),
+                    "ollama_server",
+                    ResourceType.CHAT_MODEL_CONNECTION,
+                    ResourceDescriptor(
+                        clazz=ResourceName.ChatModel.OLLAMA_CONNECTION,
+                        host="http://localhost:11434",
+                    ),
                 )
-                .add_resource("add", add)
-                .add_resource("multiply", multiply)
+                .add_resource("add", ResourceType.TOOL, add)
+                .add_resource("multiply", ResourceType.TOOL, multiply)
             )
 
             # prepare prompt
@@ -214,10 +221,10 @@ class ReActAgent(Agent):
             # create ReAct agent.
             agent = ReActAgent(
                 chat_model=ResourceDescriptor(
-                    clazz=OllamaChatModelSetup,
+                    clazz=ResourceName.ChatModel.OLLAMA_SETUP,
                     connection="ollama_server",
                     model="qwen3:8b",
-                    tools=["notify_shipping_manager"],
+                    tools=["add", "multiply"],
                 ),
                 prompt=prompt,
                 output_schema=OutputData,
@@ -228,11 +235,13 @@ class ReActAgent(Agent):
         self,
         *,
         chat_model: ResourceDescriptor | None = None,
-        model_router: ResourceDescriptor | None = None,
+        model_router: Annotated[
+            ResourceDescriptor | None, Experimental(since=V1_0_0)
+        ] = None,
         prompt: Prompt | None = None,
         output_schema: type[BaseModel] | RowTypeInfo | None = None,
         skills: Sequence[str] | Skills | None = None,
-        budget: ReActLoopBudget | None = None,
+        budget: Annotated[ReActLoopBudget | None, Experimental(since=V1_0_0)] = None,
     ) -> None:
         """Init method of ReActAgent.
 
@@ -448,6 +457,7 @@ class ReActAgent(Agent):
         )
 
     @staticmethod
+    @internal
     def start_action(event: Event, ctx: RunnerContext) -> None:
         """Start action to format user input and send chat request event."""
         # Built-in events reach an action as their concrete subclass (restored
@@ -569,6 +579,7 @@ class ReActAgent(Agent):
 
     @action(EventType.ChatResponseEvent)
     @staticmethod
+    @internal
     def stop_action(event: Event, ctx: RunnerContext) -> None:
         """Stop action to output result."""
         event = cast("ChatResponseEvent", event)

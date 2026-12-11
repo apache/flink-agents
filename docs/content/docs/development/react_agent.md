@@ -26,7 +26,7 @@ under the License.
 
 Flink Agents provides `ReActAgent` as a built-in subclass of `Agent` that implements the ReAct pattern.
 
-ReAct Agent is a general paradigm that combines reasoning and action capabilities to solve complex tasks. A `ReActAgent` requires either a single chat model (`chat_model` / `chatModel`) or a [model router]({{< ref "docs/development/calling-llms/model_routing" >}}) (`model_router` / `modelRouter`). You can optionally provide a prompt, an output schema, tools, and skills; the model then decides how to achieve the goal and when to use the capabilities you expose.
+ReAct Agent is a general paradigm that combines reasoning and action capabilities to solve complex tasks. A `ReActAgent` requires either a single chat model (`chat_model` in Python / `ReActAgent.builder(chatModel)` in Java) or a [model router]({{< ref "docs/development/calling-llms/model_routing" >}}) (`model_router` in Python / `ReActAgent.builderWithModelRouter(modelRouter)` in Java). You can optionally provide a prompt, an output schema, tools, and skills; the model then decides how to achieve the goal and when to use the capabilities you expose.
 
 {{< hint info >}}
 The snippets on this page are fragments that each focus on a single concept. For an end-to-end runnable walkthrough, see the [Use the Built-in ReAct Agent]({{< ref "docs/get-started/quickstart/react_agent" >}}) and the full source: {{< gh_link file="python/flink_agents/examples/quickstart/react_agent_example.py" name="`react_agent_example.py`" >}} (Python) and {{< gh_link file="examples/src/main/java/org/apache/flink/agents/examples/ReActAgentExample.java" name="`ReActAgentExample.java`" >}} (Java).
@@ -52,7 +52,7 @@ agents_env.add_resource(
     "my_ollama_connection",
     ResourceType.CHAT_MODEL_CONNECTION,
     ResourceDescriptor(
-        clazz=ResourceName.ChatModel.OLLAMA_CONNECTION, request_timeout=120
+        clazz=ResourceName.ChatModel.OLLAMA_CONNECTION, host="http://localhost:11434", request_timeout=120
     ),
 )
 
@@ -75,8 +75,8 @@ agentsEnv.addResource(
         "myOllamaConnection",
         ResourceType.CHAT_MODEL_CONNECTION,
         ResourceDescriptor.Builder.newBuilder(ResourceName.ChatModel.OLLAMA_CONNECTION)
-                .addInitialArgument("endpoint", "http://localhost:11434")
-                .addInitialArgument("requestTimeout", 120)
+                .addInitialArgument("host", "http://localhost:11434")
+                .addInitialArgument("request_timeout", 120)
                 .build());
 
 // Define the chat model descriptor.
@@ -86,8 +86,8 @@ ResourceDescriptor chatModelDescriptor =
                 .addInitialArgument("model", "qwen3:8b")
                 .build();
 
-// Create the ReAct Agent; pass null for the optional prompt and output schema.
-ReActAgent myReActAgent = new ReActAgent(chatModelDescriptor, null, null);
+// Create the ReAct Agent with the default input handling and unconstrained output.
+ReActAgent myReActAgent = ReActAgent.builder(chatModelDescriptor).build();
 ```
 {{< /tab >}}
 
@@ -196,7 +196,8 @@ Prompt myPrompt = Prompt.fromMessages(
                         MessageRole.USER,
                         "{\"id\": \"{id}\",\n" + "\"review\": \"{review}\"}")));
 
-ReActAgent myReActAgent = new ReActAgent(chatModelDescriptor, myPrompt, null);
+ReActAgent myReActAgent =
+        ReActAgent.builder(chatModelDescriptor).prompt(myPrompt).build();
 ```
 {{< /tab >}}
 
@@ -236,7 +237,7 @@ The output schema is optional. If omitted, the agent returns the text of the fin
 
 When you set an output schema, the agent emits the parsed result instead. The schema should be a `BaseModel` subclass (Python), a POJO class (Java), or a `RowTypeInfo` (both). If the final response cannot be parsed after the configured retries, the chat request fails and the ReAct Agent propagates that failure.
 
-When the chat model's provider supports it, the schema is enforced natively by the provider rather than only described in the prompt. When `ReActAgent` is configured with a `model_router` / `modelRouter`, the reasoning prompt asks for JSON matching the schema and each selected candidate still applies native finalization where supported. See [Structured Output]({{< ref "docs/development/calling-llms/structured-output" >}}) for the strategies, result types, supported providers, schema rules, and failure behavior.
+When the chat model's provider supports it, the schema is enforced natively by the provider rather than only described in the prompt. When `ReActAgent` is configured with a `ModelRouter` (`model_router` / `builderWithModelRouter(...)`), the reasoning prompt asks for JSON matching the schema and each selected candidate still applies native finalization where supported. See [Structured Output]({{< ref "docs/development/calling-llms/structured-output" >}}) for the strategies, result types, supported providers, schema rules, and failure behavior.
 
 {{< tabs "Output Schema" >}}
 
@@ -313,18 +314,16 @@ RowTypeInfo myRowTypeInfo =
                 new String[] {"id", "score"});
 
 ReActAgent myReActAgent =
-        new ReActAgent(
-                chatModelDescriptor,
-                null,
-                MyBaseModelDataType.class // or myRowTypeInfo
-        );
+        ReActAgent.builder(chatModelDescriptor)
+                .outputSchema(MyBaseModelDataType.class) // or myRowTypeInfo
+                .build();
 ```
 {{< /tab >}}
 
 {{< /tabs >}}
 
 #### Skills
-Skills are optional. You can pass [skills]({{< ref "docs/development/calling-llms/skills" >}}) to the constructor or builder in addition to, or instead of, a `skills` argument on the chat model descriptor(s); the agent combines both. When using `model_router` / `modelRouter`, agent-level skills are exposed across all router candidates while `bash` opt-in and `allowed_commands` remain owned by each candidate chat model setup. Two forms are accepted: a list of skill names, or a `Skills` object declaring where the skills are loaded from.
+Skills are optional. Configure [skills]({{< ref "docs/development/calling-llms/skills" >}}) on the agent in addition to, or instead of, a `skills` argument on the chat model descriptor(s); the agent uses both. When using a `ModelRouter` (`model_router` / `builderWithModelRouter(...)`), agent-level skills are exposed across all router candidates while `bash` opt-in and `allowed_commands` remain owned by each candidate chat model setup. Java uses the builder's `skillNames(...)` and `skills(...)` methods. Python accepts either a list of skill names or a `Skills` object through the constructor's `skills` argument.
 
 **Skill names.** First register the skill sources on the `AgentsExecutionEnvironment`. The resource name identifies the collection of sources:
 
@@ -347,7 +346,7 @@ agentsEnv.addResource(
 
 {{< /tabs >}}
 
-Then pass the names declared in the sources' `SKILL.md` files to the constructor:
+Then configure the agent with the names declared in the sources' `SKILL.md` files:
 
 {{< tabs "Skills" >}}
 
@@ -363,17 +362,19 @@ my_react_agent = ReActAgent(
 {{< tab "Java" >}}
 ```java
 ReActAgent myReActAgent =
-        new ReActAgent(chatModelDescriptor, null, null, List.of("math-calculator"));
+        ReActAgent.builder(chatModelDescriptor)
+                .skillNames(List.of("math-calculator"))
+                .build();
 ```
 {{< /tab >}}
 
 {{< /tabs >}}
 
-Skills passed to the constructor are combined with those configured on the chat model descriptor, with duplicate names included only once. Referenced skills must be declared on the agent or its execution environment.
+Skill names configured on the agent are combined with those on the chat model descriptor, with duplicate names included only once. Referenced skills must be declared on the agent or its execution environment.
 
 To use the built-in `bash` tool, include `bash` in the chat model descriptor's `tools` list; no registration is needed. Configure `allowed_commands` to control which commands it may execute.
 
-**Skill sources.** Alternatively, pass a `Skills` object directly to the constructor. The constructor registers the sources on the agent, so no separate registration on the execution environment is required:
+**Skill sources.** Alternatively, configure the agent with a `Skills` object. The sources are registered on the agent, so no separate registration on the execution environment is required:
 
 {{< tabs "Skill Sources" >}}
 
@@ -389,11 +390,9 @@ my_react_agent = ReActAgent(
 {{< tab "Java" >}}
 ```java
 ReActAgent myReActAgent =
-        new ReActAgent(
-                chatModelDescriptor,
-                null,
-                null,
-                Skills.fromLocalDir("./skills"));
+        ReActAgent.builder(chatModelDescriptor)
+                .skills(Skills.fromLocalDir("./skills"))
+                .build();
 ```
 {{< /tab >}}
 
@@ -425,8 +424,7 @@ ReActLoopBudget budget = ReActLoopBudget.builder()
         .maxTurns(2)
         .maxTime(Duration.ofSeconds(60))
         .build();
-ReActAgent agent = ReActAgent.builder()
-        .chatModel(chatModelDescriptor)
+ReActAgent agent = ReActAgent.builder(chatModelDescriptor)
         .budget(budget)
         .build();
 ```

@@ -16,8 +16,9 @@
 # limitations under the License.
 #################################################################################
 from abc import ABC
-from typing import Any, Callable, Dict, List, Tuple, Union
+from typing import Annotated, Any, Callable, Dict, List, Tuple, Union
 
+from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.function import Function, PythonFunction
 from flink_agents.api.resource import (
     ResourceDescriptor,
@@ -25,10 +26,12 @@ from flink_agents.api.resource import (
     SerializableResource,
     check_model_name_collision,
 )
+from flink_agents.api.stability import Internal, internal, stable
 
-STRUCTURED_OUTPUT = "structured_output"
+STRUCTURED_OUTPUT: Annotated[str, Internal()] = "structured_output"
 
 
+@stable(since=V1_0_0)
 class Agent(ABC):
     """Base class for defining agent logic.
 
@@ -48,42 +51,44 @@ class Agent(ABC):
                 @chat_model_connection
                 @staticmethod
                 def my_connection() -> ResourceDescriptor:
-                    return ResourceDescriptor(clazz=OllamaChatModelConnection,
-                                              model="qwen2:7b",
-                                              base_url="http://localhost:11434")
+                    return ResourceDescriptor(
+                        clazz=ResourceName.ChatModel.OLLAMA_CONNECTION,
+                        host="http://localhost:11434",
+                    )
 
                 @chat_model_setup
                 @staticmethod
                 def my_chat_model() -> ResourceDescriptor:
-                    return ResourceDescriptor(clazz=OllamaChatModel,
-                                              connection="my_connection")
+                    return ResourceDescriptor(
+                        clazz=ResourceName.ChatModel.OLLAMA_SETUP,
+                        connection="my_connection",
+                        model="qwen2:7b",
+                    )
 
         * Add actions and resources to an Agent instance
         ::
 
             my_agent = Agent()
-            my_agent.add_action(name="my_action",
-                                trigger_conditions=["_input_event"],
-                                func=action_function)
-                    .add_resource(name="my_connection",
-                                  instance=ResourceDescriptor(
-                                        clazz=OllamaChatModelConnection,
-                                        arg1=xxx
-                                )
-                    .add_resource(
-                        name="my_connection",
-                        instance=ResourceDescriptor(
-                            clazz=OllamaChatModelConnection,
-                            arg1=xxx
-                        )
-                    )
-                    .add_resource(
-                        name="my_chat_model",
-                        instance=ResourceDescriptor(
-                            clazz=OllamaChatModelSetup,
-                            connection="my_connection"
-                        )
-                    )
+            my_agent.add_action(
+                name="my_action",
+                trigger_conditions=["_input_event"],
+                func=action_function,
+            ).add_resource(
+                name="my_connection",
+                resource_type=ResourceType.CHAT_MODEL_CONNECTION,
+                instance=ResourceDescriptor(
+                    clazz=ResourceName.ChatModel.OLLAMA_CONNECTION,
+                    host="http://localhost:11434",
+                ),
+            ).add_resource(
+                name="my_chat_model",
+                resource_type=ResourceType.CHAT_MODEL,
+                instance=ResourceDescriptor(
+                    clazz=ResourceName.ChatModel.OLLAMA_SETUP,
+                    connection="my_connection",
+                    model="qwen2:7b",
+                ),
+            )
     """
 
     _actions: Dict[str, Tuple[List[str], Function, Dict[str, Any] | None]]
@@ -97,6 +102,7 @@ class Agent(ABC):
             self._resources[type] = {}
 
     @property
+    @internal
     def actions(
         self,
     ) -> Dict[str, Tuple[List[str], Function, Dict[str, Any] | None]]:
@@ -104,6 +110,7 @@ class Agent(ABC):
         return self._actions
 
     @property
+    @internal
     def resources(self) -> Dict[ResourceType, Dict[str, Any]]:
         """Get added resources."""
         return self._resources

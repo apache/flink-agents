@@ -35,7 +35,8 @@ import java.util.Map;
  * Abstraction of chat model connection.
  *
  * <p>Responsible for managing model service connection configurations, such as Service address, API
- * key, Connection timeout, Model name, Authentication information, etc
+ * key, connection timeout, and authentication information. Model selection and defaults belong to
+ * the setup; direct calls must supply a model.
  */
 public abstract class BaseChatModelConnection extends Resource {
 
@@ -54,11 +55,11 @@ public abstract class BaseChatModelConnection extends Resource {
      *
      * <p>Infeasibility is binding and no policy overrules it, so an override must decide it from
      * the same logic its own request builder uses to choose the native branch. Capability is
-     * advisory, and belongs to the model the request would actually reach: a configured default
-     * when the {@code model} parameter is unset, or the model backing a deployment rather than the
-     * deployment name. A connection that classifies by model name answers {@code FEASIBLE} for a
-     * name it does not recognize. The default {@code INFEASIBLE} is correct only for a connection
-     * that translates no schema at all.
+     * advisory, and belongs to the model supplied in the request parameters, or the model backing a
+     * deployment rather than the deployment name. The setup resolves defaults before this query. A
+     * connection that classifies by model name answers {@code FEASIBLE} for a name it does not
+     * recognize. The default {@code INFEASIBLE} is correct only for a connection that translates no
+     * schema at all.
      *
      * <p>An override's native branch carries the schema whenever this answer is not {@code
      * INFEASIBLE}. Capability only separates {@code FEASIBLE} from {@code NATIVE_RECOMMENDED} and

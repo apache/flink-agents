@@ -39,6 +39,8 @@ import org.apache.flink.agents.api.event.ChatRequestEvent;
 import org.apache.flink.agents.api.memory.BaseLongTermMemory;
 import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceType;
+import org.apache.flink.agents.api.subagent.SubagentFuture;
+import org.apache.flink.agents.api.subagent.SubagentSetup;
 import org.apache.flink.agents.api.trace.ExecutionReporter;
 import org.apache.flink.agents.api.trace.TraceContext;
 import org.apache.flink.agents.api.trace.TraceRecord;
@@ -75,6 +77,7 @@ import org.apache.flink.agents.runtime.utils.RuntimeIdentity;
 import org.apache.flink.annotation.Internal;
 import org.apache.flink.api.common.typeutils.TypeSerializer;
 import org.apache.flink.streaming.api.TimeDomain;
+import org.apache.flink.util.ExceptionUtils;
 import org.apache.flink.util.InstantiationUtil;
 import org.apache.flink.util.Preconditions;
 import org.apache.flink.util.function.ThrowingRunnable;
@@ -485,6 +488,16 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
         if (ltm != null) {
             ltm.switchContext(contextKey, observationId, observationSuppressed);
         }
+    }
+
+    @Override
+    public SubagentFuture submitSubagent(
+            SubagentSetup setup, Object prompt, @Nullable String sessionId, @Nullable String callId)
+            throws Exception {
+        mailboxThreadChecker.run();
+        return currentResourceCache()
+                .getSubagentExecutor(setup)
+                .submit(this, prompt, sessionId, callId);
     }
 
     public MemoryContext getMemoryContext() {
@@ -1263,7 +1276,7 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
                     try {
                         future.preventStart();
                     } catch (RuntimeException | Error stop) {
-                        e.addSuppressed(stop);
+                        ExceptionUtils.firstOrSuppressed(stop, e);
                     }
                 }
             }
@@ -1272,31 +1285,22 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
                     try {
                         future.cancel();
                     } catch (RuntimeException | Error abort) {
-                        e.addSuppressed(abort);
+                        ExceptionUtils.firstOrSuppressed(abort, e);
                     }
                 }
             }
             throw e;
         } finally {
-            Throwable cleanupFailure = null;
+            Throwable cleanupFailure = failure;
             for (SchedulableFuture<T> future : futures) {
                 try {
                     future.close();
                 } catch (RuntimeException | Error e) {
-                    if (failure != null) {
-                        failure.addSuppressed(e);
-                    } else if (cleanupFailure == null) {
-                        cleanupFailure = e;
-                    } else {
-                        cleanupFailure.addSuppressed(e);
-                    }
+                    cleanupFailure = ExceptionUtils.firstOrSuppressed(e, cleanupFailure);
                 }
             }
-            if (cleanupFailure instanceof Error) {
-                throw (Error) cleanupFailure;
-            }
-            if (cleanupFailure != null) {
-                throw (RuntimeException) cleanupFailure;
+            if (failure == null && cleanupFailure != null) {
+                ExceptionUtils.rethrow(cleanupFailure);
             }
         }
     }

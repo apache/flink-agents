@@ -44,6 +44,9 @@ class _JavaChatModelSetup:
     def getSkills(self) -> list[str] | None:
         return self._skills
 
+    def getModel(self) -> str:
+        return "model"
+
 
 def _wrapper(java_setup: _JavaChatModelSetup, **kwargs: Any) -> JavaChatModelSetup:
     return JavaChatModelSetup(

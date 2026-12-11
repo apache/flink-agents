@@ -84,7 +84,7 @@ agents:
       - name: ollama_server
         clazz: ollama
         type: python
-        base_url: http://localhost:11434
+        host: http://localhost:11434
 
     chat_model_setups:
       - name: review_analysis_model
@@ -287,14 +287,14 @@ Resource instance at runtime.
 | `name` | Required | Resource name (referenced by other resources or actions). |
 | `clazz` | Required | Either a built-in [alias](#class-aliases) (e.g. `ollama`, `openai`) or a fully-qualified class path. |
 | `type` | Optional | Implementation language: `python` or `java`. Defaults to `python` (see [Selecting the implementation language](#selecting-the-implementation-language)). |
-| *extras* | Depends on the selected implementation | Additional configuration for the selected implementation (e.g. `base_url`, `endpoint`, `model`, `request_timeout`). See its provider documentation for required fields and defaults. |
+| *extras* | Depends on the selected implementation | Additional configuration for the selected implementation (e.g. `host`, `endpoint`, `model`, `request_timeout`). See its provider documentation for required fields and defaults. |
 
 ```yaml
 chat_model_connections:
   - name: my_connection
     clazz: ollama
     type: python
-    base_url: http://localhost:11434
+    host: http://localhost:11434
 
 mcp_servers:
   - name: my_mcp
@@ -438,7 +438,7 @@ agents:
 chat_model_connections:
   - name: my_connection
     clazz: ollama
-    base_url: http://localhost:11434
+    host: http://localhost:11434
 ```
 
 **Shared actions** are referenced inside an agent's `actions:` list by writing the action's name as a bare string:
@@ -756,7 +756,7 @@ Decision-model aliases (apply to both `decision_model_connections` and `decision
 
 | Alias | `type: python` | `type: java` |
 | ----- | -------------- | ------------ |
-| `typesafe` | TypeSafe Jev | — |
+| `typesafe` | TypeSafe Jev / Alibaba Cloud Model Studio (Bailian) | — |
 | `openai` | OpenAI Decisions | — |
 
 Decision providers currently have Python implementations. Both YAML loaders can
@@ -840,13 +840,14 @@ agents:
       # Python Ollama connection used by the math chat model
       - name: ollama_connection
         clazz: ollama
+        host: http://localhost:11434
         request_timeout: 240.0
       # Java Ollama connection used by the creative chat model
       - name: ollama_connection_java
         clazz: ollama
         type: java
-        endpoint: http://localhost:11434
-        requestTimeout: 240
+        host: http://localhost:11434
+        request_timeout: 240
 
     chat_model_setups:
       - name: math_chat_model

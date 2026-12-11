@@ -56,7 +56,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
-import static org.apache.flink.agents.api.agents.AgentExecutionOptions.MAX_RETRIES;
+import static org.apache.flink.agents.api.agents.AgentExecutionOptions.MODEL_MAX_RETRIES;
 import static org.apache.flink.agents.integration.test.OllamaPreparationUtils.pullModel;
 
 public class ReActAgentTest {
@@ -102,8 +102,8 @@ public class ReActAgentTest {
                         ResourceType.CHAT_MODEL_CONNECTION,
                         ResourceDescriptor.Builder.newBuilder(
                                         ResourceName.ChatModel.OLLAMA_CONNECTION)
-                                .addInitialArgument("endpoint", "http://localhost:11434")
-                                .addInitialArgument("requestTimeout", 240)
+                                .addInitialArgument("host", "http://localhost:11434")
+                                .addInitialArgument("request_timeout", 240)
                                 .build())
                 .addResource(
                         "add",
@@ -117,7 +117,7 @@ public class ReActAgentTest {
                                 ReActAgentTest.class.getMethod(
                                         "multiply", Double.class, Double.class)));
 
-        agentsEnv.getConfig().set(MAX_RETRIES, 3);
+        agentsEnv.getConfig().set(MODEL_MAX_RETRIES, 3);
 
         // Declare the ReAct agent.
         Agent agent = getAgent(true);
@@ -173,8 +173,8 @@ public class ReActAgentTest {
                         ResourceType.CHAT_MODEL_CONNECTION,
                         ResourceDescriptor.Builder.newBuilder(
                                         ResourceName.ChatModel.OLLAMA_CONNECTION)
-                                .addInitialArgument("endpoint", "http://localhost:11434")
-                                .addInitialArgument("requestTimeout", 240)
+                                .addInitialArgument("host", "http://localhost:11434")
+                                .addInitialArgument("request_timeout", 240)
                                 .build())
                 .addResource(
                         "add",
@@ -188,7 +188,7 @@ public class ReActAgentTest {
                                 ReActAgentTest.class.getMethod(
                                         "multiply", Double.class, Double.class)));
 
-        agentsEnv.getConfig().set(MAX_RETRIES, 3);
+        agentsEnv.getConfig().set(MODEL_MAX_RETRIES, 3);
 
         // Declare the ReAct agent without an output schema.
         Agent agent = getAgent(false);
@@ -245,8 +245,8 @@ public class ReActAgentTest {
                         ResourceType.CHAT_MODEL_CONNECTION,
                         ResourceDescriptor.Builder.newBuilder(
                                         RecordingOllamaChatModelConnection.class.getName())
-                                .addInitialArgument("endpoint", "http://localhost:11434")
-                                .addInitialArgument("requestTimeout", 240)
+                                .addInitialArgument("host", "http://localhost:11434")
+                                .addInitialArgument("request_timeout", 240)
                                 .build())
                 .addResource(
                         "add",
@@ -260,7 +260,7 @@ public class ReActAgentTest {
                                 ReActAgentTest.class.getMethod(
                                         "multiply", Double.class, Double.class)));
 
-        agentsEnv.getConfig().set(MAX_RETRIES, 3);
+        agentsEnv.getConfig().set(MODEL_MAX_RETRIES, 3);
 
         // Unlike a RowTypeInfo, a POJO schema has a native translation on Ollama, so under the
         // default AUTO strategy the final answer is converted with the schema applied.
@@ -365,7 +365,10 @@ public class ReActAgentTest {
                                 new TypeInformation[] {BasicTypeInfo.DOUBLE_TYPE_INFO},
                                 new String[] {"result"})
                         : null;
-        return new ReActAgent(chatModelDescriptor, Prompt.fromMessages(messages), outputTypeInfo);
+        return ReActAgent.builder(chatModelDescriptor)
+                .prompt(Prompt.fromMessages(messages))
+                .outputSchema(outputTypeInfo)
+                .build();
     }
 
     // create a ReAct agent on the recording connection, with the CalcResult POJO as output schema.
@@ -383,7 +386,10 @@ public class ReActAgentTest {
                 new ChatMessage(
                         MessageRole.SYSTEM, "Must call function tool to do the calculate."));
         messages.add(new ChatMessage(MessageRole.USER, "What is ({a} + {b}) * {c}."));
-        return new ReActAgent(chatModelDescriptor, Prompt.fromMessages(messages), CalcResult.class);
+        return ReActAgent.builder(chatModelDescriptor)
+                .prompt(Prompt.fromMessages(messages))
+                .outputSchema(CalcResult.class)
+                .build();
     }
 
     private void checkResult(CloseableIterator<?> results) {

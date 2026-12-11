@@ -23,13 +23,14 @@ import org.apache.flink.agents.api.OutputEvent;
 import org.apache.flink.agents.api.agents.Agent;
 import org.apache.flink.agents.api.agents.AgentExecutionOptions;
 import org.apache.flink.agents.api.chat.messages.ToolCallBlock;
-import org.apache.flink.agents.api.context.DurableCallable;
 import org.apache.flink.agents.api.context.RunnerContext;
 import org.apache.flink.agents.api.event.ToolRequestEvent;
 import org.apache.flink.agents.api.event.ToolResponseEvent;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceType;
+import org.apache.flink.agents.api.subagent.BaseAsyncSubagentSetup;
+import org.apache.flink.agents.api.subagent.BaseDeferredSubagentSetup;
 import org.apache.flink.agents.api.subagent.InternalSubagentResourceDescriptorBuilder;
 import org.apache.flink.agents.api.subagent.SubagentCall;
 import org.apache.flink.agents.api.subagent.SubagentResult;
@@ -75,14 +76,13 @@ public class SubagentPreparationRecoveryTest {
     private static final AtomicInteger PREPARATIONS = new AtomicInteger();
     private static final AtomicInteger TOOL_CALLS = new AtomicInteger();
     private static final AtomicInteger POST_CALLS = new AtomicInteger();
+    private static final AtomicInteger FETCH_CALLS = new AtomicInteger();
     private static final AtomicInteger CHILD_CALLS = new AtomicInteger();
 
     @ParameterizedTest
     @CsvSource({
         "async-body,false",
         "async-body,true",
-        "async-factory,false",
-        "async-factory,true",
         "deferred-prepare,false",
         "deferred-prepare,true",
         "async-await,false",
@@ -114,7 +114,6 @@ public class SubagentPreparationRecoveryTest {
                                         .isEqualTo("tool-call:call-2");
                             });
         }
-        int preparationsBeforeRecovery = PREPARATIONS.get();
         firstAttempt = false;
         try (var h = harness(parallel, recovered)) {
             h.initializeState(checkpoint);
@@ -122,9 +121,12 @@ public class SubagentPreparationRecoveryTest {
             run(h);
             assertThat(h.getRecordOutput()).hasSize(1);
             assertThat(TOOL_CALLS).hasValue(1);
-            assertThat(PREPARATIONS).hasValue(preparationsBeforeRecovery);
-            if (scenario.equals("async-body")) {
+            if (scenario.equals("deferred-prepare")) {
+                assertThat(PREPARATIONS).hasValue(1);
+            }
+            if (scenario.equals("async-body") || scenario.equals("async-await")) {
                 assertThat(POST_CALLS).hasValue(1);
+                assertThat(FETCH_CALLS).hasValue(scenario.equals("async-await") ? 1 : 0);
             }
             if (scenario.equals("internal")) {
                 assertThat(CHILD_CALLS).hasValue(1);
@@ -133,7 +135,7 @@ public class SubagentPreparationRecoveryTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"internal", "async-factory", "deferred-prepare"})
+    @CsvSource({"internal", "async-body", "deferred-prepare"})
     void pendingPersistenceFailurePreventsPreparationAndSiblingExecution(String scenario)
             throws Exception {
         reset(scenario);
@@ -155,6 +157,7 @@ public class SubagentPreparationRecoveryTest {
         PREPARATIONS.set(0);
         TOOL_CALLS.set(0);
         POST_CALLS.set(0);
+        FETCH_CALLS.set(0);
         CHILD_CALLS.set(0);
     }
 
@@ -260,29 +263,7 @@ public class SubagentPreparationRecoveryTest {
         }
 
         @Override
-        protected DurableCallable<Void> submitRequest(
-                RunnerContext ctx, String sessionId, String callId, Object prompt) {
-            ((RunnerContextImpl) ctx).checkMailboxThread();
-            PREPARATIONS.incrementAndGet();
-            if (mode.equals("async-factory") && firstAttempt) {
-                throw new IllegalStateException("submit preparation unavailable");
-            }
-            return super.submitRequest(ctx, sessionId, callId, prompt);
-        }
-
-        @Override
-        protected DurableCallable<SubagentResult> awaitResult(
-                RunnerContext ctx, String sessionId, String callId) {
-            ((RunnerContextImpl) ctx).checkMailboxThread();
-            PREPARATIONS.incrementAndGet();
-            if (mode.equals("async-await") && firstAttempt) {
-                throw new IllegalStateException("await preparation unavailable");
-            }
-            return super.awaitResult(ctx, sessionId, callId);
-        }
-
-        @Override
-        protected void callSubmitRequest(String sessionId, String callId, Object prompt) {
+        public void callSubmitRequest(String sessionId, String callId, Object prompt) {
             POST_CALLS.incrementAndGet();
             if (mode.equals("async-body") && firstAttempt) {
                 throw new IllegalStateException("remote submit unavailable");
@@ -290,12 +271,16 @@ public class SubagentPreparationRecoveryTest {
         }
 
         @Override
-        protected RunStatus callQueryStatus(String sessionId, String callId) {
+        public RunStatus callQueryStatus(String sessionId, String callId) {
             return RunStatus.completed();
         }
 
         @Override
-        protected SubagentResult callFetchResult(String sessionId, String callId) {
+        public SubagentResult callFetchResult(String sessionId, String callId) {
+            FETCH_CALLS.incrementAndGet();
+            if (mode.equals("async-await") && firstAttempt) {
+                throw new IllegalStateException("result fetch unavailable");
+            }
             return SubagentResult.ok("child-result");
         }
     }
@@ -311,7 +296,7 @@ public class SubagentPreparationRecoveryTest {
         }
 
         @Override
-        protected SubagentCall prepare(
+        public SubagentCall prepare(
                 RunnerContext ctx, Object prompt, String sessionId, String callId) {
             ((RunnerContextImpl) ctx).checkMailboxThread();
             PREPARATIONS.incrementAndGet();

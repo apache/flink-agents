@@ -312,9 +312,10 @@ public class ChatModelActionRoutingTest {
         }
 
         FakeRunnerContext withRetryBudget(int maxRetries, int waitIntervalSec) {
-            config.set(AgentExecutionOptions.MAX_RETRIES, maxRetries);
+            config.set(AgentExecutionOptions.MODEL_MAX_RETRIES, maxRetries);
             config.set(
-                    AgentExecutionOptions.RETRY_WAIT_INTERVAL, Duration.ofSeconds(waitIntervalSec));
+                    AgentExecutionOptions.MODEL_RETRY_WAIT_INTERVAL,
+                    Duration.ofSeconds(waitIntervalSec));
             return this;
         }
 
@@ -980,7 +981,9 @@ public class ChatModelActionRoutingTest {
                 new FakeRunnerContext(null)
                         .register("plain", new FakeChatModel().withNativeStructuredOutput());
         ChatModelAction.processChatRequestOrToolResponse(
-                new ChatRequestEvent("plain", List.of(ChatMessage.user("hi")), Map.of(), Map.class),
+                new ChatRequestEvent("plain", List.of(ChatMessage.user("hi")))
+                        .withPromptArgs(Map.of())
+                        .withOutputSchema(Map.class),
                 ctx);
         assertThat(ctx.durableCallIds).containsExactly("chat", "chat:final");
         // Chat calls are asynchronous by default, and the conversion follows the loop call.
@@ -1001,8 +1004,9 @@ public class ChatModelActionRoutingTest {
                 new FakeRunnerContext(router)
                         .register("big", new FakeChatModel().withNativeStructuredOutput());
         ChatModelAction.processChatRequestOrToolResponse(
-                new ChatRequestEvent(
-                        "router", List.of(ChatMessage.user("write sql")), Map.of(), Map.class),
+                new ChatRequestEvent("router", List.of(ChatMessage.user("write sql")))
+                        .withPromptArgs(Map.of())
+                        .withOutputSchema(Map.class),
                 ctx);
         assertThat(ctx.durableCallIds)
                 .containsExactly("route:router", "chat:router:big", "chat:router:big:final");
@@ -1017,7 +1021,9 @@ public class ChatModelActionRoutingTest {
                         .seedDurable("chat", ChatFixtures.response("the answer is 42"))
                         .seedDurable("chat:final", ChatFixtures.response("{\"answer\":\"7\"}"));
         ChatModelAction.processChatRequestOrToolResponse(
-                new ChatRequestEvent("plain", List.of(ChatMessage.user("hi")), Map.of(), Map.class),
+                new ChatRequestEvent("plain", List.of(ChatMessage.user("hi")))
+                        .withPromptArgs(Map.of())
+                        .withOutputSchema(Map.class),
                 ctx);
         assertThat(model.callCount).isZero();
         assertThat(model.structuredRequests).isEmpty();
@@ -1043,8 +1049,8 @@ public class ChatModelActionRoutingTest {
                         .register(
                                 "small", new FakeChatModel(ChatFixtures.response("final answer")));
         ChatRequestEvent request =
-                new ChatRequestEvent(
-                        "router", List.of(ChatMessage.user("write sql")), Map.of(), null);
+                new ChatRequestEvent("router", List.of(ChatMessage.user("write sql")))
+                        .withPromptArgs(Map.of());
         ReActLoopBudgetUtils.saveBudgetState(
                 ctx.getSensoryMemory(), request.getId(), Map.of("turns_left", 0L, "mode", "SOFT"));
         ChatModelAction.processChatRequestOrToolResponse(request, ctx);
@@ -1076,8 +1082,9 @@ public class ChatModelActionRoutingTest {
                         .register("big", big)
                         .register("small", new FakeChatModel(ChatFixtures.response("{}")));
         ChatModelAction.processChatRequestOrToolResponse(
-                new ChatRequestEvent(
-                        "router", List.of(ChatMessage.user("write sql")), Map.of(), Map.class),
+                new ChatRequestEvent("router", List.of(ChatMessage.user("write sql")))
+                        .withPromptArgs(Map.of())
+                        .withOutputSchema(Map.class),
                 ctx);
         assertThat(big.callCount).isZero();
         assertThat(ctx.resolvedChatModels).containsExactly("big", "small");
@@ -1238,8 +1245,8 @@ public class ChatModelActionRoutingTest {
                         .register(
                                 "small", new FakeChatModel(ChatFixtures.response("ok from small")));
         ChatRequestEvent request =
-                new ChatRequestEvent(
-                        "router", List.of(ChatMessage.user("write sql")), null, null, context);
+                new ChatRequestEvent("router", List.of(ChatMessage.user("write sql")))
+                        .withUserContext(context);
         request.setAttachment("trace", "stay-on-request");
         ChatModelAction.processChatRequestOrToolResponse(request, succeeded);
         assertThat(succeeded.chatResponse().isSuccess()).isTrue();
@@ -1253,8 +1260,8 @@ public class ChatModelActionRoutingTest {
                         .register(
                                 "small", new FakeChatModel(new RuntimeException("small-exploded")));
         ChatModelAction.processChatRequestOrToolResponse(
-                new ChatRequestEvent(
-                        "router", List.of(ChatMessage.user("write sql")), null, null, context),
+                new ChatRequestEvent("router", List.of(ChatMessage.user("write sql")))
+                        .withUserContext(context),
                 exhausted);
         assertThat(exhausted.chatResponse().isFailed()).isTrue();
         assertThat(exhausted.chatResponse().getUserContext()).isEqualTo(context);
@@ -1289,8 +1296,8 @@ public class ChatModelActionRoutingTest {
                                         ChatFixtures.response("", toolCall),
                                         ChatFixtures.response("final from small")));
         ChatModelAction.processChatRequestOrToolResponse(
-                new ChatRequestEvent(
-                        "router", List.of(ChatMessage.user("write sql")), null, null, context),
+                new ChatRequestEvent("router", List.of(ChatMessage.user("write sql")))
+                        .withUserContext(context),
                 ctx);
         ToolRequestEvent toolRequest = ctx.toolRequestEvent();
         assertThat(toolRequest.getUserContext()).isNull();
@@ -1807,17 +1814,13 @@ public class ChatModelActionRoutingTest {
     }
 
     private static ChatRequestEvent budgetRequest() {
-        return new ChatRequestEvent(
-                "router",
-                List.of(ChatMessage.user("hi")),
-                null,
-                null,
-                null,
-                ReActLoopBudget.builder()
-                        .maxTurns(1)
-                        .maxTokens(20L)
-                        .mode(ReActLoopBudget.BudgetMode.HARD)
-                        .build());
+        return new ChatRequestEvent("router", List.of(ChatMessage.user("hi")))
+                .withBudget(
+                        ReActLoopBudget.builder()
+                                .maxTurns(1)
+                                .maxTokens(20L)
+                                .mode(ReActLoopBudget.BudgetMode.HARD)
+                                .build());
     }
 
     @ParameterizedTest
@@ -2231,11 +2234,8 @@ public class ChatModelActionRoutingTest {
                         .register("judge", judge)
                         .register("big", new FakeChatModel());
         ChatModelAction.processChatRequestOrToolResponse(
-                new ChatRequestEvent(
-                        "router",
-                        List.of(new ChatMessage(MessageRole.USER, "")),
-                        Map.of("input", "SELECT * FROM orders"),
-                        null),
+                new ChatRequestEvent("router", List.of(new ChatMessage(MessageRole.USER, "")))
+                        .withPromptArgs(Map.of("input", "SELECT * FROM orders")),
                 ctx);
 
         String judgeInput = judge.lastMessages.get(1).getText();

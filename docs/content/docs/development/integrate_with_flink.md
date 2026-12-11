@@ -296,44 +296,67 @@ so existing savepoints may need to be migrated before their state can be restore
 
 ## Typed outputs
 
-`to_datastream()` / `toDataStream()` return an unrestricted stream whose elements are whatever the agent emitted (`Object` in Java). To give the output a concrete type, pass the type straight to the terminal: `to_datastream(output_type)` / `toDataStream(TypeInformation)` materialize a typed stream, and `to_table(output_type=...)` / `toTable(TypeInformation)` materialize a typed table. The unrestricted call stays available and unchanged:
+`to_datastream()` / `toDataStream()` return an unrestricted stream whose elements are whatever the agent emitted (`Object` in Java). To give the output a concrete type, pass the type straight to the terminal: `to_datastream(output_type)` / `toDataStream(TypeInformation)` materialize a typed stream, and `to_table(output_type=...)` / `toTable(TypeInformation)` materialize a typed table.
 
 {{< tabs "Typed outputs" >}}
 
 {{< tab "Python" >}}
 ```python
+from pyflink.common import Types
+
 builder = agents_env.from_datastream(input_stream, key_selector).apply(your_agent)
 
 raw = builder.to_datastream()   # unrestricted: whatever the agent emitted
 
-# Pass the output type to the terminal to materialize a typed stream or table.
-typed = builder.to_datastream(ReviewOutput)          # stream of validated ReviewOutput
-table = builder.to_table(output_type=ReviewOutput)   # schema derived from the type
+typed = builder.to_datastream(ReviewOutput)  # stream of validated ReviewOutput
+
+# Use a separate builder for the Table's Row output type.
+table_builder = agents_env.from_datastream(input_stream, key_selector).apply(your_agent)
+table = table_builder.to_table(output_type=ReviewOutput)  # schema derived from the type
 # Or pass both: the Schema drives the physical table and is cross-checked
 # against the declared type.
-both = builder.to_table(review_schema, ReviewOutput)
+both = table_builder.to_table(review_schema, ReviewOutput)
+
+# For an agent that emits strings, declare the Flink type directly.
+strings = (
+    agents_env.from_datastream(input_stream, key_selector)
+    .apply(string_agent)
+    .to_datastream(Types.STRING())
+)
 ```
 {{< /tab >}}
 
 {{< tab "Java" >}}
 ```java
+import org.apache.flink.api.common.typeinfo.Types;
+
 AgentBuilder builder =
         agentsEnv.fromDataStream(inputStream, keySelector).apply(yourAgent);
-
-DataStream<Object> raw = builder.toDataStream();   // unrestricted
 
 // Pass the output type to the terminal to materialize a typed stream or table.
 DataStream<ReviewOutput> typed = builder.toDataStream(ReviewOutput.class);
 Table fromType = builder.toTable(ReviewOutput.class);   // schema derived from the type
+
+// For an agent that emits strings, declare the Flink type directly.
+DataStream<String> strings = agentsEnv.fromDataStream(inputStream, keySelector)
+        .apply(stringAgent)
+        .toDataStream(Types.STRING);
 ```
 {{< /tab >}}
 
 {{< /tabs >}}
 
+In both Java and Python, each builder uses a single Agent output type, determined
+by the first output call. Subsequent calls requiring a different type will fail.
+Use a separate builder for a different output type, or convert the resulting
+stream downstream.
+
 For the `Table` terminal:
 
 - Calling `to_table(output_type=...)` / `toTable(TypeInformation)` with no schema derives the physical columns from the declared type, so a POJO's fields (or a structured Python type's fields) become columns.
 - In Python, `to_table(schema, output_type)` accepts both: the `Schema` drives the physical table, preserving Table-domain information such as a primary key, computed columns, metadata columns, or a watermark, and is cross-checked against the declared type, raising if the two describe different row types. At least one of the two is required. In Java the schema-only `toTable(Schema)` and the type-only `toTable(TypeInformation)` are separate overloads.
+
+In Java, the untyped stream terminal and schema-only table terminal use `Object`, which requires Flink generic types.
 
 In Java, `toDataStream(Class)` / `toTable(Class)` are conveniences that derive the `TypeInformation` from the class; the `TypeInformation` overloads remain for generic or custom types.
 

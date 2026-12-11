@@ -18,7 +18,7 @@
 import json
 import os
 import uuid
-from typing import TYPE_CHECKING, List, Sequence, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Sequence, Tuple
 
 import openai
 from openai.types.chat import (
@@ -275,6 +275,18 @@ def convert_to_openai_message(message: ChatMessage) -> ChatCompletionMessagePara
         raise ValueError(msg)
 
 
+def _parse_tool_arguments(arguments: str | None) -> Dict[str, Any]:
+    """Parse a tool call's JSON arguments.
+
+    Some OpenAI-compatible servers send an empty string rather than ``{}`` for a
+    call with no arguments, so blank arguments are read as none, like the Java
+    converter does.
+    """
+    if arguments is None or not arguments.strip():
+        return {}
+    return json.loads(arguments)
+
+
 def convert_from_openai_message(message: ChatCompletionMessage) -> ChatMessage:
     """Convert generated text and tool calls, retaining refusal metadata."""
     blocks = []
@@ -284,7 +296,7 @@ def convert_from_openai_message(message: ChatCompletionMessage) -> ChatMessage:
         ToolCallBlock(
             call_id=call.id or str(uuid.uuid4()),
             name=call.function.name,
-            input=json.loads(call.function.arguments),
+            input=_parse_tool_arguments(call.function.arguments),
         )
         for call in message.tool_calls or []
     )

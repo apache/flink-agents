@@ -28,6 +28,7 @@ import org.apache.flink.agents.api.context.RunnerContext;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceType;
+import org.apache.flink.agents.api.subagent.BaseAsyncSubagentSetup;
 import org.apache.flink.agents.api.subagent.SubagentFuture;
 import org.apache.flink.agents.api.subagent.SubagentResult;
 import org.apache.flink.agents.plan.AgentConfiguration;
@@ -458,15 +459,15 @@ public class BaseAsyncSubagentSetupTest {
         }
 
         @Override
-        protected void callSubmitRequest(String sessionId, String callId, Object prompt) {}
+        public void callSubmitRequest(String sessionId, String callId, Object prompt) {}
 
         @Override
-        protected RunStatus callQueryStatus(String sessionId, String callId) {
+        public RunStatus callQueryStatus(String sessionId, String callId) {
             return RunStatus.completed();
         }
 
         @Override
-        protected SubagentResult callFetchResult(String sessionId, String callId) {
+        public SubagentResult callFetchResult(String sessionId, String callId) {
             return SubagentResult.ok("done");
         }
 

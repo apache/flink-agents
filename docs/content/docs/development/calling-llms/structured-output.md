@@ -86,7 +86,11 @@ public class Review {
 }
 
 // ReAct Agent
-ReActAgent agent = new ReActAgent(chatModelDescriptor, prompt, Review.class);
+ReActAgent agent =
+        ReActAgent.builder(chatModelDescriptor)
+                .prompt(prompt)
+                .outputSchema(Review.class)
+                .build();
 
 // Custom action
 ctx.sendEvent(
@@ -96,8 +100,8 @@ ctx.sendEvent(
                         ChatMessage.user(
                                 "Review the text below. Reply in JSON with the fields"
                                         + " summary and sentiment.\n\n"
-                                        + text)),
-                Review.class));
+                                        + text)))
+                .withOutputSchema(Review.class));
 ```
 {{< /tab >}}
 

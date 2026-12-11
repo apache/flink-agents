@@ -22,12 +22,15 @@ import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
 
 import javax.annotation.Nullable;
 
 import java.time.Duration;
 
 /** Independent limits for a single chat request and its tool rounds. */
+@Experimental(since = ApiVersions.V1_0_0)
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public final class ReActLoopBudget {
     public enum BudgetMode {

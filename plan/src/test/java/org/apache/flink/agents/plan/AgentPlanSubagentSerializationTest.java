@@ -19,12 +19,10 @@
 package org.apache.flink.agents.plan;
 
 import org.apache.flink.agents.api.agents.Agent;
-import org.apache.flink.agents.api.context.RunnerContext;
 import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceType;
-import org.apache.flink.agents.api.subagent.SubagentFuture;
 import org.apache.flink.agents.api.subagent.SubagentSetup;
 import org.apache.flink.agents.plan.resourceprovider.ResourceProvider;
 import org.junit.jupiter.api.Test;
@@ -124,22 +122,6 @@ public class AgentPlanSubagentSerializationTest {
 
         public int getMaxRetries() {
             return maxRetries;
-        }
-
-        @Override
-        public SubagentFuture submit(RunnerContext ctx, Object prompt) {
-            throw new UnsupportedOperationException("serialization is under test, not invocation");
-        }
-
-        @Override
-        public SubagentFuture submit(RunnerContext ctx, Object prompt, String sessionId) {
-            throw new UnsupportedOperationException("serialization is under test, not invocation");
-        }
-
-        @Override
-        public SubagentFuture submit(
-                RunnerContext ctx, Object prompt, String sessionId, String callId) {
-            throw new UnsupportedOperationException("serialization is under test, not invocation");
         }
     }
 }

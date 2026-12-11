@@ -298,12 +298,11 @@ class ToolCallActionSubagentTest {
     }
 
     /**
-     * The batched path runs sub-agent calls concurrently: every call is submitted before any is
-     * awaited, so the async setups' remote runs overlap instead of blocking one behind the next.
-     * The serial path interleaves submit and await per call, which this order assertion rejects.
+     * The batched dispatch submits every call before awaiting results. This fake context checks
+     * orchestration order; runtime scheduling is covered by operator tests.
      */
     @Test
-    void submitsEverySubagentCallBeforeAwaitingAnyUnderParallelDispatch() throws Exception {
+    void batchedDispatchSubmitsEverySubagentCallBeforeAwaitingResults() throws Exception {
         List<String> ops = new ArrayList<>();
         FakeRunnerContext ctx =
                 new FakeRunnerContext()
@@ -352,7 +351,7 @@ class ToolCallActionSubagentTest {
      * every later one, submitted but now never awaited, are cancelled on the way out.
      */
     @Test
-    void propagatesInterruptionUnderParallelDispatchAndCancelsSubmittedHandles() throws Exception {
+    void batchedDispatchPropagatesInterruptionAndCancelsSubmittedHandles() throws Exception {
         List<String> ops = new ArrayList<>();
         FakeRunnerContext ctx =
                 new FakeRunnerContext()
@@ -373,7 +372,7 @@ class ToolCallActionSubagentTest {
 
     /** Mixed calls retain their own IDs when all futures run through the same gather. */
     @Test
-    void parallelDispatchKeepsToolAndSubagentResultsOnTheirOwnIds() throws Exception {
+    void batchedDispatchKeepsToolAndSubagentResultsOnTheirOwnIds() throws Exception {
         FakeRunnerContext ctx =
                 new FakeRunnerContext()
                         .withParallelToolCalls()
@@ -644,8 +643,18 @@ class ToolCallActionSubagentTest {
                 .build();
     }
 
-    /** Captures every prompt it is handed and resolves to a preset outcome. */
-    private static class RecordingSubagentSetup extends SubagentSetup {
+    /** Supplies the fake context's submission callback for dispatch tests. */
+    private abstract static class TestSetup extends SubagentSetup {
+        TestSetup(
+                ResourceDescriptor descriptor,
+                org.apache.flink.agents.api.resource.ResourceContext context) {
+            super(descriptor, context);
+        }
+
+        abstract SubagentFuture invoke(RunnerContext ctx, Object prompt) throws Exception;
+    }
+
+    private static class RecordingSubagentSetup extends TestSetup {
         private final SubagentResult outcome;
         private final List<Object> prompts = new ArrayList<>();
         private Exception submitFailure;
@@ -664,25 +673,12 @@ class ToolCallActionSubagentTest {
         }
 
         @Override
-        public SubagentFuture submit(RunnerContext ctx, Object prompt) throws Exception {
-            return submit(ctx, prompt, "session", "call");
-        }
-
-        @Override
-        public SubagentFuture submit(RunnerContext ctx, Object prompt, String sessionId)
-                throws Exception {
-            return submit(ctx, prompt, sessionId, "call");
-        }
-
-        @Override
-        public SubagentFuture submit(
-                RunnerContext ctx, Object prompt, String sessionId, String callId)
-                throws Exception {
+        public SubagentFuture invoke(RunnerContext ctx, Object prompt) throws Exception {
             if (submitFailure != null) {
                 throw submitFailure;
             }
             prompts.add(prompt);
-            return new ResolvedSubagentFuture(sessionId, callId, outcome);
+            return new ResolvedSubagentFuture("session", "call", outcome);
         }
     }
 
@@ -754,7 +750,7 @@ class ToolCallActionSubagentTest {
     }
 
     /** Records the order in which submit and await happen, into a log shared across sub-agents. */
-    private static class OrderRecordingSubagentSetup extends SubagentSetup {
+    private static class OrderRecordingSubagentSetup extends TestSetup {
         private final String label;
         private final List<String> ops;
 
@@ -765,20 +761,9 @@ class ToolCallActionSubagentTest {
         }
 
         @Override
-        public SubagentFuture submit(RunnerContext ctx, Object prompt) {
+        public SubagentFuture invoke(RunnerContext ctx, Object prompt) {
             ops.add("submit:" + label);
             return new OrderRecordingFuture(label, ops);
-        }
-
-        @Override
-        public SubagentFuture submit(RunnerContext ctx, Object prompt, String sessionId) {
-            return submit(ctx, prompt);
-        }
-
-        @Override
-        public SubagentFuture submit(
-                RunnerContext ctx, Object prompt, String sessionId, String callId) {
-            return submit(ctx, prompt);
         }
     }
 
@@ -815,8 +800,8 @@ class ToolCallActionSubagentTest {
         }
     }
 
-    /** Its await reports a cancellation, to drive the interruption path under parallel dispatch. */
-    private static class InterruptingSubagentSetup extends SubagentSetup {
+    /** Its await reports a cancellation, to drive the interruption path under batched dispatch. */
+    private static class InterruptingSubagentSetup extends TestSetup {
         private final String label;
         private final List<String> ops;
 
@@ -829,20 +814,9 @@ class ToolCallActionSubagentTest {
         }
 
         @Override
-        public SubagentFuture submit(RunnerContext ctx, Object prompt) {
+        public SubagentFuture invoke(RunnerContext ctx, Object prompt) {
             ops.add("submit:" + label);
             return new InterruptingFuture(label, ops);
-        }
-
-        @Override
-        public SubagentFuture submit(RunnerContext ctx, Object prompt, String sessionId) {
-            return submit(ctx, prompt);
-        }
-
-        @Override
-        public SubagentFuture submit(
-                RunnerContext ctx, Object prompt, String sessionId, String callId) {
-            return submit(ctx, prompt);
         }
     }
 
@@ -880,25 +854,14 @@ class ToolCallActionSubagentTest {
     }
 
     /** Its await overflows the stack, to drive the {@link StackOverflowError} absorption path. */
-    private static class OverflowingSubagentSetup extends SubagentSetup {
+    private static class OverflowingSubagentSetup extends TestSetup {
         OverflowingSubagentSetup() {
             super(subagentDescriptor(OverflowingSubagentSetup.class, "Overflows on await."), null);
         }
 
         @Override
-        public SubagentFuture submit(RunnerContext ctx, Object prompt) {
+        public SubagentFuture invoke(RunnerContext ctx, Object prompt) {
             return new OverflowingFuture();
-        }
-
-        @Override
-        public SubagentFuture submit(RunnerContext ctx, Object prompt, String sessionId) {
-            return submit(ctx, prompt);
-        }
-
-        @Override
-        public SubagentFuture submit(
-                RunnerContext ctx, Object prompt, String sessionId, String callId) {
-            return submit(ctx, prompt);
         }
     }
 
@@ -982,6 +945,13 @@ class ToolCallActionSubagentTest {
         private final Map<String, Resource> agents = new LinkedHashMap<>();
         private final AgentConfiguration config = new AgentConfiguration(Map.of());
         private int durableExecutions;
+
+        @Override
+        public SubagentFuture submitSubagent(
+                SubagentSetup setup, Object prompt, String sessionId, String callId)
+                throws Exception {
+            return ((TestSetup) setup).invoke(this, prompt);
+        }
 
         FakeRunnerContext withTool(String name, Resource tool) {
             tools.put(name, tool);

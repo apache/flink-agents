@@ -144,7 +144,9 @@ public final class EscalationEvaluator {
                         candidate,
                         tierIndex,
                         policy.getTiers(),
-                        effectiveMessages(result.chatModel, messages, promptArgs),
+                        result.renderedMessages != null
+                                ? result.renderedMessages
+                                : effectiveMessages(result.chatModel, messages, promptArgs),
                         promptArgs,
                         response,
                         tools);
@@ -323,10 +325,11 @@ public final class EscalationEvaluator {
     }
 
     /**
-     * The messages as the candidate received them: its bound prompt rendered with the prompt
-     * arguments and prepended to the conversation, exactly as {@code BaseChatModelSetup#chat}
-     * shapes the request. A Python-declared candidate renders its prompt on the Python side, and a
-     * setup whose rendering fails is judged on the raw conversation; cancellation propagates.
+     * The candidate's request when its attempt recorded no rendering: its bound prompt rendered
+     * with the prompt arguments and prepended to the conversation, as {@code
+     * BaseChatModelSetup#chat} shapes the request. A Python-declared candidate renders its prompt
+     * on the Python side, and a setup whose rendering fails is judged on the raw conversation;
+     * cancellation propagates.
      */
     static List<ChatMessage> effectiveMessages(
             @Nullable BaseChatModelSetup setup,

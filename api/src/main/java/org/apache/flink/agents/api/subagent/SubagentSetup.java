@@ -31,7 +31,9 @@ import java.util.Objects;
 
 /**
  * Caller-facing definition of a sub-agent, registered in the agent plan as an {@code AGENT}
- * resource.
+ * resource. External integrations extend {@link BaseDeferredSubagentSetup} or {@link
+ * BaseAsyncSubagentSetup}. Obtain the registered setup through the runner context before submitting
+ * calls; the framework owns invocation identities, scheduling and returned futures.
  */
 public abstract class SubagentSetup extends Resource {
 
@@ -158,10 +160,10 @@ public abstract class SubagentSetup extends Resource {
         return inputSchema != null ? inputSchema : InputSchemas.fromType(getInputType());
     }
 
-    /**
-     * Issues a new invocation with an implementation-assigned identity. This is the preferred form.
-     */
-    public abstract SubagentFuture submit(RunnerContext ctx, Object prompt) throws Exception;
+    /** Issues a new invocation with a framework-assigned identity. This is the preferred form. */
+    public final SubagentFuture submit(RunnerContext ctx, Object prompt) throws Exception {
+        return ctx.submitSubagent(this, prompt, null, null);
+    }
 
     /**
      * Issues an invocation that continues the conversation of an earlier invocation. Pass the
@@ -169,13 +171,18 @@ public abstract class SubagentSetup extends Resource {
      * the handle returned by that invocation. Whether a conversation can be continued across
      * actions is up to the concrete implementation.
      */
-    public abstract SubagentFuture submit(RunnerContext ctx, Object prompt, String sessionId)
-            throws Exception;
+    public final SubagentFuture submit(RunnerContext ctx, Object prompt, String sessionId)
+            throws Exception {
+        return ctx.submitSubagent(this, prompt, Objects.requireNonNull(sessionId), null);
+    }
 
     /**
      * Issues an invocation under the given {@code (sessionId, callId)} identity. This form is
      * reserved for implementation use.
      */
-    public abstract SubagentFuture submit(
-            RunnerContext ctx, Object prompt, String sessionId, String callId) throws Exception;
+    public final SubagentFuture submit(
+            RunnerContext ctx, Object prompt, String sessionId, String callId) throws Exception {
+        return ctx.submitSubagent(
+                this, prompt, Objects.requireNonNull(sessionId), Objects.requireNonNull(callId));
+    }
 }

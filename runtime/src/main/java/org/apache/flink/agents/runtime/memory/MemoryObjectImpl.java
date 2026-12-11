@@ -77,18 +77,30 @@ public class MemoryObjectImpl implements MemoryObject {
 
     @Override
     public MemoryObject get(String path) throws Exception {
+        return getByAbsolutePath(type, fullPath(path));
+    }
+
+    @Override
+    public MemoryObject get(MemoryRef ref) throws Exception {
+        return getByAbsolutePath(ref.getType(), ref.getPath());
+    }
+
+    /** Reads an absolute path using the memory type name passed by the Python bridge. */
+    public MemoryObject getByAbsolutePath(String memoryTypeName, String absPath) throws Exception {
+        return getByAbsolutePath(MemoryType.valueOf(memoryTypeName), absPath);
+    }
+
+    private MemoryObject getByAbsolutePath(MemoryType memoryType, String absPath) throws Exception {
         mailboxThreadChecker.run();
-        String absPath = fullPath(path);
+        if (type != memoryType) {
+            throw new IllegalArgumentException(
+                    "Cannot read a " + memoryType + " MemoryRef from " + type + " memory.");
+        }
         if (store.contains(absPath)) {
             return new MemoryObjectImpl(
                     type, store, absPath, mailboxThreadChecker, memoryUpdates, memoryReads);
         }
         return null;
-    }
-
-    @Override
-    public MemoryObject get(MemoryRef ref) throws Exception {
-        return get(ref.getPath());
     }
 
     @Override
@@ -164,20 +176,30 @@ public class MemoryObjectImpl implements MemoryObject {
     @Override
     public List<String> getFieldNames() throws Exception {
         mailboxThreadChecker.run();
-        MemoryItem memItem = store.get(prefix);
-        if (memItem != null && memItem.getType() == ItemType.OBJECT) {
-            return new ArrayList<>(memItem.getSubKeys());
+        Set<String> candidates = indexedFieldNames();
+        if (type == MemoryType.SENSORY) {
+            // Sensory fields share the parent's lifetime, so the index alone is sufficient.
+            return new ArrayList<>(candidates);
         }
-        return Collections.emptyList();
+        List<String> names = new ArrayList<>();
+        for (String name : candidates) {
+            if (store.contains(fullPath(name))) {
+                names.add(name);
+            }
+        }
+        return names;
     }
 
     @Override
     public Map<String, Object> getFields() throws Exception {
         mailboxThreadChecker.run();
         Map<String, Object> result = new HashMap<>();
-        for (String name : getFieldNames()) {
+        for (String name : indexedFieldNames()) {
             String absPath = fullPath(name);
             MemoryItem memItem = store.get(absPath);
+            if (memItem == null) {
+                continue;
+            }
             if (memItem.getType() == ItemType.OBJECT) {
                 result.put(name, "NestedObject");
             } else {
@@ -186,6 +208,12 @@ public class MemoryObjectImpl implements MemoryObject {
             }
         }
         return result;
+    }
+
+    /** A short-term memory field can expire while its name is still in the parent index. */
+    private Set<String> indexedFieldNames() throws Exception {
+        MemoryItem parent = store.get(prefix);
+        return parent == null ? Collections.emptySet() : parent.getSubKeys();
     }
 
     @Override

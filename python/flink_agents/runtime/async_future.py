@@ -359,23 +359,24 @@ def resolve_calls(ctx: Any, futures: tuple, parallelism: int, timeout: Any) -> A
         failure = error
         for index, future in enumerate(futures):
             if outcomes[index] is None:
-                _cleanup(future.prevent_start, failure)
+                run_cleanup(future.prevent_start, failure)
         for index, future in enumerate(futures):
             if outcomes[index] is None:
-                _cleanup(future.cancel, failure)
+                run_cleanup(future.cancel, failure)
         raise
     finally:
         cleanup_failure = failure
         for future in futures:
-            cleanup_failure = _cleanup(future.close, cleanup_failure)
+            cleanup_failure = run_cleanup(future.close, cleanup_failure)
         if failure is None and cleanup_failure is not None:
             raise cleanup_failure
     return outcomes
 
 
-def _cleanup(
+def run_cleanup(
     operation: Callable[[], None], failure: BaseException | None
 ) -> BaseException | None:
+    """Run a cleanup callback, keeping the first failure and logging later ones."""
     try:
         operation()
     except BaseException as error:

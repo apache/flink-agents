@@ -33,18 +33,15 @@ from flink_agents.api.events.event import Event, InputEvent, OutputEvent
 from flink_agents.api.events.event_type import EventType
 from flink_agents.api.resource import ResourceDescriptor, ResourceType
 from flink_agents.api.runner_context import RunnerContext
-from flink_agents.api.subagent import SubagentCall, SubagentResult
-from flink_agents.runtime.deferred_subagent import (
-    DeferredSubagentSetup,
+from flink_agents.api.subagent import (
+    BaseDeferredSubagentSetup,
+    SubagentCall,
+    SubagentResult,
 )
 
 
-class EchoSubagentSetup(DeferredSubagentSetup):
-    """In-process deferred sub-agent that echoes the prompt back.
-
-    The subagent name it reports must be the resource name the framework
-    injects; the action asserts on it to prove name injection at runtime.
-    """
+class EchoSubagentSetup(BaseDeferredSubagentSetup):
+    """In-process deferred sub-agent that echoes the prompt back."""
 
     @override
     def prepare(
@@ -55,10 +52,9 @@ class EchoSubagentSetup(DeferredSubagentSetup):
         call_id: str,
     ) -> SubagentCall:
         """Return a durable call echoing the prompt, keyed by the identity."""
-        name = self.subagent_name
 
         def call() -> SubagentResult:
-            return SubagentResult.ok(f"reviewed[{name}]:{prompt}")
+            return SubagentResult.ok(f"reviewed:{prompt}")
 
         return SubagentCall(call)
 

@@ -39,6 +39,9 @@ import java.util.Map;
  *
  * <p>This class provides common setup functionality for embedding models, including connection
  * management and model configuration.
+ *
+ * <p>Each setup must have a model. Concrete implementations may use a default when the user does
+ * not specify one.
  */
 public abstract class BaseEmbeddingModelSetup extends Resource {
     protected final String connectionName;
@@ -50,6 +53,9 @@ public abstract class BaseEmbeddingModelSetup extends Resource {
         super(descriptor, resourceContext);
         this.connectionName = descriptor.getArgument("connection");
         this.model = descriptor.getArgument("model");
+        if (this.model != null && this.model.isBlank()) {
+            throw new IllegalArgumentException("Embedding model setup model must not be blank.");
+        }
     }
 
     /**
@@ -101,6 +107,12 @@ public abstract class BaseEmbeddingModelSetup extends Resource {
         return embed(text, Collections.emptyMap());
     }
 
+    /**
+     * Generate one vector for text, with optional provider token usage.
+     *
+     * @param parameters optional overrides of this setup's settings for this call, such as {@code
+     *     model}
+     */
     public EmbeddingResult<float[]> embed(String text, Map<String, Object> parameters) {
         return embed(new TextBlock(text), parameters);
     }
@@ -110,6 +122,12 @@ public abstract class BaseEmbeddingModelSetup extends Resource {
         return embed(block, Collections.emptyMap());
     }
 
+    /**
+     * Generate one vector for a supported data content block.
+     *
+     * @param parameters optional overrides of this setup's settings for this call, such as {@code
+     *     model}
+     */
     public EmbeddingResult<float[]> embed(DataContentBlock block, Map<String, Object> parameters) {
         return EmbeddingModelUtils.singleResult(embed(List.of(block), parameters));
     }
@@ -119,6 +137,12 @@ public abstract class BaseEmbeddingModelSetup extends Resource {
         return embed(blocks, Collections.emptyMap());
     }
 
+    /**
+     * Generate one vector per block in input order, with optional usage for the batch.
+     *
+     * @param parameters optional overrides of this setup's settings for this call, such as {@code
+     *     model}
+     */
     public EmbeddingResult<List<float[]>> embed(
             List<? extends DataContentBlock> blocks, Map<String, Object> parameters) {
         Map<String, Object> merged = new HashMap<>(getParameters());

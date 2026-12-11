@@ -19,8 +19,10 @@ package org.apache.flink.agents.runtime;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.agents.AgentExecutionOptions;
+import org.apache.flink.agents.api.chat.contextmanagement.ContextManagementOptions;
 import org.apache.flink.agents.api.configuration.AgentConfigOptions;
 import org.apache.flink.agents.api.configuration.DurationUtils;
+import org.apache.flink.agents.api.memory.ShortTermMemoryOptions;
 import org.apache.flink.agents.plan.AgentConfiguration;
 import org.apache.flink.agents.plan.AgentPlan;
 import org.apache.flink.agents.runtime.async.ContinuationActionExecutor;
@@ -156,7 +158,7 @@ public class CompileUtilsTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"retry-wait-interval", "short-term-memory.state-ttl"})
+    @ValueSource(strings = {"model.retry-wait-interval", "short-term-memory.state-ttl"})
     void connectToAgentRejectsMillisecondOverflow(String key) throws Exception {
         AgentPlan plan = planWithExecutionDurations("1 s", "1 ms");
         plan.getConfig().getConfData().put(key, "9223372036854775807 s");
@@ -169,7 +171,7 @@ public class CompileUtilsTest {
                 .hasCauseInstanceOf(ArithmeticException.class);
         String json = new ObjectMapper().writeValueAsString(plan);
         KeyedStream<Row, Row> pythonInput = pickledPythonInput();
-        assertThatThrownBy(() -> CompileUtils.connectToAgent(pythonInput, json))
+        assertThatThrownBy(() -> CompileUtils.connectToAgent(pythonInput, json, null, null))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining(key)
                 .hasMessageContaining("overflows when converted to milliseconds");
@@ -202,7 +204,7 @@ public class CompileUtilsTest {
                 new ObjectMapper().writeValueAsString(planWithExecutionDurations("500 us", "1 us"));
         KeyedStream<Row, Row> input = pickledPythonInput();
 
-        assertThatThrownBy(() -> CompileUtils.connectToAgent(input, json))
+        assertThatThrownBy(() -> CompileUtils.connectToAgent(input, json, null, null))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("short-term-memory.state-ttl")
                 .hasMessageContaining("greater than 0 ms");
@@ -215,7 +217,7 @@ public class CompileUtilsTest {
                         .writeValueAsString(planWithExecutionDurations("500 us", "1500 us"));
         KeyedStream<Row, Row> input = pickledPythonInput();
 
-        assertThat(CompileUtils.connectToAgent(input, json)).isNotNull();
+        assertThat(CompileUtils.connectToAgent(input, json, null, null)).isNotNull();
     }
 
     @ParameterizedTest
@@ -237,7 +239,7 @@ public class CompileUtilsTest {
                 .isInstanceOf(IllegalArgumentException.class);
         String json = new ObjectMapper().writeValueAsString(plan);
         KeyedStream<Row, Row> input = pickledPythonInput();
-        assertThatThrownBy(() -> CompileUtils.connectToAgent(input, json))
+        assertThatThrownBy(() -> CompileUtils.connectToAgent(input, json, null, null))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
@@ -263,8 +265,28 @@ public class CompileUtilsTest {
         assertThat(CompileUtils.connectToAgent(env.fromData(1L).keyBy(v -> v), plan)).isNotNull();
         assertThat(
                         CompileUtils.connectToAgent(
-                                pickledPythonInput(), new ObjectMapper().writeValueAsString(plan)))
+                                pickledPythonInput(),
+                                new ObjectMapper().writeValueAsString(plan),
+                                null,
+                                null))
                 .isNotNull();
+    }
+
+    @Test
+    void connectToAgentRejectsAContextManagementOptionOutOfRange() throws Exception {
+        AgentConfiguration config = new AgentConfiguration();
+        config.set(ContextManagementOptions.TOOL_RESULTS_MAX_CHARS, 10);
+        String json =
+                new ObjectMapper()
+                        .writeValueAsString(
+                                new AgentPlan(new HashMap<>(), new HashMap<>(), config));
+        KeyedStream<Row, Row> input = pickledPythonInput();
+
+        // The agent's default policy is checked when the job is submitted.
+        assertThatThrownBy(() -> CompileUtils.connectToAgent(input, json, null, null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("context-management.tool-results.max-chars")
+                .hasMessageContaining("at least 100");
     }
 
     /**
@@ -286,8 +308,8 @@ public class CompileUtilsTest {
 
     private static AgentPlan planWithExecutionDurations(String retry, String ttl) {
         AgentConfiguration config = new AgentConfiguration();
-        config.set(AgentExecutionOptions.RETRY_WAIT_INTERVAL, DurationUtils.parse(retry));
-        config.set(AgentExecutionOptions.SHORT_TERM_MEMORY_STATE_TTL, DurationUtils.parse(ttl));
+        config.set(AgentExecutionOptions.MODEL_RETRY_WAIT_INTERVAL, DurationUtils.parse(retry));
+        config.set(ShortTermMemoryOptions.SHORT_TERM_MEMORY_STATE_TTL, DurationUtils.parse(ttl));
         return new AgentPlan(new HashMap<>(), new HashMap<>(), config);
     }
 
@@ -501,7 +523,7 @@ public class CompileUtilsTest {
                 createPythonInputStream(Types.PRIMITIVE_ARRAY(Types.BYTE));
 
         String planJson = new ObjectMapper().writeValueAsString(TEST_AGENT_PLAN);
-        assertThatThrownBy(() -> CompileUtils.connectToAgent(inputDataStream, planJson))
+        assertThatThrownBy(() -> CompileUtils.connectToAgent(inputDataStream, planJson, null, null))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("only supports PyFlink input values")
                 .hasMessageContaining("raw byte-array");
@@ -513,11 +535,25 @@ public class CompileUtilsTest {
                 createPythonInputStream(PickledByteArrayTypeInfo.PICKLED_BYTE_ARRAY_TYPE_INFO);
 
         String planJson = new ObjectMapper().writeValueAsString(TEST_AGENT_PLAN);
-        DataStream<byte[]> output = CompileUtils.connectToAgent(inputDataStream, planJson);
+        DataStream<byte[]> output =
+                CompileUtils.connectToAgent(inputDataStream, planJson, null, null);
 
         assertThat(output.getType()).isEqualTo(Types.PRIMITIVE_ARRAY(Types.BYTE));
         assertThat(output.getTransformation().getInputs())
                 .containsExactly(inputDataStream.getTransformation());
+    }
+
+    @Test
+    void pythonOutputDeclarationSetsOperatorTypeAndUid() throws Exception {
+        KeyedStream<Row, Row> input = pickledPythonInput();
+        String planJson = new ObjectMapper().writeValueAsString(TEST_AGENT_PLAN);
+        DataStream<Integer> output =
+                CompileUtils.connectToAgent(input, planJson, Types.INT, "typed-agent");
+
+        assertThat(output.getType()).isEqualTo(Types.INT);
+        assertThat(output.getTransformation().getUid()).isEqualTo("typed-agent");
+        assertThat(output.getTransformation().getInputs())
+                .containsExactly(input.getTransformation());
     }
 
     @Test

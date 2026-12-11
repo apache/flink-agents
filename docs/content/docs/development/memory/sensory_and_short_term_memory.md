@@ -296,6 +296,8 @@ Set `short-term-memory.state-ttl` to a positive duration such as `1 min` to enab
 - `short-term-memory.state-ttl.update-type`: controls whether TTL is refreshed on create/write (`ON_CREATE_AND_WRITE`) or on read/write (`ON_READ_AND_WRITE`, the default).
 - `short-term-memory.state-ttl.visibility`: controls whether expired memory is never returned or may be returned if it has not been cleaned up yet.
 
+With `ON_READ_AND_WRITE`, `getFieldNames()` (Java) and `get_field_names()` (Python) refresh the TTL of each live field they list.
+
 {{< hint warning >}}
 With the default update type `ON_READ_AND_WRITE`, every read refreshes an entry's TTL. Enabling `agent-run.begin-event` introduces an additional source of reads: each input scans the key's short-term memory to produce the run-begin snapshot used by [Memory Observability]({{< ref "docs/development/memory/memory_events" >}}), which may extend the lifetime of the scanned entries even though only value nodes are included in the event. Leave `agent-run.begin-event` disabled if the snapshot is not needed. If the snapshot is needed but reads should not extend TTL, use `ON_CREATE_AND_WRITE`.
 {{< /hint >}}
@@ -306,8 +308,8 @@ With the default update type `ON_READ_AND_WRITE`, every read refreshes an entry'
 ```python
 from datetime import timedelta
 
-from flink_agents.api.core_options import (
-    AgentExecutionOptions,
+from flink_agents.api.memory.short_term_memory import (
+    ShortTermMemoryOptions,
     ShortTermMemoryTtlUpdate,
     ShortTermMemoryTtlVisibility,
 )
@@ -316,13 +318,13 @@ from flink_agents.api.execution_environment import AgentsExecutionEnvironment
 agents_env = AgentsExecutionEnvironment.get_execution_environment(env=env)
 agents_config = agents_env.get_config()
 
-agents_config.set(AgentExecutionOptions.SHORT_TERM_MEMORY_STATE_TTL, timedelta(minutes=1))
+agents_config.set(ShortTermMemoryOptions.SHORT_TERM_MEMORY_STATE_TTL, timedelta(minutes=1))
 agents_config.set(
-    AgentExecutionOptions.SHORT_TERM_MEMORY_STATE_TTL_UPDATE_TYPE,
+    ShortTermMemoryOptions.SHORT_TERM_MEMORY_STATE_TTL_UPDATE_TYPE,
     ShortTermMemoryTtlUpdate.ON_READ_AND_WRITE,
 )
 agents_config.set(
-    AgentExecutionOptions.SHORT_TERM_MEMORY_STATE_TTL_VISIBILITY,
+    ShortTermMemoryOptions.SHORT_TERM_MEMORY_STATE_TTL_VISIBILITY,
     ShortTermMemoryTtlVisibility.NEVER_RETURN_EXPIRED,
 )
 ```
@@ -331,17 +333,20 @@ agents_config.set(
 {{< tab "Java" >}}
 ```java
 import java.time.Duration;
+import org.apache.flink.agents.api.memory.ShortTermMemoryOptions;
+import org.apache.flink.agents.api.memory.ShortTermMemoryOptions.TtlUpdate;
+import org.apache.flink.agents.api.memory.ShortTermMemoryOptions.TtlVisibility;
 
 AgentsExecutionEnvironment agentsEnv = AgentsExecutionEnvironment.getExecutionEnvironment(env);
 Configuration agentsConfig = agentsEnv.getConfig();
 
-agentsConfig.set(AgentExecutionOptions.SHORT_TERM_MEMORY_STATE_TTL, Duration.ofMinutes(1));
+agentsConfig.set(ShortTermMemoryOptions.SHORT_TERM_MEMORY_STATE_TTL, Duration.ofMinutes(1));
 agentsConfig.set(
-        AgentExecutionOptions.SHORT_TERM_MEMORY_STATE_TTL_UPDATE_TYPE,
-        ShortTermMemoryTtlUpdate.ON_READ_AND_WRITE);
+        ShortTermMemoryOptions.SHORT_TERM_MEMORY_STATE_TTL_UPDATE_TYPE,
+        TtlUpdate.ON_READ_AND_WRITE);
 agentsConfig.set(
-        AgentExecutionOptions.SHORT_TERM_MEMORY_STATE_TTL_VISIBILITY,
-        ShortTermMemoryTtlVisibility.NEVER_RETURN_EXPIRED);
+        ShortTermMemoryOptions.SHORT_TERM_MEMORY_STATE_TTL_VISIBILITY,
+        TtlVisibility.NEVER_RETURN_EXPIRED);
 ```
 {{< /tab >}}
 

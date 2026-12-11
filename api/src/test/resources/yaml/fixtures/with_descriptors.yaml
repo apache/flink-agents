@@ -13,5 +13,5 @@ agents:
       - name: ollama_conn
         clazz: ollama
         type: java
-        base_url: http://localhost:11434
+        host: http://localhost:11434
         request_timeout: 30

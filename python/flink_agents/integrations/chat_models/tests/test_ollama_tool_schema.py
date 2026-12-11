@@ -68,7 +68,7 @@ def _chat_with_tool(tool: FunctionTool) -> Dict[str, Any]:
             },
         )
 
-    conn = OllamaChatModelConnection()
+    conn = OllamaChatModelConnection(host="http://localhost:11434")
     conn._OllamaChatModelConnection__client = Client(
         host="http://ollama.test", transport=httpx.MockTransport(handler)
     )

@@ -33,7 +33,7 @@ from flink_agents.integrations.chat_models.ollama_chat_model import (
 
 
 def connection(payload):
-    conn = OllamaChatModelConnection()
+    conn = OllamaChatModelConnection(host="http://localhost:11434")
     client = MagicMock()
     client.chat.return_value = OllamaResponse(**payload)
     conn._OllamaChatModelConnection__client = client

@@ -40,8 +40,15 @@ from typing import Any, get_type_hints, is_typeddict
 from pydantic import BaseModel
 from pyflink.common import Row
 from pyflink.common.typeinfo import (
+    BasicArrayTypeInfo,
+    BasicTypeInfo,
     ExternalTypeInfo,
+    ListTypeInfo,
+    MapTypeInfo,
+    ObjectArrayTypeInfo,
+    PrimitiveArrayTypeInfo,
     RowTypeInfo,
+    TupleTypeInfo,
     TypeInformation,
     Types,
     _from_java_type,
@@ -58,6 +65,7 @@ __all__ = [
     "row_shape",
     "row_type_info_to_schema",
     "schema_to_row_type_info",
+    "is_java_convertible_type",
     "to_row",
 ]
 
@@ -140,6 +148,65 @@ def _unwrap_type_info(decl: Any) -> Any:
     if isinstance(decl, ExternalTypeInfo):
         return decl._type_info
     return decl
+
+
+def _output_types_equal(left: Any, right: Any) -> bool:
+    """Compare output types, including field names in nested Rows."""
+    left, right = _unwrap_type_info(left), _unwrap_type_info(right)
+    if left != right:
+        return False
+    if isinstance(left, RowTypeInfo):
+        if list(left.get_field_names()) != list(right.get_field_names()):
+            return False
+    if isinstance(left, RowTypeInfo | TupleTypeInfo):
+        return all(
+            _output_types_equal(a, b)
+            for a, b in zip(
+                left.get_field_types(), right.get_field_types(), strict=True
+            )
+        )
+    if isinstance(left, ListTypeInfo):
+        return _output_types_equal(left.elem_type, right.elem_type)
+    if isinstance(left, BasicArrayTypeInfo | ObjectArrayTypeInfo):
+        return _output_types_equal(left._element_type, right._element_type)
+    if isinstance(left, MapTypeInfo):
+        return _output_types_equal(
+            left._key_type_info, right._key_type_info
+        ) and _output_types_equal(left._value_type_info, right._value_type_info)
+    return True
+
+
+def is_java_convertible_type(type_info: Any) -> bool:
+    """Whether decoded JSON values can be converted to this Flink type in Java."""
+    declared = _unwrap_type_info(type_info)
+    supports = is_java_convertible_type
+    if isinstance(declared, BasicTypeInfo):
+        return declared in (
+            Types.BOOLEAN(),
+            Types.BYTE(),
+            Types.SHORT(),
+            Types.INT(),
+            Types.LONG(),
+            Types.FLOAT(),
+            Types.DOUBLE(),
+            Types.STRING(),
+        )
+    if isinstance(declared, PrimitiveArrayTypeInfo):
+        return declared._element_type == Types.BYTE()
+    if isinstance(declared, RowTypeInfo | TupleTypeInfo):
+        return all(supports(field) for field in declared.get_field_types())
+    if isinstance(declared, ListTypeInfo):
+        return supports(declared.elem_type)
+    if isinstance(declared, BasicArrayTypeInfo | ObjectArrayTypeInfo):
+        return supports(declared._element_type)
+    if isinstance(declared, MapTypeInfo):
+        # JSON object keys retain scalar text, not the shape of composite keys.
+        return (
+            isinstance(declared._key_type_info, BasicTypeInfo)
+            and supports(declared._key_type_info)
+            and supports(declared._value_type_info)
+        )
+    return False
 
 
 def resolve_row_type_info(decl: Any) -> RowTypeInfo:

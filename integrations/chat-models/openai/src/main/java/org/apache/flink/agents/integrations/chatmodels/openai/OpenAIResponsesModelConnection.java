@@ -31,6 +31,7 @@ import org.apache.flink.agents.api.chat.messages.TokenUsage;
 import org.apache.flink.agents.api.chat.model.BaseChatModelConnection;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
+import org.apache.flink.agents.api.utils.StringValidationUtils;
 
 import java.time.Duration;
 import java.util.HashMap;
@@ -57,7 +58,6 @@ import java.util.Map;
  *   <li><b>max_retries</b> (optional): Maximum number of retry attempts; must be non-negative
  *       (default: 3)
  *   <li><b>default_headers</b> (optional): Map of default headers to include in all requests
- *   <li><b>model</b> (optional): Default model to use if not specified in setup
  * </ul>
  *
  * <p>Example usage:
@@ -78,7 +78,6 @@ import java.util.Map;
 public class OpenAIResponsesModelConnection extends BaseChatModelConnection {
 
     private final OpenAIClient client;
-    private final String defaultModel;
     private final Duration timeout;
     private final int maxRetries;
 
@@ -111,7 +110,6 @@ public class OpenAIResponsesModelConnection extends BaseChatModelConnection {
             }
         }
 
-        this.defaultModel = descriptor.getArgument("model");
         this.client = builder.build();
     }
 
@@ -120,14 +118,14 @@ public class OpenAIResponsesModelConnection extends BaseChatModelConnection {
             List<ChatMessage> messages,
             List<org.apache.flink.agents.api.tools.Tool> tools,
             Map<String, Object> modelParams) {
-        ResponseCreateParams params = buildRequest(messages, tools, modelParams);
+        Map<String, Object> requestParams =
+                modelParams != null ? new HashMap<>(modelParams) : new HashMap<>();
+        String modelName =
+                StringValidationUtils.requireNonBlank(requestParams.remove("model"), "model");
+        ResponseCreateParams params = buildRequest(messages, tools, requestParams, modelName);
         Response response = client.responses().create(params);
         ChatMessage result = OpenAIResponsesUtils.convertResponse(response);
 
-        String modelName = modelParams != null ? (String) modelParams.get("model") : null;
-        if (modelName == null || modelName.isBlank()) {
-            modelName = this.defaultModel;
-        }
         return new ChatResult(
                 result,
                 modelName,
@@ -149,15 +147,9 @@ public class OpenAIResponsesModelConnection extends BaseChatModelConnection {
     private ResponseCreateParams buildRequest(
             List<ChatMessage> messages,
             List<org.apache.flink.agents.api.tools.Tool> tools,
-            Map<String, Object> rawModelParams) {
-        Map<String, Object> modelParams =
-                rawModelParams != null ? new HashMap<>(rawModelParams) : new HashMap<>();
-
+            Map<String, Object> modelParams,
+            String modelName) {
         boolean strictMode = Boolean.TRUE.equals(modelParams.remove("strict"));
-        String modelName = (String) modelParams.remove("model");
-        if (modelName == null || modelName.isBlank()) {
-            modelName = this.defaultModel;
-        }
 
         List<ResponseInputItem> inputItems = OpenAIResponsesUtils.convertInputItems(messages);
 

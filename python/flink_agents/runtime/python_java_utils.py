@@ -29,7 +29,6 @@ from pydantic import JsonValue, TypeAdapter
 
 from flink_agents.api.chat_message import (
     AudioBlock,
-    ChatMessage,
     DataContentBlock,
     DocumentBlock,
     ImageBlock,
@@ -312,16 +311,27 @@ def _encode_python_tool_result(result: Any) -> Dict[str, Any]:
     }
 
 
-def from_java_prompt(j_prompt: Any) -> JavaPrompt:
+def from_java_prompt(j_prompt: Any, j_resource_adapter: Any) -> JavaPrompt:
     """Convert a Java prompt object to a Python JavaPrompt instance.
+
+    The wrapper formats messages through the Java bridge rather than on the Java
+    instance, because building that call needs a ``MessageRole`` handle and Pemja
+    resolves class names through the JVM system class loader. Both formatting
+    methods therefore act on the same Java prompt, through the bridge.
 
     Args:
         j_prompt: Java prompt object to be wrapped
+        j_resource_adapter: Java resource bridge, wrapped for Python
 
     Returns:
         JavaPrompt: Python wrapper for the Java prompt
     """
-    return JavaPrompt(j_prompt=j_prompt)
+    from flink_agents.runtime.java_resource_adapter import JavaResourceAdapterImpl
+
+    return JavaPrompt(
+        j_prompt=j_prompt,
+        j_resource_adapter=JavaResourceAdapterImpl(j_resource_adapter),
+    )
 
 
 def from_java_resource(type_name: str, kwargs: Dict[str, Any]) -> Resource:
@@ -381,14 +391,6 @@ def call_embedding(
     elif isinstance(content, list) and content and isinstance(content[0], dict):
         content = _EMBEDDING_BLOCKS_ADAPTER.validate_python(content)
     return embedding_result_to_java(embedding_model.embed(content, **kwargs))
-
-
-def to_java_chat_message(chat_message: ChatMessage) -> Any:
-    """Construct a Java message from its canonical map."""
-    from pemja import findClass
-
-    clazz = findClass("org.apache.flink.agents.api.chat.messages.ChatMessage")
-    return clazz.fromMap(chat_message.model_dump(mode="json"))
 
 
 def update_java_chat_message(value: Any) -> dict:

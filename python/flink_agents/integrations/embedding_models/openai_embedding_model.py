@@ -312,6 +312,8 @@ class OpenAIEmbeddingModelConnection(BaseEmbeddingModelConnection):
     ) -> EmbeddingResult[list[float] | list[list[float]]]:
         """Generate embeddings and return OpenAI token usage when available.
 
+        The ``model`` keyword argument must be a non-blank string.
+
         ``additional_kwargs`` (from the setup) are sent as extra request body
         properties; they may not repeat the typed fields, and ``None`` values are
         omitted. Per-call keyword arguments override the setup's entry by entry, so
@@ -474,11 +476,6 @@ class OpenAIEmbeddingModelSetup(BaseEmbeddingModelSetup):
     @classmethod
     def _validate_dimensions(cls, value: Any) -> int | None:
         return _check_dimensions(value)
-
-    @field_validator("model")
-    @classmethod
-    def _validate_model(cls, value: str) -> str:
-        return _check_model(value)
 
     def __init__(
         self,

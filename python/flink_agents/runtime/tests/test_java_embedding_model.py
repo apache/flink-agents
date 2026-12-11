@@ -57,6 +57,7 @@ def test_java_embedding_wrappers_preserve_usage(
     kwargs: dict[str, str],
 ) -> None:
     j_resource = MagicMock()
+    j_resource.getModel.return_value = "test-model"
     j_resource.embed.return_value = _JavaEmbeddingResult()
     adapter = MagicMock()
     adapter.fromPythonDataContentBlock.side_effect = lambda block: block
@@ -75,9 +76,32 @@ def test_java_embedding_wrappers_preserve_usage(
     )
 
 
+@pytest.mark.parametrize(
+    ("model_options", "resolved_model"),
+    [
+        ({}, "nomic-embed-text"),
+        ({"model": None}, "nomic-embed-text"),
+        ({"model": "custom-model"}, "custom-model"),
+    ],
+)
+def test_java_embedding_setup_uses_resolved_model(
+    model_options: dict, resolved_model: str
+) -> None:
+    """The wrapper exposes the actual model resolved by the Java setup."""
+    j_resource = MagicMock()
+    j_resource.getModel.return_value = resolved_model
+    setup = JavaEmbeddingModelSetup(
+        j_resource, MagicMock(), connection="connection", **model_options
+    )
+
+    assert setup.connection == "connection"
+    assert setup.model == resolved_model
+
+
 def test_java_embedding_setup_preserves_block_order_and_result_shape() -> None:
     """Mixed batches keep one vector per input and a single block returns one vector."""
     j_resource = MagicMock()
+    j_resource.getModel.return_value = "test-model"
     adapter = MagicMock()
     adapter.fromPythonDataContentBlock.side_effect = lambda block: block
     adapter.fromPythonDataContentBlocks.side_effect = lambda blocks: blocks
@@ -120,6 +144,7 @@ def test_java_embedding_setup_preserves_block_order_and_result_shape() -> None:
 def test_batch_conversion_uses_one_adapter_call(size: int, wrapper_class: type) -> None:
     """Batch conversion crosses the language boundary once regardless of input size."""
     resource = MagicMock()
+    resource.getModel.return_value = "fixture"
     vectors = [[float(i)] for i in range(size)]
     resource.embed.return_value.getEmbeddings.return_value = vectors
     resource.embed.return_value.getTokenUsage.return_value = None

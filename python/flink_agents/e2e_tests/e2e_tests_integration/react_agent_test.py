@@ -99,7 +99,7 @@ def test_react_agent_on_remote_runner(
         env=stream_env, t_env=t_env
     )
 
-    env.get_config().set(AgentExecutionOptions.MAX_RETRIES, 3)
+    env.get_config().set(AgentExecutionOptions.MODEL_MAX_RETRIES, 3)
 
     log_dir = tmp_path / "trace_logs"
     log_dir.mkdir(parents=True, exist_ok=True)
@@ -111,7 +111,9 @@ def test_react_agent_on_remote_runner(
             "ollama",
             ResourceType.CHAT_MODEL_CONNECTION,
             ResourceDescriptor(
-                clazz=ResourceName.ChatModel.OLLAMA_CONNECTION, request_timeout=240.0
+                clazz=ResourceName.ChatModel.OLLAMA_CONNECTION,
+                host="http://localhost:11434",
+                request_timeout=240.0,
             ),
         )
         .add_resource("add", ResourceType.TOOL, Tool.from_callable(add))
@@ -220,7 +222,7 @@ def test_react_agent_no_output_schema_on_remote_runner(
         env=stream_env, t_env=t_env
     )
 
-    env.get_config().set(AgentExecutionOptions.MAX_RETRIES, 3)
+    env.get_config().set(AgentExecutionOptions.MODEL_MAX_RETRIES, 3)
 
     log_dir = tmp_path / "trace_logs"
     log_dir.mkdir(parents=True, exist_ok=True)
@@ -232,7 +234,9 @@ def test_react_agent_no_output_schema_on_remote_runner(
             "ollama",
             ResourceType.CHAT_MODEL_CONNECTION,
             ResourceDescriptor(
-                clazz=ResourceName.ChatModel.OLLAMA_CONNECTION, request_timeout=240.0
+                clazz=ResourceName.ChatModel.OLLAMA_CONNECTION,
+                host="http://localhost:11434",
+                request_timeout=240.0,
             ),
         )
         .add_resource("add", ResourceType.TOOL, Tool.from_callable(add))
@@ -294,7 +298,7 @@ def test_react_agent_native_structured_output_on_remote_runner(
 
     env = AgentsExecutionEnvironment.get_execution_environment(env=stream_env)
 
-    env.get_config().set(AgentExecutionOptions.MAX_RETRIES, 3)
+    env.get_config().set(AgentExecutionOptions.MODEL_MAX_RETRIES, 3)
 
     log_dir = tmp_path / "trace_logs"
     log_dir.mkdir(parents=True, exist_ok=True)
@@ -308,6 +312,7 @@ def test_react_agent_native_structured_output_on_remote_runner(
             ResourceType.CHAT_MODEL_CONNECTION,
             ResourceDescriptor(
                 clazz=f"{connection.__module__}.{connection.__name__}",
+                host="http://localhost:11434",
                 request_timeout=240.0,
                 record_file=str(record_file),
             ),

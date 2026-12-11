@@ -87,11 +87,6 @@ class RoutingResourceValidationTest {
             }
 
             @Override
-            public AgentBuilder fromList(java.util.List<Object> input) {
-                return null;
-            }
-
-            @Override
             public <T, K> AgentBuilder fromDataStream(
                     org.apache.flink.streaming.api.datastream.DataStream<T> input,
                     org.apache.flink.api.java.functions.KeySelector<T, K> keySelector) {

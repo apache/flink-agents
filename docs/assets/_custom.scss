@@ -186,6 +186,21 @@ pre.chroma code {
     background-color: #337ab7;
 }
 
+// Keep site badge styles from changing Mermaid's label measurements.
+.mermaid.api-lifecycle .label {
+    padding: 0;
+    font-size: 16px;
+    font-weight: normal;
+    line-height: 1.5;
+    background-color: transparent;
+}
+
+// Mermaid generates inline fills and ID-scoped opacity rules for edge labels.
+.mermaid.api-lifecycle .edgeLabel rect {
+    fill: white !important;
+    opacity: 1 !important;
+}
+
 .expand-toc {
     position: fixed;
     top: 2em;
