@@ -480,7 +480,7 @@ public class TraceLogOTelExporter implements AutoCloseable {
                 builder.set(BUSINESS_KEY_AS_CONVERSATION_ID, true);
                 continue;
             }
-            if (i + 1 >= args.length) {
+            if (i + 1 >= args.length || args[i + 1].startsWith("--")) {
                 throw new IllegalArgumentException("Missing value for " + arg + ".");
             }
             setFromText(builder, option, args[++i]);

@@ -523,6 +523,18 @@ class TraceLogOTelExporterTest {
         assertThatThrownBy(() -> parse("trace.log", "--protocol"))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("Missing value for --protocol.");
+        // A flag in a value position is not taken as the value.
+        assertThatThrownBy(() -> parse("--endpoint", "--protocol", "grpc", "trace.log"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Missing value for --endpoint.");
+        assertThatThrownBy(
+                        () ->
+                                parse(
+                                        "--service-name",
+                                        "--business-key-as-conversation-id",
+                                        "trace.log"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Missing value for --service-name.");
         assertThatThrownBy(() -> parse("--batch-size", "many", "trace.log"))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("batch-size: expected Integer, got 'many'");
