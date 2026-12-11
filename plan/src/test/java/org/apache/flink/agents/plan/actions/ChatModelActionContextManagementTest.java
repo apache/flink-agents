@@ -412,7 +412,9 @@ class ChatModelActionContextManagementTest {
         List<ChatMessage> sent;
 
         PromptModel(Prompt prompt) {
-            super(new ResourceDescriptor("fake", Map.of("prompt", prompt)), null);
+            super(
+                    new ResourceDescriptor("fake", Map.of("connection", "test", "prompt", prompt)),
+                    null);
             this.connection = mock(BaseChatModelConnection.class);
         }
 

@@ -20,6 +20,7 @@
 from pathlib import Path
 from typing import Any
 
+from flink_agents.api.chat_models.chat_model import BaseChatModelSetupConfiguration
 from flink_agents.api.configuration import ConfigOption, NumericRange
 from flink_agents.api.resource import ResourceName
 from flink_agents.api.resource_option import ResourceOption
@@ -76,6 +77,14 @@ def main() -> None:
     add_jars_to_context_class_loader([jar.as_uri() for jar in jars])
     jvm = get_gateway().jvm
     class_loader = jvm.java.lang.Thread.currentThread().getContextClassLoader()
+    assert_resource_options_match_java(
+        BaseChatModelSetupConfiguration,
+        class_loader.loadClass(
+            "org.apache.flink.agents.api.chat.model.BaseChatModelSetupConfiguration"
+        ),
+        jvm,
+        {},
+    )
     java_configuration = class_loader.loadClass(
         "org.apache.flink.agents.integrations.chatmodels.ollama.OllamaConnectionConfiguration"
     )

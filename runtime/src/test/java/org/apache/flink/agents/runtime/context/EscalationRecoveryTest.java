@@ -430,7 +430,8 @@ class EscalationRecoveryTest {
             long promptTokens,
             long completionTokens,
             AtomicInteger renders) {
-        return new BaseChatModelSetup(new ResourceDescriptor("fake", Map.of()), null) {
+        return new BaseChatModelSetup(
+                new ResourceDescriptor("fake", Map.of("connection", "test")), null) {
             @Override
             public List<ChatMessage> prepareRequestMessages(
                     List<ChatMessage> messages, Map<String, Object> promptArgs) {

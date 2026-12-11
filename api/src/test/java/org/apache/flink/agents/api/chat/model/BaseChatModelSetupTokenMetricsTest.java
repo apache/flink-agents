@@ -67,7 +67,7 @@ class BaseChatModelSetupTokenMetricsTest {
         setup =
                 new TestChatModelSetup(
                         new ResourceDescriptor(
-                                TestChatModelSetup.class.getName(), Collections.emptyMap()),
+                                TestChatModelSetup.class.getName(), Map.of("connection", "test")),
                         null);
 
         mockMetricGroup = mock(FlinkAgentsMetricGroup.class);

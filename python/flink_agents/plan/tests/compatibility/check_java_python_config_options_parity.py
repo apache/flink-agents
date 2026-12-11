@@ -60,6 +60,7 @@ _JAVA_PRIMITIVE_TYPE_TO_PYTHON: dict[str, type] = {
     "java.lang.Double": float,
     "java.time.Duration": timedelta,
     "java.util.List": list,
+    "java.lang.Object": object,
 }
 
 _JAVA_TTL_ENUM_TO_PYTHON: dict[str, type[Enum]] = {

@@ -234,7 +234,9 @@ public class SubgraphParallelExecutionTest {
         agent.addResource(
                 "model",
                 ResourceType.CHAT_MODEL,
-                ResourceDescriptor.Builder.newBuilder(Model.class.getName()).build());
+                ResourceDescriptor.Builder.newBuilder(Model.class.getName())
+                        .addInitialArgument("connection", "test")
+                        .build());
         return agent;
     }
 

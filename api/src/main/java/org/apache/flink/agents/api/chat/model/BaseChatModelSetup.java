@@ -67,37 +67,37 @@ public abstract class BaseChatModelSetup extends Resource {
 
     @Nullable protected BaseChatModelConnection connection;
     protected final List<Tool> tools = new ArrayList<>();
-    protected final ResourceDescriptor descriptor;
+    private final BaseChatModelSetupConfiguration configuration;
 
+    // TODO: Remove this entry point after provider and cross-language subclasses migrate to
+    // parsed configurations.
     public BaseChatModelSetup(ResourceDescriptor descriptor, ResourceContext resourceContext) {
-        super(descriptor, resourceContext);
-        this.descriptor = descriptor;
-        this.connectionName = descriptor.getArgument("connection");
-        this.model = descriptor.getArgument("model");
-        if (this.model != null && this.model.isBlank()) {
-            throw new IllegalArgumentException("Chat model setup model must not be blank.");
-        }
-        this.prompt = descriptor.getArgument("prompt");
-        List<String> configuredTools = descriptor.getArgument("tools");
-        if (configuredTools != null) {
-            this.toolNames.addAll(configuredTools);
-        }
-        List<String> declaredSubagents = descriptor.getArgument("subagents");
+        this(
+                BaseChatModelSetupConfiguration.extractCommonConfiguration(
+                        descriptor.getInitialArguments()),
+                resourceContext);
+    }
+
+    /** Initialize common setup state from an already parsed provider configuration. */
+    protected BaseChatModelSetup(
+            BaseChatModelSetupConfiguration configuration, ResourceContext resourceContext) {
+        this.resourceContext = resourceContext;
+        this.configuration = configuration;
+        this.connectionName = configuration.get(BaseChatModelSetupConfiguration.CONNECTION);
+        this.model = configuration.get(BaseChatModelSetupConfiguration.MODEL);
+        this.prompt = configuration.get(BaseChatModelSetupConfiguration.PROMPT);
+        this.toolNames.addAll(configuration.get(BaseChatModelSetupConfiguration.TOOLS));
         this.subagentNames =
-                declaredSubagents == null ? new ArrayList<>() : new ArrayList<>(declaredSubagents);
-        this.skills = descriptor.getArgument("skills");
-        List<String> declaredCommands = descriptor.getArgument("allowed_commands");
+                new ArrayList<>(configuration.get(BaseChatModelSetupConfiguration.SUBAGENTS));
+        this.skills = configuration.get(BaseChatModelSetupConfiguration.SKILLS);
         this.allowedCommands =
-                declaredCommands == null ? new ArrayList<>() : new ArrayList<>(declaredCommands);
-        List<String> declaredScriptDirs = descriptor.getArgument("allowed_script_dirs");
+                new ArrayList<>(
+                        configuration.get(BaseChatModelSetupConfiguration.ALLOWED_COMMANDS));
         this.allowedScriptDirs =
-                declaredScriptDirs == null
-                        ? new ArrayList<>()
-                        : new ArrayList<>(declaredScriptDirs);
+                new ArrayList<>(
+                        configuration.get(BaseChatModelSetupConfiguration.ALLOWED_SCRIPT_DIRS));
         this.structuredOutputStrategy =
-                StructuredOutputStrategy.fromArgument(
-                        descriptor.getArgument("structured_output_strategy"),
-                        StructuredOutputStrategy.AUTO);
+                configuration.get(BaseChatModelSetupConfiguration.STRUCTURED_OUTPUT_STRATEGY);
     }
 
     /**
@@ -163,7 +163,8 @@ public abstract class BaseChatModelSetup extends Resource {
      */
     protected void resolveSkillsFromSources() throws Exception {
         List<SkillSourceSpec> skillsSources =
-                toSkillSourceSpecs(descriptor.getArgument("skills_sources"));
+                toSkillSourceSpecs(
+                        configuration.get(BaseChatModelSetupConfiguration.SKILLS_SOURCES));
         if (skillsSources.isEmpty()) {
             return;
         }
