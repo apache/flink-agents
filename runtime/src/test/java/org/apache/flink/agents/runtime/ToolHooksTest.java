@@ -25,7 +25,6 @@ import org.apache.flink.agents.api.context.RunnerContext;
 import org.apache.flink.agents.api.hooks.CallRejectedException;
 import org.apache.flink.agents.api.hooks.Hook;
 import org.apache.flink.agents.api.hooks.HookExecutionException;
-import org.apache.flink.agents.api.hooks.ToolCallRequest;
 import org.apache.flink.agents.api.hooks.ToolHookContext;
 import org.apache.flink.agents.api.hooks.ToolHookPoint;
 import org.apache.flink.agents.api.resource.ResourceType;
@@ -71,10 +70,7 @@ public class ToolHooksTest {
             if ("deny".equals(q)) {
                 return ctx.reject("blocked");
             }
-            return ctx.withRequest(
-                    ToolCallRequest.of(
-                            ctx.getRequest().getToolName(),
-                            new ToolParameters(Map.of("query", q + "!"))));
+            return ctx.withArguments(new ToolParameters(Map.of("query", q + "!")));
         }
 
         @org.apache.flink.agents.api.annotation.Hook
@@ -89,6 +85,7 @@ public class ToolHooksTest {
     }
 
     public static ToolHookContext invalid(ToolHookContext ctx) {
+        assertThat(ctx.getRequest().getToolName()).isEqualTo("search");
         return ctx.reject("late");
     }
 
@@ -106,6 +103,37 @@ public class ToolHooksTest {
     }
 
     @Test
+    void argumentReplacementPreservesTargetAndIsRejectedAfterResult() {
+        Tool raw = mock(Tool.class);
+        when(raw.getMetadata()).thenReturn(new ToolMetadata("search", "Search", "{}"));
+        ToolParameters original = args("original");
+        ToolParameters updated = args("updated");
+        when(raw.call(updated)).thenReturn(ToolResponse.text("executed"));
+        Tool wrapped =
+                new HookedTool(
+                        raw,
+                        List.of(
+                                ctx -> {
+                                    ToolHookContext next = ctx.withArguments(updated);
+                                    assertThat(next.getRequest().getToolName()).isEqualTo("search");
+                                    assertThat(ctx.getRequest().getParameters()).isSameAs(original);
+                                    return next;
+                                }),
+                        List.of(
+                                ctx -> {
+                                    assertThat(ctx.getRequest().getToolName()).isEqualTo("search");
+                                    assertThatThrownBy(() -> ctx.withArguments(original))
+                                            .isInstanceOf(IllegalArgumentException.class)
+                                            .hasMessage(
+                                                    "Can only replace arguments before calling the tool");
+                                    return ctx;
+                                }));
+        assertThat(wrapped.call(original).getText()).isEqualTo("executed");
+        verify(raw).call(updated);
+        verify(raw, never()).call(original);
+    }
+
+    @Test
     void postHooksSeeIndependentSnapshotsOfEffectiveArguments() {
         Tool raw = mock(Tool.class);
         when(raw.getMetadata()).thenReturn(new ToolMetadata("search", "Search", "{}"));
@@ -120,7 +148,6 @@ public class ToolHooksTest {
                         });
         Tool wrapped =
                 new HookedTool(
-                        "search",
                         raw,
                         List.of(
                                 ctx -> {
@@ -164,7 +191,6 @@ public class ToolHooksTest {
                     List.of(List.<UnaryOperator<ToolHookContext>>of(), List.of(supply))) {
                 HookedTool wrapped =
                         new HookedTool(
-                                "search",
                                 raw,
                                 pre,
                                 List.of(
@@ -176,9 +202,8 @@ public class ToolHooksTest {
                         .hasMessageContaining("search.filters.nested");
             }
             verify(raw, never()).call(params);
-            assertThat(new HookedTool("search", raw, List.of(), List.of()).call(params))
-                    .isSameAs(result);
-            assertThat(new HookedTool("search", raw, List.of(supply), List.of()).call(params))
+            assertThat(new HookedTool(raw, List.of(), List.of()).call(params)).isSameAs(result);
+            assertThat(new HookedTool(raw, List.of(supply), List.of()).call(params))
                     .isSameAs(result);
         }
     }
@@ -236,6 +261,7 @@ public class ToolHooksTest {
                                     ((Tool) cache.getResource("remote", ResourceType.TOOL))
                                             .call(args("q")))
                     .isInstanceOf(HookExecutionException.class)
+                    .hasMessage("Hook failed for tool search")
                     .hasCauseInstanceOf(IllegalStateException.class);
         }
     }
@@ -338,7 +364,7 @@ public class ToolHooksTest {
             assertThat(wrapped.callAsync(ctx, args("skip"), call).await().getText())
                     .isEqualTo("cached:tag");
             AsyncHookedTool postOnly =
-                    new AsyncHookedTool("async", raw, List.of(), List.of(SearchAgent::tag));
+                    new AsyncHookedTool(raw, List.of(), List.of(SearchAgent::tag));
             assertThatThrownBy(
                             () ->
                                     postOnly.callAsync(
@@ -352,7 +378,6 @@ public class ToolHooksTest {
             List<String> steps = new ArrayList<>();
             AsyncTool snapshotTool =
                     new AsyncHookedTool(
-                            "async",
                             raw,
                             List.of(
                                     hook -> {

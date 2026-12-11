@@ -163,16 +163,6 @@ class ResourceCache:
                 for names in bindings.values()
                 for hook_name in names
             }
-            python_tool = not (
-                isinstance(delegate, FunctionTool)
-                and isinstance(delegate.func, JavaFunction)
-            )
-            requires_tool_response = python_tool and (
-                bool(inherited and inherited._requires_tool_response)
-                or any(
-                    isinstance(hook.func, ApiJavaFunction) for hook in hooks.values()
-                )
-            )
             pre = tuple(
                 self._tool_hook(hooks[h], delegate)
                 for h in bindings.get(ToolHookPoint.PRE_CALL, ())
@@ -185,9 +175,7 @@ class ResourceCache:
                 pre = inherited._pre + pre
                 post = inherited._post + post
             cls = AsyncHookedTool if isinstance(delegate, AsyncTool) else HookedTool
-            self._tool_views[name] = cls(
-                name, delegate, pre, post, requires_tool_response=requires_tool_response
-            )
+            self._tool_views[name] = cls(delegate, pre, post)
         return self._tool_views[name]
 
     def _tool_hook(self, hook: Hook, tool: Tool) -> Callable:

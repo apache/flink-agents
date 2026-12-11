@@ -43,6 +43,7 @@ public abstract class Resource {
      *
      * @return the resource type
      */
+    @JsonIgnore
     public abstract ResourceType getResourceType();
 
     /**

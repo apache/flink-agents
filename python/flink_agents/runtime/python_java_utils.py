@@ -293,7 +293,6 @@ def invoke_python_tool(
     module: str,
     qual_name: str,
     kwargs: Dict[str, Any],
-    strict_target: str | None = None,
 ) -> Any:
     """Invoke a Python callable as a tool, passing the provided keyword arguments.
 
@@ -304,29 +303,18 @@ def invoke_python_tool(
     is passed through Pemja without JSON serialization.
     """
     result = _compiled_function_tool(module, qual_name, ()).call(**kwargs)
-    return _encode_python_tool_result(result, strict_target)
+    return _encode_python_tool_result(result)
 
 
-def invoke_python_tool_instance(
-    tool: Tool, kwargs: Dict[str, Any], strict_target: str | None = None
-) -> Any:
+def invoke_python_tool_instance(tool: Tool, kwargs: Dict[str, Any]) -> Any:
     """Invoke a Python Tool instance and encode its result for the Java bridge."""
-    return _encode_python_tool_result(tool.call(**kwargs), strict_target)
+    return _encode_python_tool_result(tool.call(**kwargs))
 
 
-def _encode_python_tool_result(
-    result: Any, strict_target: str | None = None
-) -> Dict[str, Any]:
+def _encode_python_tool_result(result: Any) -> Dict[str, Any]:
     """Encode content blocks separately from application metadata."""
     from flink_agents.plan.actions.tool_result_utils import to_tool_response
 
-    if strict_target is not None:
-        from flink_agents.plan.tools.hooked_tool import require_tool_response
-
-        try:
-            require_tool_response(strict_target, result)
-        except TypeError as error:
-            return {_TOOL_RESULT_MARKER: "invalid", "error": str(error)}
     response = to_tool_response(result)
     return {
         _TOOL_RESULT_MARKER: "response",
@@ -765,13 +753,11 @@ def call_rerank_model(
     )
 
 
-def encode_tool_hook_context(
-    ctx: ToolHookContext, kwargs: Mapping[str, Any], strict_target: str | None = None
-) -> dict:
+def encode_tool_hook_context(ctx: ToolHookContext, kwargs: Mapping[str, Any]) -> dict:
     """Encode the effective request and any supplied result or rejection."""
     data = {"name": ctx.request.tool_name, "kwargs": dict(kwargs)}
-    if ctx._has_result:
-        data["result"] = _encode_python_tool_result(ctx.result, strict_target)
+    if ctx.result is not None:
+        data["result"] = _encode_python_tool_result(ctx.result)
     if ctx._rejection is not None:
         data["rejection"] = ctx._rejection
     return data
@@ -781,8 +767,9 @@ def decode_tool_hook_context(
     data: dict, args: tuple = (), kwargs: dict | None = None
 ) -> ToolHookContext:
     """Restore a context, including positional arguments for a Python tool."""
-    from flink_agents.api.hooks import ToolCallRequest, _ToolHookContext
+    from flink_agents.api.hooks import ToolCallRequest
     from flink_agents.plan.function import _decode_java_tool_result
+    from flink_agents.plan.hooks import _ToolHookContext
 
     request = ToolCallRequest(
         data["name"], args, data["kwargs"] if kwargs is None else kwargs
@@ -814,5 +801,4 @@ def invoke_python_tool_hook(module: str, qualname: str, data: dict) -> dict:
     return encode_tool_hook_context(
         updated,
         data["kwargs"] if post else updated.request.kwargs,
-        data["name"] if data.get("require_tool_response") else None,
     )

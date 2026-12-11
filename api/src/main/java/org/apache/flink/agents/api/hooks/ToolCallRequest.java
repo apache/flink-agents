@@ -20,19 +20,23 @@ package org.apache.flink.agents.api.hooks;
 
 import org.apache.flink.agents.api.tools.ToolParameters;
 
+import javax.annotation.Nullable;
+
 import java.util.Objects;
 
 /** The tool and the arguments supplied to it. */
 public interface ToolCallRequest {
+    /** The tool's own name, or null for an unnamed tool. */
+    @Nullable
     String getToolName();
 
     ToolParameters getParameters();
 
-    static ToolCallRequest of(String name, ToolParameters parameters) {
-        Objects.requireNonNull(name);
+    static ToolCallRequest of(@Nullable String name, ToolParameters parameters) {
         Objects.requireNonNull(parameters);
         return new ToolCallRequest() {
             @Override
+            @Nullable
             public String getToolName() {
                 return name;
             }

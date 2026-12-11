@@ -380,7 +380,7 @@ agents:
 ```
 
 A pre-hook receives the effective arguments,
-including injected parameters. It can continue with an updated request,
+including injected parameters. It can continue with updated arguments,
 supply a result for the post-hooks, or reject the call. Post-hooks can keep or
 replace the result. A rejection or exception stops the chain. The same bindings
 apply when an action obtains the tool from its runner context and calls it directly.

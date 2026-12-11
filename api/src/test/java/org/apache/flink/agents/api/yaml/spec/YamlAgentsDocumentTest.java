@@ -30,11 +30,15 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class YamlAgentsDocumentTest {
     private static final ObjectMapper M = new ObjectMapper(new YAMLFactory());
 
-    @Test
-    void singleAgentOnly() throws Exception {
-        YamlAgentsDocument doc = M.readValue("agents:\n  - name: a\n", YamlAgentsDocument.class);
+    @ParameterizedTest
+    @ValueSource(strings = {"", "hooks: null\n", "hooks: []\n"})
+    void singleAgentOnly(String hooks) throws Exception {
+        YamlAgentsDocument doc =
+                M.readValue("agents:\n  - name: a\n" + hooks, YamlAgentsDocument.class);
         assertThat(doc.getAgents()).hasSize(1);
         assertThat(doc.getActions()).isEmpty();
+        assertThat(doc.getHooks()).isEmpty();
+        assertThat(doc.getAgents().get(0).getHooks()).isEmpty();
         assertThat(doc.getChatModelConnections()).isEmpty();
     }
 

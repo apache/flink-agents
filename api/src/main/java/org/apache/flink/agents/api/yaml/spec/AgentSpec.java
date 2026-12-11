@@ -50,50 +50,6 @@ public final class AgentSpec {
     private final List<DescriptorSpec> modelRouters;
     private final List<SubagentSpec> subagents;
 
-    /** Construct an agent specification with no hook declarations. */
-    public AgentSpec(
-            String name,
-            String description,
-            List<PromptSpec> prompts,
-            List<ToolSpec> tools,
-            List<SkillsSpec> skills,
-            List<AgentActionRef> actions,
-            List<DescriptorSpec> chatModelConnections,
-            List<DescriptorSpec> chatModelSetups,
-            List<DescriptorSpec> decisionModelConnections,
-            List<DescriptorSpec> decisionModelSetups,
-            List<DescriptorSpec> embeddingModelConnections,
-            List<DescriptorSpec> embeddingModelSetups,
-            List<DescriptorSpec> vectorStores,
-            List<DescriptorSpec> mediaModelConnections,
-            List<DescriptorSpec> mediaModelSetups,
-            List<DescriptorSpec> rerankModels,
-            List<DescriptorSpec> mcpServers,
-            List<DescriptorSpec> modelRouters,
-            List<SubagentSpec> subagents) {
-        this(
-                name,
-                description,
-                prompts,
-                Collections.emptyList(),
-                tools,
-                skills,
-                actions,
-                chatModelConnections,
-                chatModelSetups,
-                decisionModelConnections,
-                decisionModelSetups,
-                embeddingModelConnections,
-                embeddingModelSetups,
-                vectorStores,
-                mediaModelConnections,
-                mediaModelSetups,
-                rerankModels,
-                mcpServers,
-                modelRouters,
-                subagents);
-    }
-
     @JsonCreator
     public AgentSpec(
             @JsonProperty(value = "name", required = true) String name,

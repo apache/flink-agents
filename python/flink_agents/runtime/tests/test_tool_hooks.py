@@ -18,7 +18,6 @@
 """Tool hooks through plan transport, scoped lookup, and the tool action."""
 
 import asyncio
-from dataclasses import replace
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -39,7 +38,7 @@ from flink_agents.api.metric_group import MetricGroup
 from flink_agents.api.resource import ResourceType
 from flink_agents.api.runner_context import Outcome
 from flink_agents.api.tools import InjectedArg
-from flink_agents.api.tools.tool import Tool, ToolType
+from flink_agents.api.tools.tool import Tool, ToolMetadata, ToolType
 from flink_agents.api.tools.tool_response import ToolResponse
 from flink_agents.api.yaml.loader import build_agents
 from flink_agents.plan.actions.tool_call_action import process_tool_request
@@ -63,16 +62,16 @@ class HookAgent(Agent):
     def check(ctx: ToolHookContext) -> ToolHookContext:
         kwargs = dict(ctx.request.kwargs)
         if kwargs["order_id"] == "cached":
-            return ctx.with_result(None)
+            return ctx.with_result(ToolResponse.text("cached"))
         if kwargs["order_id"] == "denied":
             return ctx.reject("denied by policy")
         kwargs["order_id"] = kwargs["order_id"].upper()
-        return ctx.with_request(replace(ctx.request, kwargs=kwargs))
+        return ctx.with_arguments(args=ctx.request.args, kwargs=kwargs)
 
     @hook
     @staticmethod
     def tag(ctx: ToolHookContext) -> ToolHookContext:
-        return ctx.with_result(f"{ctx.result}:tag")
+        return ctx.with_result(ToolResponse.text(f"{ctx.result.get_text()}:tag"))
 
     @tool(
         pre_hooks=["check"],
@@ -85,7 +84,7 @@ class HookAgent(Agent):
 
 
 def child_tag(ctx: ToolHookContext) -> ToolHookContext:
-    return ctx.with_result(f"{ctx.result}:child")
+    return ctx.with_result(ToolResponse.text(f"{ctx.result.get_text()}:child"))
 
 
 def reject_with_reason(ctx: ToolHookContext) -> ToolHookContext:
@@ -94,6 +93,11 @@ def reject_with_reason(ctx: ToolHookContext) -> ToolHookContext:
 
 def invalid_post(ctx: ToolHookContext) -> ToolHookContext:
     return ctx.reject("too late")
+
+
+def record_tool_name(ctx: ToolHookContext) -> ToolHookContext:
+    ctx.result.metadata["tool_name"] = ctx.request.tool_name
+    return ctx
 
 
 def cache_for(agent, parent=None):
@@ -147,17 +151,53 @@ def test_scoped_hook_execution() -> None:
     scoped = cache_for(child, root)
     tool = scoped.get_resource("query_order", ResourceType.TOOL)
     assert scoped.get_resource("query_order", ResourceType.TOOL) is tool
-    assert tool.call(order_id="a", tenant_id="t") == "t:A:tag:child"
-    assert tool.call(order_id="cached") == "None:tag:child"
+    assert tool.call(order_id="a", tenant_id="t").get_text() == "t:A:tag:child"
+    assert tool.call(order_id="cached").get_text() == "cached:tag:child"
     with pytest.raises(CallRejectedError, match="denied by policy"):
         tool.call(order_id="denied")
     scoped.close()
     assert (
-        root.get_resource("query_order", ResourceType.TOOL).call(
-            order_id="b", tenant_id="t"
-        )
+        root.get_resource("query_order", ResourceType.TOOL)
+        .call(order_id="b", tenant_id="t")
+        .get_text()
         == "t:B:tag"
     )
+
+
+@pytest.mark.parametrize(
+    ("arguments", "expected"),
+    [
+        ({"args": ("new",), "kwargs": {"flag": True}}, (("new",), {"flag": True})),
+        ({"args": ("new",)}, (("new",), {})),
+        ({"kwargs": {"flag": True}}, ((), {"flag": True})),
+        ({}, ((), {})),
+    ],
+)
+def test_argument_replacement_preserves_target(arguments, expected) -> None:
+    class Echo(Tool):
+        def tool_type(self) -> ToolType:
+            return ToolType.FUNCTION
+
+        def call(self, *args: Any, **kwargs: Any) -> Any:
+            assert (args, kwargs) == expected
+            return "ok"
+
+    def prepare(ctx: ToolHookContext) -> ToolHookContext:
+        updated = ctx.with_arguments(**arguments)
+        assert updated.request.tool_name == "search"
+        assert ctx.request.args == ("old",)
+        assert ctx.request.kwargs == {"old": True}
+        return updated
+
+    def finish(ctx: ToolHookContext) -> ToolHookContext:
+        assert ctx.request.tool_name == "search"
+        with pytest.raises(ValueError, match="Can only replace arguments before"):
+            ctx.with_arguments()
+        return ctx
+
+    metadata = ToolMetadata(name="search", description="", args_schema={})
+    wrapped = HookedTool(Echo(metadata=metadata), (prepare,), (finish,))
+    assert wrapped.call("old", old=True).get_text() == "ok"
 
 
 def test_post_hooks_see_independent_snapshots_of_effective_arguments() -> None:
@@ -176,13 +216,13 @@ def test_post_hooks_see_independent_snapshots_of_effective_arguments() -> None:
         return ctx
 
     def first(ctx: ToolHookContext) -> ToolHookContext:
-        assert ctx.result == "executed"
+        assert ctx.result.get_text() == "executed"
         assert ctx.request.args[0]["regions"] == ["effective"]
         assert ctx.request.kwargs["options"] == []
         ctx.request.kwargs["options"] = ["replacement"]
         ctx.request.args[0]["regions"].append("first")
         ctx.request.kwargs["options"].append("first")
-        return ctx.with_result("updated")
+        return ctx.with_result(ToolResponse.text("updated"))
 
     def second(ctx: ToolHookContext) -> ToolHookContext:
         assert ctx.request.args == ({"regions": ["effective"]},)
@@ -191,8 +231,8 @@ def test_post_hooks_see_independent_snapshots_of_effective_arguments() -> None:
 
     filters = {"regions": []}
     options = []
-    wrapped = HookedTool("search", MutatingTool(), (prepare,), (first, second))
-    assert wrapped.call(filters, options=options) == "updated"
+    wrapped = HookedTool(MutatingTool(), (prepare,), (first, second))
+    assert wrapped.call(filters, options=options).get_text() == "updated"
     assert filters["regions"] == ["effective", "tool"]
     assert options == ["tool"]
 
@@ -210,18 +250,19 @@ def test_only_post_hooks_require_json_before_execution(invalid: Any) -> None:
             return value
 
     def supply(ctx: ToolHookContext) -> ToolHookContext:
-        return ctx.with_result("cached")
+        return ctx.with_result(ToolResponse.text("cached"))
 
     def post(ctx: ToolHookContext) -> ToolHookContext:
         pytest.fail("unexpected post-hook")
 
     value = {"nested": invalid}
     for pre in [(), (supply,)]:
-        with pytest.raises(ValueError, match="echo.*JSON arguments"):
-            HookedTool("echo", Echo(), pre, (post,)).call(value=value)
+        with pytest.raises(ValueError, match="Tool None.*JSON arguments"):
+            HookedTool(Echo(), pre, (post,)).call(value=value)
     assert not calls
-    assert HookedTool("echo", Echo(), (), ()).call(value=value) is value
-    assert HookedTool("echo", Echo(), (supply,), ()).call(value=value) == "cached"
+    assert HookedTool(Echo(), (), ()).call(value=value) is value
+    assert calls == [value]
+    assert HookedTool(Echo(), (supply,), ()).call(value=value).get_text() == "cached"
 
 
 def test_hooked_tool_exposes_delegates_current_metric_group() -> None:
@@ -250,18 +291,19 @@ def test_java_hook_rewrites_optional_positional_only_arguments(
         def tool_type(cls) -> ToolType:
             return ToolType.FUNCTION
 
-        def call(self, first: str = "a", second: str = "b", /) -> tuple[str, str]:
-            return first, second
+        def call(self, first: str = "a", second: str = "b", /) -> str:
+            assert (first, second) == expected
+            return "ok"
 
     delegate = OptionalTool()
     adapter = MagicMock()
-    adapter.invokeJavaToolHook.return_value = {"name": "optional", "kwargs": updated}
+    adapter.invokeJavaToolHook.return_value = {"name": None, "kwargs": updated}
     fn = JavaFunction(
         qualname="Hooks", method_name="rewrite", parameter_types=["Context"]
     )
     pre = java_tool_hook(adapter, fn, delegate)
-    tool = HookedTool("optional", delegate, (pre,), ())
-    assert tool.call(*original) == expected
+    tool = HookedTool(delegate, (pre,), ())
+    assert tool.call(*original) == "ok"
 
 
 class QueryOrderTool(Tool):
@@ -270,6 +312,29 @@ class QueryOrderTool(Tool):
 
     def call(self, order_id: str) -> str:
         return order_id
+
+
+@pytest.mark.parametrize("name", ["query_order", None])
+def test_binding_uses_alias_but_context_uses_tool_name(name) -> None:
+    agent = Agent().add_resource(
+        "record", ResourceType.HOOK, Hook.from_callable(record_tool_name)
+    )
+    agent.add_hooks(
+        ResourceType.TOOL, "alias", hook_point=ToolHookPoint.POST_CALL, hooks=["record"]
+    )
+    metadata = ToolMetadata(name=name, description="", args_schema={}) if name else None
+    cache = cache_for(agent)
+    try:
+        cache.put("alias", ResourceType.TOOL, QueryOrderTool(metadata=metadata))
+        cache.validate_tool_hooks()
+        wrapped = cache.get_resource("alias", ResourceType.TOOL)
+        response = wrapped.call(order_id="ok")
+        assert response.get_text() == "ok"
+        assert response.metadata["tool_name"] == name
+        with pytest.raises(HookExecutionError, match=f"Hook failed for tool {name}"):
+            HookedTool(wrapped.delegate, (), (invalid_post,)).call(order_id="ok")
+    finally:
+        cache.close()
 
 
 @pytest.mark.parametrize(("args", "kwargs"), [(("A",), {}), ((), {"order_id": "A"})])
@@ -296,7 +361,7 @@ def test_java_pre_hooks_can_exchange_an_extra_keyword(args, kwargs) -> None:
         )
         for name in ("addNote", "consumeNote")
     )
-    wrapped = HookedTool("query_order", delegate, hooks, ())
+    wrapped = HookedTool(delegate, hooks, ())
     assert wrapped.call(*args, **kwargs) == "A"
     assert adapter.invokeJavaToolHook.call_count == 2
 
@@ -309,7 +374,7 @@ def test_java_pre_hook_rejects_duplicate_argument_before_crossing_bridge() -> No
     )
     pre = java_tool_hook(adapter, fn, delegate)
     with pytest.raises(HookExecutionError) as caught:
-        HookedTool("query_order", delegate, (pre,), ()).call("A", order_id="B")
+        HookedTool(delegate, (pre,), ()).call("A", order_id="B")
     assert isinstance(caught.value.__cause__, TypeError)
     assert "multiple values for argument 'order_id'" in str(caught.value.__cause__)
     adapter.invokeJavaToolHook.assert_not_called()
@@ -338,7 +403,6 @@ def test_java_hook_rejects_keyword_named_after_positional_only_parameter(
     )
     hooks = (java_tool_hook(adapter, fn, delegate),)
     tool = HookedTool(
-        "extra",
         delegate,
         hooks if stage == "pre" else (),
         hooks if stage == "post" else (),
@@ -384,7 +448,7 @@ def test_child_inherits_hooks_on_subagent_tool() -> None:
         )
         return await future
 
-    assert asyncio.run(run()) == "None:child"
+    assert asyncio.run(run()).get_text() == "cached:child"
     assert setup.prompts == []
 
 
@@ -473,6 +537,7 @@ def test_yaml_declares_hooks(tmp_path) -> None:
         cache_for(agents["test"])
         .get_resource("search", ResourceType.TOOL)
         .call(order_id="1", tenant_id="t")
+        .get_text()
         == "t:1:child"
     )
 
@@ -491,14 +556,16 @@ def test_discovered_tool_is_wrapped_after_registration() -> None:
     )
     cache.validate_tool_hooks()
     assert (
-        cache.get_resource("remote", ResourceType.TOOL).call(
-            order_id="a", tenant_id="t"
-        )
+        cache.get_resource("remote", ResourceType.TOOL)
+        .call(order_id="a", tenant_id="t")
+        .get_text()
         == "t:a:tag"
     )
 
 
 def test_async_tool_preserves_future_and_short_circuit() -> None:
+    delegate_futures = []
+
     class AsyncEcho(Tool, AsyncTool):
         def tool_type(self) -> ToolType:
             return ToolType.FUNCTION
@@ -511,6 +578,7 @@ def test_async_tool_preserves_future_and_short_circuit() -> None:
         ) -> SchedulableFuture:
             assert "invalid" not in kwargs
             future = SchedulableFuture(ctx)
+            delegate_futures.append(future)
 
             result = Outcome.success(kwargs["order_id"])
             if "steps" in kwargs:
@@ -527,19 +595,41 @@ def test_async_tool_preserves_future_and_short_circuit() -> None:
         (ToolHookPoint.POST_CALL, "tag"),
     ]:
         agent.add_hooks(ResourceType.TOOL, "async", hook_point=point, hooks=[name])
+    agent.add_hooks(
+        ResourceType.TOOL,
+        "pre_only",
+        hook_point=ToolHookPoint.PRE_CALL,
+        hooks=["check"],
+    )
     cache = cache_for(agent)
     cache.put("async", ResourceType.TOOL, AsyncEcho())
+    cache.put("pre_only", ResourceType.TOOL, AsyncEcho())
     wrapped = cache.get_resource("async", ResourceType.TOOL)
+
+    async def check_pre_only() -> None:
+        pre_only = cache.get_resource("pre_only", ResourceType.TOOL)
+        future = await pre_only.call_async(
+            MagicMock(), ToolCallContext(), order_id="one"
+        )
+        assert future is delegate_futures[0]
+        assert await future == "ONE"
+        cached = await pre_only.call_async(
+            MagicMock(), ToolCallContext(), order_id="cached"
+        )
+        assert (await cached).get_text() == "cached"
+        assert len(delegate_futures) == 1
+
+    asyncio.run(check_pre_only())
 
     async def run(value, **extra: Any) -> tuple:
         future = await wrapped.call_async(
             MagicMock(), ToolCallContext(), order_id=value, **extra
         )
-        return await future, await future
+        return (await future).get_text(), (await future).get_text()
 
     assert asyncio.run(run("one")) == ("ONE:tag", "ONE:tag")
-    assert asyncio.run(run("cached")) == ("None:tag", "None:tag")
-    with pytest.raises(ValueError, match="async.*JSON arguments"):
+    assert asyncio.run(run("cached")) == ("cached:tag", "cached:tag")
+    with pytest.raises(ValueError, match="Tool None.*JSON arguments"):
         asyncio.run(run("one", invalid=object()))
 
     def prepare(ctx: ToolHookContext) -> ToolHookContext:
@@ -548,40 +638,28 @@ def test_async_tool_preserves_future_and_short_circuit() -> None:
 
     def check_snapshot(ctx: ToolHookContext) -> ToolHookContext:
         assert ctx.request.kwargs["steps"] == ["pre"]
-        return ctx.with_result("checked")
+        return ctx.with_result(ToolResponse.text("checked"))
 
     async def check_pending() -> None:
         steps = []
-        snapshot_tool = type(wrapped)(
-            "async", wrapped.delegate, (prepare,), (check_snapshot,)
-        )
+        snapshot_tool = type(wrapped)(wrapped.delegate, (prepare,), (check_snapshot,))
         future = await snapshot_tool.call_async(
             MagicMock(), ToolCallContext(), order_id="one", steps=steps
         )
         assert steps == ["pre"]
         await asyncio.sleep(0)
         assert steps == ["pre", "tool"]
-        assert await future == "checked"
+        assert (await future).get_text() == "checked"
 
     asyncio.run(check_pending())
-
-    wrapped = type(wrapped)(
-        "async",
-        wrapped.delegate,
-        wrapped._pre,
-        wrapped._post,
-        requires_tool_response=True,
-    )
-    for value, kind in [("one", "str"), ("cached", "NoneType")]:
-        with pytest.raises(TypeError, match=f"ToolResponse result, got {kind}"):
-            asyncio.run(run(value))
 
 
 @pytest.mark.parametrize("stage", [ToolHookPoint.PRE_CALL, ToolHookPoint.POST_CALL])
 @pytest.mark.parametrize(
-    ("order_id", "actual_type"), [("normal", "str"), ("cached", "NoneType")]
+    ("order_id", "expected"),
+    [("normal", "t:NORMAL:tag:child"), ("cached", "cached:tag:child")],
 )
-def test_java_binding_requires_tool_response(stage, order_id, actual_type) -> None:
+def test_java_binding_accepts_normalized_results(stage, order_id, expected) -> None:
     parent = HookAgent()
     parent.add_resource(
         "foreign",
@@ -609,25 +687,61 @@ def test_java_binding_requires_tool_response(stage, order_id, actual_type) -> No
         hooks=["suffix"],
     )
     tool = cache_for(child, cache).get_resource("query_order", ResourceType.TOOL)
-    with pytest.raises(
-        TypeError, match=f"'query_order'.*ToolResponse result, got {actual_type}"
-    ):
-        tool.call(order_id=order_id, tenant_id="t")
+    assert tool.call(order_id=order_id, tenant_id="t").get_text() == expected
     assert adapter.invokeJavaToolHook.call_count == (
-        stage == ToolHookPoint.PRE_CALL and order_id == "normal"
+        stage == ToolHookPoint.POST_CALL or order_id == "normal"
     )
 
 
-def test_java_bound_chain_checks_each_python_post_result() -> None:
-    tool = cache_for(HookAgent()).get_resource("query_order", ResourceType.TOOL)
+@pytest.mark.parametrize("stage", ["pre", "post"])
+@pytest.mark.parametrize("invalid", [None, "raw", {"value": "raw"}])
+def test_hook_result_must_be_tool_response(stage, invalid) -> None:
+    delegate = MagicMock(spec=Tool, metadata=None, resource_context=None)
+    delegate.call.return_value = "executed"
     stop = MagicMock()
+
+    def invalid_result(ctx: ToolHookContext) -> ToolHookContext:
+        return ctx.with_result(invalid)
+
+    hooks = (invalid_result, stop)
     wrapped = HookedTool(
-        "query_order",
-        tool.delegate,
-        (lambda ctx: ctx.with_result(ToolResponse.text("cached")),),
-        (child_tag, stop),
-        requires_tool_response=True,
+        delegate,
+        hooks if stage == "pre" else (),
+        hooks if stage == "post" else (),
     )
-    with pytest.raises(TypeError, match="ToolResponse result, got str"):
+    with pytest.raises(HookExecutionError) as caught:
         wrapped.call()
+    assert isinstance(caught.value.__cause__, TypeError)
+    assert "Hook result must be a ToolResponse" in str(caught.value.__cause__)
+    assert delegate.call.call_count == (stage == "post")
     stop.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [("raw", "raw"), ({"count": 1}, '{"count": 1}'), (None, "null")],
+)
+def test_post_hooks_receive_normalized_results(value, expected) -> None:
+    delegate = MagicMock(spec=Tool, metadata=None, resource_context=None)
+    delegate.call.return_value = value
+
+    def inspect(ctx: ToolHookContext) -> ToolHookContext:
+        assert isinstance(ctx.result, ToolResponse)
+        assert ctx.result.get_text() == expected
+        return ctx
+
+    response = HookedTool(delegate, (), (inspect,)).call()
+    assert response.get_text() == expected
+
+
+def test_tool_response_preserves_content_metadata_and_error() -> None:
+    response = ToolResponse.error("failed")
+    response.metadata["details"] = {"retry": False}
+    delegate = MagicMock(spec=Tool, metadata=None, resource_context=None)
+    delegate.call.return_value = response
+
+    def inspect(ctx: ToolHookContext) -> ToolHookContext:
+        assert ctx.result is response
+        return ctx
+
+    assert HookedTool(delegate, (), (inspect,)).call() is response

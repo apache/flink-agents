@@ -49,47 +49,6 @@ public final class YamlAgentsDocument {
     private final List<DescriptorSpec> modelRouters;
     private final List<DescriptorSpec> subagents;
 
-    public YamlAgentsDocument(
-            List<AgentSpec> agents,
-            List<PromptSpec> prompts,
-            List<ToolSpec> tools,
-            List<SkillsSpec> skills,
-            List<ActionSpec> actions,
-            List<DescriptorSpec> chatModelConnections,
-            List<DescriptorSpec> chatModelSetups,
-            List<DescriptorSpec> decisionModelConnections,
-            List<DescriptorSpec> decisionModelSetups,
-            List<DescriptorSpec> embeddingModelConnections,
-            List<DescriptorSpec> embeddingModelSetups,
-            List<DescriptorSpec> vectorStores,
-            List<DescriptorSpec> mediaModelConnections,
-            List<DescriptorSpec> mediaModelSetups,
-            List<DescriptorSpec> rerankModels,
-            List<DescriptorSpec> mcpServers,
-            List<DescriptorSpec> modelRouters,
-            List<DescriptorSpec> subagents) {
-        this(
-                agents,
-                prompts,
-                null,
-                tools,
-                skills,
-                actions,
-                chatModelConnections,
-                chatModelSetups,
-                decisionModelConnections,
-                decisionModelSetups,
-                embeddingModelConnections,
-                embeddingModelSetups,
-                vectorStores,
-                mediaModelConnections,
-                mediaModelSetups,
-                rerankModels,
-                mcpServers,
-                modelRouters,
-                subagents);
-    }
-
     @JsonCreator
     public YamlAgentsDocument(
             @JsonProperty("agents") List<AgentSpec> agents,
