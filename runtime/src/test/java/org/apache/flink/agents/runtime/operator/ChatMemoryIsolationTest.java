@@ -130,7 +130,9 @@ public class ChatMemoryIsolationTest {
         agent.addResource(
                 "model",
                 ResourceType.CHAT_MODEL,
-                ResourceDescriptor.Builder.newBuilder(Model.class.getName()).build());
+                ResourceDescriptor.Builder.newBuilder(Model.class.getName())
+                        .addInitialArgument("connection", "test")
+                        .build());
         agent.addResource(
                 "echo",
                 ResourceType.TOOL,
