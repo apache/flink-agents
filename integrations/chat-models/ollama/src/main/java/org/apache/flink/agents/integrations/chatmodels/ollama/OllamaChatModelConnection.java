@@ -361,7 +361,7 @@ public class OllamaChatModelConnection extends BaseChatModelConnection {
      * request but does not enforce the schema; and the MLX runner accepts the field and drops it.
      */
     @Override
-    protected NativeStructuredOutputSupport supportsNativeStructuredOutput(
+    public NativeStructuredOutputSupport supportsNativeStructuredOutput(
             Object outputSchema, List<Tool> tools, Map<String, Object> modelParams) {
         return canApplyNativeStructuredOutput(outputSchema, tools, modelParams)
                 ? NativeStructuredOutputSupport.NATIVE_RECOMMENDED

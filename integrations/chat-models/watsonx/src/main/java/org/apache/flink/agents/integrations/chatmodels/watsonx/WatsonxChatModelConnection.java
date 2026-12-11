@@ -266,7 +266,7 @@ public class WatsonxChatModelConnection extends BaseChatModelConnection {
      * so there is no unknown model to degrade for.
      */
     @Override
-    protected NativeStructuredOutputSupport supportsNativeStructuredOutput(
+    public NativeStructuredOutputSupport supportsNativeStructuredOutput(
             Object outputSchema, List<Tool> tools, Map<String, Object> modelParams) {
         return canApplyNativeStructuredOutput(outputSchema, tools, modelParams)
                 ? NativeStructuredOutputSupport.NATIVE_RECOMMENDED

@@ -41,6 +41,10 @@ Routing can also try another candidate if the initial model call fails, and can
 [escalate](#quality-triggered-escalation) a request to a stronger model when the
 answer it received does not pass a quality check.
 
+A router chooses between different models. To spread calls over several
+deployments of the same model and fail over between them, give a candidate's
+setup a [deployment routing connection]({{< ref "docs/development/calling-llms/chat-models/deployment_routing" >}}).
+
 {{< hint info >}}
 Routers are declared with the Programmatic API or YAML in Java and Python.
 Register them on an Agent or its execution environment. Python supports the rules

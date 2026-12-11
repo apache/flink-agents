@@ -18,11 +18,12 @@
 import importlib
 from abc import ABC, abstractmethod
 from enum import Enum
-from typing import TYPE_CHECKING, Any, ClassVar, Dict, Literal, Type
+from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Dict, Literal, Type
 
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
 from flink_agents.api.resource_context import ResourceContext
+from flink_agents.api.stability import Experimental
 
 if TYPE_CHECKING:
     from flink_agents.api.metric_group import MetricGroup
@@ -385,6 +386,11 @@ class ResourceName:
             # IBM watsonx.ai
             WATSONX_CONNECTION = "org.apache.flink.agents.integrations.chatmodels.watsonx.WatsonxChatModelConnection"
             WATSONX_SETUP = "org.apache.flink.agents.integrations.chatmodels.watsonx.WatsonxChatModelSetup"
+
+            # Deployment routing (failover across connections that serve the same model)
+            DEPLOYMENT_ROUTING_CONNECTION: Annotated[
+                str, Experimental(in_progress=True)
+            ] = "org.apache.flink.agents.integrations.chatmodels.deploymentrouting.DeploymentRoutingChatModelConnection"
 
     class DecisionModel:
         """Python implementations of DecisionModel."""

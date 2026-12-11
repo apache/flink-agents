@@ -188,6 +188,23 @@ class AliasesTest {
     }
 
     @Test
+    void deploymentRoutingAliasResolvesForJavaOnly() {
+        assertThat(
+                        Aliases.resolveClazz(
+                                "deployment_routing",
+                                ResourceType.CHAT_MODEL_CONNECTION,
+                                Language.JAVA))
+                .isEqualTo(ResourceName.ChatModel.DEPLOYMENT_ROUTING_CONNECTION);
+        assertThatThrownBy(
+                        () ->
+                                Aliases.resolveClazz(
+                                        "deployment_routing",
+                                        ResourceType.CHAT_MODEL_CONNECTION,
+                                        Language.PYTHON))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
     void clazzAliasCoversModelRouterInBothLanguages() {
         assertThat(Aliases.resolveClazz("router", ResourceType.MODEL_ROUTER, Language.JAVA))
                 .isEqualTo(ResourceName.ModelRouter.MODEL_ROUTER);
