@@ -17,8 +17,9 @@
 #################################################################################
 import base64
 import binascii
+import math
 import uuid
-from typing import Any, ClassVar, Dict, List, Literal, Mapping, Sequence
+from typing import Annotated, Any, ClassVar, Dict, List, Literal, Mapping, Sequence
 
 from ollama import Client, Image, Message
 from pydantic import Field
@@ -29,6 +30,7 @@ from flink_agents.api.agents.types import (
     native_output_model,
     render_output_schema,
 )
+from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.chat_message import (
     Base64Source,
     ChatMessage,
@@ -43,6 +45,7 @@ from flink_agents.api.chat_message import (
 from flink_agents.api.chat_models.chat_model import (
     BaseChatModelConnection,
     BaseChatModelSetup,
+    BaseChatModelSetupConfiguration,
     NativeStructuredOutputSupport,
 )
 from flink_agents.api.chat_result import ChatResult, TokenUsage
@@ -50,11 +53,12 @@ from flink_agents.api.configuration import NumericRange
 from flink_agents.api.resource import ResourceName
 from flink_agents.api.resource_configuration import ResourceConfiguration
 from flink_agents.api.resource_option import ResourceOption
+from flink_agents.api.stability import Experimental, stable
 from flink_agents.api.tools.tool import Tool
 from flink_agents.integrations.chat_models.chat_model_utils import to_openai_tool
 
-DEFAULT_CONTEXT_WINDOW = 2048
-DEFAULT_REQUEST_TIMEOUT = 60.0
+DEFAULT_TIMEOUT = 60.0
+_UNSET = object()
 _NULL_SCHEMA = {"type": "null"}
 
 
@@ -120,6 +124,7 @@ def _nullable_as_type_list(schema: Any) -> Any:
     return rewritten
 
 
+@stable(since=V1_0_0)
 class OllamaConnectionConfiguration(ResourceConfiguration):
     """Initialization parameters for the Ollama chat connection."""
 
@@ -128,10 +133,10 @@ class OllamaConnectionConfiguration(ResourceConfiguration):
     HOST: ClassVar[ResourceOption[str]] = ResourceOption(
         "host", str, required=True, description="Base URL of the Ollama server."
     )
-    REQUEST_TIMEOUT: ClassVar[ResourceOption[float]] = ResourceOption(
-        "request_timeout",
+    TIMEOUT: ClassVar[ResourceOption[float]] = ResourceOption(
+        "timeout",
         float,
-        DEFAULT_REQUEST_TIMEOUT,
+        DEFAULT_TIMEOUT,
         constraint=NumericRange.greater_than(0.0),
         description="Request timeout in seconds.",
     )
@@ -150,7 +155,7 @@ class OllamaChatModelConnection(BaseChatModelConnection):
     ----------
     host : str
         Base url the model is hosted under.
-    request_timeout : float
+    timeout : float
         The timeout for making http request to Ollama API server.
     """
 
@@ -158,9 +163,9 @@ class OllamaChatModelConnection(BaseChatModelConnection):
         min_length=1,
         description=OllamaConnectionConfiguration.HOST.get_description(),
     )
-    request_timeout: float = Field(
-        default=OllamaConnectionConfiguration.REQUEST_TIMEOUT.get_default_value(),
-        description=OllamaConnectionConfiguration.REQUEST_TIMEOUT.get_description(),
+    timeout: float = Field(
+        default=OllamaConnectionConfiguration.TIMEOUT.get_default_value(),
+        description=OllamaConnectionConfiguration.TIMEOUT.get_description(),
     )
 
     __client: Client = None
@@ -168,7 +173,7 @@ class OllamaChatModelConnection(BaseChatModelConnection):
     def __init__(
         self,
         host: str,
-        request_timeout: float = OllamaConnectionConfiguration.REQUEST_TIMEOUT.get_default_value(),
+        timeout: float = OllamaConnectionConfiguration.TIMEOUT.get_default_value(),
         **kwargs: Any,
     ) -> None:
         """Init method."""
@@ -176,12 +181,12 @@ class OllamaChatModelConnection(BaseChatModelConnection):
         config = options.from_arguments(
             {
                 options.HOST.get_key(): host,
-                options.REQUEST_TIMEOUT.get_key(): request_timeout,
+                options.TIMEOUT.get_key(): timeout,
             }
         )
         super().__init__(
             host=config.get(options.HOST),
-            request_timeout=config.get(options.REQUEST_TIMEOUT),
+            timeout=config.get(options.TIMEOUT),
             **kwargs,
         )
 
@@ -189,7 +194,7 @@ class OllamaChatModelConnection(BaseChatModelConnection):
     def client(self) -> Client:
         """Return ollama client."""
         if self.__client is None:
-            self.__client = Client(host=self.host, timeout=self.request_timeout)
+            self.__client = Client(host=self.host, timeout=self.timeout)
         return self.__client
 
     @override
@@ -306,6 +311,11 @@ class OllamaChatModelConnection(BaseChatModelConnection):
 
         model_name = kwargs.pop("model")
         extract_reasoning = kwargs.pop("extract_reasoning", False)
+        request_kwargs = {
+            key: value
+            for key in ("think", "keep_alive")
+            if (value := kwargs.pop(key, None)) is not None
+        }
 
         # Native structured output applies only for a BaseModel schema; any other schema
         # form, such as a RowTypeInfo wrapped in OutputSchema, keeps the
@@ -325,8 +335,7 @@ class OllamaChatModelConnection(BaseChatModelConnection):
             stream=False,
             tools=ollama_tools,
             options=kwargs,
-            keep_alive=kwargs.get("keep_alive", False),
-            think=kwargs.get("think", True),
+            **request_kwargs,
             **format_kwargs,
         )
 
@@ -444,6 +453,110 @@ def _ollama_images(message: ChatMessage) -> List[Image] | None:
     return images or None
 
 
+@stable(since=V1_0_0)
+class OllamaSetupConfiguration(BaseChatModelSetupConfiguration):
+    """Initialization parameters for the Ollama chat setup."""
+
+    RESOURCE_NAME: ClassVar[str] = ResourceName.ChatModel.OLLAMA_SETUP
+
+    TEMPERATURE: ClassVar[ResourceOption[float]] = ResourceOption(
+        "temperature",
+        float,
+        constraint=NumericRange.at_least(0.0),
+        description="The temperature to use for sampling.",
+    )
+    NUM_CTX: ClassVar[ResourceOption[int]] = ResourceOption(
+        "num_ctx",
+        int,
+        constraint=NumericRange.greater_than(0),
+        description="The maximum number of context tokens for the model.",
+    )
+    ADDITIONAL_KWARGS: ClassVar[ResourceOption[dict]] = ResourceOption(
+        "additional_kwargs",
+        dict,
+        {},
+        description="Additional Ollama parameters overriding named setup parameters.",
+    )
+    KEEP_ALIVE: ClassVar[ResourceOption[object]] = ResourceOption(
+        "keep_alive",
+        object,
+        description="Duration string or seconds to keep the model loaded; null uses the server default.",
+    )
+    THINK: ClassVar[ResourceOption[object]] = ResourceOption(
+        "think",
+        object,
+        description="Thinking mode: true, false, low, medium, or high.",
+    )
+    EXTRACT_REASONING: Annotated[ResourceOption[bool], Experimental(since=V1_0_0)] = (
+        ResourceOption(
+            "extract_reasoning",
+            bool,
+            True,
+            description="Extract reasoning from the response into reasoning blocks.",
+        )
+    )
+
+    def __init__(self, arguments: Mapping[str, Any]) -> None:
+        """Validate inherited parameters and Ollama-specific value types."""
+        super().__init__(arguments)
+        if self.get(self.MODEL) is None:
+            msg = "model: required for Ollama setups"
+            raise ValueError(msg)
+        think = self.get(self.THINK)
+        if (
+            think is not None
+            and not isinstance(think, bool)
+            and think not in ("low", "medium", "high")
+        ):
+            msg = "think: expected a boolean or low, medium, high"
+            raise ValueError(msg)
+        keep_alive = self.get(self.KEEP_ALIVE)
+        if keep_alive is not None and (
+            isinstance(keep_alive, bool)
+            or not isinstance(keep_alive, float | int | str)
+            or (isinstance(keep_alive, float | int) and not math.isfinite(keep_alive))
+        ):
+            msg = "keep_alive: expected a duration string or number of seconds"
+            raise ValueError(msg)
+        if any(not isinstance(key, str) for key in self.get(self.ADDITIONAL_KWARGS)):
+            msg = "additional_kwargs: expected string keys"
+            raise ValueError(msg)
+        if self.get(self.ADDITIONAL_KWARGS):
+            self._model_parameters()
+
+    def _model_parameters(self) -> Dict[str, Any]:
+        """Return merged parameters, validating overrides of declared model fields."""
+        options = (
+            self.MODEL,
+            self.TEMPERATURE,
+            self.NUM_CTX,
+            self.KEEP_ALIVE,
+            self.THINK,
+            self.EXTRACT_REASONING,
+        )
+        parameters = {option.get_key(): self.get(option) for option in options}
+        parameters.update(self.get(self.ADDITIONAL_KWARGS))
+        if self.get(self.ADDITIONAL_KWARGS):
+            effective = type(self).from_arguments(
+                {
+                    "connection": self.get(self.CONNECTION),
+                    **{
+                        option.get_key(): parameters[option.get_key()]
+                        for option in options
+                    },
+                }
+            )
+            parameters.update(
+                {option.get_key(): effective.get(option) for option in options}
+            )
+        known_keys = {option.get_key() for option in options}
+        return {
+            key: value
+            for key, value in parameters.items()
+            if value is not None or key not in known_keys
+        }
+
+
 class OllamaChatModelSetup(BaseChatModelSetup):
     """Ollama chat model setup which manages chat configuration and will internally
     call ollama chat model connection to do chat.
@@ -458,75 +571,96 @@ class OllamaChatModelSetup(BaseChatModelSetup):
         Prompt template or string for the model. (Inherited from BaseChatModelSetup)
     tools : Optional[List[str]]
         List of available tools to use in the chat. (Inherited from BaseChatModelSetup)
-    temperature : float
+    temperature : float | None
         The temperature to use for sampling.
-    num_ctx : int
+    num_ctx : int | None
         The maximum number of context tokens for the model.
     additional_kwargs : Dict[str, Any]
         Additional model parameters for the Ollama API.
     keep_alive : Optional[Union[float, str]]
         Controls how long the model will stay loaded into memory following the
-        request(default: 5m)
+        request. None uses the Ollama server default.
     extract_reasoning : bool
         If True, extracts content within <think></think> tags from the response and
         stores it in a ReasoningBlock.
     """
 
-    temperature: float = Field(
-        default=0.75,
-        description="The temperature to use for sampling.",
-        ge=0.0,
-        le=1.0,
+    temperature: float | None = Field(
+        default=OllamaSetupConfiguration.TEMPERATURE.get_default_value(),
+        description=OllamaSetupConfiguration.TEMPERATURE.get_description(),
     )
 
-    num_ctx: int = Field(
-        default=DEFAULT_CONTEXT_WINDOW,
-        description="The maximum number of context tokens for the model.",
-        gt=0,
+    num_ctx: int | None = Field(
+        default=OllamaSetupConfiguration.NUM_CTX.get_default_value(),
+        description=OllamaSetupConfiguration.NUM_CTX.get_description(),
     )
     additional_kwargs: Dict[str, Any] = Field(
-        default_factory=dict,
-        description="Additional model parameters for the Ollama API.",
+        default_factory=OllamaSetupConfiguration.ADDITIONAL_KWARGS.get_default_value,
+        description=OllamaSetupConfiguration.ADDITIONAL_KWARGS.get_description(),
     )
     keep_alive: float | str | None = Field(
-        default="5m",
-        description="Controls how long the model will stay loaded into memory following the "
-        "request(default: 5m)",
+        default=OllamaSetupConfiguration.KEEP_ALIVE.get_default_value(),
+        description=OllamaSetupConfiguration.KEEP_ALIVE.get_description(),
     )
     extract_reasoning: bool = Field(
-        default=True,
-        description="If True, extracts content within <think></think> tags from the response and "
-        "stores it in a ReasoningBlock.",
+        default=OllamaSetupConfiguration.EXTRACT_REASONING.get_default_value(),
+        description=OllamaSetupConfiguration.EXTRACT_REASONING.get_description(),
     )
 
-    think: bool | Literal["low", "medium", "high"] = Field(
-        default=True, description="Whether or not enable thinking for think model. "
+    think: bool | Literal["low", "medium", "high"] | None = Field(
+        default=OllamaSetupConfiguration.THINK.get_default_value(),
+        description=OllamaSetupConfiguration.THINK.get_description(),
     )
 
     def __init__(
         self,
         connection: str,
         model: str,
-        temperature: float = 0.75,
-        num_ctx: int = DEFAULT_CONTEXT_WINDOW,
-        additional_kwargs: Dict[str, Any] | None = None,
-        keep_alive: float | str | None = None,
-        think: bool | Literal["low", "medium", "high"] = True,
-        extract_reasoning: bool | None = True,
+        temperature: float
+        | None = OllamaSetupConfiguration.TEMPERATURE.get_default_value(),
+        num_ctx: int | None = OllamaSetupConfiguration.NUM_CTX.get_default_value(),
+        additional_kwargs: Dict[str, Any] | object = _UNSET,
+        keep_alive: float
+        | str
+        | None = OllamaSetupConfiguration.KEEP_ALIVE.get_default_value(),
+        think: bool
+        | Literal["low", "medium", "high"]
+        | None = OllamaSetupConfiguration.THINK.get_default_value(),
+        extract_reasoning: bool = OllamaSetupConfiguration.EXTRACT_REASONING.get_default_value(),  # noqa: FBT001 - retain the existing positional constructor
         **kwargs: Any,
     ) -> None:
         """Init method."""
-        if additional_kwargs is None:
-            additional_kwargs = {}
+        options = OllamaSetupConfiguration
+        config = options.from_arguments(
+            {
+                "connection": connection,
+                "model": model,
+                "temperature": temperature,
+                "num_ctx": num_ctx,
+                **(
+                    {"additional_kwargs": additional_kwargs}
+                    if additional_kwargs is not _UNSET
+                    else {}
+                ),
+                "keep_alive": keep_alive,
+                "think": think,
+                "extract_reasoning": extract_reasoning,
+                **{
+                    key: value
+                    for key, value in kwargs.items()
+                    if key not in {"resource_context", "skill_discovery_prompt"}
+                },
+            }
+        )
         super().__init__(
-            connection=connection,
-            model=model,
-            temperature=temperature,
-            num_ctx=num_ctx,
-            additional_kwargs=additional_kwargs,
-            keep_alive=keep_alive,
-            think=think,
-            extract_reasoning=extract_reasoning,
+            connection=config.get(options.CONNECTION),
+            model=config.get(options.MODEL),
+            temperature=config.get(options.TEMPERATURE),
+            num_ctx=config.get(options.NUM_CTX),
+            additional_kwargs=config.get(options.ADDITIONAL_KWARGS),
+            keep_alive=config.get(options.KEEP_ALIVE),
+            think=config.get(options.THINK),
+            extract_reasoning=config.get(options.EXTRACT_REASONING),
             **kwargs,
         )
 
@@ -541,7 +675,10 @@ class OllamaChatModelSetup(BaseChatModelSetup):
             "think": self.think,
             "extract_reasoning": self.extract_reasoning,
         }
-        return {
-            **base_kwargs,
-            **self.additional_kwargs,
-        }
+        return OllamaSetupConfiguration.from_arguments(
+            {
+                "connection": self.connection,
+                **base_kwargs,
+                "additional_kwargs": self.additional_kwargs,
+            }
+        )._model_parameters()

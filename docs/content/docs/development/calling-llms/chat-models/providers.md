@@ -831,7 +831,7 @@ Ollama server **0.9.0** or higher is required.
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `host` | str | Required | Ollama server URL |
-| `request_timeout` | float | `60.0` | HTTP timeout in seconds; must be positive. Fractional seconds are supported. |
+| `timeout` | float | `60.0` | HTTP timeout in seconds; must be positive. Fractional seconds are supported. |
 
 {{< /tab >}}
 
@@ -840,7 +840,7 @@ Ollama server **0.9.0** or higher is required.
 | Parameter        | Type   | Default                    | Description |
 |------------------|--------|----------------------------|-------------|
 | `host`       | String | Required | Ollama server URL |
-| `request_timeout` | long | `60` | HTTP request timeout in seconds; must be positive. |
+| `timeout` | long | `60` | HTTP request timeout in seconds; must be positive. |
 
 {{< /tab >}}
 
@@ -855,12 +855,12 @@ Ollama server **0.9.0** or higher is required.
 | Parameter           | Type                                     | Default  | Description                                     |
 |---------------------|------------------------------------------|----------|-------------------------------------------------|
 | `model`             | str                                      | Required | Name of the chat model to use                   |
-| `temperature`       | float                                    | `0.75`   | Sampling temperature (0.0 to 1.0)               |
-| `num_ctx`           | int                                      | `2048`   | Maximum number of context tokens                |
+| `temperature`       | float                                    | None     | Non-negative, finite sampling temperature |
+| `num_ctx`           | int                                      | None     | Positive context token limit |
 | `keep_alive`        | str \| float                             | None     | How long to keep model loaded in memory         |
-| `think`             | bool \| Literal["low", "medium", "high"] | True     | Whether enable model think                      |
+| `think`             | bool \| Literal["low", "medium", "high"] | None     | Thinking mode |
 | `extract_reasoning` | bool                                     | True     | Extract reasoning content from response         |
-| `additional_kwargs` | dict                                     | `{}`     | Additional Ollama API parameters                |
+| `additional_kwargs` | dict                                     | `{}`     | Additional parameters overriding named setup parameters; remaining model parameters go to SDK `options` |
 {{< /tab >}}
 
 {{< tab "Java" >}}
@@ -868,12 +868,18 @@ Ollama server **0.9.0** or higher is required.
 | Parameter           | Type                                        | Default  | Description                                     |
 |---------------------|---------------------------------------------|----------|-------------------------------------------------|
 | `model`             | String                                      | Required | Name of the chat model to use                   |
-| `think`             | Boolean \| Literal["low", "medium", "high"] | true     | Whether enable model think                      |
+| `temperature`       | Double                                      | null     | Non-negative, finite sampling temperature |
+| `num_ctx`           | Integer                                     | null     | Positive context token limit |
+| `keep_alive`        | String \| Number                            | null     | Duration string or seconds to keep the model loaded; zero unloads it, negative values keep it loaded |
+| `think`             | Boolean \| Literal["low", "medium", "high"] | null     | Thinking mode |
 | `extract_reasoning` | Boolean                                     | true     | Extract reasoning content from response         |
+| `additional_kwargs` | Map<String, Object>                         | `{}`     | Additional parameters overriding named setup parameters; remaining model parameters go to SDK `options` |
 
 {{< /tab >}}
 
 {{< /tabs >}}
+
+Unset optional model parameters use the model or server defaults.
 
 #### Usage Example
 
@@ -889,7 +895,7 @@ class MyAgent(Agent):
         return ResourceDescriptor(
             clazz=ResourceName.ChatModel.OLLAMA_CONNECTION,
             host="http://localhost:11434",
-            request_timeout=120.0
+            timeout=120.0
         )
 
     @chat_model_setup
@@ -917,7 +923,7 @@ public class MyAgent extends Agent {
     public static ResourceDescriptor ollamaConnection() {
         return ResourceDescriptor.Builder.newBuilder(ResourceName.ChatModel.OLLAMA_CONNECTION)
                 .addInitialArgument("host", "http://localhost:11434")
-                .addInitialArgument("request_timeout", 120)
+                .addInitialArgument("timeout", 120)
                 .build();
     }
 

@@ -41,9 +41,7 @@ test_model = os.environ.get("OLLAMA_CHAT_MODEL", "qwen3:1.7b")
 @pytest.mark.integration
 def test_ollama_chat() -> None:
     require_ollama_model(test_model)
-    server = OllamaChatModelConnection(
-        host="http://localhost:11434", request_timeout=120.0
-    )
+    server = OllamaChatModelConnection(host="http://localhost:11434", timeout=120.0)
     response = server.chat(
         [ChatMessage.of(MessageRole.USER, "Hello!")], model=test_model
     )
@@ -76,9 +74,7 @@ def get_tool(name: str, type: ResourceType) -> FunctionTool:
 @pytest.mark.integration
 def test_ollama_chat_with_tools() -> None:
     require_ollama_model(test_model)
-    connection = OllamaChatModelConnection(
-        host="http://localhost:11434", request_timeout=120.0
-    )
+    connection = OllamaChatModelConnection(host="http://localhost:11434", timeout=120.0)
 
     def get_resource(name: str, type: ResourceType) -> Resource:
         if type == ResourceType.TOOL:
@@ -129,9 +125,7 @@ def test_ollama_chat_with_output_schema() -> None:
     are not; asserting the values would depend on the model's accuracy.
     """
     require_ollama_model(test_model)
-    server = OllamaChatModelConnection(
-        host="http://localhost:11434", request_timeout=120.0
-    )
+    server = OllamaChatModelConnection(host="http://localhost:11434", timeout=120.0)
 
     response = server.chat(
         [
