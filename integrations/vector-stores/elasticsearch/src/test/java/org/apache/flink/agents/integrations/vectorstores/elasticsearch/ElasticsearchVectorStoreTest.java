@@ -312,6 +312,11 @@ public class ElasticsearchVectorStoreTest {
         Assertions.assertEquals(1, byId.size());
         Assertions.assertNull(byId.get(0).getScore());
 
+        // An unfiltered get uses _search, whose match-all hits can have an Elasticsearch score.
+        List<Document> listed = store.get(null, name, null, 2, Map.of());
+        Assertions.assertEquals(2, listed.size());
+        listed.forEach(document -> Assertions.assertNull(document.getScore()));
+
         ((CollectionManageableVectorStore) store).deleteCollection(name);
     }
 

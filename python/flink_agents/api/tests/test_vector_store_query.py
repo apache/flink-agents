@@ -22,7 +22,11 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
-from flink_agents.api.vector_stores.vector_store import VectorStoreQuery
+from flink_agents.api.vector_stores.vector_store import (
+    Document,
+    VectorStoreQuery,
+    VectorStoreQueryResult,
+)
 
 
 def test_negative_limit_rejected() -> None:
@@ -41,3 +45,10 @@ def test_positive_limits_accepted() -> None:
 
 def test_default_limit_unchanged() -> None:
     assert VectorStoreQuery(query_text="flink").limit == 10
+
+
+@pytest.mark.parametrize("value", [float("inf"), float("-inf"), float("nan")])
+def test_unusable_score_is_absent_in_query_result(value: float) -> None:
+    assert Document(content="hit", score=value).score is None
+    hit = Document(content="hit").model_copy(update={"score": value})
+    assert VectorStoreQueryResult(documents=[hit]).documents[0].score is None

@@ -15,12 +15,13 @@
 #  See the License for the specific language governing permissions and
 # limitations under the License.
 ################################################################################
+import math
 from abc import ABC, abstractmethod
 from enum import Enum
 from typing import Any, Dict, List, TypeVar, cast
 
-from pydantic import BaseModel, Field
-from typing_extensions import override
+from pydantic import BaseModel, Field, model_validator
+from typing_extensions import Self, override
 
 from flink_agents.api.embedding_models.embedding_model import BaseEmbeddingModelSetup
 from flink_agents.api.resource import Resource, ResourceType
@@ -120,13 +121,18 @@ class Document(BaseModel):
     score: float | None = Field(
         default=None,
         description=(
-            "Similarity / distance score for this document against a query. "
-            "Populated by vector search results; ``None`` for documents returned "
-            "from non-query operations (e.g. ``get``) or from stores that do "
-            "not surface scores. Semantics (distance vs. similarity, metric) "
-            "are implementation-specific — each vector store documents its own."
+            "Relevance within this query. Higher scores indicate closer matches. "
+            "The scale depends on the store and metric. None on ordinary reads "
+            "or when the hit has no usable score."
         ),
     )
+
+    @model_validator(mode="after")
+    def _check_relevance(self) -> Self:
+        # Also runs when a connector's existing Document is added to a query result.
+        if self.score is not None and not math.isfinite(self.score):
+            self.score = None
+        return self
 
     def __str__(self) -> str:
         content_preview = (
@@ -492,3 +498,33 @@ def _maybe_cast_to_list(value: _T | List[_T] | None) -> List[_T] | None:
     if value is None:
         return None
     return [value] if not isinstance(value, list) else value
+
+
+def _finite_score(value: Any) -> float | None:
+    """Read a finite native score, preserving signed and zero scores."""
+    if value is None:
+        return None
+    try:
+        score = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return score if math.isfinite(score) else None
+
+
+def _reciprocal_of_one_plus(value: Any) -> float | None:
+    """Apply 1 / (1 + d) to a finite, nonnegative distance (including squared L2)."""
+    distance = _finite_score(value)
+    if distance is None or distance < 0:
+        return None
+    return 1.0 / (1.0 + distance)
+
+
+def _one_minus(value: Any) -> float | None:
+    """Recover the signed similarity from a distance defined as 1 - similarity."""
+    distance = _finite_score(value)
+    return None if distance is None else 1.0 - distance
+
+
+def _no_score(value: Any) -> None:
+    """The driver did not establish the meaning of its numeric value."""
+    return None

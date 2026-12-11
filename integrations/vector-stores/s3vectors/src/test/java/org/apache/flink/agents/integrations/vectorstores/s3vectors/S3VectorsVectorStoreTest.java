@@ -41,6 +41,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.within;
 
 /**
  * Tests for {@link S3VectorsVectorStore}.
@@ -199,22 +200,22 @@ public class S3VectorsVectorStoreTest {
     @EnabledIfEnvironmentVariable(named = "S3V_BUCKET", matches = ".+")
     @DisplayName("queryEmbedding populates Document.score; get leaves it null")
     void testQueryEmbeddingPopulatesScore() throws Exception {
-        store.add(
-                List.of(new Document("Test document one", Map.of("src", "test"), "s3v-score")),
+        float[] query = {0.1f, 0.2f, 0.3f, 0.4f, 0.5f};
+        store.addEmbedding(
+                List.of(
+                        new Document(
+                                "Test document one",
+                                Map.of("src", "score-test"),
+                                "s3v-score",
+                                query)),
                 null,
                 Collections.emptyMap());
 
         List<Document> hits =
                 store.queryEmbedding(
-                        new float[] {0.1f, 0.2f, 0.3f, 0.4f, 0.5f},
-                        5,
-                        null,
-                        null,
-                        Collections.emptyMap());
-        Assertions.assertFalse(hits.isEmpty());
-        Assertions.assertTrue(
-                hits.stream().allMatch(d -> d.getScore() != null),
-                "Every KNN hit should carry the S3 Vectors distance as Document.score");
+                        query, 5, null, Map.of("src", "score-test"), Collections.emptyMap());
+        assertThat(hits).extracting(Document::getId).containsExactly("s3v-score");
+        assertThat(hits.get(0).getScore()).isCloseTo(1.0f, within(1e-5f));
 
         // GetVectors carries no relevance score.
         List<Document> byId =

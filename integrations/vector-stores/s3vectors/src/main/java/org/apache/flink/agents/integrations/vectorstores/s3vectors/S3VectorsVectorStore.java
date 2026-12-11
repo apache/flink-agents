@@ -24,6 +24,7 @@ import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.vectorstores.BaseVectorStore;
 import org.apache.flink.agents.api.vectorstores.Document;
+import org.apache.flink.agents.api.vectorstores.SearchScoreConversions;
 import software.amazon.awssdk.auth.credentials.DefaultCredentialsProvider;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3vectors.S3VectorsClient;
@@ -239,7 +240,11 @@ public class S3VectorsVectorStore extends BaseVectorStore {
 
             List<Document> docs = new ArrayList<>();
             for (QueryOutputVector v : response.vectors()) {
-                docs.add(toDocument(v.key(), v.metadata(), v.distance()));
+                docs.add(
+                        toDocument(
+                                v.key(),
+                                v.metadata(),
+                                SearchScoreConversions.reciprocalOfOnePlus(v.distance())));
             }
             return docs;
         } catch (Exception e) {

@@ -32,6 +32,7 @@ from pydantic import BaseModel, ConfigDict
 from flink_agents.api.chat_message import ChatMessage, MessageRole
 from flink_agents.api.vector_stores.vector_store import (
     Document,
+    _finite_score,
 )
 
 if TYPE_CHECKING:
@@ -262,7 +263,9 @@ class FlinkAgentsMem0VectorStore(VectorStoreBase):
             **self._vs.store_kwargs,
         )
         return [
-            _OutputData(id=d.id, score=d.score, payload=_document_to_payload(d))
+            _OutputData(
+                id=d.id, score=_finite_score(d.score), payload=_document_to_payload(d)
+            )
             for d in docs
         ]
 

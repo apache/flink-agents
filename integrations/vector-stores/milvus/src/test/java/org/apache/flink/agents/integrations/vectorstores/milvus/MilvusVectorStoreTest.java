@@ -38,10 +38,11 @@ import org.apache.flink.agents.api.resource.TestResourceContexts;
 import org.apache.flink.agents.api.vectorstores.BaseVectorStore;
 import org.apache.flink.agents.api.vectorstores.CollectionManageableVectorStore;
 import org.apache.flink.agents.api.vectorstores.Document;
-import org.apache.flink.agents.api.vectorstores.VectorStoreQuery;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.Mockito;
 
 import java.util.Collections;
@@ -510,34 +511,30 @@ public class MilvusVectorStoreTest {
         }
     }
 
-    @Test
+    @ParameterizedTest
+    @CsvSource({"L2, 0.2", "COSINE, -1.0", "IP, -1.0"})
     @EnabledIfEnvironmentVariable(named = "MILVUS_URI", matches = ".+")
-    void testQueryEmbeddingPopulatesScore() throws Exception {
-        String collection = collectionName("score_populated");
+    void testQueryEmbeddingPopulatesScore(String metric, float oppositeScore) throws Exception {
+        String collection = collectionName("score");
         MilvusVectorStore store = openStore(collection);
-
+        Map<String, Object> args = Map.of("metric_type", metric);
+        float[] query = {1, 0, 0, 0, 0};
         try {
-            createCollection(store, collection);
-
-            store.add(
+            store.createCollectionIfNotExists(collection, args);
+            store.addEmbedding(
                     List.of(
+                            new Document("same", Map.of(), "doc1", query),
                             new Document(
-                                    "Milvus is a vector database", Map.of("src", "test"), "doc1"),
-                            new Document(
-                                    "Apache Flink Agents is an AI framework",
-                                    Map.of("src", "test"),
-                                    "doc2")),
+                                    "opposite", Map.of(), "doc2", new float[] {-1, 0, 0, 0, 0})),
                     collection,
-                    Collections.emptyMap());
+                    Map.of());
 
-            VectorStoreQuery q =
-                    new VectorStoreQuery(
-                            "Milvus is a vector database", 5, collection, Collections.emptyMap());
-            List<Document> hits = store.query(q).getDocuments();
-            Assertions.assertFalse(hits.isEmpty());
-            Assertions.assertTrue(
-                    hits.stream().allMatch(d -> d.getScore() != null),
-                    "Every Milvus search hit should carry a score");
+            List<Document> hits = store.queryEmbedding(query, 2, collection, null, args);
+            assertThat(hits).extracting(Document::getId).containsExactly("doc1", "doc2");
+            assertThat(hits).extracting(Document::getScore).containsExactly(1.0f, oppositeScore);
+
+            Map<String, Object> override = Map.of("metric_type", "COSINE", "search_params", args);
+            assertThat(store.queryEmbedding(query, 2, collection, null, override)).isEqualTo(hits);
 
             List<Document> byId =
                     store.get(List.of("doc1"), collection, null, null, Collections.emptyMap());

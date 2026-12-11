@@ -46,6 +46,7 @@ import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.vectorstores.BaseVectorStore;
 import org.apache.flink.agents.api.vectorstores.CollectionManageableVectorStore;
 import org.apache.flink.agents.api.vectorstores.Document;
+import org.apache.flink.agents.api.vectorstores.SearchScoreConversions;
 
 import javax.annotation.Nullable;
 
@@ -581,8 +582,8 @@ public class MilvusVectorStore extends BaseVectorStore implements CollectionMana
      * Executes a Milvus vector search using a pre-computed embedding.
      *
      * <p>The method searches the configured vector field and returns only document id, content, and
-     * metadata as output fields. The returned {@link Document#getScore()} value is populated from
-     * the Milvus search result score, not from an output field.
+     * metadata as output fields. The score is the cosine similarity, inner product, or {@code 1 /
+     * (1 + distance)} for L2.
      *
      * @param embedding The embedding vector to search with
      * @param limit Maximum number of nearest neighbors to return
@@ -600,16 +601,19 @@ public class MilvusVectorStore extends BaseVectorStore implements CollectionMana
             @Nullable Map<String, Object> filters,
             Map<String, Object> args) {
         String targetCollection = resolveCollection(collection);
+        Map<String, Object> searchParams = objectToMap(args.get("search_params"));
+        // The SDK gives search_params.metric_type precedence over SearchReq.metricType.
+        Object metricOverride = searchParams.remove("metric_type");
+        IndexParam.MetricType metric =
+                metricOverride == null
+                        ? enumFromMap(
+                                IndexParam.MetricType.class, args, "metric_type", this.metricType)
+                        : enumArg(IndexParam.MetricType.class, String.valueOf(metricOverride));
         SearchReq.SearchReqBuilder builder =
                 SearchReq.builder()
                         .collectionName(targetCollection)
                         .annsField(this.vectorField)
-                        .metricType(
-                                enumFromMap(
-                                        IndexParam.MetricType.class,
-                                        args,
-                                        "metric_type",
-                                        this.metricType))
+                        .metricType(metric)
                         .data(Collections.<BaseVector>singletonList(new FloatVec(embedding)))
                         .limit(limit)
                         .outputFields(outputFields())
@@ -618,7 +622,6 @@ public class MilvusVectorStore extends BaseVectorStore implements CollectionMana
         if (filter != null) {
             builder.filter(filter);
         }
-        Map<String, Object> searchParams = objectToMap(args.get("search_params"));
         if (!searchParams.isEmpty()) {
             builder.searchParams(searchParams);
         }
@@ -631,7 +634,15 @@ public class MilvusVectorStore extends BaseVectorStore implements CollectionMana
         if (groups == null || groups.isEmpty()) {
             return Collections.emptyList();
         }
-        return searchResultsToDocuments(groups.get(0));
+        List<Document> docs = new ArrayList<>(groups.get(0).size());
+        for (SearchResp.SearchResult result : groups.get(0)) {
+            docs.add(
+                    entityToDocument(
+                            result.getEntity(),
+                            result.getId(),
+                            toScore(metric, result.getScore())));
+        }
+        return docs;
     }
 
     /**
@@ -834,13 +845,17 @@ public class MilvusVectorStore extends BaseVectorStore implements CollectionMana
         return docs;
     }
 
-    /** Converts Milvus search results into Flink Agents documents and preserves hit scores. */
-    private List<Document> searchResultsToDocuments(List<SearchResp.SearchResult> results) {
-        List<Document> docs = new ArrayList<>();
-        for (SearchResp.SearchResult result : results) {
-            docs.add(entityToDocument(result.getEntity(), result.getId(), result.getScore()));
+    @Nullable
+    private static Float toScore(IndexParam.MetricType metric, @Nullable Float value) {
+        switch (metric) {
+            case COSINE:
+            case IP:
+                return value;
+            case L2:
+                return SearchScoreConversions.reciprocalOfOnePlus(value);
+            default:
+                return null;
         }
-        return docs;
     }
 
     /**

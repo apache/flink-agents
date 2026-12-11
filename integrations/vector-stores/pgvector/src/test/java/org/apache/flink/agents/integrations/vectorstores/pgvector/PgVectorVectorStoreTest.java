@@ -326,10 +326,11 @@ public class PgVectorVectorStoreTest {
         assertThatThrownBy(() -> PgVectorVectorStore.vectorLiteral(new float[] {Float.NaN}))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("finite");
-        // Cosine distance 0.25 -> similarity 0.75; L2 keeps the distance; IP negates <#>.
         assertThat(PgVectorVectorStore.MetricType.COSINE.toScore(0.25))
                 .isCloseTo(0.75f, within(1e-6f));
-        assertThat(PgVectorVectorStore.MetricType.L2.toScore(2.5)).isCloseTo(2.5f, within(1e-6f));
+        assertThat(PgVectorVectorStore.MetricType.L2.toScore(3.0)).isEqualTo(0.25f);
+        assertThat(PgVectorVectorStore.MetricType.L2.toScore(-1.0)).isNull();
+        assertThat(PgVectorVectorStore.MetricType.IP.toScore(Double.MAX_VALUE)).isNull();
         assertThat(PgVectorVectorStore.MetricType.IP.toScore(-3.0)).isCloseTo(3.0f, within(1e-6f));
         assertThat(PgVectorVectorStore.MetricType.COSINE.getOperator()).isEqualTo("<=>");
         assertThat(PgVectorVectorStore.MetricType.L2.getOperatorClass()).isEqualTo("vector_l2_ops");
@@ -802,8 +803,9 @@ public class PgVectorVectorStoreTest {
             List<Document> l2 =
                     store.queryEmbedding(q, 2, collection, null, Map.of("metric_type", "L2"));
             Assertions.assertEquals(List.of("x", "y"), ids(l2));
-            assertThat(l2.get(0).getScore()).isCloseTo(0.0f, within(1e-4f));
-            assertThat(l2.get(1).getScore()).isCloseTo((float) Math.sqrt(2.0), within(1e-4f));
+            assertThat(l2.get(0).getScore()).isEqualTo(1.0f);
+            assertThat(l2.get(1).getScore())
+                    .isCloseTo((float) (1.0 / (1.0 + Math.sqrt(2.0))), within(1e-4f));
 
             List<Document> ip =
                     store.queryEmbedding(q, 2, collection, null, Map.of("metric_type", "IP"));

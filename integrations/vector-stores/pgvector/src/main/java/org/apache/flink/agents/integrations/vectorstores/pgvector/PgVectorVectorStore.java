@@ -24,6 +24,7 @@ import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.vectorstores.BaseVectorStore;
 import org.apache.flink.agents.api.vectorstores.CollectionManageableVectorStore;
 import org.apache.flink.agents.api.vectorstores.Document;
+import org.apache.flink.agents.api.vectorstores.SearchScoreConversions;
 import org.postgresql.ds.PGSimpleDataSource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -104,9 +105,9 @@ import java.util.regex.Pattern;
  * its operations.
  *
  * <p>Score semantics: {@link Document#getScore()} holds the cosine similarity for {@code COSINE}
- * and the inner product for {@code IP} (higher is better), and the Euclidean distance for {@code
- * L2} (lower is better). Results are always returned nearest first, also under a relaxed iterative
- * scan: the hits are re-sorted before they are returned.
+ * and the inner product for {@code IP}. For {@code L2}, it holds {@code 1 / (1 + distance)}.
+ * Results are always returned nearest first, also under a relaxed iterative scan: the hits are
+ * re-sorted before they are returned.
  *
  * <p>Example usage:
  *
@@ -156,7 +157,7 @@ public class PgVectorVectorStore extends BaseVectorStore
     public enum MetricType {
         /** Cosine distance operator {@code <=>}; the score is the cosine similarity. */
         COSINE("<=>", "vector_cosine_ops"),
-        /** Euclidean distance operator {@code <->}; the score is the distance. */
+        /** Euclidean distance operator {@code <->}; the score is {@code 1 / (1 + distance)}. */
         L2("<->", "vector_l2_ops"),
         /** Negative inner product operator {@code <#>}; the score is the inner product. */
         IP("<#>", "vector_ip_ops");
@@ -180,14 +181,17 @@ public class PgVectorVectorStore extends BaseVectorStore
         }
 
         /** Converts the raw operator result into the documented score of this metric. */
-        float toScore(double distance) {
+        @Nullable
+        Float toScore(double distance) {
             switch (this) {
                 case COSINE:
-                    return (float) (1.0 - distance);
+                    return SearchScoreConversions.oneMinus(distance);
                 case IP:
-                    return (float) -distance;
+                    return SearchScoreConversions.negate(distance);
+                case L2:
+                    return SearchScoreConversions.reciprocalOfOnePlus(distance);
                 default:
-                    return (float) distance;
+                    throw new AssertionError(this);
             }
         }
     }
@@ -729,7 +733,7 @@ public class PgVectorVectorStore extends BaseVectorStore
                                         + " = ANY(?) ORDER BY "
                                         + quote(this.idField))) {
                     statement.setArray(1, textArray(connection, ids));
-                    return readDocuments(statement, false);
+                    return readDocuments(statement, null);
                 }
             }
             String filterJson = filtersToJson(filters);
@@ -749,7 +753,7 @@ public class PgVectorVectorStore extends BaseVectorStore
                 if (limit != null) {
                     statement.setInt(parameter, positive("limit", limit));
                 }
-                return readDocuments(statement, false);
+                return readDocuments(statement, null);
             }
         } catch (SQLException e) {
             discardIfBroken(e);
@@ -851,7 +855,6 @@ public class PgVectorVectorStore extends BaseVectorStore
                     explicitBlock
                             ? "BEGIN; " + iterativeScanSettings(scan) + "; " + sql + "; COMMIT"
                             : sql;
-            List<Document> documents;
             try (PreparedStatement statement = connection.prepareStatement(statementText)) {
                 int parameter = 1;
                 statement.setString(parameter++, vector);
@@ -859,14 +862,8 @@ public class PgVectorVectorStore extends BaseVectorStore
                     statement.setString(parameter++, filterJson);
                 }
                 statement.setInt(parameter, rows);
-                documents = readDocuments(statement, true);
+                return readDocuments(statement, metric);
             }
-            for (Document document : documents) {
-                if (document.getScore() != null) {
-                    document.setScore(metric.toScore(document.getScore()));
-                }
-            }
-            return documents;
         } catch (SQLException | IOException e) {
             if (explicitBlock) {
                 // The server skipped COMMIT after the error and is sitting in an aborted
@@ -1266,7 +1263,7 @@ public class PgVectorVectorStore extends BaseVectorStore
         statement.setString(4, vectorLiteral(document.getEmbedding()));
     }
 
-    private List<Document> readDocuments(PreparedStatement statement, boolean withDistance)
+    private List<Document> readDocuments(PreparedStatement statement, @Nullable MetricType metric)
             throws SQLException, IOException {
         List<Document> documents = new ArrayList<>();
         // execute() rather than executeQuery(): the text may start with SET LOCAL statements.
@@ -1283,10 +1280,10 @@ public class PgVectorVectorStore extends BaseVectorStore
                 String content = rows.getString(2);
                 Map<String, Object> metadata = fromJson(rows.getString(3));
                 Float score = null;
-                if (withDistance) {
+                if (metric != null) {
                     double distance = rows.getDouble(4);
                     // A NULL vector yields a NULL distance; never report it as a perfect match.
-                    score = rows.wasNull() ? null : (float) distance;
+                    score = rows.wasNull() ? null : metric.toScore(distance);
                 }
                 documents.add(
                         new Document(content == null ? "" : content, metadata, id, null, score));
