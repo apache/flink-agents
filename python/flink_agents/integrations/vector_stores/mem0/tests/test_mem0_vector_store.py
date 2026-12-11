@@ -705,7 +705,7 @@ def test_baidu_reads_scores_before_driver_defaults(metrics, expected) -> None:
     [
         ("elasticsearch", [1.5, 0.0, -0.5, None], [1.5, 0.0, -0.5, None]),
         ("pgvector", [0.0, 1.0, 1.5, None], [1.0, 0.0, -0.5, None]),
-        ("s3_vectors", [0.0, 3.0, -0.5, None], [1.0, 0.25, None, None]),
+        ("neptune", [0.0, 3.0, -0.5, None], [1.0, 0.25, None, None]),
         ("custom", [1, 0, -1, None], [None] * 4),
     ],
 )
@@ -725,6 +725,46 @@ def test_native_search_returns_relevance_in_driver_order(provider, values, score
     assert [(doc.id, doc.score) for doc in docs] == list(
         zip(["0", "1", "2", "3"], scores, strict=True)
     )
+
+
+@pytest.mark.parametrize(
+    ("metric", "expected"),
+    [("cosine", 0.5), ("euclidean", 1 / 1.5), ("unknown", None), (None, None)],
+)
+def test_s3_scores_use_query_response_metric(metric, expected):
+    pytest.importorskip("boto3")
+    from mem0.vector_stores.s3_vectors import S3Vectors
+
+    driver = S3Vectors.__new__(S3Vectors)
+    driver.vector_bucket_name = "bucket"
+    driver.collection_name = "facts"
+    driver.client = Mock()
+    response = {
+        "vectors": [
+            {"key": "scored", "metadata": {"data": "fact"}, "distance": 0.5},
+            {"key": "unscored"},
+        ]
+    }
+    if metric is not None:
+        response["distanceMetric"] = metric
+    driver.client.query_vectors.return_value = response
+
+    hits = _store("s3_vectors", driver)._query_embedding(
+        [1.0, 0.0], limit=2, filters={"user_id": "job"}
+    )
+    driver.client.query_vectors.assert_called_once_with(
+        vectorBucketName="bucket",
+        indexName="facts",
+        queryVector={"float32": [1.0, 0.0]},
+        topK=2,
+        filter={"user_id": "job"},
+        returnMetadata=True,
+        returnDistance=True,
+    )
+    assert [(hit.id, hit.content, hit.score) for hit in hits] == [
+        ("scored", "fact", expected),
+        ("unscored", "", None),
+    ]
 
 
 def test_get_ignores_the_native_drivers_placeholder_score():

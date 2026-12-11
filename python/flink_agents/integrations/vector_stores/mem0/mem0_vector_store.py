@@ -488,6 +488,25 @@ def _vertex_search(store: Any, request: _SearchRequest) -> list[Document]:
     return _native_search(store, request, to_score=rule)
 
 
+def _s3_search(store: Any, request: _SearchRequest) -> list[Document]:
+    """Use the response metric before the Mem0 driver discards it."""
+    params = {
+        "vectorBucketName": store.vector_bucket_name,
+        "indexName": store.collection_name,
+        "queryVector": {"float32": request["vectors"]},
+        "topK": request["limit"],
+        "returnMetadata": True,
+        "returnDistance": True,
+    }
+    if request["filters"]:
+        params["filter"] = request["filters"]
+    result = store.client.query_vectors(**params)
+    to_score = {"cosine": _one_minus, "euclidean": _reciprocal_of_one_plus}.get(
+        result.get("distanceMetric"), _no_score
+    )
+    return _documents_from_hits(store._parse_output(result.get("vectors", [])), to_score)
+
+
 def _baidu_search(store: Any, request: _SearchRequest) -> list[Document]:
     """Read the SDK response before the driver replaces absent scores with zero."""
     from pymochow.model.schema import VectorIndex
@@ -544,7 +563,7 @@ _SEARCH = {
     "pinecone": _pinecone_search,
     "qdrant": _qdrant_search,
     "redis": _cosine_distance_search,
-    "s3_vectors": _reciprocal_distance_search,
+    "s3_vectors": _s3_search,
     "supabase": _cosine_distance_search,
     "turbopuffer": _native_search,
     "upstash_vector": _upstash_search,

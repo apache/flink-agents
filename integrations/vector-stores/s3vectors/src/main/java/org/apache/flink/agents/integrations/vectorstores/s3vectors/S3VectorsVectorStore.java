@@ -29,6 +29,7 @@ import software.amazon.awssdk.auth.credentials.DefaultCredentialsProvider;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3vectors.S3VectorsClient;
 import software.amazon.awssdk.services.s3vectors.model.DeleteVectorsRequest;
+import software.amazon.awssdk.services.s3vectors.model.DistanceMetric;
 import software.amazon.awssdk.services.s3vectors.model.GetOutputVector;
 import software.amazon.awssdk.services.s3vectors.model.GetVectorsRequest;
 import software.amazon.awssdk.services.s3vectors.model.GetVectorsResponse;
@@ -236,20 +237,25 @@ public class S3VectorsVectorStore extends BaseVectorStore {
                 builder.filter(filterDoc);
             }
 
-            QueryVectorsResponse response = client.queryVectors(builder.build());
-
-            List<Document> docs = new ArrayList<>();
-            for (QueryOutputVector v : response.vectors()) {
-                docs.add(
-                        toDocument(
-                                v.key(),
-                                v.metadata(),
-                                SearchScoreConversions.reciprocalOfOnePlus(v.distance())));
-            }
-            return docs;
+            return documentsFromQueryResponse(client.queryVectors(builder.build()));
         } catch (Exception e) {
             throw new RuntimeException("S3 Vectors query failed.", e);
         }
+    }
+
+    static List<Document> documentsFromQueryResponse(QueryVectorsResponse response) {
+        DistanceMetric metric = response.distanceMetric();
+        List<Document> docs = new ArrayList<>(response.vectors().size());
+        for (QueryOutputVector hit : response.vectors()) {
+            Float score = null;
+            if (metric == DistanceMetric.COSINE) {
+                score = SearchScoreConversions.oneMinus(hit.distance());
+            } else if (metric == DistanceMetric.EUCLIDEAN) {
+                score = SearchScoreConversions.reciprocalOfOnePlus(hit.distance());
+            }
+            docs.add(toDocument(hit.key(), hit.metadata(), score));
+        }
+        return docs;
     }
 
     @Override
@@ -325,7 +331,7 @@ public class S3VectorsVectorStore extends BaseVectorStore {
                 || msg.contains("503");
     }
 
-    private Document toDocument(
+    private static Document toDocument(
             String key,
             software.amazon.awssdk.core.document.Document metadata,
             @Nullable Float score) {

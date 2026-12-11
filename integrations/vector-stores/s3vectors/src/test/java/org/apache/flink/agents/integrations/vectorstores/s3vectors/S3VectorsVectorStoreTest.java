@@ -33,7 +33,11 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.Mockito;
+import software.amazon.awssdk.services.s3vectors.model.QueryOutputVector;
+import software.amazon.awssdk.services.s3vectors.model.QueryVectorsResponse;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -80,6 +84,22 @@ public class S3VectorsVectorStoreTest {
         Map<String, Object> kwargs = store.getStoreKwargs();
         assertThat(kwargs).containsEntry("vector_bucket", "test-bucket");
         assertThat(kwargs).containsEntry("vector_index", "test-index");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"cosine, 0.5", "euclidean, 0.6666667", "unknown,", ","})
+    void testScoresUseQueryResponseMetric(String metric, Float expectedScore) {
+        QueryVectorsResponse response =
+                QueryVectorsResponse.builder()
+                        .distanceMetric(metric)
+                        .vectors(
+                                QueryOutputVector.builder().key("scored").distance(0.5f).build(),
+                                QueryOutputVector.builder().key("unscored").build())
+                        .build();
+
+        assertThat(S3VectorsVectorStore.documentsFromQueryResponse(response))
+                .extracting(Document::getScore)
+                .containsExactly(expectedScore, null);
     }
 
     // --- Integration tests (require real S3 Vectors bucket) ---
