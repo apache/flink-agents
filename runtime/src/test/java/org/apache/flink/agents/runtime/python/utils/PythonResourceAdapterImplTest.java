@@ -319,9 +319,9 @@ public class PythonResourceAdapterImplTest {
         PyObject pythonResult = mock(PyObject.class);
         PyObject pythonDocument = mock(PyObject.class);
         when(pythonResult.getAttr("documents", List.class)).thenReturn(List.of(pythonDocument));
-        when(pythonDocument.getAttr("content")).thenReturn("content");
+        when(pythonDocument.getAttr("content", String.class)).thenReturn("content");
         when(pythonDocument.getAttr("metadata", Map.class)).thenReturn(Map.of("source", "test"));
-        when(pythonDocument.getAttr("id")).thenReturn("doc-1");
+        when(pythonDocument.getAttr("id", String.class)).thenReturn("doc-1");
 
         VectorStoreQueryResult result =
                 pythonResourceAdapter.fromPythonVectorStoreQueryResult(pythonResult);

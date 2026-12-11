@@ -411,14 +411,9 @@ def test_query_scores_populated() -> None:
             collection_name="filter_tests",
         )
     )
-    # doc1's embedding matches the query exactly → distance 0; the other two
-    # are orthogonal → strictly positive. All three scores must be populated.
-    scores = {d.id: d.score for d in result.documents}
-    assert scores["doc1"] == pytest.approx(0.0, abs=1e-6)
-    assert scores["doc2"] is not None
-    assert scores["doc2"] > 0
-    assert scores["doc3"] is not None
-    assert scores["doc3"] > 0
+    scores = {doc.id: doc.score for doc in result.documents}
+    # The squared L2 distances are 0, 2 and 2.
+    assert scores == pytest.approx({"doc1": 1.0, "doc2": 1 / 3, "doc3": 1 / 3})
 
 
 @pytest.mark.skipif(not chromadb_available, reason="ChromaDB is not available")

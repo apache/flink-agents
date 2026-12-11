@@ -331,27 +331,31 @@ public class OpenSearchVectorStoreTest {
         String name = "test_score";
         ((CollectionManageableVectorStore) store).createCollectionIfNotExists(name, Map.of());
 
-        store.add(
+        float[] query = {0.2f, 0.3f, 0.4f, 0.5f, 0.6f};
+        store.addEmbedding(
                 List.of(
                         new Document(
-                                "OpenSearch is a search engine", Map.of("src", "test"), "doc1"),
+                                "OpenSearch is a search engine",
+                                Map.of("src", "test"),
+                                "doc1",
+                                query),
                         new Document(
-                                "Flink Agents is an AI framework", Map.of("src", "test"), "doc2")),
+                                "Flink Agents is an AI framework",
+                                Map.of("src", "test"),
+                                "doc2",
+                                new float[] {0.1f, 0.2f, 0.3f, 0.4f, 0.5f})),
                 name,
                 Collections.emptyMap());
         Thread.sleep(1000);
 
-        List<Document> hits =
-                store.queryEmbedding(
-                        new float[] {0.2f, 0.3f, 0.4f, 0.5f, 0.6f},
-                        5,
-                        name,
-                        null,
-                        Collections.emptyMap());
+        List<Document> hits = store.queryEmbedding(query, 5, name, null, Collections.emptyMap());
         Assertions.assertFalse(hits.isEmpty());
         Assertions.assertTrue(
                 hits.stream().allMatch(d -> d.getScore() != null),
                 "Every KNN hit should carry an OpenSearch _score");
+
+        List<Document> byId = store.get(List.of(hits.get(0).getId()), name, null, null, Map.of());
+        assertThat(byId).extracting(Document::getScore).containsExactly((Float) null);
 
         ((CollectionManageableVectorStore) store).deleteCollection(name);
     }

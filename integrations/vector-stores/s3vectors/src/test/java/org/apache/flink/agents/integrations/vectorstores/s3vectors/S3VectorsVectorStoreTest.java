@@ -33,7 +33,11 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.Mockito;
+import software.amazon.awssdk.services.s3vectors.model.QueryOutputVector;
+import software.amazon.awssdk.services.s3vectors.model.QueryVectorsResponse;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -41,6 +45,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.within;
 
 /**
  * Tests for {@link S3VectorsVectorStore}.
@@ -79,6 +84,22 @@ public class S3VectorsVectorStoreTest {
         Map<String, Object> kwargs = store.getStoreKwargs();
         assertThat(kwargs).containsEntry("vector_bucket", "test-bucket");
         assertThat(kwargs).containsEntry("vector_index", "test-index");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"cosine, 0.5", "euclidean, 0.6666667", "unknown,", ","})
+    void testScoresUseQueryResponseMetric(String metric, Float expectedScore) {
+        QueryVectorsResponse response =
+                QueryVectorsResponse.builder()
+                        .distanceMetric(metric)
+                        .vectors(
+                                QueryOutputVector.builder().key("scored").distance(0.5f).build(),
+                                QueryOutputVector.builder().key("unscored").build())
+                        .build();
+
+        assertThat(S3VectorsVectorStore.documentsFromQueryResponse(response))
+                .extracting(Document::getScore)
+                .containsExactly(expectedScore, null);
     }
 
     // --- Integration tests (require real S3 Vectors bucket) ---
@@ -199,22 +220,22 @@ public class S3VectorsVectorStoreTest {
     @EnabledIfEnvironmentVariable(named = "S3V_BUCKET", matches = ".+")
     @DisplayName("queryEmbedding populates Document.score; get leaves it null")
     void testQueryEmbeddingPopulatesScore() throws Exception {
-        store.add(
-                List.of(new Document("Test document one", Map.of("src", "test"), "s3v-score")),
+        float[] query = {0.1f, 0.2f, 0.3f, 0.4f, 0.5f};
+        store.addEmbedding(
+                List.of(
+                        new Document(
+                                "Test document one",
+                                Map.of("src", "score-test"),
+                                "s3v-score",
+                                query)),
                 null,
                 Collections.emptyMap());
 
         List<Document> hits =
                 store.queryEmbedding(
-                        new float[] {0.1f, 0.2f, 0.3f, 0.4f, 0.5f},
-                        5,
-                        null,
-                        null,
-                        Collections.emptyMap());
-        Assertions.assertFalse(hits.isEmpty());
-        Assertions.assertTrue(
-                hits.stream().allMatch(d -> d.getScore() != null),
-                "Every KNN hit should carry the S3 Vectors distance as Document.score");
+                        query, 5, null, Map.of("src", "score-test"), Collections.emptyMap());
+        assertThat(hits).extracting(Document::getId).containsExactly("s3v-score");
+        assertThat(hits.get(0).getScore()).isCloseTo(1.0f, within(1e-5f));
 
         // GetVectors carries no relevance score.
         List<Document> byId =

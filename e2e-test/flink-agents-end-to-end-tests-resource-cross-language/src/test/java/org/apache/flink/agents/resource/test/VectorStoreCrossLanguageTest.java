@@ -20,6 +20,10 @@ package org.apache.flink.agents.resource.test;
 
 import org.apache.flink.agents.api.AgentsExecutionEnvironment;
 import org.apache.flink.agents.api.agents.AgentExecutionOptions;
+import org.apache.flink.agents.api.vectorstores.Document;
+import org.apache.flink.agents.plan.resource.python.PythonObjectScope;
+import org.apache.flink.agents.runtime.python.utils.PythonInterpreterManager;
+import org.apache.flink.agents.runtime.python.utils.PythonResourceAdapterImpl;
 import org.apache.flink.api.java.functions.KeySelector;
 import org.apache.flink.streaming.api.datastream.DataStream;
 import org.apache.flink.streaming.api.datastream.DataStreamSource;
@@ -27,22 +31,54 @@ import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
 import org.apache.flink.util.CloseableIterator;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import pemja.core.PythonInterpreter;
+import pemja.core.PythonInterpreterConfig;
+import pemja.core.object.PyObject;
 
-import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 
 import static org.apache.flink.agents.resource.test.CrossLanguageTestPreparationUtils.pullModel;
 import static org.apache.flink.agents.resource.test.VectorStoreCrossLanguageAgent.OLLAMA_MODEL;
+import static org.assertj.core.api.Assertions.assertThat;
 
 public class VectorStoreCrossLanguageTest {
 
-    private final boolean ollamaReady;
-
-    public VectorStoreCrossLanguageTest() throws IOException {
-        ollamaReady = pullModel(OLLAMA_MODEL);
+    @Test
+    @SuppressWarnings("unchecked")
+    void preservesQueryScoresAcrossTheDocumentBridge() throws Exception {
+        Path root = Path.of(System.getProperty("user.dir")).toAbsolutePath();
+        while (root != null && !Files.exists(root.resolve("python/flink_agents"))) {
+            root = root.getParent();
+        }
+        assertThat(root).isNotNull();
+        PythonInterpreterConfig config =
+                PythonInterpreterConfig.newBuilder()
+                        .setExcType(PythonInterpreterConfig.ExecType.MULTI_THREAD)
+                        .setPythonExec(System.getenv().getOrDefault("PYTHON_EXECUTABLE", "python3"))
+                        .addPythonPaths(root.resolve("python").toString())
+                        .build();
+        PythonInterpreter interpreter = new PythonInterpreter(config);
+        try (PythonInterpreterManager manager =
+                        new PythonInterpreterManager(
+                                interpreter, () -> new PythonInterpreter(config));
+                PythonObjectScope scope = new PythonObjectScope()) {
+            interpreter.exec("from flink_agents.runtime import python_java_utils");
+            PythonResourceAdapterImpl adapter = new PythonResourceAdapterImpl(null, manager, null);
+            List<Document> hits =
+                    List.of(
+                            new Document("zero", Map.of(), null, null, 0.0f),
+                            new Document("negative", Map.of(), "n", null, -0.5f),
+                            new Document("unscored", Map.of(), "u"));
+            List<PyObject> pythonHits = scope.own((List<PyObject>) adapter.toPythonDocuments(hits));
+            assertThat(adapter.fromPythonDocuments(pythonHits)).containsExactlyElementsOf(hits);
+        }
     }
 
     @ParameterizedTest
@@ -51,7 +87,8 @@ public class VectorStoreCrossLanguageTest {
     public void testVectorStoreIntegration(String embeddingType, boolean ragAsync)
             throws Exception {
         System.setProperty("EMBEDDING_TYPE", embeddingType);
-        Assumptions.assumeTrue(ollamaReady, "Ollama Server information is not provided");
+        Assumptions.assumeTrue(
+                pullModel(OLLAMA_MODEL), "Ollama Server information is not provided");
 
         StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
         env.setParallelism(1);

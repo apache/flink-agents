@@ -321,7 +321,12 @@ public class OpenSearchVectorStore extends BaseVectorStore
                 body.putObject("query").putObject("match_all");
             }
         }
-        return parseHits(executeRequest("POST", "/" + idx + "/_search", body.toString()));
+        JsonNode response = executeRequest("POST", "/" + idx + "/_search", body.toString());
+        List<Document> docs = new ArrayList<>();
+        for (JsonNode hit : response.path("hits").path("hits")) {
+            docs.add(documentFromHit(hit, null));
+        }
+        return docs;
     }
 
     @Override
@@ -386,7 +391,13 @@ public class OpenSearchVectorStore extends BaseVectorStore
                 fieldQuery.set("filter", combined);
             }
 
-            return parseHits(executeRequest("POST", "/" + idx + "/_search", body.toString()));
+            JsonNode response = executeRequest("POST", "/" + idx + "/_search", body.toString());
+            List<Document> docs = new ArrayList<>();
+            for (JsonNode hit : response.path("hits").path("hits")) {
+                JsonNode score = hit.path("_score");
+                docs.add(documentFromHit(hit, score.isNumber() ? score.floatValue() : null));
+            }
+            return docs;
         } catch (Exception e) {
             throw new RuntimeException("OpenSearch KNN search failed.", e);
         }
@@ -485,23 +496,15 @@ public class OpenSearchVectorStore extends BaseVectorStore
     }
 
     @SuppressWarnings("unchecked")
-    private List<Document> parseHits(JsonNode response) {
-        List<Document> docs = new ArrayList<>();
-        JsonNode hits = response.path("hits").path("hits");
-        for (JsonNode hit : hits) {
-            String id = hit.get("_id").asText();
-            JsonNode source = hit.get("_source");
-            String content = source.has(contentField) ? source.get(contentField).asText() : "";
-            Map<String, Object> metadata = new HashMap<>();
-            if (source.has("metadata")) {
-                metadata = MAPPER.convertValue(source.get("metadata"), Map.class);
-            }
-            JsonNode scoreNode = hit.get("_score");
-            Float score =
-                    (scoreNode == null || scoreNode.isNull()) ? null : (float) scoreNode.asDouble();
-            docs.add(new Document(content, metadata, id, null, score));
+    private Document documentFromHit(JsonNode hit, @Nullable Float score) {
+        String id = hit.get("_id").asText();
+        JsonNode source = hit.get("_source");
+        String content = source.has(contentField) ? source.get(contentField).asText() : "";
+        Map<String, Object> metadata = new HashMap<>();
+        if (source.has("metadata")) {
+            metadata = MAPPER.convertValue(source.get("metadata"), Map.class);
         }
-        return docs;
+        return new Document(content, metadata, id, null, score);
     }
 
     /**

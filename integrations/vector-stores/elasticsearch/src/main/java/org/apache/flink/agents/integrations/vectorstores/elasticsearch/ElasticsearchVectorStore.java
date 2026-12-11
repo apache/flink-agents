@@ -492,12 +492,11 @@ public class ElasticsearchVectorStore extends BaseVectorStore
         SearchResponse<Map<String, Object>> searchResponse =
                 (SearchResponse) this.client.search(builder.build(), Map.class);
 
-        final long total = searchResponse.hits().total().value();
-        if (total == 0) {
-            return Collections.emptyList();
+        List<Document> documents = new ArrayList<>();
+        for (Hit<Map<String, Object>> hit : searchResponse.hits().hits()) {
+            documents.add(getDocument(hit.id(), hit.source(), null));
         }
-
-        return getDocuments((int) total, searchResponse);
+        return documents;
     }
 
     /**
@@ -653,12 +652,11 @@ public class ElasticsearchVectorStore extends BaseVectorStore
             final SearchResponse<Map<String, Object>> searchResponse =
                     (SearchResponse) this.client.search(builder.build(), Map.class);
 
-            final long total = searchResponse.hits().total().value();
-            if (0 == total) {
-                return Collections.emptyList();
+            List<Document> documents = new ArrayList<>();
+            for (Hit<Map<String, Object>> hit : searchResponse.hits().hits()) {
+                documents.add(getDocument(hit.id(), hit.source(), hit.score()));
             }
-
-            return getDocuments((int) total, searchResponse);
+            return documents;
         } catch (IOException e) {
             throw new RuntimeException("Error performing KNN search", e);
         }
@@ -739,29 +737,8 @@ public class ElasticsearchVectorStore extends BaseVectorStore
         return documentIds;
     }
 
-    /**
-     * Converts Elasticsearch hits into {@link Document} instances with metadata.
-     *
-     * @param total total number of hits reported by Elasticsearch
-     * @param searchResponse the search response containing hits
-     * @return list of {@code Document} objects constructed from hits
-     */
-    private List<Document> getDocuments(
-            int total, SearchResponse<Map<String, Object>> searchResponse)
-            throws JsonProcessingException {
-        final List<Document> documents = new ArrayList<>(total);
-        for (Hit<Map<String, Object>> hit : searchResponse.hits().hits()) {
-            // hit.score() is a Double — null for plain get-all responses, populated for
-            // KNN / scored search; mirror that null-ness on Document.score.
-            Double score = hit.score();
-            documents.add(
-                    getDocument(hit.id(), hit.source(), score == null ? null : score.floatValue()));
-        }
-        return documents;
-    }
-
     @SuppressWarnings("unchecked")
-    private Document getDocument(String id, Map<String, Object> source, @Nullable Float score)
+    private Document getDocument(String id, Map<String, Object> source, @Nullable Double score)
             throws JsonProcessingException {
         Map<String, Object> metadata = new HashMap<>();
         String content = "";
@@ -783,7 +760,7 @@ public class ElasticsearchVectorStore extends BaseVectorStore
                 content = mapper.writeValueAsString(source);
             }
         }
-        return new Document(content, metadata, id, null, score);
+        return new Document(content, metadata, id, null, score == null ? null : score.floatValue());
     }
 
     @Override

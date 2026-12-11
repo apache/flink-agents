@@ -16,6 +16,7 @@
 #  limitations under the License.
 ################################################################################
 import uuid
+from collections.abc import Callable
 from threading import Lock
 from typing import Any, Dict, Generator, List
 
@@ -29,6 +30,9 @@ from typing_extensions import override
 from flink_agents.api.vector_stores.vector_store import (
     CollectionManageableVectorStore,
     Document,
+    _no_score,
+    _one_minus,
+    _reciprocal_of_one_plus,
 )
 
 DEFAULT_COLLECTION = "flink_agents_chroma_collection"
@@ -332,7 +336,7 @@ class ChromaVectorStore(CollectionManageableVectorStore):
             where=self._resolve_where(filters, kwargs),
             include=["documents", "metadatas", "distances"],
         )
-        return _parse_query_results(results)
+        return _parse_query_results(results, _chroma_score(collection))
 
     # -------------------------------------------------------------------------
     # Internal helpers
@@ -379,13 +383,24 @@ def _chunk_documents(
         yield docs[i : i + max_chunk_size]
 
 
-def _parse_query_results(results: Dict[str, Any]) -> List[Document]:
-    r"""Flatten ChromaDB's per-query-lists result shape into ``Document``\\s.
+def _chroma_score(
+    collection: chromadb.Collection,
+) -> Callable[[float | None], float | None]:
+    """Select the conversion once for all distances from this collection."""
+    config = collection.configuration
+    index = config.get("hnsw") or config.get("spann") or {}
+    space = index.get("space") or (collection.metadata or {}).get("hnsw:space", "l2")
+    if space == "l2":
+        return _reciprocal_of_one_plus
+    if space in ("cosine", "ip"):
+        return _one_minus
+    return _no_score
 
-    ChromaDB returns each field as ``List[List[...]]`` — one inner list per
-    query embedding. We always query with a single embedding, so we take
-    index ``[0]``. ``score`` carries ChromaDB's distance (smaller = closer).
-    """
+
+def _parse_query_results(
+    results: Dict[str, Any], to_score: Callable[[float | None], float | None]
+) -> List[Document]:
+    """Read the single query vector's hits in Chroma's returned order."""
     if not (results.get("documents") and results["documents"][0]):
         return []
 
@@ -402,8 +417,8 @@ def _parse_query_results(results: Dict[str, Any]) -> List[Document]:
         else [None] * len(contents)
     )
     return [
-        Document(id=rid, content=content, metadata=meta or {}, score=score)
-        for rid, content, meta, score in zip(
+        Document(id=rid, content=content, metadata=meta or {}, score=to_score(distance))
+        for rid, content, meta, distance in zip(
             ids,
             contents,
             metadatas,
