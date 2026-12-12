@@ -18,6 +18,9 @@
 
 package org.apache.flink.agents.api.chat.model.routing;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
+
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -29,6 +32,7 @@ import java.util.Map;
  * the agent plan as a language-neutral tag. There is no magic-string strategy dispatch — the
  * factory supplies the type.
  */
+@Experimental(since = ApiVersions.V1_0_0)
 public final class Strategies {
 
     private Strategies() {}

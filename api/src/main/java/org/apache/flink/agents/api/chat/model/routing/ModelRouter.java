@@ -18,6 +18,8 @@
 
 package org.apache.flink.agents.api.chat.model.routing;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceName;
 
@@ -45,6 +47,7 @@ import java.util.Map;
  * candidate is treated as abstain, with the rejected name kept in the routing event's metadata.
  * Declaration errors (a non-candidate default or rule target) fail at build time.
  */
+@Experimental(since = ApiVersions.V1_0_0)
 public final class ModelRouter {
 
     /** Descriptor key carrying the candidate model names. */

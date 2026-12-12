@@ -21,6 +21,9 @@ package org.apache.flink.agents.api.chat.messages;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
+import org.apache.flink.agents.api.annotation.Internal;
 
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -28,6 +31,7 @@ import java.util.Map;
 import java.util.Objects;
 
 /** Provider reasoning; never included in the ordinary text projection. */
+@Experimental(since = ApiVersions.V1_0_0)
 public final class ReasoningBlock extends ContentBlock {
     private static final String TYPE_FIELD = "type";
     private static final String TEXT_FIELD = "text";
@@ -64,6 +68,7 @@ public final class ReasoningBlock extends ContentBlock {
     }
 
     @Override
+    @Internal
     public Map<String, Object> sanitize() {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put(TYPE_FIELD, getType());

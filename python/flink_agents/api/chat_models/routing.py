@@ -23,18 +23,21 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from enum import Enum
 from types import MappingProxyType
-from typing import Any, Mapping, Sequence
+from typing import Annotated, Any, Mapping, Sequence
 from uuid import UUID
 
 from pydantic import BaseModel, Field, model_validator
 
+from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.chat_message import ChatMessage, MessageRole
 from flink_agents.api.chat_models.escalation import Escalation
 from flink_agents.api.resource import ResourceDescriptor, ResourceName
+from flink_agents.api.stability import Internal, experimental, internal
 
-RULE_PATTERN_FLAGS = re.IGNORECASE | re.ASCII
+RULE_PATTERN_FLAGS: Annotated[re.RegexFlag, Internal()] = re.IGNORECASE | re.ASCII
 
 
+@experimental(since=V1_0_0)
 class RoutingStrategyType(str, Enum):
     """Language-neutral strategy tags shared with Java."""
 
@@ -44,6 +47,7 @@ class RoutingStrategyType(str, Enum):
     DECISION_MODEL = "decision_model"
 
 
+@experimental(since=V1_0_0)
 @dataclass(frozen=True)
 class RoutingStrategy:
     """A strategy declaration; execution is owned by the plan layer."""
@@ -93,6 +97,7 @@ class RoutingStrategy:
                         raise ValueError(msg) from error
 
 
+@experimental(since=V1_0_0)
 class Strategies:
     """Factories for serializable routing strategies."""
 
@@ -117,6 +122,7 @@ class Strategies:
         return RoutingStrategy(RoutingStrategyType.CUSTOM, args or {}, path)
 
 
+@experimental(since=V1_0_0)
 @dataclass(frozen=True)
 class RoutingCandidate:
     """A named chat model and its optional routing description."""
@@ -125,6 +131,7 @@ class RoutingCandidate:
     description: str | None = None
 
 
+@experimental(since=V1_0_0)
 @dataclass(frozen=True)
 class RoutingDecision:
     """A selection, or an abstention when selected_model is None."""
@@ -154,6 +161,7 @@ class RoutingDecision:
         return self.selected_model is None
 
 
+@experimental(since=V1_0_0)
 @dataclass(frozen=True)
 class RoutingContext:
     """Snapshot passed to strategies, without model invocation capabilities."""
@@ -183,6 +191,7 @@ class RoutingContext:
         return next((m.text for m in self.messages if m.role == MessageRole.USER), "")
 
 
+@experimental(since=V1_0_0)
 class CustomRoutingExecutor(ABC):
     """Select a model; the framework invokes it and handles tools and retries."""
 
@@ -193,6 +202,7 @@ class CustomRoutingExecutor(ABC):
         """Return a selection or abstention."""
 
 
+@experimental(since=V1_0_0)
 class RouterDeclaration(BaseModel):
     """Model router descriptor arguments, checked against the declaration rules.
 
@@ -266,6 +276,7 @@ class RouterDeclaration(BaseModel):
         return self
 
 
+@experimental(since=V1_0_0)
 class ModelRouter:
     """Declares a model router; ``of(...)`` starts the descriptor builder.
 
@@ -275,6 +286,7 @@ class ModelRouter:
     agent plan, as the Java declaration does.
     """
 
+    @internal
     def __init__(self) -> None:
         """Not instantiable; use ``ModelRouter.of(...)``."""
         msg = (
@@ -289,6 +301,7 @@ class ModelRouter:
         return ModelRouterBuilder(list(candidates))
 
 
+@experimental(since=V1_0_0)
 class ModelRouterBuilder:
     """Build a serializable ModelRouter descriptor."""
 

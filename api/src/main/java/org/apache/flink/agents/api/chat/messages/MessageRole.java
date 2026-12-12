@@ -20,11 +20,14 @@ package org.apache.flink.agents.api.chat.messages;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonValue;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Stable;
 
 /**
  * Enumeration of message roles in a chat conversation. Each role represents a different participant
  * type in the conversation.
  */
+@Stable(since = ApiVersions.V1_0_0)
 public enum MessageRole {
 
     /** A message from an end-user or developer. */

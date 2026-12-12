@@ -18,11 +18,16 @@
 
 package org.apache.flink.agents.api.chat.model.routing;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
+import org.apache.flink.agents.api.annotation.Internal;
+
 /**
  * The language-neutral identity of a {@link RoutingStrategy}. Serialized into the agent plan as a
  * lower-case tag (e.g. {@code "llm_judge"}), so a non-Java runtime can dispatch to its own executor
  * for the same strategy without referencing Java class names.
  */
+@Experimental(since = ApiVersions.V1_0_0)
 public enum RoutingStrategyType {
 
     /** Built-in keyword/regex rules evaluated against the newest user message. */
@@ -50,6 +55,7 @@ public enum RoutingStrategyType {
     }
 
     /** Parses the plan-serialized form back into a type. */
+    @Internal
     public static RoutingStrategyType fromTag(String tag) {
         if (tag == null || tag.isEmpty()) {
             throw new IllegalArgumentException("Routing strategy type must be non-empty.");
