@@ -68,9 +68,7 @@ def _red_square_png() -> str:
 @pytest.mark.skipif(not _client_ready(), reason="OLLAMA_VISION_MODEL is not set")
 def test_image() -> None:
     """A base64 image is accepted."""
-    connection = OllamaChatModelConnection(
-        host="http://localhost:11434", request_timeout=120.0
-    )
+    connection = OllamaChatModelConnection(host="http://localhost:11434", timeout=120.0)
     response = connection.chat(
         [
             ChatMessage.user(

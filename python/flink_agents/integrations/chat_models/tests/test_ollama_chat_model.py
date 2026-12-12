@@ -46,9 +46,7 @@ client = pull_model(test_model)
     client is None, reason="Ollama client is not available or test model is missing"
 )
 def test_ollama_chat() -> None:
-    server = OllamaChatModelConnection(
-        host="http://localhost:11434", request_timeout=120.0
-    )
+    server = OllamaChatModelConnection(host="http://localhost:11434", timeout=120.0)
     response = server.chat(
         [ChatMessage.of(MessageRole.USER, "Hello!")], model=test_model
     )
@@ -82,9 +80,7 @@ def get_tool(name: str, type: ResourceType) -> FunctionTool:
     client is None, reason="Ollama client is not available or test model is missing"
 )
 def test_ollama_chat_with_tools() -> None:
-    connection = OllamaChatModelConnection(
-        host="http://localhost:11434", request_timeout=120.0
-    )
+    connection = OllamaChatModelConnection(host="http://localhost:11434", timeout=120.0)
 
     def get_resource(name: str, type: ResourceType) -> Resource:
         if type == ResourceType.TOOL:
@@ -136,9 +132,7 @@ def test_ollama_chat_with_output_schema() -> None:
     the server side, so the shape of the response is guaranteed while its values
     are not; asserting the values would depend on the model's accuracy.
     """
-    server = OllamaChatModelConnection(
-        host="http://localhost:11434", request_timeout=120.0
-    )
+    server = OllamaChatModelConnection(host="http://localhost:11434", timeout=120.0)
 
     response = server.chat(
         [

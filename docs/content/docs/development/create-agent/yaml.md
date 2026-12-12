@@ -287,7 +287,7 @@ Resource instance at runtime.
 | `name` | Required | Resource name (referenced by other resources or actions). |
 | `clazz` | Required | Either a built-in [alias](#class-aliases) (e.g. `ollama`, `openai`) or a fully-qualified class path. |
 | `type` | Optional | Implementation language: `python` or `java`. Defaults to `python` (see [Selecting the implementation language](#selecting-the-implementation-language)). |
-| *extras* | Depends on the selected implementation | Additional configuration for the selected implementation (e.g. `host`, `endpoint`, `model`, `request_timeout`). See its provider documentation for required fields and defaults. |
+| *extras* | Depends on the selected implementation | Additional configuration for the selected implementation (e.g. `host`, `endpoint`, `model`, `timeout`). See its provider documentation for required fields and defaults. |
 
 ```yaml
 chat_model_connections:
@@ -841,13 +841,13 @@ agents:
       - name: ollama_connection
         clazz: ollama
         host: http://localhost:11434
-        request_timeout: 240.0
+        timeout: 240.0
       # Java Ollama connection used by the creative chat model
       - name: ollama_connection_java
         clazz: ollama
         type: java
         host: http://localhost:11434
-        request_timeout: 240
+        timeout: 240
 
     chat_model_setups:
       - name: math_chat_model

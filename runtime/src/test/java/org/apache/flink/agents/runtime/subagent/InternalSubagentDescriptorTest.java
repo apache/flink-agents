@@ -41,7 +41,10 @@ class InternalSubagentDescriptorTest {
 
     private static final class ChatSetup extends BaseChatModelSetup {
         ChatSetup(ResourceContext context) {
-            super(new ResourceDescriptor("chat", Map.of("subagents", List.of("child"))), context);
+            super(
+                    new ResourceDescriptor(
+                            "chat", Map.of("connection", "test", "subagents", List.of("child"))),
+                    context);
         }
 
         @Override

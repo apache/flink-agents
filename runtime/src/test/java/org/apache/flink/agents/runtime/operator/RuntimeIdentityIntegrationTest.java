@@ -97,6 +97,7 @@ public class RuntimeIdentityIntegrationTest {
                     ResourceType.CHAT_MODEL,
                     ResourceDescriptor.Builder.newBuilder(
                                     ChatCallDeadlockTest.Model.class.getName())
+                            .addInitialArgument("connection", "test")
                             .build());
         } else {
             Agent child = new Agent();

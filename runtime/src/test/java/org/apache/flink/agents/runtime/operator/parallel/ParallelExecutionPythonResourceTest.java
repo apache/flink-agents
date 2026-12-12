@@ -188,7 +188,10 @@ class ParallelExecutionPythonResourceTest {
                 new PythonResourceProvider(
                         "model",
                         ResourceType.CHAT_MODEL,
-                        new PythonResourceDescriptor("test.module", "TestChatModel", Map.of()));
+                        new PythonResourceDescriptor(
+                                "test.module",
+                                "TestChatModel",
+                                Map.of("connection", "connection")));
         Resource connection =
                 new Resource() {
                     @Override
@@ -219,6 +222,7 @@ class ParallelExecutionPythonResourceTest {
                     providers, adapter, resourceCache);
 
             Map<String, Object> createArguments = new HashMap<>();
+            createArguments.put("connection", "connection");
             createArguments.put("resource_context", null);
             when(ownerInterpreter.invoke(
                             CREATE_RESOURCE, "test.module", "TestChatModel", createArguments))

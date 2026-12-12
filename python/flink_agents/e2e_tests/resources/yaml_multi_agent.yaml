@@ -39,7 +39,7 @@ chat_model_connections:
   - name: ollama_connection
     clazz: ollama
     host: http://localhost:11434
-    request_timeout: 240.0
+    timeout: 240.0
 
 actions:
   - name: process_chat_response

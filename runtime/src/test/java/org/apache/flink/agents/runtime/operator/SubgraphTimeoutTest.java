@@ -203,7 +203,9 @@ public class SubgraphTimeoutTest {
         parent.addResource(
                 "model",
                 ResourceType.CHAT_MODEL,
-                ResourceDescriptor.Builder.newBuilder(Model.class.getName()).build());
+                ResourceDescriptor.Builder.newBuilder(Model.class.getName())
+                        .addInitialArgument("connection", "test")
+                        .build());
         parent.addAction(
                 new String[] {InputEvent.EVENT_TYPE},
                 SubgraphTimeoutTest.class.getMethod("caller", Event.class, RunnerContext.class));

@@ -18,11 +18,13 @@
 import importlib
 from abc import ABC, abstractmethod
 from enum import Enum
-from typing import TYPE_CHECKING, Any, ClassVar, Dict, Literal, Type
+from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Dict, Literal, Type
 
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
+from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.resource_context import ResourceContext
+from flink_agents.api.stability import Stable
 
 if TYPE_CHECKING:
     from flink_agents.api.metric_group import MetricGroup
@@ -329,8 +331,12 @@ class ResourceName:
         AZURE_OPENAI_SETUP = "flink_agents.integrations.chat_models.azure.azure_openai_chat_model.AzureOpenAIChatModelSetup"
 
         # Ollama
-        OLLAMA_CONNECTION = "flink_agents.integrations.chat_models.ollama_chat_model.OllamaChatModelConnection"
-        OLLAMA_SETUP = "flink_agents.integrations.chat_models.ollama_chat_model.OllamaChatModelSetup"
+        OLLAMA_CONNECTION: Annotated[str, Stable(since=V1_0_0)] = (
+            "flink_agents.integrations.chat_models.ollama_chat_model.OllamaChatModelConnection"
+        )
+        OLLAMA_SETUP: Annotated[str, Stable(since=V1_0_0)] = (
+            "flink_agents.integrations.chat_models.ollama_chat_model.OllamaChatModelSetup"
+        )
 
         # OpenAI
         OPENAI_COMPLETIONS_CONNECTION = "flink_agents.integrations.chat_models.openai.openai_chat_model.OpenAIChatModelConnection"
@@ -364,8 +370,12 @@ class ResourceName:
             GEMINI_SETUP = "org.apache.flink.agents.integrations.chatmodels.gemini.GeminiChatModelSetup"
 
             # Ollama
-            OLLAMA_CONNECTION = "org.apache.flink.agents.integrations.chatmodels.ollama.OllamaChatModelConnection"
-            OLLAMA_SETUP = "org.apache.flink.agents.integrations.chatmodels.ollama.OllamaChatModelSetup"
+            OLLAMA_CONNECTION: Annotated[str, Stable(since=V1_0_0)] = (
+                "org.apache.flink.agents.integrations.chatmodels.ollama.OllamaChatModelConnection"
+            )
+            OLLAMA_SETUP: Annotated[str, Stable(since=V1_0_0)] = (
+                "org.apache.flink.agents.integrations.chatmodels.ollama.OllamaChatModelSetup"
+            )
 
             # OpenAI Completions
             OPENAI_COMPLETIONS_CONNECTION = "org.apache.flink.agents.integrations.chatmodels.openai.OpenAICompletionsConnection"

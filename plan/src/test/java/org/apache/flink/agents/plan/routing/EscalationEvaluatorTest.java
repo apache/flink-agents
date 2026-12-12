@@ -121,7 +121,7 @@ class EscalationEvaluatorTest {
     /** The answering candidate as the gate sees it: it has the lookup tool and no prompt. */
     static final class ToolingSetup extends BaseChatModelSetup {
         ToolingSetup() {
-            super(new ResourceDescriptor("fake", Map.of()), null);
+            super(new ResourceDescriptor("fake", Map.of("connection", "test")), null);
         }
 
         @Override

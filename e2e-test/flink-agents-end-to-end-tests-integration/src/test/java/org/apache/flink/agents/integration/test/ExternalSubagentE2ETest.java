@@ -351,6 +351,7 @@ public class ExternalSubagentE2ETest {
                     "model",
                     ResourceType.CHAT_MODEL,
                     ResourceDescriptor.Builder.newBuilder(ToolCallingModel.class.getName())
+                            .addInitialArgument("connection", "test")
                             .addInitialArgument(
                                     "tools", List.of("_subagent_deferred", "_subagent_async"))
                             .build());
@@ -368,7 +369,9 @@ public class ExternalSubagentE2ETest {
             agent.addResource(
                     "model",
                     ResourceType.CHAT_MODEL,
-                    ResourceDescriptor.Builder.newBuilder(Model.class.getName()).build());
+                    ResourceDescriptor.Builder.newBuilder(Model.class.getName())
+                            .addInitialArgument("connection", "test")
+                            .build());
             agent.addAction(
                     new String[] {InputEvent.EVENT_TYPE},
                     getClass().getMethod("mixed", Event.class, RunnerContext.class));

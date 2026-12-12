@@ -130,7 +130,7 @@ public class ChatModelActionRoutingTest {
         final List<List<ChatMessage>> structuredRequests = new ArrayList<>();
 
         FakeChatModel(Object... outcomes) {
-            super(new ResourceDescriptor("fake", Map.of()), null);
+            super(new ResourceDescriptor("fake", Map.of("connection", "test")), null);
             Collections.addAll(this.outcomes, outcomes);
         }
 

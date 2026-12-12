@@ -134,7 +134,7 @@ class BaseChatModelTest {
         chatModel =
                 new TestChatModel(
                         new ResourceDescriptor(
-                                TestChatModel.class.getName(), Collections.emptyMap()),
+                                TestChatModel.class.getName(), Map.of("connection", "test")),
                         null);
 
         // Create simple prompt
@@ -374,8 +374,12 @@ class BaseChatModelTest {
                     new ResourceDescriptor(
                             RecordingChatModelSetup.class.getName(),
                             strategy == null
-                                    ? Collections.emptyMap()
-                                    : Map.of("structured_output_strategy", strategy)),
+                                    ? Map.of("connection", "test")
+                                    : Map.of(
+                                            "connection",
+                                            "test",
+                                            "structured_output_strategy",
+                                            strategy)),
                     null);
             this.connection = connection;
             this.prompt = prompt;
@@ -940,18 +944,21 @@ class BaseChatModelTest {
     }
 
     @Test
-    @DisplayName("Structured-output strategy defaults to AUTO when the descriptor argument is null")
-    void testStructuredOutputStrategyDefaultsToAutoForNullArgument() {
-        // A descriptor argument present with a null value is indistinguishable from an
-        // absent one here, so it resolves to the same default rather than failing.
-        TestChatModel model =
-                new TestChatModel(
-                        new ResourceDescriptor(
-                                TestChatModel.class.getName(),
-                                Collections.singletonMap("structured_output_strategy", null)),
-                        null);
-
-        assertEquals(StructuredOutputStrategy.AUTO, model.getStructuredOutputStrategy());
+    @DisplayName("Structured-output strategy rejects an explicitly null descriptor argument")
+    void testStructuredOutputStrategyRejectsNullArgument() {
+        Map<String, Object> arguments = new HashMap<>();
+        arguments.put("connection", "test");
+        arguments.put("structured_output_strategy", null);
+        IllegalArgumentException error =
+                assertThrows(
+                        IllegalArgumentException.class,
+                        () ->
+                                new TestChatModel(
+                                        new ResourceDescriptor(
+                                                TestChatModel.class.getName(), arguments),
+                                        null));
+        assertTrue(error.getMessage().contains("structured_output_strategy"));
+        assertTrue(error.getMessage().contains("explicit null"));
     }
 
     @Test
@@ -961,7 +968,11 @@ class BaseChatModelTest {
                 new TestChatModel(
                         new ResourceDescriptor(
                                 TestChatModel.class.getName(),
-                                Map.of("structured_output_strategy", "native")),
+                                Map.of(
+                                        "connection",
+                                        "test",
+                                        "structured_output_strategy",
+                                        "native")),
                         null);
 
         assertEquals(StructuredOutputStrategy.NATIVE, model.getStructuredOutputStrategy());
@@ -973,7 +984,7 @@ class BaseChatModelTest {
         ResourceDescriptor descriptor =
                 new ResourceDescriptor(
                         TestChatModel.class.getName(),
-                        Map.of("structured_output_strategy", "bogus"));
+                        Map.of("connection", "test", "structured_output_strategy", "bogus"));
 
         assertThrows(IllegalArgumentException.class, () -> new TestChatModel(descriptor, null));
     }
@@ -983,7 +994,9 @@ class BaseChatModelTest {
     @DisplayName("A blank model is rejected when the setup is created")
     void testBlankModelRejected(String model) {
         ResourceDescriptor descriptor =
-                new ResourceDescriptor(TestChatModel.class.getName(), Map.of("model", model));
+                new ResourceDescriptor(
+                        TestChatModel.class.getName(),
+                        Map.of("connection", "test", "model", model));
 
         IllegalArgumentException error =
                 assertThrows(
@@ -997,7 +1010,7 @@ class BaseChatModelTest {
         TestChatModel setup =
                 new TestChatModel(
                         new ResourceDescriptor(
-                                TestChatModel.class.getName(), Collections.emptyMap()),
+                                TestChatModel.class.getName(), Map.of("connection", "test")),
                         null);
 
         assertNull(setup.getModel());

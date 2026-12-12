@@ -42,6 +42,7 @@ import org.apache.flink.agents.api.resource.ResourceType;
 import java.time.Duration;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Agent example that integrates an external Ollama chat model into Flink Agents.
@@ -73,7 +74,7 @@ public class ChatModelIntegrationAgent extends Agent {
         if (provider.equals("OLLAMA")) {
             return ResourceDescriptor.Builder.newBuilder(ResourceName.ChatModel.OLLAMA_CONNECTION)
                     .addInitialArgument("host", "http://localhost:11434")
-                    .addInitialArgument("request_timeout", 240)
+                    .addInitialArgument("timeout", 240)
                     .build();
         } else if (provider.equals("OPENAI")) {
             String apiKey = System.getenv().get("OPENAI_API_KEY");
@@ -117,6 +118,8 @@ public class ChatModelIntegrationAgent extends Agent {
                     .addInitialArgument("connection", "chatModelConnection")
                     .addInitialArgument("model", OLLAMA_MODEL)
                     .addInitialArgument("think", false)
+                    .addInitialArgument("keep_alive", "5m")
+                    .addInitialArgument("additional_kwargs", Map.of("seed", 42))
                     .addInitialArgument(
                             "tools",
                             List.of("calculateBMI", "convertTemperature", "createRandomNumber"))

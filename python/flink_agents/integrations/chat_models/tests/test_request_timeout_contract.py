@@ -15,9 +15,9 @@
 #  See the License for the specific language governing permissions and
 # limitations under the License.
 #################################################################################
-"""Chat model connections take a numeric ``request_timeout`` or none at all.
+"""Chat model connections take a numeric timeout or none at all.
 
-An omitted ``request_timeout`` uses the connection's default. ``None`` is
+An omitted timeout uses the connection's default. ``None`` is
 rejected instead of being mapped to the default, because ``None`` means "no
 timeout" to HTTP clients such as HTTPX. Building a connection contacts no
 service.
@@ -39,7 +39,7 @@ CONNECTIONS: Dict[str, Tuple[Type[BaseChatModelConnection], Dict[str, Any], floa
     "Ollama": (
         ollama_chat_model.OllamaChatModelConnection,
         {"host": "http://localhost:11434"},
-        ollama_chat_model.DEFAULT_REQUEST_TIMEOUT,
+        ollama_chat_model.DEFAULT_TIMEOUT,
     ),
     "DashScope": (
         dashscope_chat_model.DashScopeChatModelConnection,
@@ -54,7 +54,8 @@ def test_omitted_request_timeout_uses_the_default(provider: str) -> None:
     """Omitting request_timeout keeps the connection's default."""
     cls, kwargs, default = CONNECTIONS[provider]
 
-    assert cls(**kwargs).request_timeout == default
+    key = "timeout" if provider == "Ollama" else "request_timeout"
+    assert getattr(cls(**kwargs), key) == default
 
 
 @pytest.mark.parametrize("provider", list(CONNECTIONS))
@@ -62,7 +63,8 @@ def test_numeric_request_timeout_is_used(provider: str) -> None:
     """A numeric request_timeout is used as given."""
     cls, kwargs, _ = CONNECTIONS[provider]
 
-    assert cls(request_timeout=2.5, **kwargs).request_timeout == 2.5
+    key = "timeout" if provider == "Ollama" else "request_timeout"
+    assert getattr(cls(**{key: 2.5}, **kwargs), key) == 2.5
 
 
 @pytest.mark.parametrize("provider", list(CONNECTIONS))
@@ -70,8 +72,9 @@ def test_none_request_timeout_rejected(provider: str) -> None:
     """None is a validation error, not a second way to select the default."""
     cls, kwargs, _ = CONNECTIONS[provider]
 
-    with pytest.raises(ValidationError, match="request_timeout"):
-        cls(request_timeout=None, **kwargs)
+    key = "timeout" if provider == "Ollama" else "request_timeout"
+    with pytest.raises(ValidationError, match=key):
+        cls(**{key: None}, **kwargs)
 
 
 def test_ollama_requires_nonempty_host() -> None:
@@ -83,17 +86,17 @@ def test_ollama_requires_nonempty_host() -> None:
 
 
 def test_ollama_rejects_unknown_timeout_key() -> None:
-    with pytest.raises(ValidationError, match="requestTimeout"):
+    with pytest.raises(ValidationError, match="request_timeout"):
         ollama_chat_model.OllamaChatModelConnection(
-            host="http://localhost:11434", requestTimeout=5
+            host="http://localhost:11434", request_timeout=5
         )
 
 
 @pytest.mark.parametrize("value", [False, True, 0, -1, float("inf"), float("nan")])
 def test_ollama_rejects_invalid_timeout(value: bool | int | float) -> None:
-    with pytest.raises(ValidationError, match="request_timeout"):
+    with pytest.raises(ValidationError, match="timeout"):
         ollama_chat_model.OllamaChatModelConnection(
-            host="http://localhost:11434", request_timeout=value
+            host="http://localhost:11434", timeout=value
         )
 
 
@@ -102,7 +105,7 @@ def test_ollama_rejects_invalid_timeout(value: bool | int | float) -> None:
     [
         ({"host": "http://localhost:11434"}, "http://localhost:11434", 60.0),
         (
-            {"host": "http://ollama:11434", "request_timeout": 0.5},
+            {"host": "http://ollama:11434", "timeout": 0.5},
             "http://ollama:11434",
             0.5,
         ),

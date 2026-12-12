@@ -73,6 +73,7 @@ public class PythonChatModelSetupTest {
     @BeforeEach
     void setUp() throws Exception {
         mocks = MockitoAnnotations.openMocks(this);
+        when(mockDescriptor.getInitialArguments()).thenReturn(Map.of("connection", "test"));
         pythonChatModelSetup =
                 new PythonChatModelSetup(
                         mockAdapter, mockChatModelSetup, mockDescriptor, mockGetResource);
@@ -178,7 +179,7 @@ public class PythonChatModelSetupTest {
                 mockChatModelSetup,
                 new ResourceDescriptor(
                         PythonChatModelSetup.class.getName(),
-                        Map.of("structured_output_strategy", strategy)),
+                        Map.of("connection", "test", "structured_output_strategy", strategy)),
                 mockGetResource);
     }
 
@@ -330,6 +331,8 @@ public class PythonChatModelSetupTest {
                 new ResourceDescriptor(
                         "flink_agents.integrations.chat_models.ollama.OllamaChatModelSetup",
                         Map.of(
+                                "connection",
+                                "test",
                                 "skills_sources",
                                 List.of(
                                         new SkillSourceSpec(
@@ -352,6 +355,8 @@ public class PythonChatModelSetupTest {
                 new ResourceDescriptor(
                         "flink_agents.integrations.chat_models.ollama.OllamaChatModelSetup",
                         Map.of(
+                                "connection",
+                                "test",
                                 "skills",
                                 List.of("explicit"),
                                 "skills_sources",

@@ -251,6 +251,7 @@ public class ChatCallTest {
                 "model",
                 ResourceType.CHAT_MODEL,
                 ResourceDescriptor.Builder.newBuilder(Model.class.getName())
+                        .addInitialArgument("connection", "test")
                         .addInitialArgument("tools", List.of("echo"))
                         .build());
         agent.addResource(
@@ -366,7 +367,9 @@ public class ChatCallTest {
         child.addResource(
                 "model",
                 ResourceType.CHAT_MODEL,
-                ResourceDescriptor.Builder.newBuilder(Model.class.getName()).build());
+                ResourceDescriptor.Builder.newBuilder(Model.class.getName())
+                        .addInitialArgument("connection", "test")
+                        .build());
         child.addAction(
                 new String[] {InputEvent.EVENT_TYPE},
                 ChatCallTest.class.getMethod("caller", Event.class, RunnerContext.class));
@@ -384,7 +387,9 @@ public class ChatCallTest {
     void chatInsideSubagentUsesLocalModelsOrRoutersBeforeInheritedResources(String scenario)
             throws Exception {
         ResourceDescriptor model =
-                ResourceDescriptor.Builder.newBuilder(Model.class.getName()).build();
+                ResourceDescriptor.Builder.newBuilder(Model.class.getName())
+                        .addInitialArgument("connection", "test")
+                        .build();
         ResourceDescriptor router =
                 ModelRouter.of("candidate").strategy(Strategies.rules(Map.of())).build();
         Agent child = new Agent();
@@ -399,7 +404,9 @@ public class ChatCallTest {
             parent.addResource(
                     "model",
                     ResourceType.CHAT_MODEL,
-                    ResourceDescriptor.Builder.newBuilder(UnusableModel.class.getName()).build());
+                    ResourceDescriptor.Builder.newBuilder(UnusableModel.class.getName())
+                            .addInitialArgument("connection", "test")
+                            .build());
             child.addResource("model", ResourceType.MODEL_ROUTER, router);
             child.addResource("candidate", ResourceType.CHAT_MODEL, model);
         } else {
@@ -547,6 +554,7 @@ public class ChatCallTest {
                 "model",
                 ResourceType.CHAT_MODEL,
                 ResourceDescriptor.Builder.newBuilder(Model.class.getName())
+                        .addInitialArgument("connection", "test")
                         .addInitialArgument("tools", List.of("echo"))
                         .build());
         child.addResource(
