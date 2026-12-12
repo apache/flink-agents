@@ -18,9 +18,12 @@
 
 package org.apache.flink.agents.api.logger;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
 import org.apache.flink.agents.api.trace.TraceRecord;
 
 /** Writes {@link TraceRecord} instances to an output backend. */
+@Experimental(since = ApiVersions.V1_0_0)
 public interface TraceLogger extends AutoCloseable {
 
     /**

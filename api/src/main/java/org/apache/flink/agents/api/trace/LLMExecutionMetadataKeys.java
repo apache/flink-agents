@@ -17,7 +17,11 @@
  */
 package org.apache.flink.agents.api.trace;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
+
 /** Shared field names for metadata reported with an LLM request. */
+@Experimental(since = ApiVersions.V1_0_0)
 public final class LLMExecutionMetadataKeys {
 
     public static final String MODEL = "model";

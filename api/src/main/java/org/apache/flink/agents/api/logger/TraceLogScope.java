@@ -18,9 +18,13 @@
 
 package org.apache.flink.agents.api.logger;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Stable;
+
 import java.util.Locale;
 
 /** Preset scopes for trace log recording targets. */
+@Stable(since = ApiVersions.V1_0_0)
 public enum TraceLogScope {
 
     /** Select Events; equivalent to {@code entityType: event} without {@code entityName}. */

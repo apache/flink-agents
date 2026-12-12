@@ -18,6 +18,11 @@
 #################################################################################
 
 
+from flink_agents.api.api_versions import V1_0_0
+from flink_agents.api.stability import experimental
+
+
+@experimental(since=V1_0_0)
 class ToolExecutionMetadataKeys:
     """Shared field names for metadata reported with a Tool or Subagent call."""
 

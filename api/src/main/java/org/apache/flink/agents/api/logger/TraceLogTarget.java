@@ -18,9 +18,11 @@
 
 package org.apache.flink.agents.api.logger;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Internal;
+import org.apache.flink.agents.api.annotation.Stable;
 import org.apache.flink.agents.api.trace.ExecutionReporter;
 import org.apache.flink.agents.api.trace.TraceContext;
-import org.apache.flink.annotation.Internal;
 
 import javax.annotation.Nullable;
 
@@ -41,6 +43,7 @@ import java.util.Set;
  * <p>Use these targets with {@link
  * org.apache.flink.agents.api.configuration.AgentConfigOptions#TRACE_LOG_TARGETS}.
  */
+@Stable(since = ApiVersions.V1_0_0)
 public final class TraceLogTarget {
     private static final Set<String> TARGET_FIELDS = Set.of("scope", "level");
     private static final Set<String> SCOPE_FIELDS = Set.of("entityType", "entityName");

@@ -21,10 +21,12 @@ package org.apache.flink.agents.api.trace;
 import com.fasterxml.jackson.core.JsonGenerator;
 import com.fasterxml.jackson.databind.JsonSerializer;
 import com.fasterxml.jackson.databind.SerializerProvider;
+import org.apache.flink.agents.api.annotation.Internal;
 
 import java.io.IOException;
 
 /** Writes TraceRecord JSON with flattened context fields. */
+@Internal
 final class TraceRecordJsonSerializer extends JsonSerializer<TraceRecord> {
     static final int SCHEMA_VERSION = 1;
 

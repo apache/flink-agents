@@ -18,6 +18,9 @@
 
 package org.apache.flink.agents.api.logger;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
+
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
@@ -51,6 +54,7 @@ import java.util.function.Function;
  * @see TraceLoggerConfig
  * @see LoggerType
  */
+@Experimental(since = ApiVersions.V1_0_0)
 public final class TraceLoggerFactory {
 
     /** Thread-safe registry of factory functions keyed by {@link LoggerType}. */
