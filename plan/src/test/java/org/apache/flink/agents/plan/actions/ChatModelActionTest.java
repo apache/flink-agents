@@ -34,9 +34,13 @@ import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.api.java.typeutils.RowTypeInfo;
 import org.apache.flink.types.Row;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -128,47 +132,22 @@ class ChatModelActionTest {
         return mock(RunnerContext.class, withSettings().extraInterfaces(ExecutionReporter.class));
     }
 
-    @Test
-    void testCleanLlmResponseWithJsonBlock() {
-        String input = "```json\n{\"key\": \"value\"}\n```";
-        String expected = "{\"key\": \"value\"}";
-        assertEquals(expected, ChatModelAction.cleanLlmResponse(input));
+    static Stream<Arguments> responses() {
+        String json = "{\"key\": \"value\"}";
+        String multiline = "{\n  \"key\": \"value\"\n}";
+        String embedded = "Here is the json: ```json " + json + " ```";
+        return Stream.of(
+                Arguments.of("```json\n" + json + "\n```", json),
+                Arguments.of("```\n" + json + "\n```", json),
+                Arguments.of("  ```json\n" + json + "\n```  ", json),
+                Arguments.of(json, json),
+                Arguments.of(embedded, embedded),
+                Arguments.of("```json\n" + multiline + "\n```", multiline));
     }
 
-    @Test
-    void testCleanLlmResponseWithGenericCodeBlock() {
-        String input = "```\n{\"key\": \"value\"}\n```";
-        String expected = "{\"key\": \"value\"}";
-        assertEquals(expected, ChatModelAction.cleanLlmResponse(input));
-    }
-
-    @Test
-    void testCleanLlmResponseWithWhitespace() {
-        String input = "  ```json\n{\"key\": \"value\"}\n```  ";
-        String expected = "{\"key\": \"value\"}";
-        assertEquals(expected, ChatModelAction.cleanLlmResponse(input));
-    }
-
-    @Test
-    void testCleanLlmResponseWithoutBlock() {
-        String input = "{\"key\": \"value\"}";
-        String expected = "{\"key\": \"value\"}";
-        assertEquals(expected, ChatModelAction.cleanLlmResponse(input));
-    }
-
-    @Test
-    void testCleanLlmResponseWithTextAround() {
-        // Current implementation uses replaceAll with ^ and $ anchors,
-        // so it only matches if the whole (trimmed) string is a code block.
-        String input = "Here is the json: ```json {\"key\": \"value\"} ```";
-        String expected = "Here is the json: ```json {\"key\": \"value\"} ```";
-        assertEquals(expected, ChatModelAction.cleanLlmResponse(input));
-    }
-
-    @Test
-    void testCleanLlmResponseWithMultipleLinesInBlock() {
-        String input = "```json\n{\n  \"key\": \"value\"\n}\n```";
-        String expected = "{\n  \"key\": \"value\"\n}";
+    @ParameterizedTest
+    @MethodSource("responses")
+    void cleanLlmResponse(String input, String expected) {
         assertEquals(expected, ChatModelAction.cleanLlmResponse(input));
     }
 

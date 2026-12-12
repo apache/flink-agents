@@ -40,39 +40,26 @@ class MockRunnerContext:
         return self._memory
 
 
-def test_store_event_attachments() -> None:
+@pytest.mark.parametrize(
+    "payload", [{"value": "original"}, b"\xff\x00", None], ids=["dict", "bytes", "null"]
+)
+def test_attachment_round_trip(payload: object) -> None:
     sensory_memory = LocalMemoryObject(MemoryType.SENSORY, {})
     ctx = MockRunnerContext(sensory_memory)
-    event_id = uuid.uuid4()
-    payload = {"value": "original"}
-    event = Event.model_construct(
-        id=event_id,
-        type="AttachmentStep",
-        attributes={},
-        attachments={"payload": payload},
-    )
+    event = Event(type="AttachmentStep")
+    event.set_attachment("payload", payload)
 
     store_event_attachments(event, ctx)
 
-    attachment = event.get_attachment("payload")
-    assert isinstance(attachment, MemoryRef)
-    assert attachment.path == build_attachment_path(event_id, "payload")
-    assert sensory_memory.get(attachment) == payload
-
-
-def test_store_offloads_non_utf8_bytes_from_regular_event() -> None:
-    """Test that raw bytes are offloaded before JSON serialization is required."""
-    sensory_memory = LocalMemoryObject(MemoryType.SENSORY, {})
-    ctx = MockRunnerContext(sensory_memory)
-    payload = b"\xff\x00"
-    event = Event(type="AttachmentStep", attachments={"payload": payload})
-
-    store_event_attachments(event, ctx)
-
-    attachment = event.get_attachment("payload")
-    assert isinstance(attachment, MemoryRef)
-    assert sensory_memory.get(attachment) == payload
+    reference = event.attachments["payload"]
+    assert isinstance(reference, MemoryRef)
+    assert reference.path == build_attachment_path(event.id, "payload")
+    assert sensory_memory.is_exist(reference.path)
+    assert sensory_memory.get(reference) == payload
     event.model_dump_json()
+
+    load_event_attachments(event, ctx)
+    assert event.attachments == {"payload": payload}
 
 
 def test_store_rejects_non_sensory_memory_references() -> None:
@@ -96,55 +83,15 @@ def test_store_rejects_non_sensory_memory_references() -> None:
 def test_store_rejects_output_event_attachments_before_storing_them() -> None:
     sensory_memory = LocalMemoryObject(MemoryType.SENSORY, {})
     ctx = MockRunnerContext(sensory_memory)
-    event_id = uuid.uuid4()
-    attachments = {"zeta": {"value": 2}, "alpha": {"value": 1}}
-    event = Event.model_construct(
-        id=event_id,
-        type=OutputEvent.EVENT_TYPE,
-        attributes={"output": "result"},
-        attachments=dict(attachments),
-    )
+    event = OutputEvent(output="result")
+    event.set_attachment("payload", {"value": 1})
 
     with pytest.raises(EventAttachmentError) as exc_info:
         store_event_attachments(event, ctx)
 
     message = str(exc_info.value)
     assert message.startswith("Output events cannot carry attachments:")
-
-
-def test_load_event_attachments() -> None:
-    sensory_memory = LocalMemoryObject(MemoryType.SENSORY, {})
-    ctx = MockRunnerContext(sensory_memory)
-    event_id = uuid.uuid4()
-    payload = {"value": "original"}
-    reference = sensory_memory.set(build_attachment_path(event_id, "payload"), payload)
-    event = Event.model_construct(
-        id=event_id,
-        type="AttachmentStep",
-        attributes={},
-        attachments={"payload": reference},
-    )
-
-    load_event_attachments(event, ctx)
-
-    assert event.get_attachment("payload") == payload
-
-
-def test_load_preserves_none_event_attachment() -> None:
-    sensory_memory = LocalMemoryObject(MemoryType.SENSORY, {})
-    ctx = MockRunnerContext(sensory_memory)
-    event_id = uuid.uuid4()
-    reference = sensory_memory.set(build_attachment_path(event_id, "payload"), None)
-    event = Event.model_construct(
-        id=event_id,
-        type="AttachmentStep",
-        attributes={},
-        attachments={"payload": reference},
-    )
-
-    load_event_attachments(event, ctx)
-
-    assert event.get_attachment("payload") is None
+    assert not sensory_memory.is_exist(build_attachment_path(event.id, "payload"))
 
 
 def test_load_rejects_missing_event_attachment() -> None:

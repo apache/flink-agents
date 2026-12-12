@@ -107,34 +107,20 @@ def test_delete_collection_removes_from_cache(tmp_path) -> None:
 # Read paths must not silently materialize a collection
 # ---------------------------------------------------------------------------
 @pytest.mark.integration
-def test_get_on_missing_raises_and_does_not_create(tmp_path) -> None:
+@pytest.mark.parametrize(
+    ("method", "kwargs"),
+    [
+        ("get", {"ids": "x"}),
+        ("delete", {"ids": "x"}),
+        ("_query_embedding", {"embedding": [0.1] * 8, "limit": 5}),
+        ("update", {"documents": _doc("x")}),
+    ],
+    ids=["get", "delete", "query", "update"],
+)
+def test_missing_collection_is_not_created(tmp_path, method, kwargs) -> None:
     vs = _make_store(tmp_path)
     with pytest.raises(ValueError):
-        vs.get(ids="x", collection_name="nope")
-    assert "nope" not in vs._stores
-
-
-@pytest.mark.integration
-def test_delete_on_missing_raises_and_does_not_create(tmp_path) -> None:
-    vs = _make_store(tmp_path)
-    with pytest.raises(ValueError):
-        vs.delete(ids="x", collection_name="nope")
-    assert "nope" not in vs._stores
-
-
-@pytest.mark.integration
-def test_query_on_missing_raises_and_does_not_create(tmp_path) -> None:
-    vs = _make_store(tmp_path)
-    with pytest.raises(ValueError):
-        vs._query_embedding(embedding=[0.1] * 8, limit=5, collection_name="nope")
-    assert "nope" not in vs._stores
-
-
-@pytest.mark.integration
-def test_update_on_missing_raises_and_does_not_create(tmp_path) -> None:
-    vs = _make_store(tmp_path)
-    with pytest.raises(ValueError):
-        vs.update(documents=_doc("x"), collection_name="nope")
+        getattr(vs, method)(collection_name="nope", **kwargs)
     assert "nope" not in vs._stores
 
 
@@ -179,14 +165,14 @@ def test_add_and_get_by_ids(tmp_path) -> None:
 
 
 @pytest.mark.integration
-def test_add_and_get_without_ids_returns_all(tmp_path) -> None:
+def test_get_limits_without_ids(tmp_path) -> None:
     vs = _make_store(tmp_path)
-    vs.add(
-        documents=[_doc("a", "alpha"), _doc("b", "beta")],
-        collection_name="getall",
-    )
-    got = vs.get(collection_name="getall")
-    assert {d.id for d in got} == {"a", "b"}
+    docs = [_doc(f"d{i}", f"c{i}") for i in range(101)]
+    vs.add(documents=docs, collection_name="getall")
+    assert len(vs.get(collection_name="getall")) == 100
+    assert len(vs.get(collection_name="getall", limit=2)) == 2
+    got = vs.get(collection_name="getall", limit=None)
+    assert {d.id for d in got} == {d.id for d in docs}
 
 
 @pytest.mark.integration
@@ -195,9 +181,7 @@ def test_get_skips_missing_ids(tmp_path) -> None:
     vs.add(documents=[_doc("found", "value")], collection_name="missing_ids")
 
     assert vs.get(ids="missing", collection_name="missing_ids") == []
-    got = vs.get(
-        ids=["missing", "found", "missing"], collection_name="missing_ids"
-    )
+    got = vs.get(ids=["missing", "found", "missing"], collection_name="missing_ids")
     assert [doc.id for doc in got] == ["found"]
     assert got[0].content == "value"
 
@@ -215,28 +199,6 @@ def test_get_propagates_chroma_read_errors(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(type(store.collection), "get", fail_get)
     with pytest.raises(RuntimeError, match="Storage unavailable"):
         vs.get(ids="id", collection_name="read_errors")
-
-
-@pytest.mark.integration
-def test_get_respects_explicit_limit(tmp_path) -> None:
-    vs = _make_store(tmp_path)
-    vs.add(
-        documents=[_doc(f"d{i}", f"c{i}") for i in range(5)],
-        collection_name="limit_col",
-    )
-    got = vs.get(collection_name="limit_col", limit=2)
-    assert len(got) == 2
-
-
-@pytest.mark.integration
-def test_get_unbounded_when_limit_is_none(tmp_path) -> None:
-    vs = _make_store(tmp_path)
-    vs.add(
-        documents=[_doc(f"d{i}", f"c{i}") for i in range(5)],
-        collection_name="unbounded_col",
-    )
-    got = vs.get(collection_name="unbounded_col", limit=None)
-    assert len(got) == 5
 
 
 @pytest.mark.integration

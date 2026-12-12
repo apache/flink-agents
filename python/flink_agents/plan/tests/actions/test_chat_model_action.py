@@ -19,6 +19,7 @@ import asyncio
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
+import pytest
 from pydantic import BaseModel
 from pyflink.common.typeinfo import BasicTypeInfo, RowTypeInfo
 
@@ -89,55 +90,30 @@ def test_structured_output_preserves_original_blocks():
     assert parsed == _Result(result=42)
 
 
-def test_clean_llm_response_with_json_block():
-    input_str = '```json\n{"key": "value"}\n```'
-    expected = '{"key": "value"}'
-    assert _clean_llm_response(input_str) == expected
+@pytest.mark.parametrize(
+    ("response", "expected"),
+    [
+        ('```json\n{"key": "value"}\n```', '{"key": "value"}'),
+        ('```\n{"key": "value"}\n```', '{"key": "value"}'),
+        ('  ```json\n{"key": "value"}\n```  ', '{"key": "value"}'),
+        ('{"key": "value"}', '{"key": "value"}'),
+        (
+            'Here is the json: ```json {"key": "value"} ```',
+            'Here is the json: ```json {"key": "value"} ```',
+        ),
+        ('```json\n{\n  "key": "value"\n}\n```', '{\n  "key": "value"\n}'),
+    ],
+)
+def test_clean_llm_response(response: str, expected: str) -> None:
+    assert _clean_llm_response(response) == expected
 
 
-def test_clean_llm_response_with_generic_code_block():
-    input_str = '```\n{"key": "value"}\n```'
-    expected = '{"key": "value"}'
-    assert _clean_llm_response(input_str) == expected
-
-
-def test_clean_llm_response_with_whitespace():
-    input_str = '  ```json\n{"key": "value"}\n```  '
-    expected = '{"key": "value"}'
-    assert _clean_llm_response(input_str) == expected
-
-
-def test_clean_llm_response_without_block():
-    input_str = '{"key": "value"}'
-    expected = '{"key": "value"}'
-    assert _clean_llm_response(input_str) == expected
-
-
-def test_clean_llm_response_with_text_around():
-    input_str = 'Here is the json: ```json {"key": "value"} ```'
-    expected = 'Here is the json: ```json {"key": "value"} ```'
-    assert _clean_llm_response(input_str) == expected
-
-
-def test_clean_llm_response_with_multiple_lines_in_block():
-    input_str = '```json\n{\n  "key": "value"\n}\n```'
-    expected = '{\n  "key": "value"\n}'
-    assert _clean_llm_response(input_str) == expected
-
-
-def test_update_tool_call_context_stores_primitive_only():
-    mem = _memory()
-    initial = [ChatMessage.of(MessageRole.USER, "hi")]
-    added = [ChatMessage.of(MessageRole.ASSISTANT, "hello")]
-    _update_tool_call_context(mem, uuid4(), initial, added)
-    _assert_primitive(mem.get(_TOOL_CALL_CONTEXT))
-
-
-def test_update_tool_call_context_returns_chat_messages():
+def test_update_tool_call_context_stores_primitives_and_returns_messages():
     mem = _memory()
     initial = [ChatMessage.of(MessageRole.USER, "hi")]
     added = [ChatMessage.of(MessageRole.ASSISTANT, "hello")]
     result = _update_tool_call_context(mem, uuid4(), initial, added)
+    _assert_primitive(mem.get(_TOOL_CALL_CONTEXT))
     assert all(isinstance(message, ChatMessage) for message in result)
     assert [(m.role, m.text) for m in result] == [
         (MessageRole.USER, "hi"),
