@@ -1,3 +1,4 @@
+#!/usr/bin/env bash
 #    Licensed to the Apache Software Foundation (ASF) under one
 #   or more contributor license agreements.  See the NOTICE file
 #   distributed with this work for additional information
@@ -16,6 +17,17 @@
 #
 
 DEFAULT_FLINK_VERSION="2.3"
+
+function require_jar {
+  local module="flink-agents-end-to-end-tests-$1"
+  local classifier="${2:-}"
+  local jars=("$project_root/e2e-test/$module/target/$module-"*"$classifier.jar")
+  if [[ ${#jars[@]} -ne 1 || ! -s "${jars[0]}" ]]; then
+    echo "Expected one non-empty $module JAR in target/. Run tools/build.sh first." >&2
+    return 1
+  fi
+  echo "${jars[0]}"
+}
 
 function run_test {
   local description="$1"
@@ -96,31 +108,24 @@ function run_resource_name_consistency_check {
 export TOTAL=0
 export PASSED=0
 
-if ! compgen -G "e2e-test/flink-agents-end-to-end-tests-agent-plan-compatibility/target/flink-agents-*.jar" >/dev/null ||
-   ! compgen -G "e2e-test/flink-agents-end-to-end-tests-resource-cross-language/target/*-tests.jar" >/dev/null; then
-  echo "Build flink-agents before run e2e tests."
-  bash tools/build.sh
+project_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)" || exit 1
+cd "$project_root" || exit 1
+
+if [[ $# -eq 0 ]]; then
+  bash tools/build.sh || exit 1
+elif [[ $# -ne 1 || "$1" != "--skip-build" ]]; then
+  echo "Usage: $0 [--skip-build]" >&2
+  exit 2
 fi
 
-# Ensure Python environment is properly set up with uv
-if [[ ! -d "python" ]]; then
-  echo "Error: Python directory does not exist. Please ensure the project structure is correct."
+jar_path=$(require_jar agent-plan-compatibility) || exit 1
+require_jar resource-cross-language -tests >/dev/null || exit 1
+
+python_dir="$project_root/python"
+if [[ ! -x "$python_dir/.venv/bin/python" ]]; then
+  echo "Missing Python virtual environment. Run tools/build.sh first." >&2
   exit 1
 fi
-
-cd python
-if [[ ! -f "uv.lock" ]]; then
-  echo "Python dependencies not installed. Running build.sh..."
-  cd ..
-  bash tools/build.sh
-  if [[ ! -d "python" ]]; then
-    echo "Error: Python directory still does not exist after build. Exiting."
-    exit 1
-  fi
-  cd python
-fi
-
-cd ..
 
 if command -v uv >/dev/null 2>&1; then
   UV=(uv)
@@ -131,6 +136,9 @@ else
   exit 1
 fi
 
+cd "$python_dir" || exit 1
+"${UV[@]}" pip install --python .venv "apache-flink~=${DEFAULT_FLINK_VERSION}.0" || exit 1
+
 # Create temporary directory with better cross-platform compatibility
 if command -v mktemp >/dev/null 2>&1; then
   tempdir=$(mktemp -d)
@@ -140,30 +148,6 @@ else
   mkdir -p "$tempdir"
 fi
 echo "tmpdir：$tempdir"
-
-# Get absolute paths to avoid relative path issues
-script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-project_root="$(cd "$script_dir/.." && pwd)"
-
-# Find jar file more robustly
-jar_files=("$project_root"/e2e-test/flink-agents-end-to-end-tests-agent-plan-compatibility/target/flink-agents-end-to-end-tests-agent-plan-compatibility-*.jar)
-if [[ ${#jar_files[@]} -eq 0 ]] || [[ ! -f "${jar_files[0]}" ]]; then
-  echo "Error: Could not find jar file in e2e-test/agent-plan-compatibility-test/target/"
-  exit 1
-fi
-jar_path="${jar_files[0]}"
-
-python_dir="$project_root/python"
-
-# Verify python directory exists before running tests
-if [[ ! -d "$python_dir" ]]; then
-  echo "Error: Python directory '$python_dir' does not exist. Skipping tests."
-  printf "\n0/2 bash e2e-tests passed (skipped due to missing python directory)\n"
-  exit 1
-fi
-
-cd "$python_dir"
-"${UV[@]}" pip install --python .venv apache-flink~=${DEFAULT_FLINK_VERSION}.0
 
 export JVM_ARGS="${JVM_ARGS} --add-exports java.base/jdk.internal.vm=ALL-UNNAMED"
 

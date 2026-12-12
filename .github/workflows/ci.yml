@@ -521,7 +521,7 @@ jobs:
         run: |
           export ES_HOST="http://localhost:9200"
           export MILVUS_URI="http://localhost:19530"
-          tools/e2e.sh
+          tools/e2e.sh --skip-build
       - name: Stop Milvus
         if: always()
         run: docker compose -f tools/docker/milvus/docker-compose.yml down -v
