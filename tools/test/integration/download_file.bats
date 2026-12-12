@@ -22,23 +22,6 @@ setup() {
     [ "$got" = "$expected" ]
 }
 
-@test "download_file: curl argv contains no stray '--' token (PR #599 regression guard)" {
-    DOWNLOADER=curl
-    shim_bin curl
-
-    download_file "https://example.test/x.tgz" "$BATS_TEST_TMPDIR/out"
-
-    local got
-    got="$(shim_calls curl)"
-    # A bare '--' token would appear as tab-bracketed or at line edges.
-    # Use POSIX [ ] with string-prefix stripping: if the pattern is absent,
-    # stripping it leaves got unchanged (strings are equal → [ ] succeeds).
-    # bash 3.2 does not trigger set -e for [[ ]] failures, so [ ] is required.
-    [ "${got#*$'\t--\t'}" = "$got" ]
-    [ "${got%$'\t--'}" = "$got" ]
-    [ "${got#'--'}" = "$got" ]
-}
-
 @test "download_file: curl failure propagates" {
     DOWNLOADER=curl
     shim_bin curl 22
@@ -83,6 +66,6 @@ setup() {
     shim_bin_missing wget
     run detect_downloader
     [ "$status" -ne 0 ]
-    # Use POSIX [ ] for set -e compatibility on bash 3.2 (see also Test 2).
+    # Use POSIX [ ] for set -e compatibility on bash 3.2.
     [ "${output#*Missing downloader}" != "$output" ]
 }

@@ -28,7 +28,7 @@ import org.apache.flink.streaming.api.datastream.DataStream;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
 import org.apache.flink.util.CloseableIterator;
 import org.junit.jupiter.api.Assertions;
-import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -48,17 +48,16 @@ import java.util.Objects;
  * AgentsExecutionEnvironment#loadYaml(Path...)}, dispatches the declared agent(s) by name through
  * the Flink runner, and asserts on the LLM outputs.
  *
- * <p>Gated on a local Ollama serving {@code qwen3:1.7b}.
+ * <p>Requires a local Ollama serving {@code qwen3:1.7b}.
  */
 public class YamlLoaderIntegrationTest extends OllamaPreparationUtils {
 
     private static final Logger LOG = LoggerFactory.getLogger(YamlLoaderIntegrationTest.class);
     private static final String OLLAMA_MODEL = "qwen3:1.7b";
 
-    private final boolean ollamaReady;
-
-    public YamlLoaderIntegrationTest() throws IOException {
-        ollamaReady = pullModel(OLLAMA_MODEL);
+    @BeforeAll
+    static void prepareModel() throws IOException, InterruptedException {
+        pullModel(OLLAMA_MODEL);
     }
 
     /**
@@ -68,8 +67,6 @@ public class YamlLoaderIntegrationTest extends OllamaPreparationUtils {
      */
     @Test
     public void testSingleYamlAgent() throws Exception {
-        Assumptions.assumeTrue(ollamaReady, "Ollama unavailable; skipping YAML e2e test.");
-
         StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
         env.setParallelism(1);
 
@@ -121,8 +118,6 @@ public class YamlLoaderIntegrationTest extends OllamaPreparationUtils {
      */
     @Test
     public void testChainedYamlAgents() throws Exception {
-        Assumptions.assumeTrue(ollamaReady, "Ollama unavailable; skipping YAML e2e test.");
-
         StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
         env.setParallelism(1);
 

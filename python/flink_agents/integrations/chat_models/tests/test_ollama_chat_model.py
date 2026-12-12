@@ -27,7 +27,7 @@ from flink_agents.api.agents.types import OutputSchema
 from flink_agents.api.chat_message import ChatMessage, MessageRole, ReasoningBlock
 from flink_agents.api.resource import Resource, ResourceType
 from flink_agents.api.resource_context import ResourceContext
-from flink_agents.e2e_tests.test_utils import pull_model
+from flink_agents.e2e_tests.test_utils import require_ollama_model
 from flink_agents.integrations.chat_models.ollama_chat_model import (
     OllamaChatModelConnection,
     OllamaChatModelSetup,
@@ -35,17 +35,12 @@ from flink_agents.integrations.chat_models.ollama_chat_model import (
 from flink_agents.plan.function import PythonFunction
 from flink_agents.plan.tools.function_tool import FunctionTool
 
-pytestmark = pytest.mark.integration
-
 test_model = os.environ.get("OLLAMA_CHAT_MODEL", "qwen3:1.7b")
 
-client = pull_model(test_model)
 
-
-@pytest.mark.skipif(
-    client is None, reason="Ollama client is not available or test model is missing"
-)
+@pytest.mark.integration
 def test_ollama_chat() -> None:
+    require_ollama_model(test_model)
     server = OllamaChatModelConnection(
         host="http://localhost:11434", request_timeout=120.0
     )
@@ -78,10 +73,9 @@ def get_tool(name: str, type: ResourceType) -> FunctionTool:
     return FunctionTool(func=PythonFunction.from_callable(add))
 
 
-@pytest.mark.skipif(
-    client is None, reason="Ollama client is not available or test model is missing"
-)
+@pytest.mark.integration
 def test_ollama_chat_with_tools() -> None:
+    require_ollama_model(test_model)
     connection = OllamaChatModelConnection(
         host="http://localhost:11434", request_timeout=120.0
     )
@@ -126,9 +120,7 @@ class Person(BaseModel):
     age: int
 
 
-@pytest.mark.skipif(
-    client is None, reason="Ollama client is not available or test model is missing"
-)
+@pytest.mark.integration
 def test_ollama_chat_with_output_schema() -> None:
     """Verify a BaseModel schema constrains the server response to that schema.
 
@@ -136,6 +128,7 @@ def test_ollama_chat_with_output_schema() -> None:
     the server side, so the shape of the response is guaranteed while its values
     are not; asserting the values would depend on the model's accuracy.
     """
+    require_ollama_model(test_model)
     server = OllamaChatModelConnection(
         host="http://localhost:11434", request_timeout=120.0
     )

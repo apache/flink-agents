@@ -24,7 +24,6 @@ import org.apache.flink.streaming.api.datastream.DataStream;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
 import org.apache.flink.util.CloseableIterator;
 import org.junit.jupiter.api.Assertions;
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 
 import java.util.HashMap;
@@ -36,8 +35,7 @@ import static org.apache.flink.agents.resource.test.CrossLanguageTestPreparation
 public class ChatModelCrossLanguageTest {
     @Test
     public void testChatModeIntegration() throws Exception {
-        Assumptions.assumeTrue(
-                pullModel(OLLAMA_MODEL), "Ollama Server information is not provided");
+        pullModel(OLLAMA_MODEL);
 
         // Create the execution environment
         StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();

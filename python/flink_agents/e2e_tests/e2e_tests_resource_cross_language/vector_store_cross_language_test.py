@@ -38,28 +38,31 @@ from flink_agents.api.execution_environment import AgentsExecutionEnvironment
 from flink_agents.e2e_tests.e2e_tests_resource_cross_language.vector_store_cross_language_agent import (
     VectorStoreCrossLanguageAgent,
 )
-from flink_agents.e2e_tests.test_utils import pull_model
+from flink_agents.e2e_tests.test_utils import require_ollama_model
 
 current_dir = Path(__file__).parent
 
 OLLAMA_MODEL = os.environ.get("OLLAMA_EMBEDDING_MODEL", "nomic-embed-text:latest")
 
-ES_HOST = os.environ.get("ES_HOST")
-MILVUS_URI = os.environ.get("MILVUS_URI")
-
-client = pull_model(OLLAMA_MODEL)
-EMBEDDING_TYPES = ["JAVA", "PYTHON"]
-
 os.environ["PYTHONPATH"] = sysconfig.get_paths()["purelib"]
 
 
-def _run_vector_store_integration(
+@pytest.mark.parametrize("embedding_type", ["JAVA", "PYTHON"])
+@pytest.mark.parametrize(
+    ("backend", "endpoint"),
+    [("ELASTICSEARCH", "ES_HOST"), ("MILVUS", "MILVUS_URI")],
+    ids=["elasticsearch", "milvus"],
+)
+def test_vector_store_integration(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     embedding_type: str,
     backend: str,
+    endpoint: str,
 ) -> None:
-    print(f"[TEST][{backend}] Vector store e2e embedding={embedding_type}")
+    if not os.environ.get(endpoint):
+        pytest.skip(f"{endpoint} is missing")
+    require_ollama_model(OLLAMA_MODEL)
     monkeypatch.setenv("OLLAMA_EMBEDDING_MODEL", OLLAMA_MODEL)
     monkeypatch.setenv("EMBEDDING_TYPE", embedding_type)
     monkeypatch.setenv("VECTOR_STORE_BACKEND", backend)
@@ -123,27 +126,3 @@ def _run_vector_store_integration(
     assert len(actual_result) >= 2
     assert "PASS" in actual_result[0]
     assert "PASS" in actual_result[1]
-
-
-@pytest.mark.skipif(
-    client is None or ES_HOST is None,
-    reason="Embedding model client or Elasticsearch host is missing.",
-)
-@pytest.mark.parametrize("embedding_type", EMBEDDING_TYPES)
-def test_elasticsearch_vector_store_integration(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, embedding_type: str
-) -> None:
-    _run_vector_store_integration(
-        tmp_path, monkeypatch, embedding_type, "ELASTICSEARCH"
-    )
-
-
-@pytest.mark.skipif(
-    client is None or MILVUS_URI is None,
-    reason="Embedding model client or Milvus URI is missing.",
-)
-@pytest.mark.parametrize("embedding_type", EMBEDDING_TYPES)
-def test_milvus_vector_store_integration(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, embedding_type: str
-) -> None:
-    _run_vector_store_integration(tmp_path, monkeypatch, embedding_type, "MILVUS")

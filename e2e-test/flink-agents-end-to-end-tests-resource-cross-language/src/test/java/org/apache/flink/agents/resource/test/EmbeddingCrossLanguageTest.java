@@ -23,10 +23,8 @@ import org.apache.flink.streaming.api.datastream.DataStream;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
 import org.apache.flink.util.CloseableIterator;
 import org.junit.jupiter.api.Assertions;
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 
-import java.io.IOException;
 import java.util.Map;
 
 import static org.apache.flink.agents.resource.test.CrossLanguageTestPreparationUtils.pullModel;
@@ -36,15 +34,9 @@ import static org.apache.flink.agents.resource.test.CrossLanguageTestPreparation
  */
 public class EmbeddingCrossLanguageTest {
 
-    private final boolean ollamaReady;
-
-    public EmbeddingCrossLanguageTest() throws IOException {
-        ollamaReady = pullModel(EmbeddingCrossLanguageAgent.OLLAMA_MODEL);
-    }
-
     @Test
     public void testEmbeddingIntegration() throws Exception {
-        Assumptions.assumeTrue(ollamaReady, "Ollama Server information is not provided");
+        pullModel(EmbeddingCrossLanguageAgent.OLLAMA_MODEL);
 
         // Create the execution environment
         StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();

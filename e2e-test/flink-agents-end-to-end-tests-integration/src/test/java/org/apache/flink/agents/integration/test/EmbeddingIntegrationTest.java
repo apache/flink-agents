@@ -46,10 +46,11 @@ public class EmbeddingIntegrationTest {
     @ParameterizedTest()
     @ValueSource(strings = {"OLLAMA", "OPENAI"})
     public void testEmbeddingIntegration(String provider) throws Exception {
-        Assumptions.assumeTrue(
-                OLLAMA.equals(provider) ? pullModel(OLLAMA_MODEL) : hasApiKey(provider),
-                String.format(
-                        "Server or authentication information is not provided for %s", provider));
+        if (OLLAMA.equals(provider)) {
+            pullModel(OLLAMA_MODEL);
+        } else {
+            Assumptions.assumeTrue(hasApiKey(provider), "Missing API key for " + provider);
+        }
 
         System.setProperty("MODEL_PROVIDER", provider);
         try {

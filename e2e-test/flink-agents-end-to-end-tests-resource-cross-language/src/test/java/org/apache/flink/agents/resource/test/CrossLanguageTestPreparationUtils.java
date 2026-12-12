@@ -28,22 +28,35 @@ public class CrossLanguageTestPreparationUtils {
     private static final Logger LOG =
             LoggerFactory.getLogger(CrossLanguageTestPreparationUtils.class);
 
-    public static boolean pullModel(String model) throws IOException {
+    public static void pullModel(String model) throws IOException, InterruptedException {
         String path =
                 Objects.requireNonNull(
                                 CrossLanguageTestPreparationUtils.class
                                         .getClassLoader()
                                         .getResource("ollama_pull_model.sh"))
                         .getPath();
-        ProcessBuilder builder = new ProcessBuilder("bash", path, model);
-        Process process = builder.start();
+        Process process =
+                new ProcessBuilder("bash", path, model)
+                        .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                        .redirectError(ProcessBuilder.Redirect.INHERIT)
+                        .start();
         try {
-            process.waitFor(120, TimeUnit.SECONDS);
-            return process.exitValue() == 0;
-        } catch (Exception e) {
-            LOG.warn("Pull {} failed, will skip test", model);
+            if (!process.waitFor(120, TimeUnit.SECONDS)) {
+                throw new IOException("Timed out preparing Ollama model " + model);
+            }
+            if (process.exitValue() != 0) {
+                throw new IOException(
+                        "Failed to prepare Ollama model "
+                                + model
+                                + " (exit "
+                                + process.exitValue()
+                                + ")");
+            }
+        } finally {
+            if (process.isAlive()) {
+                process.destroyForcibly();
+            }
         }
-        return false;
     }
 
     public static Process startMCPServer() {

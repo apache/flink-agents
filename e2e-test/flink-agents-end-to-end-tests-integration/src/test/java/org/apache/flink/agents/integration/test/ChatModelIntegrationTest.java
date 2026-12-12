@@ -49,12 +49,12 @@ public class ChatModelIntegrationTest extends OllamaPreparationUtils {
     @ParameterizedTest()
     @ValueSource(strings = {"ANTHROPIC", "AZURE_OPENAI", "OLLAMA", "OPENAI", "OPENAI_RESPONSES"})
     public void testChatModeIntegration(String provider) throws Exception {
-        Assumptions.assumeTrue(
-                OLLAMA.equals(provider)
-                        ? pullModel(OLLAMA_MODEL)
-                        : hasApiKey(apiKeyProvider(provider)),
-                String.format(
-                        "Server or authentication information is not provided for %s", provider));
+        if (OLLAMA.equals(provider)) {
+            pullModel(OLLAMA_MODEL);
+        } else {
+            Assumptions.assumeTrue(
+                    hasApiKey(apiKeyProvider(provider)), "Missing API key for " + provider);
+        }
 
         System.setProperty("MODEL_PROVIDER", provider);
         try {
