@@ -301,6 +301,34 @@ public class JavaResourceAdapter {
                 .collect(Collectors.toList());
     }
 
+    /**
+     * Invoke a Java tool by its AgentPlan resource name and return the bridge envelope.
+     *
+     * <p>Used by the Python runtime when a tool call resolved through {@link #getResource(String,
+     * String)} is owned by the Java resource cache, such as a tool discovered from a Java MCP
+     * server. The Python side then only holds a metadata-carrying wrapper, so the call itself has
+     * to run here against the Java instance.
+     *
+     * @param name the AgentPlan resource name of the tool
+     * @param typeValue the resource type value, expected to resolve to a tool
+     * @param arguments the tool arguments
+     * @return the tool response encoded for the Python bridge
+     */
+    public Map<String, Object> invokeResourceTool(
+            String name, String typeValue, Map<String, Object> arguments) throws Exception {
+        Resource resource = resourceContext.getResource(name, ResourceType.fromValue(typeValue));
+        if (!(resource instanceof Tool)) {
+            throw new IllegalArgumentException(
+                    "Resource '"
+                            + name
+                            + "' of type "
+                            + typeValue
+                            + " is not a tool and cannot be invoked.");
+        }
+        ToolParameters parameters = new ToolParameters(arguments == null ? Map.of() : arguments);
+        return toolResponseToMap(((Tool) resource).call(parameters));
+    }
+
     /** Encode a tool response so pemja only receives strings, booleans, lists, and maps. */
     private Map<String, Object> toolResponseToMap(ToolResponse response) {
         Map<String, Object> result = new HashMap<>();

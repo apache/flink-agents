@@ -301,7 +301,33 @@ mcp_servers:
     clazz: mcp
     type: python
     endpoint: http://127.0.0.1:8000/mcp
+
+  # Built-in Java MCP server (requires JDK 17+ at execution time).
+  - name: secured_java_mcp
+    clazz: mcp
+    type: java
+    endpoint: https://mcp.example.com/mcp
+    headers:
+      X-Client: flink-agents
+    timeout: 30s
+    auth:
+      authType: bearer
+      token: my-example-token
 ```
+
+For the built-in Java MCP server, `auth` supports `authType: bearer` with
+`token`, `authType: basic` with `username` and `password`, and `authType:
+api_key` with `headerName` and `apiKey`. The YAML loaders do not expand
+environment variables, so substitute secrets into the YAML before loading it.
+Use a custom fully-qualified `clazz`
+for another Java MCP implementation; it owns its own JDK compatibility.
+
+Tools and prompts discovered from a Java MCP server belong to the Java resource
+cache. A Python action, chat model, or tool call that refers to one of them by
+name still resolves it: the lookup falls back to that cache and the call
+executes in Java. That fallback needs the Java runtime, so a job running only a
+Python runner reports such a name as missing together with the absent Java
+resource bridge instead of resolving it.
 
 `model_routers` carries the same arguments as a programmatic `ModelRouter`
 descriptor: `candidates`, `candidate_descriptions`, `strategy_type`,
@@ -809,7 +835,7 @@ MCP-server aliases:
 
 | Alias | `type: python` | `type: java` |
 | ----- | -------------- | ------------ |
-| `mcp` | MCP Server     | —            |
+| `mcp` | MCP Server     | MCP Server (JDK 17+) |
 
 Model-router alias:
 
@@ -882,8 +908,8 @@ Application payloads must use the supported
 
 Cross-language support varies by component:
 
-- `actions`, `tools`, `chat_model_connections`, `chat_model_setups`, `embedding_model_connections`, `embedding_model_setups`, and `vector_stores` support both directions: `type: python` when loaded from Java, and `type: java` when loaded from Python.
-- `decision_model_connections`, `decision_model_setups`, `media_model_connections`, `media_model_setups`, `rerank_models`, and `mcp_servers` support only Java-to-Python cross-language use: Java-loaded YAML can use Python implementations, but Python-loaded YAML cannot use Java implementations.
+- `actions`, `tools`, `chat_model_connections`, `chat_model_setups`, `embedding_model_connections`, `embedding_model_setups`, `vector_stores`, and `mcp_servers` support both directions: `type: python` when loaded from Java, and `type: java` when loaded from Python. The built-in Java MCP server (selected with `clazz: mcp` and `type: java`) requires JDK 17+ at runtime; custom Java implementations pass a fully-qualified class path.
+- `decision_model_connections`, `decision_model_setups`, `media_model_connections`, `media_model_setups`, and `rerank_models` support only Java-to-Python cross-language use: Java-loaded YAML can use Python implementations, but Python-loaded YAML cannot use Java implementations.
 - `model_routers` do not support cross-language use. Java YAML sets `type: java`. Python YAML uses the default Python implementation. Declaring the other language fails when the file is loaded.
 - Other components, including external `subagents`, do not support cross-language use.
 

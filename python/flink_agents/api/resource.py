@@ -134,7 +134,8 @@ class SerializableResource(Resource, ABC):
 # framework, not the declaration, chooses the implementation. The plan names the
 # implementation when it builds the agent plan.
 MODEL_ROUTER_PLACEHOLDER = "MODEL_ROUTER_PLACEHOLDER"
-_PLACEHOLDERS = frozenset({MODEL_ROUTER_PLACEHOLDER})
+MCP_SERVER_PLACEHOLDER = "MCP_SERVER_PLACEHOLDER"
+_PLACEHOLDERS = frozenset({MODEL_ROUTER_PLACEHOLDER, MCP_SERVER_PLACEHOLDER})
 
 
 class ResourceDescriptor(BaseModel):
@@ -497,5 +498,6 @@ class ResourceName:
         # DashScope
         DASHSCOPE = "flink_agents.integrations.rerank_models.dashscope_rerank_model.DashScopeRerankModel"
 
-    # MCP resource names
-    MCP_SERVER = "flink_agents.integrations.mcp.mcp.MCPServer"
+    # MCP declaration placeholder shared by both languages; the plan names the built-in
+    # implementation class for the declared language when it builds the agent plan.
+    MCP_SERVER = "MCP_SERVER_PLACEHOLDER"

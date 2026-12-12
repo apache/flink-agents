@@ -213,6 +213,74 @@ def _parse_python_resource_name(python_path: Path) -> dict:
     return python_map
 
 
+JAVA_MCP_CONSTANTS = ("MCP_SERVER",)
+PYTHON_MCP_CONSTANTS = ("MCP_SERVER",)
+
+
+def _parse_java_mcp_constants(java_path: Path) -> dict[str, str]:
+    """Extract the top-level MCP constants from ResourceName.java.
+
+    These constants live directly in ResourceName (not in a nested per-type
+    class), so the generic parser does not see them.
+    """
+    content = java_path.read_text(encoding="utf-8")
+    constants = {}
+    for name in JAVA_MCP_CONSTANTS:
+        m = re.search(
+            rf'public\s+static\s+final\s+String\s+{name}\b\s*=\s*"([^"]+)"\s*;',
+            content,
+        )
+        if m:
+            constants[name] = m.group(1)
+    return constants
+
+
+def _parse_python_mcp_constants(python_path: Path) -> dict[str, str]:
+    """Extract the MCP constants from the Python ResourceName class."""
+    tree = ast.parse(python_path.read_text(encoding="utf-8"), filename=str(python_path))
+    resource_name_node = next(
+        (
+            stmt
+            for stmt in tree.body
+            if isinstance(stmt, ast.ClassDef) and stmt.name == "ResourceName"
+        ),
+        None,
+    )
+    if resource_name_node is None:
+        return {}
+    constants = _extract_str_constants(resource_name_node)
+    return {name: constants[name] for name in PYTHON_MCP_CONSTANTS if name in constants}
+
+
+def check_mcp_consistency(java_mcp: dict, python_mcp: dict) -> list[str]:
+    """Check the MCP constants that the generic checks skip.
+
+    Both languages keep a single top-level ``MCP_SERVER`` declaration
+    placeholder in ResourceName; a drift would silently change how the
+    declaration is recognized when the plan names the built-in implementation.
+    """
+    errors = [
+        f"Java ResourceName is missing the MCP constant {name}"
+        for name in JAVA_MCP_CONSTANTS
+        if name not in java_mcp
+    ]
+    errors.extend(
+        f"Python ResourceName is missing the MCP constant {name}"
+        for name in PYTHON_MCP_CONSTANTS
+        if name not in python_mcp
+    )
+    if errors:
+        return errors
+
+    if java_mcp["MCP_SERVER"] != python_mcp["MCP_SERVER"]:
+        errors.append(
+            "[MCP.MCP_SERVER_PLACEHOLDER] not consistent: "
+            f"Java={java_mcp['MCP_SERVER']!r} vs "
+            f"Python={python_mcp['MCP_SERVER']!r}"
+        )
+    return errors
+
+
 def _find_python_name_for_value(impls: dict, value: str, java_name: str) -> str | None:
     return java_name if impls.get(java_name) == value else None
 
@@ -313,6 +381,12 @@ def main() -> int:
         )
 
     errors, warnings = check_consistency(java_map, python_map)
+    errors.extend(
+        check_mcp_consistency(
+            _parse_java_mcp_constants(java_path),
+            _parse_python_mcp_constants(python_path),
+        )
+    )
 
     if errors:
         print("ResourceName Cross-language consistency check failed:", file=sys.stderr)

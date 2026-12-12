@@ -46,7 +46,12 @@ from flink_agents.api.events.event import Event, InputEvent, OutputEvent
 from flink_agents.api.events.event_type import EventType
 from flink_agents.api.function import JavaFunction
 from flink_agents.api.function import PythonFunction as ApiPythonFunction
-from flink_agents.api.resource import ResourceDescriptor, ResourceType
+from flink_agents.api.resource import (
+    JavaResourceDescriptor,
+    ResourceDescriptor,
+    ResourceName,
+    ResourceType,
+)
 from flink_agents.api.runner_context import RunnerContext
 from flink_agents.api.tools import InjectedArg
 from flink_agents.api.tools.function_tool import FunctionTool as ApiFunctionTool
@@ -58,7 +63,11 @@ from flink_agents.plan.actions.action import Action
 from flink_agents.plan.agent_plan import AgentPlan
 from flink_agents.plan.configuration import AgentConfiguration
 from flink_agents.plan.function import PythonFunction
-from flink_agents.plan.resource_provider import PythonSerializableResourceProvider
+from flink_agents.plan.resource_provider import (
+    JavaResourceProvider,
+    PythonResourceProvider,
+    PythonSerializableResourceProvider,
+)
 from flink_agents.plan.tools.function_tool import FunctionTool
 from flink_agents.runtime.resource_cache import ResourceCache
 
@@ -624,6 +633,65 @@ def test_mcp_server_is_registered_without_contacting_it(
     assert set(plan.resource_providers[ResourceType.MCP_SERVER]) == {"remote"}
     assert ResourceType.TOOL not in plan.resource_providers
     assert ResourceType.PROMPT not in plan.resource_providers
+
+
+def test_java_mcp_server_is_carried_by_java_resource_provider() -> None:
+    """A Java MCP declaration is carried for the Java runtime, which owns its
+    discovery; the built-in implementation is named from the declaration
+    placeholder, and a custom one passes through unchanged.
+    """
+    agent = Agent()
+    agent.add_resource(
+        name="default_mcp",
+        resource_type=ResourceType.MCP_SERVER,
+        instance=JavaResourceDescriptor(
+            clazz=ResourceName.MCP_SERVER,
+            endpoint="http://unused.invalid",
+        ),
+    )
+    agent.add_resource(
+        name="custom_mcp",
+        resource_type=ResourceType.MCP_SERVER,
+        instance=JavaResourceDescriptor(
+            clazz="com.example.CustomMCPServer",
+            endpoint="http://unused.invalid",
+        ),
+    )
+
+    plan = AgentPlan.from_agent(agent, AgentConfiguration())
+
+    providers = plan.resource_providers[ResourceType.MCP_SERVER]
+    assert isinstance(providers["default_mcp"], JavaResourceProvider)
+    assert (
+        providers["default_mcp"].descriptor.target_clazz
+        == "org.apache.flink.agents.integrations.mcp.MCPServer"
+    )
+    assert isinstance(providers["custom_mcp"], JavaResourceProvider)
+    assert (
+        providers["custom_mcp"].descriptor.target_clazz == "com.example.CustomMCPServer"
+    )
+
+
+def test_python_mcp_placeholder_is_named_by_the_plan() -> None:
+    """A Python MCP declaration carrying the shared placeholder is named to the
+    built-in Python implementation when the plan builds the providers.
+    """
+    agent = Agent()
+    agent.add_resource(
+        name="default_mcp",
+        resource_type=ResourceType.MCP_SERVER,
+        instance=ResourceDescriptor(
+            clazz=ResourceName.MCP_SERVER,
+            endpoint="http://unused.invalid",
+        ),
+    )
+
+    plan = AgentPlan.from_agent(agent, AgentConfiguration())
+
+    provider = plan.resource_providers[ResourceType.MCP_SERVER]["default_mcp"]
+    assert isinstance(provider, PythonResourceProvider)
+    assert provider.descriptor.target_module == "flink_agents.integrations.mcp.mcp"
+    assert provider.descriptor.target_clazz == "MCPServer"
 
 
 def test_agent_plan_rejects_conflicting_decorated_python_tool_injected_args() -> None:
