@@ -120,6 +120,13 @@ EOF
     case "$(shim_calls uv)" in *"apache-flink~=1.20.0"*) ;; *) false ;; esac
 }
 
+@test "an installed distribution skips only the Java build" {
+    run env FLINK_AGENTS_DIST_INSTALLED=1 "${FLINK_AGENTS_SUT_BASH:-bash}" "$UT_SH" -j -e -f 1.20
+    [ "$status" -eq 0 ]
+    [ "$(shim_call_count mvn)" -eq 1 ]
+    [[ "$(shim_calls mvn)" == *"test"*"flink-agents-end-to-end-tests-integration"*"-Pflink-1.20"* ]]
+}
+
 @test "Python E2E and service tests collect disjoint directories" {
     run "${FLINK_AGENTS_SUT_BASH:-bash}" "$UT_SH" -p -e -f 1.20
     [ "$status" -eq 0 ]

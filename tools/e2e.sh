@@ -96,7 +96,8 @@ function run_resource_name_consistency_check {
 export TOTAL=0
 export PASSED=0
 
-if [[ ! -d "e2e-test/target" ]]; then
+if ! compgen -G "e2e-test/flink-agents-end-to-end-tests-agent-plan-compatibility/target/flink-agents-*.jar" >/dev/null ||
+   ! compgen -G "e2e-test/flink-agents-end-to-end-tests-resource-cross-language/target/*-tests.jar" >/dev/null; then
   echo "Build flink-agents before run e2e tests."
   bash tools/build.sh
 fi

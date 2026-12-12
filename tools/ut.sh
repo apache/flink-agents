@@ -230,19 +230,21 @@ java_tests() {
     echo "Executing Java test suite..."
     pushd "${ROOT}"
     if $run_e2e; then
-        echo "Installing dist packages to local repository..."
+        if [[ "${FLINK_AGENTS_DIST_INSTALLED:-0}" != 1 ]]; then
+            echo "Installing dist packages to local repository..."
 
-        dist_modules=""
-        for version in "${flink_versions[@]}"; do
-            dist_modules="${dist_modules},dist/flink-${version}"
-        done
-        dist_modules="${dist_modules#,}"
+            dist_modules=""
+            for version in "${flink_versions[@]}"; do
+                dist_modules="${dist_modules},dist/flink-${version}"
+            done
+            dist_modules="${dist_modules#,}"
 
-        mvn --batch-mode --no-transfer-progress install -pl "$dist_modules" -DskipTests ${SPOTLESS_FLAG}
-        install_code=$?
-        if [ $install_code -ne 0 ]; then
-            echo "Failed to install dist packages" >&2
-            return 1
+            mvn --batch-mode --no-transfer-progress install -pl "$dist_modules" -DskipTests ${SPOTLESS_FLAG}
+            install_code=$?
+            if [ $install_code -ne 0 ]; then
+                echo "Failed to install dist packages" >&2
+                return 1
+            fi
         fi
 
         local all_passed=true
