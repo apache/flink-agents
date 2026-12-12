@@ -43,6 +43,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[1]
 _PACKAGE_ROOT = _REPO_ROOT / "python"
 _API_ROOT = _PACKAGE_ROOT / "flink_agents" / "api"
 _STABILITY_MODULE = "flink_agents.api.stability"
+_VERSIONS_MODULE = "flink_agents.api.api_versions"
 _DECORATORS = {"stable", "experimental", "internal", "deprecated"}
 _METADATA = {"Stable", "Experimental", "Internal", "Deprecated"}
 _CLASSIFICATIONS = {"stable", "experimental", "internal"}
@@ -66,12 +67,37 @@ class _ModuleScan:
     problems: List[str] = field(default_factory=list)
 
 
+def _load_versions() -> Dict[str, str]:
+    """The release constants in api_versions.py, such as ``V1_0_0 = "1.0.0"``."""
+    path = _API_ROOT / "api_versions.py"
+    if not path.exists():
+        return {}
+    versions = {}
+    for node in ast.parse(path.read_text(encoding="utf-8")).body:
+        target = node.target if isinstance(node, ast.AnnAssign) else None
+        if isinstance(node, ast.Assign) and len(node.targets) == 1:
+            target = node.targets[0]
+        value = getattr(node, "value", None)
+        if (
+            isinstance(target, ast.Name)
+            and isinstance(value, ast.Constant)
+            and isinstance(value.value, str)
+        ):
+            versions[target.id] = value.value
+    return versions
+
+
+_VERSIONS = _load_versions()
+
+
 class _StabilityNames:
-    """How a module refers to the stability decorators and metadata classes."""
+    """How a module refers to the stability markers and the release constants."""
 
     def __init__(self, tree: ast.Module, module: str, *, is_package: bool) -> None:
         self.names: Dict[str, str] = {}
         self.modules: Set[str] = set()
+        self.version_names: Dict[str, str] = {}
+        self.version_modules: Set[str] = set()
         # A relative import starts from the package: the module itself for an
         # __init__.py, else the module's parent.
         package = module if is_package else module.rsplit(".", 1)[0]
@@ -83,14 +109,21 @@ class _StabilityNames:
                     base = base[: len(base) - (node.level - 1)]
                     source = ".".join(base + ([source] if source else []))
                 for alias in node.names:
+                    local = alias.asname or alias.name
                     if source == _STABILITY_MODULE:
-                        self.names[alias.asname or alias.name] = alias.name
+                        self.names[local] = alias.name
                     elif f"{source}.{alias.name}" == _STABILITY_MODULE:
-                        self.modules.add(alias.asname or alias.name)
+                        self.modules.add(local)
+                    elif source == _VERSIONS_MODULE:
+                        self.version_names[local] = alias.name
+                    elif f"{source}.{alias.name}" == _VERSIONS_MODULE:
+                        self.version_modules.add(local)
             elif isinstance(node, ast.Import):
                 for alias in node.names:
                     if alias.name == _STABILITY_MODULE and alias.asname:
                         self.modules.add(alias.asname)
+                    elif alias.name == _VERSIONS_MODULE and alias.asname:
+                        self.version_modules.add(alias.asname)
 
     def resolve(self, node: ast.expr) -> str | None:
         """The stability module name that ``node`` refers to, if any."""
@@ -104,6 +137,21 @@ class _StabilityNames:
             return node.attr
         return None
 
+    def version(self, node: ast.expr) -> object:
+        """A literal, or the value of a release constant from api_versions."""
+        if isinstance(node, ast.Constant):
+            return node.value
+        constant = None
+        if isinstance(node, ast.Name):
+            constant = self.version_names.get(node.id)
+        elif (
+            isinstance(node, ast.Attribute)
+            and isinstance(node.value, ast.Name)
+            and node.value.id in self.version_modules
+        ):
+            constant = node.attr
+        return _VERSIONS.get(constant) if constant else None
+
 
 def _marker_from_call(names: _StabilityNames, node: ast.expr) -> _Marker | None:
     func = node.func if isinstance(node, ast.Call) else node
@@ -116,8 +164,7 @@ def _marker_from_call(names: _StabilityNames, node: ast.expr) -> _Marker | None:
     kwargs = {}
     if isinstance(node, ast.Call):
         for keyword in node.keywords:
-            if isinstance(keyword.value, ast.Constant):
-                kwargs[keyword.arg] = keyword.value.value
+            kwargs[keyword.arg] = names.version(keyword.value)
     return _Marker(kind, kwargs.get("since"), bool(kwargs.get("in_progress", False)))
 
 
@@ -303,6 +350,22 @@ class Broken:
     )
     assert package.unmarked == []
     assert package.problems == []
+
+    # Release constants from api_versions, imported directly or through the module.
+    constants = scan_source(
+        "from flink_agents.api import api_versions as av\n"
+        "from flink_agents.api.api_versions import V1_0_0, V9_9_9\n"
+        "from flink_agents.api.stability import experimental, stable\n\n"
+        "@stable(since=V1_0_0)\nclass A:\n    pass\n\n"
+        "@experimental(since=av.V1_0_0)\nclass B:\n    pass\n\n"
+        "@stable(since=V9_9_9)\nclass C:\n    pass\n",
+        "flink_agents.api.sample",
+    )
+    assert _VERSIONS.get("V1_0_0") == "1.0.0"
+    assert constants.unmarked == []
+    assert constants.problems == [
+        "flink_agents.api.sample.C: stable(since) must be a release version such as 1.0.0",
+    ]
 
     assert scan.unmarked == [
         "flink_agents.api.sample.Unmarked",
