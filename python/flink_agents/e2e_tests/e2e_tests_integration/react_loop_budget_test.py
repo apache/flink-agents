@@ -18,15 +18,12 @@
 """Per-chat budgets through public Python APIs in a local Flink job."""
 
 from datetime import timedelta
-from pathlib import Path
 from time import sleep
 from typing import Any, Sequence
 
 import pytest
-from pyflink.common import Configuration, Encoder
-from pyflink.common.typeinfo import Types
+from pyflink.common import Configuration
 from pyflink.datastream import StreamExecutionEnvironment
-from pyflink.datastream.connectors.file_system import StreamingFileSink
 
 from flink_agents.api.agents.agent import Agent
 from flink_agents.api.chat_message import ChatMessage, ToolCallBlock
@@ -96,12 +93,19 @@ class BudgetAgent(Agent):
             output = result.text
         except ChatResponseError as error:
             output = str(error)
-        ctx.send_event(OutputEvent(output=output))
+        ctx.send_event(OutputEvent(output={"case": event.input, "result": output}))
 
 
-@pytest.mark.parametrize("mode", ["SOFT", "HARD"])
-@pytest.mark.parametrize("limit", ["turn", "token", "time"])
-def test_python_budget_job(tmp_path: Path, mode: str, limit: str) -> None:
+@pytest.mark.parametrize(
+    "cases",
+    [
+        ("SOFT:turn", "HARD:turn", "SOFT:token", "HARD:token"),
+        ("SOFT:time",),
+        ("HARD:time",),
+    ],
+    ids=["turn-and-token", "soft-time", "hard-time"],
+)
+def test_python_budget_job(cases: tuple[str, ...]) -> None:
     config = Configuration()
     config.set_string("restart-strategy.type", "disable")
     env = StreamExecutionEnvironment.get_execution_environment(config)
@@ -112,23 +116,18 @@ def test_python_budget_job(tmp_path: Path, mode: str, limit: str) -> None:
     agents.get_config().set(AgentExecutionOptions.MODEL_MAX_RETRIES, 0)
     output = (
         agents.from_datastream(
-            input=env.from_collection([f"{mode}:{limit}"]),
+            input=env.from_collection(list(cases)),
             key_selector=InputKeySelector(),
         )
         .apply(BudgetAgent())
         .to_datastream()
     )
-    directory = tmp_path / "output"
-    output.map(str, Types.STRING()).add_sink(
-        StreamingFileSink.for_row_format(
-            str(directory), Encoder.simple_string_encoder()
-        ).build()
-    )
-    agents.execute()
-    result = "".join(
-        path.read_text() for path in directory.rglob("*") if path.is_file()
-    ).strip()
-    if mode == "SOFT":
-        assert result == "closed"
-    else:
-        assert f"{limit.upper()}_BUDGET_EXCEEDED" in result
+    with output.execute_and_collect() as results:
+        records = list(results)
+    assert sorted(record["case"] for record in records) == sorted(cases)
+    for record in records:
+        mode, limit = record["case"].split(":")
+        if mode == "SOFT":
+            assert record["result"] == "closed"
+        else:
+            assert f"{limit.upper()}_BUDGET_EXCEEDED" in record["result"]

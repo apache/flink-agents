@@ -15,10 +15,10 @@
 #  See the License for the specific language governing permissions and
 # limitations under the License.
 #################################################################################
-import time
-import uuid
+from threading import Barrier
 from typing import Any, Dict, Sequence
 
+from pyflink.common import Configuration
 from pyflink.datastream import StreamExecutionEnvironment
 from typing_extensions import override
 
@@ -28,9 +28,11 @@ from flink_agents.api.chat_message import (
     MessageRole,
     TextBlock,
     ToolCallBlock,
+    ToolResultBlock,
 )
 from flink_agents.api.chat_models.chat_model import BaseChatModelSetup
 from flink_agents.api.chat_result import ChatResult
+from flink_agents.api.core_options import AgentExecutionOptions
 from flink_agents.api.decorators import action, chat_model_setup, tool
 from flink_agents.api.events.chat_event import ChatRequestEvent, ChatResponseEvent
 from flink_agents.api.events.event import Event, InputEvent, OutputEvent
@@ -38,6 +40,11 @@ from flink_agents.api.events.event_type import EventType
 from flink_agents.api.execution_environment import AgentsExecutionEnvironment
 from flink_agents.api.resource import ResourceDescriptor, ResourceType
 from flink_agents.api.runner_context import RunnerContext
+
+# The two keys run on one subtask. A serial implementation cannot pass either
+# rendezvous. Bound the waits so a regression fails instead of hanging.
+_chat_calls = Barrier(2, timeout=10)
+_tool_calls = Barrier(2, timeout=10)
 
 
 class SlowMockChatModel(BaseChatModelSetup):
@@ -56,37 +63,17 @@ class SlowMockChatModel(BaseChatModelSetup):
 
     @override
     def chat(self, messages: Sequence[ChatMessage], **kwargs: Any) -> ChatResult:
-        time.sleep(5)  # Simulate network delay
-        if "sum" in messages[-1].text:
-            input = messages[-1].text
+        if messages[-1].role == MessageRole.TOOL:
+            result = messages[-1].blocks[0]
+            assert isinstance(result, ToolResultBlock)
+            text = result.blocks[0]
+            assert isinstance(text, TextBlock)
+            return ChatResult(message=ChatMessage.assistant(text.text))
 
-            tool_call = ToolCallBlock(
-                call_id=str(uuid.uuid4()), name="add", input={"a": 1, "b": 2}
-            )
-            return ChatResult(
-                message=ChatMessage.assistant(
-                    [
-                        TextBlock(text=input),
-                        tool_call,
-                    ]
-                )
-            )
-        else:
-            content = "\n".join(
-                [
-                    (
-                        "".join(
-                            b.text
-                            for b in message.blocks[0].blocks
-                            if isinstance(b, TextBlock)
-                        )
-                        if message.role == MessageRole.TOOL
-                        else message.text
-                    )
-                    for message in messages
-                ]
-            )
-            return ChatResult(message=ChatMessage.assistant(content))
+        _chat_calls.wait()
+        value = int(messages[-1].text)
+        call = ToolCallBlock(call_id=str(value), name="add", input={"a": value, "b": 2})
+        return ChatResult(message=ChatMessage.assistant([call]))
 
 
 class AsyncTestAgent(Agent):
@@ -106,7 +93,7 @@ class AsyncTestAgent(Agent):
     @staticmethod
     def add(a: int, b: int) -> int:
         """Calculate the sum of a and b."""
-        time.sleep(5)  # Simulate slow tool execution
+        _tool_calls.wait()
         return a + b
 
     @action(EventType.InputEvent)
@@ -130,32 +117,21 @@ class AsyncTestAgent(Agent):
 
 
 def test_built_in_actions_async_execution() -> None:
-    """Test that built-in actions use async execution correctly.
-
-    This test verifies that chat_model_action and tool_call_action work
-    correctly with async execution, ensuring backward compatibility.
-    """
-    env = StreamExecutionEnvironment.get_execution_environment()
+    """Both chat and tool execution must overlap across keys and return results."""
+    config = Configuration()
+    config.set_string("restart-strategy.type", "disable")
+    env = StreamExecutionEnvironment.get_execution_environment(config)
     env.set_parallelism(1)
-
-    input_stream = env.from_collection(
-        ["calculate the sum of 1 and 2" for _ in range(10)],
-    )
-
-    agents_env = AgentsExecutionEnvironment.get_execution_environment(env=env)
-    output_datastream = (
-        agents_env.from_datastream(
-            input=input_stream, key_selector=lambda x: uuid.uuid4()
+    agents = AgentsExecutionEnvironment.get_execution_environment(env=env)
+    agents.get_config().set(AgentExecutionOptions.NUM_ASYNC_THREADS, 2)
+    agents.get_config().set(AgentExecutionOptions.MAX_IN_FLIGHT_INPUT_RECORDS, 2)
+    agents.get_config().set(AgentExecutionOptions.MODEL_MAX_RETRIES, 0)
+    output = (
+        agents.from_datastream(
+            input=env.from_collection(["1", "2"]), key_selector=lambda value: value
         )
         .apply(AsyncTestAgent())
         .to_datastream()
     )
-
-    output_datastream.print()
-
-    # Measure execution time to verify async doesn't block
-    start_time = time.time()
-    agents_env.execute()
-    execution_time = time.time() - start_time
-
-    assert execution_time < 50
+    with output.execute_and_collect() as results:
+        assert sorted(results) == ["3", "4"]

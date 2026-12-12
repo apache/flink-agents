@@ -26,45 +26,33 @@ import org.apache.flink.util.CloseableIterator;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
-import java.io.IOException;
-import java.util.ArrayList;
-import java.util.List;
+import java.util.HashMap;
+import java.util.Map;
 
 import static org.apache.flink.agents.resource.test.ChatModelCrossLanguageAgent.OLLAMA_MODEL;
 import static org.apache.flink.agents.resource.test.CrossLanguageTestPreparationUtils.pullModel;
 
 public class ChatModelCrossLanguageTest {
-    private static final Logger LOG = LoggerFactory.getLogger(ChatModelCrossLanguageTest.class);
-
-    private final boolean ollamaReady;
-
-    public ChatModelCrossLanguageTest() throws IOException {
-        ollamaReady = pullModel(OLLAMA_MODEL);
-    }
-
     @Test
     public void testChatModeIntegration() throws Exception {
-        Assumptions.assumeTrue(ollamaReady, "Ollama Server information is not provided");
+        Assumptions.assumeTrue(
+                pullModel(OLLAMA_MODEL), "Ollama Server information is not provided");
 
         // Create the execution environment
         StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
         env.setParallelism(1);
 
-        // Use prompts that trigger different tool calls in the agent
-        DataStream<String> inputStream =
-                env.fromData(
-                        "Convert 25 degrees Celsius to Fahrenheit",
-                        "Calculate BMI for someone who is 1.75 meters tall and weighs 70 kg",
-                        "Create me a random number please");
+        ChatModelCrossLanguageAgent.randomNumbers.clear();
+        String toFahrenheit = "Use convertTemperature to convert 25 degrees Celsius to Fahrenheit";
+        String bmi = "Use calculateBMI for someone who is 1.75 meters tall and weighs 70 kg";
+        String random = "Call createRandomNumber and report the number it returns";
+        DataStream<String> inputStream = env.fromData(toFahrenheit, bmi, random);
 
         // Create agents execution environment
         AgentsExecutionEnvironment agentsEnv =
                 AgentsExecutionEnvironment.getExecutionEnvironment(env);
 
-        // Apply agent to the DataStream and use the prompt itself as the key
         DataStream<Object> outputStream =
                 agentsEnv
                         .fromDataStream(
@@ -72,34 +60,22 @@ public class ChatModelCrossLanguageTest {
                         .apply(new ChatModelCrossLanguageAgent())
                         .toDataStream();
 
-        // Collect the results
-        CloseableIterator<Object> results = outputStream.collectAsync();
-
-        // Execute the pipeline
-        agentsEnv.execute();
-
-        checkResult(results);
-    }
-
-    public void checkResult(CloseableIterator<Object> results) {
-        List<String> expectedWords = List.of("77", "22", "");
-        List<String> responses = new ArrayList<>();
-        while (results.hasNext()) {
-            responses.add((String) results.next());
+        Map<String, String> answers = new HashMap<>();
+        try (CloseableIterator<Object> results = outputStream.collectAsync()) {
+            agentsEnv.execute();
+            while (results.hasNext()) {
+                Map<?, ?> record = (Map<?, ?>) results.next();
+                String prompt = (String) record.get("prompt");
+                String answer = (String) record.get("answer");
+                Assertions.assertNull(answers.put(prompt, answer), prompt);
+            }
         }
-
-        Assertions.assertEquals(
-                expectedWords.size(),
-                responses.size(),
-                String.format(
-                        "LLM response count is mismatch," + "the responses are %s", responses));
-
-        String text = String.join("\n", responses);
-        for (String expected : expectedWords) {
-            Assertions.assertTrue(
-                    text.contains(expected),
-                    String.format(
-                            "Groud truth %s is not contained in answer {%s}", expected, text));
-        }
+        Assertions.assertEquals(3, answers.size());
+        Assertions.assertTrue(answers.get(toFahrenheit).contains("77"), answers::toString);
+        Assertions.assertTrue(answers.get(bmi).contains("22"), answers::toString);
+        Assertions.assertTrue(
+                ChatModelCrossLanguageAgent.randomNumbers.stream()
+                        .anyMatch(answers.get(random).replace(",", "")::contains),
+                answers::toString);
     }
 }

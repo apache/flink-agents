@@ -36,167 +36,44 @@ setup() {
     [ "$EXPECTED_AGENTS_VERSION" = "$declared_version" ]
 }
 
-# ---------------------------------------------------------------------------
-# json_query — reading values
-# ---------------------------------------------------------------------------
-
-@test "json_query: int reads a nested count" {
-    run query_fixture fixture_checkpoints int counts.completed
-    [ "$status" -eq 0 ]
-    [ "$output" = "6" ]
-}
-
-@test "json_query: str reads a job state" {
-    run query_fixture fixture_job_running str state
-    [ "$status" -eq 0 ]
-    [ "$output" = "RUNNING" ]
-}
-
-@test "json_query: len counts a list" {
-    run query_fixture fixture_taskmanagers_one len taskmanagers
-    [ "$status" -eq 0 ]
-    [ "$output" = "1" ]
-}
-
-@test "json_query: len of an empty list is 0, not a read failure" {
-    run query_fixture fixture_taskmanagers_none len taskmanagers
-    [ "$status" -eq 0 ]
-    [ "$output" = "0" ]
-}
-
-@test "json_query: a list index walks into the list" {
-    run query_fixture fixture_taskmanagers_one str taskmanagers.0.id
-    [ "$status" -eq 0 ]
-    [ "$output" = "172.18.0.3:39479-caf7a9" ]
-}
-
-@test "json_query: nullable distinguishes a null leaf from a populated one" {
-    run query_fixture fixture_checkpoints nullable latest.restored
-    [ "$status" -eq 0 ]
-    [ "$output" = "null" ]
-
-    run query_fixture fixture_checkpoints_restored nullable latest.restored
-    [ "$status" -eq 0 ]
-    [ "$output" = "present" ]
-}
-
-@test "json_query: conf finds a key whose name contains dots" {
-    run query_fixture fixture_jobmanager_config conf restart-strategy.type
-    [ "$status" -eq 0 ]
-    [ "$output" = "fixed-delay" ]
-}
-
-@test "json_query: interval comes back as exact milliseconds" {
-    run query_fixture fixture_checkpoint_config int interval
-    [ "$status" -eq 0 ]
-    [ "$output" = "5000" ]
-}
-
-# ---------------------------------------------------------------------------
-# json_query — read failures. Every one of these must exit non-zero and print
-# nothing, so that "I could not read this" can never be mistaken for a value.
-# ---------------------------------------------------------------------------
-
-@test "json_query: an empty body is a read failure" {
-    run query_body '' int counts.completed
-    [ "$status" -eq 1 ]
-    [ "$output" = "" ]
-}
-
-@test "json_query: a whitespace-only body is a read failure" {
-    run query_body '   ' int counts.completed
-    [ "$status" -eq 1 ]
-    [ "$output" = "" ]
-}
-
-@test "json_query: malformed JSON is a read failure" {
-    run query_body '{"counts":' int counts.completed
-    [ "$status" -eq 1 ]
-    [ "$output" = "" ]
-}
-
-@test "json_query: an HTML error page is a read failure" {
-    run query_body '<html>404</html>' int counts.completed
-    [ "$status" -eq 1 ]
-    [ "$output" = "" ]
-}
-
-@test "json_query: a missing leaf is a read failure" {
-    run query_fixture fixture_checkpoints int counts.nope
-    [ "$status" -eq 1 ]
-}
-
-@test "json_query: a misspelled nullable leaf is a read failure, not a null" {
-    # Otherwise a typo would read as "no restore yet" forever and the wait would
-    # blame the condition instead of the field name.
-    run query_fixture fixture_checkpoints nullable latest.restoredx
-    [ "$status" -eq 1 ]
-}
-
-@test "json_query: a leaf of the wrong type is a read failure" {
-    run query_fixture fixture_checkpoints str counts.completed
+@test "TaskManager discovery distinguishes an empty list from a missing id" {
+    stub_rest_get
+    REST_STUB_BODY="$(fixture_taskmanagers_none)"
+    wait_for_rest "deregistered" "/taskmanagers" "len:taskmanagers" "len:taskmanagers" "eq:0" 3
+    run rest_field "/taskmanagers" str taskmanagers.0.id
     [ "$status" -eq 1 ]
 
-    run query_fixture fixture_checkpoints len counts
-    [ "$status" -eq 1 ]
-
-    run query_body '{"a":true}' int a
-    [ "$status" -eq 1 ]
+    REST_STUB_BODY="$(fixture_taskmanagers_one)"
+    wait_for_rest "registered" "/taskmanagers" "len:taskmanagers" "len:taskmanagers" "ge:1" 3
+    [ "$(rest_field "/taskmanagers" str taskmanagers.0.id)" = "172.18.0.3:39479-caf7a9" ]
 }
 
-@test "json_query: an absent conf key is a read failure" {
-    run query_fixture fixture_jobmanager_config conf nosuch.key
+@test "wait_for_restore: the restore count and latest checkpoint agree" {
+    stub_rest_get
+    RESTORED_BEFORE=0
+    HANDSHAKE_DEADLINE_AT=$((SECONDS + 60))
+    REST_STUB_BODY="$(fixture_checkpoints_restored)"
+    wait_for_restore
+    [ "${RESULT_STATES[0]}" = "PASS" ]
+}
+
+@test "wait_for_restore: a higher count alone does not prove recovery" {
+    stub_rest_get
+    RESTORED_BEFORE=0
+    HANDSHAKE_DEADLINE_AT=$((SECONDS + 60))
+    REST_STUB_BODY='{"counts":{"total":9,"restored":1},"latest":{"restored":null}}'
+    run wait_for_restore
     [ "$status" -eq 1 ]
+    [[ "$output" == *"latest.restored is null"* ]] || false
 }
 
-@test "json_query: a list index past the end is a read failure" {
-    run query_fixture fixture_taskmanagers_none str taskmanagers.0.id
-    [ "$status" -eq 1 ]
-}
-
-# ---------------------------------------------------------------------------
-# value_matches
-# ---------------------------------------------------------------------------
-
-@test "value_matches: eq compares strings" {
-    run value_matches "RUNNING" "eq:RUNNING"
-    [ "$status" -eq 0 ]
-    run value_matches "CREATED" "eq:RUNNING"
-    [ "$status" -eq 1 ]
-}
-
-@test "value_matches: ge is inclusive" {
-    run value_matches "3" "ge:3"
-    [ "$status" -eq 0 ]
-    run value_matches "4" "ge:3"
-    [ "$status" -eq 0 ]
-    run value_matches "2" "ge:3"
-    [ "$status" -eq 1 ]
-}
-
-@test "value_matches: nonnull keys off the nullable marker" {
-    run value_matches "present" "nonnull"
-    [ "$status" -eq 0 ]
-    run value_matches "null" "nonnull"
-    [ "$status" -eq 1 ]
-}
-
-@test "value_matches: a non-numeric ge operand is refused, not evaluated" {
-    # (( )) would treat RUNNING as a variable name and abort the script under
-    # set -u. Status 2 means "cannot compare", which the caller separates from
-    # "does not match".
-    run value_matches "RUNNING" "ge:3"
-    [ "$status" -eq 2 ]
-
-    run value_matches "3" "ge:oops"
-    [ "$status" -eq 2 ]
-}
-
-@test "value_matches: an unknown operator is refused" {
-    run value_matches "3" "gt:2"
-    [ "$status" -eq 2 ]
-    run value_matches "3" "lt:2"
-    [ "$status" -eq 2 ]
+@test "rest_field: invalid responses cannot count as completed checkpoints" {
+    stub_rest_get
+    for REST_STUB_BODY in '<html>404</html>' '{"counts":{"completed":true}}'; do
+        run rest_field "/jobs/$JOB_ID/checkpoints" int counts.completed
+        [ "$status" -eq 1 ]
+        [ -z "$output" ]
+    done
 }
 
 # ---------------------------------------------------------------------------

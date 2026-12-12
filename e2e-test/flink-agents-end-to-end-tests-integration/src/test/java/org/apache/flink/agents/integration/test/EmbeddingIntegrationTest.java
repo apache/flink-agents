@@ -28,7 +28,9 @@ import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
-import java.io.IOException;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import static org.apache.flink.agents.integration.test.EmbeddingIntegrationAgent.OLLAMA_MODEL;
@@ -41,17 +43,11 @@ import static org.apache.flink.agents.integration.test.OllamaPreparationUtils.pu
 public class EmbeddingIntegrationTest {
     private static final String OLLAMA = "OLLAMA";
 
-    private final boolean ollamaReady;
-
-    public EmbeddingIntegrationTest() throws IOException {
-        ollamaReady = pullModel(OLLAMA_MODEL);
-    }
-
     @ParameterizedTest()
     @ValueSource(strings = {"OLLAMA", "OPENAI"})
     public void testEmbeddingIntegration(String provider) throws Exception {
         Assumptions.assumeTrue(
-                OLLAMA.equals(provider) ? ollamaReady : hasApiKey(provider),
+                OLLAMA.equals(provider) ? pullModel(OLLAMA_MODEL) : hasApiKey(provider),
                 String.format(
                         "Server or authentication information is not provided for %s", provider));
 
@@ -62,19 +58,8 @@ public class EmbeddingIntegrationTest {
             StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
             env.setParallelism(1);
 
-            // Use prompts that exercise embedding generation and similarity checks
-            DataStream<String> inputStream =
-                    env.fromData(
-                            "Generate embedding for: 'Machine learning'",
-                            "Generate embedding for: 'Deep learning techniques'",
-                            "Find texts similar to: 'neural networks'",
-                            "Produce embedding and return top-3 similar items for: 'natural language processing'",
-                            "Generate embedding for: 'hello world'",
-                            "Compare similarity between 'cat' and 'dog'",
-                            "Create embedding for: 'space exploration'",
-                            "Find nearest neighbors for: 'artificial intelligence'",
-                            "Generate embedding for: 'data science'",
-                            "Random embedding test");
+            List<String> inputs = List.of("Machine learning", "Space exploration");
+            DataStream<String> inputStream = env.fromCollection(inputs);
 
             // Create agents execution environment
             AgentsExecutionEnvironment agentsEnv =
@@ -88,26 +73,28 @@ public class EmbeddingIntegrationTest {
                             .apply(new EmbeddingIntegrationAgent())
                             .toDataStream();
 
-            // Collect the results
-            CloseableIterator<Object> results = outputStream.collectAsync();
-
-            // Execute the pipeline
-            agentsEnv.execute();
-
-            checkResult(results);
+            Map<String, float[]> vectors = new HashMap<>();
+            try (CloseableIterator<Object> results = outputStream.collectAsync()) {
+                agentsEnv.execute();
+                while (results.hasNext()) {
+                    Map<?, ?> result = (Map<?, ?>) results.next();
+                    float[] vector = (float[]) result.get("embedding");
+                    Assertions.assertNull(vectors.put((String) result.get("text"), vector));
+                    boolean nonzero = false;
+                    for (float value : vector) {
+                        Assertions.assertTrue(Float.isFinite(value));
+                        nonzero |= value != 0;
+                    }
+                    Assertions.assertTrue(nonzero);
+                }
+            }
+            Assertions.assertEquals(inputs.size(), vectors.size());
+            float[] first = vectors.get(inputs.get(0));
+            float[] second = vectors.get(inputs.get(1));
+            Assertions.assertEquals(first.length, second.length);
+            Assertions.assertFalse(Arrays.equals(first, second));
         } finally {
             System.clearProperty("MODEL_PROVIDER");
-        }
-    }
-
-    @SuppressWarnings("unchecked")
-    private void checkResult(CloseableIterator<Object> results) {
-        for (int i = 1; i <= 10; i++) {
-            Assertions.assertTrue(
-                    results.hasNext(),
-                    String.format("Output messages count %s is less than expected 10.", i));
-            Map<String, Object> res = (Map<String, Object>) results.next();
-            Assertions.assertEquals("PASSED", res.get("test_status"));
         }
     }
 }
