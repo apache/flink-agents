@@ -232,7 +232,9 @@ class ResourceCache:
             JavaPrompt,
         )
 
-        return JavaPrompt(j_prompt=j_resource)
+        return JavaPrompt(
+            j_prompt=j_resource, j_resource_adapter=self._j_resource_adapter
+        )
 
     def close(self) -> None:
         """Clean up all cached resources and close the injected ResourceContext.

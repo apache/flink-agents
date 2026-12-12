@@ -24,12 +24,16 @@ resolves them through the Python resource cache's Java fallback, which wraps
 the Java instances. The tool call itself executes in Java, so this covers the
 bridge invocation as well as metadata resolution.
 
-The prompt is rendered with ``format_string`` only: ``JavaPrompt.format_messages``
-resolves ``MessageRole`` through ``pemja.findClass``, which does not see classes
-on the job's user-code classloader, so it is not reachable from a Python-launched
-job. That limitation predates this feature and is not specific to MCP prompts.
+The prompt is used through both ``format_string`` and ``format_messages``.
+``format_string`` reads the Java instance directly. ``format_messages`` needs a
+``MessageRole``, which Python cannot build itself: ``pemja.findClass`` resolves
+classes through the JVM system class loader, which does not see the job's
+user-code class loader. It therefore crosses the bridge to
+``JavaResourceAdapter.formatPromptMessages``, which resolves the role in Java and
+returns flat message maps for Python to validate.
 """
 
+from flink_agents.api.chat_message import MessageRole
 from flink_agents.api.events.event import Event, OutputEvent
 from flink_agents.api.resource import ResourceType
 from flink_agents.api.runner_context import RunnerContext
@@ -61,6 +65,17 @@ def consume_java_mcp(event: Event, ctx: RunnerContext) -> None:
             f"unexpected formatString output: {content}",
         )
         print("[TEST] Java MCP prompt via Python cache PASSED")
+
+        # format_messages crosses the bridge, because only Java can resolve the
+        # MessageRole. An unbridged JavaPrompt cannot even be constructed now,
+        # so reaching this line at all is part of what this check covers.
+        messages = prompt.format_messages(MessageRole.USER, {"a": "5", "b": "6"})
+        rendered = "\n".join(message.text for message in messages)
+        check(
+            "Can you please calculate the sum of 5 and 6?" in rendered,
+            f"unexpected format_messages output: {rendered}",
+        )
+        print("[TEST] Java MCP prompt format_messages via bridge PASSED")
     except Exception as failure:
         status = f"FAILED: {failure}"
         print(f"[TEST] Java MCP Python consumer FAILED: {failure}")

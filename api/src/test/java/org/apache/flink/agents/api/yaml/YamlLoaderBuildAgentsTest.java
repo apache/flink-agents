@@ -403,11 +403,11 @@ class YamlLoaderBuildAgentsTest {
                                     .get(ResourceType.MCP_SERVER)
                                     .get("local_mcp")
                 }) {
-            // The loader resolves the alias to the declaration placeholder; the plan
-            // names the built-in implementation class when it builds the providers.
+            // The loader resolves the alias directly to the built-in Python implementation,
+            // because `type` already fixes the language.
             assertThat(descriptor).isInstanceOf(PythonResourceDescriptor.class);
-            assertThat(descriptor.getModule()).isEmpty();
-            assertThat(descriptor.getClazz()).isEqualTo(ResourceName.MCP_SERVER);
+            assertThat(descriptor.getModule() + "." + descriptor.getClazz())
+                    .isEqualTo(ResourceName.McpServer.Python.MCP_SERVER);
         }
     }
 
@@ -441,11 +441,11 @@ class YamlLoaderBuildAgentsTest {
                                     .get(ResourceType.MCP_SERVER)
                                     .get("local_mcp")
                 }) {
-            // The loader resolves the alias to the declaration placeholder; the plan
-            // names the implementation class when it builds the providers.
+            // The loader resolves the alias directly to the built-in Java implementation,
+            // because `type` already fixes the language.
             assertThat(descriptor.getLanguage()).isEqualTo("java");
             assertThat(descriptor.getModule()).isEmpty();
-            assertThat(descriptor.getClazz()).isEqualTo(ResourceName.MCP_SERVER);
+            assertThat(descriptor.getClazz()).isEqualTo(ResourceName.McpServer.MCP_SERVER);
         }
     }
 

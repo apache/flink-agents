@@ -68,7 +68,7 @@ class MCPServerTest {
         assertThat(restored.getMaxBackoffMs()).isEqualTo(5000);
         for (Object value : List.of(timeout, "1500 us", "PT0.0015S")) {
             ResourceDescriptor descriptor =
-                    ResourceDescriptor.Builder.newBuilder(ResourceName.MCP_SERVER)
+                    ResourceDescriptor.Builder.newBuilder(ResourceName.McpServer.MCP_SERVER)
                             .addInitialArgument("endpoint", DEFAULT_ENDPOINT)
                             .addInitialArgument("timeout", value)
                             .build();
@@ -146,7 +146,7 @@ class MCPServerTest {
     @DisplayName("Read timeout from ResourceDescriptor")
     void testTimeoutFromResourceDescriptor() {
         ResourceDescriptor descriptor =
-                ResourceDescriptor.Builder.newBuilder(ResourceName.MCP_SERVER)
+                ResourceDescriptor.Builder.newBuilder(ResourceName.McpServer.MCP_SERVER)
                         .addInitialArgument("endpoint", DEFAULT_ENDPOINT)
                         .addInitialArgument("timeout", Duration.ofSeconds(60))
                         .build();
@@ -175,19 +175,19 @@ class MCPServerTest {
 
         MCPServer bearerServer =
                 descriptorServer(
-                        ResourceDescriptor.Builder.newBuilder(ResourceName.MCP_SERVER)
+                        ResourceDescriptor.Builder.newBuilder(ResourceName.McpServer.MCP_SERVER)
                                 .addInitialArgument("endpoint", DEFAULT_ENDPOINT)
                                 .addInitialArgument("auth", bearerAuth)
                                 .build());
         MCPServer basicServer =
                 descriptorServer(
-                        ResourceDescriptor.Builder.newBuilder(ResourceName.MCP_SERVER)
+                        ResourceDescriptor.Builder.newBuilder(ResourceName.McpServer.MCP_SERVER)
                                 .addInitialArgument("endpoint", DEFAULT_ENDPOINT)
                                 .addInitialArgument("auth", basicAuth)
                                 .build());
         MCPServer apiKeyServer =
                 descriptorServer(
-                        ResourceDescriptor.Builder.newBuilder(ResourceName.MCP_SERVER)
+                        ResourceDescriptor.Builder.newBuilder(ResourceName.McpServer.MCP_SERVER)
                                 .addInitialArgument("endpoint", DEFAULT_ENDPOINT)
                                 .addInitialArgument("auth", apiKeyAuth)
                                 .build());
@@ -211,7 +211,7 @@ class MCPServerTest {
     @DisplayName("Reject malformed auth in ResourceDescriptor")
     void testMalformedAuthFromResourceDescriptor() {
         ResourceDescriptor descriptor =
-                ResourceDescriptor.Builder.newBuilder(ResourceName.MCP_SERVER)
+                ResourceDescriptor.Builder.newBuilder(ResourceName.McpServer.MCP_SERVER)
                         .addInitialArgument("endpoint", DEFAULT_ENDPOINT)
                         .addInitialArgument("auth", Map.of("authType", "unknown"))
                         .build();

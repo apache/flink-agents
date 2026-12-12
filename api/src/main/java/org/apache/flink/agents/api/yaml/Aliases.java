@@ -53,10 +53,9 @@ import java.util.Map;
  * alias miss is rejected, which catches typos and aliases that belong only to the other language.
  * Java classes in the default package are not supported.
  *
- * <p>The {@code router} and {@code mcp} aliases are the entries that are not class paths: their
- * declarations carry a placeholder ({@code ResourceName.ModelRouter.MODEL_ROUTER} and {@code
- * ResourceName.MCP_SERVER}, in both languages), and the plan names the built-in implementation
- * class for the declared language.
+ * <p>The {@code router} alias is the entry that is not a class path: its declaration carries a
+ * placeholder ({@code ResourceName.ModelRouter.MODEL_ROUTER}, in both languages), and the plan
+ * names the built-in implementation class. The {@code mcp} alias resolves directly to the built-in.
  */
 public final class Aliases {
 
@@ -213,13 +212,12 @@ public final class Aliases {
                         Map.of(),
                         Map.of("dashscope", ResourceName.RerankModel.Python.DASHSCOPE_SETUP)));
 
-        // MCP_SERVER. Both buckets resolve to the same declaration placeholder; the plan
-        // names the built-in implementation for the declared language.
+        // MCP_SERVER
         ca.put(
                 ResourceType.MCP_SERVER,
                 buildLangBuckets(
-                        Map.of("mcp", ResourceName.MCP_SERVER),
-                        Map.of("mcp", ResourceName.MCP_SERVER)));
+                        Map.of("mcp", ResourceName.McpServer.MCP_SERVER),
+                        Map.of("mcp", ResourceName.McpServer.Python.MCP_SERVER)));
 
         // MODEL_ROUTER. Each loader accepts only its own implementation.
         ca.put(

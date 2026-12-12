@@ -22,6 +22,7 @@ package org.apache.flink.agents.runtime;
 import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
+import org.apache.flink.agents.api.resource.ResourceName;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.plan.resourceprovider.JavaResourceProvider;
 import org.apache.flink.agents.plan.resourceprovider.ResourceProvider;
@@ -39,8 +40,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 /** Tests the JDK 17+ execution guard without depending on the bundled MCP class. */
 class JavaMCPResourceDiscoveryJdkTest {
 
-    private static final String BUILT_IN_JAVA_MCP_SERVER_CLASS =
-            "org.apache.flink.agents.integrations.mcp.MCPServer";
+    private static final String BUILT_IN_JAVA_MCP_SERVER_CLASS = ResourceName.McpServer.MCP_SERVER;
 
     private static ResourceCache cache(JavaResourceProvider provider) {
         Map<ResourceType, Map<String, ResourceProvider>> providers = new HashMap<>();

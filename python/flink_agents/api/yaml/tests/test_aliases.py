@@ -48,15 +48,14 @@ def _is_plan_named_placeholder(
 ) -> bool:
     """Whether the entry resolves to a declaration placeholder, not a class path.
 
-    Model router and MCP server declarations carry a placeholder in both
-    languages; the plan names the built-in implementation class when it builds
-    the providers.
+    Only the model router declaration carries a placeholder; the plan names the
+    built-in implementation class when it builds the providers. The ``mcp`` alias
+    resolves directly to the built-in implementation, because ``type`` already
+    fixes the language.
     """
     return (resource_type, lang, alias) in {
         (ResourceType.MODEL_ROUTER, "python", "router"),
         (ResourceType.MODEL_ROUTER, "java", "router"),
-        (ResourceType.MCP_SERVER, "python", "mcp"),
-        (ResourceType.MCP_SERVER, "java", "mcp"),
     }
 
 
@@ -98,12 +97,7 @@ def test_clazz_aliases_are_strings_with_dots() -> None:
                 assert isinstance(alias, str)
                 assert isinstance(fqn, str)
                 if _is_plan_named_placeholder(resource_type, lang, alias):
-                    expected = (
-                        ResourceName.ModelRouter.MODEL_ROUTER
-                        if resource_type == ResourceType.MODEL_ROUTER
-                        else ResourceName.MCP_SERVER
-                    )
-                    assert fqn == expected
+                    assert fqn == ResourceName.ModelRouter.MODEL_ROUTER
                     continue
                 assert "." in fqn, (
                     f"alias {alias!r} -> {fqn!r} in ({resource_type}, {lang}) is "
@@ -121,13 +115,16 @@ def test_resolve_clazz_replaces_alias_per_resource_type() -> None:
     assert embed_conn.endswith("OllamaEmbeddingModelConnection")
 
 
-def test_resolve_clazz_replaces_mcp_alias_with_placeholder() -> None:
-    # A declaration placeholder, like the `router` alias: the plan names the
-    # built-in implementation class when it builds the providers.
-    assert resolve_clazz("mcp", ResourceType.MCP_SERVER) == ResourceName.MCP_SERVER
+def test_resolve_clazz_resolves_mcp_alias_per_language() -> None:
+    # `type` fixes the language, so each bucket names the built-in implementation
+    # for its language directly.
+    assert (
+        resolve_clazz("mcp", ResourceType.MCP_SERVER)
+        == ResourceName.McpServer.MCP_SERVER
+    )
     assert (
         resolve_clazz("mcp", ResourceType.MCP_SERVER, "java")
-        == ResourceName.MCP_SERVER
+        == ResourceName.McpServer.Java.MCP_SERVER
     )
 
 
@@ -165,12 +162,7 @@ def test_clazz_aliases_have_per_language_buckets() -> None:
                 assert isinstance(alias, str)
                 assert isinstance(fqn, str)
                 if _is_plan_named_placeholder(resource_type, lang, alias):
-                    expected = (
-                        ResourceName.ModelRouter.MODEL_ROUTER
-                        if resource_type == ResourceType.MODEL_ROUTER
-                        else ResourceName.MCP_SERVER
-                    )
-                    assert fqn == expected
+                    assert fqn == ResourceName.ModelRouter.MODEL_ROUTER
                     continue
                 assert "." in fqn
 

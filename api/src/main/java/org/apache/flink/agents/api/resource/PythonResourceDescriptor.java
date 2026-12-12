@@ -23,21 +23,13 @@ import java.util.Map;
 /** Declares a Python implementation without exposing its Java runtime wrapper. */
 public final class PythonResourceDescriptor extends ResourceDescriptor {
 
-    private static boolean isDeclarationPlaceholder(String clazz) {
-        return ResourceName.MCP_SERVER.equals(clazz)
-                || ResourceName.ModelRouter.MODEL_ROUTER.equals(clazz);
-    }
-
     public PythonResourceDescriptor(String module, String clazz, Map<String, Object> arguments) {
         super(module, clazz, arguments);
         // Python plans omit the module for framework-provided tools.
         if ("".equals(module) && ResourceName.Tool.isPlaceholder(clazz)) {
             return;
         }
-        if (clazz == null || clazz.isBlank() || module == null) {
-            throw new IllegalArgumentException("A Python module and class must be specified.");
-        }
-        if (module.isBlank() && !isDeclarationPlaceholder(clazz)) {
+        if (module == null || module.isBlank() || clazz == null || clazz.isBlank()) {
             throw new IllegalArgumentException("A Python module and class must be specified.");
         }
     }
@@ -54,13 +46,6 @@ public final class PythonResourceDescriptor extends ResourceDescriptor {
         private final Map<String, Object> arguments = new HashMap<>();
 
         private Builder(String fullyQualifiedClass) {
-            if (fullyQualifiedClass != null && isDeclarationPlaceholder(fullyQualifiedClass)) {
-                // A declaration placeholder: the plan names the implementation, so there is
-                // no module to split yet.
-                module = "";
-                clazz = fullyQualifiedClass;
-                return;
-            }
             int split = fullyQualifiedClass == null ? -1 : fullyQualifiedClass.lastIndexOf('.');
             if (split <= 0 || split == fullyQualifiedClass.length() - 1) {
                 throw new IllegalArgumentException("Expected a Python module.ClassName.");

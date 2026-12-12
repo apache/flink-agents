@@ -22,7 +22,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from flink_agents.api.chat_message import ChatMessage
+from flink_agents.api.chat_message import ChatMessage, MessageRole
 from flink_agents.api.chat_models.chat_model import (
     BaseChatModelConnection,
     BaseChatModelSetup,
@@ -67,6 +67,19 @@ class _FakeJavaBridge:
         self._resources = resources
         self.calls: list[tuple[str, str]] = []
         self.invocations: list[tuple[str, str, dict[str, Any]]] = []
+        self.formatted: list[tuple[str, dict[str, str]]] = []
+
+    def formatPromptMessages(
+        self, prompt: Any, role_value: str, variables: dict[str, str]
+    ) -> list[dict[str, Any]]:
+        """Render a Java-owned prompt the way the Java bridge does."""
+        self.formatted.append((role_value, variables))
+        return [
+            {
+                "role": role_value,
+                "blocks": [{"type": "text", "text": prompt.formatString(variables)}],
+            }
+        ]
 
     def getResource(self, name: str, resource_type: str) -> Any:
         self.calls.append((name, resource_type))
@@ -202,6 +215,15 @@ def test_prompt_falls_back_to_java_cache() -> None:
 
     assert isinstance(prompt, JavaPrompt)
     assert prompt.format_string(a="3", b="4") == "Can you sum 3 and 4?"
+
+    # The wrapper carries the bridge, because ``format_messages`` resolves the
+    # MessageRole in Java instead of in Python. Building the wrapper without an
+    # adapter would fail validation here rather than at the first request.
+    messages = prompt.format_messages(MessageRole.USER, {"a": "3", "b": "4"})
+
+    assert bridge.formatted == [("user", {"a": "3", "b": "4"})]
+    assert [message.role for message in messages] == [MessageRole.USER]
+    assert messages[0].text == "Can you sum 3 and 4?"
 
 
 def test_java_bridge_miss_raises_key_error() -> None:

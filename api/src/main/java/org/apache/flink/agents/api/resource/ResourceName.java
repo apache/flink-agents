@@ -338,8 +338,7 @@ public final class ResourceName {
         /**
          * Placeholder that {@code ModelRouter.of(...).build()} and the YAML {@code router} alias
          * put where a descriptor names its class. The router resource lives in the plan module, and
-         * the plan names it when it builds the agent plan, as it does for a Java MCP server ({@link
-         * ResourceName#MCP_SERVER}).
+         * the plan names it when it builds the agent plan.
          */
         public static final String MODEL_ROUTER = "MODEL_ROUTER_PLACEHOLDER";
 

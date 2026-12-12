@@ -33,10 +33,11 @@ classes in the default package are not supported.
 For Java resources, the loader resolves the alias to the Java FQN and
 creates a JavaResourceDescriptor. Plan selects the execution wrapper.
 
-The ``router`` and ``mcp`` aliases are the entries that are not class paths:
-their declarations carry a placeholder (``ResourceName.ModelRouter.MODEL_ROUTER``
-and ``ResourceName.MCP_SERVER``, in both languages), and the plan names the
-built-in implementation class for the declared language.
+The ``router`` alias is the entry that is not a class path: its declaration
+carries a placeholder (``ResourceName.ModelRouter.MODEL_ROUTER``, in both
+languages), and the plan names the built-in implementation class. The ``mcp``
+alias resolves directly to the built-in implementation for the declared
+language.
 """
 
 from typing import Dict
@@ -170,14 +171,13 @@ CLAZZ_ALIASES: Dict[ResourceType, Dict[str, Dict[str, str]]] = {
         },
     },
     ResourceType.MCP_SERVER: {
-        # Both buckets resolve to the same declaration placeholder, like the `router`
-        # alias: the plan names the built-in implementation class for the declared
-        # language when it builds the agent plan.
+        # Each bucket names the built-in implementation for its language directly:
+        # `type` already fixes the language, so no placeholder step is needed.
         "python": {
-            "mcp": ResourceName.MCP_SERVER,
+            "mcp": ResourceName.McpServer.MCP_SERVER,
         },
         "java": {
-            "mcp": ResourceName.MCP_SERVER,
+            "mcp": ResourceName.McpServer.Java.MCP_SERVER,
         },
     },
     ResourceType.MODEL_ROUTER: {
@@ -232,8 +232,9 @@ def resolve_clazz(
     short alias registered only for the other language. Java classes in the
     default package are not supported.
 
-    The ``router`` and ``mcp`` aliases return the declaration placeholder instead
-    of a class path; see the module docstring.
+    The ``router`` alias returns the declaration placeholder instead of a class
+    path; see the module docstring. The ``mcp`` alias returns the built-in
+    implementation class for the declared language directly.
     """
     bucket = CLAZZ_ALIASES.get(resource_type, {}).get(language, {})
     resolved = bucket.get(name)

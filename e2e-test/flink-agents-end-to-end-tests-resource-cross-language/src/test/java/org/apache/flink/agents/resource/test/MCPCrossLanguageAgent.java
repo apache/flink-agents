@@ -43,7 +43,7 @@ import java.util.Map;
 public class MCPCrossLanguageAgent extends Agent {
     @MCPServer(lang = "python")
     public static ResourceDescriptor pythonMCPServer() {
-        return ResourceDescriptor.Builder.newBuilder(ResourceName.MCP_SERVER)
+        return ResourceDescriptor.Builder.newBuilder(ResourceName.McpServer.Python.MCP_SERVER)
                 .addInitialArgument("endpoint", "http://127.0.0.1:8000/mcp")
                 .build();
     }

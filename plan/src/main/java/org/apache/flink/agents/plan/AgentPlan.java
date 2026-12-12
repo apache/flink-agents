@@ -105,14 +105,6 @@ public class AgentPlan implements Serializable {
 
     private static final Logger LOG = LoggerFactory.getLogger(AgentPlan.class);
 
-    // Built-in MCP server implementations named by the plan when it resolves the
-    // ResourceName.MCP_SERVER placeholder. Kept internal: declarations only choose the
-    // language via `type: java` / `type: python`.
-    private static final String JAVA_MCP_SERVER_CLASS_NAME =
-            "org.apache.flink.agents.integrations.mcp.MCPServer";
-    private static final String PYTHON_MCP_SERVER_MODULE = "flink_agents.integrations.mcp.mcp";
-    private static final String PYTHON_MCP_SERVER_CLASS_NAME = "MCPServer";
-
     /** Mapping from action name to action itself. */
     private Map<String, Action> actions;
 
@@ -460,46 +452,39 @@ public class AgentPlan implements Serializable {
         descriptor =
                 new ResourceDescriptor(
                         descriptor.getModule(),
-                        JAVA_MCP_SERVER_CLASS_NAME,
+                        ResourceName.McpServer.MCP_SERVER,
                         new HashMap<>(descriptor.getInitialArguments()));
         addResourceProvider(new JavaResourceProvider(name, MCP_SERVER, descriptor));
     }
 
     /**
-     * Names the built-in Java MCP server implementation for a declaration that carries the {@link
-     * ResourceName#MCP_SERVER} placeholder, checking the built-in server's JDK 17+ requirement
-     * against the actual execution environment. Custom fully-qualified implementations pass through
-     * unchanged and own their own compatibility. This mirrors {@link #extractJavaMCPServer(Method)}
-     * for the {@code Agent.addResource} path used by the YAML loaders.
+     * Names the built-in Python MCP server for a {@code @MCPServer(lang = "python")} declaration.
+     * The published class name is split by {@link PythonResourceDescriptor.Builder}, so this class
+     * holds no second copy of it.
      */
-    private ResourceDescriptor namedJavaMCPServerDescriptor(ResourceDescriptor descriptor) {
-        if (!ResourceName.MCP_SERVER.equals(descriptor.getClazz())) {
-            return descriptor;
+    private static ResourceDescriptor namedPythonMCPServerDescriptor(
+            ResourceDescriptor descriptor) {
+        PythonResourceDescriptor.Builder builder =
+                PythonResourceDescriptor.Builder.newBuilder(
+                        ResourceName.McpServer.Python.MCP_SERVER);
+        descriptor.getInitialArguments().forEach(builder::addInitialArgument);
+        return builder.build();
+    }
+
+    /**
+     * Fails fast when a declaration names the built-in Java MCP server on a JDK older than 17: the
+     * built-in implementation is only built for Java 17+. Custom fully-qualified implementations
+     * pass through and own their own compatibility.
+     */
+    private void checkBuiltInJavaMCPServerJdk(ResourceDescriptor descriptor) {
+        if (!ResourceName.McpServer.MCP_SERVER.equals(descriptor.getClazz())) {
+            return;
         }
         int javaVersion = Runtime.version().feature();
         if (javaVersion < 17) {
             throw new UnsupportedOperationException(
                     "Java version is less than 17, please use python MCP server.");
         }
-        return new ResourceDescriptor(
-                descriptor.getModule(),
-                JAVA_MCP_SERVER_CLASS_NAME,
-                new HashMap<>(descriptor.getInitialArguments()));
-    }
-
-    /**
-     * Names the built-in Python MCP server implementation for a declaration that carries the {@link
-     * ResourceName#MCP_SERVER} placeholder. Custom fully-qualified implementations pass through
-     * unchanged.
-     */
-    private ResourceDescriptor namedPythonMCPServerDescriptor(ResourceDescriptor descriptor) {
-        if (!ResourceName.MCP_SERVER.equals(descriptor.getClazz())) {
-            return descriptor;
-        }
-        return new PythonResourceDescriptor(
-                PYTHON_MCP_SERVER_MODULE,
-                PYTHON_MCP_SERVER_CLASS_NAME,
-                new HashMap<>(descriptor.getInitialArguments()));
     }
 
     private void extractResourceProvidersFromAgent(Agent agent) throws Exception {
@@ -600,11 +585,7 @@ public class AgentPlan implements Serializable {
                     extractResource(
                             ResourceType.MCP_SERVER,
                             method,
-                            desc ->
-                                    new PythonResourceDescriptor(
-                                            "flink_agents.integrations.mcp.mcp",
-                                            "MCPServer",
-                                            new HashMap<>(desc.getInitialArguments())),
+                            AgentPlan::namedPythonMCPServerDescriptor,
                             true);
                 }
             }
@@ -647,16 +628,10 @@ public class AgentPlan implements Serializable {
                             requireResourceDescriptor(name, type, kv.getValue());
                     if (isPythonResource(descriptor)) {
                         addResourceProvider(
-                                new PythonResourceProvider(
-                                        name,
-                                        MCP_SERVER,
-                                        namedPythonMCPServerDescriptor(descriptor)));
+                                new PythonResourceProvider(name, MCP_SERVER, descriptor));
                     } else {
-                        addResourceProvider(
-                                new JavaResourceProvider(
-                                        name,
-                                        MCP_SERVER,
-                                        namedJavaMCPServerDescriptor(descriptor)));
+                        checkBuiltInJavaMCPServerJdk(descriptor);
+                        addResourceProvider(new JavaResourceProvider(name, MCP_SERVER, descriptor));
                     }
                 }
             } else if (type == ResourceType.AGENT) {

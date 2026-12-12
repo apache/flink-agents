@@ -639,15 +639,15 @@ def test_mcp_server_is_registered_without_contacting_it(
 
 def test_java_mcp_server_is_carried_by_java_resource_provider() -> None:
     """A Java MCP declaration is carried for the Java runtime, which owns its
-    discovery; the built-in implementation is named from the declaration
-    placeholder, and a custom one passes through unchanged.
+    discovery; the built-in implementation is named directly by the declaration,
+    and a custom one passes through unchanged.
     """
     agent = Agent()
     agent.add_resource(
         name="default_mcp",
         resource_type=ResourceType.MCP_SERVER,
         instance=JavaResourceDescriptor(
-            clazz=ResourceName.MCP_SERVER,
+            clazz=ResourceName.McpServer.Java.MCP_SERVER,
             endpoint="http://unused.invalid",
         ),
     )
@@ -666,7 +666,7 @@ def test_java_mcp_server_is_carried_by_java_resource_provider() -> None:
     assert isinstance(providers["default_mcp"], JavaResourceProvider)
     assert (
         providers["default_mcp"].descriptor.target_clazz
-        == "org.apache.flink.agents.integrations.mcp.MCPServer"
+        == ResourceName.McpServer.Java.MCP_SERVER
     )
     assert isinstance(providers["custom_mcp"], JavaResourceProvider)
     assert (
@@ -674,9 +674,9 @@ def test_java_mcp_server_is_carried_by_java_resource_provider() -> None:
     )
 
 
-def test_python_mcp_placeholder_is_named_by_the_plan() -> None:
-    """A Python MCP declaration carrying the shared placeholder is named to the
-    built-in Python implementation when the plan builds the providers.
+def test_python_mcp_server_is_carried_with_its_implementation() -> None:
+    """A Python MCP declaration already names the built-in implementation, so the
+    plan carries it through unchanged.
     """
     agent = Agent()
     agent.add_resource(

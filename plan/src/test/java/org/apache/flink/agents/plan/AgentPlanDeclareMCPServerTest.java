@@ -79,7 +79,7 @@ class AgentPlanDeclareMCPServerTest {
 
         @org.apache.flink.agents.api.annotation.MCPServer
         public static ResourceDescriptor testMcpServer() {
-            return ResourceDescriptor.Builder.newBuilder(ResourceName.MCP_SERVER)
+            return ResourceDescriptor.Builder.newBuilder(ResourceName.McpServer.MCP_SERVER)
                     .addInitialArgument("endpoint", MCP_ENDPOINT)
                     .addInitialArgument("timeout", Duration.ofSeconds(30))
                     .build();

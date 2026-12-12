@@ -729,7 +729,7 @@ public class AgentPlanTest {
     public static class TestAgentWithPythonMCPServer extends Agent {
         @MCPServer(lang = "python")
         public static ResourceDescriptor testMcpServer() {
-            return ResourceDescriptor.Builder.newBuilder(ResourceName.MCP_SERVER)
+            return ResourceDescriptor.Builder.newBuilder(ResourceName.McpServer.Python.MCP_SERVER)
                     .addInitialArgument("endpoint", "http://127.0.0.1:8000/mcp")
                     .addInitialArgument("timeout", Duration.ofSeconds(30))
                     .build();
@@ -797,12 +797,12 @@ public class AgentPlanTest {
     }
 
     @Test
-    public void testAddResourceDefaultJavaMCPServerNamesImplementation() throws Exception {
+    public void testAddResourceBuiltInJavaMCPServerIsCarried() throws Exception {
         assumeTrue(
                 Runtime.version().feature() >= 17, "the built-in Java MCP server requires JDK 17+");
         Agent agent = new Agent();
         ResourceDescriptor descriptor =
-                ResourceDescriptor.Builder.newBuilder(ResourceName.MCP_SERVER)
+                ResourceDescriptor.Builder.newBuilder(ResourceName.McpServer.MCP_SERVER)
                         .addInitialArgument("endpoint", "http://127.0.0.1:8000/mcp")
                         .build();
         agent.addResource("addedMcpServer", ResourceType.MCP_SERVER, descriptor);
@@ -827,8 +827,8 @@ public class AgentPlanTest {
 
         AgentPlan plan = new AgentPlan(agent);
 
-        // The declaration placeholder names the bundled server; a custom fully-qualified
-        // implementation passes through unchanged and owns its own compatibility.
+        // A custom fully-qualified implementation passes through unchanged and owns its
+        // own compatibility; only the built-in one has a JDK requirement to enforce.
         ResourceProvider provider =
                 plan.getResourceProviders().get(ResourceType.MCP_SERVER).get("addedMcpServer");
         assertThat(provider).isInstanceOf(JavaResourceProvider.class);

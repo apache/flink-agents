@@ -48,7 +48,7 @@ class AgentPlanMCPDeferredDiscoveryTest {
 
         @org.apache.flink.agents.api.annotation.MCPServer
         public static ResourceDescriptor unreachableServer() {
-            return ResourceDescriptor.Builder.newBuilder(ResourceName.MCP_SERVER)
+            return ResourceDescriptor.Builder.newBuilder(ResourceName.McpServer.MCP_SERVER)
                     .addInitialArgument("endpoint", "http://127.0.0.1:1/mcp")
                     .addInitialArgument("timeout", Duration.ofSeconds(1))
                     .addInitialArgument("maxRetries", 0)
