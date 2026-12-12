@@ -18,6 +18,9 @@
 
 package org.apache.flink.agents.api.logger;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
+
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
@@ -44,6 +47,7 @@ import java.util.Objects;
  *     .build();
  * }</pre>
  */
+@Experimental(since = ApiVersions.V1_0_0)
 public final class TraceLoggerConfig {
 
     /**

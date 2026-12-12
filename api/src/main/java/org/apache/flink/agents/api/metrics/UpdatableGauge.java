@@ -19,6 +19,8 @@
 
 package org.apache.flink.agents.api.metrics;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Stable;
 import org.apache.flink.metrics.Gauge;
 
 /**
@@ -27,6 +29,7 @@ import org.apache.flink.metrics.Gauge;
  *
  * @param <T> The type parameter of the gauge value
  */
+@Stable(since = ApiVersions.V1_0_0)
 public interface UpdatableGauge<T> extends Gauge<T> {
     /**
      * Updates the value of the UpdatableGauge.

@@ -18,6 +18,9 @@
 
 package org.apache.flink.agents.api.logger;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Stable;
+
 import java.util.Locale;
 
 /**
@@ -30,6 +33,7 @@ import java.util.Locale;
  *   <li>{@link #VERBOSE} - Attributes are not truncated or summarized.
  * </ul>
  */
+@Stable(since = ApiVersions.V1_0_0)
 public enum TraceLogLevel {
 
     /** Matching records are not written. */

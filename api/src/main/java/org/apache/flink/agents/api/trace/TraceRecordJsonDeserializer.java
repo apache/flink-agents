@@ -25,12 +25,14 @@ import com.fasterxml.jackson.databind.JsonDeserializer;
 import com.fasterxml.jackson.databind.JsonMappingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.apache.flink.agents.api.annotation.Internal;
 
 import java.io.IOException;
 import java.util.Collections;
 import java.util.Map;
 
 /** Reads TraceRecord JSON, preserving supplied identities and timestamps. */
+@Internal
 final class TraceRecordJsonDeserializer extends JsonDeserializer<TraceRecord> {
     private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {};
 
