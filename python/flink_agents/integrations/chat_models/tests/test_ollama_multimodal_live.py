@@ -31,6 +31,7 @@ import zlib
 import pytest
 
 from flink_agents.api.chat_message import ChatMessage, ImageBlock, TextBlock
+from flink_agents.e2e_tests.test_utils import require_ollama_model
 from flink_agents.integrations.chat_models.ollama_chat_model import (
     OllamaChatModelConnection,
 )
@@ -38,14 +39,6 @@ from flink_agents.integrations.chat_models.ollama_chat_model import (
 pytestmark = pytest.mark.integration
 
 VISION_MODEL = os.environ.get("OLLAMA_VISION_MODEL")
-
-
-def _client_ready() -> bool:
-    if not VISION_MODEL:
-        return False
-    from flink_agents.e2e_tests.test_utils import pull_model
-
-    return pull_model(VISION_MODEL) is not None
 
 
 def _red_square_png() -> str:
@@ -65,9 +58,10 @@ def _red_square_png() -> str:
     return base64.b64encode(png).decode()
 
 
-@pytest.mark.skipif(not _client_ready(), reason="OLLAMA_VISION_MODEL is not set")
+@pytest.mark.skipif(not VISION_MODEL, reason="OLLAMA_VISION_MODEL is not set")
 def test_image() -> None:
     """A base64 image is accepted."""
+    require_ollama_model(VISION_MODEL)
     connection = OllamaChatModelConnection(
         host="http://localhost:11434", request_timeout=120.0
     )

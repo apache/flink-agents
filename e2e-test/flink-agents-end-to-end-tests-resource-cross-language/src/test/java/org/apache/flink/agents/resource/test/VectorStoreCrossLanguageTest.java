@@ -30,7 +30,6 @@ import org.apache.flink.streaming.api.datastream.DataStreamSource;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
 import org.apache.flink.util.CloseableIterator;
 import org.junit.jupiter.api.Assertions;
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -86,9 +85,8 @@ public class VectorStoreCrossLanguageTest {
     @Timeout(120)
     public void testVectorStoreIntegration(String embeddingType, boolean ragAsync)
             throws Exception {
+        pullModel(OLLAMA_MODEL);
         System.setProperty("EMBEDDING_TYPE", embeddingType);
-        Assumptions.assumeTrue(
-                pullModel(OLLAMA_MODEL), "Ollama Server information is not provided");
 
         StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
         env.setParallelism(1);

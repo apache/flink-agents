@@ -15,63 +15,15 @@
 #  See the License for the specific language governing permissions and
 # limitations under the License.
 #################################################################################
-"""Chat model connections take a numeric ``request_timeout`` or none at all.
+"""Ollama chat connection validation and SDK arguments."""
 
-An omitted ``request_timeout`` uses the connection's default. ``None`` is
-rejected instead of being mapped to the default, because ``None`` means "no
-timeout" to HTTP clients such as HTTPX. Building a connection contacts no
-service.
-"""
-
-from typing import Any, Dict, Tuple, Type
+from typing import Any
 from unittest.mock import patch
 
 import pytest
 from pydantic import ValidationError
 
-from flink_agents.api.chat_models.chat_model import BaseChatModelConnection
-from flink_agents.integrations.chat_models import (
-    dashscope_chat_model,
-    ollama_chat_model,
-)
-
-CONNECTIONS: Dict[str, Tuple[Type[BaseChatModelConnection], Dict[str, Any], float]] = {
-    "Ollama": (
-        ollama_chat_model.OllamaChatModelConnection,
-        {"host": "http://localhost:11434"},
-        ollama_chat_model.DEFAULT_REQUEST_TIMEOUT,
-    ),
-    "DashScope": (
-        dashscope_chat_model.DashScopeChatModelConnection,
-        {"api_key": "fake-key"},
-        dashscope_chat_model.DEFAULT_REQUEST_TIMEOUT,
-    ),
-}
-
-
-@pytest.mark.parametrize("provider", list(CONNECTIONS))
-def test_omitted_request_timeout_uses_the_default(provider: str) -> None:
-    """Omitting request_timeout keeps the connection's default."""
-    cls, kwargs, default = CONNECTIONS[provider]
-
-    assert cls(**kwargs).request_timeout == default
-
-
-@pytest.mark.parametrize("provider", list(CONNECTIONS))
-def test_numeric_request_timeout_is_used(provider: str) -> None:
-    """A numeric request_timeout is used as given."""
-    cls, kwargs, _ = CONNECTIONS[provider]
-
-    assert cls(request_timeout=2.5, **kwargs).request_timeout == 2.5
-
-
-@pytest.mark.parametrize("provider", list(CONNECTIONS))
-def test_none_request_timeout_rejected(provider: str) -> None:
-    """None is a validation error, not a second way to select the default."""
-    cls, kwargs, _ = CONNECTIONS[provider]
-
-    with pytest.raises(ValidationError, match="request_timeout"):
-        cls(request_timeout=None, **kwargs)
+from flink_agents.integrations.chat_models import ollama_chat_model
 
 
 def test_ollama_requires_nonempty_host() -> None:

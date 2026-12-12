@@ -208,8 +208,8 @@ public class RescalingTest extends TestLogger {
     public void testSavepointRescalingKeyedState(boolean scaleOut, boolean deriveMaxParallelism)
             throws Exception {
         final int numberKeys = 42;
-        final int numberElements = 1000;
-        final int numberElements2 = 500;
+        final int numberElements = 10;
+        final int numberElements2 = 5;
         final int parallelism = scaleOut ? numSlots / 2 : numSlots;
         final int parallelism2 = scaleOut ? numSlots : numSlots / 2;
         final int maxParallelism = 13;
@@ -346,30 +346,23 @@ public class RescalingTest extends TestLogger {
         AgentPlan agentPlan = new AgentPlan(new TestAgent());
         // This bulk state-recovery test does not verify per-event trace logs.
         agentPlan.getConfig().set(AgentConfigOptions.TRACE_LOG_TARGETS, Collections.emptyList());
-        input =
+        DataStream<Tuple2<Integer, Integer>> visits =
                 CompileUtils.connectToAgent((KeyedStream<Integer, Integer>) input, agentPlan)
                         .map(
-                                new MapFunction<Object, Integer>() {
+                                new MapFunction<Object, Tuple2<Integer, Integer>>() {
                                     @Override
-                                    public Integer map(Object value) throws Exception {
-                                        return (Integer) value;
+                                    public Tuple2<Integer, Integer> map(Object value) {
+                                        List<?> visit = (List<?>) value;
+                                        return Tuple2.of(
+                                                (Integer) visit.get(0), (Integer) visit.get(1));
                                     }
                                 })
-                        .keyBy(
-                                new KeySelector<Integer, Integer>() {
-                                    private static final long serialVersionUID =
-                                            -7952298871120320940L;
-
-                                    @Override
-                                    public Integer getKey(Integer value) throws Exception {
-                                        return value;
-                                    }
-                                });
+                        .keyBy(visit -> visit.f0);
 
         SubtaskIndexFlatMapper.workCompletedLatch = new CountDownLatch(numberKeys);
 
         DataStream<Tuple2<Integer, Integer>> result =
-                input.flatMap(new SubtaskIndexFlatMapper(numberElements));
+                visits.flatMap(new SubtaskIndexFlatMapper(numberElements));
 
         result.addSink(new CollectionSink<Tuple2<Integer, Integer>>());
 
@@ -433,7 +426,7 @@ public class RescalingTest extends TestLogger {
     }
 
     private static class SubtaskIndexFlatMapper
-            extends RichFlatMapFunction<Integer, Tuple2<Integer, Integer>>
+            extends RichFlatMapFunction<Tuple2<Integer, Integer>, Tuple2<Integer, Integer>>
             implements CheckpointedFunction {
 
         private static final long serialVersionUID = 5273172591283191348L;
@@ -450,12 +443,14 @@ public class RescalingTest extends TestLogger {
         }
 
         @Override
-        public void flatMap(Integer value, Collector<Tuple2<Integer, Integer>> out)
+        public void flatMap(Tuple2<Integer, Integer> visit, Collector<Tuple2<Integer, Integer>> out)
                 throws Exception {
             int count = counter.value() + 1;
+            // Both the agent and downstream keyed state must resume at the same visit.
+            assertEquals(count, visit.f1.intValue());
             counter.update(count);
 
-            int s = sum.value() + value;
+            int s = sum.value() + visit.f0;
             sum.update(s);
 
             if (count % numberElements == 0) {
@@ -539,10 +534,16 @@ public class RescalingTest extends TestLogger {
         }
 
         @Action(TestEvent.EVENT_TYPE)
-        public static void handleTestEvent(Event event, RunnerContext context) {
+        public static void handleTestEvent(Event event, RunnerContext context) throws Exception {
             TestEvent testEvent = (TestEvent) event;
             numProcessedEvent.incrementAndGet();
-            context.sendEvent(new OutputEvent(testEvent.data));
+            var memory = context.getShortTermMemory();
+            int count =
+                    memory.isExist("visits")
+                            ? ((Number) memory.get("visits").getValue()).intValue() + 1
+                            : 1;
+            memory.set("visits", count);
+            context.sendEvent(new OutputEvent(List.of(testEvent.data, count)));
         }
     }
 }

@@ -24,12 +24,10 @@ import org.apache.flink.streaming.api.datastream.DataStream;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
 import org.apache.flink.util.CloseableIterator;
 import org.junit.jupiter.api.Assertions;
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.io.IOException;
 import java.net.URL;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -53,15 +51,9 @@ public class YamlActionsInPythonCrossLanguageTest {
     private static final Logger LOG =
             LoggerFactory.getLogger(YamlActionsInPythonCrossLanguageTest.class);
 
-    private final boolean ollamaReady;
-
-    public YamlActionsInPythonCrossLanguageTest() throws IOException {
-        ollamaReady = pullModel(OLLAMA_MODEL);
-    }
-
     @Test
     public void testYamlPythonActionsOnJavaHost() throws Exception {
-        Assumptions.assumeTrue(ollamaReady, "Ollama Server information is not provided");
+        pullModel(OLLAMA_MODEL);
 
         StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
         env.setParallelism(1);

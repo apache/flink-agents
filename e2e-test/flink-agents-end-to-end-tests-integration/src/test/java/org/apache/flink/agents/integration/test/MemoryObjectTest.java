@@ -22,8 +22,12 @@ import org.apache.flink.api.java.functions.KeySelector;
 import org.apache.flink.streaming.api.datastream.DataStream;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
 import org.apache.flink.util.CloseableIterator;
-import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * Example to test MemoryObject in a complete Java Flink execution environment. This job triggers
@@ -37,7 +41,7 @@ public class MemoryObjectTest {
         StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
         env.setParallelism(1);
 
-        // Use two different keys (1 and 2) to show that memory is isolated per key.
+        // Only key 1 should see a previous visit.
         DataStream<Integer> inputStream = env.fromElements(1, 2, 3, 1);
 
         // Create agents execution environment
@@ -51,20 +55,11 @@ public class MemoryObjectTest {
                         .apply(new MemoryObjectAgent())
                         .toDataStream();
 
-        // Collect the results
-        CloseableIterator<Object> results = outputStream.collectAsync();
-
-        // Execute the pipeline
-        agentsEnv.execute();
-    }
-
-    private void checkResult(CloseableIterator<Object> results) {
-        for (int i = 0; i < 4; i++) {
-            Assertions.assertTrue(
-                    results.hasNext(),
-                    String.format("Output messages count %s is less than expected 4.", i));
-            String res = (String) results.next();
-            Assertions.assertTrue(res.contains("All assertions passed"));
+        List<Object> visits = new ArrayList<>();
+        try (CloseableIterator<Object> results = outputStream.collectAsync()) {
+            agentsEnv.execute();
+            results.forEachRemaining(visits::add);
         }
+        assertThat(visits).containsExactlyInAnyOrder("1:1", "1:2", "2:1", "3:1");
     }
 }

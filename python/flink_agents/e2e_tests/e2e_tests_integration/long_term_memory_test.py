@@ -64,12 +64,11 @@ from flink_agents.api.resource import (
     ResourceName,
 )
 from flink_agents.api.runner_context import RunnerContext
-from flink_agents.e2e_tests.test_utils import pull_model
+from flink_agents.e2e_tests.test_utils import require_ollama_model
 
 current_dir = Path(__file__).parent
 
 OLLAMA_EMBEDDING_MODEL = "nomic-embed-text"
-pull_model(OLLAMA_EMBEDDING_MODEL)
 
 MODEL = "qwen3.6-plus"
 BASE_URL = os.environ.get("ACTION_BASE_URL", "https://coding.dashscope.aliyuncs.com/v1")
@@ -234,6 +233,7 @@ class LongTermMemoryAgent(Agent):
 
 @pytest.mark.skipif(not API_KEY, reason="openai api key is required.")
 def test_long_term_memory_async_execution_in_action(tmp_path: Path) -> None:
+    require_ollama_model(OLLAMA_EMBEDDING_MODEL)
     chromadb_path = str(tmp_path / "chromadb")
     os.environ[_CHROMADB_PATH_ENV] = chromadb_path
 

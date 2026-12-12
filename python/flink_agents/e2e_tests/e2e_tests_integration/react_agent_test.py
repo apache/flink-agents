@@ -50,7 +50,7 @@ from flink_agents.e2e_tests.e2e_tests_integration.react_agent_tools import add, 
 from flink_agents.e2e_tests.test_utils import (
     assert_tool_invoked,
     collect_tool_invocations,
-    pull_model,
+    require_ollama_model,
 )
 
 current_dir = Path(__file__).parent
@@ -68,15 +68,10 @@ class MyKeySelector(KeySelector):
         return value[0]
 
 
-client = pull_model(OLLAMA_MODEL)
-
-
-@pytest.mark.skipif(
-    client is None, reason="Ollama client is not available or test model is missing"
-)
 def test_react_agent_on_remote_runner(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    require_ollama_model(OLLAMA_MODEL)
     monkeypatch.setenv("OLLAMA_CHAT_MODEL", OLLAMA_MODEL)
     stream_env = StreamExecutionEnvironment.get_execution_environment()
 
@@ -193,13 +188,11 @@ def test_react_agent_on_remote_runner(
     assert_tool_invoked(invocations, "multiply", {"a": 4444, "b": 312})
 
 
-@pytest.mark.skipif(
-    client is None, reason="Ollama client is not available or test model is missing"
-)
 def test_react_agent_no_output_schema_on_remote_runner(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """ReAct agent without an output_schema should emit a plain string result."""
+    require_ollama_model(OLLAMA_MODEL)
     monkeypatch.setenv("OLLAMA_CHAT_MODEL", OLLAMA_MODEL)
     stream_env = StreamExecutionEnvironment.get_execution_environment()
 
@@ -277,9 +270,6 @@ def test_react_agent_no_output_schema_on_remote_runner(
     assert_tool_invoked(invocations, "multiply", {"a": 4444, "b": 312})
 
 
-@pytest.mark.skipif(
-    client is None, reason="Ollama client is not available or test model is missing"
-)
 def test_react_agent_native_structured_output_on_remote_runner(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -289,6 +279,7 @@ def test_react_agent_native_structured_output_on_remote_runner(
     that carries Ollama's native ``format`` and no tools. The recording connection
     proves that request was sent, so a prompt-fallback run cannot pass.
     """
+    require_ollama_model(OLLAMA_MODEL)
     monkeypatch.setenv("OLLAMA_CHAT_MODEL", OLLAMA_MODEL)
     stream_env = StreamExecutionEnvironment.get_execution_environment()
     stream_env.set_python_executable(sys.executable)

@@ -18,6 +18,7 @@
 
 package org.apache.flink.agents.plan;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.Event;
 import org.apache.flink.agents.api.EventType;
 import org.apache.flink.agents.api.agents.Agent;
@@ -68,5 +69,9 @@ class AgentPlanMCPDeferredDiscoveryTest {
                 .containsOnlyKeys("unreachableServer");
         assertThat(plan.getResourceProviders()).doesNotContainKeys(ResourceType.TOOL);
         assertThat(plan.getResourceProviders()).doesNotContainKeys(ResourceType.PROMPT);
+
+        assertThat(new ObjectMapper().writeValueAsString(plan))
+                .contains("mcp_server", "unreachableServer", "http://127.0.0.1:1/mcp")
+                .doesNotContain("java_serializable");
     }
 }

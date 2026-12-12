@@ -230,19 +230,21 @@ java_tests() {
     echo "Executing Java test suite..."
     pushd "${ROOT}"
     if $run_e2e; then
-        echo "Installing dist packages to local repository..."
+        if [[ "${FLINK_AGENTS_DIST_INSTALLED:-0}" != 1 ]]; then
+            echo "Installing dist packages to local repository..."
 
-        dist_modules=""
-        for version in "${flink_versions[@]}"; do
-            dist_modules="${dist_modules},dist/flink-${version}"
-        done
-        dist_modules="${dist_modules#,}"
+            dist_modules=""
+            for version in "${flink_versions[@]}"; do
+                dist_modules="${dist_modules},dist/flink-${version}"
+            done
+            dist_modules="${dist_modules#,}"
 
-        mvn --batch-mode --no-transfer-progress install -pl "$dist_modules" -DskipTests ${SPOTLESS_FLAG}
-        install_code=$?
-        if [ $install_code -ne 0 ]; then
-            echo "Failed to install dist packages" >&2
-            return 1
+            mvn --batch-mode --no-transfer-progress install -pl "$dist_modules" -DskipTests ${SPOTLESS_FLAG}
+            install_code=$?
+            if [ $install_code -ne 0 ]; then
+                echo "Failed to install dist packages" >&2
+                return 1
+            fi
         fi
 
         local all_passed=true
@@ -311,86 +313,33 @@ python_tests() {
     for version in "${flink_versions[@]}"; do
         echo "Running Python tests for Flink ${version}..."
 
-        # Install dependencies and run tests
         if command -v uv >/dev/null 2>&1; then
-            if $verbose; then
-                echo "Using uv for dependency management"
+            if ! $run_e2e; then
+                uv sync --extra test || return 2
             fi
-            if $verbose; then
-                echo "Running tests with uv for Flink ${version}..."
-            fi
-            if $run_e2e; then
-                # There will be an individual build step before run e2e test for including java dist
-                uv pip install apache-flink~=${version}.0
-                # Arm 1: existing e2e tests (directory-based selector).
-                uv run --no-sync pytest flink_agents \
-                -s \
-                -k "e2e_tests_integration" \
-                --reruns 2 \
-                --reruns-delay 5 \
-                -o log_cli=true \
-                -o log_cli_level=${LOG_LEVEL:-CRITICAL}
-                rc1=$?
-                echo "Python E2E tests for Flink ${version}: exit code ${rc1}"
-                # Arm 2: integration-marked tests (registered in pyproject.toml).
-                # Trap exit code 5 (no tests collected) as failure to defend
-                # against -m selector typos that --strict-markers does not catch.
-                uv run --no-sync pytest flink_agents \
-                -s \
-                -m "integration" \
-                -o log_cli=true \
-                -o log_cli_level=${LOG_LEVEL:-CRITICAL}
-                rc2=$?
-                echo "Python integration tests for Flink ${version}: exit code ${rc2}"
-                if [ $rc2 -eq 5 ]; then rc2=1; fi
-                # Logical-OR aggregation: any nonzero exit on either arm yields testcode=1.
-                # Side effect: pytest exit 5 (no tests collected) becomes failure on BOTH
-                # arms, not just arm 2 — which is the correct semantics (zero collection
-                # on either arm indicates a selector regression).
-                testcode=$((rc1 || rc2))
-            else
-                uv sync --extra test
-                uv pip install apache-flink~=${version}.0
-                uv run --no-sync pytest flink_agents \
-                -k "not e2e_tests" \
-                -m "not integration" \
-                -o log_cli=true \
-                -o log_cli_level=${LOG_LEVEL:-CRITICAL}
-                testcode=$?
-            fi
+            uv pip install "apache-flink~=${version}.0" || return 2
+            pytest_cmd=(uv run --no-sync pytest)
         else
-            if $verbose; then
-                echo "uv not found, falling back to pip"
-            fi
-            # Try modern pyproject.toml first, then fallback to requirements.txt
-            if [ -f "pyproject.toml" ]; then
-                if $verbose; then
-                    echo "Using pyproject.toml dependency groups"
-                fi
-                python3 -m pip install -e ".[test]"
-                python3 -m pip install apache-flink~=${version}.0
-            fi
-            if $verbose; then
-                echo "Running tests with pytest..."
-            fi
-            if $run_e2e; then
-                python3 -m pytest flink_agents -k "e2e_tests_integration" --reruns 2 --reruns-delay 5 -o log_cli=true -o log_cli_level=${LOG_LEVEL:-CRITICAL}
-                rc1=$?
-                echo "Python E2E tests for Flink ${version}: exit code ${rc1}"
-                # Arm 2: integration-marked tests; trap exit code 5 as failure.
-                python3 -m pytest flink_agents -m "integration" -o log_cli=true -o log_cli_level=${LOG_LEVEL:-CRITICAL}
-                rc2=$?
-                echo "Python integration tests for Flink ${version}: exit code ${rc2}"
-                if [ $rc2 -eq 5 ]; then rc2=1; fi
-                # Logical-OR aggregation: any nonzero exit on either arm yields testcode=1.
-                # Side effect: pytest exit 5 (no tests collected) becomes failure on BOTH
-                # arms, not just arm 2 — which is the correct semantics (zero collection
-                # on either arm indicates a selector regression).
-                testcode=$((rc1 || rc2))
-            else
-                python3 -m pytest flink_agents -k "not e2e_tests" -m "not integration" -o log_cli=true -o log_cli_level=${LOG_LEVEL:-CRITICAL}
-                testcode=$?
-            fi
+            python3 -m pip install -e ".[test]" || return 2
+            python3 -m pip install "apache-flink~=${version}.0" || return 2
+            pytest_cmd=(python3 -m pytest)
+        fi
+
+        # Select directories before collection. Service tests and Flink jobs
+        # can both carry the integration marker, but only Flink jobs retry.
+        pytest_cmd+=(-o log_cli=true -o "log_cli_level=${LOG_LEVEL:-CRITICAL}")
+        if $run_e2e; then
+            "${pytest_cmd[@]}" flink_agents/e2e_tests/e2e_tests_integration \
+                -s --reruns 2 --reruns-delay 5
+            rc1=$?
+            echo "Python E2E tests for Flink ${version}: exit code ${rc1}"
+            "${pytest_cmd[@]}" flink_agents --ignore=flink_agents/e2e_tests -s -m integration
+            rc2=$?
+            echo "Python integration tests for Flink ${version}: exit code ${rc2}"
+            testcode=$((rc1 || rc2))
+        else
+            "${pytest_cmd[@]}" flink_agents --ignore=flink_agents/e2e_tests -m "not integration"
+            testcode=$?
         fi
 
         # Handle pytest exit codes
@@ -409,7 +358,8 @@ python_tests() {
                 all_passed=false
                 ;;
             5)  # No tests collected
-                echo "Warning: No Python tests collected for Flink ${version}" >&2
+                echo "No Python tests collected for Flink ${version}" >&2
+                all_passed=false
                 ;;
             *)  # Unknown error
                 echo "Python tests encountered unknown error for Flink ${version} (exit code: $testcode)" >&2

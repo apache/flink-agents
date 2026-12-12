@@ -24,8 +24,7 @@ dispatch to ``YamlCrossLanguageActions``; the Python-native built-in
 cross-language Java ``calculateBMI`` tool. Exercises a Java user action →
 Python built-in → Java user action round trip.
 
-Skipped when the Ollama client/model or the cross-language test-jar is
-unavailable.
+Skipped when the cross-language test JAR is unavailable.
 """
 
 import os
@@ -46,7 +45,7 @@ from flink_agents.api.execution_environment import AgentsExecutionEnvironment
 from flink_agents.e2e_tests.test_utils import (
     assert_tool_invoked,
     collect_tool_invocations,
-    pull_model,
+    require_ollama_model,
 )
 
 current_dir = Path(__file__).parent
@@ -55,19 +54,15 @@ _RESOURCES = current_dir.parent / "resources"
 os.environ["PYTHONPATH"] = sysconfig.get_paths()["purelib"]
 
 OLLAMA_MODEL = os.environ.get("OLLAMA_CHAT_MODEL", "qwen3:1.7b")
-_client = pull_model(OLLAMA_MODEL)
 
 
-@pytest.mark.skipif(
-    _client is None,
-    reason="Ollama client is not available or test model is missing.",
-)
 def test_yaml_python_host_with_java_actions(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     cross_language_test_jar: Path,
 ) -> None:
     """``load_yaml`` agent whose process_* actions are Java, bridged by Python."""
+    require_ollama_model(OLLAMA_MODEL)
     monkeypatch.setenv("OLLAMA_CHAT_MODEL", OLLAMA_MODEL)
     config = Configuration()
     config.set_string("python.pythonpath", sysconfig.get_paths()["purelib"])

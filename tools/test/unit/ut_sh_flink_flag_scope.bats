@@ -120,6 +120,23 @@ EOF
     case "$(shim_calls uv)" in *"apache-flink~=1.20.0"*) ;; *) false ;; esac
 }
 
+@test "an installed distribution skips only the Java build" {
+    run env FLINK_AGENTS_DIST_INSTALLED=1 "${FLINK_AGENTS_SUT_BASH:-bash}" "$UT_SH" -j -e -f 1.20
+    [ "$status" -eq 0 ]
+    [ "$(shim_call_count mvn)" -eq 1 ]
+    [[ "$(shim_calls mvn)" == *"test"*"flink-agents-end-to-end-tests-integration"*"-Pflink-1.20"* ]]
+}
+
+@test "Python E2E and service tests collect disjoint directories" {
+    run "${FLINK_AGENTS_SUT_BASH:-bash}" "$UT_SH" -p -e -f 1.20
+    [ "$status" -eq 0 ]
+    local calls
+    calls="$(shim_calls uv | grep pytest)"
+    [ "$(echo "$calls" | wc -l)" -eq 2 ]
+    [[ "$(echo "$calls" | head -1)" == *"flink_agents/e2e_tests/e2e_tests_integration"*"--reruns"* ]]
+    [[ "$(echo "$calls" | tail -1)" == *"--ignore=flink_agents/e2e_tests"*"-m"*"integration"* ]]
+}
+
 @test "-e is honored after -f, not only before it" {
     # The guard reads the parse loop's final state rather than the order the
     # flags arrive in; folding it into the -f case branch would break this.

@@ -21,7 +21,7 @@ declared agent through the Flink remote runner.
 
 Uses Ollama for the chat backend — the YAML's ``model`` field is
 hardcoded to ``qwen3:1.7b`` (same default as the other Ollama e2e
-tests). Skipped when the Ollama client/model is not available.
+tests).
 """
 
 import json
@@ -29,7 +29,6 @@ import os
 import sysconfig
 from pathlib import Path
 
-import pytest
 from pyflink.common import Configuration, Encoder, WatermarkStrategy
 from pyflink.common.typeinfo import Types
 from pyflink.datastream import (
@@ -51,7 +50,7 @@ from flink_agents.e2e_tests.e2e_tests_integration.yaml_test_actions import (
     YamlChatKeySelector,
     YamlChatOutput,
 )
-from flink_agents.e2e_tests.test_utils import check_result, pull_model
+from flink_agents.e2e_tests.test_utils import check_result, require_ollama_model
 
 current_dir = Path(__file__).parent
 _RESOURCES = current_dir.parent / "resources"
@@ -62,18 +61,14 @@ _PYTHON_PATH = os.pathsep.join(
 os.environ["PYTHONPATH"] = _PYTHON_PATH
 
 _OLLAMA_MODEL = "qwen3:1.7b"
-_client = pull_model(_OLLAMA_MODEL)
 
 
-@pytest.mark.skipif(
-    _client is None,
-    reason="Ollama client is not available or test model is missing.",
-)
 def test_single_yaml_agent(tmp_path: Path) -> None:
     """``load_yaml`` → ``apply(by name)`` through the Flink remote
     runner, exercising both the tool-using math chat model and the
     plain creative chat model declared in the same YAML.
     """
+    require_ollama_model(_OLLAMA_MODEL)
     config = Configuration()
     config.set_string("python.pythonpath", _PYTHON_PATH)
     env = StreamExecutionEnvironment.get_execution_environment(config)
@@ -123,10 +118,6 @@ def test_single_yaml_agent(tmp_path: Path) -> None:
     assert "cat" in answers[2].lower(), f"creative answer missing 'cat': {answers[2]!r}"
 
 
-@pytest.mark.skipif(
-    _client is None,
-    reason="Ollama client is not available or test model is missing.",
-)
 def test_chained_yaml_agents(tmp_path: Path) -> None:
     """One YAML file declares ``math_agent`` and ``commentator_agent``;
     both reuse a file-level ``ollama_connection`` and the file-level
@@ -144,6 +135,7 @@ def test_chained_yaml_agents(tmp_path: Path) -> None:
     reusable across both agents, and asserts the math digit survives
     the second LLM hop.
     """
+    require_ollama_model(_OLLAMA_MODEL)
     config = Configuration()
     config.set_string("python.pythonpath", _PYTHON_PATH)
     env = StreamExecutionEnvironment.get_execution_environment(config)

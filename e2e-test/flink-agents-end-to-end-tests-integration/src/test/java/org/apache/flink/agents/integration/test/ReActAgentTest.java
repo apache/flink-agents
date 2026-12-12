@@ -46,7 +46,7 @@ import org.apache.flink.table.api.bridge.java.StreamTableEnvironment;
 import org.apache.flink.types.Row;
 import org.apache.flink.util.CloseableIterator;
 import org.junit.jupiter.api.Assertions;
-import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -75,15 +75,13 @@ public class ReActAgentTest {
         return a * b;
     }
 
-    private final boolean ollamaReady;
-
-    public ReActAgentTest() throws IOException {
-        ollamaReady = pullModel(OLLAMA_MODEL);
+    @BeforeAll
+    static void prepareModel() throws IOException, InterruptedException {
+        pullModel(OLLAMA_MODEL);
     }
 
     @Test
     public void testReActAgent() throws Exception {
-        Assumptions.assumeTrue(ollamaReady, String.format("%s is not ready", OLLAMA_MODEL));
         StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
         env.setParallelism(1);
 
@@ -154,7 +152,6 @@ public class ReActAgentTest {
 
     @Test
     public void testReActAgentNoOutputSchema() throws Exception {
-        Assumptions.assumeTrue(ollamaReady, String.format("%s is not ready", OLLAMA_MODEL));
         StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
         env.setParallelism(1);
 
@@ -224,7 +221,6 @@ public class ReActAgentTest {
 
     @Test
     public void testReActAgentNativeStructuredOutput() throws Exception {
-        Assumptions.assumeTrue(ollamaReady, String.format("%s is not ready", OLLAMA_MODEL));
         // Surefire reruns a failed test in the same JVM.
         RecordingOllamaChatModelConnection.REQUESTS.clear();
         StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();

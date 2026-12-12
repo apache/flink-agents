@@ -45,10 +45,12 @@ jobs:
         uses: actions/setup-python@v7
         with:
           python-version: 3.12
-      - name: Install uv
+      - &install-uv
+        name: Install uv
         run: |
           curl -LsSf https://astral.sh/uv/0.11.0/install.sh | sh
           echo "$HOME/.local/bin" >> $GITHUB_PATH
+          echo "UV_CACHE_DIR=$HOME/.cache/uv" >> $GITHUB_ENV
       - name: Check code style
         run: ./tools/lint.sh -c
       - name: Check AGENTS.md freshness
@@ -119,13 +121,17 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Install python
+        id: python
         uses: actions/setup-python@v7
         with:
           python-version: '3.12'
-      - name: Install uv
-        run: |
-          curl -LsSf https://astral.sh/uv/0.11.0/install.sh | sh
-          echo "$HOME/.local/bin" >> $GITHUB_PATH
+      - &uv-cache
+        name: Cache uv downloads
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/uv
+          key: uv-${{ runner.os }}-${{ runner.arch }}-${{ steps.python.outputs.python-version }}-${{ hashFiles('python/pyproject.toml') }}
+      - *install-uv
       - name: Run build-backend tests
         working-directory: python
         run: |
@@ -151,14 +157,21 @@ jobs:
         with:
           java-version: ${{ matrix.java-version }}
           distribution: 'temurin'
+      - &maven-cache
+        name: Cache Maven dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.m2/repository
+            !~/.m2/repository/org/apache/flink/flink-agents*/**
+          key: maven-${{ runner.os }}-${{ runner.arch }}-${{ matrix.java-version }}-${{ hashFiles('**/pom.xml') }}
       - name: Install python
+        id: python
         uses: actions/setup-python@v7
         with:
           python-version: '3.12'
-      - name: Install uv
-        run: |
-          curl -LsSf https://astral.sh/uv/0.11.0/install.sh | sh
-          echo "$HOME/.local/bin" >> $GITHUB_PATH
+      - *uv-cache
+      - *install-uv
       - name: Install Python dependencies for MCP tests
         run: |
           cd python
@@ -169,7 +182,7 @@ jobs:
         run: |
           # Add Python venv to PATH so Java tests can find MCP dependencies
           export PATH="${{ github.workspace }}/python/.venv/bin:$PATH"
-          export PYTHONPATH="${{ github.workspace }}/python/.venv/lib/python3.11/site-packages:$PYTHONPATH"
+          export PYTHONPATH="$(python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])'):$PYTHONPATH"
           tools/ut.sh -j
 
   python_tests:
@@ -188,19 +201,110 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
       - name: Install python
+        id: python
         uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
-      - name: Install uv
-        run: |
-          curl -LsSf https://astral.sh/uv/0.11.0/install.sh | sh
-          echo "$HOME/.local/bin" >> $GITHUB_PATH
+      - *uv-cache
+      - *install-uv
       - name: Run Python Tests
         env:  
           LOG_LEVEL: INFO
         run: tools/ut.sh -p
 
+  it_artifacts:
+    name: Build IT artifacts [java-${{ matrix.java-version }}]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        java-version: ['17', '21']
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          java-version: ${{ matrix.java-version }}
+          distribution: temurin
+      - *maven-cache
+      - name: Build distributions and test JARs
+        env:
+          SKIP_SPOTLESS_CHECK: true
+        run: bash tools/build.sh -j
+      # Keep project artifacts scoped to this run. Each Java job needs just
+      # one shaded distribution, while Python packages the common and thin JARs.
+      - name: Stage Maven modules and test fixtures
+        run: |
+          # Fail here if the wheel would silently omit a supported version.
+          for module in dist/flink-*; do
+            test -s "$module"/target/*-thin.jar
+          done
+          test -s dist/common/target/flink-agents-dist-common-*.jar
+          test -s e2e-test/flink-agents-end-to-end-tests-agent-plan-compatibility/target/flink-agents-*.jar
+          test -s e2e-test/flink-agents-end-to-end-tests-resource-cross-language/target/*-tests.jar
+          cd ~/.m2/repository/org/apache/flink
+          tar --exclude='flink-agents-dist-flink-*' --exclude='flink-agents-dist-common' \
+            -cf "$GITHUB_WORKSPACE/modules.tar" flink-agents*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: modules-${{ matrix.java-version }}
+          path: modules.tar
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: python-jars-${{ matrix.java-version }}
+          path: |
+            api/target/flink-agents-api-*.jar
+            integrations/chat-models/ollama/target/flink-agents-*.jar
+            dist/common/target/flink-agents-dist-common-*.jar
+            dist/flink-*/target/*-thin.jar
+            e2e-test/flink-agents-end-to-end-tests-agent-plan-compatibility/target/flink-agents-*.jar
+            e2e-test/flink-agents-end-to-end-tests-resource-cross-language/target/*-tests.jar
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        if: matrix.java-version == '17'
+        with:
+          name: dist-1.20
+          path: ~/.m2/repository/org/apache/flink/flink-agents-dist-flink-1.20
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        if: matrix.java-version == '21'
+        with:
+          name: dist-2.0
+          path: ~/.m2/repository/org/apache/flink/flink-agents-dist-flink-2.0
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        if: matrix.java-version == '21'
+        with:
+          name: dist-2.1
+          path: ~/.m2/repository/org/apache/flink/flink-agents-dist-flink-2.1
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        if: matrix.java-version == '21'
+        with:
+          name: dist-2.2
+          path: ~/.m2/repository/org/apache/flink/flink-agents-dist-flink-2.2
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        if: matrix.java-version == '21'
+        with:
+          name: dist-2.3
+          path: ~/.m2/repository/org/apache/flink/flink-agents-dist-flink-2.3
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
   python_it_tests:
+    needs: it_artifacts
     name: it-python [${{ matrix.os }}] [java-17] [python-${{ matrix.python-version}}] [flink-${{ matrix.flink-version}}]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
@@ -233,15 +337,18 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
       - name: Install python
+        id: python
         uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
-      - name: Install uv
-        run: |
-          curl -LsSf https://astral.sh/uv/0.11.0/install.sh | sh
-          echo "$HOME/.local/bin" >> $GITHUB_PATH
-      - name: Install flink-agents
-        run: bash tools/build.sh
+      - *uv-cache
+      - uses: actions/download-artifact@v4
+        with:
+          name: python-jars-17
+      # build.sh installs the pinned uv version before resolving dependencies.
+      - &python-build
+        name: Build Python package
+        run: bash tools/build.sh -p
       - name: Install ollama
         run: bash tools/start_ollama_server.sh
       - name: Apply PyArrow shutdown workaround for Flink 1.20
@@ -256,6 +363,7 @@ jobs:
         run: tools/ut.sh -p -e -f ${{ matrix.flink-version }}
 
   java_it_tests:
+    needs: it_artifacts
     name: it-java [${{ matrix.os }}] [java-${{ matrix.java-version}}] [flink-${{ matrix.flink-version}}]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
@@ -287,8 +395,24 @@ jobs:
         with:
           java-version: ${{ matrix.java-version }}
           distribution: 'temurin'
-      - name: Install flink-agents Java
-        run: bash tools/build.sh -j
+      - *maven-cache
+      - uses: actions/download-artifact@v4
+        with:
+          name: modules-${{ matrix.java-version }}
+      - &restore-modules
+        name: Restore project modules
+        run: |
+          mkdir -p ~/.m2/repository/org/apache/flink
+          tar -xf modules.tar -C ~/.m2/repository/org/apache/flink
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist-${{ matrix.flink-version }}
+          path: distribution
+      - name: Install the selected distribution
+        run: |
+          dest=~/.m2/repository/org/apache/flink/flink-agents-dist-flink-${{ matrix.flink-version }}
+          mkdir -p "$dest"
+          cp -R distribution/. "$dest/"
       - name: Install ollama
         run: bash tools/start_ollama_server.sh
       - name: Start pgvector
@@ -297,6 +421,7 @@ jobs:
           docker compose -f tools/docker/pgvector/docker-compose.yml up -d --wait --wait-timeout 180
       - name: Run Java IT
         env:
+          FLINK_AGENTS_DIST_INSTALLED: '1'
           ACTION_API_KEY: ${{ secrets.DASHSCOPE_API_KEY }}
           LOG_LEVEL: INFO
           PGVECTOR_URI: jdbc:postgresql://localhost:5432/postgres
@@ -308,6 +433,7 @@ jobs:
         run: docker compose -f tools/docker/pgvector/docker-compose.yml down -v
 
   cross_language_tests:
+    needs: it_artifacts
     name: cross-language [${{ matrix.os }}] [python-${{ matrix.python-version}}] [java-${{ matrix.java-version}}]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
@@ -337,16 +463,21 @@ jobs:
         with:
           java-version: ${{ matrix.java-version }}
           distribution: 'temurin'
+      - *maven-cache
       - name: Install python
+        id: python
         uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
-      - name: Install uv
-        run: |
-          curl -LsSf https://astral.sh/uv/0.11.0/install.sh | sh
-          echo "$HOME/.local/bin" >> $GITHUB_PATH
-      - name: Build flink-agents
-        run: bash tools/build.sh
+      - *uv-cache
+      - uses: actions/download-artifact@v4
+        with:
+          name: modules-${{ matrix.java-version }}
+      - *restore-modules
+      - uses: actions/download-artifact@v4
+        with:
+          name: python-jars-${{ matrix.java-version }}
+      - *python-build
       - name: Install ollama
         run: bash tools/start_ollama_server.sh
       - name: Start Elasticsearch
@@ -358,7 +489,7 @@ jobs:
         env:
           ES_HOST: http://localhost:9200
         run: |
-          mvn -B --no-transfer-progress -pl integrations/vector-stores/elasticsearch -am -Dspotless.skip=true -Drat.skip=true -Dtest=ElasticsearchVectorStoreTest -Dsurefire.failIfNoSpecifiedTests=false test
+          mvn -B --no-transfer-progress -pl integrations/vector-stores/elasticsearch -Dspotless.skip=true -Drat.skip=true -Dtest=ElasticsearchVectorStoreTest test
       - name: Start Milvus
         run: |
           docker compose -f tools/docker/milvus/docker-compose.yml down -v
@@ -368,7 +499,7 @@ jobs:
         env:
           MILVUS_URI: http://localhost:19530
         run: |
-          mvn -B --no-transfer-progress -pl integrations/vector-stores/milvus -am -Dspotless.skip=true -Drat.skip=true -Dtest=MilvusVectorStoreTest -Dsurefire.failIfNoSpecifiedTests=false test
+          mvn -B --no-transfer-progress -pl integrations/vector-stores/milvus -Dspotless.skip=true -Drat.skip=true -Dtest=MilvusVectorStoreTest test
       - name: Start pgvector
         run: |
           docker compose -f tools/docker/pgvector/docker-compose.yml down -v
@@ -379,7 +510,7 @@ jobs:
           PGVECTOR_USERNAME: postgres
           PGVECTOR_PASSWORD: postgres
         run: |
-          mvn -B --no-transfer-progress -pl integrations/vector-stores/pgvector -am -Dspotless.skip=true -Drat.skip=true -Dtest=PgVectorVectorStoreTest -Dsurefire.failIfNoSpecifiedTests=false test
+          mvn -B --no-transfer-progress -pl integrations/vector-stores/pgvector -Dspotless.skip=true -Drat.skip=true -Dtest=PgVectorVectorStoreTest test
       - name: Stop pgvector
         if: always()
         run: docker compose -f tools/docker/pgvector/docker-compose.yml down -v
@@ -390,7 +521,7 @@ jobs:
         run: |
           export ES_HOST="http://localhost:9200"
           export MILVUS_URI="http://localhost:19530"
-          tools/e2e.sh
+          tools/e2e.sh --skip-build
       - name: Stop Milvus
         if: always()
         run: docker compose -f tools/docker/milvus/docker-compose.yml down -v

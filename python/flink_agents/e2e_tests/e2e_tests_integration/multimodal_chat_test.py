@@ -17,8 +17,7 @@
 #################################################################################
 """Runs MultimodalChatAgent on Flink with a real image and an Ollama vision model.
 
-Mirrors the Java MultimodalChatIntegrationTest. Skipped when the Ollama client
-or the vision model is not available.
+Mirrors the Java MultimodalChatIntegrationTest.
 """
 
 import base64
@@ -40,11 +39,9 @@ from flink_agents.e2e_tests.e2e_tests_integration.multimodal_chat_agent import (
     VISION_MODEL,
     MultimodalChatAgent,
 )
-from flink_agents.e2e_tests.test_utils import pull_model
+from flink_agents.e2e_tests.test_utils import require_ollama_model
 
 os.environ["PYTHONPATH"] = sysconfig.get_paths()["purelib"]
-
-client = pull_model(VISION_MODEL)
 
 
 class ImageKeySelector(KeySelector):
@@ -72,13 +69,11 @@ def _red_square_png() -> str:
     return base64.b64encode(png).decode()
 
 
-@pytest.mark.skipif(
-    client is None, reason="Ollama client is not available or vision model is missing"
-)
 def test_image_reaches_the_model_through_the_agent(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The image in the input row reaches the vision model and it answers."""
+    require_ollama_model(VISION_MODEL)
     monkeypatch.setenv("OLLAMA_VISION_MODEL", VISION_MODEL)
     stream_env = StreamExecutionEnvironment.get_execution_environment()
     stream_env.set_parallelism(1)

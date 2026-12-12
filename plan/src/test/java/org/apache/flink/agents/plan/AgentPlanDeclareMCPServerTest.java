@@ -50,10 +50,8 @@ import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -65,7 +63,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  * instantiate the MCPServer directly from the plan's provider to simulate what {@code
  * JavaMCPResourceDiscovery} does at runtime.
  *
- * <p>Uses the Python MCP server from python/flink_agents/api/tests/mcp/mcp_server.py.
+ * <p>Uses the Python MCP server from python/flink_agents/integrations/mcp/tests/mcp_server.py.
  */
 class AgentPlanDeclareMCPServerTest {
 
@@ -232,59 +230,21 @@ class AgentPlanDeclareMCPServerTest {
 
     @Test
     @DisabledOnJre(JRE.JAVA_11)
-    @DisplayName("Discover @MCPServer method and register MCP server provider in plan")
-    void discoverMCPServer() {
-        Map<ResourceType, Map<String, ResourceProvider>> providers =
-                agentPlan.getResourceProviders();
-        assertTrue(providers.containsKey(ResourceType.MCP_SERVER));
-        Map<String, ?> mcpServerProviders = providers.get(ResourceType.MCP_SERVER);
-        assertTrue(mcpServerProviders.containsKey("testMcpServer"));
-    }
-
-    @Test
-    @DisabledOnJre(JRE.JAVA_11)
-    @DisplayName("Tools are NOT in AgentPlan providers; discovery is deferred to operator startup")
-    void discoverToolsFromMCPServer() {
-        Map<ResourceType, Map<String, ResourceProvider>> providers =
-                agentPlan.getResourceProviders();
-        // Tools are discovered at runtime by JavaMCPResourceDiscovery, not during plan construction
-        assertNull(
-                providers.get(ResourceType.TOOL),
-                "TOOL providers should be absent from AgentPlan; discovery is deferred to runtime");
-    }
-
-    @Test
-    @DisabledOnJre(JRE.JAVA_11)
-    @DisplayName(
-            "Prompts are NOT in AgentPlan providers; discovery is deferred to operator startup")
-    void discoverPromptsFromMCPServer() {
-        Map<ResourceType, Map<String, ResourceProvider>> providers =
-                agentPlan.getResourceProviders();
-        // Prompts are discovered at runtime by JavaMCPResourceDiscovery, not during plan
-        // construction
-        assertNull(
-                providers.get(ResourceType.PROMPT),
-                "PROMPT providers should be absent from AgentPlan; discovery is deferred to runtime");
-    }
-
-    @Test
-    @DisabledOnJre(JRE.JAVA_11)
-    @DisplayName("Retrieve MCP tool at runtime - add tool")
     void retrieveMCPToolAdd() throws Exception {
         MCPServer server = instantiateMCPServer();
         try {
             MCPTool tool = findTool(server, "add");
             assertNotNull(tool, "add tool should be discoverable from MCPServer");
-            assertInstanceOf(MCPTool.class, tool);
             assertEquals("add", tool.getName());
+            ToolMetadata metadata = tool.getMetadata();
+            assertEquals("add", metadata.getName());
             assertTrue(
-                    tool.getMetadata()
-                            .getDescription()
-                            .startsWith("Get the detailed information of a specified IP address."),
-                    "Description should start with expected text");
-            String schema = tool.getMetadata().getInputSchema();
-            assertTrue(schema.contains("a"), "Schema should contain parameter 'a'");
-            assertTrue(schema.contains("b"), "Schema should contain parameter 'b'");
+                    metadata.getDescription()
+                            .startsWith("Get the detailed information of a specified IP address."));
+            var properties =
+                    new ObjectMapper().readTree(metadata.getInputSchema()).path("properties");
+            assertTrue(properties.has("a"));
+            assertTrue(properties.has("b"));
         } finally {
             server.close();
         }
@@ -331,62 +291,6 @@ class AgentPlanDeclareMCPServerTest {
             Map<String, MCPPrompt.PromptArgument> args = prompt.getPromptArguments();
             assertTrue(args.containsKey("a"), "Should have 'a' argument");
             assertTrue(args.containsKey("b"), "Should have 'b' argument");
-        } finally {
-            server.close();
-        }
-    }
-
-    @Test
-    @DisabledOnJre(JRE.JAVA_11)
-    @DisplayName("AgentPlan JSON serialization contains MCPServer descriptor, not tool entries")
-    void testAgentPlanJsonSerializableWithMCP() throws Exception {
-        ObjectMapper mapper = new ObjectMapper();
-        String json = mapper.writeValueAsString(agentPlan);
-
-        // Serialized plan contains the MCPServer configuration
-        assertTrue(json.contains("mcp_server"), "JSON should contain mcp_server type");
-        assertTrue(json.contains("testMcpServer"), "JSON should contain the server provider name");
-        assertTrue(json.contains(MCP_ENDPOINT), "JSON should contain the endpoint");
-
-        // Tools and prompts are NOT serialized into the plan (they are runtime-discovered)
-        assertFalse(
-                json.contains("java_serializable"),
-                "JSON should not contain any java_serializable provider entries");
-    }
-
-    @Test
-    @DisabledOnJre(JRE.JAVA_11)
-    @DisplayName("AgentPlan construction does not make network calls to MCP server")
-    void testNoNetworkCallsDuringPlanBuild() {
-        Map<ResourceType, Map<String, ResourceProvider>> providers =
-                agentPlan.getResourceProviders();
-        assertNull(providers.get(ResourceType.TOOL), "No TOOL providers expected in plan");
-        assertNull(providers.get(ResourceType.PROMPT), "No PROMPT providers expected in plan");
-        assertTrue(
-                providers.containsKey(ResourceType.MCP_SERVER),
-                "MCP_SERVER provider must still be in plan for runtime discovery");
-    }
-
-    @Test
-    @DisabledOnJre(JRE.JAVA_11)
-    @DisplayName("Test metadata from MCP tool - add")
-    void testMCPToolMetadata() throws Exception {
-        MCPServer server = instantiateMCPServer();
-        try {
-            MCPTool tool = findTool(server, "add");
-            assertNotNull(tool);
-            ToolMetadata metadata = tool.getMetadata();
-
-            assertEquals("add", metadata.getName());
-            assertTrue(
-                    metadata.getDescription()
-                            .startsWith("Get the detailed information of a specified IP address."),
-                    "Description should start with expected text");
-            assertNotNull(metadata.getInputSchema());
-
-            String schema = metadata.getInputSchema();
-            assertTrue(schema.contains("a"), "Schema should contain 'a' parameter");
-            assertTrue(schema.contains("b"), "Schema should contain 'b' parameter");
         } finally {
             server.close();
         }

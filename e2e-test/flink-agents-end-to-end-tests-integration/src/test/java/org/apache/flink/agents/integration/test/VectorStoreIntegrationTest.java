@@ -32,7 +32,6 @@ import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
-import java.io.IOException;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -102,6 +101,7 @@ public class VectorStoreIntegrationTest {
             Assumptions.assumeTrue(!envOr("ES_INDEX", "").isEmpty(), "ES_INDEX is not set");
             Assumptions.assumeTrue(
                     !envOr("ES_VECTOR_FIELD", "").isEmpty(), "ES_VECTOR_FIELD is not set");
+            pullModel(OLLAMA_MODEL);
             String previousProvider = System.getProperty("VECTOR_STORE_PROVIDER");
             try {
                 System.setProperty("VECTOR_STORE_PROVIDER", "ELASTICSEARCH");
@@ -112,7 +112,7 @@ public class VectorStoreIntegrationTest {
             return;
         }
         Assumptions.assumeTrue(!envOr("PGVECTOR_URI", "").isEmpty(), "PGVECTOR_URI is not set");
-        Assumptions.assumeTrue(pullOllamaModel(), "Ollama model " + OLLAMA_MODEL + " unavailable");
+        pullModel(OLLAMA_MODEL);
         // The pgvector run points the agent at a throwaway table through system properties and
         // restores whatever the caller had set; seeding happens inside the try so a failure still
         // drops the table.
@@ -153,14 +153,6 @@ public class VectorStoreIntegrationTest {
             System.clearProperty(key);
         } else {
             System.setProperty(key, previous);
-        }
-    }
-
-    private static boolean pullOllamaModel() {
-        try {
-            return pullModel(OLLAMA_MODEL);
-        } catch (IOException e) {
-            return false;
         }
     }
 

@@ -39,24 +39,21 @@ from flink_agents.e2e_tests.e2e_tests_resource_cross_language.chat_model_cross_l
 from flink_agents.e2e_tests.test_utils import (
     assert_tool_invoked,
     collect_tool_invocations,
-    pull_model,
+    require_ollama_model,
 )
 
 current_dir = Path(__file__).parent
 
 OLLAMA_MODEL = os.environ.get("OLLAMA_CHAT_MODEL", "qwen3:1.7b")
 
-client = pull_model(OLLAMA_MODEL)
 
 os.environ["PYTHONPATH"] = sysconfig.get_paths()["purelib"]
 
 
-@pytest.mark.skipif(
-    client is None, reason="Ollama client is not available or test model is missing."
-)
 def test_java_chat_model_integration(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    require_ollama_model(OLLAMA_MODEL)
     monkeypatch.setenv("OLLAMA_CHAT_MODEL", OLLAMA_MODEL)
     env = StreamExecutionEnvironment.get_execution_environment()
     env.set_runtime_mode(RuntimeExecutionMode.STREAMING)
