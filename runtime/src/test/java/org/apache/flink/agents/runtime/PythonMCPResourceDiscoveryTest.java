@@ -61,7 +61,11 @@ class PythonMCPResourceDiscoveryTest {
         try (ResourceCache parent = new ResourceCache(Map.of());
                 ResourceCache child =
                         new ResourceCache(
-                                providers, getClass().getClassLoader(), parent, "child-scope")) {
+                                providers,
+                                List.of(),
+                                getClass().getClassLoader(),
+                                parent,
+                                "child-scope")) {
             parent.setPythonActionExecutor(executor);
             parent.setPythonResourceAdapter(adapter);
             child.initializeResourceScope("child-plan-json");

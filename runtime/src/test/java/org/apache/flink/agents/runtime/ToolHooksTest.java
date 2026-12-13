@@ -18,10 +18,12 @@
 
 package org.apache.flink.agents.runtime;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.agents.Agent;
 import org.apache.flink.agents.api.annotation.ToolParam;
 import org.apache.flink.agents.api.context.AsyncFuture;
 import org.apache.flink.agents.api.context.RunnerContext;
+import org.apache.flink.agents.api.function.PythonFunction;
 import org.apache.flink.agents.api.hooks.CallRejectedException;
 import org.apache.flink.agents.api.hooks.Hook;
 import org.apache.flink.agents.api.hooks.HookExecutionException;
@@ -42,6 +44,7 @@ import org.apache.flink.agents.plan.tools.FunctionTool;
 import org.apache.flink.agents.plan.tools.HookedTool;
 import org.apache.flink.agents.plan.tools.ToolCallContext;
 import org.apache.flink.agents.runtime.python.utils.JavaResourceAdapter;
+import org.apache.flink.util.TemporaryClassLoaderContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -91,15 +94,52 @@ public class ToolHooksTest {
 
     private static ResourceCache open(Agent agent, ResourceCache parent) throws Exception {
         AgentPlan plan = new AgentPlan(agent);
-        ResourceCache cache =
-                new ResourceCache(
-                        plan.getResourceProviders(), ToolHooksTest.class.getClassLoader(), parent);
-        cache.configureToolHooks(plan.getHookBindings());
-        return cache;
+        return new ResourceCache(
+                plan.getResourceProviders(),
+                plan.getHookBindings(),
+                ToolHooksTest.class.getClassLoader(),
+                parent,
+                null);
     }
 
     private static ToolParameters args(String query) {
         return new ToolParameters(Map.of("query", query));
+    }
+
+    @Test
+    void pythonHookRequiresAdapterWhenResolvingTool() throws Exception {
+        Agent agent = new SearchAgent();
+        agent.addResource(
+                "foreign", ResourceType.HOOK, new Hook(PythonFunction.of("example", "audit")));
+        agent.addHooks(ResourceType.TOOL, "search", ToolHookPoint.POST_CALL, List.of("foreign"));
+        try (ResourceCache cache = open(agent, null)) {
+            assertThatThrownBy(() -> cache.getResource("search", ResourceType.TOOL))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessage("Python tool hook needs a Python runtime");
+        }
+    }
+
+    @Test
+    void transportedToolAndHooksUseTheJobClassLoader() throws Exception {
+        ObjectMapper mapper = new ObjectMapper();
+        AgentPlan restored =
+                mapper.readValue(
+                        mapper.writeValueAsBytes(new AgentPlan(new SearchAgent())),
+                        AgentPlan.class);
+        try (ResourceCache cache =
+                        new ResourceCache(
+                                restored.getResourceProviders(),
+                                restored.getHookBindings(),
+                                getClass().getClassLoader(),
+                                () -> null,
+                                restored.getConfig());
+                TemporaryClassLoaderContext ignored =
+                        TemporaryClassLoaderContext.of(ClassLoader.getPlatformClassLoader())) {
+            Tool tool = (Tool) cache.getResource("search", ResourceType.TOOL);
+            assertThat(Thread.currentThread().getContextClassLoader())
+                    .isSameAs(ClassLoader.getPlatformClassLoader());
+            assertThat(tool.call(args("q")).getText()).isEqualTo("q!:tag");
+        }
     }
 
     @Test

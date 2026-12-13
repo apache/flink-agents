@@ -37,7 +37,6 @@ from flink_agents.api.chat_message import (
 )
 from flink_agents.api.decision_models import DecisionRequest
 from flink_agents.api.events.event import Event, InputEvent
-from flink_agents.api.hooks import ToolHookContext
 from flink_agents.api.media import (
     AsyncJobModel,
     BaseImageGenerationModelSetup,
@@ -58,7 +57,12 @@ from flink_agents.api.vector_stores.vector_store import (
     VectorStoreQuery,
     VectorStoreQueryMode,
 )
-from flink_agents.plan.function import _TOOL_RESULT_MARKER
+from flink_agents.plan.function import _encode_python_tool_result
+from flink_agents.plan.function_hook import (
+    FunctionHook,
+    decode_tool_hook_context,
+    encode_tool_hook_context,
+)
 from flink_agents.plan.resource.java.conversions import (
     from_java_chat_message as from_java_chat_message,
 )
@@ -296,22 +300,6 @@ def invoke_python_tool(
 def invoke_python_tool_instance(tool: Tool, kwargs: Dict[str, Any]) -> Any:
     """Invoke a Python Tool instance and encode its result for the Java bridge."""
     return _encode_python_tool_result(tool.call(**kwargs))
-
-
-def _encode_python_tool_result(result: Any) -> Dict[str, Any]:
-    """Encode content blocks separately from application metadata."""
-    from flink_agents.plan.actions.tool_result_utils import to_tool_response
-
-    response = to_tool_response(result)
-    return {
-        _TOOL_RESULT_MARKER: "response",
-        "success": response.is_success(),
-        "error": response.error_message,
-        "execution_time_ms": response.execution_time_ms,
-        "tool_name": response.tool_name,
-        "blocks": [block.model_dump(mode="json") for block in response.blocks],
-        "metadata": response.metadata,
-    }
 
 
 def from_java_prompt(j_prompt: Any, j_resource_adapter: Any) -> JavaPrompt:
@@ -733,46 +721,20 @@ def call_rerank_model(
     )
 
 
-def encode_tool_hook_context(ctx: ToolHookContext, kwargs: Mapping[str, Any]) -> dict:
-    """Encode the effective request and any supplied result or rejection."""
-    data = {"name": ctx.request.tool_name, "kwargs": dict(kwargs)}
-    if ctx.result is not None:
-        data["result"] = _encode_python_tool_result(ctx.result)
-    if ctx._rejection is not None:
-        data["rejection"] = ctx._rejection
-    return data
+@lru_cache(maxsize=256)
+def _compiled_python_hook(module: str, qualname: str) -> FunctionHook:
+    from flink_agents.plan.function import PythonFunction
 
-
-def decode_tool_hook_context(
-    data: dict, args: tuple = (), kwargs: dict | None = None
-) -> ToolHookContext:
-    """Restore a context, including positional arguments for a Python tool."""
-    from flink_agents.api.hooks import ToolCallRequest
-    from flink_agents.plan.function import _decode_java_tool_result
-    from flink_agents.plan.hooks import _ToolHookContext
-
-    request = ToolCallRequest(
-        data["name"], args, data["kwargs"] if kwargs is None else kwargs
-    )
-    ctx = _ToolHookContext(request)
-    if "result" in data:
-        ctx = ctx.with_result(_decode_java_tool_result(data["result"]))
-    if "rejection" in data:
-        ctx = ctx.reject(data["rejection"])
-    return ctx
+    return FunctionHook(func=PythonFunction(module=module, qualname=qualname))
 
 
 def invoke_python_tool_hook(module: str, qualname: str, data: dict) -> dict:
     """Apply one Python hook to a Java tool call on the interpreter thread."""
     from copy import deepcopy
 
-    from flink_agents.api.function import PythonFunction
-    from flink_agents.plan.tools.hooked_tool import HookedTool
-
-    func = PythonFunction(module=module, qualname=qualname).as_callable()
     post = "result" in data
     kwargs = deepcopy(data["kwargs"]) if post else data["kwargs"]
-    updated = HookedTool.resolve_hook(func)(
+    updated = _compiled_python_hook(module, qualname).call(
         decode_tool_hook_context(data, kwargs=kwargs)
     )
     if updated.request.args:

@@ -62,6 +62,7 @@ import org.apache.flink.agents.plan.actions.ChatModelAction;
 import org.apache.flink.agents.plan.actions.ContextRetrievalAction;
 import org.apache.flink.agents.plan.actions.DecisionModelAction;
 import org.apache.flink.agents.plan.actions.ToolCallAction;
+import org.apache.flink.agents.plan.hooks.FunctionHook;
 import org.apache.flink.agents.plan.resourceprovider.JavaResourceProvider;
 import org.apache.flink.agents.plan.resourceprovider.JavaSerializableResourceProvider;
 import org.apache.flink.agents.plan.resourceprovider.PythonResourceProvider;
@@ -526,7 +527,9 @@ public class AgentPlan implements Serializable {
                     org.apache.flink.agents.api.annotation.Hook.class)) {
                 addResourceProvider(
                         JavaSerializableResourceProvider.createResourceProvider(
-                                method.getName(), ResourceType.HOOK, Hook.fromMethod(method)));
+                                method.getName(),
+                                ResourceType.HOOK,
+                                FunctionHook.fromMethod(method)));
             } else if (method.isAnnotationPresent(Prompt.class)) {
                 String promptName = method.getName();
                 SerializableResource prompt = (SerializableResource) method.invoke(null);
@@ -607,13 +610,20 @@ public class AgentPlan implements Serializable {
 
         for (Map.Entry<ResourceType, Map<String, Object>> entry : agent.getResources().entrySet()) {
             ResourceType type = entry.getKey();
-            if (type == PROMPT || type == ResourceType.HOOK) {
+            if (type == PROMPT) {
                 for (Map.Entry<String, Object> kv : entry.getValue().entrySet()) {
-                    JavaSerializableResourceProvider provider =
+                    addResourceProvider(
                             JavaSerializableResourceProvider.createResourceProvider(
-                                    kv.getKey(), type, (SerializableResource) kv.getValue());
-
-                    addResourceProvider(provider);
+                                    kv.getKey(), PROMPT, (SerializableResource) kv.getValue()));
+                }
+            } else if (type == ResourceType.HOOK) {
+                for (Map.Entry<String, Object> kv : entry.getValue().entrySet()) {
+                    Hook hook = (Hook) kv.getValue();
+                    addResourceProvider(
+                            JavaSerializableResourceProvider.createResourceProvider(
+                                    kv.getKey(),
+                                    type,
+                                    new FunctionHook(toPlanFunction(hook.getFunc()))));
                 }
             } else if (type == TOOL) {
                 for (Map.Entry<String, Object> kv : entry.getValue().entrySet()) {

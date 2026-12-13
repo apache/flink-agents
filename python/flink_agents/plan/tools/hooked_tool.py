@@ -25,14 +25,12 @@ from typing_extensions import override
 
 from flink_agents.api.hooks import (
     CallRejectedError,
-    Hook,
     HookExecutionError,
     ToolCallRequest,
     ToolHookContext,
 )
 from flink_agents.api.metric_group import MetricGroup
 from flink_agents.api.tools.tool import Tool, ToolType
-from flink_agents.api.tools.tool_response import ToolResponse
 from flink_agents.plan.actions.tool_result_utils import to_tool_response
 from flink_agents.plan.exceptions import raise_if_framework_fault_or_cancellation
 from flink_agents.plan.hooks import _ToolHookContext
@@ -84,20 +82,6 @@ class HookedTool(Tool):
         return self._delegate
 
     @staticmethod
-    def resolve_hook(function: Callable) -> Callable:
-        """Check that a declared hook can receive the tool context."""
-        if not issubclass(ToolHookContext, Hook._context_type(function)):
-            msg = f"Incompatible context type for tool hook {function.__qualname__}"
-            raise TypeError(msg)
-
-        def apply(context: ToolHookContext) -> ToolHookContext:
-            updated = function(context)
-            HookedTool.validate_output(context, updated)
-            return updated
-
-        return apply
-
-    @staticmethod
     def _apply(hook: Callable, context: ToolHookContext) -> ToolHookContext:
         try:
             return hook(context)
@@ -107,28 +91,6 @@ class HookedTool(Tool):
             raise_if_framework_fault_or_cancellation(error)
             msg = f"Hook failed for tool {context.request.tool_name}"
             raise HookExecutionError(msg) from error
-
-    @staticmethod
-    def validate_output(context: ToolHookContext, updated: ToolHookContext) -> None:
-        """Validate the tool identity and the operations allowed at this stage."""
-        if (
-            not isinstance(updated, ToolHookContext)
-            or not isinstance(updated.request, ToolCallRequest)
-            or updated.request.tool_name != context.request.tool_name
-            or (
-                updated.result is not None
-                and not isinstance(updated.result, ToolResponse)
-            )
-        ):
-            msg = "Hook returned an invalid tool context"
-            raise HookExecutionError(msg)
-        if context.result is not None and (
-            updated.result is None
-            or updated.request is not context.request
-            or updated._rejection is not None
-        ):
-            msg = "A post-hook may only replace the result"
-            raise HookExecutionError(msg)
 
     def _before(self, args: tuple, kwargs: dict) -> ToolHookContext:
         name = self.name if self.metadata is not None else None
