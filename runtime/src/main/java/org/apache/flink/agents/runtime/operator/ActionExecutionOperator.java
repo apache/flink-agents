@@ -408,10 +408,10 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
         resourceCache =
                 new ResourceCache(
                         agentPlan.getResourceProviders(),
+                        agentPlan.getHookBindings(),
                         getRuntimeContext().getUserCodeClassLoader(),
                         pythonBridge::getPythonInterpreterManager,
                         agentPlan.getConfig());
-        resourceCache.configureToolHooks(agentPlan.getHookBindings());
         JavaMCPResourceDiscovery.discoverJavaMCPResources(
                 agentPlan.getResourceProviders(), resourceCache);
 

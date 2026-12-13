@@ -353,6 +353,22 @@ def read_function(data: dict[str, Any]) -> JavaFunction | PythonFunction:
     raise ValueError(msg)
 
 
+def _encode_python_tool_result(result: Any) -> Dict[str, Any]:
+    """Encode content blocks separately from application metadata."""
+    from flink_agents.plan.actions.tool_result_utils import to_tool_response
+
+    response = to_tool_response(result)
+    return {
+        _TOOL_RESULT_MARKER: "response",
+        "success": response.is_success(),
+        "error": response.error_message,
+        "execution_time_ms": response.execution_time_ms,
+        "tool_name": response.tool_name,
+        "blocks": [block.model_dump(mode="json") for block in response.blocks],
+        "metadata": response.metadata,
+    }
+
+
 def _decode_java_tool_result(value: Any) -> Any:
     """Decode the bridge envelope a Java tool call returns.
 

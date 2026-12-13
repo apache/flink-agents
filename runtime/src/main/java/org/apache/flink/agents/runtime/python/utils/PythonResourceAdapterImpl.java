@@ -19,6 +19,7 @@ package org.apache.flink.agents.runtime.python.utils;
 
 import org.apache.flink.agents.api.chat.messages.ChatMessage;
 import org.apache.flink.agents.api.chat.messages.ChatResult;
+import org.apache.flink.agents.api.hooks.ToolHookContext;
 import org.apache.flink.agents.api.metrics.FlinkAgentsMetricGroup;
 import org.apache.flink.agents.api.prompt.Prompt;
 import org.apache.flink.agents.api.resource.Resource;
@@ -366,13 +367,20 @@ public class PythonResourceAdapterImpl implements PythonResourceAdapter, AutoClo
     }
 
     @Override
-    public Map<String, Object> invokePythonToolHook(
-            String module, String qualName, Map<String, Object> context) {
-        return (Map<String, Object>)
-                interpreterManager.invoke(
-                        PYTHON_MODULE_PREFIX + "invoke_python_tool_hook",
-                        module,
-                        qualName,
-                        context);
+    public ToolHookContext invokePythonToolHook(
+            String module, String qualName, ToolHookContext context) {
+        Map<String, Object> data =
+                ToolHookContextCodec.encode(
+                        context, ToolHookContextCodec.arguments(context.getRequest()));
+        ToolHookContext next =
+                ToolHookContextCodec.decode(
+                        (Map<String, Object>)
+                                interpreterManager.invoke(
+                                        PYTHON_MODULE_PREFIX + "invoke_python_tool_hook",
+                                        module,
+                                        qualName,
+                                        data));
+        // Keep the Java request identity after the Python post-hook validated its copy.
+        return context.getResult() == null ? next : context.withResult(next.getResult());
     }
 }

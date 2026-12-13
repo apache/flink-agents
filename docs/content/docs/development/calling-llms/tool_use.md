@@ -382,8 +382,9 @@ tool directly, supply its required arguments yourself.
 
 Bind named hook resources to a tool to inspect or change individual calls.
 In an agent declaration, use `@tool(pre_hooks=[...], post_hooks=[...])` in
-Python or `@Tool(preHooks = {...}, postHooks = {...})` in Java. The following examples bind registered
-hooks to a tool by name using the built-in tool hook points.
+Python or `@Tool(preHooks = {...}, postHooks = {...})` in Java.
+A tool hook takes one context and returns the same declared type. Use
+`ToolHookContext` for tool-specific hooks or `HookContext` for generic hooks.
 
 Bindings use the registered resource name; the hook context reports the tool's
 own name, or `null`/`None` if it has none.

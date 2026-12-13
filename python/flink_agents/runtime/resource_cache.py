@@ -15,15 +15,14 @@
 #  See the License for the specific language governing permissions and
 # limitations under the License.
 #################################################################################
-from typing import Any, Callable, Dict
+from typing import Any, Dict
 
-from flink_agents.api.function import JavaFunction as ApiJavaFunction
-from flink_agents.api.hooks import Hook, HookBinding, ToolHookPoint
+from flink_agents.api.hooks import HookBinding, ToolHookPoint
 from flink_agents.api.resource import Resource, ResourceType
 from flink_agents.api.subagent import SubagentSetup
-from flink_agents.api.tools.tool import Tool
 from flink_agents.plan.configuration import AgentConfiguration
 from flink_agents.plan.function import JavaFunction
+from flink_agents.plan.function_hook import FunctionHook
 from flink_agents.plan.resource_provider import JavaResourceProvider, ResourceProvider
 from flink_agents.plan.subagent_constants import TOOL_NAME_PREFIX
 from flink_agents.plan.tools.async_tool import AsyncTool
@@ -149,9 +148,14 @@ class ResourceCache:
 
     def put(self, name: str, type: ResourceType, resource: Resource) -> None:
         """Cache an already built resource, so ``close()`` releases it."""
+        self._initialize_hook(resource)
         self._cache.setdefault(type, {})[name] = resource
         if type == ResourceType.TOOL:
             self._tool_views.pop(name, None)
+
+    def _initialize_hook(self, resource: Resource) -> None:
+        if isinstance(resource, FunctionHook):
+            resource.set_java_resource_adapter(self._j_resource_adapter)
 
     def get_resource(self, name: str, type: ResourceType) -> Resource:
         """Return the resource with the calling scope's hook chain."""
@@ -168,11 +172,11 @@ class ResourceCache:
                 for hook_name in names
             }
             pre = tuple(
-                self._tool_hook(hooks[h], delegate)
+                hooks[h].for_tool(delegate)
                 for h in bindings.get(ToolHookPoint.PRE_CALL, ())
             )
             post = tuple(
-                self._tool_hook(hooks[h], delegate)
+                hooks[h].for_tool(delegate)
                 for h in bindings.get(ToolHookPoint.POST_CALL, ())
             )
             if inherited:
@@ -181,13 +185,6 @@ class ResourceCache:
             cls = AsyncHookedTool if isinstance(delegate, AsyncTool) else HookedTool
             self._tool_views[name] = cls(delegate, pre, post)
         return self._tool_views[name]
-
-    def _tool_hook(self, hook: Hook, tool: Tool) -> Callable:
-        if isinstance(hook.func, ApiJavaFunction):
-            from flink_agents.runtime.tool_hooks import java_tool_hook
-
-            return java_tool_hook(self._j_resource_adapter, hook.func, tool)
-        return HookedTool.resolve_hook(hook.func.as_callable())
 
     def validate_tool_hooks(self) -> None:
         """Check bound targets after local MCP tools have been discovered."""
@@ -245,6 +242,7 @@ class ResourceCache:
             resource.func, JavaFunction
         ):
             resource.set_java_resource_adapter(self._j_resource_adapter)
+        self._initialize_hook(resource)
         resource.open()
         if isinstance(resource, SubagentSetup):
             self._subagent_executors[id(resource)] = SubagentExecutor.create(

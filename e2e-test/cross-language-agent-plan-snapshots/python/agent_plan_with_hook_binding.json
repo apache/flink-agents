@@ -65,8 +65,8 @@
       "audit": {
         "name": "audit",
         "type": "hook",
-        "module": "flink_agents.api.hooks",
-        "clazz": "Hook",
+        "module": "flink_agents.plan.function_hook",
+        "clazz": "FunctionHook",
         "serialized": {
           "func": {
             "func_type": "PythonFunction",

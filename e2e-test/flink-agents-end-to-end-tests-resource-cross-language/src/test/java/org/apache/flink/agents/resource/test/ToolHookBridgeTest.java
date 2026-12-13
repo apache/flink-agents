@@ -153,6 +153,15 @@ public class ToolHookBridgeTest {
         }
     }
 
+    private static ResourceCache createCache(AgentPlan plan) {
+        return new ResourceCache(
+                plan.getResourceProviders(),
+                plan.getHookBindings(),
+                Thread.currentThread().getContextClassLoader(),
+                () -> null,
+                plan.getConfig());
+    }
+
     private static PythonInterpreterConfig interpreterConfig() {
         Path root = Path.of(System.getProperty("user.dir")).toAbsolutePath();
         while (root != null && !Files.exists(root.resolve("python/flink_agents"))) {
@@ -181,12 +190,11 @@ public class ToolHookBridgeTest {
         try (PythonInterpreterManager manager =
                         new PythonInterpreterManager(
                                 interpreter, () -> new PythonInterpreter(config));
-                ResourceCache cache = new ResourceCache(plan.getResourceProviders());
+                ResourceCache cache = createCache(plan);
                 PythonResourceAdapterImpl adapter =
                         new PythonResourceAdapterImpl(cache.getResourceContext(), manager, null)) {
             interpreter.exec("from flink_agents.runtime import python_java_utils");
             interpreter.exec("from flink_agents.runtime.tests import tool_hook_bridge as bridge");
-            cache.configureToolHooks(plan.getHookBindings());
             PythonMCPResourceDiscovery.discoverPythonMCPResources(
                     plan.getResourceProviders(), adapter, cache);
             cache.put(
@@ -235,13 +243,12 @@ public class ToolHookBridgeTest {
         try (PythonInterpreterManager manager =
                         new PythonInterpreterManager(
                                 interpreter, () -> new PythonInterpreter(config));
-                ResourceCache cache = new ResourceCache(plan.getResourceProviders());
+                ResourceCache cache = createCache(plan);
                 PythonResourceAdapterImpl adapter =
                         new PythonResourceAdapterImpl(null, manager, null)) {
             interpreter.exec("from flink_agents.runtime import python_java_utils");
             PythonMCPResourceDiscovery.discoverPythonMCPResources(
                     plan.getResourceProviders(), adapter, cache);
-            cache.configureToolHooks(plan.getHookBindings());
             Tool tool = (Tool) cache.getResource("echo", ResourceType.TOOL);
             assertThat(tool.call(parameters("ok")).getText()).isEqualTo("updated");
             assertThat(tool.call(parameters("cached")).getText()).isEqualTo("cached");
@@ -287,12 +294,11 @@ public class ToolHookBridgeTest {
                     ToolHookPoint.POST_CALL,
                     List.of("suffix", "record"));
             AgentPlan plan = new AgentPlan(agent);
-            try (ResourceCache cache = new ResourceCache(plan.getResourceProviders());
+            try (ResourceCache cache = createCache(plan);
                     PythonResourceAdapterImpl adapter =
                             new PythonResourceAdapterImpl(null, manager, null)) {
                 PythonMCPResourceDiscovery.discoverPythonMCPResources(
                         plan.getResourceProviders(), adapter, cache);
-                cache.configureToolHooks(plan.getHookBindings());
                 Tool tool = (Tool) cache.getResource("echo", ResourceType.TOOL);
                 assertThatThrownBy(() -> tool.call(parameters("deny"))).hasMessage("blocked");
                 assertThat(tool.call(parameters("none")).getText()).isEqualTo("null-none-python");

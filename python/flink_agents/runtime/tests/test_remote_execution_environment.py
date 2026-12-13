@@ -36,7 +36,6 @@ from flink_agents.api.agents.agent import Agent
 from flink_agents.api.configuration import ConfigOption
 from flink_agents.api.decorators import hook
 from flink_agents.api.events.event import Event
-from flink_agents.api.function import PythonFunction
 from flink_agents.api.hooks import HookContext
 from flink_agents.api.resource import ResourceType
 from flink_agents.api.runner_context import RunnerContext
@@ -44,6 +43,7 @@ from flink_agents.api.skills import Skills
 from flink_agents.api.yaml.loader import build_agents
 from flink_agents.plan.agent_plan import AgentPlan
 from flink_agents.plan.configuration import AgentConfiguration
+from flink_agents.plan.function import PythonFunction
 from flink_agents.runtime.output_type_utils import (
     infer_row_type_info,
     schema_to_row_type_info,
@@ -98,13 +98,19 @@ class _LocalHookAgent(Agent):
         return ctx
 
 
+def _shared_hook(ctx: HookContext) -> HookContext:
+    return ctx
+
+
 def test_shared_yaml_hook_scope_and_binding(tmp_path) -> None:
     shared_file = tmp_path / "shared.yaml"
+    shared = f"{__name__}:_shared_hook"
+    local_hook = f"{__name__}:_LocalHookAgent.audit"
     shared_file.write_text(
-        "hooks:\n  - {name: audit, type: python, function: 'example:audit'}\n"
-        "  - {name: metrics, type: python, function: 'example:metrics'}\n"
+        f"hooks:\n  - {{name: audit, type: python, function: '{shared}'}}\n"
+        f"  - {{name: metrics, type: python, function: '{shared}'}}\n"
         "agents:\n  - name: local\n    hooks:\n"
-        "      - {name: audit, type: python, function: 'custom:audit'}\n"
+        f"      - {{name: audit, type: python, function: '{local_hook}'}}\n"
     )
     agents, resources, _ = build_agents(shared_file)
 
@@ -135,12 +141,12 @@ def test_shared_yaml_hook_scope_and_binding(tmp_path) -> None:
     local.add_hooks(ResourceType.TOOL, "search", hook_point="custom", hooks=["audit"])
     local_plan = compile_agent(local)
     assert implementation(local_plan, "audit").as_callable() is _LocalHookAgent.audit
-    assert (
-        implementation(local_plan, "metrics")
-        == resources[ResourceType.HOOK]["metrics"].func
-    )
+    assert implementation(local_plan, "metrics").as_callable() is _shared_hook
 
-    assert implementation(compile_agent(agents["local"]), "audit").module == "custom"
+    assert (
+        implementation(compile_agent(agents["local"]), "audit").as_callable()
+        is _LocalHookAgent.audit
+    )
 
     consumer = Agent()
     assert not compile_agent(consumer).hook_bindings
@@ -148,7 +154,7 @@ def test_shared_yaml_hook_scope_and_binding(tmp_path) -> None:
         ResourceType.TOOL, "search", hook_point="custom", hooks=["audit"]
     )
     shared_plan = compile_agent(consumer)
-    assert implementation(shared_plan, "audit").module == "example"
+    assert implementation(shared_plan, "audit").as_callable() is _shared_hook
     assert [binding.hooks for binding in shared_plan.hook_bindings] == [("audit",)]
 
     duplicate = _LocalHookAgent()
