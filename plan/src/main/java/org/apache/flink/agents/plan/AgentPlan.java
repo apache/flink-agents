@@ -449,26 +449,16 @@ public class AgentPlan implements Serializable {
         String name = method.getName();
 
         ResourceDescriptor descriptor = (ResourceDescriptor) method.invoke(null);
+        Map<String, Object> arguments = descriptor.getInitialArguments();
         descriptor =
                 new ResourceDescriptor(
                         descriptor.getModule(),
                         ResourceName.McpServer.MCP_SERVER,
-                        new HashMap<>(descriptor.getInitialArguments()));
+                        // Copied, so the plan does not share one mutable map with the
+                        // declaration, and null stays null: a declaration that carries no
+                        // argument map keeps carrying none.
+                        arguments == null ? null : new HashMap<>(arguments));
         addResourceProvider(new JavaResourceProvider(name, MCP_SERVER, descriptor));
-    }
-
-    /**
-     * Names the built-in Python MCP server for a {@code @MCPServer(lang = "python")} declaration.
-     * The published class name is split by {@link PythonResourceDescriptor.Builder}, so this class
-     * holds no second copy of it.
-     */
-    private static ResourceDescriptor namedPythonMCPServerDescriptor(
-            ResourceDescriptor descriptor) {
-        PythonResourceDescriptor.Builder builder =
-                PythonResourceDescriptor.Builder.newBuilder(
-                        ResourceName.McpServer.Python.MCP_SERVER);
-        descriptor.getInitialArguments().forEach(builder::addInitialArgument);
-        return builder.build();
     }
 
     /**
@@ -585,7 +575,16 @@ public class AgentPlan implements Serializable {
                     extractResource(
                             ResourceType.MCP_SERVER,
                             method,
-                            AgentPlan::namedPythonMCPServerDescriptor,
+                            descriptor -> {
+                                PythonResourceDescriptor.Builder builder =
+                                        PythonResourceDescriptor.Builder.newBuilder(
+                                                ResourceName.McpServer.Python.MCP_SERVER);
+                                Map<String, Object> arguments = descriptor.getInitialArguments();
+                                if (arguments != null) {
+                                    arguments.forEach(builder::addInitialArgument);
+                                }
+                                return builder.build();
+                            },
                             true);
                 }
             }

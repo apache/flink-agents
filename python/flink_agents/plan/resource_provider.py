@@ -252,9 +252,9 @@ class JavaResourceProvider(ResourceProvider):
             msg = "JavaResourceProvider requires a Java descriptor"
             raise ValueError(msg)
         # AGENT descriptors are compiled into subagent plans. A Java MCP server
-        # declaration is carried for the Java runtime only: its tools and prompts
-        # are discovered by the Java resource cache, so the Python runtime never
-        # provides it and no JAVA_RESOURCE_MAPPING entry exists.
+        # declaration is carried as a JavaMCPServer wrapper, whose tools and
+        # prompts Python discovery registers after asking the bridge what the
+        # server advertises, so no JAVA_RESOURCE_MAPPING entry exists.
         if resource_type == ResourceType.TOOL:
             if descriptor.target_clazz not in _BUILT_IN_TOOLS:
                 raise ValueError(_unsupported_java_tool(name, descriptor.target_clazz))
@@ -282,6 +282,16 @@ class JavaResourceProvider(ResourceProvider):
         if self.type == ResourceType.AGENT:
             return self._j_resource_adapter.create_subagent_resource(
                 self.descriptor, resource_context
+            )
+        if self.type == ResourceType.MCP_SERVER:
+            # Java owns the server; the wrapper only lists what it advertises so
+            # Python discovery can register the tools and prompts itself.
+            from flink_agents.plan.resource.java.java_resource_wrapper import (
+                JavaMCPServer,
+            )
+
+            return JavaMCPServer(
+                name=self.name, j_resource_adapter=self._j_resource_adapter
             )
         j_resource = self._j_resource_adapter.getResource(self.name, self.type.value)
 

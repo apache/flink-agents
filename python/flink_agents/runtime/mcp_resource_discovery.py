@@ -18,22 +18,26 @@
 from typing import TYPE_CHECKING, Dict
 
 from flink_agents.api.resource import ResourceType
-from flink_agents.plan.resource_provider import is_python_owned
 from flink_agents.plan.subagent_constants import TOOL_NAME_PREFIX
 
 if TYPE_CHECKING:
-    from flink_agents.integrations.mcp.mcp import MCPServer
+    from flink_agents.api.resource import Resource
     from flink_agents.runtime.resource_cache import ResourceCache
 
 
 def discover_mcp_resources(cache: "ResourceCache") -> None:
-    """Discover the tools and prompts of the Python MCP servers in ``cache``.
+    """Discover the tools and prompts of the MCP servers in ``cache``.
 
     Runs once when the operator starts, not when the plan is built. Each server
     is built through the cache, so ``cache.close()`` closes it even when it
     advertises nothing. A server that cannot be reached within its own
     ``timeout`` fails the start with the server name in the error, and so does
     an advertised name that is reserved or already taken.
+
+    Python and Java servers take the same path: a Java declaration arrives as a
+    ``JavaMCPServer`` wrapper, which lists what the Java runtime advertises and
+    returns Java wrappers for it. Both kinds therefore end up in this cache and
+    resolve through the ordinary lookup afterwards.
     """
     owners: Dict[ResourceType, Dict[str, str]] = {
         ResourceType.TOOL: {},
@@ -41,10 +45,7 @@ def discover_mcp_resources(cache: "ResourceCache") -> None:
     }
     providers = cache.get_resource_providers(ResourceType.MCP_SERVER)
     for server_name in sorted(providers):
-        if not is_python_owned(providers[server_name]):
-            # Java-owned servers are discovered by the Java resource cache.
-            continue
-        server: MCPServer = cache.get_resource(server_name, ResourceType.MCP_SERVER)
+        server = cache.get_resource(server_name, ResourceType.MCP_SERVER)
         try:
             prompts = server.list_prompts()
             tools = server.list_tools()
@@ -69,15 +70,25 @@ def discover_mcp_resources(cache: "ResourceCache") -> None:
             if tool.name.startswith(TOOL_NAME_PREFIX):
                 msg = (
                     f"MCP server '{server_name}' advertised a tool with a reserved "
-                    f"name: Tool name '{tool.name}' must not start with the reserved "
+                    f"name: tool name '{tool.name}' must not start with the reserved "
                     f"prefix '{TOOL_NAME_PREFIX}', which identifies sub-agent "
                     f"callables."
                 )
                 raise ValueError(msg)
             _check_name_free(cache, ResourceType.TOOL, tool.name, server_name, owners)
-            tool.mcp_server_name = server_name
+            _attach_mcp_server_name(tool, server_name)
             cache.put(tool.name, ResourceType.TOOL, tool)
             owners[ResourceType.TOOL][tool.name] = server_name
+
+
+def _attach_mcp_server_name(tool: "Resource", server_name: str) -> None:
+    """Tag a discovered tool with the server it came from, when it carries the field.
+
+    A Java MCP tool already records its server on the Java instance that actually
+    runs the call, so its Python wrapper has no such field and needs none.
+    """
+    if "mcp_server_name" in type(tool).model_fields:
+        tool.mcp_server_name = server_name
 
 
 def _check_name_free(

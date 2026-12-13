@@ -26,7 +26,7 @@ prompt against a real FastMCP endpoint.
 
 Two consumers are covered: the YAML-declared ``type: java`` action uses them
 from the Java side of the same job, and the ``type: python`` action resolves
-them through the Python resource cache's Java fallback, executing the tool over
+them by name after Python discovery registered them, executing the tool over
 the bridge.
 
 Skipped when the cross-language test-jar (which ships the Java action class)

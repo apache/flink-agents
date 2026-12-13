@@ -44,6 +44,20 @@ class JavaResourceAdapter(Protocol):
         """Format a Java prompt into flat message maps, resolving its role in Java."""
         ...
 
+    def listMCPServerTools(self, server_name: str) -> list[dict]:
+        """List a Java MCP server's tools as flat metadata maps."""
+        ...
+
+    def listMCPServerPrompts(self, server_name: str) -> list[dict]:
+        """List a Java MCP server's prompts as flat metadata maps."""
+        ...
+
+    def invokeResourceTool(
+        self, name: str, resource_type: str, arguments: dict
+    ) -> dict:
+        """Execute a Java-owned tool by resource name and return its envelope."""
+        ...
+
     def chatWithExplicitTools(
         self, model: Any, messages: list[Any], tools: list[Any], model_params: dict
     ) -> Any:

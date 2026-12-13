@@ -36,6 +36,8 @@ import org.apache.flink.agents.api.tools.ToolResponse;
 import org.apache.flink.agents.integrations.mcp.MCPPrompt;
 import org.apache.flink.agents.integrations.mcp.MCPServer;
 import org.apache.flink.agents.integrations.mcp.MCPTool;
+import org.apache.flink.agents.plan.resourceprovider.JavaResourceProvider;
+import org.apache.flink.agents.plan.resourceprovider.PythonResourceProvider;
 import org.apache.flink.agents.plan.resourceprovider.ResourceProvider;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.condition.DisabledOnJre;
@@ -52,6 +54,7 @@ import java.util.concurrent.TimeUnit;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -230,6 +233,7 @@ class AgentPlanDeclareMCPServerTest {
 
     @Test
     @DisabledOnJre(JRE.JAVA_11)
+    @DisplayName("Retrieve MCP tool at runtime - add tool")
     void retrieveMCPToolAdd() throws Exception {
         MCPServer server = instantiateMCPServer();
         try {
@@ -293,6 +297,87 @@ class AgentPlanDeclareMCPServerTest {
             assertTrue(args.containsKey("b"), "Should have 'b' argument");
         } finally {
             server.close();
+        }
+    }
+
+    @Test
+    @DisabledOnJre(JRE.JAVA_11)
+    @DisplayName("Renaming an MCP declaration keeps its arguments")
+    void renamingAnMCPDeclarationKeepsItsArguments() {
+        JavaResourceProvider provider =
+                (JavaResourceProvider)
+                        agentPlan
+                                .getResourceProviders()
+                                .get(ResourceType.MCP_SERVER)
+                                .get("testMcpServer");
+
+        // The rename builds a fresh descriptor, so the endpoint and timeout the
+        // annotation declared have to be carried over explicitly.
+        Map<String, Object> arguments = provider.getDescriptor().getInitialArguments();
+        assertEquals(MCP_ENDPOINT, arguments.get("endpoint"));
+        assertTrue(arguments.containsKey("timeout"));
+    }
+
+    @Test
+    @DisplayName("A Python MCP declaration without arguments builds an empty map")
+    void nullArgumentsOfAPythonDeclarationBuildAnEmptyMap() throws Exception {
+        AgentPlan plan = new AgentPlan(new NullArgumentsPythonMCPAgent());
+
+        PythonResourceProvider provider =
+                (PythonResourceProvider)
+                        plan.getResourceProviders()
+                                .get(ResourceType.MCP_SERVER)
+                                .get("pythonMCPServerWithoutArguments");
+
+        assertNotNull(provider);
+        // PythonResourceDescriptor.Builder always builds a map, so this rename is
+        // the one place where a declaration without arguments gains an empty one.
+        assertTrue(provider.getDescriptor().getInitialArguments().isEmpty());
+    }
+
+    @Test
+    @DisabledOnJre(JRE.JAVA_11)
+    @DisplayName("A Java MCP declaration without arguments keeps the absent map")
+    void nullArgumentsOfAJavaDeclarationStayAbsent() throws Exception {
+        AgentPlan plan = new AgentPlan(new NullArgumentsJavaMCPAgent());
+
+        JavaResourceProvider provider =
+                (JavaResourceProvider)
+                        plan.getResourceProviders()
+                                .get(ResourceType.MCP_SERVER)
+                                .get("javaMCPServerWithoutArguments");
+
+        assertNotNull(provider);
+        // The declaration said "no argument map", and the rename keeps that: the
+        // descriptor distinguishes an absent map from an empty one.
+        assertNull(provider.getDescriptor().getInitialArguments());
+    }
+
+    /** Declares the built-in Python server without an argument map at all. */
+    static class NullArgumentsPythonMCPAgent extends Agent {
+
+        @org.apache.flink.agents.api.annotation.MCPServer(lang = "python")
+        public static ResourceDescriptor pythonMCPServerWithoutArguments() {
+            return new ResourceDescriptor("", ResourceName.McpServer.Python.MCP_SERVER, null);
+        }
+
+        @Action(EventType.InputEvent)
+        public void process(Event event, RunnerContext ctx) {
+            // no-op
+        }
+    }
+
+    /** Declares the built-in Java server without an argument map at all. */
+    static class NullArgumentsJavaMCPAgent extends Agent {
+
+        @org.apache.flink.agents.api.annotation.MCPServer(lang = "java")
+        public static ResourceDescriptor javaMCPServerWithoutArguments() {
+            return new ResourceDescriptor("", ResourceName.McpServer.MCP_SERVER, null);
+        }
+
+        @Action(EventType.InputEvent)
+        public void process(Event event, RunnerContext ctx) {
+            // no-op
         }
     }
 }

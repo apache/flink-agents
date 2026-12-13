@@ -121,6 +121,11 @@ class JavaPrompt(Prompt):
 
     j_prompt: Any = Field(exclude=True)
     j_resource_adapter: Any = Field(exclude=True)
+    # The AgentPlan resource name, filled in when discovery registers the
+    # wrapper. Formatting never reads it: the wrapper formats the instance it
+    # was built around, and a name-less conversion (Java hands Python a prompt
+    # it already holds) is still usable.
+    name: str = Field(default="", exclude=True)
 
     @override
     def format_string(self, **kwargs: str) -> str:
@@ -142,6 +147,84 @@ class JavaPrompt(Prompt):
     @override
     def close(self) -> None:
         self.j_prompt.close()
+
+
+class JavaMCPServer(Resource):
+    """Python view of a Java MCP server, so the Python runtime can discover it.
+
+    Java owns the server and everything it advertises. This wrapper only asks the
+    bridge what the server lists, and returns the same ``JavaTool`` and
+    ``JavaPrompt`` wrappers a Python MCP server would yield, so the Python
+    discovery flow registers them in its own cache. That is what lets
+    ``has_resource`` and ``get_resource`` answer for Java-owned MCP resources
+    through the ordinary lookup, instead of a Java-only fallback on every miss.
+
+    ``close`` stays empty for the same ownership reason: Java still holds the
+    server, and closing the Python scope must not close it underneath Java.
+    """
+
+    name: str
+    j_resource_adapter: Any = Field(exclude=True)
+
+    @classmethod
+    @override
+    def resource_type(cls) -> ResourceType:
+        return ResourceType.MCP_SERVER
+
+    def list_tools(self) -> List[JavaTool]:
+        """Return the tools the Java server advertises, as Java wrappers."""
+        return [
+            JavaTool(
+                metadata=ToolMetadata(
+                    name=entry["name"],
+                    description=entry["description"],
+                    args_schema=json.loads(entry["input_schema"]),
+                ),
+                j_resource_adapter=self.j_resource_adapter,
+            )
+            for entry in self._advertised("listMCPServerTools")
+        ]
+
+    def list_prompts(self) -> List[JavaPrompt]:
+        """Return the prompts the Java server advertises, as Java wrappers."""
+        return [
+            JavaMCPPrompt(
+                j_prompt=self.j_resource_adapter.getResource(
+                    entry["name"], ResourceType.PROMPT.value
+                ),
+                j_resource_adapter=self.j_resource_adapter,
+                name=entry["name"],
+            )
+            for entry in self._advertised("listMCPServerPrompts")
+        ]
+
+    def _advertised(self, method: str) -> Any:
+        """Ask the bridge what the server advertises, naming a missing bridge."""
+        try:
+            list_resources = getattr(self.j_resource_adapter, method)
+        except AttributeError as error:
+            msg = (
+                f"Java MCP server '{self.name}' needs the Java runtime: its tools"
+                " and prompts are discovered through the resource bridge, which a"
+                " standalone Python runtime does not have."
+            )
+            raise RuntimeError(msg) from error
+        return list_resources(self.name)
+
+
+class JavaMCPPrompt(JavaPrompt):
+    """Prompt advertised by a Java MCP server.
+
+    The Java resource cache owns the server and everything it advertises, so
+    closing this Python wrapper must not close the Java instance underneath it.
+    That is the only difference from ``JavaPrompt``, which closes what it wraps:
+    discovery registers these wrappers in the Python cache, and the cache closes
+    every resource when the scope shuts down.
+    """
+
+    @override
+    def close(self) -> None:
+        """Leave the Java instance to the Java cache."""
 
 
 class JavaResourceContextWrapper(ResourceContext):

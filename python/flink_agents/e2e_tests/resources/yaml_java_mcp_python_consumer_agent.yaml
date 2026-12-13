@@ -16,17 +16,17 @@
 #  limitations under the License.
 ################################################################################
 # Python-driven e2e agent: the YAML declares the bundled Java MCP server
-# (`clazz: mcp` with `type: java`) and a Python action. The operator's Java
-# resource cache discovers the server's tools and prompts; the Python action
-# reaches them through the Python resource cache's Java fallback, and the tool
-# call executes in Java over the bridge.
+# (`clazz: mcp` with `type: java`) and a Python action. The Python runtime wraps
+# the server, discovery asks the bridge what it advertises and registers those
+# tools and prompts in the Python resource cache, and the tool call executes in
+# Java over the bridge.
 agents:
   - name: yaml_java_mcp_python_consumer_agent
     description: |
       Verifies that a Python action can consume resources discovered from a
-      Java MCP server declared in YAML: Python load_yaml builds the plan, the
-      Java resource cache discovers the advertised tool and prompt, and the
-      Python action resolves and uses both through the Java fallback.
+      Java MCP server declared in YAML: Python load_yaml builds the plan, Python
+      discovery registers the advertised tool and prompt, and the Python action
+      resolves and uses both by name.
 
     actions:
       - name: consume_java_mcp

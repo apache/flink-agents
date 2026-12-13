@@ -17,12 +17,13 @@
 #################################################################################
 """Python action consuming a YAML-declared Java MCP server.
 
-The agent declares ``mcp_servers`` with ``clazz: mcp`` and ``type: java``, so
-discovery registers the ``add`` tool and the ``ask_sum`` prompt in the Java
-resource cache only. This action has no Python declaration for either name and
-resolves them through the Python resource cache's Java fallback, which wraps
-the Java instances. The tool call itself executes in Java, so this covers the
-bridge invocation as well as metadata resolution.
+The agent declares ``mcp_servers`` with ``clazz: mcp`` and ``type: java``, so the
+Python runtime sees a ``JavaMCPServer`` wrapper. Python discovery asks the bridge
+what the server advertises and registers the ``add`` tool and the ``ask_sum``
+prompt in its own resource cache, so this action resolves them by name like any
+other declared resource, without a Python declaration of its own. The tool call
+itself executes in Java, so this covers the bridge invocation as well as
+metadata resolution.
 
 The prompt is used through both ``format_string`` and ``format_messages``.
 ``format_string`` reads the Java instance directly. ``format_messages`` needs a
