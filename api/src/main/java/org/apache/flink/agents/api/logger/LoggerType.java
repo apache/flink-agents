@@ -19,7 +19,7 @@
 package org.apache.flink.agents.api.logger;
 
 import org.apache.flink.agents.api.annotation.ApiVersions;
-import org.apache.flink.agents.api.annotation.Experimental;
+import org.apache.flink.agents.api.annotation.Stable;
 
 /**
  * Enumeration of built-in TraceLogger types.
@@ -29,7 +29,7 @@ import org.apache.flink.agents.api.annotation.Experimental;
  * used by the factory registry, the configuration system, and {@link
  * TraceLoggerConfig#getLoggerType()}.
  */
-@Experimental(since = ApiVersions.V1_0_0)
+@Stable(since = ApiVersions.V1_0_0)
 public enum LoggerType {
     /** SLF4J-based trace logger; outputs to Flink Web UI via log4j2. */
     SLF4J("slf4j"),
