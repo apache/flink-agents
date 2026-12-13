@@ -29,6 +29,7 @@ import org.apache.flink.agents.api.embedding.model.EmbeddingResult;
 import org.apache.flink.agents.api.embedding.model.EmbeddingTokenUsage;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
+import org.apache.flink.annotation.VisibleForTesting;
 import software.amazon.awssdk.auth.credentials.DefaultCredentialsProvider;
 import software.amazon.awssdk.core.SdkBytes;
 import software.amazon.awssdk.regions.Region;
@@ -43,6 +44,10 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
+import static org.apache.flink.agents.integrations.embeddingmodels.bedrock.BedrockEmbeddingConnectionConfiguration.EMBED_CONCURRENCY;
+import static org.apache.flink.agents.integrations.embeddingmodels.bedrock.BedrockEmbeddingConnectionConfiguration.MAX_RETRIES;
+import static org.apache.flink.agents.integrations.embeddingmodels.bedrock.BedrockEmbeddingConnectionConfiguration.REGION;
+
 /**
  * Bedrock embedding model connection using Amazon Titan Text Embeddings V2.
  *
@@ -50,12 +55,17 @@ import java.util.concurrent.Executors;
  * or 1024) and normalization. Since Titan V2 processes one text per API call, batch embedding is
  * parallelized via a configurable thread pool.
  *
- * <p>Supported connection parameters:
+ * <p>Connection parameters are declared in {@link BedrockEmbeddingConnectionConfiguration}:
  *
  * <ul>
- *   <li><b>region</b> (optional): AWS region, defaults to us-east-1
- *   <li><b>embed_concurrency</b> (optional): thread pool size for parallel embedding (default: 4)
+ *   <li><b>region</b> (optional): non-blank AWS region, default us-east-1
+ *   <li><b>embed_concurrency</b> (optional): positive thread pool size for parallel embedding,
+ *       default 4
+ *   <li><b>max_retries</b> (optional): non-negative number of retries for throttled or temporarily
+ *       unavailable requests, default 5
  * </ul>
+ *
+ * <p>Unknown parameters are rejected.
  *
  * <p>Example usage:
  *
@@ -77,12 +87,30 @@ public class BedrockEmbeddingModelConnection extends BaseEmbeddingModelConnectio
     private final ExecutorService embedPool;
     private final RetryExecutor retryExecutor;
 
+    /**
+     * Creates a connection from its declared initialization parameters.
+     *
+     * @throws IllegalArgumentException if a parameter is unknown or has an invalid value
+     */
     public BedrockEmbeddingModelConnection(
             ResourceDescriptor descriptor, ResourceContext resourceContext) {
-        super(descriptor, resourceContext);
-        this.client = createClient(resolveRegion(descriptor));
-        this.embedPool = Executors.newFixedThreadPool(resolveEmbedConcurrency(descriptor));
-        this.retryExecutor = createRetryExecutor(descriptor);
+        this(
+                descriptor,
+                resourceContext,
+                BedrockEmbeddingConnectionConfiguration.fromArguments(
+                        descriptor.getInitialArguments()));
+    }
+
+    private BedrockEmbeddingModelConnection(
+            ResourceDescriptor descriptor,
+            ResourceContext resourceContext,
+            BedrockEmbeddingConnectionConfiguration config) {
+        this(
+                descriptor,
+                resourceContext,
+                createClient(config.get(REGION)),
+                Executors.newFixedThreadPool(config.get(EMBED_CONCURRENCY)),
+                createRetryExecutor(config.get(MAX_RETRIES)));
     }
 
     BedrockEmbeddingModelConnection(
@@ -104,23 +132,9 @@ public class BedrockEmbeddingModelConnection extends BaseEmbeddingModelConnectio
                 .build();
     }
 
-    private static String resolveRegion(ResourceDescriptor descriptor) {
-        String region = descriptor.getArgument("region");
-        if (region == null || region.isBlank()) {
-            region = "us-east-1";
-        }
-        return region;
-    }
-
-    private static int resolveEmbedConcurrency(ResourceDescriptor descriptor) {
-        Integer concurrency = descriptor.getArgument("embed_concurrency");
-        return concurrency != null ? concurrency : 4;
-    }
-
-    private static RetryExecutor createRetryExecutor(ResourceDescriptor descriptor) {
-        Integer retries = descriptor.getArgument("max_retries");
+    private static RetryExecutor createRetryExecutor(int maxRetries) {
         return RetryExecutor.builder()
-                .maxRetries(retries != null ? retries : 5)
+                .maxRetries(maxRetries)
                 .initialBackoffMs(200)
                 .retryablePredicate(BedrockEmbeddingModelConnection::isRetryable)
                 .build();
@@ -243,5 +257,20 @@ public class BedrockEmbeddingModelConnection extends BaseEmbeddingModelConnectio
     public void close() throws Exception {
         this.embedPool.shutdown();
         this.client.close();
+    }
+
+    @VisibleForTesting
+    BedrockRuntimeClient client() {
+        return client;
+    }
+
+    @VisibleForTesting
+    ExecutorService embedPool() {
+        return embedPool;
+    }
+
+    @VisibleForTesting
+    RetryExecutor retryExecutor() {
+        return retryExecutor;
     }
 }

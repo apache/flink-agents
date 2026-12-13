@@ -152,9 +152,12 @@ The Amazon Bedrock embedding integration currently has a Java implementation onl
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `region` | String | `"us-east-1"` | AWS region for the Bedrock service |
-| `embed_concurrency` | int | `4` | Thread pool size for parallel batch embedding |
-| `max_retries` | int | `5` | Maximum number of API retry attempts (retries on throttling, 429, 503) |
+| `region` | String | `"us-east-1"` | AWS region for the Bedrock service. Must not be blank or null |
+| `embed_concurrency` | int | `4` | Thread pool size for parallel batch embedding. Must be greater than 0 |
+| `max_retries` | int | `5` | Number of retries after a throttled or temporarily failed request (throttling, model errors, HTTP 424, 429 or 503). Must be at least 0; 0 disables retries |
+
+Unknown parameters are rejected when the connection is created. The connection does not take
+`model`; set the model on `BedrockEmbeddingModelSetup`.
 
 {{< /tab >}}
 
@@ -168,9 +171,11 @@ The Amazon Bedrock embedding integration currently has a Java implementation onl
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `connection` | String | Required | Registered connection Resource name |
-| `model` | String | `"amazon.titan-embed-text-v2:0"` | Embedding model ID; omitted or null uses this setup default |
-| `dimensions` | int | None | Output embedding dimensions: 256, 512, or 1024 |
+| `connection` | String | Required | Registered connection Resource name; must not be blank |
+| `model` | String | `"amazon.titan-embed-text-v2:0"` | Embedding model ID; omitted or null uses this setup default. Requests use the Titan Text Embeddings V2 format, so other model families are not supported |
+| `dimensions` | int | None | Output embedding dimensions: 256, 512, or 1024. Other values are rejected |
+
+Unknown parameters are rejected when the setup is created.
 
 {{< /tab >}}
 

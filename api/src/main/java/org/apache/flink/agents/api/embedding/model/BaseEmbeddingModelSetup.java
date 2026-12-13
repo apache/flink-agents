@@ -49,13 +49,21 @@ public abstract class BaseEmbeddingModelSetup extends Resource {
 
     @Nullable protected BaseEmbeddingModelConnection connection;
 
+    // TODO: Remove this entry point after provider and cross-language subclasses migrate to
+    // parsed configurations.
     public BaseEmbeddingModelSetup(ResourceDescriptor descriptor, ResourceContext resourceContext) {
-        super(descriptor, resourceContext);
-        this.connectionName = descriptor.getArgument("connection");
-        this.model = descriptor.getArgument("model");
-        if (this.model != null && this.model.isBlank()) {
-            throw new IllegalArgumentException("Embedding model setup model must not be blank.");
-        }
+        this(
+                BaseEmbeddingModelSetupConfiguration.extractCommonConfiguration(
+                        descriptor.getInitialArguments()),
+                resourceContext);
+    }
+
+    /** Initialize common setup state from an already parsed provider configuration. */
+    protected BaseEmbeddingModelSetup(
+            BaseEmbeddingModelSetupConfiguration configuration, ResourceContext resourceContext) {
+        this.resourceContext = resourceContext;
+        this.connectionName = configuration.get(BaseEmbeddingModelSetupConfiguration.CONNECTION);
+        this.model = configuration.get(BaseEmbeddingModelSetupConfiguration.MODEL);
     }
 
     /**

@@ -191,8 +191,11 @@ public final class ResourceName {
                 "org.apache.flink.agents.integrations.embeddingmodels.ollama.OllamaEmbeddingModelSetup";
 
         // Bedrock
+        @Stable(since = ApiVersions.V1_0_0)
         public static final String BEDROCK_CONNECTION =
                 "org.apache.flink.agents.integrations.embeddingmodels.bedrock.BedrockEmbeddingModelConnection";
+
+        @Stable(since = ApiVersions.V1_0_0)
         public static final String BEDROCK_SETUP =
                 "org.apache.flink.agents.integrations.embeddingmodels.bedrock.BedrockEmbeddingModelSetup";
 

@@ -25,16 +25,23 @@ import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import java.util.HashMap;
 import java.util.Map;
 
+import static org.apache.flink.agents.integrations.embeddingmodels.bedrock.BedrockEmbeddingSetupConfiguration.DIMENSIONS;
+
 /**
  * Embedding model setup for Bedrock Titan Text Embeddings.
  *
- * <p>Supported parameters:
+ * <p>Parameters are declared in {@link BedrockEmbeddingSetupConfiguration}, which inherits {@code
+ * connection} and {@code model} from {@link
+ * org.apache.flink.agents.api.embedding.model.BaseEmbeddingModelSetupConfiguration}:
  *
  * <ul>
  *   <li><b>connection</b> (required): name of the BedrockEmbeddingModelConnection resource
- *   <li><b>model</b> (optional): model ID (default: amazon.titan-embed-text-v2:0)
+ *   <li><b>model</b> (optional): model ID (default: amazon.titan-embed-text-v2:0). Requests use the
+ *       Titan Text Embeddings V2 format.
  *   <li><b>dimensions</b> (optional): embedding dimensions (256, 512, or 1024)
  * </ul>
+ *
+ * <p>Unknown parameters are rejected.
  *
  * <p>Example usage:
  *
@@ -54,13 +61,25 @@ public class BedrockEmbeddingModelSetup extends BaseEmbeddingModelSetup {
 
     private final Integer dimensions;
 
+    /**
+     * Creates a setup from its declared initialization parameters.
+     *
+     * @throws IllegalArgumentException if a parameter is unknown, missing, or has an invalid value
+     */
     public BedrockEmbeddingModelSetup(
             ResourceDescriptor descriptor, ResourceContext resourceContext) {
-        super(descriptor, resourceContext);
+        this(
+                BedrockEmbeddingSetupConfiguration.fromArguments(descriptor.getInitialArguments()),
+                resourceContext);
+    }
+
+    private BedrockEmbeddingModelSetup(
+            BedrockEmbeddingSetupConfiguration config, ResourceContext resourceContext) {
+        super(config, resourceContext);
         if (model == null) {
             model = DEFAULT_MODEL;
         }
-        this.dimensions = descriptor.getArgument("dimensions");
+        this.dimensions = config.get(DIMENSIONS);
     }
 
     @Override

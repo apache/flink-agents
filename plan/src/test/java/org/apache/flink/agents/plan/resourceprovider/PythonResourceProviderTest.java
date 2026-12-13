@@ -64,7 +64,9 @@ class PythonResourceProviderTest {
                 new PythonResourceDescriptor(
                         "example.module",
                         "ExampleModel",
-                        type == ResourceType.CHAT_MODEL ? Map.of("connection", "test") : Map.of());
+                        type == ResourceType.CHAT_MODEL || type == ResourceType.EMBEDDING_MODEL
+                                ? Map.of("connection", "test")
+                                : Map.of());
         PythonResourceProvider provider = new PythonResourceProvider("model", type, descriptor);
         provider.setPythonResourceAdapter(adapter);
         ResourceContext context = mock(ResourceContext.class);
