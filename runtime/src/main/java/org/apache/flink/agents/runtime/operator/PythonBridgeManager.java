@@ -20,7 +20,6 @@ package org.apache.flink.agents.runtime.operator;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.Event;
 import org.apache.flink.agents.api.agents.AgentExecutionOptions;
-import org.apache.flink.agents.api.hooks.Hook;
 import org.apache.flink.agents.api.memory.LongTermMemoryOptions;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.skills.Skills;
@@ -275,11 +274,17 @@ class PythonBridgeManager implements AutoCloseable {
             return false;
         }
         try {
-            Hook hook =
-                    OBJECT_MAPPER.readValue(
-                            ((JavaSerializableResourceProvider) provider).getSerializedResource(),
-                            Hook.class);
-            return hook.getFunc() instanceof org.apache.flink.agents.api.function.PythonFunction;
+            // Inspect the language tag without loading user hook classes during bootstrap.
+            return PythonFunction.class
+                    .getSimpleName()
+                    .equals(
+                            OBJECT_MAPPER
+                                    .readTree(
+                                            ((JavaSerializableResourceProvider) provider)
+                                                    .getSerializedResource())
+                                    .path("function")
+                                    .path("func_type")
+                                    .asText());
         } catch (IOException e) {
             throw new IllegalArgumentException("Invalid hook resource: " + provider.getName(), e);
         }

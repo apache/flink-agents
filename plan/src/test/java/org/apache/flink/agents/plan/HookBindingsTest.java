@@ -20,12 +20,13 @@ package org.apache.flink.agents.plan;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.agents.Agent;
-import org.apache.flink.agents.api.function.Function;
 import org.apache.flink.agents.api.hooks.Hook;
 import org.apache.flink.agents.api.hooks.HookBinding;
 import org.apache.flink.agents.api.hooks.HookContext;
+import org.apache.flink.agents.api.hooks.ToolHookContext;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.yaml.YamlLoader;
+import org.apache.flink.agents.plan.hooks.FunctionHook;
 import org.apache.flink.agents.plan.subagent.InternalSubagentPlans;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -36,6 +37,7 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
 
 class HookBindingsTest {
     private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -47,14 +49,25 @@ class HookBindingsTest {
         }
     }
 
+    public interface SpecializedContext extends ToolHookContext {}
+
+    public static SpecializedContext specialized(SpecializedContext ctx) {
+        return ctx;
+    }
+
+    public static HookContext mismatchedReturnType(ToolHookContext ctx) {
+        return ctx;
+    }
+
     private static AgentPlan restore(Agent agent) throws Exception {
         return MAPPER.readValue(MAPPER.writeValueAsBytes(new AgentPlan(agent)), AgentPlan.class);
     }
 
     private static Function hookImplementation(AgentPlan plan, String name) throws Exception {
-        Hook hook =
-                (Hook) plan.getResourceProviders().get(ResourceType.HOOK).get(name).provide(null);
-        return hook.getFunc();
+        FunctionHook hook =
+                (FunctionHook)
+                        plan.getResourceProviders().get(ResourceType.HOOK).get(name).provide(null);
+        return hook.getFunction();
     }
 
     @Test
@@ -77,13 +90,31 @@ class HookBindingsTest {
         assertThat(plan.getHookBindings())
                 .extracting(HookBinding::getHooks)
                 .containsExactly(List.of("check"), List.of("audit"));
-        Hook restored =
-                (Hook)
-                        plan.getResourceProviders()
-                                .get(ResourceType.HOOK)
-                                .get("audit")
-                                .provide(null);
-        assertThat(restored.getFunc()).isEqualTo(audit.getFunc());
+        assertThat(hookImplementation(plan, "audit"))
+                .isEqualTo(
+                        new JavaFunction(
+                                SearchAgent.class, "check", new Class<?>[] {HookContext.class}));
+    }
+
+    @Test
+    void rejectsInvalidHookSignatureWhenBuildingPlan() throws Exception {
+        Hook invalid =
+                Hook.fromMethod(
+                        getClass().getMethod("mismatchedReturnType", ToolHookContext.class));
+        Agent agent = new Agent().addResource("invalid", ResourceType.HOOK, invalid);
+        assertThatThrownBy(() -> new AgentPlan(agent))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("same HookContext type");
+    }
+
+    @Test
+    void rejectsNarrowerContextOnlyWhenBindingToTool() throws Exception {
+        FunctionHook hook =
+                FunctionHook.fromMethod(
+                        getClass().getMethod("specialized", SpecializedContext.class));
+        assertThatThrownBy(hook::forTool)
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Incompatible tool hook");
     }
 
     @Test
@@ -116,15 +147,16 @@ class HookBindingsTest {
         AgentPlan localPlan = restore(local);
         assertThat(hookImplementation(localPlan, "check"))
                 .isEqualTo(
-                        Hook.fromMethod(SearchAgent.class.getMethod("check", HookContext.class))
-                                .getFunc());
-        Hook metrics = (Hook) shared.get(ResourceType.HOOK).get("metrics");
-        assertThat(hookImplementation(localPlan, "metrics")).isEqualTo(metrics.getFunc());
+                        new JavaFunction(
+                                SearchAgent.class, "check", new Class<?>[] {HookContext.class}));
+        assertThat(hookImplementation(localPlan, "metrics"))
+                .isEqualTo(new PythonFunction("example", "metrics"));
 
         Agent yamlAgent = loaded.getAgents().get("local");
         Hook localHook = (Hook) yamlAgent.getResources().get(ResourceType.HOOK).get("check");
         yamlAgent.addResourcesIfAbsent(shared);
-        assertThat(hookImplementation(restore(yamlAgent), "check")).isEqualTo(localHook.getFunc());
+        assertThat(hookImplementation(restore(yamlAgent), "check"))
+                .isEqualTo(new PythonFunction("custom", "audit"));
         assertThat(localHook.getFunc()).isNotEqualTo(sharedHook.getFunc());
 
         Agent consumer = new Agent();
@@ -132,7 +164,8 @@ class HookBindingsTest {
         assertThat(restore(consumer).getHookBindings()).isEmpty();
         consumer.addHooks(ResourceType.TOOL, "search", "custom", List.of("check"));
         AgentPlan sharedPlan = restore(consumer);
-        assertThat(hookImplementation(sharedPlan, "check")).isEqualTo(sharedHook.getFunc());
+        assertThat(hookImplementation(sharedPlan, "check"))
+                .isEqualTo(new PythonFunction("example", "audit"));
         assertThat(sharedPlan.getHookBindings())
                 .extracting(HookBinding::getHooks)
                 .containsExactly(List.of("check"));
@@ -159,15 +192,17 @@ class HookBindingsTest {
         AgentPlan plan = restore(YamlLoader.buildAgents(path).getAgents().get("test"));
         assertThat(plan.getResourceProviders().get(ResourceType.HOOK))
                 .containsKeys("audit", "check");
-        Hook check =
-                (Hook)
+        FunctionHook check =
+                (FunctionHook)
                         plan.getResourceProviders()
                                 .get(ResourceType.HOOK)
                                 .get("check")
                                 .provide(null);
-        assertThat(check.getFunc())
+        ToolHookContext context = mock(ToolHookContext.class);
+        assertThat(check.call(context)).isSameAs(context);
+        assertThat(check.getFunction())
                 .isEqualTo(
-                        Hook.fromMethod(SearchAgent.class.getMethod("check", HookContext.class))
-                                .getFunc());
+                        new JavaFunction(
+                                SearchAgent.class, "check", new Class<?>[] {HookContext.class}));
     }
 }

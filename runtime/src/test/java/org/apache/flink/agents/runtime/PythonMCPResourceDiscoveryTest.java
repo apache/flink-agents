@@ -62,6 +62,7 @@ class PythonMCPResourceDiscoveryTest {
                 ResourceCache child =
                         new ResourceCache(
                                 providers,
+                                List.of(),
                                 getClass().getClassLoader(),
                                 parent,
                                 "child-plan-json")) {

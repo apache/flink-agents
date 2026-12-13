@@ -24,11 +24,12 @@ import pytest
 
 from flink_agents.api.agents.agent import Agent
 from flink_agents.api.decorators import hook
-from flink_agents.api.hooks import Hook, HookContext
+from flink_agents.api.hooks import Hook, HookContext, ToolCallRequest
 from flink_agents.api.resource import ResourceType
 from flink_agents.api.yaml.loader import build_agents
 from flink_agents.plan.agent_plan import AgentPlan
 from flink_agents.plan.configuration import AgentConfiguration
+from flink_agents.plan.hooks import _ToolHookContext
 from flink_agents.plan.subagent import decode_plan
 
 
@@ -73,7 +74,9 @@ class ClassMethodInsideHook(Agent):
 def test_static_hook_registers_in_either_order(agent_type: type[Agent]) -> None:
     plan = restore(agent_type())
     provider = plan.resource_providers[ResourceType.HOOK]["check"]
-    assert provider.provide(None, plan.config).func.as_callable() is agent_type.check
+    executable = provider.provide(None, plan.config)
+    ctx = _ToolHookContext(ToolCallRequest("search", (), {}))
+    assert executable.call(ctx) is ctx
 
 
 @pytest.mark.parametrize("agent_type", [ClassMethodInsideHook, ClassMethodOutsideHook])
@@ -82,37 +85,29 @@ def test_class_method_hook_fails_in_either_order(agent_type: type[Agent]) -> Non
         AgentPlan.from_agent(agent_type(), AgentConfiguration())
 
 
-class Nested:
-    class Hooks:
-        """Hook functions nested in an importable class."""
-
-        @staticmethod
-        def check(ctx: HookContext) -> HookContext:
-            return ctx
-
-        def bound(self, ctx: HookContext) -> HookContext:
-            return ctx
-
-
-def test_hook_reference_must_resolve_to_the_original_callable() -> None:
-    registered = Hook.from_callable(Nested.Hooks.check)
-    assert (
-        Hook.model_validate_json(registered.model_dump_json()).func.as_callable()
-        is Nested.Hooks.check
-    )
-    with pytest.raises(ValueError, match="static method"):
-        Hook.from_callable(Nested.Hooks().bound)
-
-
 class SpecializedContext(HookContext):
     pass
 
 
-class HookSignatures:
-    @staticmethod
-    def specialized(ctx: "SpecializedContext") -> "SpecializedContext":
-        return ctx
+class Nested:
+    class Hooks:
+        """Nested hook declarations."""
 
+        @staticmethod
+        def check(ctx: "SpecializedContext") -> "SpecializedContext":
+            return ctx
+
+
+def test_nested_specialized_hook_survives_plan_transport() -> None:
+    hook = Hook.from_callable(Nested.Hooks.check)
+    plan = restore(Agent().add_resource("check", ResourceType.HOOK, hook))
+    resource = plan.resource_providers[ResourceType.HOOK]["check"].provide(
+        None, plan.config
+    )
+    assert resource.func.as_callable() is Nested.Hooks.check
+
+
+class HookSignatures:
     def instance_method(self: HookContext) -> HookContext:
         return self
 
@@ -164,15 +159,9 @@ class HookSignatures:
     ],
 )
 def test_invalid_hook_signature(func, error: str) -> None:
+    agent = Agent().add_resource("check", ResourceType.HOOK, Hook.from_callable(func))
     with pytest.raises(ValueError, match=error):
-        Hook.from_callable(func)
-
-
-def test_specialized_hook_signature() -> None:
-    assert (
-        Hook.from_callable(HookSignatures.specialized).func.as_callable()
-        is HookSignatures.specialized
-    )
+        AgentPlan.from_agent(agent, AgentConfiguration())
 
 
 class InvalidHookAgent(Agent):

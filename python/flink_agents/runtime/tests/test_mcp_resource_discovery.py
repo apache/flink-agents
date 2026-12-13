@@ -36,6 +36,7 @@ from flink_agents.api.agents.agent import Agent
 from flink_agents.api.hooks import Hook, ToolHookContext, ToolHookPoint
 from flink_agents.api.resource import ResourceDescriptor, ResourceType
 from flink_agents.api.tools.tool import ToolMetadata
+from flink_agents.api.tools.tool_response import ToolResponse
 from flink_agents.api.yaml.loader import build_agents
 from flink_agents.integrations.mcp.mcp import MCPPrompt, MCPServer, MCPTool
 from flink_agents.plan.agent_plan import AgentPlan
@@ -141,7 +142,7 @@ def test_startup_discovers_and_registers_tools_and_prompts(
 
 
 def cached_remote_result(ctx: ToolHookContext) -> ToolHookContext:
-    return ctx.with_result("cached result")
+    return ctx.with_result(ToolResponse.text("cached result"))
 
 
 def test_discovered_mcp_tool_runs_bound_hooks(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -157,7 +158,8 @@ def test_discovered_mcp_tool_runs_bound_hooks(monkeypatch: pytest.MonkeyPatch) -
     try:
         discover_mcp_resources(cache)
         cache.validate_tool_hooks()
-        assert cache.get_resource("lookup", ResourceType.TOOL).call() == "cached result"
+        result = cache.get_resource("lookup", ResourceType.TOOL).call()
+        assert result.get_text() == "cached result"
     finally:
         cache.close()
 

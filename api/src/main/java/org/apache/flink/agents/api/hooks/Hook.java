@@ -29,7 +29,6 @@ import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.resource.SerializableResource;
 
 import java.lang.reflect.Method;
-import java.lang.reflect.Modifier;
 import java.util.Objects;
 
 /** A named function that transforms a hook context. */
@@ -42,15 +41,6 @@ public final class Hook extends SerializableResource {
     }
 
     public static Hook fromMethod(Method method) {
-        if (!Modifier.isPublic(method.getModifiers())
-                || !Modifier.isStatic(method.getModifiers())
-                || method.getParameterCount() != 1
-                || !HookContext.class.isAssignableFrom(method.getParameterTypes()[0])
-                || method.getReturnType() != method.getParameterTypes()[0]) {
-            throw new IllegalArgumentException(
-                    "Hook must be public static and accept and return the same HookContext type: "
-                            + method);
-        }
         return new Hook(JavaFunction.fromMethod(method));
     }
 
