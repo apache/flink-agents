@@ -17,11 +17,10 @@
 #################################################################################
 """Hook resources, contexts, and binding declarations."""
 
-import inspect
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, Callable, TypeVar, get_type_hints
+from typing import Any, Callable, TypeVar
 
 from pydantic import BaseModel, field_validator
 
@@ -109,59 +108,14 @@ class Hook(SerializableResource):
         The single positional parameter and return value must be annotated
         with the same concrete HookContext type.
         """
-        cls._context_type(func)
-        return cls(func=PythonFunction.from_callable(func))
-
-    @staticmethod
-    def _context_type(func: Callable) -> type[HookContext]:
-        """Validate a hook declaration and resolve its accepted context type."""
-        if not inspect.isfunction(func) or "<" in func.__qualname__:
-            msg = "Hook must be a module function or a static method"
-            raise ValueError(msg)
-        owner = inspect.getmodule(func)
-        *path, name = func.__qualname__.split(".")
-        for part in path:
-            owner = getattr(owner, part, None)
-        declared = inspect.getattr_static(owner, name, None)
-        if path:
-            if not isinstance(owner, type) or not isinstance(declared, staticmethod):
-                msg = f"Hook {func.__qualname__} must be a static method"
-                raise ValueError(msg)
-            declared = declared.__func__
-        if declared is not func:
+        reference = PythonFunction.from_callable(func)
+        resolved = reference.as_callable()
+        if getattr(resolved, "__func__", resolved) is not getattr(
+            func, "__func__", func
+        ):
             msg = f"Hook {func.__qualname__} must be importable by its qualified name"
             raise ValueError(msg)
-        if (
-            inspect.iscoroutinefunction(func)
-            or inspect.isgeneratorfunction(func)
-            or inspect.isasyncgenfunction(func)
-        ):
-            msg = f"Hook {func.__qualname__} must synchronously return its context"
-            raise ValueError(msg)
-        parameters = list(inspect.signature(func).parameters.values())
-        if len(parameters) != 1 or parameters[0].kind not in (
-            inspect.Parameter.POSITIONAL_ONLY,
-            inspect.Parameter.POSITIONAL_OR_KEYWORD,
-        ):
-            msg = "Hook must accept one positional context parameter"
-            raise ValueError(msg)
-        try:
-            hints = get_type_hints(func, localns=vars(owner) if path else None)
-        except (NameError, TypeError) as exc:
-            msg = f"Cannot resolve annotations for hook {func.__qualname__}"
-            raise ValueError(msg) from exc
-        context = hints.get(parameters[0].name)
-        if (
-            not isinstance(context, type)
-            or not issubclass(context, HookContext)
-            or hints.get("return") is not context
-        ):
-            msg = (
-                f"Hook {func.__qualname__} must annotate its parameter and return "
-                "with the same HookContext type"
-            )
-            raise ValueError(msg)
-        return context
+        return cls(func=reference)
 
 
 @internal

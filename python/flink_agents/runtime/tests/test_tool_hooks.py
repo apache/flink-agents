@@ -18,6 +18,7 @@
 """Tool hooks through plan transport, scoped lookup, and the tool action."""
 
 import asyncio
+from collections.abc import Callable
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -25,7 +26,7 @@ import pytest
 
 from flink_agents.api.agents.agent import Agent
 from flink_agents.api.decorators import hook, tool
-from flink_agents.api.function import JavaFunction
+from flink_agents.api.function import JavaFunction as ApiJavaFunction
 from flink_agents.api.hooks import (
     CallRejectedError,
     Hook,
@@ -44,6 +45,8 @@ from flink_agents.api.yaml.loader import build_agents
 from flink_agents.plan.actions.tool_call_action import process_tool_request
 from flink_agents.plan.agent_plan import AgentPlan
 from flink_agents.plan.configuration import AgentConfiguration
+from flink_agents.plan.function import JavaFunction
+from flink_agents.plan.function_hook import FunctionHook
 from flink_agents.plan.subagent_constants import TOOL_NAME_PREFIX
 from flink_agents.plan.tests.actions.test_tool_call_action import _Context, _request
 from flink_agents.plan.tests.actions.test_tool_call_action_subagent import (
@@ -53,7 +56,6 @@ from flink_agents.plan.tools.async_tool import AsyncTool, ToolCallContext
 from flink_agents.plan.tools.hooked_tool import HookedTool
 from flink_agents.runtime.async_future import SchedulableFuture
 from flink_agents.runtime.resource_cache import ResourceCache
-from flink_agents.runtime.tool_hooks import java_tool_hook
 
 
 class HookAgent(Agent):
@@ -81,6 +83,14 @@ class HookAgent(Agent):
     @staticmethod
     def query_order(order_id: str, tenant_id: str) -> str:
         return f"{tenant_id}:{order_id}"
+
+
+def _java_tool_hook(
+    adapter, fn, delegate
+) -> Callable[[ToolHookContext], ToolHookContext]:
+    hook = FunctionHook(func=fn)
+    hook.set_java_resource_adapter(adapter)
+    return hook.for_tool(delegate)
 
 
 def child_tag(ctx: ToolHookContext) -> ToolHookContext:
@@ -133,8 +143,9 @@ def test_incompatible_hook_context_is_rejected_at_resolution() -> None:
         hook_point=ToolHookPoint.PRE_CALL,
         hooks=["other"],
     )
+    cache = cache_for(agent)
     with pytest.raises(TypeError, match="Incompatible context type"):
-        cache_for(agent).get_resource("query_order", ResourceType.TOOL)
+        cache.get_resource("query_order", ResourceType.TOOL)
 
 
 def test_scoped_hook_execution() -> None:
@@ -301,7 +312,7 @@ def test_java_hook_rewrites_optional_positional_only_arguments(
     fn = JavaFunction(
         qualname="Hooks", method_name="rewrite", parameter_types=["Context"]
     )
-    pre = java_tool_hook(adapter, fn, delegate)
+    pre = _java_tool_hook(adapter, fn, delegate)
     tool = HookedTool(delegate, (pre,), ())
     assert tool.call(*original) == "ok"
 
@@ -352,7 +363,7 @@ def test_java_pre_hooks_can_exchange_an_extra_keyword(args, kwargs) -> None:
     adapter = MagicMock()
     adapter.invokeJavaToolHook.side_effect = invoke
     hooks = tuple(
-        java_tool_hook(
+        _java_tool_hook(
             adapter,
             JavaFunction(
                 qualname="Hooks", method_name=name, parameter_types=["Context"]
@@ -372,7 +383,7 @@ def test_java_pre_hook_rejects_duplicate_argument_before_crossing_bridge() -> No
     fn = JavaFunction(
         qualname="Hooks", method_name="check", parameter_types=["Context"]
     )
-    pre = java_tool_hook(adapter, fn, delegate)
+    pre = _java_tool_hook(adapter, fn, delegate)
     with pytest.raises(HookExecutionError) as caught:
         HookedTool(delegate, (pre,), ()).call("A", order_id="B")
     assert isinstance(caught.value.__cause__, TypeError)
@@ -401,7 +412,7 @@ def test_java_hook_rejects_keyword_named_after_positional_only_parameter(
     fn = JavaFunction(
         qualname="Hooks", method_name="check", parameter_types=["Context"]
     )
-    hooks = (java_tool_hook(adapter, fn, delegate),)
+    hooks = (_java_tool_hook(adapter, fn, delegate),)
     tool = HookedTool(
         delegate,
         hooks if stage == "pre" else (),
@@ -654,6 +665,24 @@ def test_async_tool_preserves_future_and_short_circuit() -> None:
     asyncio.run(check_pending())
 
 
+def test_java_hook_requires_adapter_at_binding() -> None:
+    hook = Hook(
+        func=ApiJavaFunction(
+            qualname="Hooks", method_name="check", parameter_types=["Context"]
+        )
+    )
+    agent = HookAgent().add_resource("foreign", ResourceType.HOOK, hook)
+    agent.add_hooks(
+        ResourceType.TOOL,
+        "query_order",
+        hook_point=ToolHookPoint.POST_CALL,
+        hooks=["foreign"],
+    )
+    cache = cache_for(agent)
+    with pytest.raises(RuntimeError, match="Java tool hook needs a Java runtime"):
+        cache.get_resource("query_order", ResourceType.TOOL)
+
+
 @pytest.mark.parametrize("stage", [ToolHookPoint.PRE_CALL, ToolHookPoint.POST_CALL])
 @pytest.mark.parametrize(
     ("order_id", "expected"),
@@ -665,7 +694,7 @@ def test_java_binding_accepts_normalized_results(stage, order_id, expected) -> N
         "foreign",
         ResourceType.HOOK,
         Hook(
-            func=JavaFunction(
+            func=ApiJavaFunction(
                 qualname="Hooks", method_name="check", parameter_types=["Context"]
             )
         ),

@@ -24,6 +24,7 @@ import org.apache.flink.agents.api.chat.messages.DataContentBlock;
 import org.apache.flink.agents.api.chat.messages.MessageRole;
 import org.apache.flink.agents.api.chat.model.BaseChatModelSetup;
 import org.apache.flink.agents.api.embedding.model.BaseEmbeddingModelSetup;
+import org.apache.flink.agents.api.hooks.ToolHookContext;
 import org.apache.flink.agents.api.prompt.Prompt;
 import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceContext;
@@ -36,10 +37,11 @@ import org.apache.flink.agents.api.tools.ToolParameters;
 import org.apache.flink.agents.api.tools.ToolResponse;
 import org.apache.flink.agents.api.vectorstores.BaseVectorStore;
 import org.apache.flink.agents.api.vectorstores.Document;
+import org.apache.flink.agents.plan.hooks.FunctionHook;
 import org.apache.flink.agents.plan.resource.python.PythonResourceWrapper;
 import org.apache.flink.agents.plan.resource.python.PythonToolResultConverter;
 import org.apache.flink.agents.plan.tools.FunctionTool;
-import org.apache.flink.agents.runtime.ToolHookInvoker;
+import org.apache.flink.agents.plan.tools.HookedTool;
 import org.apache.flink.agents.runtime.skill.repository.ClasspathSkillMaterializer;
 import org.apache.flink.agents.runtime.skill.repository.SkillMaterializer;
 
@@ -51,6 +53,8 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 
 /** Adapter for managing Java resources and facilitating Python-Java interoperability. */
@@ -67,8 +71,9 @@ public class JavaResourceAdapter {
      */
     private final transient ClassLoader userCodeClassLoader;
 
-    private final Map<String, FunctionTool> functionTools =
-            new java.util.concurrent.ConcurrentHashMap<>();
+    private final Map<String, FunctionTool> functionTools = new ConcurrentHashMap<>();
+    private final Map<Method, UnaryOperator<ToolHookContext>> functionHooks =
+            new ConcurrentHashMap<>();
 
     public JavaResourceAdapter(ResourceContext resourceContext, ClassLoader userCodeClassLoader) {
         this.resourceContext = resourceContext;
@@ -289,7 +294,9 @@ public class JavaResourceAdapter {
 
     /** Invoke an already resolved tool in its original scope without another resource lookup. */
     public Map<String, Object> invokeToolInstance(Tool tool, Map<String, Object> arguments) {
-        return toolResponseToMap(tool.call(new ToolParameters(arguments)));
+        Map<String, Object> result = encodeToolResponse(tool.call(new ToolParameters(arguments)));
+        result.put(PythonToolResultConverter.RESULT_MARKER, "response");
+        return result;
     }
 
     /**
@@ -337,7 +344,23 @@ public class JavaResourceAdapter {
     public Map<String, Object> invokeJavaToolHook(
             String clazz, String method, List<String> types, Map<String, Object> context)
             throws Exception {
-        return ToolHookInvoker.applyJava(resolveMethod(clazz, method, types), context);
+        Method resolved = resolveMethod(clazz, method, types);
+        UnaryOperator<ToolHookContext> hook =
+                functionHooks.computeIfAbsent(resolved, m -> FunctionHook.fromMethod(m).forTool());
+        ToolHookContext ctx = ToolHookContextCodec.decode(context);
+        boolean post = ctx.getResult() != null;
+        if (post) {
+            ctx =
+                    new HookedTool.Context(
+                            HookedTool.postHookRequest(ctx.getRequest()), ctx.getResult(), null);
+        }
+        ToolHookContext next = hook.apply(ctx);
+        HookedTool.validateOutput(ctx, next);
+        return ToolHookContextCodec.encode(
+                next,
+                post
+                        ? (Map<String, Object>) context.get("kwargs")
+                        : ToolHookContextCodec.arguments(next.getRequest()));
     }
 
     /** Invoke a Java static action method with positional arguments from Python. */

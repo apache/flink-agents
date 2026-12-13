@@ -21,16 +21,17 @@ from typing import Any
 from unittest.mock import patch
 
 from flink_agents.api.agents.agent import Agent
-from flink_agents.api.function import JavaFunction
+from flink_agents.api.function import JavaFunction as ApiJavaFunction
 from flink_agents.api.hooks import Hook, ToolHookContext, ToolHookPoint
 from flink_agents.api.resource import ResourceType
 from flink_agents.api.tools.tool import Tool, ToolType
 from flink_agents.api.tools.tool_response import ToolResponse
 from flink_agents.plan.agent_plan import AgentPlan
 from flink_agents.plan.configuration import AgentConfiguration
+from flink_agents.plan.function import JavaFunction
+from flink_agents.plan.function_hook import FunctionHook
 from flink_agents.plan.tools.hooked_tool import HookedTool
 from flink_agents.runtime.resource_cache import ResourceCache
-from flink_agents.runtime.tool_hooks import java_tool_hook
 
 _JAVA_TOOL_HOOK_CONTEXT = "org.apache.flink.agents.api.hooks.ToolHookContext"
 
@@ -59,8 +60,10 @@ def run_unnamed_tool_hooks(adapter, class_name: str) -> str:
         method_name="unnamedJava",
         parameter_types=[_JAVA_TOOL_HOOK_CONTEXT],
     )
-    hook = java_tool_hook(adapter, fn, delegate)
-    return HookedTool(delegate, (hook,), (hook,)).call(value="ok").get_text()
+    hook = FunctionHook(func=fn)
+    hook.set_java_resource_adapter(adapter)
+    bound = hook.for_tool(delegate)
+    return HookedTool(delegate, (bound,), (bound,)).call(value="ok").get_text()
 
 
 def prepare_python(ctx: ToolHookContext) -> ToolHookContext:
@@ -108,7 +111,7 @@ def verify_returned_request(ctx: ToolHookContext) -> ToolHookContext:
 
 def run_java_tool_hooks(adapter, class_name: str, value: str) -> str:
     agent = Agent().add_resource("echo", ResourceType.TOOL, Tool.from_callable(echo))
-    fn = JavaFunction(
+    fn = ApiJavaFunction(
         qualname=class_name,
         method_name="appendJava",
         parameter_types=[_JAVA_TOOL_HOOK_CONTEXT],

@@ -446,6 +446,7 @@ public class ResourceCache implements AutoCloseable {
         }
 
         Resource resource = provider.provide(resourceContext);
+        initializeHook(resource);
         try {
             if (adapter != null && resource instanceof FunctionTool) {
                 ((FunctionTool) resource).setPythonResourceAdapter(adapter);
