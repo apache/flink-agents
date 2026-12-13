@@ -234,6 +234,31 @@ public class PythonCollectionManageableVectorStoreTest {
     }
 
     @Test
+    void testEmptyIdsSkipPythonStore() throws Exception {
+        Map<String, Object> filters = Map.of("user_id", "u1");
+
+        assertThat(vectorStore.getByIds(List.of())).isEmpty();
+        assertThat(vectorStore.get(List.of(), "docs", filters, 1, Map.of())).isEmpty();
+        vectorStore.deleteByIds(List.of());
+        vectorStore.delete(List.of(), "docs", filters, Map.of());
+
+        verifyNoInteractions(mockAdapter);
+    }
+
+    @Test
+    void testNullIdsForwardFilters() throws Exception {
+        Map<String, Object> filters = Map.of("user_id", "u1");
+        Map<String, Object> kwargs = Map.of("filters", filters);
+        when(mockAdapter.callMethod(mockVectorStore, "get", kwargs)).thenReturn(List.of());
+
+        vectorStore.getByFilters(filters);
+        vectorStore.deleteByFilters(filters);
+
+        verify(mockAdapter).callMethod(mockVectorStore, "get", kwargs);
+        verify(mockAdapter).callMethod(mockVectorStore, "delete", kwargs);
+    }
+
+    @Test
     void testGetDocuments() throws Exception {
         List<String> ids = Arrays.asList("doc1", "doc2");
         String collection = "test_collection";
