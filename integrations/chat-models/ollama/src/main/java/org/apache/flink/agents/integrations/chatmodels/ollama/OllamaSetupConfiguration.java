@@ -146,7 +146,7 @@ public final class OllamaSetupConfiguration extends BaseChatModelSetupConfigurat
         return parameters;
     }
 
-    public static OllamaSetupConfiguration fromArguments(Map<String, Object> arguments) {
+    static OllamaSetupConfiguration fromArguments(Map<String, Object> arguments) {
         return new OllamaSetupConfiguration(arguments);
     }
 }

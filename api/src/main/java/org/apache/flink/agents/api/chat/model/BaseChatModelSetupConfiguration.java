@@ -110,7 +110,7 @@ public class BaseChatModelSetupConfiguration extends ResourceConfiguration {
     }
 
     /** Parse the shared configuration, rejecting unknown parameters. */
-    public static BaseChatModelSetupConfiguration fromArguments(Map<String, Object> arguments) {
+    static BaseChatModelSetupConfiguration fromArguments(Map<String, Object> arguments) {
         return new BaseChatModelSetupConfiguration(arguments);
     }
 
