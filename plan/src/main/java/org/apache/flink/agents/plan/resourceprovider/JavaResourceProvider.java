@@ -24,6 +24,7 @@ import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceType;
 
 import java.lang.reflect.Constructor;
+import java.lang.reflect.InvocationTargetException;
 
 /** Java Resource provider that carries resource instance to be used at runtime. */
 public class JavaResourceProvider extends ResourceProvider {
@@ -44,7 +45,15 @@ public class JavaResourceProvider extends ResourceProvider {
                 Class.forName(clazzName, true, Thread.currentThread().getContextClassLoader());
         Constructor<?> constructor =
                 clazz.getConstructor(ResourceDescriptor.class, ResourceContext.class);
-        return (Resource) constructor.newInstance(descriptor, resourceContext);
+        try {
+            return (Resource) constructor.newInstance(descriptor, resourceContext);
+        } catch (InvocationTargetException e) {
+            Throwable cause = e.getCause();
+            if (cause instanceof Exception) {
+                throw (Exception) cause;
+            }
+            throw e;
+        }
     }
 
     public ResourceDescriptor getDescriptor() {
