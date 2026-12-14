@@ -84,7 +84,7 @@ class BaseEmbeddingModelSetupTest {
         IllegalArgumentException error =
                 assertThrows(IllegalArgumentException.class, () -> new TestSetup(arguments));
 
-        assertTrue(error.getMessage().startsWith("connection"), error.getMessage());
+        assertTrue(error.getMessage().contains("connection"), error.getMessage());
     }
 
     static Stream<Object> invalidConnections() {

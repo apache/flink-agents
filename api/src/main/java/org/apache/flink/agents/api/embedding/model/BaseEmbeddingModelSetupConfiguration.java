@@ -57,7 +57,7 @@ public class BaseEmbeddingModelSetupConfiguration extends ResourceConfiguration 
         super(validateArgumentTypes(arguments));
         if (get(CONNECTION).isBlank()) {
             throw new IllegalArgumentException(
-                    CONNECTION.getKey() + ": expected a non-blank resource name");
+                    "Embedding model setup connection must not be blank.");
         }
         String model = get(MODEL);
         if (model != null && model.isBlank()) {
