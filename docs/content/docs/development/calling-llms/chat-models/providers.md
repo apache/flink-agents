@@ -871,7 +871,7 @@ Ollama server **0.9.0** or higher is required.
 | `temperature`       | Double                                      | null     | Non-negative, finite sampling temperature |
 | `num_ctx`           | Integer                                     | null     | Positive context token limit |
 | `keep_alive`        | String \| Number                            | null     | Duration string or seconds to keep the model loaded; zero unloads it, negative values keep it loaded |
-| `think`             | Boolean \| Literal["low", "medium", "high"] | null     | Thinking mode |
+| `think`             | Boolean \| String                           | null     | Thinking mode. Accepts `true`, `false`, `"low"`, `"medium"`, or `"high"`. |
 | `extract_reasoning` | Boolean                                     | true     | Extract reasoning content from response         |
 | `additional_kwargs` | Map<String, Object>                         | `{}`     | Additional parameters overriding named setup parameters; remaining model parameters go to SDK `options` |
 

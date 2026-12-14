@@ -26,6 +26,7 @@ from pydantic import (
     PrivateAttr,
     TypeAdapter,
     ValidationError,
+    field_validator,
     model_validator,
 )
 from typing_extensions import override
@@ -415,10 +416,7 @@ def _describe_output_schema(output_schema: OutputSchema) -> str:
 class BaseChatModelSetupConfiguration(ResourceConfiguration):
     """Common chat setup options, inherited by provider configurations.
 
-    Concrete provider configurations add their options and RESOURCE_NAME. The shared
-    declaration leaves model optional for provider default resolution, but rejects
-    non-null blank values. Python provider setups resolve defaults before constructing
-    BaseChatModelSetup, which requires a resolved model.
+    Providers declare their model option and resolve the model used by the setup.
     """
 
     CONNECTION: ResourceOption[str] = ResourceOption(
@@ -426,12 +424,6 @@ class BaseChatModelSetupConfiguration(ResourceConfiguration):
         str,
         required=True,
         description="Referenced connection resource name.",
-    )
-
-    MODEL: ResourceOption[str] = ResourceOption(
-        "model",
-        str,
-        description="Model name; provider setups resolve their own defaults.",
     )
 
     PROMPT: ResourceOption[object] = ResourceOption(
@@ -457,12 +449,6 @@ class BaseChatModelSetupConfiguration(ResourceConfiguration):
         "skills",
         list,
         description="Explicit skill names from loaded skill metadata.",
-    )
-
-    SKILLS_SOURCES: Annotated[ResourceOption[list], Experimental(since=V1_0_0)] = (
-        ResourceOption(
-            "skills_sources", list, description="Plan-time skill source declarations."
-        )
     )
 
     ALLOWED_COMMANDS: ResourceOption[list] = ResourceOption(
@@ -493,12 +479,10 @@ class BaseChatModelSetupConfiguration(ResourceConfiguration):
         normalized = dict(arguments)
         value_types = {
             "connection": str,
-            "model": str,
             "prompt": Prompt | str,
             "tools": List[str] | List[Tool],
             "subagents": List[str],
             "skills": List[str],
-            "skills_sources": List[SkillSourceSpec],
             "allowed_commands": List[str],
             "allowed_script_dirs": List[str],
         }
@@ -517,9 +501,8 @@ class BaseChatModelSetupConfiguration(ResourceConfiguration):
                         ],
                     ) from error
         super().__init__(normalized)
-        model = self.get(self.MODEL)
-        if model is not None and not model.strip():
-            msg = "Chat model setup model must not be blank."
+        if not self.get(self.CONNECTION).strip():
+            msg = "Chat model setup connection must not be blank."
             raise ValueError(msg)
 
     @staticmethod
@@ -536,13 +519,9 @@ class BaseChatModelSetupConfiguration(ResourceConfiguration):
             for option in options
             if option.get_key() in arguments
         }
-        configuration = BaseChatModelSetupConfiguration.from_arguments(common)
-        return {
-            option.get_key(): configuration.get(option)
-            for option in options
-            # Leave subclass field defaults and required fields to Pydantic.
-            if option.get_key() in arguments
-        }
+        parsed = BaseChatModelSetupConfiguration.from_arguments(common)._as_arguments()
+        # Leave omitted fields to provider defaults and Pydantic.
+        return {key: parsed[key] for key in common}
 
 
 class BaseChatModelSetup(Resource):
@@ -582,9 +561,7 @@ class BaseChatModelSetup(Resource):
     skills: List[str] | None = Field(
         default_factory=BaseChatModelSetupConfiguration.SKILLS.get_default_value
     )
-    skills_sources: List[SkillSourceSpec] | None = Field(
-        default_factory=BaseChatModelSetupConfiguration.SKILLS_SOURCES.get_default_value
-    )
+    skills_sources: List[SkillSourceSpec] | None = None
     skill_discovery_prompt: str | None = None
     allowed_commands: List[str] = Field(
         default_factory=BaseChatModelSetupConfiguration.ALLOWED_COMMANDS.get_default_value
@@ -602,12 +579,35 @@ class BaseChatModelSetup(Resource):
         ),
     )
 
+    _setup_configuration: ClassVar[type[BaseChatModelSetupConfiguration] | None] = None
+
+    @field_validator("model")
+    @classmethod
+    def _validate_model(cls, model: str) -> str:
+        if not model.strip():
+            msg = "Chat model setup model must not be blank."
+            raise ValueError(msg)
+        return model
+
     @model_validator(mode="before")
     @classmethod
-    def _parse_common_options(cls, values: Any) -> Any:
+    def _parse_setup_options(cls, values: Any) -> Any:
         if not isinstance(values, Mapping):
             return values
-        return {**values, **BaseChatModelSetupConfiguration._common_arguments(values)}
+        if cls._setup_configuration is None:
+            return {
+                **values,
+                **BaseChatModelSetupConfiguration._common_arguments(values),
+            }
+
+        arguments = dict(values)
+        runtime = {
+            key: arguments.pop(key)
+            for key in ("resource_context", "skill_discovery_prompt", "skills_sources")
+            if key in arguments
+        }
+        configuration = cls._setup_configuration.from_arguments(arguments)
+        return {**configuration._as_arguments(), **runtime}
 
     @property
     @abstractmethod

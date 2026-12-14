@@ -25,6 +25,7 @@ from ollama import ChatResponse
 from flink_agents.api.chat_message import ChatMessage
 from flink_agents.api.resource import ResourceType
 from flink_agents.api.resource_context import ResourceContext
+from flink_agents.api.skills import SkillSourceSpec
 from flink_agents.integrations.chat_models.ollama_chat_model import (
     OllamaChatModelConnection,
     OllamaChatModelSetup,
@@ -32,17 +33,29 @@ from flink_agents.integrations.chat_models.ollama_chat_model import (
 )
 
 
-def test_defaults_and_roundtrip():
+def test_separates_internal_skill_sources_from_provider_options():
+    source = SkillSourceSpec(scheme="local", params={"path": "/skills"})
+    arguments = {
+        "connection": "server",
+        "model": "llm",
+        "skills_sources": [source.model_dump()],
+    }
+    with pytest.raises(ValueError, match="skills_sources"):
+        OllamaSetupConfiguration.from_arguments(arguments)
+
+    setup = OllamaChatModelSetup(**arguments)
+    assert setup.skills_sources == [source]
+    assert "skills_sources" not in setup.model_kwargs
+
+
+def test_defaults_and_independent_extra_options():
     setup = OllamaChatModelSetup(connection="server", model="llm")
     assert setup.model_kwargs == {
         "model": "llm",
         "extract_reasoning": True,
     }
     assert OllamaChatModelSetup.model_fields["keep_alive"].default is None
-    restored = OllamaChatModelSetup.model_validate(setup.model_dump())
-    assert restored.model_kwargs == setup.model_kwargs
     setup.additional_kwargs["seed"] = 1
-    assert restored.additional_kwargs == {}
     explicit_empty = OllamaChatModelSetup(
         connection="server", model="llm", additional_kwargs={}
     )
@@ -75,11 +88,11 @@ def test_common_and_provider_options_reach_sdk(think, keep_alive):
     connection._OllamaChatModelConnection__client = client
     context = MagicMock(spec=ResourceContext)
     context.get_resource.return_value = connection
-    overrides = {"temperature": 0.9, "seed": 7}
+    overrides = {"model": "other", "temperature": 0.9, "seed": 7}
     setup = OllamaChatModelSetup(
         connection="server",
         model="llm",
-        temperature="0.5",
+        temperature=-1,
         num_ctx="4096",
         keep_alive=keep_alive,
         think=think,
@@ -93,7 +106,7 @@ def test_common_and_provider_options_reach_sdk(think, keep_alive):
         "server", ResourceType.CHAT_MODEL_CONNECTION
     )
     sent = client.chat.call_args.kwargs
-    assert sent["model"] == "llm"
+    assert sent["model"] == setup.model == "other"
     assert sent["think"] == think
     assert sent["keep_alive"] == keep_alive
     assert sent["options"]["temperature"] == 0.9
@@ -103,8 +116,9 @@ def test_common_and_provider_options_reach_sdk(think, keep_alive):
         not {"extract_reasoning", "think", "keep_alive", "model"}
         & sent["options"].keys()
     )
-    assert setup.temperature == 0.5
-    assert overrides == {"temperature": 0.9, "seed": 7}
+    assert setup.temperature == 0.9
+    assert setup.additional_kwargs == {"seed": 7}
+    assert overrides == {"model": "other", "temperature": 0.9, "seed": 7}
 
 
 @pytest.mark.parametrize(
@@ -129,6 +143,7 @@ def test_common_and_provider_options_reach_sdk(think, keep_alive):
         ("unknown", 1),
         ("model", " "),
         ("model", None),
+        ("model", 42),
     ],
 )
 def test_invalid_options_fail_at_construction(key, value):
@@ -209,11 +224,24 @@ def test_overrides_are_parsed_and_can_unset_defaults():
         "num_ctx": 4096,
         "extract_reasoning": False,
     }
-    setup.additional_kwargs["temperature"] = None
-    assert "temperature" not in setup.model_kwargs
+    assert setup.additional_kwargs == {}
+    assert setup.think is None
+    assert setup.num_ctx == 4096
+    assert setup.model == "other"
+
+
+@pytest.mark.parametrize("arguments", [{}, {"model": " "}, {"model": 42}])
+def test_override_supplies_effective_model(arguments):
+    setup = OllamaChatModelSetup(
+        connection="server", additional_kwargs={"model": "effective"}, **arguments
+    )
+    assert setup.model == setup.model_kwargs["model"] == "effective"
 
 
 def test_configuration_requires_model_and_preserves_common_options():
+    assert OllamaSetupConfiguration.MODEL.is_required()
+    with pytest.raises(ValueError, match="model"):
+        OllamaChatModelSetup(connection="server")
     with pytest.raises(ValueError, match="model"):
         OllamaSetupConfiguration.from_arguments({"connection": "server"})
     configuration = OllamaSetupConfiguration.from_arguments(

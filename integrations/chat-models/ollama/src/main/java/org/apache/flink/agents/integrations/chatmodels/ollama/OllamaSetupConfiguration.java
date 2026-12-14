@@ -25,7 +25,6 @@ import org.apache.flink.agents.api.chat.model.BaseChatModelSetupConfiguration;
 import org.apache.flink.agents.api.configuration.NumericRange;
 import org.apache.flink.agents.api.configuration.ResourceOption;
 import org.apache.flink.agents.api.resource.ResourceName;
-import org.apache.flink.agents.api.utils.StringValidationUtils;
 
 import java.util.HashMap;
 import java.util.List;
@@ -35,6 +34,12 @@ import java.util.Map;
 @Stable(since = ApiVersions.V1_0_0)
 public final class OllamaSetupConfiguration extends BaseChatModelSetupConfiguration {
     public static final String RESOURCE_NAME = ResourceName.ChatModel.OLLAMA_SETUP;
+
+    public static final ResourceOption<String> MODEL =
+            ResourceOption.builder("model", String.class)
+                    .required()
+                    .description("Name of the Ollama model to use.")
+                    .build();
 
     public static final ResourceOption<Double> TEMPERATURE =
             ResourceOption.builder("temperature", Double.class)
@@ -74,9 +79,14 @@ public final class OllamaSetupConfiguration extends BaseChatModelSetupConfigurat
                     .description("Extract reasoning from the response into reasoning blocks.")
                     .build();
 
+    private static final List<ResourceOption<?>> MODEL_OPTIONS =
+            List.of(MODEL, TEMPERATURE, NUM_CTX, KEEP_ALIVE, THINK, EXTRACT_REASONING);
+
     private OllamaSetupConfiguration(Map<String, Object> arguments) {
-        super(arguments);
-        StringValidationUtils.requireNonBlank(get(MODEL), MODEL.getKey());
+        super(validateModelType(mergeModelParameters(arguments)));
+        if (get(MODEL).isBlank()) {
+            throw new IllegalArgumentException("Chat model setup model must not be blank.");
+        }
         Object think = get(THINK);
         if (think != null
                 && !(think instanceof Boolean)
@@ -96,32 +106,40 @@ public final class OllamaSetupConfiguration extends BaseChatModelSetupConfigurat
                 throw new IllegalArgumentException("additional_kwargs: expected string keys");
             }
         }
-        if (!get(ADDITIONAL_KWARGS).isEmpty()) {
-            modelParameters();
+    }
+
+    private static Map<String, Object> validateModelType(Map<String, Object> arguments) {
+        Object model = arguments.get(MODEL.getKey());
+        if (model != null && !(model instanceof String)) {
+            throw new IllegalArgumentException("model: expected a string");
         }
+        return arguments;
+    }
+
+    private static Map<String, Object> mergeModelParameters(Map<String, Object> arguments) {
+        Object raw = arguments.get(ADDITIONAL_KWARGS.getKey());
+        if (!(raw instanceof Map)) {
+            return arguments;
+        }
+        Map<?, ?> extras = new HashMap<>((Map<?, ?>) raw);
+        Map<String, Object> merged = new HashMap<>(arguments);
+        for (ResourceOption<?> option : MODEL_OPTIONS) {
+            String key = option.getKey();
+            if (extras.containsKey(key)) {
+                merged.put(key, extras.remove(key));
+            }
+        }
+        merged.put(ADDITIONAL_KWARGS.getKey(), extras);
+        return merged;
     }
 
     Map<String, Object> modelParameters() {
-        List<ResourceOption<?>> options =
-                List.of(MODEL, TEMPERATURE, NUM_CTX, KEEP_ALIVE, THINK, EXTRACT_REASONING);
-        Map<String, Object> parameters = new HashMap<>();
-        for (ResourceOption<?> option : options) {
-            parameters.put(option.getKey(), get(option));
-        }
-        parameters.putAll(get(ADDITIONAL_KWARGS));
-        if (!get(ADDITIONAL_KWARGS).isEmpty()) {
-            Map<String, Object> arguments = new HashMap<>();
-            arguments.put(CONNECTION.getKey(), get(CONNECTION));
-            for (ResourceOption<?> option : options) {
-                arguments.put(option.getKey(), parameters.get(option.getKey()));
-            }
-            OllamaSetupConfiguration effective = fromArguments(arguments);
-            for (ResourceOption<?> option : options) {
-                parameters.put(option.getKey(), effective.get(option));
-            }
-        }
-        for (ResourceOption<?> option : options) {
-            if (parameters.get(option.getKey()) == null) {
+        Map<String, Object> parameters = new HashMap<>(get(ADDITIONAL_KWARGS));
+        for (ResourceOption<?> option : MODEL_OPTIONS) {
+            Object value = get(option);
+            if (value != null) {
+                parameters.put(option.getKey(), value);
+            } else {
                 parameters.remove(option.getKey());
             }
         }

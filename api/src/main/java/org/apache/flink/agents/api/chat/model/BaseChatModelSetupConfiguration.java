@@ -44,11 +44,6 @@ public class BaseChatModelSetupConfiguration extends ResourceConfiguration {
                     .description("Referenced connection resource name.")
                     .build();
 
-    public static final ResourceOption<String> MODEL =
-            ResourceOption.builder("model", String.class)
-                    .description("Model name; provider setups resolve their own defaults.")
-                    .build();
-
     public static final ResourceOption<Object> PROMPT =
             ResourceOption.builder("prompt", Object.class)
                     .description("Prompt object or referenced prompt resource name.")
@@ -63,10 +58,6 @@ public class BaseChatModelSetupConfiguration extends ResourceConfiguration {
 
     public static final ResourceOption<List<String>> SKILLS =
             listOption("skills", null, "Explicit skill names from loaded skill metadata.");
-
-    @Experimental(since = ApiVersions.V1_0_0)
-    public static final ResourceOption<List<Object>> SKILLS_SOURCES =
-            listOption("skills_sources", null, "Plan-time skill source declarations.");
 
     public static final ResourceOption<List<String>> ALLOWED_COMMANDS =
             listOption(
@@ -90,12 +81,10 @@ public class BaseChatModelSetupConfiguration extends ResourceConfiguration {
     private static final List<ResourceOption<?>> COMMON_OPTIONS =
             List.of(
                     CONNECTION,
-                    MODEL,
                     PROMPT,
                     TOOLS,
                     SUBAGENTS,
                     SKILLS,
-                    SKILLS_SOURCES,
                     ALLOWED_COMMANDS,
                     ALLOWED_SCRIPT_DIRS,
                     STRUCTURED_OUTPUT_STRATEGY);
@@ -103,9 +92,8 @@ public class BaseChatModelSetupConfiguration extends ResourceConfiguration {
     /** Parse all supplied arguments, rejecting keys not declared by the concrete configuration. */
     protected BaseChatModelSetupConfiguration(Map<String, Object> arguments) {
         super(validateArgumentTypes(arguments));
-        String model = get(MODEL);
-        if (model != null && model.isBlank()) {
-            throw new IllegalArgumentException("Chat model setup model must not be blank.");
+        if (get(CONNECTION).isBlank()) {
+            throw new IllegalArgumentException("Chat model setup connection must not be blank.");
         }
         for (ResourceOption<List<String>> option :
                 List.of(TOOLS, SUBAGENTS, SKILLS, ALLOWED_COMMANDS, ALLOWED_SCRIPT_DIRS)) {
@@ -127,12 +115,11 @@ public class BaseChatModelSetupConfiguration extends ResourceConfiguration {
     }
 
     /**
-     * Parse only the common arguments of a setup whose provider has not yet migrated its options.
-     * Provider arguments remain in the descriptor for the provider constructor.
+     * Parse only shared options, leaving provider-specific arguments to the provider. Provider
+     * arguments remain in the descriptor for the provider constructor.
      */
     static BaseChatModelSetupConfiguration extractCommonConfiguration(
             Map<String, Object> arguments) {
-        // TODO: Remove with BaseChatModelSetup's descriptor constructor after callers migrate.
         Map<String, Object> common = new HashMap<>();
         for (ResourceOption<?> option : COMMON_OPTIONS) {
             if (arguments.containsKey(option.getKey())) {
@@ -143,13 +130,9 @@ public class BaseChatModelSetupConfiguration extends ResourceConfiguration {
     }
 
     private static Map<String, Object> validateArgumentTypes(Map<String, Object> arguments) {
-        // ResourceConfiguration converts strings; resource references and model names must
-        // retain their declared type rather than silently accepting a numeric name.
-        for (ResourceOption<String> option : List.of(CONNECTION, MODEL)) {
-            Object value = arguments.get(option.getKey());
-            if (value != null && !(value instanceof String)) {
-                throw new IllegalArgumentException(option.getKey() + ": expected a string");
-            }
+        Object connection = arguments.get(CONNECTION.getKey());
+        if (connection != null && !(connection instanceof String)) {
+            throw new IllegalArgumentException("connection: expected a string");
         }
         return arguments;
     }

@@ -55,14 +55,18 @@ public class OllamaChatModelSetup extends BaseChatModelSetup {
 
     public OllamaChatModelSetup(ResourceDescriptor descriptor, ResourceContext resourceContext) {
         this(
-                OllamaSetupConfiguration.fromArguments(descriptor.getInitialArguments()),
-                resourceContext);
+                descriptor,
+                resourceContext,
+                OllamaSetupConfiguration.fromArguments(configurationArguments(descriptor)));
     }
 
     private OllamaChatModelSetup(
-            OllamaSetupConfiguration configuration, ResourceContext resourceContext) {
-        super(configuration, resourceContext);
+            ResourceDescriptor descriptor,
+            ResourceContext resourceContext,
+            OllamaSetupConfiguration configuration) {
+        super(descriptor, resourceContext, configuration);
         this.configuration = configuration;
+        this.model = configuration.get(OllamaSetupConfiguration.MODEL);
     }
 
     @Override

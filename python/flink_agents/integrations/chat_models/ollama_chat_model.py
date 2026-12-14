@@ -459,6 +459,12 @@ class OllamaSetupConfiguration(BaseChatModelSetupConfiguration):
 
     RESOURCE_NAME: ClassVar[str] = ResourceName.ChatModel.OLLAMA_SETUP
 
+    MODEL: ClassVar[ResourceOption[str]] = ResourceOption(
+        "model",
+        str,
+        required=True,
+        description="Name of the Ollama model to use.",
+    )
     TEMPERATURE: ClassVar[ResourceOption[float]] = ResourceOption(
         "temperature",
         float,
@@ -496,11 +502,25 @@ class OllamaSetupConfiguration(BaseChatModelSetupConfiguration):
         )
     )
 
+    _MODEL_KEYS = (
+        "model",
+        "temperature",
+        "num_ctx",
+        "keep_alive",
+        "think",
+        "extract_reasoning",
+    )
+
     def __init__(self, arguments: Mapping[str, Any]) -> None:
-        """Validate inherited parameters and Ollama-specific value types."""
-        super().__init__(arguments)
-        if self.get(self.MODEL) is None:
-            msg = "model: required for Ollama setups"
+        """Validate the effective parameters after applying Ollama overrides."""
+        merged = self._merge_model_parameters(arguments)
+        model = merged.get("model")
+        if model is not None and not isinstance(model, str):
+            msg = "model: expected a string"
+            raise ValueError(msg)
+        super().__init__(merged)
+        if not self.get(self.MODEL).strip():
+            msg = "Chat model setup model must not be blank."
             raise ValueError(msg)
         think = self.get(self.THINK)
         if (
@@ -521,40 +541,19 @@ class OllamaSetupConfiguration(BaseChatModelSetupConfiguration):
         if any(not isinstance(key, str) for key in self.get(self.ADDITIONAL_KWARGS)):
             msg = "additional_kwargs: expected string keys"
             raise ValueError(msg)
-        if self.get(self.ADDITIONAL_KWARGS):
-            self._model_parameters()
 
-    def _model_parameters(self) -> Dict[str, Any]:
-        """Return merged parameters, validating overrides of declared model fields."""
-        options = (
-            self.MODEL,
-            self.TEMPERATURE,
-            self.NUM_CTX,
-            self.KEEP_ALIVE,
-            self.THINK,
-            self.EXTRACT_REASONING,
-        )
-        parameters = {option.get_key(): self.get(option) for option in options}
-        parameters.update(self.get(self.ADDITIONAL_KWARGS))
-        if self.get(self.ADDITIONAL_KWARGS):
-            effective = type(self).from_arguments(
-                {
-                    "connection": self.get(self.CONNECTION),
-                    **{
-                        option.get_key(): parameters[option.get_key()]
-                        for option in options
-                    },
-                }
-            )
-            parameters.update(
-                {option.get_key(): effective.get(option) for option in options}
-            )
-        known_keys = {option.get_key() for option in options}
-        return {
-            key: value
-            for key, value in parameters.items()
-            if value is not None or key not in known_keys
-        }
+    @classmethod
+    def _merge_model_parameters(cls, arguments: Mapping[str, Any]) -> Mapping[str, Any]:
+        raw = arguments.get("additional_kwargs")
+        if not isinstance(raw, Mapping):
+            return arguments
+        extras = dict(raw)
+        merged = dict(arguments)
+        for key in cls._MODEL_KEYS:
+            if key in extras:
+                merged[key] = extras.pop(key)
+        merged["additional_kwargs"] = extras
+        return merged
 
 
 class OllamaChatModelSetup(BaseChatModelSetup):
@@ -584,6 +583,10 @@ class OllamaChatModelSetup(BaseChatModelSetup):
         If True, extracts content within <think></think> tags from the response and
         stores it in a ReasoningBlock.
     """
+
+    _setup_configuration: ClassVar[type[OllamaSetupConfiguration]] = (
+        OllamaSetupConfiguration
+    )
 
     temperature: float | None = Field(
         default=OllamaSetupConfiguration.TEMPERATURE.get_default_value(),
@@ -615,7 +618,7 @@ class OllamaChatModelSetup(BaseChatModelSetup):
     def __init__(
         self,
         connection: str,
-        model: str,
+        model: str | None = None,
         temperature: float
         | None = OllamaSetupConfiguration.TEMPERATURE.get_default_value(),
         num_ctx: int | None = OllamaSetupConfiguration.NUM_CTX.get_default_value(),
@@ -630,55 +633,27 @@ class OllamaChatModelSetup(BaseChatModelSetup):
         **kwargs: Any,
     ) -> None:
         """Init method."""
-        options = OllamaSetupConfiguration
-        config = options.from_arguments(
-            {
-                "connection": connection,
-                "model": model,
-                "temperature": temperature,
-                "num_ctx": num_ctx,
-                **(
-                    {"additional_kwargs": additional_kwargs}
-                    if additional_kwargs is not _UNSET
-                    else {}
-                ),
-                "keep_alive": keep_alive,
-                "think": think,
-                "extract_reasoning": extract_reasoning,
-                **{
-                    key: value
-                    for key, value in kwargs.items()
-                    if key not in {"resource_context", "skill_discovery_prompt"}
-                },
-            }
-        )
+        if additional_kwargs is not _UNSET:
+            kwargs["additional_kwargs"] = additional_kwargs
         super().__init__(
-            connection=config.get(options.CONNECTION),
-            model=config.get(options.MODEL),
-            temperature=config.get(options.TEMPERATURE),
-            num_ctx=config.get(options.NUM_CTX),
-            additional_kwargs=config.get(options.ADDITIONAL_KWARGS),
-            keep_alive=config.get(options.KEEP_ALIVE),
-            think=config.get(options.THINK),
-            extract_reasoning=config.get(options.EXTRACT_REASONING),
+            connection=connection,
+            model=model,
+            temperature=temperature,
+            num_ctx=num_ctx,
+            keep_alive=keep_alive,
+            think=think,
+            extract_reasoning=extract_reasoning,
             **kwargs,
         )
 
     @property
     def model_kwargs(self) -> Dict[str, Any]:
-        """Return ollama model configuration."""
-        base_kwargs = {
-            "model": self.model,
-            "temperature": self.temperature,
-            "num_ctx": self.num_ctx,
-            "keep_alive": self.keep_alive,
-            "think": self.think,
-            "extract_reasoning": self.extract_reasoning,
-        }
-        return OllamaSetupConfiguration.from_arguments(
-            {
-                "connection": self.connection,
-                **base_kwargs,
-                "additional_kwargs": self.additional_kwargs,
-            }
-        )._model_parameters()
+        """Return the effective model fields and extra SDK options."""
+        parameters = self.additional_kwargs.copy()
+        for key in OllamaSetupConfiguration._MODEL_KEYS:
+            value = getattr(self, key)
+            if value is None:
+                parameters.pop(key, None)
+            else:
+                parameters[key] = value
+        return parameters

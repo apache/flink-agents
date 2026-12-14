@@ -22,6 +22,8 @@ import org.apache.flink.agents.api.configuration.ResourceOption;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -54,7 +56,7 @@ class BaseChatModelSetupConfigurationTest {
         }
 
         Setup(BaseChatModelSetupConfiguration configuration, ResourceContext context) {
-            super(configuration, context);
+            super(new ResourceDescriptor("test", Map.of()), context, configuration);
         }
 
         @Override
@@ -70,8 +72,6 @@ class BaseChatModelSetupConfigurationTest {
                         Map.of(
                                 "connection",
                                 "server",
-                                "model",
-                                "llm",
                                 "temperature",
                                 0.7,
                                 "tools",
@@ -80,7 +80,6 @@ class BaseChatModelSetupConfigurationTest {
         Setup setup = new Setup(configuration, context);
         assertThat(setup.getResourceContext()).isSameAs(context);
         assertThat(setup.connectionName).isEqualTo("server");
-        assertThat(setup.model).isEqualTo("llm");
         assertThat(setup.toolNames).containsExactly("search");
         assertThat(configuration.get(ProviderConfiguration.TEMPERATURE)).isEqualTo(0.7);
     }
@@ -147,12 +146,10 @@ class BaseChatModelSetupConfigurationTest {
         arguments.put("connection", "server");
         arguments.put("prompt", null);
         arguments.put("skills", null);
-        arguments.put("skills_sources", null);
         BaseChatModelSetupConfiguration configuration =
                 BaseChatModelSetupConfiguration.fromArguments(arguments);
         assertThat(configuration.get(BaseChatModelSetupConfiguration.PROMPT)).isNull();
         assertThat(configuration.get(BaseChatModelSetupConfiguration.SKILLS)).isNull();
-        assertThat(configuration.get(BaseChatModelSetupConfiguration.SKILLS_SOURCES)).isNull();
         Setup setup = new Setup(arguments);
         assertThat(setup.prompt).isNull();
         assertThat(setup.skills).isNull();
@@ -175,7 +172,7 @@ class BaseChatModelSetupConfigurationTest {
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining(key);
         }
-        for (String key : List.of("connection", "model", "prompt", "skills_sources")) {
+        for (String key : List.of("connection", "prompt")) {
             Map<String, Object> arguments = new HashMap<>();
             arguments.put("connection", "server");
             arguments.put(key, 42);
@@ -185,6 +182,22 @@ class BaseChatModelSetupConfigurationTest {
             assertThatThrownBy(() -> new Setup(arguments))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining(key);
+        }
+    }
+
+    @Test
+    void invalidSkillSourcesFailAtSetupConstruction() {
+        for (Object invalid :
+                List.of(
+                        42,
+                        List.of(42),
+                        List.of(Map.of("scheme", 42)),
+                        List.of(Map.of("scheme", "local", "params", Map.of("path", 42))))) {
+            Map<String, Object> arguments =
+                    Map.of("connection", "server", "skills_sources", invalid);
+            assertThatThrownBy(() -> new Setup(arguments))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("skills_sources");
         }
     }
 
@@ -207,31 +220,31 @@ class BaseChatModelSetupConfigurationTest {
     }
 
     @Test
-    void configurationAndSetupLeaveMissingModelToProvider() {
+    void descriptorConstructorLeavesModelDefaultsToProvider() {
         Map<String, Object> arguments = new HashMap<>(Map.of("connection", "server"));
-        assertThat(
-                        BaseChatModelSetupConfiguration.fromArguments(arguments)
-                                .get(BaseChatModelSetupConfiguration.MODEL))
-                .isNull();
-        assertThat(new Setup(arguments).model).isNull();
+        assertThat(new Setup(arguments).getModel()).isNull();
         arguments.put("model", null);
-        assertThat(
-                        BaseChatModelSetupConfiguration.fromArguments(arguments)
-                                .get(BaseChatModelSetupConfiguration.MODEL))
-                .isNull();
-        assertThat(new Setup(arguments).model).isNull();
+        assertThat(new Setup(arguments).getModel()).isNull();
+        arguments.put("model", "llm");
+        assertThat(new Setup(arguments).getModel()).isEqualTo("llm");
+        assertThatThrownBy(() -> BaseChatModelSetupConfiguration.fromArguments(arguments))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("model");
+        arguments.put("model", 42);
+        assertThatThrownBy(() -> new Setup(arguments))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("model");
     }
 
-    @Test
-    void configurationAndSetupRejectBlankModel() {
-        for (String model : List.of("", " ", "\t")) {
-            Map<String, Object> arguments = Map.of("connection", "server", "model", model);
-            assertThatThrownBy(() -> BaseChatModelSetupConfiguration.fromArguments(arguments))
-                    .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessageContaining("model must not be blank");
-            assertThatThrownBy(() -> new Setup(arguments))
-                    .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessageContaining("model must not be blank");
-        }
+    @ParameterizedTest
+    @ValueSource(strings = {"", " ", "\t"})
+    void configurationAndSetupRejectBlankConnection(String blank) {
+        Map<String, Object> arguments = Map.of("connection", blank);
+        assertThatThrownBy(() -> BaseChatModelSetupConfiguration.fromArguments(arguments))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("connection must not be blank");
+        assertThatThrownBy(() -> new Setup(arguments))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("connection must not be blank");
     }
 }

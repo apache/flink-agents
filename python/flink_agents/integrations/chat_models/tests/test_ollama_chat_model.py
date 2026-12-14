@@ -149,9 +149,16 @@ def test_ollama_chat_with_output_schema() -> None:
 
 def test_model_field_roundtrip() -> None:
     """Verify `model` is preserved through pydantic dump/validate round-trip."""
-    setup = OllamaChatModelSetup(connection="conn", model="test-model")
+    setup = OllamaChatModelSetup(
+        connection="conn",
+        model="original",
+        think=True,
+        additional_kwargs={"model": "effective", "think": None, "seed": 42},
+    )
     restored = OllamaChatModelSetup.model_validate(setup.model_dump())
-    assert restored.model == "test-model"
+    assert restored.model == "effective"
+    assert restored.additional_kwargs == {"seed": 42}
+    assert restored.model_kwargs == setup.model_kwargs
 
 
 def test_extract_think_tags() -> None:

@@ -183,6 +183,20 @@ public class PythonChatModelSetupTest {
                 mockGetResource);
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"original", " "})
+    void openUsesResolvedPythonModelInsteadOfDescriptor(String original) throws Exception {
+        when(mockAdapter.invoke("python_java_utils.get_model_name", mockChatModelSetup))
+                .thenReturn("effective");
+        ResourceDescriptor descriptor =
+                new ResourceDescriptor("test", Map.of("connection", "server", "model", original));
+        PythonChatModelSetup setup =
+                new PythonChatModelSetup(
+                        mockAdapter, mockChatModelSetup, descriptor, mockGetResource);
+        setup.open();
+        assertThat(setup.getModel()).isEqualTo("effective");
+    }
+
     @Test
     void testOpenExposesPythonModelDefault() throws Exception {
         when(mockAdapter.invoke("python_java_utils.get_model_name", mockChatModelSetup))

@@ -38,6 +38,8 @@ from flink_agents.api.chat_models.chat_model import (
 )
 from flink_agents.api.chat_result import ChatResult
 from flink_agents.api.prompts.prompt import Prompt
+from flink_agents.api.resource_context import ResourceContext
+from flink_agents.api.skills import SkillSourceSpec
 from flink_agents.api.tools.tool import Tool, ToolType
 
 
@@ -94,21 +96,19 @@ def test_setup_instances_do_not_share_default_tools():
     "key",
     [
         "connection",
-        "model",
         "prompt",
         "tools",
         "subagents",
         "skills",
-        "skills_sources",
         "allowed_commands",
         "allowed_script_dirs",
     ],
 )
 def test_shared_configuration_rejects_invalid_types(key):
-    arguments = {"connection": "server", "model": "llm", key: 42}
+    arguments = {"connection": "server", key: 42}
     for construct in (
         BaseChatModelSetupConfiguration.from_arguments,
-        lambda values: _MinimalChatModelSetup(**values),
+        lambda values: _MinimalChatModelSetup(model="llm", **values),
     ):
         with pytest.raises(ValidationError) as error:
             construct(arguments)
@@ -120,10 +120,10 @@ def test_shared_configuration_rejects_invalid_types(key):
     "key", ["tools", "subagents", "skills", "allowed_commands", "allowed_script_dirs"]
 )
 def test_shared_configuration_and_setup_check_list_elements(key):
-    arguments = {"connection": "server", "model": "llm", key: [42]}
+    arguments = {"connection": "server", key: [42]}
     for construct in (
         BaseChatModelSetupConfiguration.from_arguments,
-        lambda values: _MinimalChatModelSetup(**values),
+        lambda values: _MinimalChatModelSetup(model="llm", **values),
     ):
         with pytest.raises(ValidationError) as error:
             construct(arguments)
@@ -134,23 +134,33 @@ def test_shared_configuration_and_setup_check_list_elements(key):
         assert any(detail["type"] == "string_type" for detail in details)
 
 
+def test_open_merges_resolved_skills_after_explicit_names():
+    context = MagicMock(spec=ResourceContext)
+    context.resolve_skill_names_for_sources.return_value = ["discovered", "explicit"]
+    source = SkillSourceSpec(scheme="local", params={"path": "/skills"})
+    setup = _MinimalChatModelSetup(
+        connection="server",
+        model="llm",
+        skills=["explicit"],
+        skills_sources=[source.model_dump()],
+        resource_context=context,
+    )
+    setup.open()
+
+    context.resolve_skill_names_for_sources.assert_called_once_with([source])
+    assert setup.skills == ["explicit", "discovered"]
+
+
 def test_skills_sources_preserves_nested_error_location():
-    arguments = {
-        "connection": "server",
-        "model": "llm",
-        "skills_sources": [{"scheme": 42}],
-    }
-    for construct in (
-        BaseChatModelSetupConfiguration.from_arguments,
-        lambda values: _MinimalChatModelSetup(**values),
-    ):
-        with pytest.raises(ValidationError) as error:
-            construct(arguments)
-        details = error.value.errors()
-        assert len(details) == 1
-        assert details[0]["loc"] == ("skills_sources", 0, "scheme")
-        assert details[0]["type"] == "string_type"
-        assert details[0]["input"] == 42
+    with pytest.raises(ValidationError) as error:
+        _MinimalChatModelSetup(
+            connection="server", model="llm", skills_sources=[{"scheme": 42}]
+        )
+    details = error.value.errors()
+    assert len(details) == 1
+    assert details[0]["loc"] == ("skills_sources", 0, "scheme")
+    assert details[0]["type"] == "string_type"
+    assert details[0]["input"] == 42
 
 
 @pytest.mark.parametrize("arguments", [{}, {"connection": None}])
@@ -161,21 +171,22 @@ def test_shared_configuration_and_setup_require_connection(arguments):
         _MinimalChatModelSetup(model="llm", **arguments)
 
 
-@pytest.mark.parametrize("model", ["", " ", "\t"])
-def test_shared_configuration_rejects_blank_model(model):
-    with pytest.raises(ValueError, match="model must not be blank"):
+@pytest.mark.parametrize("blank", ["", " ", "\t"])
+def test_shared_configuration_and_setup_reject_blank_connection(blank):
+    with pytest.raises(ValueError, match="connection must not be blank"):
+        BaseChatModelSetupConfiguration.from_arguments({"connection": blank})
+    with pytest.raises(ValueError, match="connection must not be blank"):
+        _MinimalChatModelSetup(connection=blank, model="llm")
+
+
+def test_model_is_a_provider_option():
+    with pytest.raises(ValidationError, match="model"):
         BaseChatModelSetupConfiguration.from_arguments(
-            {"connection": "server", "model": model}
+            {"connection": "c", "model": "m"}
         )
-
-
-def test_shared_configuration_leaves_missing_model_to_provider():
-    for arguments in [
-        {"connection": "server"},
-        {"connection": "server", "model": None},
-    ]:
-        configuration = BaseChatModelSetupConfiguration.from_arguments(arguments)
-        assert configuration.get(BaseChatModelSetupConfiguration.MODEL) is None
+    for model in ("", " ", 42):
+        with pytest.raises(ValidationError, match="model"):
+            _MinimalChatModelSetup(connection="c", model=model)
 
 
 class _Answer(BaseModel):
@@ -244,13 +255,6 @@ def test_missing_model_raises_validation_error() -> None:
     """Constructing without `model` must raise a Pydantic ValidationError."""
     with pytest.raises(ValidationError):
         _MinimalChatModelSetup(connection="c")
-
-
-@pytest.mark.parametrize("model", ["", "   "])
-def test_blank_model_raises_value_error(model: str) -> None:
-    """A blank `model` is rejected when the setup is created."""
-    with pytest.raises(ValueError, match="Chat model setup model must not be blank."):
-        _MinimalChatModelSetup(connection="c", model=model)
 
 
 def test_chat_fills_template_from_prompt_args_parameter() -> None:
@@ -383,11 +387,11 @@ def test_structured_output_strategy_coerces_name_and_value_case_insensitively(
 )
 def test_shared_options_with_defaults_reject_explicit_none(key) -> None:
     """Explicit None must not bypass the common configuration contract."""
-    arguments = {"connection": "c", "model": "m", key: None}
+    arguments = {"connection": "c", key: None}
     with pytest.raises(ValueError, match=key):
         BaseChatModelSetupConfiguration.from_arguments(arguments)
     with pytest.raises(ValidationError, match=key):
-        _RecordingChatModelSetup(**arguments)
+        _RecordingChatModelSetup(model="m", **arguments)
     assert arguments[key] is None
 
 
