@@ -21,7 +21,11 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any
 
+from flink_agents.api.api_versions import V1_0_0
+from flink_agents.api.stability import stable
 
+
+@stable(since=V1_0_0)
 class TraceLogLevel(Enum):
     """Recording level for matched trace log records.
 
@@ -35,6 +39,7 @@ class TraceLogLevel(Enum):
     VERBOSE = "VERBOSE"
 
 
+@stable(since=V1_0_0)
 class TraceLogScope(Enum):
     """Preset scopes for trace log recording targets.
 
@@ -46,6 +51,7 @@ class TraceLogScope(Enum):
     ALL = "ALL"
 
 
+@stable(since=V1_0_0)
 @dataclass(frozen=True)
 class TraceLogTarget:
     """An immutable scope and optional recording level.

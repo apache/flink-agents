@@ -17,6 +17,8 @@
  */
 package org.apache.flink.agents.api.trace;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
 import org.apache.flink.agents.api.context.RunnerContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -41,6 +43,7 @@ import java.util.UUID;
  * suppressed exceptions to the business error so callers that later throw that error can still
  * inspect the reporting failure.
  */
+@Experimental(since = ApiVersions.V1_0_0)
 public final class ExecutionReporters {
 
     private static final Logger LOG = LoggerFactory.getLogger(ExecutionReporters.class);

@@ -17,6 +17,9 @@
  */
 package org.apache.flink.agents.api.trace;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
+
 import javax.annotation.Nullable;
 
 import java.util.Map;
@@ -40,6 +43,7 @@ import java.util.Map;
  *
  * <p>Implementations decide how reports are consumed or ignored.
  */
+@Experimental(since = ApiVersions.V1_0_0)
 public interface ExecutionReporter {
 
     /** Shared entity type names for observing Actions and calls made within Actions. */
