@@ -36,6 +36,9 @@ from flink_agents.api.resource import (
     ResourceName,
 )
 from flink_agents.api.runner_context import RunnerContext
+from flink_agents.e2e_tests.e2e_tests_resource_cross_language import (
+    DEFAULT_OLLAMA_CHAT_MODEL,
+)
 
 
 class ChatModelCrossLanguageAgent(Agent):
@@ -93,10 +96,10 @@ class ChatModelCrossLanguageAgent(Agent):
         return JavaResourceDescriptor(
             clazz=ResourceName.ChatModel.Java.OLLAMA_SETUP,
             connection="ollama_connection_python",
-            model=os.environ.get("OLLAMA_CHAT_MODEL", "qwen3:1.7b"),
+            model=os.environ.get("OLLAMA_CHAT_MODEL", DEFAULT_OLLAMA_CHAT_MODEL),
             prompt="from_messages_prompt",
             tools=["add"],
-            extract_reasoning=True,
+            think=False,
         )
 
     @chat_model_setup
@@ -106,9 +109,9 @@ class ChatModelCrossLanguageAgent(Agent):
         return JavaResourceDescriptor(
             clazz=ResourceName.ChatModel.Java.OLLAMA_SETUP,
             connection="ollama_connection_java",
-            model=os.environ.get("OLLAMA_CHAT_MODEL", "qwen3:1.7b"),
+            model=os.environ.get("OLLAMA_CHAT_MODEL", DEFAULT_OLLAMA_CHAT_MODEL),
             prompt="from_text_prompt",
-            extract_reasoning=True,
+            think=False,
         )
 
     @tool

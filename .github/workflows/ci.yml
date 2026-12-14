@@ -447,17 +447,6 @@ jobs:
         java-version: [ '21' ]
     steps:
       - uses: actions/checkout@v7
-      # Free disk space to ensure Elasticsearch has sufficient space for indexing operations
-      # This step removes unnecessary pre-installed tools (~30GB) to prevent disk watermark warnings
-      - name: Free disk space
-        uses: jlumbroso/free-disk-space@54081f138730dfa15788a46383842cd2f914a1be
-        with:
-          tool-cache: true
-          android: true
-          dotnet: true
-          haskell: true
-          large-packages: true
-          docker-images: true
       - name: Install java
         uses: actions/setup-java@v6
         with:

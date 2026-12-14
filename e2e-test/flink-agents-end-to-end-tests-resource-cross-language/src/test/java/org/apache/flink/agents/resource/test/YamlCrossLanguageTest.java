@@ -18,86 +18,78 @@
 
 package org.apache.flink.agents.resource.test;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.AgentsExecutionEnvironment;
+import org.apache.flink.agents.api.configuration.AgentConfigOptions;
+import org.apache.flink.agents.api.event.ToolRequestEvent;
 import org.apache.flink.api.java.functions.KeySelector;
 import org.apache.flink.streaming.api.datastream.DataStream;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
 import org.apache.flink.util.CloseableIterator;
-import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import org.junit.jupiter.api.io.TempDir;
 
-import java.net.URL;
+import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Objects;
 
 import static org.apache.flink.agents.resource.test.ChatModelCrossLanguageAgent.OLLAMA_MODEL;
 import static org.apache.flink.agents.resource.test.CrossLanguageTestPreparationUtils.pullModel;
+import static org.assertj.core.api.Assertions.assertThat;
 
-/**
- * End-to-end test for the Java YAML loader in a cross-language setting: a single YAML file declares
- * a Python-wrapped chat model that uses a Java function tool ({@code calculateBMI}) and a
- * Java-native chat model with no tools. The Java host loads it via {@link
- * AgentsExecutionEnvironment#loadYaml(Path...)} and dispatches the agent by name.
- *
- * <p>Math input exercises the Python→Java tool bridge originating from a Java loader entry;
- * creative input exercises the same YAML mixing Python-wrapped and Java-native chat models on a
- * Java host.
- */
+/** Load Python actions, a Python tool and a Python chat model through the Java YAML loader. */
 public class YamlCrossLanguageTest {
 
-    private static final Logger LOG = LoggerFactory.getLogger(YamlCrossLanguageTest.class);
-
     @Test
-    public void testYamlCrossLanguageAgent() throws Exception {
+    void testYamlCrossLanguageAgent(@TempDir Path traces) throws Exception {
         pullModel(OLLAMA_MODEL);
-
         StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
         env.setParallelism(1);
-
-        DataStream<String> inputStream =
+        DataStream<String> inputs =
                 env.fromData(
-                        "Calculate BMI for someone who is 1.75 meters tall and weighs 70 kg",
-                        "Tell me a joke about cats.");
+                        "Use the calculate_bmi tool with weight_kg=70 and height_m=1.75. Return just the BMI.",
+                        "Reply with just the word cat.");
 
-        AgentsExecutionEnvironment agentsEnv =
-                AgentsExecutionEnvironment.getExecutionEnvironment(env);
-        agentsEnv.loadYaml(yamlFixture("yaml_cross_language_agent.yaml"));
-
-        DataStream<Object> outputStream =
-                agentsEnv
-                        .fromDataStream(
-                                inputStream, (KeySelector<String, String>) value -> "orderKey")
+        AgentsExecutionEnvironment agents = AgentsExecutionEnvironment.getExecutionEnvironment(env);
+        agents.getConfig().set(AgentConfigOptions.TRACE_LOG_OUTPUT_BASE_DIR, traces.toString());
+        agents.loadYaml(
+                Path.of(getClass().getResource("/yaml/yaml_cross_language_agent.yaml").toURI()));
+        DataStream<Object> output =
+                agents.fromDataStream(inputs, (KeySelector<String, String>) value -> "orderKey")
                         .apply("yaml_cross_language_agent")
                         .toDataStream();
 
-        CloseableIterator<Object> results = outputStream.collectAsync();
-        agentsEnv.execute();
-
         List<String> responses = new ArrayList<>();
-        while (results.hasNext()) {
-            responses.add(String.valueOf(results.next()));
+        try (CloseableIterator<Object> results = output.collectAsync()) {
+            agents.execute();
+            results.forEachRemaining(value -> responses.add(value.toString()));
         }
-        LOG.info("Cross-language YAML agent responses: {}", responses);
+        assertThat(responses)
+                .hasSize(2)
+                .anyMatch(answer -> answer.contains("22"))
+                .anyMatch(answer -> answer.toLowerCase().contains("cat"));
 
-        Assertions.assertEquals(
-                2, responses.size(), "expected 2 responses, got " + responses.size());
-
-        String joined = String.join("\n", responses).toLowerCase();
-        Assertions.assertTrue(
-                joined.contains("22"), String.format("math answer missing '22': %s", responses));
-        Assertions.assertTrue(
-                joined.contains("cat"),
-                String.format("creative answer missing 'cat': %s", responses));
-    }
-
-    private static Path yamlFixture(String name) {
-        URL resource = YamlCrossLanguageTest.class.getClassLoader().getResource("yaml/" + name);
-        Objects.requireNonNull(resource, "fixture not found on classpath: yaml/" + name);
-        return Paths.get(resource.getPath());
+        // The model can calculate BMI by itself, so verify the cross-language tool request.
+        ObjectMapper mapper = new ObjectMapper();
+        List<JsonNode> calls = new ArrayList<>();
+        try (var files = Files.newDirectoryStream(traces, "traces-*.log")) {
+            for (Path file : files) {
+                for (String line : Files.readAllLines(file)) {
+                    JsonNode record = mapper.readTree(line);
+                    if (ToolRequestEvent.EVENT_TYPE.equals(record.path("entityName").asText())) {
+                        record.at("/attributes/tool_calls").forEach(calls::add);
+                    }
+                }
+            }
+        }
+        assertThat(calls)
+                .anySatisfy(
+                        call -> {
+                            assertThat(call.path("name").asText()).isEqualTo("calculate_bmi");
+                            assertThat(call.at("/input/weight_kg").asDouble()).isEqualTo(70.0);
+                            assertThat(call.at("/input/height_m").asDouble()).isEqualTo(1.75);
+                        });
     }
 }

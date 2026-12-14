@@ -52,9 +52,9 @@ class YamlPythonFixtureParityTest {
         assertThat(processInput.getQualName()).isEqualTo("process_input");
 
         // Tool `function:` with no `type:` lands as a PythonFunction-backed FunctionTool.
-        FunctionTool addTool =
-                (FunctionTool) agent.getResources().get(ResourceType.TOOL).get("add");
-        assertThat(addTool.getFunc()).isInstanceOf(PythonFunction.class);
+        FunctionTool stockTool =
+                (FunctionTool) agent.getResources().get(ResourceType.TOOL).get("get_stock");
+        assertThat(stockTool.getFunc()).isInstanceOf(PythonFunction.class);
 
         // Descriptor `clazz: ollama` with no `type:` declares the actual Python class.
         Object connection =

@@ -30,14 +30,7 @@ import org.apache.flink.agents.api.event.ChatResponseEvent;
 
 import java.util.Collections;
 
-/**
- * Java actions referenced by {@code resources/yaml/yaml_cross_language_agent.yaml}.
- *
- * <p>{@code processInput} keyword-routes the incoming text to either {@code math_chat_model}
- * (Python wrapper + Java {@code calculateBMI} tool) or {@code creative_chat_model} (Java native
- * chat model without tools). {@code processChatResponse} forwards the model's content as a
- * plain-string {@link OutputEvent} so the test sink can match on substrings.
- */
+/** Java actions loaded by the Python YAML cross-language test. */
 public final class YamlCrossLanguageActions {
 
     private YamlCrossLanguageActions() {}

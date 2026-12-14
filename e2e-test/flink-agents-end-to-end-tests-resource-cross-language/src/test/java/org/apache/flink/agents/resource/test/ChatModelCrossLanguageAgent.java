@@ -67,7 +67,7 @@ import java.util.concurrent.ThreadLocalRandom;
  * the model is allowed to call.
  */
 public class ChatModelCrossLanguageAgent extends Agent {
-    public static final String OLLAMA_MODEL = "qwen3:1.7b";
+    public static final String OLLAMA_MODEL = "qwen3.5:2b";
 
     @ChatModelConnection
     public static ResourceDescriptor javaChatModelConnection() {
@@ -93,7 +93,7 @@ public class ChatModelCrossLanguageAgent extends Agent {
                 .addInitialArgument("connection", "javaChatModelConnection")
                 .addInitialArgument("model", OLLAMA_MODEL)
                 .addInitialArgument("tools", List.of("convertTemperature"))
-                .addInitialArgument("extract_reasoning", "true")
+                .addInitialArgument("think", false)
                 .build();
     }
 
@@ -104,7 +104,7 @@ public class ChatModelCrossLanguageAgent extends Agent {
                 .addInitialArgument("connection", "pythonChatModelConnection")
                 .addInitialArgument("model", OLLAMA_MODEL)
                 .addInitialArgument("tools", List.of("calculateBMI", "createRandomNumber"))
-                .addInitialArgument("extract_reasoning", "true")
+                .addInitialArgument("think", false)
                 .build();
     }
 

@@ -33,6 +33,9 @@ from pyflink.datastream.connectors.file_system import (
 )
 
 from flink_agents.api.execution_environment import AgentsExecutionEnvironment
+from flink_agents.e2e_tests.e2e_tests_resource_cross_language import (
+    DEFAULT_OLLAMA_CHAT_MODEL,
+)
 from flink_agents.e2e_tests.e2e_tests_resource_cross_language.chat_model_cross_language_agent import (
     ChatModelCrossLanguageAgent,
 )
@@ -44,7 +47,7 @@ from flink_agents.e2e_tests.test_utils import (
 
 current_dir = Path(__file__).parent
 
-OLLAMA_MODEL = os.environ.get("OLLAMA_CHAT_MODEL", "qwen3:1.7b")
+OLLAMA_MODEL = os.environ.get("OLLAMA_CHAT_MODEL", DEFAULT_OLLAMA_CHAT_MODEL)
 
 
 os.environ["PYTHONPATH"] = sysconfig.get_paths()["purelib"]
