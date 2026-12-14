@@ -53,6 +53,7 @@ import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.tools.Tool;
 import org.apache.flink.agents.integrations.chatmodels.common.PojoJsonSchemaGenerator;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collections;
@@ -63,7 +64,7 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 
 import static org.apache.flink.agents.integrations.chatmodels.ollama.OllamaConnectionConfiguration.HOST;
-import static org.apache.flink.agents.integrations.chatmodels.ollama.OllamaConnectionConfiguration.REQUEST_TIMEOUT;
+import static org.apache.flink.agents.integrations.chatmodels.ollama.OllamaConnectionConfiguration.TIMEOUT;
 
 /**
  * A chat model integration for Ollama powered by the ollama4j client.
@@ -73,7 +74,7 @@ import static org.apache.flink.agents.integrations.chatmodels.ollama.OllamaConne
  *
  * <p>See also {@link BaseChatModelConnection} for the common resource abstractions and lifecycle.
  *
- * <p>{@code request_timeout} accepts positive integer seconds, defaulting to 60.
+ * <p>{@code timeout} accepts positive integer seconds, defaulting to 60.
  *
  * <p>Example usage:
  *
@@ -98,15 +99,14 @@ public class OllamaChatModelConnection extends BaseChatModelConnection {
      *
      * @param descriptor a resource descriptor contains the initial parameters
      * @param resourceContext the resource context
-     * @throws IllegalArgumentException if host is null or empty, or request_timeout is invalid
+     * @throws IllegalArgumentException if host is null or empty, or timeout is invalid
      */
     public OllamaChatModelConnection(
             ResourceDescriptor descriptor, ResourceContext resourceContext) {
         super(descriptor, resourceContext);
         OllamaConnectionConfiguration config =
                 OllamaConnectionConfiguration.fromArguments(descriptor.getInitialArguments());
-        this.caller =
-                new OllamaChatEndpointCaller(config.get(HOST), null, config.get(REQUEST_TIMEOUT));
+        this.caller = new OllamaChatEndpointCaller(config.get(HOST), null, config.get(TIMEOUT));
     }
 
     /**
@@ -471,8 +471,8 @@ public class OllamaChatModelConnection extends BaseChatModelConnection {
             Map<String, Object> modelParams,
             Object outputSchema) {
         // convert think to think mode.
-        final Object think = modelParams.getOrDefault("think", true);
-        ThinkMode thinkMode = ThinkMode.ENABLED;
+        final Object think = modelParams.get("think");
+        ThinkMode thinkMode = null;
         for (ThinkMode mode : ThinkMode.values()) {
             if (mode.getValue().equals(think)) {
                 thinkMode = mode;
@@ -496,6 +496,23 @@ public class OllamaChatModelConnection extends BaseChatModelConnection {
                         .build();
 
         chatRequest.setTools(ollamaTools);
+        Map<String, Object> options = new HashMap<>(modelParams);
+        options.remove("model");
+        options.remove("think");
+        options.remove("extract_reasoning");
+        Object keepAlive = options.remove("keep_alive");
+        if (keepAlive != null) {
+            chatRequest.withKeepAlive(
+                    keepAlive instanceof Number
+                            ? new BigDecimal(keepAlive.toString())
+                                            .stripTrailingZeros()
+                                            .toPlainString()
+                                    + "s"
+                            : (String) keepAlive);
+        }
+        if (!options.isEmpty()) {
+            chatRequest.setOptions(options);
+        }
 
         // Native structured output applies only for a POJO Class schema; any other schema form,
         // such as a RowTypeInfo wrapped in OutputSchema, keeps the prompt-engineering fallback.

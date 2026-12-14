@@ -35,17 +35,17 @@ def test_ollama_requires_nonempty_host() -> None:
 
 
 def test_ollama_rejects_unknown_timeout_key() -> None:
-    with pytest.raises(ValidationError, match="requestTimeout"):
+    with pytest.raises(ValidationError, match="request_timeout"):
         ollama_chat_model.OllamaChatModelConnection(
-            host="http://localhost:11434", requestTimeout=5
+            host="http://localhost:11434", request_timeout=5
         )
 
 
 @pytest.mark.parametrize("value", [False, True, 0, -1, float("inf"), float("nan")])
 def test_ollama_rejects_invalid_timeout(value: bool | int | float) -> None:
-    with pytest.raises(ValidationError, match="request_timeout"):
+    with pytest.raises(ValidationError, match="timeout"):
         ollama_chat_model.OllamaChatModelConnection(
-            host="http://localhost:11434", request_timeout=value
+            host="http://localhost:11434", timeout=value
         )
 
 
@@ -54,7 +54,7 @@ def test_ollama_rejects_invalid_timeout(value: bool | int | float) -> None:
     [
         ({"host": "http://localhost:11434"}, "http://localhost:11434", 60.0),
         (
-            {"host": "http://ollama:11434", "request_timeout": 0.5},
+            {"host": "http://ollama:11434", "timeout": 0.5},
             "http://ollama:11434",
             0.5,
         ),

@@ -58,7 +58,7 @@ class OllamaTimeoutConfigurationTest {
             new OllamaChatModelConnection(
                     new ResourceDescriptor(
                             OllamaChatModelConnection.class.getName(),
-                            Map.of("host", host, "request_timeout", 7)),
+                            Map.of("host", host, "timeout", 7)),
                     null);
             assertThat(callers.constructed()).hasSize(1);
         }
@@ -69,10 +69,10 @@ class OllamaTimeoutConfigurationTest {
         ResourceDescriptor descriptor =
                 new ResourceDescriptor(
                         OllamaChatModelConnection.class.getName(),
-                        Map.of("host", "http://localhost:11434", "requestTimeout", 5));
+                        Map.of("host", "http://localhost:11434", "request_timeout", 5));
         assertThatThrownBy(() -> new OllamaChatModelConnection(descriptor, null))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("requestTimeout");
+                .hasMessageContaining("request_timeout");
     }
 
     @Test
@@ -109,7 +109,7 @@ class OllamaTimeoutConfigurationTest {
         for (ResourceDescriptor input : directAndJsonDescriptors(null)) {
             assertThatThrownBy(() -> new OllamaChatModelConnection(input, null))
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessageContaining("request_timeout")
+                    .hasMessageContaining("timeout")
                     .hasMessageContaining("explicit null");
         }
     }
@@ -147,7 +147,7 @@ class OllamaTimeoutConfigurationTest {
             assertThatThrownBy(() -> new OllamaChatModelConnection(descriptor(value), null))
                     .as("timeout %s", value)
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessageContaining("request_timeout");
+                    .hasMessageContaining("timeout");
         }
     }
 
@@ -157,7 +157,7 @@ class OllamaTimeoutConfigurationTest {
             String yaml =
                     "name: connection\nclazz: "
                             + OllamaChatModelConnection.class.getName()
-                            + "\ntype: java\nhost: http://localhost:11434\nrequest_timeout: "
+                            + "\ntype: java\nhost: http://localhost:11434\ntimeout: "
                             + value;
             DescriptorSpec spec =
                     new ObjectMapper(new YAMLFactory()).readValue(yaml, DescriptorSpec.class);
@@ -184,7 +184,7 @@ class OllamaTimeoutConfigurationTest {
     private static ResourceDescriptor descriptor(Object timeout) {
         return ResourceDescriptor.Builder.newBuilder(OllamaChatModelConnection.class.getName())
                 .addInitialArgument("host", "http://localhost:11434")
-                .addInitialArgument("request_timeout", timeout)
+                .addInitialArgument("timeout", timeout)
                 .build();
     }
 

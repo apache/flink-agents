@@ -43,7 +43,7 @@ from flink_agents.integrations.embedding_models.local import ollama_embedding_mo
         (
             ollama_chat_model.OllamaChatModelConnection,
             {"host": "http://localhost:11434"},
-            ollama_chat_model.DEFAULT_REQUEST_TIMEOUT,
+            ollama_chat_model.DEFAULT_TIMEOUT,
         ),
         (
             dashscope_chat_model.DashScopeChatModelConnection,
@@ -72,8 +72,13 @@ def test_request_timeout(
     kwargs: dict[str, Any],
     default: float,
 ) -> None:
-    assert connection(**kwargs).request_timeout == default
-    assert connection(request_timeout=2.5, **kwargs).request_timeout == 2.5
+    key = (
+        "timeout"
+        if connection is ollama_chat_model.OllamaChatModelConnection
+        else "request_timeout"
+    )
+    assert getattr(connection(**kwargs), key) == default
+    assert getattr(connection(**{key: 2.5}, **kwargs), key) == 2.5
     # None disables timeouts in HTTP clients, so only omission selects the default.
-    with pytest.raises(ValidationError, match="request_timeout"):
-        connection(request_timeout=None, **kwargs)
+    with pytest.raises(ValidationError, match=key):
+        connection(**{key: None}, **kwargs)

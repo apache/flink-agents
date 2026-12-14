@@ -191,7 +191,8 @@ class DecisionRoutingRecoveryTest {
     }
 
     private BaseChatModelSetup chatModel() {
-        return new BaseChatModelSetup(new ResourceDescriptor("fake", Map.of()), null) {
+        return new BaseChatModelSetup(
+                new ResourceDescriptor("fake", Map.of("connection", "test")), null) {
             @Override
             public Map<String, Object> getParameters() {
                 return Map.of();

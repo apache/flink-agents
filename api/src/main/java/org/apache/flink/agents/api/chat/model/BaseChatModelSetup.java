@@ -18,7 +18,6 @@
 
 package org.apache.flink.agents.api.chat.model;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.agents.OutputSchema;
 import org.apache.flink.agents.api.chat.messages.ChatMessage;
 import org.apache.flink.agents.api.chat.messages.ChatResult;
@@ -38,7 +37,6 @@ import org.apache.flink.util.Preconditions;
 import javax.annotation.Nullable;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -51,8 +49,7 @@ public abstract class BaseChatModelSetup extends Resource {
     private static final Set<String> TOOL_ONLY_PARAMS =
             Set.of("tool_choice", "tool_choice_option", "parallel_tool_calls");
 
-    /** Used to re-type the {@code skills_sources} marker on read (see below). */
-    private static final ObjectMapper SKILL_SOURCES_MAPPER = new ObjectMapper();
+    private static final String SKILLS_SOURCES_ARGUMENT = "skills_sources";
 
     protected final String connectionName;
     protected String model;
@@ -67,37 +64,61 @@ public abstract class BaseChatModelSetup extends Resource {
 
     @Nullable protected BaseChatModelConnection connection;
     protected final List<Tool> tools = new ArrayList<>();
-    protected final ResourceDescriptor descriptor;
+    private final List<SkillSourceSpec> skillsSources;
 
+    // TODO: Remove this entry point after provider and cross-language subclasses migrate to
+    // parsed configurations.
     public BaseChatModelSetup(ResourceDescriptor descriptor, ResourceContext resourceContext) {
-        super(descriptor, resourceContext);
-        this.descriptor = descriptor;
-        this.connectionName = descriptor.getArgument("connection");
-        this.model = descriptor.getArgument("model");
-        if (this.model != null && this.model.isBlank()) {
+        this(descriptor, resourceContext, extractCommonConfiguration(descriptor));
+        Object value = descriptor.getInitialArguments().get("model");
+        if (value != null && !(value instanceof String)) {
+            throw new IllegalArgumentException("model: expected a string");
+        }
+        this.model = (String) value;
+        if (model != null && model.isBlank()) {
             throw new IllegalArgumentException("Chat model setup model must not be blank.");
         }
-        this.prompt = descriptor.getArgument("prompt");
-        List<String> configuredTools = descriptor.getArgument("tools");
-        if (configuredTools != null) {
-            this.toolNames.addAll(configuredTools);
+    }
+
+    /** Parse shared options without interpreting the provider's model declaration. */
+    protected static BaseChatModelSetupConfiguration extractCommonConfiguration(
+            ResourceDescriptor descriptor) {
+        return BaseChatModelSetupConfiguration.extractCommonConfiguration(
+                descriptor.getInitialArguments());
+    }
+
+    /** Exclude the internal ReActAgent marker from strict provider option parsing. */
+    protected static Map<String, Object> configurationArguments(ResourceDescriptor descriptor) {
+        Map<String, Object> arguments = descriptor.getInitialArguments();
+        if (!arguments.containsKey(SKILLS_SOURCES_ARGUMENT)) {
+            return arguments;
         }
-        List<String> declaredSubagents = descriptor.getArgument("subagents");
+        Map<String, Object> options = new HashMap<>(arguments);
+        options.remove(SKILLS_SOURCES_ARGUMENT);
+        return options;
+    }
+
+    /** Initialize common setup state from an already parsed provider configuration. */
+    protected BaseChatModelSetup(
+            ResourceDescriptor descriptor,
+            ResourceContext resourceContext,
+            BaseChatModelSetupConfiguration configuration) {
+        this.resourceContext = resourceContext;
+        this.skillsSources = toSkillSourceSpecs(descriptor.getArgument(SKILLS_SOURCES_ARGUMENT));
+        this.connectionName = configuration.get(BaseChatModelSetupConfiguration.CONNECTION);
+        this.prompt = configuration.get(BaseChatModelSetupConfiguration.PROMPT);
+        this.toolNames.addAll(configuration.get(BaseChatModelSetupConfiguration.TOOLS));
         this.subagentNames =
-                declaredSubagents == null ? new ArrayList<>() : new ArrayList<>(declaredSubagents);
-        this.skills = descriptor.getArgument("skills");
-        List<String> declaredCommands = descriptor.getArgument("allowed_commands");
+                new ArrayList<>(configuration.get(BaseChatModelSetupConfiguration.SUBAGENTS));
+        this.skills = configuration.get(BaseChatModelSetupConfiguration.SKILLS);
         this.allowedCommands =
-                declaredCommands == null ? new ArrayList<>() : new ArrayList<>(declaredCommands);
-        List<String> declaredScriptDirs = descriptor.getArgument("allowed_script_dirs");
+                new ArrayList<>(
+                        configuration.get(BaseChatModelSetupConfiguration.ALLOWED_COMMANDS));
         this.allowedScriptDirs =
-                declaredScriptDirs == null
-                        ? new ArrayList<>()
-                        : new ArrayList<>(declaredScriptDirs);
+                new ArrayList<>(
+                        configuration.get(BaseChatModelSetupConfiguration.ALLOWED_SCRIPT_DIRS));
         this.structuredOutputStrategy =
-                StructuredOutputStrategy.fromArgument(
-                        descriptor.getArgument("structured_output_strategy"),
-                        StructuredOutputStrategy.AUTO);
+                configuration.get(BaseChatModelSetupConfiguration.STRUCTURED_OUTPUT_STRATEGY);
     }
 
     /**
@@ -162,8 +183,6 @@ public abstract class BaseChatModelSetup extends Resource {
      * setup computed — with no bridge round trip.
      */
     protected void resolveSkillsFromSources() throws Exception {
-        List<SkillSourceSpec> skillsSources =
-                toSkillSourceSpecs(descriptor.getArgument("skills_sources"));
         if (skillsSources.isEmpty()) {
             return;
         }
@@ -176,27 +195,41 @@ public abstract class BaseChatModelSetup extends Resource {
         this.skills = new ArrayList<>(merged);
     }
 
-    /**
-     * Re-type the {@code skills_sources} descriptor argument into {@link SkillSourceSpec} entries.
-     *
-     * <p>The marker is written as a {@code List<SkillSourceSpec>} at plan time, but it travels
-     * inside {@link ResourceDescriptor#getInitialArguments()} — a {@code Map<String, Object>} — so
-     * its element type is erased. An {@code AgentPlan} Java-serialization round trip re-reads the
-     * plan through Jackson, which leaves plain maps in the list; casting that list back to {@code
-     * List<SkillSourceSpec>} then fails with a {@link ClassCastException}. Re-typing each element
-     * at the read point keeps the marker usable across serialization boundaries.
-     */
+    /** A plan JSON round trip turns the descriptor's SkillSourceSpec entries into maps. */
     private static List<SkillSourceSpec> toSkillSourceSpecs(@Nullable Object raw) {
+        if (raw == null) {
+            return List.of();
+        }
         if (!(raw instanceof List)) {
-            return Collections.emptyList();
+            throw new IllegalArgumentException("skills_sources: expected a list");
         }
         List<SkillSourceSpec> specs = new ArrayList<>();
-        for (Object element : (List<?>) raw) {
-            if (element instanceof SkillSourceSpec) {
-                specs.add((SkillSourceSpec) element);
-            } else if (element != null) {
-                specs.add(SKILL_SOURCES_MAPPER.convertValue(element, SkillSourceSpec.class));
+        for (Object entry : (List<?>) raw) {
+            if (entry instanceof SkillSourceSpec) {
+                specs.add((SkillSourceSpec) entry);
+                continue;
             }
+            String location = "skills_sources[" + specs.size() + "]";
+            if (!(entry instanceof Map)) {
+                throw new IllegalArgumentException(location + ": expected a skill source");
+            }
+            Map<?, ?> source = (Map<?, ?>) entry;
+            Object scheme = source.get("scheme");
+            if (!(scheme instanceof String)) {
+                throw new IllegalArgumentException(location + ".scheme: expected a string");
+            }
+            Object params = source.containsKey("params") ? source.get("params") : Map.of();
+            if (!(params instanceof Map)) {
+                throw new IllegalArgumentException(location + ".params: expected a map");
+            }
+            Map<String, String> values = new HashMap<>();
+            for (Map.Entry<?, ?> param : ((Map<?, ?>) params).entrySet()) {
+                if (!(param.getKey() instanceof String) || !(param.getValue() instanceof String)) {
+                    throw new IllegalArgumentException(location + ".params: expected strings");
+                }
+                values.put((String) param.getKey(), (String) param.getValue());
+            }
+            specs.add(new SkillSourceSpec((String) scheme, values));
         }
         return specs;
     }

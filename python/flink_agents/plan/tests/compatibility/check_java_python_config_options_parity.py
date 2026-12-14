@@ -60,6 +60,8 @@ _JAVA_PRIMITIVE_TYPE_TO_PYTHON: dict[str, type] = {
     "java.lang.Double": float,
     "java.time.Duration": timedelta,
     "java.util.List": list,
+    "java.util.Map": dict,
+    "java.lang.Object": object,
 }
 
 _JAVA_TTL_ENUM_TO_PYTHON: dict[str, type[Enum]] = {
@@ -142,6 +144,8 @@ def normalize_java_default(
 
     if python_config_type is list:
         return [_normalize_java_collection(item) for item in java_default]
+    if python_config_type is dict:
+        return _normalize_java_collection(java_default)
 
     # A negative Duration is a negative second count plus a non-negative
     # nano-of-second; ``-1 ms`` is -1s + 999_000_000ns. timedelta normalizes
@@ -590,7 +594,9 @@ def main() -> None:
     assert_options_class_matches_java(SkillOptions, java_skill_options, jvm)
     assert_options_class_matches_java(
         ShortTermMemoryOptions,
-        class_loader.loadClass("org.apache.flink.agents.api.memory.ShortTermMemoryOptions"),
+        class_loader.loadClass(
+            "org.apache.flink.agents.api.memory.ShortTermMemoryOptions"
+        ),
         jvm,
     )
     for java_enum_name, python_enum in _JAVA_TTL_ENUM_TO_PYTHON.items():

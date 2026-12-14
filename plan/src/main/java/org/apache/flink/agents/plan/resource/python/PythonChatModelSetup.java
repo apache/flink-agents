@@ -54,7 +54,7 @@ public class PythonChatModelSetup extends BaseChatModelSetup implements PythonRe
             PyObject chatModelSetup,
             ResourceDescriptor descriptor,
             ResourceContext resourceContext) {
-        super(descriptor, resourceContext);
+        super(descriptor, resourceContext, extractCommonConfiguration(descriptor));
         this.chatModelSetup = chatModelSetup;
         this.adapter = adapter;
     }
@@ -62,9 +62,7 @@ public class PythonChatModelSetup extends BaseChatModelSetup implements PythonRe
     @Override
     public void open() throws Exception {
         this.adapter.callMethod(chatModelSetup, "open", Collections.emptyMap());
-        if (model == null) {
-            model = (String) adapter.invoke("python_java_utils.get_model_name", chatModelSetup);
-        }
+        model = (String) adapter.invoke("python_java_utils.get_model_name", chatModelSetup);
         resolveSkillsFromSources();
     }
 

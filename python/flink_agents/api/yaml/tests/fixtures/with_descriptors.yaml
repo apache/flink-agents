@@ -11,4 +11,4 @@ agents:
       - name: ollama_conn
         clazz: ollama
         host: http://localhost:11434
-        request_timeout: 30
+        timeout: 30

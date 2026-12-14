@@ -52,7 +52,7 @@ class MultimodalChatAgent(Agent):
         return ResourceDescriptor(
             clazz=ResourceName.ChatModel.OLLAMA_CONNECTION,
             host="http://localhost:11434",
-            request_timeout=240.0,
+            timeout=240.0,
         )
 
     @chat_model_setup

@@ -41,9 +41,7 @@ test_model = os.environ.get("OLLAMA_CHAT_MODEL", "qwen3:1.7b")
 @pytest.mark.integration
 def test_ollama_chat() -> None:
     require_ollama_model(test_model)
-    server = OllamaChatModelConnection(
-        host="http://localhost:11434", request_timeout=120.0
-    )
+    server = OllamaChatModelConnection(host="http://localhost:11434", timeout=120.0)
     response = server.chat(
         [ChatMessage.of(MessageRole.USER, "Hello!")], model=test_model
     )
@@ -76,9 +74,7 @@ def get_tool(name: str, type: ResourceType) -> FunctionTool:
 @pytest.mark.integration
 def test_ollama_chat_with_tools() -> None:
     require_ollama_model(test_model)
-    connection = OllamaChatModelConnection(
-        host="http://localhost:11434", request_timeout=120.0
-    )
+    connection = OllamaChatModelConnection(host="http://localhost:11434", timeout=120.0)
 
     def get_resource(name: str, type: ResourceType) -> Resource:
         if type == ResourceType.TOOL:
@@ -129,9 +125,7 @@ def test_ollama_chat_with_output_schema() -> None:
     are not; asserting the values would depend on the model's accuracy.
     """
     require_ollama_model(test_model)
-    server = OllamaChatModelConnection(
-        host="http://localhost:11434", request_timeout=120.0
-    )
+    server = OllamaChatModelConnection(host="http://localhost:11434", timeout=120.0)
 
     response = server.chat(
         [
@@ -155,9 +149,16 @@ def test_ollama_chat_with_output_schema() -> None:
 
 def test_model_field_roundtrip() -> None:
     """Verify `model` is preserved through pydantic dump/validate round-trip."""
-    setup = OllamaChatModelSetup(connection="conn", model="test-model")
+    setup = OllamaChatModelSetup(
+        connection="conn",
+        model="original",
+        think=True,
+        additional_kwargs={"model": "effective", "think": None, "seed": 42},
+    )
     restored = OllamaChatModelSetup.model_validate(setup.model_dump())
-    assert restored.model == "test-model"
+    assert restored.model == "effective"
+    assert restored.additional_kwargs == {"seed": 42}
+    assert restored.model_kwargs == setup.model_kwargs
 
 
 def test_extract_think_tags() -> None:

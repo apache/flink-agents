@@ -102,7 +102,7 @@ public class ReActAgentTest {
                         ResourceDescriptor.Builder.newBuilder(
                                         RecordingOllamaChatModelConnection.class.getName())
                                 .addInitialArgument("host", "http://localhost:11434")
-                                .addInitialArgument("request_timeout", 240)
+                                .addInitialArgument("timeout", 240)
                                 .build())
                 .addResource(
                         "getStock",

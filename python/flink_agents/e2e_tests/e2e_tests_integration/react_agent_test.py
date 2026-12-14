@@ -69,7 +69,7 @@ def inventory_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         ResourceDescriptor(
             clazz=f"{connection.__module__}.{connection.__name__}",
             host="http://localhost:11434",
-            request_timeout=240.0,
+            timeout=240.0,
             record_file=str(tmp_path / "ollama_requests.jsonl"),
         ),
     )
@@ -90,6 +90,8 @@ def _inventory_agent(output_schema: RowTypeInfo | type[StockResult]) -> ReActAge
             connection="ollama",
             model=OLLAMA_MODEL,
             think=False,
+            keep_alive="5m",
+            additional_kwargs={"seed": 42},
             tools=["get_stock"],
         ),
         prompt=Prompt.from_messages(

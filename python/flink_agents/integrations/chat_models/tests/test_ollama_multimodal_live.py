@@ -62,9 +62,7 @@ def _red_square_png() -> str:
 def test_image() -> None:
     """A base64 image is accepted."""
     require_ollama_model(VISION_MODEL)
-    connection = OllamaChatModelConnection(
-        host="http://localhost:11434", request_timeout=120.0
-    )
+    connection = OllamaChatModelConnection(host="http://localhost:11434", timeout=120.0)
     response = connection.chat(
         [
             ChatMessage.user(
