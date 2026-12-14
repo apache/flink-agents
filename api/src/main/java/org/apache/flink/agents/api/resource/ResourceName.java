@@ -18,6 +18,8 @@
 
 package org.apache.flink.agents.api.resource;
 
+import org.apache.flink.agents.api.annotation.Experimental;
+
 /**
  * Hierarchical resource class names for pointing a resource implementation in {@link
  * ResourceDescriptor}.
@@ -100,6 +102,11 @@ public final class ResourceName {
                 "org.apache.flink.agents.integrations.chatmodels.watsonx.WatsonxChatModelConnection";
         public static final String WATSONX_SETUP =
                 "org.apache.flink.agents.integrations.chatmodels.watsonx.WatsonxChatModelSetup";
+
+        // Deployment routing (failover across connections that serve the same model)
+        @Experimental(inProgress = true)
+        public static final String DEPLOYMENT_ROUTING_CONNECTION =
+                "org.apache.flink.agents.integrations.chatmodels.deploymentrouting.DeploymentRoutingChatModelConnection";
 
         /** Python implementations of ChatModel. */
         public static final class Python {

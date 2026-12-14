@@ -97,6 +97,8 @@ public final class Aliases {
         chatConnJava.put("bedrock", ResourceName.ChatModel.BEDROCK_CONNECTION);
         chatConnJava.put("vllm", ResourceName.ChatModel.VLLM_CONNECTION);
         chatConnJava.put("watsonx", ResourceName.ChatModel.WATSONX_CONNECTION);
+        chatConnJava.put(
+                "deployment_routing", ResourceName.ChatModel.DEPLOYMENT_ROUTING_CONNECTION);
         Map<String, String> chatConnPython = new HashMap<>();
         chatConnPython.put("ollama", ResourceName.ChatModel.Python.OLLAMA_CONNECTION);
         chatConnPython.put("openai", ResourceName.ChatModel.Python.OPENAI_COMPLETIONS_CONNECTION);

@@ -34,6 +34,7 @@ under the License.
         <module>anthropic</module>
         <module>bedrock</module>
         <module>common</module>
+        <module>deployment-routing</module>
         <module>gemini</module>
         <module>ollama</module>
         <module>openai</module>

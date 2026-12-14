@@ -46,6 +46,10 @@ Provider implementations have different options and capabilities. Install the
 selected implementation's dependencies in the job environment; declaring a
 Resource does not install a provider or download a model.
 
+To use several deployments of one model through a single connection, with
+failover between them, see
+[Deployment Routing]({{< ref "docs/development/calling-llms/chat-models/deployment_routing" >}}).
+
 ## Configuring Chat Models
 
 Register a connection and a setup using the methods described in

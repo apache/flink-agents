@@ -211,7 +211,7 @@ public class AzureOpenAIChatModelConnection extends BaseChatModelConnection {
     }
 
     @Override
-    protected NativeStructuredOutputSupport supportsNativeStructuredOutput(
+    public NativeStructuredOutputSupport supportsNativeStructuredOutput(
             Object outputSchema, List<Tool> tools, Map<String, Object> modelParams) {
         if (!canApplyNativeStructuredOutput(outputSchema, tools, modelParams)) {
             return NativeStructuredOutputSupport.INFEASIBLE;

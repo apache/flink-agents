@@ -751,6 +751,7 @@ Common chat-model aliases:
 | `dashscope`          | Alibaba Cloud Model Studio (DashScope, Python) | —                           |
 | `vllm`               | vLLM (Python)               | vLLM (Java)                 |
 | `watsonx`            | IBM watsonx.ai (Python)     | IBM watsonx.ai (Java)       |
+| `deployment_routing` | —                           | [Deployment routing]({{< ref "docs/development/calling-llms/chat-models/deployment_routing" >}}) (`chat_model_connections` only, YAML loaded from a Java job) |
 
 Decision-model aliases (apply to both `decision_model_connections` and `decision_model_setups`):
 

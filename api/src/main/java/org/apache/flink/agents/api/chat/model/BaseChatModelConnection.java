@@ -73,12 +73,15 @@ public abstract class BaseChatModelConnection extends Resource {
      * <p>Null inputs are accepted without raising, and the parameters are read without being
      * consumed, so that the same map still builds the request the answer was about.
      *
+     * <p>Public so that a connection that delegates to other connections can ask them. A setup asks
+     * through {@link BaseChatModelSetup#willApplyNativeStructuredOutput(Object)}.
+     *
      * @param outputSchema the schema the request would carry, or null for an unconstrained request
      * @param tools the tools the request would bind, may be null or empty for none
      * @param modelParams the parameters the request would be built from, may be null
      * @return the connection's support for applying {@code outputSchema} natively
      */
-    protected NativeStructuredOutputSupport supportsNativeStructuredOutput(
+    public NativeStructuredOutputSupport supportsNativeStructuredOutput(
             @Nullable Object outputSchema,
             @Nullable List<Tool> tools,
             @Nullable Map<String, Object> modelParams) {

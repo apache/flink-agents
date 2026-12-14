@@ -173,7 +173,7 @@ public class AnthropicChatModelConnection extends BaseChatModelConnection {
             Set.of("claude-opus-4-5", "claude-sonnet-4-5", "claude-haiku-4-5");
 
     @Override
-    protected NativeStructuredOutputSupport supportsNativeStructuredOutput(
+    public NativeStructuredOutputSupport supportsNativeStructuredOutput(
             Object outputSchema,
             List<org.apache.flink.agents.api.tools.Tool> tools,
             Map<String, Object> modelParams) {

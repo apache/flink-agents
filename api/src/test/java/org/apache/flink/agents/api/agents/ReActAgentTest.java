@@ -447,7 +447,7 @@ public class ReActAgentTest {
         }
 
         @Override
-        protected NativeStructuredOutputSupport supportsNativeStructuredOutput(
+        public NativeStructuredOutputSupport supportsNativeStructuredOutput(
                 @Nullable Object outputSchema,
                 @Nullable List<Tool> tools,
                 @Nullable Map<String, Object> modelParams) {

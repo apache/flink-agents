@@ -166,7 +166,7 @@ public class OpenAICompletionsConnection extends BaseChatModelConnection {
             Set.of("gpt-4o", "gpt-4o-2024-08-06", "gpt-4o-2024-11-20", "o1", "o1-2024-12-17");
 
     @Override
-    protected NativeStructuredOutputSupport supportsNativeStructuredOutput(
+    public NativeStructuredOutputSupport supportsNativeStructuredOutput(
             Object outputSchema, List<Tool> tools, Map<String, Object> modelParams) {
         if (!canApplyNativeStructuredOutput(outputSchema, tools, modelParams)) {
             return NativeStructuredOutputSupport.INFEASIBLE;
