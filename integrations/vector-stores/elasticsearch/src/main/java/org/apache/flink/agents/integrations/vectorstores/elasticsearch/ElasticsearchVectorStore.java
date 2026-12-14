@@ -336,8 +336,9 @@ public class ElasticsearchVectorStore extends BaseVectorStore
     /**
      * Retrieve documents from the vector store.
      *
-     * <p>When {@code ids} is non-empty, documents are retrieved directly by ID and the filter,
-     * limit, offset, and {@code filter_query} arguments are not applied.
+     * <p>When {@code ids} is non-null, documents are retrieved directly by ID and the filter,
+     * limit, offset, and {@code filter_query} arguments are not applied. An empty ID list returns
+     * no documents.
      *
      * <p>Otherwise, {@code filters} provides equality-only matching against document metadata. Each
      * entry is translated to an Elasticsearch {@code term} query on {@code
@@ -371,9 +372,12 @@ public class ElasticsearchVectorStore extends BaseVectorStore
             @Nullable Integer limit,
             Map<String, Object> extraArgs)
             throws IOException {
+        if (ids != null && ids.isEmpty()) {
+            return List.of();
+        }
         String index = collection == null ? this.index : collection;
 
-        if (ids != null && !ids.isEmpty()) {
+        if (ids != null) {
             // Get specific documents by IDs
             return getDocumentsByIds(index, ids);
         } else {
@@ -389,8 +393,8 @@ public class ElasticsearchVectorStore extends BaseVectorStore
     /**
      * Delete documents from the vector store.
      *
-     * <p>When {@code ids} is non-empty, documents are deleted directly by ID and {@code filters}
-     * and {@code filter_query} are not applied.
+     * <p>When {@code ids} is non-null, documents are deleted directly by ID and {@code filters} and
+     * {@code filter_query} are not applied. An empty ID list deletes nothing.
      *
      * <p>Otherwise, {@code filters} provides equality-only matching against document metadata. Each
      * entry is translated to an Elasticsearch {@code term} query on {@code
@@ -413,9 +417,12 @@ public class ElasticsearchVectorStore extends BaseVectorStore
             @Nullable Map<String, Object> filters,
             Map<String, Object> extraArgs)
             throws IOException {
+        if (ids != null && ids.isEmpty()) {
+            return;
+        }
         String index = collection == null ? this.index : collection;
 
-        if (ids != null && !ids.isEmpty()) {
+        if (ids != null) {
             // Delete specific documents by IDs
             deleteDocumentsByIds(index, ids);
         } else {

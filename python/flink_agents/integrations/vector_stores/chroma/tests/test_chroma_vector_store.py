@@ -201,6 +201,21 @@ def test_collection_management() -> None:
 
 
 @pytest.mark.skipif(not chromadb_available, reason="ChromaDB is not available")
+@pytest.mark.parametrize("filters", [None, {"category": "b"}])
+def test_empty_ids_match_nothing(tmp_path, filters: Dict[str, Any] | None) -> None:
+    vs = ChromaVectorStore(embedding_model="unused", persist_directory=str(tmp_path))
+    vs.add(
+        Document(
+            id="doc1", content="alpha", metadata={"category": "b"}, embedding=[1.0]
+        )
+    )
+
+    assert vs.get(ids=[], filters=filters, limit=1) == []
+    vs.delete(ids=[], filters=filters)
+    assert [doc.id for doc in vs.get()] == ["doc1"]
+
+
+@pytest.mark.skipif(not chromadb_available, reason="ChromaDB is not available")
 def test_document_management() -> None:
     """Test ChromaDB vector store with embedding model integration."""
     embedding_model = MockEmbeddingModel(name="mock_embeddings")

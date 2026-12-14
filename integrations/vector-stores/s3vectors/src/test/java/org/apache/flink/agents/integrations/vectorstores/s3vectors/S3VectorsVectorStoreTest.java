@@ -36,6 +36,8 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.Mockito;
+import software.amazon.awssdk.services.s3vectors.S3VectorsClient;
+import software.amazon.awssdk.services.s3vectors.S3VectorsClientBuilder;
 import software.amazon.awssdk.services.s3vectors.model.QueryOutputVector;
 import software.amazon.awssdk.services.s3vectors.model.QueryVectorsResponse;
 
@@ -71,19 +73,46 @@ public class S3VectorsVectorStoreTest {
         assertThat(store).isInstanceOf(BaseVectorStore.class);
     }
 
-    @Test
-    @DisplayName("getStoreKwargs returns bucket and index")
-    void testStoreKwargs() {
+    private static S3VectorsVectorStore createStore() {
         ResourceDescriptor desc =
                 ResourceDescriptor.Builder.newBuilder(S3VectorsVectorStore.class.getName())
                         .addInitialArgument("embedding_model", "emb")
                         .addInitialArgument("vector_bucket", "test-bucket")
                         .addInitialArgument("vector_index", "test-index")
                         .build();
-        S3VectorsVectorStore store = new S3VectorsVectorStore(desc, NOOP);
-        Map<String, Object> kwargs = store.getStoreKwargs();
+        return new S3VectorsVectorStore(desc, NOOP);
+    }
+
+    @Test
+    @DisplayName("getStoreKwargs returns bucket and index")
+    void testStoreKwargs() {
+        Map<String, Object> kwargs = createStore().getStoreKwargs();
         assertThat(kwargs).containsEntry("vector_bucket", "test-bucket");
         assertThat(kwargs).containsEntry("vector_index", "test-index");
+    }
+
+    @Test
+    void testEmptyAndNullIds() throws Exception {
+        S3VectorsClient client = Mockito.mock(S3VectorsClient.class);
+        S3VectorsClientBuilder builder =
+                Mockito.mock(S3VectorsClientBuilder.class, Mockito.RETURNS_SELF);
+        Mockito.when(builder.build()).thenReturn(client);
+        try (var factory = Mockito.mockStatic(S3VectorsClient.class)) {
+            factory.when(S3VectorsClient::builder).thenReturn(builder);
+            S3VectorsVectorStore store = createStore();
+            Map<String, Object> filters = Map.of("src", "web");
+
+            assertThat(store.getByIds(List.of())).isEmpty();
+            assertThat(store.get(List.of(), "docs", filters, 1, Map.of())).isEmpty();
+            store.deleteByIds(List.of());
+            store.delete(List.of(), "docs", filters, Map.of());
+
+            Assertions.assertThrows(
+                    UnsupportedOperationException.class, () -> store.getByFilters(filters));
+            Assertions.assertThrows(
+                    UnsupportedOperationException.class, () -> store.deleteByFilters(filters));
+            Mockito.verifyNoInteractions(client);
+        }
     }
 
     @ParameterizedTest

@@ -305,9 +305,12 @@ public class OpenSearchVectorStore extends BaseVectorStore
             @Nullable Integer limit,
             Map<String, Object> extraArgs)
             throws IOException {
+        if (ids != null && ids.isEmpty()) {
+            return List.of();
+        }
         String idx = collection != null ? sanitizeIndexName(collection) : this.index;
         ObjectNode body = MAPPER.createObjectNode();
-        if (ids != null && !ids.isEmpty()) {
+        if (ids != null) {
             ArrayNode idsArray = body.putObject("query").putObject("ids").putArray("values");
             ids.forEach(idsArray::add);
             body.put("size", ids.size());
@@ -336,9 +339,12 @@ public class OpenSearchVectorStore extends BaseVectorStore
             @Nullable Map<String, Object> filters,
             Map<String, Object> extraArgs)
             throws IOException {
+        if (ids != null && ids.isEmpty()) {
+            return;
+        }
         String idx = collection != null ? sanitizeIndexName(collection) : this.index;
         ObjectNode body = MAPPER.createObjectNode();
-        if (ids != null && !ids.isEmpty()) {
+        if (ids != null) {
             ArrayNode idsArray = body.putObject("query").putObject("ids").putArray("values");
             ids.forEach(idsArray::add);
         } else {

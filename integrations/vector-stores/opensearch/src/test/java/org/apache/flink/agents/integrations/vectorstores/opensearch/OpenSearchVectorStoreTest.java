@@ -36,6 +36,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.mockito.Mockito;
+import software.amazon.awssdk.http.SdkHttpClient;
+import software.amazon.awssdk.http.apache.ApacheHttpClient;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -76,11 +78,14 @@ public class OpenSearchVectorStoreTest {
     @Test
     @DisplayName("Constructor creates store with basic auth")
     void testConstructorBasicAuth() {
+        assertThat(createBasicAuthStore()).isInstanceOf(BaseVectorStore.class);
+    }
+
+    private static OpenSearchVectorStore createBasicAuthStore() {
         ResourceDescriptor desc =
                 ResourceDescriptor.Builder.newBuilder(OpenSearchVectorStore.class.getName())
                         .addInitialArgument("embedding_model", "emb")
-                        .addInitialArgument(
-                                "endpoint", "https://my-domain.us-east-1.es.amazonaws.com")
+                        .addInitialArgument("endpoint", "https://opensearch.invalid")
                         .addInitialArgument("index", "test-index")
                         .addInitialArgument("region", "us-east-1")
                         .addInitialArgument("service_type", "domain")
@@ -88,8 +93,31 @@ public class OpenSearchVectorStoreTest {
                         .addInitialArgument("username", "admin")
                         .addInitialArgument("password", "password")
                         .build();
-        OpenSearchVectorStore store = new OpenSearchVectorStore(desc, NOOP);
-        assertThat(store).isInstanceOf(BaseVectorStore.class);
+        return new OpenSearchVectorStore(desc, NOOP);
+    }
+
+    @Test
+    @DisplayName("Empty IDs skip reads and deletes even with filters")
+    void testEmptyIdsSkipOpenSearch() throws Exception {
+        SdkHttpClient client = Mockito.mock(SdkHttpClient.class);
+        Mockito.when(client.prepareRequest(Mockito.any()))
+                .thenAnswer(inv -> Assertions.fail("Unexpected OpenSearch request for empty IDs"));
+        OpenSearchVectorStore store;
+        try (var factory = Mockito.mockStatic(ApacheHttpClient.class)) {
+            factory.when(ApacheHttpClient::create).thenReturn(client);
+            store = createBasicAuthStore();
+        }
+
+        try {
+            Map<String, Object> filters = Map.of("src", "web");
+            Assertions.assertAll(
+                    () -> assertThat(store.getByIds(List.of())).isEmpty(),
+                    () -> assertThat(store.get(List.of(), "docs", filters, 1, Map.of())).isEmpty(),
+                    () -> store.deleteByIds(List.of()),
+                    () -> store.delete(List.of(), "docs", filters, Map.of()));
+        } finally {
+            store.close();
+        }
     }
 
     @Test
