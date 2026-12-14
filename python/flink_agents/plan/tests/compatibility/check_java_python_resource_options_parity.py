@@ -22,11 +22,18 @@ from typing import Any
 
 from flink_agents.api.chat_models.chat_model import BaseChatModelSetupConfiguration
 from flink_agents.api.configuration import ConfigOption, NumericRange
+from flink_agents.api.embedding_models.embedding_model import (
+    BaseEmbeddingModelSetupConfiguration,
+)
 from flink_agents.api.resource import ResourceName
 from flink_agents.api.resource_option import ResourceOption
 from flink_agents.integrations.chat_models.ollama_chat_model import (
     OllamaConnectionConfiguration,
     OllamaSetupConfiguration,
+)
+from flink_agents.integrations.embedding_models.local.ollama_embedding_model import (
+    OllamaEmbeddingConnectionConfiguration,
+    OllamaEmbeddingSetupConfiguration,
 )
 from flink_agents.plan.tests.compatibility.check_java_python_config_options_parity import (
     assert_python_option_matches_java,
@@ -74,6 +81,7 @@ def main() -> None:
     jars = [
         *root.glob("api/target/flink-agents-api-*.jar"),
         *root.glob("integrations/chat-models/ollama/target/flink-agents-*.jar"),
+        *root.glob("integrations/embedding-models/ollama/target/flink-agents-*.jar"),
     ]
     add_jars_to_context_class_loader([jar.as_uri() for jar in jars])
     jvm = get_gateway().jvm
@@ -119,6 +127,56 @@ def main() -> None:
             },
         },
     )
+
+    _assert_ollama_embedding_options_match_java(class_loader, jvm)
+
+
+def _assert_ollama_embedding_options_match_java(class_loader: Any, jvm: Any) -> None:
+    """Compare the shared embedding setup and the Ollama embedding declarations."""
+    java_package = "org.apache.flink.agents.integrations.embeddingmodels.ollama"
+    assert_resource_options_match_java(
+        BaseEmbeddingModelSetupConfiguration,
+        class_loader.loadClass(
+            "org.apache.flink.agents.api.embedding.model."
+            "BaseEmbeddingModelSetupConfiguration"
+        ),
+        jvm,
+        {},
+    )
+    for python_configuration, resource_name, java_resource_name, differences in (
+        (
+            OllamaEmbeddingConnectionConfiguration,
+            ResourceName.EmbeddingModel.OLLAMA_CONNECTION,
+            ResourceName.EmbeddingModel.Java.OLLAMA_CONNECTION,
+            {
+                "TIMEOUT": {
+                    "config_type": (float, int),
+                    "default": (60.0, 60),
+                    "constraint": (
+                        NumericRange.open_closed(0.0, 86_400.0),
+                        NumericRange.open_closed(0, 86_400),
+                    ),
+                },
+            },
+        ),
+        (
+            OllamaEmbeddingSetupConfiguration,
+            ResourceName.EmbeddingModel.OLLAMA_SETUP,
+            ResourceName.EmbeddingModel.Java.OLLAMA_SETUP,
+            {},
+        ),
+    ):
+        java_configuration = class_loader.loadClass(
+            f"{java_package}.{python_configuration.__name__}"
+        )
+        assert resource_name == python_configuration.RESOURCE_NAME
+        assert (
+            java_configuration.getDeclaredField("RESOURCE_NAME").get(None)
+            == java_resource_name
+        )
+        assert_resource_options_match_java(
+            python_configuration, java_configuration, jvm, differences
+        )
 
 
 if __name__ == "__main__":

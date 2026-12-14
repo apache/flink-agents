@@ -245,22 +245,25 @@ Ollama provides local embedding models that run on your machine, offering privac
 
 {{< tab "Python" >}}
 
-| Parameter         | Type  | Default                    | Description                     |
-|-------------------|-------|----------------------------|---------------------------------|
-| `base_url`        | str   | `"http://localhost:11434"` | Ollama server URL               |
-| `request_timeout` | float | `30.0`                     | HTTP request timeout in seconds |
+| Parameter         | Type  | Default  | Description                                                                         |
+|-------------------|-------|----------|-------------------------------------------------------------------------------------|
+| `host`            | str   | Required | http or https URL of the Ollama server, including the scheme, such as `"http://localhost:11434"`; a value without a scheme, such as `"localhost:11434"`, is rejected |
+| `timeout`         | float | `60.0`   | Request timeout in seconds; must be greater than 0 and at most 86400 (one day)     |
 
 {{< /tab >}}
 
 {{< tab "Java" >}}
 
-| Parameter | Type   | Default                    | Description                         |
-|-----------|--------|----------------------------|-------------------------------------|
-| `host`    | String | `"http://localhost:11434"` | Ollama server URL                   |
+| Parameter         | Type   | Default  | Description                                                                         |
+|-------------------|--------|----------|-------------------------------------------------------------------------------------|
+| `host`            | String | Required | http or https URL of the Ollama server, including the scheme, such as `"http://localhost:11434"`; a value without a scheme, such as `"localhost:11434"`, is rejected |
+| `timeout`         | long   | `60`     | Timeout in whole seconds for each request to the Ollama server, including pulling the model; must be greater than 0 and at most 86400 (one day) |
 
 {{< /tab >}}
 
 {{< /tabs >}}
+
+Unknown parameters are rejected when the connection is created.
 
 #### OllamaEmbeddingModelSetup Parameters
 
@@ -268,26 +271,31 @@ Ollama provides local embedding models that run on your machine, offering privac
 
 {{< tab "Python" >}}
 
-| Parameter           | Type      | Default  | Description                                     |
-|---------------------|-----------|----------|-------------------------------------------------|
-| `connection`        | str       | Required | Registered connection Resource name             |
-| `model`             | str       | `"nomic-embed-text"` | Embedding model name; omitted or `None` uses this setup default |
-| `truncate`          | bool      | `True`   | Whether to truncate text exceeding model limits |
-| `keep_alive`        | str/float | `"5m"`   | How long to keep model loaded in memory         |
-| `additional_kwargs` | dict      | `{}`     | Additional Ollama API parameters |
+| Parameter           | Type | Default              | Description |
+|---------------------|------|----------------------|-------------|
+| `connection`        | str  | Required             | Registered connection Resource name; must not be blank |
+| `model`             | str  | `"nomic-embed-text"` | Embedding model name; omitted or `None` uses this setup default |
+| `truncate`          | bool | `True`               | Whether Ollama truncates inputs that exceed the model's context length; if `False`, such inputs fail |
+| `keep_alive`        | str / float | None          | How long the model stays loaded after a request: an Ollama duration such as `"5m"` or `"-1m"`, or a finite number of seconds; omitted or `None` uses the Ollama server's default (5 minutes unless `OLLAMA_KEEP_ALIVE` is set). Blank strings are rejected |
+| `additional_kwargs` | dict | `{}`                 | Additional Ollama parameters sent with each request, such as `num_ctx`; entries named `model`, `truncate`, or `keep_alive` override the named parameters. Keys must be strings; `None` is rejected |
 
 {{< /tab >}}
 
 {{< tab "Java" >}}
 
-| Parameter           | Type   | Default  | Description                                                 |
-|---------------------|--------|----------|-------------------------------------------------------------|
-| `connection`        | String | Required | Registered connection Resource name                         |
-| `model`             | String | `"nomic-embed-text"` | Embedding model name; omitted or null uses this setup default |
+| Parameter           | Type    | Default              | Description |
+|---------------------|---------|----------------------|-------------|
+| `connection`        | String  | Required             | Registered connection Resource name; must not be blank |
+| `model`             | String  | `"nomic-embed-text"` | Embedding model name; omitted or null uses this setup default |
+| `truncate`          | boolean | `true`               | Whether Ollama truncates inputs that exceed the model's context length; if `false`, such inputs fail |
+| `keep_alive`        | String / Number | None         | How long the model stays loaded after a request: an Ollama duration such as `"5m"` or `"-1m"`, or a finite number of seconds, sent as a duration such as `"300s"`; omitted or null uses the Ollama server's default (5 minutes unless `OLLAMA_KEEP_ALIVE` is set). Blank strings are rejected |
+| `additional_kwargs` | Map     | `{}`                 | Additional Ollama parameters sent with each request, such as `num_ctx`; entries named `model`, `truncate`, or `keep_alive` override the named parameters. Keys must be strings; null is rejected |
 
 {{< /tab >}}
 
 {{< /tabs >}}
+
+Unknown parameters are rejected when the setup is created.
 
 #### Usage Example
 {{< tabs "Ollama Usage Example" >}}
@@ -302,8 +310,8 @@ class MyAgent(Agent):
     def ollama_connection() -> ResourceDescriptor:
         return ResourceDescriptor(
             clazz=ResourceName.EmbeddingModel.OLLAMA_CONNECTION,
-            base_url="http://localhost:11434",
-            request_timeout=30.0
+            host="http://localhost:11434",
+            timeout=60.0
         )
 
     @embedding_model_setup
@@ -330,6 +338,7 @@ public class MyAgent extends Agent {
         return ResourceDescriptor.Builder.newBuilder(
                         ResourceName.EmbeddingModel.OLLAMA_CONNECTION)
                 .addInitialArgument("host", "http://localhost:11434")
+                .addInitialArgument("timeout", 60)
                 .build();
     }
 
@@ -338,6 +347,8 @@ public class MyAgent extends Agent {
         return ResourceDescriptor.Builder.newBuilder(ResourceName.EmbeddingModel.OLLAMA_SETUP)
                 .addInitialArgument("connection", "ollamaConnection")
                 .addInitialArgument("model", "nomic-embed-text")
+                .addInitialArgument("truncate", true)
+                .addInitialArgument("keep_alive", "5m")
                 .build();
     }
     

@@ -48,7 +48,10 @@ def main() -> None:
     agents_env.add_resource(
         "ollama_embedding_connection",
         ResourceType.EMBEDDING_MODEL_CONNECTION,
-        ResourceDescriptor(clazz=ResourceName.EmbeddingModel.OLLAMA_CONNECTION),
+        ResourceDescriptor(
+            clazz=ResourceName.EmbeddingModel.OLLAMA_CONNECTION,
+            host="http://localhost:11434",
+        ),
     ).add_resource(
         "text_embedder",
         ResourceType.EMBEDDING_MODEL,

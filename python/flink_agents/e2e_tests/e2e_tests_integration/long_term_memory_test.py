@@ -164,7 +164,9 @@ class LongTermMemoryAgent(Agent):
     @staticmethod
     def ollama_embedding_connection() -> ResourceDescriptor:
         return ResourceDescriptor(
-            clazz=ResourceName.EmbeddingModel.OLLAMA_CONNECTION, request_timeout=240.0
+            clazz=ResourceName.EmbeddingModel.OLLAMA_CONNECTION,
+            host="http://localhost:11434",
+            timeout=240.0,
         )
 
     @embedding_model_setup
@@ -174,7 +176,6 @@ class LongTermMemoryAgent(Agent):
             clazz=ResourceName.EmbeddingModel.OLLAMA_SETUP,
             connection="ollama_embedding_connection",
             model=OLLAMA_EMBEDDING_MODEL,
-            think=False,
         )
 
     @vector_store

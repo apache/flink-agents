@@ -69,6 +69,7 @@ public class VectorStoreCrossLanguageAgent extends Agent {
         if (System.getProperty("EMBEDDING_TYPE", "PYTHON").equals("PYTHON")) {
             return PythonResourceDescriptor.Builder.newBuilder(
                             ResourceName.EmbeddingModel.Python.OLLAMA_CONNECTION)
+                    .addInitialArgument("host", "http://localhost:11434")
                     .build();
         } else {
             return ResourceDescriptor.Builder.newBuilder(
