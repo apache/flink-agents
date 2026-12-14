@@ -18,6 +18,7 @@
 
 package org.apache.flink.agents.integrations.mcp.auth;
 
+import com.fasterxml.jackson.annotation.JsonAnySetter;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
@@ -65,6 +66,12 @@ public class ApiKeyAuth implements Auth {
                     String apiKey) {
         this.headerName = Objects.requireNonNull(headerName, "headerName cannot be null");
         this.apiKey = Objects.requireNonNull(apiKey, "apiKey cannot be null");
+    }
+
+    @JsonAnySetter
+    private void rejectUnknownField(String name, Object value) {
+        // Fail even when the caller's mapper ignores unknown properties.
+        throw new IllegalArgumentException("Unknown API key auth field: " + name);
     }
 
     @Override

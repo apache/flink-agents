@@ -28,7 +28,9 @@ import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.resource.TestResourceContexts;
 import org.apache.flink.agents.api.yaml.Aliases;
 import org.apache.flink.agents.api.yaml.Language;
+import org.apache.flink.agents.integrations.mcp.auth.ApiKeyAuth;
 import org.apache.flink.agents.integrations.mcp.auth.Auth;
+import org.apache.flink.agents.integrations.mcp.auth.BasicAuth;
 import org.apache.flink.agents.integrations.mcp.auth.BearerTokenAuth;
 import org.junit.jupiter.api.Test;
 
@@ -89,7 +91,7 @@ class MCPServerConfigurationTest {
         NumericRange<?> range = (NumericRange<?>) options.get("max_retries").getConstraint();
         assertThat(range.getMinimum()).isEqualTo(0);
         assertThat(range.isMinimumInclusive()).isTrue();
-        assertThat(range.getMaximum()).isEqualTo(Integer.MAX_VALUE);
+        assertThat(range.getMaximum()).isEqualTo(Integer.MAX_VALUE - 1);
         assertThat(range.isMaximumInclusive()).isTrue();
     }
 
@@ -179,20 +181,32 @@ class MCPServerConfigurationTest {
                         "http:///path",
                         "http://:123",
                         "http://host:70000",
+                        "http://127.0.0.1/m\u0000cp",
+                        "http://127.0.0.1/m\u007fcp",
                         12,
                         new StringBuilder(ENDPOINT))) {
             assertThatThrownBy(() -> server(Map.of("endpoint", value)))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("endpoint");
         }
-        for (Object value : List.of(true, 1.0, -1, 2147483648L, "2147483648", "1.5", "bogus")) {
+        for (Object value :
+                List.of(
+                        true,
+                        1.0,
+                        -1,
+                        Integer.MAX_VALUE,
+                        "2147483647",
+                        2147483648L,
+                        "2147483648",
+                        "1.5",
+                        "bogus")) {
             reject("max_retries", value);
         }
         for (Object value : List.of(Map.of(1, "v"), Map.of("x", 1), "bad")) {
             reject("headers", value);
         }
         reject("auth", "sensitive");
-        reject("auth", Map.of("authType", "bearer", "token", "sensitive"));
+        reject("auth", Map.of("authType", "unknown", "token", "sensitive"));
         reject("unknown", 1);
         reject("sse_read_timeout", 500);
         reject("timeout", 0);
@@ -202,10 +216,71 @@ class MCPServerConfigurationTest {
     }
 
     private void reject(String key, Object value) {
-        assertThatThrownBy(() -> server(Map.of("endpoint", ENDPOINT, key, value)))
+        rejectArguments(key, Map.of("endpoint", ENDPOINT, key, value));
+    }
+
+    private void rejectArguments(String key, Map<String, Object> args) {
+        assertThatThrownBy(() -> server(args))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining(key)
                 .hasMessageNotContaining("sensitive");
+    }
+
+    @Test
+    void retryLimitsFitBothRetryLoops() {
+        // RetryExecutor counts attempts in an int, so the final attempt must still fit.
+        // Backoff windows stay below Python's timedelta limit of 1,000,000,000 days.
+        Duration pythonLimit = Duration.ofDays(1_000_000_000L);
+        Duration longest = pythonLimit.minusMillis(1);
+        for (Object backoff : List.of(longest, longest.toMillis(), "86399999999999999")) {
+            MCPServer server =
+                    server(
+                            Map.of(
+                                    "endpoint",
+                                    ENDPOINT,
+                                    "max_retries",
+                                    Integer.MAX_VALUE - 1,
+                                    "initial_backoff",
+                                    backoff,
+                                    "max_backoff",
+                                    backoff));
+            assertThat(Math.addExact(server.getMaxRetries(), 1)).isEqualTo(Integer.MAX_VALUE);
+            // The executor adds one to the window and doubles it.
+            assertThat(server.getMaxBackoffMs()).isEqualTo(86_399_999_999_999_999L);
+            assertThat(Math.multiplyExact(server.getMaxBackoffMs(), 2) + 1).isPositive();
+        }
+        for (Object tooLong : List.of(pythonLimit, pythonLimit.toMillis(), "1000000000 d")) {
+            reject("max_backoff", tooLong);
+            rejectArguments(
+                    "initial_backoff",
+                    Map.of(
+                            "endpoint",
+                            ENDPOINT,
+                            "initial_backoff",
+                            tooLong,
+                            "max_backoff",
+                            tooLong));
+        }
+        reject("max_retries", Integer.MAX_VALUE);
+    }
+
+    @Test
+    void headerTextRejectsControlCharactersBeforeFirstUse() {
+        Map<String, String> tab = Map.of("X-Trace", "a\tb");
+        assertThat(server(Map.of("endpoint", ENDPOINT, "headers", tab)).getHeaders())
+                .isEqualTo(tab);
+        for (String text : List.of("\n", "\r", "\u0000", "\u001f", "\u007f")) {
+            reject("headers", Map.of("X-Trace", "sensitive" + text));
+            reject("headers", Map.of("X-Trace" + text, "sensitive"));
+            reject("auth", new BearerTokenAuth("sensitive" + text));
+            reject("auth", new ApiKeyAuth("X-Key", "sensitive" + text));
+            reject("auth", new ApiKeyAuth("X-Key" + text, "sensitive"));
+        }
+        // Basic credentials are Base64-encoded before they reach a header.
+        assertThat(
+                        server(Map.of("endpoint", ENDPOINT, "auth", new BasicAuth("a\nb", "c")))
+                                .getAuth())
+                .isEqualTo(new BasicAuth("a\nb", "c"));
     }
 
     @Test

@@ -1013,7 +1013,9 @@ def test_decimal_retry_count() -> None:
     assert MCPServer(endpoint="http://localhost/mcp", max_retries="3").max_retries == 3
 
 
-@pytest.mark.parametrize("value", [-1, True, False, 1.5, 1.0, "3.0", None, 2**31])
+@pytest.mark.parametrize(
+    "value", [-1, True, False, 1.5, 1.0, "3.0", None, 2**31 - 1, 2**31]
+)
 def test_invalid_max_retries(value: object) -> None:
     with pytest.raises(ValueError, match="max_retries"):
         MCPServer(endpoint="https://example.com/mcp", max_retries=value)

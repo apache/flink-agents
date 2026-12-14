@@ -26,7 +26,9 @@ import org.apache.flink.agents.api.configuration.NumericRange;
 import org.apache.flink.agents.api.configuration.ResourceConfiguration;
 import org.apache.flink.agents.api.configuration.ResourceOption;
 import org.apache.flink.agents.api.resource.ResourceName;
+import org.apache.flink.agents.integrations.mcp.auth.ApiKeyAuth;
 import org.apache.flink.agents.integrations.mcp.auth.Auth;
+import org.apache.flink.agents.integrations.mcp.auth.BearerTokenAuth;
 
 import java.net.URI;
 import java.time.Duration;
@@ -40,6 +42,13 @@ public final class MCPServerConfiguration extends ResourceConfiguration {
     public static final String RESOURCE_NAME = ResourceName.MCP_SERVER;
 
     private static final RetryExecutor DEFAULT_RETRY = RetryExecutor.withDefaults();
+
+    // RetryExecutor counts attempts in an int, so the last of max_retries + 1 attempts must fit.
+    private static final int MAX_RETRIES_LIMIT = Integer.MAX_VALUE - 1;
+
+    // Python's timedelta ends just below this. RetryExecutor adds one to the window and doubles
+    // it in a long, which cannot overflow below this limit.
+    private static final Duration BACKOFF_LIMIT = Duration.ofDays(1_000_000_000L);
 
     public static final ResourceOption<String> ENDPOINT =
             ResourceOption.builder("endpoint", String.class)
@@ -69,7 +78,7 @@ public final class MCPServerConfiguration extends ResourceConfiguration {
     public static final ResourceOption<Integer> MAX_RETRIES =
             ResourceOption.builder("max_retries", Integer.class)
                     .defaultValue(DEFAULT_RETRY.getMaxRetries())
-                    .constraint(NumericRange.closed(0, Integer.MAX_VALUE))
+                    .constraint(NumericRange.closed(0, MAX_RETRIES_LIMIT))
                     .description(
                             "Maximum retries after a transient failure. Zero disables retries.")
                     .build();
@@ -98,6 +107,26 @@ public final class MCPServerConfiguration extends ResourceConfiguration {
         if (get(MAX_BACKOFF).compareTo(get(INITIAL_BACKOFF)) < 0) {
             throw new IllegalArgumentException("max_backoff must be >= initial_backoff.");
         }
+        Auth auth = get(AUTH);
+        if (auth instanceof BearerTokenAuth) {
+            checkHeaderText(AUTH, ((BearerTokenAuth) auth).getToken());
+        } else if (auth instanceof ApiKeyAuth) {
+            checkHeaderText(AUTH, ((ApiKeyAuth) auth).getHeaderName());
+            checkHeaderText(AUTH, ((ApiKeyAuth) auth).getApiKey());
+        }
+    }
+
+    // The HTTP clients reject these characters on first use and echo the header value.
+    private static void checkHeaderText(ResourceOption<?> option, String text) {
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if ((c < ' ' && c != '\t') || c == '\u007f') {
+                throw new IllegalArgumentException(
+                        option.getKey()
+                                + ": HTTP header names and values must not contain control"
+                                + " characters.");
+            }
+        }
     }
 
     private static Map<String, Object> normalize(Map<String, Object> arguments) {
@@ -121,6 +150,8 @@ public final class MCPServerConfiguration extends ResourceConfiguration {
                             throw new IllegalArgumentException(
                                     "headers: expected string names and values.");
                         }
+                        checkHeaderText(HEADERS, (String) key);
+                        checkHeaderText(HEADERS, (String) value);
                     });
             values.put(HEADERS.getKey(), copy);
         }
@@ -157,10 +188,11 @@ public final class MCPServerConfiguration extends ResourceConfiguration {
         Duration value = get(option);
         if (value.isNegative()
                 || value.getNano() % 1_000_000 != 0
-                || value.compareTo(Duration.ofMillis(Long.MAX_VALUE)) > 0) {
+                || value.compareTo(BACKOFF_LIMIT) >= 0) {
             throw new IllegalArgumentException(
                     option.getKey()
-                            + " must be a non-negative whole number of milliseconds within long range.");
+                            + " must be a non-negative whole number of milliseconds below"
+                            + " 1000000000 days.");
         }
     }
 }

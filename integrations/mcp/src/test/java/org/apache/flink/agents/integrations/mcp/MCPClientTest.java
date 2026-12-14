@@ -35,11 +35,12 @@ import org.mockito.ArgumentCaptor;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.http.HttpRequest;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.RETURNS_SELF;
@@ -59,15 +60,37 @@ class MCPClientTest {
         checkRequest(new ApiKeyAuth("X-Key", "test"), "X-Key", "test");
     }
 
+    /** One request as the loopback server saw it. */
+    private static final class Recorded {
+        final String method;
+        final String target;
+        final Headers headers;
+        final String body;
+
+        Recorded(String method, String target, Headers headers, String body) {
+            this.method = method;
+            this.target = target;
+            this.headers = headers;
+            this.body = body;
+        }
+    }
+
     private void checkRequest(Auth auth, String key, String expected) throws Exception {
         HttpServer http = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        AtomicReference<Headers> headers = new AtomicReference<>();
-        AtomicReference<String> path = new AtomicReference<>();
+        List<Recorded> requests = new CopyOnWriteArrayList<>();
         http.createContext(
                 "/",
                 exchange -> {
-                    path.set(exchange.getRequestURI().toString());
-                    headers.set(exchange.getRequestHeaders());
+                    String body =
+                            new String(
+                                    exchange.getRequestBody().readAllBytes(),
+                                    StandardCharsets.UTF_8);
+                    requests.add(
+                            new Recorded(
+                                    exchange.getRequestMethod(),
+                                    exchange.getRequestURI().toString(),
+                                    exchange.getRequestHeaders(),
+                                    body));
                     exchange.sendResponseHeaders(400, -1);
                     exchange.close();
                 });
@@ -82,11 +105,22 @@ class MCPClientTest {
                         .build();
         http.start();
         try {
-            assertThat(headers.get()).isNull();
+            assertThat(requests).isEmpty();
             assertThat(server.supportsPrompts()).isFalse();
-            assertThat(headers.get().get("X-Trace")).containsExactly("1");
-            assertThat(path.get()).isEqualTo("/tools/mcp?version=1");
-            assertThat(headers.get().get(key)).containsExactly(expected);
+            // The SDK may also open a GET stream; only the initialize POST is checked here.
+            Recorded initialize =
+                    requests.stream()
+                            .filter(request -> request.method.equals("POST"))
+                            .findFirst()
+                            .orElseThrow();
+            assertThat(initialize.body).contains("\"method\":\"initialize\"");
+            assertThat(initialize.target).isEqualTo("/tools/mcp?version=1");
+            assertThat(initialize.headers.get("X-Trace")).containsExactly("1");
+            assertThat(initialize.headers.get(key)).containsExactly(expected);
+            for (Recorded other : requests) {
+                assertThat(other.target).isEqualTo("/tools/mcp?version=1");
+                assertThat(other.headers.get(key)).containsExactly(expected);
+            }
         } finally {
             server.close();
             http.stop(0);

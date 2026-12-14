@@ -18,6 +18,7 @@
 
 package org.apache.flink.agents.integrations.mcp.auth;
 
+import com.fasterxml.jackson.annotation.JsonAnySetter;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
@@ -67,6 +68,12 @@ public class BasicAuth implements Auth {
                     String password) {
         this.username = Objects.requireNonNull(username, "username cannot be null");
         this.password = Objects.requireNonNull(password, "password cannot be null");
+    }
+
+    @JsonAnySetter
+    private void rejectUnknownField(String name, Object value) {
+        // Fail even when the caller's mapper ignores unknown properties.
+        throw new IllegalArgumentException("Unknown basic auth field: " + name);
     }
 
     @Override

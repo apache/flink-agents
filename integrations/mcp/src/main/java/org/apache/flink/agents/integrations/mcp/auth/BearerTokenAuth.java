@@ -18,6 +18,7 @@
 
 package org.apache.flink.agents.integrations.mcp.auth;
 
+import com.fasterxml.jackson.annotation.JsonAnySetter;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
@@ -56,6 +57,12 @@ public class BearerTokenAuth implements Auth {
             @JsonProperty(FIELD_TOKEN) @JsonDeserialize(using = AuthStringDeserializer.class)
                     String token) {
         this.token = Objects.requireNonNull(token, "token cannot be null");
+    }
+
+    @JsonAnySetter
+    private void rejectUnknownField(String name, Object value) {
+        // Fail even when the caller's mapper ignores unknown properties.
+        throw new IllegalArgumentException("Unknown bearer auth field: " + name);
     }
 
     @Override

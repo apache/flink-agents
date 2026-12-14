@@ -55,7 +55,12 @@ from flink_agents.api.tools.tool import Tool, ToolMetadata, ToolType
 from flink_agents.api.trace import (
     ToolExecutionMetadataKeys,
 )
-from flink_agents.integrations.mcp.auth import AnyMCPAuth, MCPAuth
+from flink_agents.integrations.mcp.auth import (
+    AnyMCPAuth,
+    ApiKeyAuth,
+    BearerTokenAuth,
+    MCPAuth,
+)
 from flink_agents.integrations.mcp.utils import to_content_block
 
 try:
@@ -237,6 +242,9 @@ class MCPPrompt(Prompt):
 
 
 _AUTH_ADAPTER = TypeAdapter(AnyMCPAuth)
+# ASCII control characters other than horizontal tab.
+_HEADER_CONTROL_CHARACTER = re.compile(r"[\x00-\x08\x0a-\x1f\x7f]")
+_URL_SPACE_OR_CONTROL = re.compile(r"[\s\x00-\x1f\x7f]")
 
 
 @experimental(since=V1_0_0)
@@ -271,11 +279,14 @@ class MCPServerConfiguration(ResourceConfiguration):
         timedelta(minutes=5),
         description="Positive HTTP stream read timeout. Integers are milliseconds.",
     )
+    # Java counts attempts in an int, so the last of max_retries + 1 attempts must fit.
+    # Backoff windows need no extra bound: timedelta ends just below 1,000,000,000
+    # days, where Java's long window arithmetic cannot overflow.
     MAX_RETRIES: ClassVar[ResourceOption[int]] = ResourceOption(
         "max_retries",
         int,
         DEFAULT_MAX_RETRIES,
-        constraint=NumericRange.closed(0, 2**31 - 1),
+        constraint=NumericRange.closed(0, 2**31 - 2),
         description="Maximum retries after a transient failure. Zero disables retries.",
     )
     INITIAL_BACKOFF: ClassVar[ResourceOption[timedelta]] = ResourceOption(
@@ -339,6 +350,21 @@ class MCPServerConfiguration(ResourceConfiguration):
         ):
             msg = "headers: expected string names and values."
             raise ValueError(msg)
+        header_texts = [text for item in (headers or {}).items() for text in item]
+        auth = self.get(self.AUTH)
+        auth_texts: tuple[str, ...] = ()
+        if isinstance(auth, BearerTokenAuth):
+            auth_texts = (auth.token,)
+        elif isinstance(auth, ApiKeyAuth):
+            auth_texts = (auth.header_name, auth.api_key)
+        for option, texts in ((self.HEADERS, header_texts), (self.AUTH, auth_texts)):
+            # The HTTP clients reject these on first use and echo the header value.
+            if any(_HEADER_CONTROL_CHARACTER.search(text) for text in texts):
+                msg = (
+                    f"{option.get_key()}: HTTP header names and values must not "
+                    "contain control characters."
+                )
+                raise ValueError(msg)
         for option in (self.TIMEOUT, self.SSE_READ_TIMEOUT):
             if self.get(option) <= timedelta(0):
                 msg = f"{option.get_key()} must be a positive duration."
@@ -360,7 +386,7 @@ class MCPServerConfiguration(ResourceConfiguration):
             if (
                 parsed.scheme in ("http", "https")
                 and parsed.hostname
-                and not any(c.isspace() for c in endpoint)
+                and not _URL_SPACE_OR_CONTROL.search(endpoint)
             ):
                 return
         except ValueError:

@@ -22,6 +22,8 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.tools.ToolMetadata;
 import org.apache.flink.agents.integrations.mcp.auth.ApiKeyAuth;
+import org.apache.flink.agents.integrations.mcp.auth.BasicAuth;
+import org.apache.flink.agents.integrations.mcp.auth.BearerTokenAuth;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.DisabledOnJre;
@@ -201,6 +203,33 @@ class MCPSerializationTest {
             assertThatThrownBy(() -> mapper.readValue(json, MCPServer.class))
                     .isInstanceOf(JsonProcessingException.class)
                     .hasMessageNotContaining("sensitive");
+        }
+    }
+
+    @Test
+    void builtInAuthRejectsUnknownFieldsUnderAnyMapper() throws Exception {
+        Map<String, Object> auths =
+                Map.of(
+                        "{\"authType\":\"bearer\",\"token\":\"sensitive\"",
+                        new BearerTokenAuth("sensitive"),
+                        "{\"authType\":\"basic\",\"username\":\"u\",\"password\":\"sensitive\"",
+                        new BasicAuth("u", "sensitive"),
+                        "{\"authType\":\"api_key\",\"headerName\":\"X-Key\",\"apiKey\":\"sensitive\"",
+                        new ApiKeyAuth("X-Key", "sensitive"));
+        for (ObjectMapper mapper : List.of(new ObjectMapper(), createObjectMapper())) {
+            for (Map.Entry<String, Object> auth : auths.entrySet()) {
+                String prefix = "{\"endpoint\":\"http://localhost/mcp\",\"auth\":" + auth.getKey();
+                assertThat(mapper.readValue(prefix + "}}", MCPServer.class).getAuth())
+                        .isEqualTo(auth.getValue());
+                assertThatThrownBy(
+                                () ->
+                                        mapper.readValue(
+                                                prefix + ",\"typo\":\"sensitive\"}}",
+                                                MCPServer.class))
+                        .isInstanceOf(JsonProcessingException.class)
+                        .hasMessageContaining("typo")
+                        .hasMessageNotContaining("sensitive");
+            }
         }
     }
 }

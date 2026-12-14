@@ -98,9 +98,9 @@ Only `endpoint` is required. Omit optional settings to use their defaults.
 | `auth` | None | Authentication configuration as described below. Built-in auth replaces a conflicting header regardless of case. Other headers are preserved. |
 | `timeout` | 30 s | Positive duration for MCP requests, including initialization, and HTTP requests. Applies to connection establishment too. |
 | `sse_read_timeout` | 5 min | Python only. Positive duration for HTTP stream reads, independent of the MCP request deadline. |
-| `max_retries` | 3 | Integer or decimal integer string from 0 through 2147483647. Zero disables retries. |
-| `initial_backoff` | 100 ms | Non-negative initial retry window in whole milliseconds. |
-| `max_backoff` | 10 s | Maximum retry window in whole milliseconds, at least `initial_backoff`. |
+| `max_retries` | 3 | Integer or decimal integer string from 0 through 2147483646. Zero disables retries. |
+| `initial_backoff` | 100 ms | Non-negative initial retry window in whole milliseconds, below 1,000,000,000 days. |
+| `max_backoff` | 10 s | Maximum retry window in whole milliseconds, at least `initial_backoff` and below 1,000,000,000 days. |
 
 Use a Java `Duration`, Python `timedelta`, or a [duration value]({{< ref "docs/operations/configuration#duration-values" >}}).
 Integers and bare integer strings mean milliseconds. For example, `1500`,
@@ -114,11 +114,23 @@ server connects. Only `headers` and `auth` accept explicit null. In Python, a
 descriptor argument overrides the same key in `MCPServer.*` settings. Use
 the same spelling in both places so the provider can apply this override.
 
+Before connecting, the server also rejects ASCII control characters other
+than tab in the endpoint, in header names and values, and in a bearer token or
+API key header. Other URL and header syntax is left to the HTTP client and
+fails on first use, for example a space in a header name. The Java client
+also rejects restricted headers such as `Host`.
+
 ### Authentication
 
-Pass an auth object in a Java descriptor. Python accepts a typed configuration
-or a tagged mapping. Protect the agent plan and its configuration because they
-can contain credentials.
+Python accepts a typed configuration or a tagged mapping, and both are kept in
+the agent plan. Java accepts an `Auth` object. A Java descriptor does not yet
+restore auth from a serialized agent plan: an `@MCPServer` declaration with
+`auth` works in memory, but the restored server fails with
+`auth: expected org.apache.flink.agents.integrations.mcp.auth.Auth` when Flink
+deploys the plan. A deployed Java agent therefore cannot use an authenticated
+MCP server yet. The Java example below builds a client that your own code
+calls directly; its tools are not available to an agent. Protect the agent
+plan and its configuration because they can contain credentials.
 
 {{< tabs "MCP Server Authentication" >}}
 
@@ -142,12 +154,18 @@ def authenticated_mcp_server() -> ResourceDescriptor:
 
 {{< tab "Java" >}}
 ```java
-@MCPServer(lang = "java")
-public static ResourceDescriptor authenticatedMcpServer() {
-    return ResourceDescriptor.Builder.newBuilder(ResourceName.MCP_SERVER)
-            .addInitialArgument("endpoint", "https://api.example.com/mcp")
-            .addInitialArgument("auth", new BearerTokenAuth(System.getenv("MCP_TOKEN")))
-            .build();
+import java.util.List;
+import org.apache.flink.agents.integrations.mcp.MCPServer;
+import org.apache.flink.agents.integrations.mcp.MCPTool;
+import org.apache.flink.agents.integrations.mcp.auth.BearerTokenAuth;
+
+MCPServer server = MCPServer.builder("https://api.example.com/mcp")
+        .auth(new BearerTokenAuth(System.getenv("MCP_TOKEN")))
+        .build();
+try {
+    List<MCPTool> tools = server.listTools();
+} finally {
+    server.close();
 }
 ```
 {{< /tab >}}
@@ -156,7 +174,9 @@ public static ResourceDescriptor authenticatedMcpServer() {
 
 The Python agent plan stores auth as plain JSON. For built-in auth, the JSON
 field names match Java server JSON. In Python YAML, place a mapping under
-`auth` with an `authType` tag and the corresponding fields.
+`auth` with an `authType` tag and the corresponding fields. Unknown fields
+inside built-in auth fail in both languages, including with a Java
+`ObjectMapper` that ignores unknown properties.
 
 | Configuration | `authType` | Required string fields |
 | --- | --- | --- |
