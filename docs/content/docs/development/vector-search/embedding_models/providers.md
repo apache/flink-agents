@@ -154,7 +154,7 @@ The Amazon Bedrock embedding integration currently has a Java implementation onl
 |-----------|------|---------|-------------|
 | `region` | String | `"us-east-1"` | AWS region for the Bedrock service. Must not be blank or null |
 | `embed_concurrency` | int | `4` | Thread pool size for parallel batch embedding. Must be greater than 0 |
-| `max_retries` | int | `5` | Number of retries after a throttled or temporarily failed request (throttling, model errors, HTTP 424, 429 or 503). Must be at least 0; 0 disables retries |
+| `max_retries` | int | `5` | Number of retries after a throttled (429), model (424), server (5xx) or network error. Must be at least 0; 0 disables retries. The AWS SDK does not retry on its own, so a request is attempted at most `max_retries + 1` times |
 
 Unknown parameters are rejected when the connection is created. The connection does not take
 `model`; set the model on `BedrockEmbeddingModelSetup`.

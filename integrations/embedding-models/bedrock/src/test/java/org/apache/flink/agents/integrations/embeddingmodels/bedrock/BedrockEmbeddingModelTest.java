@@ -39,11 +39,19 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import software.amazon.awssdk.core.SdkBytes;
+import software.amazon.awssdk.core.exception.SdkClientException;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.bedrockruntime.BedrockRuntimeClient;
+import software.amazon.awssdk.services.bedrockruntime.model.AccessDeniedException;
+import software.amazon.awssdk.services.bedrockruntime.model.InternalServerException;
 import software.amazon.awssdk.services.bedrockruntime.model.InvokeModelRequest;
 import software.amazon.awssdk.services.bedrockruntime.model.InvokeModelResponse;
+import software.amazon.awssdk.services.bedrockruntime.model.ModelErrorException;
+import software.amazon.awssdk.services.bedrockruntime.model.ServiceUnavailableException;
+import software.amazon.awssdk.services.bedrockruntime.model.ThrottlingException;
+import software.amazon.awssdk.services.bedrockruntime.model.ValidationException;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
@@ -123,6 +131,79 @@ class BedrockEmbeddingModelTest {
                 Arguments.of("region", null),
                 Arguments.of("region", 123),
                 Arguments.of("embed_concurency", 8));
+    }
+
+    @Test
+    @DisplayName("The AWS client does not retry, so max_retries is the whole retry budget")
+    void testClientDoesNotRetry() throws Exception {
+        BedrockEmbeddingModelConnection conn =
+                new BedrockEmbeddingModelConnection(connDescriptor(null), NOOP);
+        try {
+            assertThat(
+                            conn.client()
+                                    .serviceClientConfiguration()
+                                    .overrideConfiguration()
+                                    .retryStrategy())
+                    .hasValueSatisfying(strategy -> assertThat(strategy.maxAttempts()).isOne());
+        } finally {
+            conn.close();
+        }
+    }
+
+    static Stream<Arguments> retryableErrors() {
+        return Stream.of(
+                Arguments.of(ThrottlingException.builder().statusCode(429).build(), true),
+                Arguments.of(ModelErrorException.builder().statusCode(424).build(), true),
+                Arguments.of(InternalServerException.builder().statusCode(500).build(), true),
+                Arguments.of(ServiceUnavailableException.builder().statusCode(503).build(), true),
+                Arguments.of(
+                        SdkClientException.builder().cause(new IOException("reset")).build(),
+                        true),
+                Arguments.of(ValidationException.builder().statusCode(400).build(), false),
+                Arguments.of(AccessDeniedException.builder().statusCode(403).build(), false),
+                Arguments.of(SdkClientException.builder().message("bad request").build(), false));
+    }
+
+    @ParameterizedTest
+    @MethodSource("retryableErrors")
+    @DisplayName("Throttling, model, server and network errors are retried; client errors are not")
+    void testRetryableErrors(Exception error, boolean retryable) {
+        assertThat(BedrockEmbeddingModelConnection.isRetryable(error)).isEqualTo(retryable);
+    }
+
+    @Test
+    @DisplayName("A transient error is retried within max_retries; a client error fails at once")
+    void testRetriesFollowMaxRetries() throws Exception {
+        BedrockRuntimeClient client = mock(BedrockRuntimeClient.class);
+        when(client.invokeModel(any(InvokeModelRequest.class)))
+                .thenThrow(ServiceUnavailableException.builder().statusCode(503).build())
+                .thenReturn(
+                        InvokeModelResponse.builder()
+                                .body(SdkBytes.fromUtf8String("{\"embedding\":[0.1]}"))
+                                .build())
+                .thenThrow(ValidationException.builder().statusCode(400).build());
+        BedrockEmbeddingModelConnection conn =
+                new BedrockEmbeddingModelConnection(
+                        connDescriptor(null),
+                        NOOP,
+                        client,
+                        Executors.newFixedThreadPool(1),
+                        RetryExecutor.builder()
+                                .maxRetries(1)
+                                .initialBackoffMs(1)
+                                .retryablePredicate(BedrockEmbeddingModelConnection::isRetryable)
+                                .build());
+        try {
+            assertThat(conn.embed("ok", Map.of("model", "m")).getEmbeddings())
+                    .containsExactly(0.1f);
+            verify(client, times(2)).invokeModel(any(InvokeModelRequest.class));
+
+            assertThatThrownBy(() -> conn.embed("bad", Map.of("model", "m")))
+                    .hasRootCauseInstanceOf(ValidationException.class);
+            verify(client, times(3)).invokeModel(any(InvokeModelRequest.class));
+        } finally {
+            conn.close();
+        }
     }
 
     @Test

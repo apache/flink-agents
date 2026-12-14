@@ -50,8 +50,8 @@ public final class BedrockEmbeddingConnectionConfiguration extends ResourceConfi
                     .defaultValue(5)
                     .constraint(NumericRange.atLeast(0))
                     .description(
-                            "Retries after a throttled or temporarily unavailable request; 0"
-                                    + " disables retries.")
+                            "Retries after a throttled, model (424), server (5xx) or network"
+                                    + " error; 0 disables retries.")
                     .build();
 
     private BedrockEmbeddingConnectionConfiguration(Map<String, Object> arguments) {

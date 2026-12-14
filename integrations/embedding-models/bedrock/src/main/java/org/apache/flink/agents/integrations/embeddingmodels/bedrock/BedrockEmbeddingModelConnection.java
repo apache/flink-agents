@@ -31,12 +31,16 @@ import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.annotation.VisibleForTesting;
 import software.amazon.awssdk.auth.credentials.DefaultCredentialsProvider;
+import software.amazon.awssdk.awscore.retry.AwsRetryStrategy;
 import software.amazon.awssdk.core.SdkBytes;
+import software.amazon.awssdk.core.client.config.ClientOverrideConfiguration;
+import software.amazon.awssdk.core.exception.SdkServiceException;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.bedrockruntime.BedrockRuntimeClient;
 import software.amazon.awssdk.services.bedrockruntime.model.InvokeModelRequest;
 import software.amazon.awssdk.services.bedrockruntime.model.InvokeModelResponse;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -61,8 +65,8 @@ import static org.apache.flink.agents.integrations.embeddingmodels.bedrock.Bedro
  *   <li><b>region</b> (optional): non-blank AWS region, default us-east-1
  *   <li><b>embed_concurrency</b> (optional): positive thread pool size for parallel embedding,
  *       default 4
- *   <li><b>max_retries</b> (optional): non-negative number of retries for throttled or temporarily
- *       unavailable requests, default 5
+ *   <li><b>max_retries</b> (optional): non-negative number of retries after a throttled, model
+ *       (424), server (5xx) or network error, default 5; the AWS SDK does not retry on its own
  * </ul>
  *
  * <p>Unknown parameters are rejected.
@@ -126,9 +130,14 @@ public class BedrockEmbeddingModelConnection extends BaseEmbeddingModelConnectio
     }
 
     private static BedrockRuntimeClient createClient(String region) {
+        // Retries are owned by the RetryExecutor, so max_retries is the whole retry budget.
         return BedrockRuntimeClient.builder()
                 .region(Region.of(region))
                 .credentialsProvider(DefaultCredentialsProvider.create())
+                .overrideConfiguration(
+                        ClientOverrideConfiguration.builder()
+                                .retryStrategy(AwsRetryStrategy.doNotRetry())
+                                .build())
                 .build();
     }
 
@@ -184,13 +193,24 @@ public class BedrockEmbeddingModelConnection extends BaseEmbeddingModelConnectio
         return new EmbeddingTokenUsage(tokens, tokens);
     }
 
-    private static boolean isRetryable(Exception e) {
-        String msg = e.toString();
-        return msg.contains("ThrottlingException")
-                || msg.contains("ModelErrorException")
-                || msg.contains("429")
-                || msg.contains("424")
-                || msg.contains("503");
+    /**
+     * Whether a failed request is retried: throttling (429), model errors (424), server errors
+     * (5xx), and client-side failures caused by network I/O.
+     */
+    @VisibleForTesting
+    static boolean isRetryable(Exception e) {
+        if (e instanceof SdkServiceException) {
+            SdkServiceException service = (SdkServiceException) e;
+            return service.isThrottlingException()
+                    || service.statusCode() == 424
+                    || service.statusCode() >= 500;
+        }
+        for (Throwable cause = e.getCause(); cause != null; cause = cause.getCause()) {
+            if (cause instanceof IOException) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
