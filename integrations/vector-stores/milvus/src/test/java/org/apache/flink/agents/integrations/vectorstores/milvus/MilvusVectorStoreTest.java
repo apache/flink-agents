@@ -312,6 +312,15 @@ public class MilvusVectorStoreTest {
                     "Milvus is a vector database",
                     Map.of("category", "database", "source", "test"));
 
+            Map<String, Object> filters = Map.of("category", "database");
+            assertThat(store.getByIds(List.of())).isEmpty();
+            assertThat(store.get(List.of(), collection, filters, 1, Map.of())).isEmpty();
+            store.deleteByIds(List.of());
+            store.delete(List.of(), collection, filters, Map.of());
+            assertThat(store.get(null, collection, null, 10, Map.of()))
+                    .extracting(Document::getId)
+                    .containsExactlyInAnyOrder("doc1", "doc2");
+
             store.delete(List.of("doc1"), collection, null, Collections.emptyMap());
             List<Document> remaining =
                     store.get(null, collection, null, 10, Collections.emptyMap());

@@ -243,6 +243,8 @@ class ChromaVectorStore(CollectionManageableVectorStore):
         limit: int | None = 100,
         **kwargs: Any,
     ) -> List[Document]:
+        if isinstance(ids, list) and not ids:
+            return []
         results = self.client.get_collection(collection_name or self.collection).get(
             ids=ids,
             where=self._resolve_where(filters, kwargs),
@@ -268,6 +270,8 @@ class ChromaVectorStore(CollectionManageableVectorStore):
         filters: Dict[str, Any] | None = None,
         **kwargs: Any,
     ) -> None:
+        if isinstance(ids, list) and not ids:
+            return
         where = self._resolve_where(filters, kwargs)
         where_document = kwargs.get("where_document")
         collection = self.client.get_collection(collection_name or self.collection)

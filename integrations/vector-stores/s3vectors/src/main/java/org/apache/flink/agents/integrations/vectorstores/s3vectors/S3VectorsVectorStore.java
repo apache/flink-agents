@@ -165,9 +165,12 @@ public class S3VectorsVectorStore extends BaseVectorStore {
             @Nullable Integer limit,
             Map<String, Object> extraArgs)
             throws IOException {
-        if (ids == null || ids.isEmpty()) {
+        if (ids == null) {
             throw new UnsupportedOperationException(
                     "S3 Vectors get-all is not implemented; explicit ids are required.");
+        }
+        if (ids.isEmpty()) {
+            return List.of();
         }
         String idx = collection != null ? collection : vectorIndex;
 
@@ -195,9 +198,12 @@ public class S3VectorsVectorStore extends BaseVectorStore {
             @Nullable Map<String, Object> filters,
             Map<String, Object> extraArgs)
             throws IOException {
-        if (ids == null || ids.isEmpty()) {
+        if (ids == null) {
             throw new UnsupportedOperationException(
                     "S3 Vectors delete-all is not implemented; explicit ids are required.");
+        }
+        if (ids.isEmpty()) {
+            return;
         }
         String idx = collection != null ? collection : vectorIndex;
         client.deleteVectors(

@@ -458,9 +458,12 @@ public class MilvusVectorStore extends BaseVectorStore implements CollectionMana
             @Nullable Integer limit,
             Map<String, Object> extraArgs)
             throws IOException {
+        if (ids != null && ids.isEmpty()) {
+            return List.of();
+        }
         String targetCollection = resolveCollection(collection);
 
-        if (ids != null && !ids.isEmpty()) {
+        if (ids != null) {
             // Get specific documents by IDs; filters and limit are ignored per
             // BaseVectorStore contract.
             return getDocumentsByIds(targetCollection, ids);
@@ -535,8 +538,11 @@ public class MilvusVectorStore extends BaseVectorStore implements CollectionMana
             @Nullable Map<String, Object> filters,
             Map<String, Object> extraArgs)
             throws IOException {
+        if (ids != null && ids.isEmpty()) {
+            return;
+        }
         String targetCollection = resolveCollection(collection);
-        if (ids != null && !ids.isEmpty()) {
+        if (ids != null) {
             // Delete specific documents by IDs.
             deleteDocumentsByIds(targetCollection, ids);
         } else {

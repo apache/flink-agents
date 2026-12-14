@@ -375,7 +375,8 @@ class BaseVectorStore(Resource, ABC):
         avoid silently loading a whole collection into memory.
 
         Args:
-            ids: Unique identifier(s) of documents to retrieve.
+            ids: Document IDs to retrieve. ``None`` means no ID constraint. An empty
+                list returns no documents, even when ``filters`` is provided.
             collection_name: The collection to retrieve from. Optional.
             filters: Metadata filter in the unified DSL (see
                 :class:`BaseVectorStore`). ``None`` = no filter.
@@ -395,10 +396,11 @@ class BaseVectorStore(Resource, ABC):
         filters: Dict[str, Any] | None = None,
         **kwargs: Any,
     ) -> None:
-        """Delete documents in the vector store by its IDs.
+        """Delete documents from the vector store.
 
         Args:
-            ids: Unique identifier of the documents to delete
+            ids: Document IDs to delete. ``None`` means no ID constraint. An empty
+                list deletes nothing, even when ``filters`` is provided.
             collection_name: The collection name of the documents belong to. Optional.
             filters: Metadata filter in the unified DSL (see
                 :class:`BaseVectorStore`). ``None`` = no filter.
