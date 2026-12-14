@@ -329,19 +329,22 @@ public class ResourceCacheTest {
         ResourceCache rootCache = new ResourceCache(new HashMap<>(), classLoader);
         PythonActionExecutor executor = mock(PythonActionExecutor.class);
         TestPythonHandle handle = new TestPythonHandle();
-        when(executor.eagerMaterialize(ResourceType.AGENT, setup.getPlanJson()))
-                .thenReturn(Collections.singletonMap("external", handle));
         rootCache.setPythonActionExecutor(executor);
 
         // The operator builds the child cache from the root cache as parent, never wiring the
         // Python bridge onto the child itself.
         ResourceCache childCache = setup.getOrCreateChildCache(classLoader, rootCache);
+        when(executor.eagerMaterialize(
+                        ResourceType.AGENT, setup.getPlanJson(), childCache.getResourceContext()))
+                .thenReturn(Collections.singletonMap("external", handle));
         List<Resource> materialized = childCache.eagerMaterialize(ResourceType.AGENT);
 
         assertThat(materialized).containsExactly(handle);
         assertThat(childCache.getResource("external", ResourceType.AGENT)).isSameAs(handle);
         // The runtime is asked for the child plan's resources, keyed by the child plan JSON.
-        verify(executor).eagerMaterialize(ResourceType.AGENT, setup.getPlanJson());
+        verify(executor)
+                .eagerMaterialize(
+                        ResourceType.AGENT, setup.getPlanJson(), childCache.getResourceContext());
     }
 
     @Test

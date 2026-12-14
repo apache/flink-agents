@@ -215,6 +215,7 @@ class PythonBridgeManager implements AutoCloseable {
             javaResourceAdapter =
                     new JavaResourceAdapter(
                             resourceCache.getResourceContext(), userCodeClassLoader);
+            pythonRunnerContext.setJavaResourceAdapter(javaResourceAdapter);
             if (containPythonResource || mem0Configured) {
                 initPythonResourceAdapter(agentPlan, resourceCache);
             }

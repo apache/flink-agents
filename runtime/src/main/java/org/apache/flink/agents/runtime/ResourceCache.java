@@ -258,7 +258,11 @@ public class ResourceCache implements AutoCloseable {
                 "Python MCP servers require an initialized Python runtime");
         // The Python cache serves Python actions; bridge wrappers in this cache serve Java
         // actions. Initialize both now, even when the child declares no AGENT resources.
-        executor.initializeMCPScope(scopePlanJson);
+        if (scopePlanJson != null) {
+            executor.initializeMCPScope(scopePlanJson, resourceContext);
+        } else {
+            executor.initializeMCPScope(null);
+        }
         PythonMCPResourceDiscovery.discoverPythonMCPResources(resourceProviders, adapter, this);
     }
 
@@ -429,8 +433,11 @@ public class ResourceCache implements AutoCloseable {
                 type);
         // The Python runtime owns these resources: it built and opened them, so the handles are
         // cached as they are instead of being opened again here.
-        for (Map.Entry<String, Resource> handle :
-                executor.eagerMaterialize(type, scopePlanJson).entrySet()) {
+        Map<String, Resource> handles =
+                scopePlanJson != null
+                        ? executor.eagerMaterialize(type, scopePlanJson, resourceContext)
+                        : executor.eagerMaterialize(type, null);
+        for (Map.Entry<String, Resource> handle : handles.entrySet()) {
             put(handle.getKey(), type, handle.getValue());
             materialized.add(handle.getValue());
         }

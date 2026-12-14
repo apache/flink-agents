@@ -68,7 +68,7 @@ class PythonMCPResourceDiscoveryTest {
             parent.setPythonActionExecutor(executor);
             parent.setPythonResourceAdapter(adapter);
             child.discoverMCPResources();
-            verify(executor).initializeMCPScope("child-plan-json");
+            verify(executor).initializeMCPScope("child-plan-json", child.getResourceContext());
             assertThat(child.getResource("lookup", TOOL)).isSameAs(tool);
             assertThat(child.getResource("ask", PROMPT)).isSameAs(prompt);
         }

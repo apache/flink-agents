@@ -69,7 +69,10 @@ public class JavaResourceAdapter {
         this.userCodeClassLoader = userCodeClassLoader;
     }
 
-    JavaResourceAdapter withResourceContext(ResourceContext resourceContext) {
+    public JavaResourceAdapter withResourceContext(ResourceContext resourceContext) {
+        if (resourceContext == null || resourceContext == this.resourceContext) {
+            return this;
+        }
         return new JavaResourceAdapter(resourceContext, userCodeClassLoader);
     }
 
