@@ -30,15 +30,20 @@ from pydantic import (
     field_validator,
 )
 
+from flink_agents.api.api_versions import V1_0_0
+from flink_agents.api.stability import Experimental, experimental, internal
+
 _Probability = Annotated[float, Field(ge=0.0, le=1.0, strict=True)]
 _TokenCount = Annotated[int, Field(ge=0, strict=True)]
 _LevelIndex = Annotated[int, Field(ge=0, strict=True)]
 
 
+@internal
 class _DecisionData(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
 
 
+@experimental(since=V1_0_0)
 class TokenUsage(_DecisionData):
     """Token counts reported for the entire request.
 
@@ -51,6 +56,7 @@ class TokenUsage(_DecisionData):
     total_tokens: _TokenCount | None = None
 
 
+@experimental(since=V1_0_0)
 class PredicateAnswer(_DecisionData):
     """Provider estimate that the predicate is true; callers choose thresholds."""
 
@@ -58,6 +64,7 @@ class PredicateAnswer(_DecisionData):
     probability_true: _Probability
 
 
+@experimental(since=V1_0_0)
 class ChoiceAnswer(_DecisionData):
     """Selected choice and the full distribution over the requested choices.
 
@@ -73,6 +80,7 @@ class ChoiceAnswer(_DecisionData):
     provider_confidence: _Probability | None = None
 
 
+@experimental(since=V1_0_0)
 class ScoreAnswer(_DecisionData):
     """Expected zero-based level index and described probabilities in level order.
 
@@ -99,6 +107,7 @@ class ScoreAnswer(_DecisionData):
         return value
 
 
+@experimental(since=V1_0_0)
 class RefusalAnswer(_DecisionData):
     """A provider's explicit refusal to answer a particular question.
 
@@ -113,9 +122,11 @@ class RefusalAnswer(_DecisionData):
 DecisionAnswer = Annotated[
     PredicateAnswer | ChoiceAnswer | ScoreAnswer | RefusalAnswer,
     Field(discriminator="type"),
+    Experimental(since=V1_0_0),
 ]
 
 
+@experimental(since=V1_0_0)
 class DecisionResult(_DecisionData):
     """Answers keyed by the original question identifiers.
 

@@ -23,6 +23,8 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
 
 import javax.annotation.Nullable;
 
@@ -37,6 +39,7 @@ import java.util.Objects;
  * Shared JSON evidence and named independent questions. Strings remain text, including strings
  * containing JSON. Providers validate supported content and convert questions before making calls.
  */
+@Experimental(since = ApiVersions.V1_0_0)
 public final class DecisionRequest implements Serializable {
     @Nullable private final Object input;
     private final Map<String, Question> questions;

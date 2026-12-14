@@ -41,6 +41,12 @@ If your workflow uses conversation-style multimodal messages instead, see
 available implementations and provider options, see
 [Built-in Media Model Connections]({{< ref "docs/development/media_models/providers" >}}).
 
+{{< hint info >}}
+The Java and Python media model APIs are
+[experimental]({{< ref "docs/development/api-stability" >}}) as of 1.0.0.
+They can change in a minor or major release.
+{{< /hint >}}
+
 ## Quick start
 
 ### Register a connection
@@ -309,11 +315,6 @@ explicitly. On Java, interrupting a wait stops local polling and throws a
 cancellation exception without canceling the remote job.
 
 ## Custom connections and setups
-
-{{< hint warning >}}
-The custom media model APIs are experimental and unstable, subject to
-incompatible changes in future releases.
-{{< /hint >}}
 
 ### Implement a connection
 

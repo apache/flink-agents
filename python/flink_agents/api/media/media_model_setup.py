@@ -30,6 +30,7 @@ from pydantic import (
 )
 from typing_extensions import override
 
+from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.chat_message import (
     AudioBlock,
     DocumentBlock,
@@ -40,8 +41,10 @@ from flink_agents.api.chat_message import (
 from flink_agents.api.media.media_model_connection import BaseMediaModelConnection
 from flink_agents.api.media.media_result import MediaResult
 from flink_agents.api.resource import Resource, ResourceType
+from flink_agents.api.stability import experimental, internal
 
 
+@internal
 class _MediaTask(str, Enum):
     """Internal task identifier used for cross-language runtime dispatch."""
 
@@ -51,6 +54,7 @@ class _MediaTask(str, Enum):
     VIDEO_GENERATION = "video_generation"
 
 
+@experimental(since=V1_0_0)
 class BaseMediaModelSetup(Resource, ABC):
     """Abstract base class for declared media model setups.
 
@@ -138,6 +142,7 @@ class BaseMediaModelSetup(Resource, ABC):
         return self._resolved_connection
 
 
+@experimental(since=V1_0_0)
 class BaseSpeechSynthesisModelSetup(BaseMediaModelSetup, ABC):
     """Base setup class for text-to-speech synthesis capabilities."""
 
@@ -168,6 +173,7 @@ class BaseSpeechSynthesisModelSetup(BaseMediaModelSetup, ABC):
         """Synthesize speech audio from input text."""
 
 
+@experimental(since=V1_0_0)
 class BaseTranscriptionModelSetup(BaseMediaModelSetup, ABC):
     """Base setup class for audio or video transcription capabilities."""
 
@@ -184,6 +190,7 @@ class BaseTranscriptionModelSetup(BaseMediaModelSetup, ABC):
         """Transcribe spoken content from an audio or video block."""
 
 
+@experimental(since=V1_0_0)
 class BaseImageGenerationModelSetup(BaseMediaModelSetup, ABC):
     """Base setup class for image generation and image editing capabilities."""
 
@@ -201,6 +208,7 @@ class BaseImageGenerationModelSetup(BaseMediaModelSetup, ABC):
         """Generate or edit images from a prompt and optional reference images."""
 
 
+@experimental(since=V1_0_0)
 class BaseVideoGenerationModelSetup(BaseMediaModelSetup, ABC):
     """Base setup class for video generation capabilities."""
 

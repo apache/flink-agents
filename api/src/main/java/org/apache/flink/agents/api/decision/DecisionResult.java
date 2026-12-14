@@ -25,6 +25,8 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
 
 import javax.annotation.Nullable;
 
@@ -39,6 +41,7 @@ import java.util.Objects;
  * provider-reported values; absent values remain null. Authentication, transport and malformed
  * response errors raise exceptions rather than being represented as answers.
  */
+@Experimental(since = ApiVersions.V1_0_0)
 public final class DecisionResult implements Serializable {
     private static final ObjectMapper MAPPER = new ObjectMapper();
 

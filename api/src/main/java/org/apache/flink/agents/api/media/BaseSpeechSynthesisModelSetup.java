@@ -18,6 +18,8 @@
 
 package org.apache.flink.agents.api.media;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
 import org.apache.flink.agents.api.chat.messages.AudioBlock;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
@@ -28,6 +30,7 @@ import javax.annotation.Nullable;
 import java.time.Duration;
 
 /** Abstract base class for {@code MEDIA_MODEL} speech synthesis setups. */
+@Experimental(since = ApiVersions.V1_0_0)
 public abstract class BaseSpeechSynthesisModelSetup extends BaseMediaModelSetup {
     @Nullable private final String voice;
 

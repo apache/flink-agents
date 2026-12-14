@@ -18,7 +18,7 @@
 
 package org.apache.flink.agents.api.decision;
 
-import org.apache.flink.annotation.Internal;
+import org.apache.flink.agents.api.annotation.Internal;
 
 import javax.annotation.Nullable;
 
