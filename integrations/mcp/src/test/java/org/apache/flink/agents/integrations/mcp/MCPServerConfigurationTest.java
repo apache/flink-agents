@@ -1,0 +1,274 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package org.apache.flink.agents.integrations.mcp;
+
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
+import org.apache.flink.agents.api.configuration.NumericRange;
+import org.apache.flink.agents.api.configuration.ResourceOption;
+import org.apache.flink.agents.api.resource.ResourceDescriptor;
+import org.apache.flink.agents.api.resource.ResourceName;
+import org.apache.flink.agents.api.resource.ResourceType;
+import org.apache.flink.agents.api.resource.TestResourceContexts;
+import org.apache.flink.agents.api.yaml.Aliases;
+import org.apache.flink.agents.api.yaml.Language;
+import org.apache.flink.agents.integrations.mcp.auth.Auth;
+import org.apache.flink.agents.integrations.mcp.auth.BearerTokenAuth;
+import org.junit.jupiter.api.Test;
+
+import java.lang.reflect.Field;
+import java.time.Duration;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+/** Counterpart to the Python MCP declaration and parsing tests. */
+class MCPServerConfigurationTest {
+    private static final String ENDPOINT = "http://localhost/mcp";
+
+    @Test
+    void optionDeclarations() throws Exception {
+        Class<MCPServerConfiguration> config = MCPServerConfiguration.class;
+        Experimental marker = config.getAnnotation(Experimental.class);
+        assertThat(marker.since()).isEqualTo(ApiVersions.V1_0_0);
+        assertThat(marker.inProgress()).isFalse();
+        assertThat(MCPServerConfiguration.RESOURCE_NAME).isEqualTo(ResourceName.MCP_SERVER);
+        assertThat(ResourceName.MCP_SERVER).isEqualTo("MCP_SERVER_PLACEHOLDER");
+        assertThat(ResourceName.class.getField("MCP_SERVER").getAnnotation(Experimental.class))
+                .isEqualTo(marker);
+
+        Map<String, ResourceOption<?>> options = new HashMap<>();
+        for (Field field : config.getFields()) {
+            if (field.getType() == ResourceOption.class) {
+                ResourceOption<?> option = (ResourceOption<?>) field.get(null);
+                assertThat(options.put(option.getKey(), option)).isNull();
+                assertThat(field.getAnnotations()).isEmpty();
+                assertThat(option.getDescription()).isNotBlank();
+                assertThat(option.isRequired()).isEqualTo(option.getKey().equals("endpoint"));
+                if (!option.getKey().equals("max_retries")) {
+                    assertThat(option.getConstraint()).isNull();
+                }
+            }
+        }
+        assertThat(options)
+                .containsOnlyKeys(
+                        "endpoint",
+                        "headers",
+                        "auth",
+                        "timeout",
+                        "max_retries",
+                        "initial_backoff",
+                        "max_backoff");
+        checkOption(options.get("endpoint"), String.class, null);
+        checkOption(options.get("headers"), Map.class, null);
+        checkOption(options.get("auth"), Auth.class, null);
+        checkOption(options.get("timeout"), Duration.class, Duration.ofSeconds(30));
+        checkOption(options.get("max_retries"), Integer.class, 3);
+        checkOption(options.get("initial_backoff"), Duration.class, Duration.ofMillis(100));
+        checkOption(options.get("max_backoff"), Duration.class, Duration.ofSeconds(10));
+        NumericRange<?> range = (NumericRange<?>) options.get("max_retries").getConstraint();
+        assertThat(range.getMinimum()).isEqualTo(0);
+        assertThat(range.isMinimumInclusive()).isTrue();
+        assertThat(range.getMaximum()).isEqualTo(Integer.MAX_VALUE);
+        assertThat(range.isMaximumInclusive()).isTrue();
+    }
+
+    private void checkOption(ResourceOption<?> option, Class<?> type, Object defaultValue) {
+        assertThat(option.getType()).isEqualTo(type);
+        assertThat(option.getDefaultValue()).isEqualTo(defaultValue);
+        if (type == Duration.class) {
+            assertThat(option.getDescription()).contains("milliseconds");
+        }
+    }
+
+    @Test
+    void aliasTargetsOnlyPython() {
+        assertThat(Aliases.resolveClazz("mcp", ResourceType.MCP_SERVER, Language.PYTHON))
+                .isEqualTo("flink_agents.integrations.mcp.mcp.MCPServer");
+        assertThatThrownBy(
+                        () -> Aliases.resolveClazz("mcp", ResourceType.MCP_SERVER, Language.JAVA))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    private MCPServer server(Map<String, Object> args) {
+        return new MCPServer(
+                new ResourceDescriptor(ResourceName.MCP_SERVER, args),
+                TestResourceContexts.fromGetResource((name, type) -> null));
+    }
+
+    @Test
+    void descriptorAcceptsBothSpellingsWithoutMutatingInputs() {
+        for (boolean legacy : List.of(false, true)) {
+            Map<String, String> headers = new HashMap<>(Map.of("X-Trace", "1"));
+            Auth auth = new BearerTokenAuth("test");
+            Map<String, Object> args =
+                    Map.of(
+                            "endpoint",
+                            ENDPOINT,
+                            "headers",
+                            headers,
+                            "auth",
+                            auth,
+                            "timeout",
+                            "500 us",
+                            legacy ? "maxRetries" : "max_retries",
+                            "7",
+                            legacy ? "initialBackoff" : "initial_backoff",
+                            "200",
+                            legacy ? "maxBackoff" : "max_backoff",
+                            "PT1S");
+            MCPServer server = server(args);
+            headers.clear();
+            assertThat(server.getHeaders()).containsOnlyKeys("X-Trace");
+            assertThat(server.getAuth()).isSameAs(auth);
+            assertThat(server.getResourceContext()).isNotNull();
+            assertThat(server.getTimeout()).isEqualTo(Duration.ofNanos(500_000));
+            assertThat(server.getMaxRetries()).isEqualTo(7);
+            assertThat(server.getInitialBackoffMs()).isEqualTo(200);
+            assertThat(server.getMaxBackoffMs()).isEqualTo(1000);
+            assertThat(server(Map.of("endpoint", ENDPOINT)).getHeaders()).isEmpty();
+        }
+    }
+
+    @Test
+    void nullIsAcceptedOnlyForHeadersAndAuth() {
+        Map<String, Object> args = new HashMap<>();
+        args.put("endpoint", ENDPOINT);
+        args.put("headers", null);
+        args.put("auth", null);
+        assertThat(server(args)).isEqualTo(new MCPServer(ENDPOINT));
+        for (String key :
+                List.of("endpoint", "timeout", "max_retries", "initial_backoff", "max_backoff")) {
+            Map<String, Object> invalid = new HashMap<>(args);
+            invalid.put(key, null);
+            assertThatThrownBy(() -> server(invalid))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining(key);
+        }
+    }
+
+    @Test
+    void invalidDescriptorValuesFailAtConstruction() {
+        assertThatThrownBy(() -> server(null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("endpoint");
+        for (Object value :
+                List.of(
+                        " ",
+                        "ftp://host",
+                        "http:///path",
+                        "http://:123",
+                        "http://host:70000",
+                        12,
+                        new StringBuilder(ENDPOINT))) {
+            assertThatThrownBy(() -> server(Map.of("endpoint", value)))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("endpoint");
+        }
+        for (Object value : List.of(true, 1.0, -1, 2147483648L, "2147483648", "1.5", "bogus")) {
+            reject("max_retries", value);
+        }
+        for (Object value : List.of(Map.of(1, "v"), Map.of("x", 1), "bad")) {
+            reject("headers", value);
+        }
+        reject("auth", "sensitive");
+        reject("auth", Map.of("authType", "bearer", "token", "sensitive"));
+        reject("unknown", 1);
+        reject("sse_read_timeout", 500);
+        reject("timeout", 0);
+        reject("initial_backoff", "1500 us");
+        reject("initial_backoff", "11 s");
+        reject("max_backoff", 99);
+    }
+
+    private void reject(String key, Object value) {
+        assertThatThrownBy(() -> server(Map.of("endpoint", ENDPOINT, key, value)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining(key)
+                .hasMessageNotContaining("sensitive");
+    }
+
+    @Test
+    void aliasesAreMutuallyExclusiveInEitherOrder() {
+        Map.of(
+                        "max_retries",
+                        "maxRetries",
+                        "initial_backoff",
+                        "initialBackoff",
+                        "max_backoff",
+                        "maxBackoff")
+                .forEach(
+                        (key, alias) -> {
+                            for (boolean legacyFirst : List.of(false, true)) {
+                                Map<String, Object> args = new LinkedHashMap<>();
+                                args.put("endpoint", ENDPOINT);
+                                args.put(legacyFirst ? alias : key, 100);
+                                args.put(legacyFirst ? key : alias, 200);
+                                assertThatThrownBy(() -> server(args))
+                                        .isInstanceOf(IllegalArgumentException.class)
+                                        .hasMessageContaining(key)
+                                        .hasMessageContaining(alias);
+                            }
+                        });
+    }
+
+    @Test
+    void builderAndDirectConstructorUseTheSameBounds() {
+        assertThat(
+                        MCPServer.builder(ENDPOINT)
+                                .maxRetries(0)
+                                .initialBackoff(Duration.ZERO)
+                                .maxBackoff(Duration.ZERO)
+                                .build())
+                .isEqualTo(
+                        new MCPServer(
+                                ENDPOINT,
+                                null,
+                                Duration.ofSeconds(30),
+                                null,
+                                0,
+                                Duration.ZERO,
+                                Duration.ZERO));
+        assertThatThrownBy(() -> MCPServer.builder(ENDPOINT).maxRetries(-1).build())
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("max_retries");
+        assertThatThrownBy(() -> MCPServer.builder(ENDPOINT).maxBackoff(Duration.ZERO).build())
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("max_backoff");
+        assertThatThrownBy(() -> MCPServer.builder(ENDPOINT).timeout(null).build())
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("timeout");
+        assertThatThrownBy(
+                        () ->
+                                new MCPServer(
+                                        ENDPOINT,
+                                        null,
+                                        Duration.ofSeconds(1),
+                                        null,
+                                        0,
+                                        Duration.ofMillis(1),
+                                        Duration.ZERO))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("max_backoff");
+    }
+}

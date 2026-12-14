@@ -20,6 +20,7 @@ package org.apache.flink.agents.integrations.mcp.auth;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 
 import java.net.http.HttpRequest;
 import java.util.Objects;
@@ -51,13 +52,15 @@ public class BearerTokenAuth implements Auth {
      * @param token The bearer token to use for authentication
      */
     @JsonCreator
-    public BearerTokenAuth(@JsonProperty(FIELD_TOKEN) String token) {
+    public BearerTokenAuth(
+            @JsonProperty(FIELD_TOKEN) @JsonDeserialize(using = AuthStringDeserializer.class)
+                    String token) {
         this.token = Objects.requireNonNull(token, "token cannot be null");
     }
 
     @Override
     public void applyAuth(HttpRequest.Builder requestBuilder) {
-        requestBuilder.header("Authorization", "Bearer " + token);
+        requestBuilder.setHeader("Authorization", "Bearer " + token);
     }
 
     @Override

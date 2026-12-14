@@ -20,6 +20,7 @@ package org.apache.flink.agents.integrations.mcp.auth;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 
 import java.net.http.HttpRequest;
 import java.util.Objects;
@@ -58,15 +59,17 @@ public class ApiKeyAuth implements Auth {
      */
     @JsonCreator
     public ApiKeyAuth(
-            @JsonProperty(FIELD_HEADER_NAME) String headerName,
-            @JsonProperty(FIELD_API_KEY) String apiKey) {
+            @JsonProperty(FIELD_HEADER_NAME) @JsonDeserialize(using = AuthStringDeserializer.class)
+                    String headerName,
+            @JsonProperty(FIELD_API_KEY) @JsonDeserialize(using = AuthStringDeserializer.class)
+                    String apiKey) {
         this.headerName = Objects.requireNonNull(headerName, "headerName cannot be null");
         this.apiKey = Objects.requireNonNull(apiKey, "apiKey cannot be null");
     }
 
     @Override
     public void applyAuth(HttpRequest.Builder requestBuilder) {
-        requestBuilder.header(headerName, apiKey);
+        requestBuilder.setHeader(headerName, apiKey);
     }
 
     @Override

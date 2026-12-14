@@ -56,8 +56,10 @@ class ReviewAnalysisAgent(Agent):
     @staticmethod
     def my_mcp_server() -> ResourceDescriptor:
         """Define MCP server connection."""
-        return ResourceDescriptor(clazz=ResourceName.MCP_SERVER, 
-                                  endpoint="http://127.0.0.1:8000/mcp")
+        return ResourceDescriptor(
+            clazz=ResourceName.MCP_SERVER,
+            endpoint="http://127.0.0.1:8000/mcp",
+        )
 ```
 {{< /tab >}}
 
@@ -68,7 +70,7 @@ public class ReviewAnalysisAgent extends Agent {
     @MCPServer
     public static ResourceDescriptor myMcp() {
         return ResourceDescriptor.Builder.newBuilder(ResourceName.MCP_SERVER)
-                    .addInitialArgument("endpoint", MCP_ENDPOINT)
+                    .addInitialArgument("endpoint", "http://127.0.0.1:8000/mcp")
                     .addInitialArgument("timeout", Duration.ofSeconds(30))
                     .build();
     }
@@ -78,86 +80,93 @@ public class ReviewAnalysisAgent extends Agent {
 
 {{< /tabs >}}
 
-**Key points:**
-- The examples use the Declaration API to register an MCP server connection:
-  - In Python, use `@mcp_server`.
-  - In Java, use `@MCPServer`.
-- Use the builder pattern in Java to configure the MCP server with endpoint, timeout, headers, and authentication
+In Python, `ResourceName.MCP_SERVER` identifies the Python integration. The Java
+annotation uses `ResourceName.MCP_SERVER` as a placeholder. By default it selects
+Java on JDK 17 or later and Python on earlier JDKs. The YAML `mcp` alias selects
+the Python implementation only.
 
-`timeout` (default `30 s`) and Python's `sse_read_timeout` (default `5 min`) accept positive values in [duration format]({{< ref "docs/operations/configuration#duration-values" >}}). Integers and unitless integer strings are interpreted as milliseconds.
+### Server options
+
+Set these keys on the server descriptor or a Python MCP server in YAML. The
+server validates them at construction and opens a connection on first use.
+Only `endpoint` is required. Omit optional settings to use their defaults.
+
+| Key | Default | Accepted values and behavior |
+| --- | --- | --- |
+| `endpoint` | Required | Full HTTP or HTTPS URL with a host. Include the server path, such as `/mcp`. |
+| `headers` | None | A map of string names to string values. The server copies the map. |
+| `auth` | None | Authentication configuration as described below. Built-in auth replaces a conflicting header regardless of case. Other headers are preserved. |
+| `timeout` | 30 s | Positive duration for MCP requests, including initialization, and HTTP requests. Applies to connection establishment too. |
+| `sse_read_timeout` | 5 min | Python only. Positive duration for HTTP stream reads, independent of the MCP request deadline. |
+| `max_retries` | 3 | Integer or decimal integer string from 0 through 2147483647. Zero disables retries. |
+| `initial_backoff` | 100 ms | Non-negative initial retry window in whole milliseconds. |
+| `max_backoff` | 10 s | Maximum retry window in whole milliseconds, at least `initial_backoff`. |
+
+Use a Java `Duration`, Python `timedelta`, or a [duration value]({{< ref "docs/operations/configuration#duration-values" >}}).
+Integers and bare integer strings mean milliseconds. For example, `1500`,
+`"1500"`, `"1500 ms"` and `"PT1.5S"` represent the same duration. Timeouts
+allow microsecond precision. Backoff values must be exact whole milliseconds.
+Both backoff windows can be zero. If you set only one, the other default
+still applies.
+
+Unknown keys, invalid values and conflicting retry spellings fail before the
+server connects. Only `headers` and `auth` accept explicit null. In Python, a
+descriptor argument overrides the same key in `MCPServer.*` settings. Use
+the same spelling in both places so the provider can apply this override.
 
 ### Authentication
 
-MCP servers can be configured with authentication:
+Pass an auth object in a Java descriptor. Python accepts a typed configuration
+or a tagged mapping. Protect the agent plan and its configuration because they
+can contain credentials.
 
 {{< tabs "MCP Server Authentication" >}}
 
 {{< tab "Python" >}}
 ```python
-from flink_agents.integrations.mcp.auth import (
-    ApiKeyAuth,
-    BasicAuth,
-    BearerTokenAuth,
-)
+import os
+
+from flink_agents.integrations.mcp.auth import BearerTokenAuth
 
 @mcp_server
 @staticmethod
 def authenticated_mcp_server() -> ResourceDescriptor:
     """Connect to MCP server with authentication."""
-    # Using Bearer Token Authentication
-    return ResourceDescriptor(clazz=ResourceName.MCP_SERVER,
-                              endpoint="http://api.example.com/mcp",
-                              auth=BearerTokenAuth(token="your-oauth-token"))
-
-    # Or using Basic Authentication
-    # auth=BasicAuth(username="username", password="password")
-
-    # Or using API Key Authentication
-    # auth=ApiKeyAuth(header_name="X-API-Key", api_key="your-api-key")
+    return ResourceDescriptor(
+        clazz=ResourceName.MCP_SERVER,
+        endpoint="https://api.example.com/mcp",
+        auth=BearerTokenAuth(token=os.environ["MCP_TOKEN"]),
+    )
 ```
 {{< /tab >}}
 
 {{< tab "Java" >}}
 ```java
-@MCPServer
+@MCPServer(lang = "java")
 public static ResourceDescriptor authenticatedMcpServer() {
-    // Using Bearer Token Authentication
     return ResourceDescriptor.Builder.newBuilder(ResourceName.MCP_SERVER)
-                    .addInitialArgument("endpoint", "http://api.example.com/mcp")
-                    .addInitialArgument("timeout", Duration.ofSeconds(30))
-                    .addInitialArgument("auth", new BearerTokenAuth("your-oauth-token"))
-                    .build();
-
-    // Or using Basic Authentication
-    // .addInitialArgument("auth", new BasicAuth("username", "password"))
-
-    // Or using API Key Authentication
-    // .addInitialArgument("auth", new ApiKeyAuth("X-API-Key", "your-api-key"))
+            .addInitialArgument("endpoint", "https://api.example.com/mcp")
+            .addInitialArgument("auth", new BearerTokenAuth(System.getenv("MCP_TOKEN")))
+            .build();
 }
 ```
 {{< /tab >}}
 
 {{< /tabs >}}
 
-**Authentication options:**
-- `BearerTokenAuth` - For OAuth 2.0 and JWT tokens
-- `BasicAuth` - For username/password authentication
-- `ApiKeyAuth` - For API key authentication via custom headers
-- `CustomAuth` (Python only) - For any other `httpx.Auth`, such as the MCP SDK's `OAuthClientProvider`
+The Python agent plan stores auth as plain JSON. For built-in auth, the JSON
+field names match Java server JSON. In Python YAML, place a mapping under
+`auth` with an `authType` tag and the corresponding fields.
 
-A Python MCP server stores `auth` in the agent plan as plain JSON, using the
-same field names as the Java classes. In YAML, give a Python server's `auth` as
-a mapping with an `authType` key:
+| Configuration | `authType` | Required string fields |
+| --- | --- | --- |
+| `BasicAuth` | `basic` | `username`, `password` |
+| `BearerTokenAuth` | `bearer` | `token` |
+| `ApiKeyAuth` | `api_key` | `headerName`, `apiKey` |
+| `CustomAuth` (Python only) | `custom` | `factory`, with optional JSON keyword `arguments` |
 
-```yaml
-mcp_servers:
-  - name: my_mcp
-    clazz: mcp
-    endpoint: http://api.example.com/mcp
-    auth:
-      authType: bearer        # or: basic (username, password),
-      token: your-oauth-token #     api_key (headerName, apiKey)
-```
+Use `header_name` and `api_key` in the Python `ApiKeyAuth` constructor.
+Keep credentials out of source control.
 
 In Python, `CustomAuth` names a factory as `<module>:<qualname>` plus JSON
 keyword arguments. The factory must be importable where the agent runs:
@@ -188,13 +197,25 @@ auth=CustomAuth(factory="my_pkg.auth:make_oauth",
 
 ### Retries
 
-Remote calls to an MCP server (listing/calling tools and prompts) are retried with binary exponential backoff on transient failures. You can tune the retry behavior per server with the following descriptor arguments:
+The client retries transient failures with binary exponential backoff. Use
+`max_retries`, `initial_backoff` and `max_backoff` in both languages. The
+legacy spellings `maxRetries`, `initialBackoff` and `maxBackoff` are also
+accepted as inputs. Supplying both names for an option is an error, even
+when the values agree. Java's fluent builder methods and server JSON
+properties retain their camelCase names.
 
-| Python Argument   | Java Argument    | Default  | Description |
-|-------------------|------------------|----------|-------------|
-| `max_retries`     | `maxRetries`     | `3`      | Maximum number of retries for a failed remote call (`0` disables retries). |
-| `initial_backoff` | `initialBackoff` | `100 ms` | Initial retry delay in [duration format]({{< ref "docs/operations/configuration#duration-values" >}}). Integers and unitless integer strings are interpreted as milliseconds. |
-| `max_backoff`     | `maxBackoff`     | `10 s`   | Maximum retry delay in [duration format]({{< ref "docs/operations/configuration#duration-values" >}}). Integers and unitless integer strings are interpreted as milliseconds. |
+For example, a Python server in YAML can disable retries while keeping a
+separate read timeout.
+
+```yaml
+mcp_servers:
+  - name: my_mcp
+    clazz: mcp
+    endpoint: http://127.0.0.1:8000/mcp
+    timeout: 30 s
+    sse_read_timeout: 5 min
+    max_retries: 0
+```
 
 {{< tabs "MCP Server Retries" >}}
 
@@ -224,9 +245,9 @@ public static ResourceDescriptor myMcp() {
     return ResourceDescriptor.Builder.newBuilder(ResourceName.MCP_SERVER)
                 .addInitialArgument("endpoint", MCP_ENDPOINT)
                 .addInitialArgument("timeout", Duration.ofSeconds(30))
-                .addInitialArgument("maxRetries", 5)
-                .addInitialArgument("initialBackoff", Duration.ofMillis(200))
-                .addInitialArgument("maxBackoff", Duration.ofSeconds(10))
+                .addInitialArgument("max_retries", 5)
+                .addInitialArgument("initial_backoff", Duration.ofMillis(200))
+                .addInitialArgument("max_backoff", Duration.ofSeconds(10))
                 .build();
 }
 ```
@@ -254,8 +275,10 @@ class ReviewAnalysisAgent(Agent):
     @staticmethod
     def review_mcp_server() -> ResourceDescriptor:
         """Connect to MCP server."""
-        return ResourceDescriptor(clazz=ResourceName.MCP_SERVER, 
-                                  endpoint="http://127.0.0.1:8000/mcp")
+        return ResourceDescriptor(
+            clazz=ResourceName.MCP_SERVER,
+            endpoint="http://127.0.0.1:8000/mcp",
+        )
 
     @chat_model_setup
     @staticmethod
