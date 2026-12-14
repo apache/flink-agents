@@ -134,8 +134,9 @@ public class BedrockEmbeddingModelConnection extends BaseEmbeddingModelConnectio
         }
         if (maxRetries != null) {
             // Only the attempt count changes; the SDK keeps its default retry conditions.
+            int maxAttempts = (int) Math.min((long) maxRetries + 1, Integer.MAX_VALUE);
             builder.overrideConfiguration(
-                    override -> override.retryStrategy(retry -> retry.maxAttempts(maxRetries + 1)));
+                    override -> override.retryStrategy(retry -> retry.maxAttempts(maxAttempts)));
         }
         return builder.build();
     }

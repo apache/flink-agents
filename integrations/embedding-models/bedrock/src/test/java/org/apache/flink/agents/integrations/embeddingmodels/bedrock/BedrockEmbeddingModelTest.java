@@ -175,6 +175,22 @@ class BedrockEmbeddingModelTest {
     }
 
     @Test
+    @DisplayName("The largest max_retries does not overflow the SDK attempt count")
+    void testMaxRetriesUpperBound() throws Exception {
+        BedrockEmbeddingModelConnection conn =
+                new BedrockEmbeddingModelConnection(
+                        new ResourceDescriptor(
+                                BedrockEmbeddingModelConnection.class.getName(),
+                                Map.of("region", "us-west-2", "max_retries", Integer.MAX_VALUE)),
+                        NOOP);
+        try {
+            assertThat(maxAttempts(conn.client())).isEqualTo(Integer.MAX_VALUE);
+        } finally {
+            conn.close();
+        }
+    }
+
+    @Test
     @DisplayName("A model on the connection is rejected with a pointer to the setup")
     void testConnectionRejectsModelWithGuidance() {
         ResourceDescriptor desc =
