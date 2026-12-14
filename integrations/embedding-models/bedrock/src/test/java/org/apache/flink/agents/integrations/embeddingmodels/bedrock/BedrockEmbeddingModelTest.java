@@ -157,8 +157,7 @@ class BedrockEmbeddingModelTest {
                 Arguments.of(InternalServerException.builder().statusCode(500).build(), true),
                 Arguments.of(ServiceUnavailableException.builder().statusCode(503).build(), true),
                 Arguments.of(
-                        SdkClientException.builder().cause(new IOException("reset")).build(),
-                        true),
+                        SdkClientException.builder().cause(new IOException("reset")).build(), true),
                 Arguments.of(ValidationException.builder().statusCode(400).build(), false),
                 Arguments.of(AccessDeniedException.builder().statusCode(403).build(), false),
                 Arguments.of(SdkClientException.builder().message("bad request").build(), false));
