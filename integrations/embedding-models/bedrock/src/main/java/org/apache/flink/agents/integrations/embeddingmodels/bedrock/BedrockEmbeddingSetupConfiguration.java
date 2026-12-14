@@ -49,7 +49,7 @@ public final class BedrockEmbeddingSetupConfiguration extends BaseEmbeddingModel
         super(arguments);
     }
 
-    public static BedrockEmbeddingSetupConfiguration fromArguments(Map<String, Object> arguments) {
+    static BedrockEmbeddingSetupConfiguration fromArguments(Map<String, Object> arguments) {
         return new BedrockEmbeddingSetupConfiguration(arguments == null ? Map.of() : arguments);
     }
 }

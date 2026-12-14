@@ -34,8 +34,9 @@ public final class BedrockEmbeddingConnectionConfiguration extends ResourceConfi
 
     public static final ResourceOption<String> REGION =
             ResourceOption.builder("region", String.class)
-                    .defaultValue("us-east-1")
-                    .description("AWS region of the Bedrock runtime endpoint.")
+                    .description(
+                            "AWS region of the Bedrock runtime endpoint; omitted lets the AWS SDK"
+                                    + " resolve it, for example from AWS_REGION.")
                     .build();
 
     public static final ResourceOption<Integer> EMBED_CONCURRENCY =
@@ -47,16 +48,16 @@ public final class BedrockEmbeddingConnectionConfiguration extends ResourceConfi
 
     public static final ResourceOption<Integer> MAX_RETRIES =
             ResourceOption.builder("max_retries", Integer.class)
-                    .defaultValue(5)
                     .constraint(NumericRange.atLeast(0))
                     .description(
-                            "Retries after a throttled, model (424), server (5xx) or network"
-                                    + " error; 0 disables retries.")
+                            "Retries the AWS SDK makes after the first attempt; omitted keeps the"
+                                    + " SDK's default retry behavior.")
                     .build();
 
     private BedrockEmbeddingConnectionConfiguration(Map<String, Object> arguments) {
         super(validateArguments(arguments));
-        if (get(REGION).isBlank()) {
+        String region = get(REGION);
+        if (region != null && region.isBlank()) {
             throw new IllegalArgumentException(REGION.getKey() + ": expected a non-blank region");
         }
     }

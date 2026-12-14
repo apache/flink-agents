@@ -18,7 +18,6 @@
 
 package org.apache.flink.agents.integrations.embeddingmodels.bedrock;
 
-import org.apache.flink.agents.api.RetryExecutor;
 import org.apache.flink.agents.api.chat.messages.ImageBlock;
 import org.apache.flink.agents.api.chat.messages.TextBlock;
 import org.apache.flink.agents.api.chat.messages.UnsupportedContentBlockException;
@@ -39,19 +38,11 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import software.amazon.awssdk.core.SdkBytes;
-import software.amazon.awssdk.core.exception.SdkClientException;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.bedrockruntime.BedrockRuntimeClient;
-import software.amazon.awssdk.services.bedrockruntime.model.AccessDeniedException;
-import software.amazon.awssdk.services.bedrockruntime.model.InternalServerException;
 import software.amazon.awssdk.services.bedrockruntime.model.InvokeModelRequest;
 import software.amazon.awssdk.services.bedrockruntime.model.InvokeModelResponse;
-import software.amazon.awssdk.services.bedrockruntime.model.ModelErrorException;
-import software.amazon.awssdk.services.bedrockruntime.model.ServiceUnavailableException;
-import software.amazon.awssdk.services.bedrockruntime.model.ThrottlingException;
-import software.amazon.awssdk.services.bedrockruntime.model.ValidationException;
 
-import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
@@ -86,19 +77,39 @@ class BedrockEmbeddingModelTest {
     }
 
     @Test
-    @DisplayName("Connection defaults reach the client, thread pool, and retry executor")
+    @DisplayName(
+            "Without region or max_retries, the AWS SDK resolves the region and keeps its retries")
     void testConnectionDefaults() throws Exception {
-        BedrockEmbeddingModelConnection conn =
-                new BedrockEmbeddingModelConnection(connDescriptor(null), NOOP);
+        String previous = System.getProperty("aws.region");
+        System.setProperty("aws.region", "ap-south-1");
+        BedrockEmbeddingModelConnection conn;
         try {
+            conn = new BedrockEmbeddingModelConnection(connDescriptor(null), NOOP);
+        } finally {
+            if (previous == null) {
+                System.clearProperty("aws.region");
+            } else {
+                System.setProperty("aws.region", previous);
+            }
+        }
+        try (BedrockRuntimeClient sdkDefault =
+                BedrockRuntimeClient.builder().region(Region.AP_SOUTH_1).build()) {
             assertThat(conn).isInstanceOf(BaseEmbeddingModelConnection.class);
             assertThat(conn.client().serviceClientConfiguration().region())
-                    .isEqualTo(Region.US_EAST_1);
+                    .isEqualTo(Region.AP_SOUTH_1);
             assertThat(((ThreadPoolExecutor) conn.embedPool()).getCorePoolSize()).isEqualTo(4);
-            assertThat(conn.retryExecutor().getMaxRetries()).isEqualTo(5);
+            assertThat(maxAttempts(conn.client())).isEqualTo(maxAttempts(sdkDefault));
         } finally {
             conn.close();
         }
+    }
+
+    private static int maxAttempts(BedrockRuntimeClient client) {
+        return client.serviceClientConfiguration()
+                .overrideConfiguration()
+                .retryStrategy()
+                .orElseThrow()
+                .maxAttempts();
     }
 
     @Test
@@ -116,7 +127,7 @@ class BedrockEmbeddingModelTest {
             assertThat(conn.client().serviceClientConfiguration().region())
                     .isEqualTo(Region.EU_WEST_1);
             assertThat(((ThreadPoolExecutor) conn.embedPool()).getCorePoolSize()).isEqualTo(8);
-            assertThat(conn.retryExecutor().getMaxRetries()).isZero();
+            assertThat(maxAttempts(conn.client())).isOne();
         } finally {
             conn.close();
         }
@@ -128,78 +139,36 @@ class BedrockEmbeddingModelTest {
                 Arguments.of("embed_concurrency", -1),
                 Arguments.of("max_retries", -1),
                 Arguments.of("region", "  "),
-                Arguments.of("region", null),
                 Arguments.of("region", 123),
                 Arguments.of("embed_concurency", 8));
     }
 
     @Test
-    @DisplayName("The AWS client does not retry, so max_retries is the whole retry budget")
-    void testClientDoesNotRetry() throws Exception {
+    @DisplayName("max_retries sets the AWS SDK's attempts; the SDK keeps its retry conditions")
+    void testMaxRetriesSetsSdkAttempts() throws Exception {
         BedrockEmbeddingModelConnection conn =
-                new BedrockEmbeddingModelConnection(connDescriptor(null), NOOP);
-        try {
+                new BedrockEmbeddingModelConnection(
+                        new ResourceDescriptor(
+                                BedrockEmbeddingModelConnection.class.getName(),
+                                Map.of("region", "us-west-2", "max_retries", 2)),
+                        NOOP);
+        try (BedrockRuntimeClient sdkDefault =
+                BedrockRuntimeClient.builder().region(Region.US_WEST_2).build()) {
+            assertThat(maxAttempts(conn.client())).isEqualTo(3);
             assertThat(
                             conn.client()
                                     .serviceClientConfiguration()
                                     .overrideConfiguration()
-                                    .retryStrategy())
-                    .hasValueSatisfying(strategy -> assertThat(strategy.maxAttempts()).isOne());
-        } finally {
-            conn.close();
-        }
-    }
-
-    static Stream<Arguments> retryableErrors() {
-        return Stream.of(
-                Arguments.of(ThrottlingException.builder().statusCode(429).build(), true),
-                Arguments.of(ModelErrorException.builder().statusCode(424).build(), true),
-                Arguments.of(InternalServerException.builder().statusCode(500).build(), true),
-                Arguments.of(ServiceUnavailableException.builder().statusCode(503).build(), true),
-                Arguments.of(
-                        SdkClientException.builder().cause(new IOException("reset")).build(), true),
-                Arguments.of(ValidationException.builder().statusCode(400).build(), false),
-                Arguments.of(AccessDeniedException.builder().statusCode(403).build(), false),
-                Arguments.of(SdkClientException.builder().message("bad request").build(), false));
-    }
-
-    @ParameterizedTest
-    @MethodSource("retryableErrors")
-    @DisplayName("Throttling, model, server and network errors are retried; client errors are not")
-    void testRetryableErrors(Exception error, boolean retryable) {
-        assertThat(BedrockEmbeddingModelConnection.isRetryable(error)).isEqualTo(retryable);
-    }
-
-    @Test
-    @DisplayName("A transient error is retried within max_retries; a client error fails at once")
-    void testRetriesFollowMaxRetries() throws Exception {
-        BedrockRuntimeClient client = mock(BedrockRuntimeClient.class);
-        when(client.invokeModel(any(InvokeModelRequest.class)))
-                .thenThrow(ServiceUnavailableException.builder().statusCode(503).build())
-                .thenReturn(
-                        InvokeModelResponse.builder()
-                                .body(SdkBytes.fromUtf8String("{\"embedding\":[0.1]}"))
-                                .build())
-                .thenThrow(ValidationException.builder().statusCode(400).build());
-        BedrockEmbeddingModelConnection conn =
-                new BedrockEmbeddingModelConnection(
-                        connDescriptor(null),
-                        NOOP,
-                        client,
-                        Executors.newFixedThreadPool(1),
-                        RetryExecutor.builder()
-                                .maxRetries(1)
-                                .initialBackoffMs(1)
-                                .retryablePredicate(BedrockEmbeddingModelConnection::isRetryable)
-                                .build());
-        try {
-            assertThat(conn.embed("ok", Map.of("model", "m")).getEmbeddings())
-                    .containsExactly(0.1f);
-            verify(client, times(2)).invokeModel(any(InvokeModelRequest.class));
-
-            assertThatThrownBy(() -> conn.embed("bad", Map.of("model", "m")))
-                    .hasRootCauseInstanceOf(ValidationException.class);
-            verify(client, times(3)).invokeModel(any(InvokeModelRequest.class));
+                                    .retryStrategy()
+                                    .orElseThrow()
+                                    .getClass())
+                    .isEqualTo(
+                            sdkDefault
+                                    .serviceClientConfiguration()
+                                    .overrideConfiguration()
+                                    .retryStrategy()
+                                    .orElseThrow()
+                                    .getClass());
         } finally {
             conn.close();
         }
@@ -358,11 +327,7 @@ class BedrockEmbeddingModelTest {
                                 .build());
         BedrockEmbeddingModelConnection conn =
                 new BedrockEmbeddingModelConnection(
-                        connDescriptor(null),
-                        NOOP,
-                        client,
-                        Executors.newFixedThreadPool(1),
-                        RetryExecutor.builder().maxRetries(0).build());
+                        connDescriptor(null), NOOP, client, Executors.newFixedThreadPool(1));
         try {
             BedrockEmbeddingModelSetup setup =
                     new BedrockEmbeddingModelSetup(
@@ -456,12 +421,7 @@ class BedrockEmbeddingModelTest {
 
         ExecutorService embedPool = Executors.newFixedThreadPool(2);
         BedrockEmbeddingModelConnection conn =
-                new BedrockEmbeddingModelConnection(
-                        connDescriptor(null),
-                        NOOP,
-                        client,
-                        embedPool,
-                        RetryExecutor.builder().maxRetries(0).build());
+                new BedrockEmbeddingModelConnection(connDescriptor(null), NOOP, client, embedPool);
 
         try {
             EmbeddingResult<List<float[]>> result =
@@ -486,12 +446,7 @@ class BedrockEmbeddingModelTest {
         BedrockRuntimeClient client = mock(BedrockRuntimeClient.class);
         ExecutorService pool = Executors.newFixedThreadPool(2);
         BedrockEmbeddingModelConnection conn =
-                new BedrockEmbeddingModelConnection(
-                        connDescriptor(null),
-                        NOOP,
-                        client,
-                        pool,
-                        RetryExecutor.builder().maxRetries(0).build());
+                new BedrockEmbeddingModelConnection(connDescriptor(null), NOOP, client, pool);
         try {
             ImageBlock image = ImageBlock.fromBase64("image/png", "aGk=");
             org.junit.jupiter.api.Assertions.assertThrows(
@@ -515,11 +470,7 @@ class BedrockEmbeddingModelTest {
                                 .build());
         BedrockEmbeddingModelConnection conn =
                 new BedrockEmbeddingModelConnection(
-                        connDescriptor(null),
-                        NOOP,
-                        client,
-                        Executors.newFixedThreadPool(1),
-                        RetryExecutor.builder().maxRetries(0).build());
+                        connDescriptor(null), NOOP, client, Executors.newFixedThreadPool(1));
         try {
             ResourceContext context = TestResourceContexts.fromGetResource((a, b) -> conn);
             for (Map<String, Object> arguments :
@@ -556,11 +507,7 @@ class BedrockEmbeddingModelTest {
         BedrockRuntimeClient client = mock(BedrockRuntimeClient.class);
         BedrockEmbeddingModelConnection conn =
                 new BedrockEmbeddingModelConnection(
-                        connDescriptor(null),
-                        NOOP,
-                        client,
-                        Executors.newFixedThreadPool(1),
-                        RetryExecutor.builder().maxRetries(0).build());
+                        connDescriptor(null), NOOP, client, Executors.newFixedThreadPool(1));
         try {
             BedrockEmbeddingModelSetup setup =
                     new BedrockEmbeddingModelSetup(

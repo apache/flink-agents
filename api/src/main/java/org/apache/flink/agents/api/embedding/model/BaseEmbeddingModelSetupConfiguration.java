@@ -66,8 +66,7 @@ public class BaseEmbeddingModelSetupConfiguration extends ResourceConfiguration 
     }
 
     /** Parse the shared configuration, rejecting unknown parameters. */
-    public static BaseEmbeddingModelSetupConfiguration fromArguments(
-            Map<String, Object> arguments) {
+    static BaseEmbeddingModelSetupConfiguration fromArguments(Map<String, Object> arguments) {
         return new BaseEmbeddingModelSetupConfiguration(arguments);
     }
 
