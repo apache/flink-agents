@@ -20,6 +20,7 @@ package org.apache.flink.agents.api.media;
 
 import org.apache.flink.agents.api.annotation.ApiVersions;
 import org.apache.flink.agents.api.annotation.Experimental;
+import org.apache.flink.agents.api.annotation.Internal;
 import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
@@ -45,7 +46,7 @@ public abstract class BaseMediaModelSetup extends Resource {
     protected final ResourceDescriptor descriptor;
     private final String connectionName;
     private final String model;
-    @Nullable protected BaseMediaModelConnection connection;
+    @Internal @Nullable protected BaseMediaModelConnection connection;
 
     /**
      * Construct a media model setup from a resource descriptor.
