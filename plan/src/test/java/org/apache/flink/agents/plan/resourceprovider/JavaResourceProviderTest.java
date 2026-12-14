@@ -61,6 +61,20 @@ class JavaResourceProviderTest {
     }
 
     @Test
+    void providePropagatesConstructorError() {
+        JavaResourceProvider provider =
+                new JavaResourceProvider(
+                        "failing-error",
+                        ResourceType.CHAT_MODEL_CONNECTION,
+                        new ResourceDescriptor(
+                                RejectingErrorResource.class.getName(), Collections.emptyMap()));
+
+        assertThatThrownBy(() -> provider.provide(mock(ResourceContext.class)))
+                .isInstanceOf(AssertionError.class)
+                .hasMessage("fatal constructor failure");
+    }
+
+    @Test
     void provideReturnsCreatedResource() throws Exception {
         ResourceDescriptor descriptor =
                 new ResourceDescriptor(AcceptingResource.class.getName(), Collections.emptyMap());
@@ -72,6 +86,21 @@ class JavaResourceProviderTest {
 
         assertThat(resource).isInstanceOf(AcceptingResource.class);
         assertThat(provider.getDescriptor()).isSameAs(descriptor);
+    }
+
+    /** Resource whose constructor throws an error. */
+    public static class RejectingErrorResource extends Resource {
+
+        public RejectingErrorResource(
+                ResourceDescriptor descriptor, ResourceContext resourceContext) {
+            super(descriptor, resourceContext);
+            throw new AssertionError("fatal constructor failure");
+        }
+
+        @Override
+        public ResourceType getResourceType() {
+            return ResourceType.CHAT_MODEL_CONNECTION;
+        }
     }
 
     /** Resource that accepts the declared configuration. */

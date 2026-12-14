@@ -22,6 +22,7 @@ import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceType;
+import org.apache.flink.util.ExceptionUtils;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.InvocationTargetException;
@@ -48,11 +49,8 @@ public class JavaResourceProvider extends ResourceProvider {
         try {
             return (Resource) constructor.newInstance(descriptor, resourceContext);
         } catch (InvocationTargetException e) {
-            Throwable cause = e.getCause();
-            if (cause instanceof Exception) {
-                throw (Exception) cause;
-            }
-            throw e;
+            ExceptionUtils.rethrowException(e.getCause());
+            throw new AssertionError("Unreachable after rethrowing resource construction failure");
         }
     }
 
