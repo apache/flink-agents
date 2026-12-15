@@ -154,7 +154,8 @@ The Amazon Bedrock embedding integration currently has a Java implementation onl
 |-----------|------|---------|-------------|
 | `region` | String | AWS SDK default | AWS region for the Bedrock service. When omitted, the AWS SDK resolves it from the `aws.region` system property, `AWS_REGION`, the AWS profile or instance metadata. Must not be blank |
 | `embed_concurrency` | int | `4` | Thread pool size for parallel batch embedding. Must be greater than 0 |
-| `max_retries` | int | AWS SDK default | Number of retries the AWS SDK makes after the first attempt, so a request is attempted at most `max_retries + 1` times. Which errors are retried is decided by the AWS SDK. When omitted, the SDK's default retry behavior applies. Must be at least 0 |
+| `max_retries` | int | AWS SDK default | Number of retries the AWS SDK makes after the first attempt, so a request is attempted at most `max_retries + 1` times. Which errors are retried is decided by the retry mode. When omitted, the retry mode's default attempt count applies. Must be at least 0 |
+| `retry_mode` | String | AWS SDK default | AWS SDK retry mode: `standard`, `adaptive` or `legacy`. When omitted, the AWS SDK resolves it from the `aws.retryMode` system property, `AWS_RETRY_MODE`, the AWS profile or `AWS_DEFAULTS_MODE` |
 
 Unknown parameters are rejected when the connection is created. The connection does not take
 `model`; set the model on `BedrockEmbeddingModelSetup`.

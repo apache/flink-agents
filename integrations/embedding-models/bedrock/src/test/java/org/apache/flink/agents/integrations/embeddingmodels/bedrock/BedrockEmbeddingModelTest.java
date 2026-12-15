@@ -39,6 +39,10 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import software.amazon.awssdk.core.SdkBytes;
 import software.amazon.awssdk.regions.Region;
+import software.amazon.awssdk.retries.AdaptiveRetryStrategy;
+import software.amazon.awssdk.retries.LegacyRetryStrategy;
+import software.amazon.awssdk.retries.StandardRetryStrategy;
+import software.amazon.awssdk.retries.api.RetryStrategy;
 import software.amazon.awssdk.services.bedrockruntime.BedrockRuntimeClient;
 import software.amazon.awssdk.services.bedrockruntime.model.InvokeModelRequest;
 import software.amazon.awssdk.services.bedrockruntime.model.InvokeModelResponse;
@@ -104,12 +108,15 @@ class BedrockEmbeddingModelTest {
         }
     }
 
-    private static int maxAttempts(BedrockRuntimeClient client) {
+    private static RetryStrategy retryStrategy(BedrockRuntimeClient client) {
         return client.serviceClientConfiguration()
                 .overrideConfiguration()
                 .retryStrategy()
-                .orElseThrow()
-                .maxAttempts();
+                .orElseThrow();
+    }
+
+    private static int maxAttempts(BedrockRuntimeClient client) {
+        return retryStrategy(client).maxAttempts();
     }
 
     @Test
@@ -143,35 +150,91 @@ class BedrockEmbeddingModelTest {
                 Arguments.of("embed_concurency", 8));
     }
 
-    @Test
-    @DisplayName("max_retries sets the AWS SDK's attempts; the SDK keeps its retry conditions")
-    void testMaxRetriesSetsSdkAttempts() throws Exception {
+    @ParameterizedTest
+    @ValueSource(strings = {"", "standard", "legacy", "in-region"})
+    @DisplayName("max_retries sets the attempts of the retry strategy the AWS SDK resolves")
+    void testMaxRetriesKeepsResolvedRetryMode(String defaultsMode) throws Exception {
+        String previous = System.getProperty("aws.defaultsMode");
+        if (!defaultsMode.isEmpty()) {
+            System.setProperty("aws.defaultsMode", defaultsMode);
+        }
+        BedrockEmbeddingModelConnection conn;
+        BedrockRuntimeClient sdkDefault;
+        try {
+            conn =
+                    new BedrockEmbeddingModelConnection(
+                            new ResourceDescriptor(
+                                    BedrockEmbeddingModelConnection.class.getName(),
+                                    Map.of("region", "us-west-2", "max_retries", 5)),
+                            NOOP);
+            sdkDefault = BedrockRuntimeClient.builder().region(Region.US_WEST_2).build();
+        } finally {
+            if (previous == null) {
+                System.clearProperty("aws.defaultsMode");
+            } else {
+                System.setProperty("aws.defaultsMode", previous);
+            }
+        }
+        try {
+            assertThat(maxAttempts(conn.client())).isEqualTo(6);
+            assertThat(retryStrategy(conn.client()).getClass())
+                    .isEqualTo(retryStrategy(sdkDefault).getClass());
+        } finally {
+            sdkDefault.close();
+            conn.close();
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource("retryModes")
+    @DisplayName("retry_mode selects the AWS SDK retry strategy, and max_retries still applies")
+    void testRetryModeSelectsStrategy(
+            String retryMode,
+            Class<? extends RetryStrategy> strategyType,
+            Integer maxRetries,
+            int expectedAttempts)
+            throws Exception {
+        Map<String, Object> arguments = new HashMap<>();
+        arguments.put("region", "us-west-2");
+        arguments.put("retry_mode", retryMode);
+        if (maxRetries != null) {
+            arguments.put("max_retries", maxRetries);
+        }
         BedrockEmbeddingModelConnection conn =
                 new BedrockEmbeddingModelConnection(
                         new ResourceDescriptor(
-                                BedrockEmbeddingModelConnection.class.getName(),
-                                Map.of("region", "us-west-2", "max_retries", 2)),
+                                BedrockEmbeddingModelConnection.class.getName(), arguments),
                         NOOP);
-        try (BedrockRuntimeClient sdkDefault =
-                BedrockRuntimeClient.builder().region(Region.US_WEST_2).build()) {
-            assertThat(maxAttempts(conn.client())).isEqualTo(3);
-            assertThat(
-                            conn.client()
-                                    .serviceClientConfiguration()
-                                    .overrideConfiguration()
-                                    .retryStrategy()
-                                    .orElseThrow()
-                                    .getClass())
-                    .isEqualTo(
-                            sdkDefault
-                                    .serviceClientConfiguration()
-                                    .overrideConfiguration()
-                                    .retryStrategy()
-                                    .orElseThrow()
-                                    .getClass());
+        try {
+            assertThat(retryStrategy(conn.client())).isInstanceOf(strategyType);
+            assertThat(maxAttempts(conn.client())).isEqualTo(expectedAttempts);
         } finally {
             conn.close();
         }
+    }
+
+    static Stream<Arguments> retryModes() {
+        return Stream.of(
+                Arguments.of("standard", StandardRetryStrategy.class, null, 3),
+                Arguments.of("adaptive", AdaptiveRetryStrategy.class, null, 3),
+                Arguments.of("legacy", LegacyRetryStrategy.class, null, 4),
+                Arguments.of("standard", StandardRetryStrategy.class, 5, 6),
+                Arguments.of("adaptive", AdaptiveRetryStrategy.class, 5, 6),
+                Arguments.of("legacy", LegacyRetryStrategy.class, 5, 6));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"fast", "ADAPTIVE_V2", ""})
+    @DisplayName("An unsupported retry_mode is rejected with its name")
+    void testInvalidRetryModeRejected(String retryMode) {
+        ResourceDescriptor desc =
+                new ResourceDescriptor(
+                        BedrockEmbeddingModelConnection.class.getName(),
+                        Map.of("region", "us-west-2", "retry_mode", retryMode));
+
+        assertThatThrownBy(() -> new BedrockEmbeddingModelConnection(desc, NOOP))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageStartingWith("retry_mode:");
     }
 
     @Test

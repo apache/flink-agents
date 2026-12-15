@@ -31,7 +31,10 @@ import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.annotation.VisibleForTesting;
 import software.amazon.awssdk.auth.credentials.DefaultCredentialsProvider;
 import software.amazon.awssdk.core.SdkBytes;
+import software.amazon.awssdk.core.client.config.ClientOverrideConfiguration;
+import software.amazon.awssdk.core.retry.RetryMode;
 import software.amazon.awssdk.regions.Region;
+import software.amazon.awssdk.retries.api.RetryStrategy;
 import software.amazon.awssdk.services.bedrockruntime.BedrockRuntimeClient;
 import software.amazon.awssdk.services.bedrockruntime.BedrockRuntimeClientBuilder;
 import software.amazon.awssdk.services.bedrockruntime.model.InvokeModelRequest;
@@ -49,6 +52,7 @@ import java.util.concurrent.Executors;
 import static org.apache.flink.agents.integrations.embeddingmodels.bedrock.BedrockEmbeddingConnectionConfiguration.EMBED_CONCURRENCY;
 import static org.apache.flink.agents.integrations.embeddingmodels.bedrock.BedrockEmbeddingConnectionConfiguration.MAX_RETRIES;
 import static org.apache.flink.agents.integrations.embeddingmodels.bedrock.BedrockEmbeddingConnectionConfiguration.REGION;
+import static org.apache.flink.agents.integrations.embeddingmodels.bedrock.BedrockEmbeddingConnectionConfiguration.RETRY_MODE;
 
 /**
  * Bedrock embedding model connection using Amazon Titan Text Embeddings V2.
@@ -65,7 +69,9 @@ import static org.apache.flink.agents.integrations.embeddingmodels.bedrock.Bedro
  *   <li><b>embed_concurrency</b> (optional): positive thread pool size for parallel embedding,
  *       default 4
  *   <li><b>max_retries</b> (optional): non-negative number of retries the AWS SDK makes after the
- *       first attempt; when omitted, the SDK's default retry behavior applies
+ *       first attempt; when omitted, the retry mode's attempt count applies
+ *   <li><b>retry_mode</b> (optional): AWS SDK retry mode, one of {@code standard}, {@code adaptive}
+ *       or {@code legacy}; when omitted, the mode the SDK resolves applies
  * </ul>
  *
  * <p>Unknown parameters are rejected.
@@ -110,7 +116,7 @@ public class BedrockEmbeddingModelConnection extends BaseEmbeddingModelConnectio
         this(
                 descriptor,
                 resourceContext,
-                createClient(config.get(REGION), config.get(MAX_RETRIES)),
+                createClient(config.get(REGION), config.get(RETRY_MODE), config.get(MAX_RETRIES)),
                 Executors.newFixedThreadPool(config.get(EMBED_CONCURRENCY)));
     }
 
@@ -125,20 +131,55 @@ public class BedrockEmbeddingModelConnection extends BaseEmbeddingModelConnectio
     }
 
     private static BedrockRuntimeClient createClient(
-            @Nullable String region, @Nullable Integer maxRetries) {
+            @Nullable String region, @Nullable String retryMode, @Nullable Integer maxRetries) {
         BedrockRuntimeClientBuilder builder =
                 BedrockRuntimeClient.builder()
                         .credentialsProvider(DefaultCredentialsProvider.create());
         if (region != null) {
             builder.region(Region.of(region));
         }
-        if (maxRetries != null) {
-            // Only the attempt count changes; the SDK keeps its default retry conditions.
-            int maxAttempts = (int) Math.min((long) maxRetries + 1, Integer.MAX_VALUE);
+        if (retryMode != null) {
             builder.overrideConfiguration(
-                    override -> override.retryStrategy(retry -> retry.maxAttempts(maxAttempts)));
+                    override -> override.retryStrategy(toSdkRetryMode(retryMode)));
+        }
+        if (maxRetries != null) {
+            int maxAttempts = (int) Math.min((long) maxRetries + 1, Integer.MAX_VALUE);
+            // Plugins run after the SDK resolves its retry strategy, so the retry mode is kept
+            // and only the attempt count changes.
+            builder.addPlugin(
+                    config -> {
+                        ClientOverrideConfiguration override = config.overrideConfiguration();
+                        RetryStrategy strategy =
+                                override.retryStrategy()
+                                        .orElseThrow(
+                                                () ->
+                                                        new IllegalStateException(
+                                                                "AWS SDK resolved no retry strategy"));
+                        config.overrideConfiguration(
+                                override.toBuilder()
+                                        .retryStrategy(
+                                                strategy.toBuilder()
+                                                        .maxAttempts(maxAttempts)
+                                                        .build())
+                                        .build());
+                    });
         }
         return builder.build();
+    }
+
+    private static RetryMode toSdkRetryMode(String retryMode) {
+        switch (retryMode) {
+            case "standard":
+                return RetryMode.STANDARD;
+            case "adaptive":
+                // The SDK maps "adaptive" to ADAPTIVE_V2; ADAPTIVE is deprecated.
+                return RetryMode.ADAPTIVE_V2;
+            case "legacy":
+                return RetryMode.LEGACY;
+            default:
+                throw new IllegalArgumentException(
+                        RETRY_MODE.getKey() + ": unsupported retry mode " + retryMode);
+        }
     }
 
     private EmbeddingResult<float[]> embedText(

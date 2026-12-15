@@ -20,12 +20,14 @@ package org.apache.flink.agents.integrations.embeddingmodels.bedrock;
 
 import org.apache.flink.agents.api.annotation.ApiVersions;
 import org.apache.flink.agents.api.annotation.Stable;
+import org.apache.flink.agents.api.configuration.AllowedValues;
 import org.apache.flink.agents.api.configuration.NumericRange;
 import org.apache.flink.agents.api.configuration.ResourceConfiguration;
 import org.apache.flink.agents.api.configuration.ResourceOption;
 import org.apache.flink.agents.api.resource.ResourceName;
 
 import java.util.Map;
+import java.util.Set;
 
 /** Initialization parameters for {@link BedrockEmbeddingModelConnection}. */
 @Stable(since = ApiVersions.V1_0_0)
@@ -51,7 +53,15 @@ public final class BedrockEmbeddingConnectionConfiguration extends ResourceConfi
                     .constraint(NumericRange.atLeast(0))
                     .description(
                             "Retries the AWS SDK makes after the first attempt; omitted keeps the"
-                                    + " SDK's default retry behavior.")
+                                    + " attempt count of the retry mode.")
+                    .build();
+
+    public static final ResourceOption<String> RETRY_MODE =
+            ResourceOption.builder("retry_mode", String.class)
+                    .constraint(new AllowedValues<>(Set.of("standard", "adaptive", "legacy")))
+                    .description(
+                            "AWS SDK retry mode; omitted keeps the mode the SDK resolves, for"
+                                    + " example from AWS_RETRY_MODE.")
                     .build();
 
     private BedrockEmbeddingConnectionConfiguration(Map<String, Object> arguments) {
