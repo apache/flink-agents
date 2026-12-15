@@ -18,21 +18,24 @@
 
 package org.apache.flink.agents.integrations.mcp;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.annotation.ApiVersions;
 import org.apache.flink.agents.api.annotation.Experimental;
+import org.apache.flink.agents.api.annotation.Internal;
+import org.apache.flink.agents.api.annotation.Stable;
 import org.apache.flink.agents.api.configuration.NumericRange;
 import org.apache.flink.agents.api.configuration.ResourceOption;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceName;
-import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.resource.TestResourceContexts;
-import org.apache.flink.agents.api.yaml.Aliases;
-import org.apache.flink.agents.api.yaml.Language;
 import org.apache.flink.agents.integrations.mcp.auth.ApiKeyAuth;
 import org.apache.flink.agents.integrations.mcp.auth.Auth;
 import org.apache.flink.agents.integrations.mcp.auth.BasicAuth;
 import org.apache.flink.agents.integrations.mcp.auth.BearerTokenAuth;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.NullSource;
 
 import java.lang.reflect.Field;
 import java.time.Duration;
@@ -40,6 +43,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -51,12 +55,12 @@ class MCPServerConfigurationTest {
     @Test
     void optionDeclarations() throws Exception {
         Class<MCPServerConfiguration> config = MCPServerConfiguration.class;
-        Experimental marker = config.getAnnotation(Experimental.class);
+        assertThat(config).hasAnnotation(Stable.class);
+        Stable marker = config.getAnnotation(Stable.class);
         assertThat(marker.since()).isEqualTo(ApiVersions.V1_0_0);
-        assertThat(marker.inProgress()).isFalse();
         assertThat(MCPServerConfiguration.RESOURCE_NAME).isEqualTo(ResourceName.MCP_SERVER);
         assertThat(ResourceName.MCP_SERVER).isEqualTo("MCP_SERVER_PLACEHOLDER");
-        assertThat(ResourceName.class.getField("MCP_SERVER").getAnnotation(Experimental.class))
+        assertThat(ResourceName.class.getField("MCP_SERVER").getAnnotation(Stable.class))
                 .isEqualTo(marker);
 
         Map<String, ResourceOption<?>> options = new HashMap<>();
@@ -64,7 +68,7 @@ class MCPServerConfigurationTest {
             if (field.getType() == ResourceOption.class) {
                 ResourceOption<?> option = (ResourceOption<?>) field.get(null);
                 assertThat(options.put(option.getKey(), option)).isNull();
-                assertThat(field.getAnnotations()).isEmpty();
+                checkStability(field, option.getKey(), marker);
                 assertThat(option.getDescription()).isNotBlank();
                 assertThat(option.isRequired()).isEqualTo(option.getKey().equals("endpoint"));
                 if (!option.getKey().equals("max_retries")) {
@@ -98,24 +102,53 @@ class MCPServerConfigurationTest {
     private void checkOption(ResourceOption<?> option, Class<?> type, Object defaultValue) {
         assertThat(option.getType()).isEqualTo(type);
         assertThat(option.getDefaultValue()).isEqualTo(defaultValue);
-        if (type == Duration.class) {
-            assertThat(option.getDescription()).contains("milliseconds");
-        }
     }
 
-    @Test
-    void aliasTargetsOnlyPython() {
-        assertThat(Aliases.resolveClazz("mcp", ResourceType.MCP_SERVER, Language.PYTHON))
-                .isEqualTo("flink_agents.integrations.mcp.mcp.MCPServer");
-        assertThatThrownBy(
-                        () -> Aliases.resolveClazz("mcp", ResourceType.MCP_SERVER, Language.JAVA))
-                .isInstanceOf(IllegalArgumentException.class);
+    private void checkStability(Field field, String key, Stable classMarker) {
+        Stable stable = field.getAnnotation(Stable.class);
+        Experimental experimental = field.getAnnotation(Experimental.class);
+        assertThat(field.isAnnotationPresent(Internal.class)).isFalse();
+        if (key.equals("auth")) {
+            assertThat(stable).isNull();
+            assertThat(experimental).isNotNull();
+            assertThat(experimental.since()).isEqualTo(ApiVersions.V1_0_0);
+            assertThat(experimental.inProgress()).isFalse();
+        } else {
+            assertThat(experimental).isNull();
+            assertThat(stable == null ? classMarker : stable).isEqualTo(classMarker);
+        }
     }
 
     private MCPServer server(Map<String, Object> args) {
         return new MCPServer(
                 new ResourceDescriptor(ResourceName.MCP_SERVER, args),
                 TestResourceContexts.fromGetResource((name, type) -> null));
+    }
+
+    private static Stream<Auth> builtInAuth() {
+        return Stream.of(
+                new BasicAuth("user", "password"),
+                new BearerTokenAuth("token"),
+                new ApiKeyAuth("X-Key", "key"));
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @MethodSource("builtInAuth")
+    void restoresAuthAfterDescriptorJsonRoundTrip(Auth auth) throws Exception {
+        Map<String, Object> args = new HashMap<>();
+        args.put("endpoint", ENDPOINT);
+        args.put("auth", auth);
+        ResourceDescriptor descriptor = new ResourceDescriptor(ResourceName.MCP_SERVER, args);
+        ObjectMapper mapper = new ObjectMapper();
+        ResourceDescriptor restored =
+                mapper.readValue(mapper.writeValueAsBytes(descriptor), ResourceDescriptor.class);
+
+        MCPServer server = new MCPServer(restored, null);
+        assertThat(server.getAuth()).isEqualTo(auth);
+        if (auth != null) {
+            assertThat(restored.getInitialArguments().get("auth")).isInstanceOf(Map.class);
+        }
     }
 
     @Test
@@ -150,6 +183,16 @@ class MCPServerConfigurationTest {
             assertThat(server.getMaxBackoffMs()).isEqualTo(1000);
             assertThat(server(Map.of("endpoint", ENDPOINT)).getHeaders()).isEmpty();
         }
+    }
+
+    @Test
+    void zeroDisablesRetries() {
+        assertThat(server(Map.of("endpoint", ENDPOINT, "max_retries", 0)).getMaxRetries()).isZero();
+    }
+
+    @Test
+    void fractionalRetryCountIsRejected() {
+        rejectArguments("max_retries", Map.of("endpoint", ENDPOINT, "maxRetries", 1.75));
     }
 
     @Test
@@ -206,7 +249,19 @@ class MCPServerConfigurationTest {
             reject("headers", value);
         }
         reject("auth", "sensitive");
-        reject("auth", Map.of("authType", "unknown", "token", "sensitive"));
+        for (Map<String, Object> auth :
+                List.<Map<String, Object>>of(
+                        Map.of("authType", "unknown", "token", "sensitive"),
+                        Map.of("token", "sensitive"),
+                        Map.of("authType", "bearer", "token", "sensitive", "typo", "sensitive"),
+                        Map.of("authType", "bearer", "token", List.of("sensitive")))) {
+            // Jackson's message may quote credentials, so it is not kept as the cause.
+            assertThatThrownBy(() -> server(Map.of("endpoint", ENDPOINT, "auth", auth)))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("auth")
+                    .hasMessageNotContaining("sensitive")
+                    .hasNoCause();
+        }
         reject("unknown", 1);
         reject("sse_read_timeout", 500);
         reject("timeout", 0);

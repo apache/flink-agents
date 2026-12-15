@@ -24,7 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
 from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.resource_context import ResourceContext
-from flink_agents.api.stability import Experimental, Stable
+from flink_agents.api.stability import Stable
 
 if TYPE_CHECKING:
     from flink_agents.api.metric_group import MetricGroup
@@ -508,6 +508,6 @@ class ResourceName:
         DASHSCOPE = "flink_agents.integrations.rerank_models.dashscope_rerank_model.DashScopeRerankModel"
 
     # MCP resource names
-    MCP_SERVER: Annotated[str, Experimental(since=V1_0_0)] = (
+    MCP_SERVER: Annotated[str, Stable(since=V1_0_0)] = (
         "flink_agents.integrations.mcp.mcp.MCPServer"
     )

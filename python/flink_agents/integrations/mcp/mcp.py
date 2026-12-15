@@ -24,7 +24,7 @@ from abc import ABC
 from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import timedelta
-from typing import Any, AsyncIterator, ClassVar, Dict, List, Mapping, TypeVar
+from typing import Annotated, Any, AsyncIterator, ClassVar, Dict, List, Mapping, TypeVar
 from urllib.parse import urlparse
 
 import httpx
@@ -49,7 +49,7 @@ from flink_agents.api.prompts.prompt import Prompt
 from flink_agents.api.resource import Resource, ResourceName, ResourceType
 from flink_agents.api.resource_configuration import ResourceConfiguration
 from flink_agents.api.resource_option import ResourceOption
-from flink_agents.api.stability import experimental
+from flink_agents.api.stability import Experimental, stable
 from flink_agents.api.tools import ToolExecutionMetadataProvider, ToolResponse
 from flink_agents.api.tools.tool import Tool, ToolMetadata, ToolType
 from flink_agents.api.trace import (
@@ -247,7 +247,7 @@ _HEADER_CONTROL_CHARACTER = re.compile(r"[\x00-\x08\x0a-\x1f\x7f]")
 _URL_SPACE_OR_CONTROL = re.compile(r"[\s\x00-\x1f\x7f]")
 
 
-@experimental(since=V1_0_0)
+@stable(since=V1_0_0)
 class MCPServerConfiguration(ResourceConfiguration):
     """Initialization parameters for the MCP server."""
 
@@ -262,10 +262,12 @@ class MCPServerConfiguration(ResourceConfiguration):
     HEADERS: ClassVar[ResourceOption[dict]] = ResourceOption(
         "headers", dict, description="Custom HTTP headers with string names and values."
     )
-    AUTH: ClassVar[ResourceOption[MCPAuth]] = ResourceOption(
-        "auth",
-        MCPAuth,
-        description="Authentication configuration. Built-in auth replaces conflicting headers.",
+    AUTH: Annotated[ResourceOption[MCPAuth], Experimental(since=V1_0_0)] = (
+        ResourceOption(
+            "auth",
+            MCPAuth,
+            description="Authentication configuration. Built-in auth replaces conflicting headers.",
+        )
     )
     TIMEOUT: ClassVar[ResourceOption[timedelta]] = ResourceOption(
         "timeout",

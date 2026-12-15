@@ -122,15 +122,12 @@ also rejects restricted headers such as `Host`.
 
 ### Authentication
 
-Python accepts a typed configuration or a tagged mapping, and both are kept in
-the agent plan. Java accepts an `Auth` object. A Java descriptor does not yet
-restore auth from a serialized agent plan: an `@MCPServer` declaration with
-`auth` works in memory, but the restored server fails with
-`auth: expected org.apache.flink.agents.integrations.mcp.auth.Auth` when Flink
-deploys the plan. A deployed Java agent therefore cannot use an authenticated
-MCP server yet. The Java example below builds a client that your own code
-calls directly; its tools are not available to an agent. Protect the agent
-plan and its configuration because they can contain credentials.
+Both languages accept a typed configuration or a mapping with an `authType`
+tag, and keep built-in auth in the agent plan. After deployment, Java restores
+only `BasicAuth`, `BearerTokenAuth` and `ApiKeyAuth`, so a custom Java `Auth`
+implementation fails when the plan is restored. The `auth` option is
+Experimental. Protect the agent plan and its configuration because they can
+contain credentials.
 
 {{< tabs "MCP Server Authentication" >}}
 
@@ -154,26 +151,23 @@ def authenticated_mcp_server() -> ResourceDescriptor:
 
 {{< tab "Java" >}}
 ```java
-import java.util.List;
-import org.apache.flink.agents.integrations.mcp.MCPServer;
-import org.apache.flink.agents.integrations.mcp.MCPTool;
+import org.apache.flink.agents.api.annotation.MCPServer;
 import org.apache.flink.agents.integrations.mcp.auth.BearerTokenAuth;
 
-MCPServer server = MCPServer.builder("https://api.example.com/mcp")
-        .auth(new BearerTokenAuth(System.getenv("MCP_TOKEN")))
-        .build();
-try {
-    List<MCPTool> tools = server.listTools();
-} finally {
-    server.close();
+@MCPServer
+public static ResourceDescriptor authenticatedMcpServer() {
+    return ResourceDescriptor.Builder.newBuilder(ResourceName.MCP_SERVER)
+            .addInitialArgument("endpoint", "https://api.example.com/mcp")
+            .addInitialArgument("auth", new BearerTokenAuth(System.getenv("MCP_TOKEN")))
+            .build();
 }
 ```
 {{< /tab >}}
 
 {{< /tabs >}}
 
-The Python agent plan stores auth as plain JSON. For built-in auth, the JSON
-field names match Java server JSON. In Python YAML, place a mapping under
+Both agent plans store built-in auth as plain JSON, with the same field names
+as Java server JSON. In Python YAML, place a mapping under
 `auth` with an `authType` tag and the corresponding fields. Unknown fields
 inside built-in auth fail in both languages, including with a Java
 `ObjectMapper` that ignores unknown properties.

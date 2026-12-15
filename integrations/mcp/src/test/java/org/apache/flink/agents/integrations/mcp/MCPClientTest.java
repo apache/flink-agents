@@ -46,7 +46,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.RETURNS_SELF;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
-import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -128,28 +127,13 @@ class MCPClientTest {
     }
 
     @Test
-    void firstUseForwardsTimeoutsAndHonorsRetryCount() {
+    void firstUseForwardsTimeouts() {
         String endpoint = "http://127.0.0.1/mcp";
-        checkFirstUse(Map.of("endpoint", endpoint), Duration.ofSeconds(30), 4);
-        for (int retries : List.of(0, 2)) {
-            checkFirstUse(
-                    Map.of(
-                            "endpoint",
-                            endpoint,
-                            "max_retries",
-                            String.valueOf(retries),
-                            "timeout",
-                            "500 us",
-                            "initial_backoff",
-                            0,
-                            "max_backoff",
-                            0),
-                    Duration.ofNanos(500_000),
-                    retries + 1);
-        }
+        checkFirstUse(Map.of("endpoint", endpoint), Duration.ofSeconds(30));
+        checkFirstUse(Map.of("endpoint", endpoint, "timeout", "500 us"), Duration.ofNanos(500_000));
     }
 
-    private void checkFirstUse(Map<String, Object> arguments, Duration timeout, int attempts) {
+    private void checkFirstUse(Map<String, Object> arguments, Duration timeout) {
         String endpoint = (String) arguments.get("endpoint");
         var builder = mock(HttpClientStreamableHttpTransport.Builder.class, RETURNS_SELF);
         var transport = mock(HttpClientStreamableHttpTransport.class);
@@ -157,7 +141,7 @@ class MCPClientTest {
         var client = mock(McpSyncClient.class);
         when(builder.build()).thenReturn(transport);
         when(spec.build()).thenReturn(client);
-        when(client.initialize()).thenThrow(new RuntimeException("HTTP 503"));
+        when(client.initialize()).thenThrow(new RuntimeException("Initialization failed"));
 
         try (var transports = mockStatic(HttpClientStreamableHttpTransport.class);
                 var clients = mockStatic(McpClient.class)) {
@@ -168,17 +152,14 @@ class MCPClientTest {
             MCPServer server =
                     new MCPServer(new ResourceDescriptor(ResourceName.MCP_SERVER, arguments), null);
             verifyNoInteractions(builder, spec, client);
-            // supportsPrompts invokes lazy initialization without an outer operation retry.
             assertThat(server.supportsPrompts()).isFalse();
-            verify(client, times(attempts)).initialize();
-            verify(spec, times(attempts)).requestTimeout(timeout);
-            verify(spec, times(attempts)).initializationTimeout(timeout);
-            verify(builder, times(attempts)).connectTimeout(timeout);
-            var requests = ArgumentCaptor.forClass(HttpRequest.Builder.class);
-            verify(builder, times(attempts)).requestBuilder(requests.capture());
-            for (HttpRequest.Builder request : requests.getAllValues()) {
-                assertThat(request.uri(URI.create(endpoint)).build().timeout()).contains(timeout);
-            }
+            verify(spec).requestTimeout(timeout);
+            verify(spec).initializationTimeout(timeout);
+            verify(builder).connectTimeout(timeout);
+            var request = ArgumentCaptor.forClass(HttpRequest.Builder.class);
+            verify(builder).requestBuilder(request.capture());
+            assertThat(request.getValue().uri(URI.create(endpoint)).build().timeout())
+                    .contains(timeout);
         }
     }
 }

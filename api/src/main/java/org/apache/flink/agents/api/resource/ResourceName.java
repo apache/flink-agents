@@ -19,7 +19,6 @@
 package org.apache.flink.agents.api.resource;
 
 import org.apache.flink.agents.api.annotation.ApiVersions;
-import org.apache.flink.agents.api.annotation.Experimental;
 import org.apache.flink.agents.api.annotation.Stable;
 
 /**
@@ -328,6 +327,6 @@ public final class ResourceName {
 
     // ==================== MCP ====================
     /** Placeholder for the implementation selected by the MCP server annotation. */
-    @Experimental(since = ApiVersions.V1_0_0)
+    @Stable(since = ApiVersions.V1_0_0)
     public static final String MCP_SERVER = "MCP_SERVER_PLACEHOLDER";
 }

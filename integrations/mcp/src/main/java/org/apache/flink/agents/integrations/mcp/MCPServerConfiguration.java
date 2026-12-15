@@ -18,9 +18,11 @@
 
 package org.apache.flink.agents.integrations.mcp;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.RetryExecutor;
 import org.apache.flink.agents.api.annotation.ApiVersions;
 import org.apache.flink.agents.api.annotation.Experimental;
+import org.apache.flink.agents.api.annotation.Stable;
 import org.apache.flink.agents.api.configuration.DurationUtils;
 import org.apache.flink.agents.api.configuration.NumericRange;
 import org.apache.flink.agents.api.configuration.ResourceConfiguration;
@@ -36,11 +38,12 @@ import java.util.HashMap;
 import java.util.Map;
 
 /** Initialization parameters for {@link MCPServer}. */
-@Experimental(since = ApiVersions.V1_0_0)
+@Stable(since = ApiVersions.V1_0_0)
 public final class MCPServerConfiguration extends ResourceConfiguration {
     // The annotation selects the implementation when building the plan.
     public static final String RESOURCE_NAME = ResourceName.MCP_SERVER;
 
+    private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final RetryExecutor DEFAULT_RETRY = RetryExecutor.withDefaults();
 
     // RetryExecutor counts attempts in an int, so the last of max_retries + 1 attempts must fit.
@@ -62,6 +65,7 @@ public final class MCPServerConfiguration extends ResourceConfiguration {
                     .description("Custom HTTP headers with string names and values.")
                     .build();
 
+    @Experimental(since = ApiVersions.V1_0_0)
     public static final ResourceOption<Auth> AUTH =
             ResourceOption.builder("auth", Auth.class)
                     .description(
@@ -154,6 +158,18 @@ public final class MCPServerConfiguration extends ResourceConfiguration {
                         checkHeaderText(HEADERS, (String) value);
                     });
             values.put(HEADERS.getKey(), copy);
+        }
+        // A plan JSON round trip turns the descriptor's Auth into a tagged map.
+        Object auth = values.get(AUTH.getKey());
+        if (auth instanceof Map) {
+            try {
+                values.put(AUTH.getKey(), MAPPER.convertValue(auth, Auth.class));
+            } catch (IllegalArgumentException ignored) {
+                // Jackson's error may include credentials.
+                throw new IllegalArgumentException(
+                        "auth: expected an Auth or a map whose authType is basic, bearer or"
+                                + " api_key.");
+            }
         }
         return values;
     }

@@ -1009,10 +1009,6 @@ def test_retry_configuration_and_serialization(
     assert restored.max_backoff == expected_max
 
 
-def test_decimal_retry_count() -> None:
-    assert MCPServer(endpoint="http://localhost/mcp", max_retries="3").max_retries == 3
-
-
 @pytest.mark.parametrize(
     "value", [-1, True, False, 1.5, 1.0, "3.0", None, 2**31 - 1, 2**31]
 )

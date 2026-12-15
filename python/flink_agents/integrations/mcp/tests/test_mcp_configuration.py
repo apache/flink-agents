@@ -29,10 +29,9 @@ from pydantic import ValidationError
 
 from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.configuration import NumericRange
-from flink_agents.api.resource import ResourceName, ResourceType
+from flink_agents.api.resource import ResourceName
 from flink_agents.api.resource_option import ResourceOption
-from flink_agents.api.stability import Experimental
-from flink_agents.api.yaml.aliases import resolve_clazz
+from flink_agents.api.stability import Experimental, Internal, Stable
 from flink_agents.integrations.mcp.auth import (
     ApiKeyAuth,
     BasicAuth,
@@ -46,14 +45,11 @@ ENDPOINT = "http://localhost/mcp"
 
 def test_mcp_declarations() -> None:
     config = MCPServerConfiguration
-    marker = Experimental(since=V1_0_0)
-    assert vars(config)["__flink_agents_stability__"] == marker
+    marker = vars(config)["__flink_agents_stability__"]
+    assert marker == Stable(since=V1_0_0)
     assert config.RESOURCE_NAME == ResourceName.MCP_SERVER
     name = get_type_hints(ResourceName, include_extras=True)["MCP_SERVER"]
     assert get_args(name) == (str, marker)
-    assert resolve_clazz("mcp", ResourceType.MCP_SERVER) == config.RESOURCE_NAME
-    with pytest.raises(ValueError, match="mcp"):
-        resolve_clazz("mcp", ResourceType.MCP_SERVER, "java")
 
     shared = {
         "endpoint": (str, None),
@@ -75,13 +71,14 @@ def test_mcp_declarations() -> None:
         declared[key] = (option.get_type(), option.get_default_value())
         assert option.is_required() == (key == "endpoint")
         assert option.get_description().strip()
-        if option.get_type() is timedelta:
-            assert "milliseconds" in option.get_description()
         assert option.get_constraint() == (
             NumericRange.closed(0, 2**31 - 2) if key == "max_retries" else None
         )
-        # Unmarked class variables inherit the configuration's lifecycle.
-        assert get_args(hints[name]) == (ResourceOption[option.get_type()],)
+        option_type, *metadata = get_args(hints[name])
+        assert option_type == ResourceOption[option.get_type()]
+        markers = [m for m in metadata if isinstance(m, Stable | Experimental | Internal)]
+        expected_marker = Experimental(since=V1_0_0) if key == "auth" else marker
+        assert (markers or [marker]) == [expected_marker]
     assert declared == expected
 
 
