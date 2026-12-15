@@ -96,6 +96,11 @@ function run_resource_cross_language_test_in_python {
     cd "$python_dir" && "${UV[@]}" run --no-sync pytest flink_agents/e2e_tests/e2e_tests_resource_cross_language -s --reruns 2 --reruns-delay 5
 }
 
+function run_yaml_alias_parity_check {
+  cd "$python_dir" && "${UV[@]}" run --no-sync python \
+    flink_agents/plan/tests/compatibility/check_java_python_yaml_aliases_parity.py
+}
+
 function run_resource_name_consistency_check {
   if [[ ! -d "$python_dir" ]]; then
     echo "Error: Python directory '$python_dir' does not exist. Skipping test."
@@ -156,6 +161,7 @@ run_test "Resource Cross-Language end-to-end test in Python" "run_resource_cross
 run_test "Agent plan compatibility end-to-end test" "run_agent_plan_compatibility_test"
 run_test "Cross-Language Config Option end-to-end test" "run_cross_language_config_test"
 run_test "ResourceName Java vs Python consistency check" "run_resource_name_consistency_check"
+run_test "YAML resource and event alias Java vs Python parity" "run_yaml_alias_parity_check"
 
 # Clean up temporary directory
 if [[ -d "$tempdir" ]]; then

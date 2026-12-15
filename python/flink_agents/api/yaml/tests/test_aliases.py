@@ -15,6 +15,8 @@
 #  See the License for the specific language governing permissions and
 # limitations under the License.
 #################################################################################
+import json
+
 import pytest
 
 from flink_agents.api.events.chat_event import (
@@ -35,12 +37,122 @@ from flink_agents.api.events.tool_event import (
     ToolResponseEvent,
 )
 from flink_agents.api.resource import ResourceName, ResourceType
+from flink_agents.api.stability import Deprecated, Experimental, Stable
+from flink_agents.api.yaml import aliases
 from flink_agents.api.yaml.aliases import (
     CLAZZ_ALIASES,
     EVENT_ALIASES,
+    _Alias,
     resolve_clazz,
     resolve_event_type,
 )
+from flink_agents.api.yaml.specs import export
+
+
+def test_alias_lifecycle_is_scoped_to_each_mapping(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    chat = ResourceType.CHAT_MODEL
+    connection = ResourceType.CHAT_MODEL_CONNECTION
+    definitions = {
+        chat: {
+            "python": {
+                "sample": _Alias(
+                    "sample.Setup",
+                    Stable(since="1.0.0"),
+                    Deprecated(since="1.2.0"),
+                    replacement="new_sample",
+                ),
+                "legacy": "sample.Legacy",
+            },
+            "java": {"sample": _Alias("org.Setup", Experimental(since="1.1.0"))},
+        },
+        connection: {
+            "python": {
+                "sample": _Alias("sample.Connection", Experimental(in_progress=True))
+            },
+            "java": {"legacy": "org.Legacy"},
+        },
+        ResourceType.VECTOR_STORE: {"python": {"legacy": "sample.Store"}},
+    }
+    monkeypatch.setattr(aliases, "_CLAZZ_ALIAS_DEFINITIONS", definitions)
+    monkeypatch.setattr(aliases, "CLAZZ_ALIASES", aliases._alias_targets())
+    assert resolve_clazz("sample", chat) == "sample.Setup"
+    assert resolve_clazz("sample", chat, "java") == "org.Setup"
+    assert resolve_clazz("sample", connection) == "sample.Connection"
+    assert resolve_clazz("legacy", chat) == "sample.Legacy"
+
+    assert json.loads(export())["x-clazz-aliases"] == {
+        "chat_model": {
+            "python": {
+                "sample": {
+                    "x-stability": "stable",
+                    "x-since": "1.0.0",
+                    "deprecated": True,
+                    "x-deprecated-since": "1.2.0",
+                    "x-replacement": "new_sample",
+                }
+            },
+            "java": {"sample": {"x-stability": "experimental", "x-since": "1.1.0"}},
+        },
+        "chat_model_connection": {
+            "python": {"sample": {"x-stability": "experimental", "x-in-progress": True}}
+        },
+    }
+
+
+def test_event_alias_lifecycle(monkeypatch: pytest.MonkeyPatch) -> None:
+    definitions = {
+        "sample": _Alias("sample.Event", Stable(since="1.0.0")),
+        "legacy": "legacy.Event",
+    }
+    monkeypatch.setattr(aliases, "_EVENT_ALIAS_DEFINITIONS", definitions)
+    monkeypatch.setattr(aliases, "EVENT_ALIASES", aliases._targets(definitions))
+    assert resolve_event_type("sample") == "sample.Event"
+    assert resolve_event_type("legacy") == "legacy.Event"
+    assert resolve_event_type("custom") == "custom"
+    assert json.loads(export())["x-event-aliases"] == {
+        "sample": {"x-stability": "stable", "x-since": "1.0.0"}
+    }
+
+
+@pytest.mark.parametrize(
+    ("stability", "deprecated", "message"),
+    [
+        (Stable(since=""), None, "requires x-since"),
+        (Experimental(), None, "requires x-since"),
+        (Experimental(in_progress="false"), None, "x-in-progress"),
+        (Experimental(since="1.0.0", in_progress=0), None, "x-in-progress"),
+        (Experimental(since="1.0.0", in_progress=True), None, "must omit x-since"),
+        (Experimental(since="1.0.0"), Deprecated(since="1.1.0"), "only a stable"),
+        (Stable(since="1.0.0"), Deprecated(since=""), "requires x-deprecated-since"),
+    ],
+)
+def test_invalid_alias_lifecycle(
+    monkeypatch: pytest.MonkeyPatch,
+    stability: Stable | Experimental,
+    deprecated: Deprecated | None,
+    message: str,
+) -> None:
+    entry = _Alias("sample.Setup", stability, deprecated)
+    monkeypatch.setattr(
+        aliases,
+        "_CLAZZ_ALIAS_DEFINITIONS",
+        {ResourceType.CHAT_MODEL: {"java": {"sample": entry}}},
+    )
+    with pytest.raises(ValueError, match=message) as error:
+        export()
+    assert str(error.value).startswith("x-clazz-aliases.chat_model.java.sample: ")
+
+
+def test_invalid_event_alias_reports_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        aliases,
+        "_EVENT_ALIAS_DEFINITIONS",
+        {"start": _Alias("sample.Event", Experimental())},
+    )
+    with pytest.raises(ValueError, match=r"x-event-aliases\.start: .*requires x-since"):
+        export()
 
 
 def _is_router_placeholder(resource_type: ResourceType, alias: str) -> bool:
