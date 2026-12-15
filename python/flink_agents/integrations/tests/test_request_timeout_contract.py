@@ -38,31 +38,36 @@ from flink_agents.integrations.embedding_models.local import ollama_embedding_mo
 
 
 @pytest.mark.parametrize(
-    ("connection", "kwargs", "default"),
+    ("connection", "kwargs", "key", "default"),
     [
         (
             ollama_chat_model.OllamaChatModelConnection,
             {"host": "http://localhost:11434"},
+            "timeout",
             ollama_chat_model.DEFAULT_TIMEOUT,
         ),
         (
             dashscope_chat_model.DashScopeChatModelConnection,
             {"api_key": "fake-key"},
-            dashscope_chat_model.DEFAULT_REQUEST_TIMEOUT,
+            "timeout",
+            dashscope_chat_model.DEFAULT_TIMEOUT,
         ),
         (
             ollama_embedding_model.OllamaEmbeddingModelConnection,
             {},
+            "request_timeout",
             ollama_embedding_model.DEFAULT_REQUEST_TIMEOUT,
         ),
         (
             dashscope_embedding_model.DashScopeEmbeddingModelConnection,
             {"api_key": "fake-key"},
-            dashscope_embedding_model.DEFAULT_REQUEST_TIMEOUT,
+            "timeout",
+            dashscope_embedding_model.DEFAULT_TIMEOUT,
         ),
         (
             openai_embedding_model.OpenAIEmbeddingModelConnection,
             {"api_key": "fake-key"},
+            "request_timeout",
             openai_embedding_model.DEFAULT_REQUEST_TIMEOUT,
         ),
     ],
@@ -70,13 +75,9 @@ from flink_agents.integrations.embedding_models.local import ollama_embedding_mo
 def test_request_timeout(
     connection: type[BaseChatModelConnection | BaseEmbeddingModelConnection],
     kwargs: dict[str, Any],
+    key: str,
     default: float,
 ) -> None:
-    key = (
-        "timeout"
-        if connection is ollama_chat_model.OllamaChatModelConnection
-        else "request_timeout"
-    )
     assert getattr(connection(**kwargs), key) == default
     assert getattr(connection(**{key: 2.5}, **kwargs), key) == 2.5
     # None disables timeouts in HTTP clients, so only omission selects the default.

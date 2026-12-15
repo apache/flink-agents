@@ -290,17 +290,17 @@ def test_dashscope_credentials_and_positional_timeout(
     assert connection_type().api_key == "from-env"
     connection = connection_type("explicit-key", 3.5)
     assert connection.api_key == "explicit-key"
-    assert connection.request_timeout == 3.5
+    assert connection.timeout == 3.5
 
 
 @pytest.mark.parametrize(
     "connection_type", [DashScopeChatModelConnection, DashScopeEmbeddingModelConnection]
 )
-@pytest.mark.parametrize("timeout", [0, -1.0, float("inf"), float("nan")])
-def test_invalid_request_timeout_fails_before_request(
+@pytest.mark.parametrize("timeout", [True, 0, -1.0, float("inf"), float("nan")])
+def test_invalid_timeout_fails_before_request(
     connection_type, timeout, http_calls
 ) -> None:
-    with pytest.raises(ValueError, match="request_timeout"):
+    with pytest.raises(ValueError, match="timeout"):
         connection_type("test-key", timeout)
     connection = connection_type("test-key")
     if isinstance(connection, DashScopeChatModelConnection):
@@ -309,6 +309,6 @@ def test_invalid_request_timeout_fails_before_request(
     else:
         invoke = partial(connection.embed, model="text-embedding-v4")
         payload = "Hello"
-    with pytest.raises(ValueError, match="request_timeout"):
-        invoke(payload, request_timeout=timeout)
+    with pytest.raises(ValueError, match="timeout"):
+        invoke(payload, timeout=timeout)
     assert not http_calls[0]

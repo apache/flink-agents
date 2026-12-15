@@ -108,7 +108,7 @@ The DashScope integration currently has a Python implementation only. To use it 
 | `region` | str | `"cn-beijing"` | Region used to select the gateway. Set this field for a different region. |
 | `workspace` | str | `None` | Selects the workspace's gateway in `region` when `base_url` is unset. |
 | `base_url` | str | `None` | Custom HTTP API root, including the native API path (usually `/api/v1`). Overrides the gateway URL. |
-| `request_timeout` | float | `60.0` | HTTP request timeout in seconds |
+| `timeout` | float | `60.0` | Positive HTTP request timeout in seconds. |
 
 #### DashScopeChatModelSetup Parameters
 
@@ -117,9 +117,9 @@ The DashScope integration currently has a Python implementation only. To use it 
 | `model` | str | `"qwen-plus"` | Name of the chat model to use. See [Structured Output](#dashscope-structured-output) for native `output_schema` support. |
 | `api_type` | str | `"text"` | Selects the text or multimodal chat API. Use `auto` to select by model name. See [Interface Selection](#interface-selection). |
 | `task` | str | `None` | Omit for chat and media understanding. Set `asr` for speech recognition or `image_generation` for image generation and editing. Both select the multimodal API. |
-| `temperature` | float | `0.7` | Sampling temperature (0.0 to 2.0) |
+| `temperature` | float | `None` | Sampling temperature in `[0, 2)`. Defaults to the model’s setting. |
 | `extract_reasoning` | bool | `False` | Extract reasoning content from response |
-| `additional_kwargs` | dict | `{}` | Additional model parameters passed to DashScope, such as `top_p`. |
+| `additional_kwargs` | dict | `{}` | Additional model parameters such as `top_p`. Entries override matching model fields before validation. |
 
 #### Usage Example
 
@@ -132,7 +132,7 @@ class MyAgent(Agent):
         return ResourceDescriptor(
             clazz=ResourceName.ChatModel.DASHSCOPE_CONNECTION,
             api_key="your-api-key-here",  # Or set DASHSCOPE_API_KEY env var
-            request_timeout=60.0
+            timeout=60.0
         )
 
     @chat_model_setup

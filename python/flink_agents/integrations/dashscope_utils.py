@@ -27,7 +27,7 @@ from urllib.parse import urlsplit
 
 import dashscope
 from dashscope.errors import DashScopeError
-from pydantic import BaseModel, Field, PrivateAttr, TypeAdapter
+from pydantic import BaseModel, BeforeValidator, Field, PrivateAttr, TypeAdapter
 
 from flink_agents.api.chat_message import (
     Base64Source,
@@ -92,11 +92,19 @@ def create_client(
     )
 
 
-DashScopeRequestTimeout = Annotated[
+def _reject_boolean_timeout(value: Any) -> Any:
+    if isinstance(value, bool):
+        msg = "timeout must be a positive, finite number of seconds."
+        raise ValueError(msg)  # noqa: TRY004 - Pydantic validation failure
+    return value
+
+
+DashScopeTimeout = Annotated[
     float,
     Field(gt=0, allow_inf_nan=False, description="HTTP request timeout in seconds."),
+    BeforeValidator(_reject_boolean_timeout),
 ]
-_REQUEST_TIMEOUT = TypeAdapter(DashScopeRequestTimeout)
+_TIMEOUT = TypeAdapter(DashScopeTimeout)
 
 
 def _api_key_from_env() -> str:
@@ -116,7 +124,7 @@ class DashScopeClientMixin(BaseModel):
     api_key: str = Field(
         default_factory=_api_key_from_env, repr=False, description="DashScope API key."
     )
-    request_timeout: DashScopeRequestTimeout
+    timeout: DashScopeTimeout
     region: str = Field(default="cn-beijing", description="DashScope gateway region.")
     workspace: str | None = Field(default=None, description="Bailian workspace ID.")
     base_url: str | None = Field(default=None, description="DashScope HTTP API root.")
@@ -137,7 +145,7 @@ class DashScopeClientMixin(BaseModel):
                     base_url=self.base_url,
                     workspace=self.workspace,
                     region=self.region,
-                    timeout=self.request_timeout,
+                    timeout=self.timeout,
                     protocol="native",
                 )
             return self._sdk_client
@@ -159,7 +167,7 @@ def split_request_options(
     if kwargs.pop("stream", False):
         msg = "DashScope requires stream=False."
         raise ValueError(msg)
-    timeout = kwargs.pop("request_timeout", None)
+    timeout = kwargs.pop("timeout", None)
     names = {
         "api_key": "api_key",
         "workspace": "workspace",
@@ -172,12 +180,10 @@ def split_request_options(
     }
     try:
         options["timeout"] = (
-            default_timeout
-            if timeout is None
-            else _REQUEST_TIMEOUT.validate_python(timeout)
+            default_timeout if timeout is None else _TIMEOUT.validate_python(timeout)
         )
     except ValueError as exc:
-        msg = "request_timeout must be a positive, finite number of seconds."
+        msg = "timeout must be a positive, finite number of seconds."
         raise ValueError(msg) from exc
     return options
 

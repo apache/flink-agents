@@ -55,7 +55,7 @@ class MyAgent(Agent):
         return ResourceDescriptor(
             clazz=ResourceName.EmbeddingModel.DASHSCOPE_CONNECTION,
             api_key="your-api-key-here",  # Or set DASHSCOPE_API_KEY env var
-            request_timeout=30.0
+            timeout=30.0
         )
 
     @embedding_model_setup
@@ -102,7 +102,7 @@ for accepted inputs and return values.
 | `region` | str | `"cn-beijing"` | Region used to select the gateway. Set this field for a different region. |
 | `workspace` | str | `None` | Selects the workspace's gateway in `region` when `base_url` is unset. |
 | `base_url` | str | `None` | Custom HTTP API root, including the native API path (usually `/api/v1`). Overrides the gateway URL. |
-| `request_timeout` | float | `30.0` | HTTP request timeout in seconds |
+| `timeout` | float | `30.0` | Positive HTTP request timeout in seconds. |
 
 #### DashScopeEmbeddingModelSetup Parameters
 

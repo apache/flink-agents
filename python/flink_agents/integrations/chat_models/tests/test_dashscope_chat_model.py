@@ -202,11 +202,77 @@ def test_dashscope_chat_with_extract_reasoning(http_calls) -> None:
     assert "Hitchhiker's Guide to the Galaxy" in reasoning
 
 
-def test_model_field_roundtrip() -> None:
-    """Verify `model` is preserved through pydantic dump/validate round-trip."""
-    setup = DashScopeChatModelSetup(connection="conn", model="test-model")
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("api_key", 123),
+        ("region", None),
+        ("workspace", False),
+        ("base_url", []),
+        ("unknown", "value"),
+    ],
+)
+def test_invalid_connection_options(key: str, value: Any) -> None:
+    with pytest.raises(ValueError, match=key):
+        DashScopeChatModelConnection(**{"api_key": "test-key", key: value})
+
+
+def test_setup_defaults() -> None:
+    setup = DashScopeChatModelSetup(connection="conn")
+    assert setup.temperature is None
+    assert setup.additional_kwargs == {}
+    assert setup.model_kwargs == {
+        "model": DEFAULT_MODEL,
+        "api_type": "text",
+        "extract_reasoning": False,
+    }
+
+
+def test_effective_setup_roundtrip_and_request(http_calls) -> None:
+    requests, responses = http_calls
+    responses.append(_response(_assistant_output("ok")))
+    overrides = {
+        "model": "qwen-vl-plus",
+        "temperature": "0.0",
+        "api_type": "auto",
+        "extract_reasoning": "true",
+        "top_p": 0.8,
+    }
+    setup = _open_setup(model="other", temperature=-1, additional_kwargs=overrides)
+    assert setup.model == "qwen-vl-plus"
+    assert setup.temperature == 0.0
+    assert setup.api_type == "auto"
+    assert setup.extract_reasoning is True
+    assert setup.additional_kwargs == {"top_p": 0.8}
+    assert overrides["temperature"] == "0.0"
     restored = DashScopeChatModelSetup.model_validate(setup.model_dump())
-    assert restored.model == "test-model"
+    assert restored.model_kwargs == setup.model_kwargs
+
+    setup.chat([ChatMessage.user("Hello")])
+    assert "multimodal-generation" in requests[0].url.path
+    body = json.loads(requests[0].content)
+    assert body["model"] == setup.model
+    assert body["parameters"]["temperature"] == 0.0
+    assert body["parameters"]["top_p"] == 0.8
+
+
+@pytest.mark.parametrize(
+    ("options", "key"),
+    [
+        ({"additional_kwargs": None}, "additional_kwargs"),
+        ({"additional_kwargs": {1: "x"}}, "additional_kwargs"),
+        ({"additional_kwargs": {"temperature": 2.0}}, "temperature"),
+        ({"additional_kwargs": {"model": 123}}, "model"),
+        ({"additional_kwargs": {"task": "chat"}}, "task"),
+        ({"api_type": "unknown"}, "api_type"),
+        ({"temperature": -0.1}, "temperature"),
+        ({"extract_reasoning": 1}, "extract_reasoning"),
+        ({"unknown": True}, "unknown"),
+    ],
+)
+def test_invalid_setup_options(options: dict, key: str) -> None:
+    with pytest.raises(ValueError, match=key):
+        DashScopeChatModelSetup(connection="conn", **options)
 
 
 @pytest.mark.parametrize(
@@ -594,7 +660,7 @@ def test_dashscope_image_generation_can_edit_returned_image(
     generated = setup.chat(
         [ChatMessage.user("Draw a circle.")],
         n=1,
-        request_timeout=2.5,
+        timeout=2.5,
         headers={"x-example": "once"},
         api_key="one-call-key",
     )
@@ -613,7 +679,6 @@ def test_dashscope_image_generation_can_edit_returned_image(
         "size": "1024*1024",
         "n": 1,
         "result_format": "message",
-        "temperature": 0.7,
     }
     assert json.loads(second.content)["parameters"]["n"] == 2
     assert generated.blocks == (ImageBlock.from_url("image/png", generated_url),)
@@ -823,11 +888,11 @@ def test_dashscope_task_rejects_output_schema_in_chat_event(
     ("connection_options", "call_options", "expected"),
     [
         ({}, {}, 60.0),
-        ({"request_timeout": 1.25}, {}, 1.25),
-        ({"request_timeout": 1.25}, {"request_timeout": 2.5}, 2.5),
+        ({"timeout": 1.25}, {}, 1.25),
+        ({"timeout": 1.25}, {"timeout": 2.5}, 2.5),
     ],
 )
-def test_request_timeout_reaches_sdk_transport(
+def test_timeout_reaches_sdk_transport(
     http_calls,
     api_type: str,
     connection_options: dict,
@@ -844,4 +909,18 @@ def test_request_timeout_reaches_sdk_transport(
         **call_options,
     )
     assert set(requests[0].extensions["timeout"].values()) == {expected}
+    parameters = json.loads(requests[0].content)["parameters"]
+    assert "temperature" not in parameters
+    assert "timeout" not in parameters
     connection.close()
+
+
+def test_call_can_clear_or_override_setup_temperature(http_calls) -> None:
+    setup = _open_setup(temperature=1.9)
+    requests, responses = http_calls
+    for temperature in (None, 0):
+        responses.append(_response(_assistant_output("ok")))
+        setup.chat([ChatMessage.user("Hello")], temperature=temperature)
+    assert "temperature" not in json.loads(requests[0].content)["parameters"]
+    assert json.loads(requests[1].content)["parameters"]["temperature"] == 0
+    assert setup.temperature == 1.9

@@ -138,8 +138,11 @@ public final class ResourceName {
                     "flink_agents.integrations.chat_models.openai.openai_chat_model.OpenAIChatModelSetup";
 
             // DashScope
+            @Stable(since = ApiVersions.V1_0_0)
             public static final String DASHSCOPE_CONNECTION =
                     "flink_agents.integrations.chat_models.dashscope_chat_model.DashScopeChatModelConnection";
+
+            @Stable(since = ApiVersions.V1_0_0)
             public static final String DASHSCOPE_SETUP =
                     "flink_agents.integrations.chat_models.dashscope_chat_model.DashScopeChatModelSetup";
 
