@@ -18,6 +18,7 @@
 package org.apache.flink.agents.api.configuration;
 
 import org.apache.commons.lang3.ClassUtils;
+import org.apache.flink.agents.api.annotation.Internal;
 
 import javax.annotation.Nullable;
 
@@ -87,9 +88,14 @@ public abstract class ResourceConfiguration {
         }
     }
 
+    /**
+     * Converts and validates a supplied value, including a per-call override, using the same rules
+     * as resource initialization. A null argument counts as an explicit null.
+     */
+    @Internal
     @Nullable
     @SuppressWarnings("unchecked")
-    private static <T> T parse(ResourceOption<T> option, @Nullable Object raw) {
+    public static <T> T parse(ResourceOption<T> option, @Nullable Object raw) {
         if (raw == null) {
             if (option.getDefaultValue() != null) {
                 throw new IllegalArgumentException(

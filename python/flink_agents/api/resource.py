@@ -362,8 +362,12 @@ class ResourceName:
             ANTHROPIC_SETUP = "org.apache.flink.agents.integrations.chatmodels.anthropic.AnthropicChatModelSetup"
 
             # Bedrock
-            BEDROCK_CONNECTION = "org.apache.flink.agents.integrations.chatmodels.bedrock.BedrockChatModelConnection"
-            BEDROCK_SETUP = "org.apache.flink.agents.integrations.chatmodels.bedrock.BedrockChatModelSetup"
+            BEDROCK_CONNECTION: Annotated[str, Stable(since=V1_0_0)] = (
+                "org.apache.flink.agents.integrations.chatmodels.bedrock.BedrockChatModelConnection"
+            )
+            BEDROCK_SETUP: Annotated[str, Stable(since=V1_0_0)] = (
+                "org.apache.flink.agents.integrations.chatmodels.bedrock.BedrockChatModelSetup"
+            )
 
             # Gemini
             GEMINI_CONNECTION = "org.apache.flink.agents.integrations.chatmodels.gemini.GeminiChatModelConnection"

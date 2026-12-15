@@ -316,12 +316,18 @@ The Amazon Bedrock chat integration currently has a Java implementation only. To
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `region` | String | `"us-east-1"` | AWS region for the Bedrock service |
-| `max_retries` | int | `5` | Maximum number of API retry attempts (retries on throttling, 429, 503) |
+| `region` | String | AWS SDK region provider chain | Non-blank AWS region. If omitted, configure a region through the SDK, for example with `AWS_REGION`. |
+| `retry_mode` | String | AWS SDK setting | [SDK retry mode](https://docs.aws.amazon.com/sdk-for-java/latest/developer-guide/retry-strategy.html) for this connection. Accepted values are `standard`, `adaptive`, and `legacy`. |
+| `max_retries` | int | AWS SDK setting | Maximum retries after the initial Converse attempt. Set `0` for one attempt. Setting a limit preserves the selected retry mode. |
 
 {{< /tab >}}
 
 {{< /tabs >}}
+
+The SDK handles retries within each Converse call. The built-in Chat action can
+retry the entire call separately through
+[`model.max-retries`]({{< ref "docs/operations/configuration#model-calls-tools-and-retries" >}}).
+Account for both settings when limiting attempts.
 
 #### BedrockChatModelSetup Parameters
 
@@ -331,13 +337,21 @@ The Amazon Bedrock chat integration currently has a Java implementation only. To
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `model` | String | Required | Bedrock model ID (e.g. `"us.anthropic.claude-sonnet-4-20250514-v1:0"`) |
-| `temperature` | double | `0.1` | Sampling temperature (0.0 to 1.0) |
-| `max_tokens` | int | None | Maximum number of tokens to generate |
+| `model` | String | Required | Non-blank Bedrock model or inference profile ID (e.g. `"us.anthropic.claude-sonnet-4-20250514-v1:0"`) |
+| `temperature` | double | Model default | Sampling temperature from 0.0 to 1.0 inclusive. Omit for models that do not support it. |
+| `max_tokens` | int | Model limit | Maximum number of tokens to generate, at least 1. |
 
 {{< /tab >}}
 
 {{< /tabs >}}
+
+The setup sends only the [inference parameters](https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_InferenceConfiguration.html)
+you supply. For example, you can set `max_tokens` and omit `temperature` for
+[Claude Opus 4.7](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-opus-4-7.html).
+An explicit `temperature` of `0` still sends a value. Per-call parameters override
+the setup for that call only. Pass `null` for `temperature` or `max_tokens` to
+omit a configured value for a single call. When calling the connection directly, include
+`model` in the request parameters.
 
 #### Usage Example
 
