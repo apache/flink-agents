@@ -46,6 +46,15 @@ under the License.
         <module>flink-2.3</module>
     </modules>
 
+    <profiles>
+        <profile>
+            <id>preview-flink-2.5</id>
+            <modules>
+                <module>preview/flink-2.5</module>
+            </modules>
+        </profile>
+    </profiles>
+
     <dependencyManagement>
         <dependencies>
             <!-- Requested by several integrations (Milvus SDK: 3.37.0, pgjdbc: 3.49.3). Pin the newest
