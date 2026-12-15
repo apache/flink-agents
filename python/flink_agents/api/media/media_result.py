@@ -21,11 +21,14 @@ from typing import Any, Generic, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.chat_message import DataContentBlock
+from flink_agents.api.stability import experimental
 
 BlockT = TypeVar("BlockT", bound=DataContentBlock)
 
 
+@experimental(since=V1_0_0)
 class MediaResult(BaseModel, Generic[BlockT]):
     """Typed result produced by any media model capability."""
 

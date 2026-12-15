@@ -18,11 +18,15 @@
 
 package org.apache.flink.agents.api.media;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
+
 import javax.annotation.Nullable;
 
 import java.util.Objects;
 
 /** An operation on a media job failed. */
+@Experimental(since = ApiVersions.V1_0_0)
 public class MediaJobException extends RuntimeException {
     private final MediaJob job;
     private final MediaJobStatus status;

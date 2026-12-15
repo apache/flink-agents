@@ -18,15 +18,18 @@
 
 package org.apache.flink.agents.api.decision;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
+import org.apache.flink.agents.api.annotation.Internal;
 import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceType;
-import org.apache.flink.annotation.Internal;
 
 import java.util.Map;
 
 /** Connection to a decision service. The resource lifecycle owns its SDK client. */
+@Experimental(since = ApiVersions.V1_0_0)
 public abstract class BaseDecisionModelConnection extends Resource {
     protected BaseDecisionModelConnection(
             ResourceDescriptor descriptor, ResourceContext resourceContext) {
