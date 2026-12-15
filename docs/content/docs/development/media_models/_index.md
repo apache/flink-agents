@@ -326,10 +326,11 @@ endpoints, request timeouts) and manage the underlying SDK client lifecycle in
 
 Extend the task-specific setup base class matching the operation—`BaseImageGenerationModelSetup`,
 `BaseVideoGenerationModelSetup`, `BaseTranscriptionModelSetup`, or
-`BaseSpeechSynthesisModelSetup`. Look up the configured connection from
-`resourceContext` (`resource_context`) on `open()`, detach cleanly on `close()`
-without closing the shared connection, and keep setup instances stateless so
-they remain safe across recovery and cross-language calls.
+`BaseSpeechSynthesisModelSetup`. The base class resolves the shared connection
+in `open()` and releases its reference in `close()` without closing the connection.
+While the setup is open, use `getConnection()` in Java or `_get_connection()`
+in Python. Keep setup instances stateless so they remain safe across recovery
+and cross-language calls.
 
 ### Support asynchronous jobs (optional)
 
