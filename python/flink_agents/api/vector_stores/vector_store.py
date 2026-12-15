@@ -262,7 +262,7 @@ class BaseVectorStore(Resource, ABC):
     ) -> List[str]:
         """Add documents to the vector store.
 
-        Converts document content to embeddings and stores them in the vector store.
+        Generates missing embeddings in one batch.
         The implementation may generate IDs for documents that don't have one.
 
         Args:
@@ -321,9 +321,7 @@ class BaseVectorStore(Resource, ABC):
     ) -> None:
         """Update existing documents in the vector store.
 
-        Mirrors :meth:`add`'s shape — identity lives on the document itself
-        (``Document.id``). Each document must already have its ``id`` set;
-        unlike :meth:`add`, update does not generate ids.
+        Each document must have an ID. Generates missing embeddings in one batch.
 
         Args:
             documents: Document(s) carrying ``id`` + the new content /
@@ -351,10 +349,21 @@ class BaseVectorStore(Resource, ABC):
         )
 
     def _ensure_embeddings(self, documents: List[Document]) -> None:
-        """Auto-embed any documents whose ``embedding`` field is ``None``."""
-        for doc in documents:
-            if doc.embedding is None:
-                doc.embedding = self._get_embedding_model().embed(doc.content).embeddings
+        """Generate only the missing embeddings in document order."""
+        pending = [doc for doc in documents if doc.embedding is None]
+        if not pending:
+            return
+
+        texts = [doc.content for doc in pending]
+        embeddings = self._get_embedding_model().embed(texts).embeddings
+        if len(embeddings) != len(pending):
+            msg = f"Expected {len(pending)} embedding vectors, got {len(embeddings)}."
+            raise ValueError(msg)
+        if any(not isinstance(vector, list) or not vector for vector in embeddings):
+            msg = "Expected a non-empty embedding vector for each document."
+            raise ValueError(msg)
+        for doc, vector in zip(pending, embeddings, strict=True):
+            doc.embedding = cast("list[float]", vector)
 
     @abstractmethod
     def get(
@@ -367,21 +376,16 @@ class BaseVectorStore(Resource, ABC):
     ) -> List[Document]:
         """Retrieve documents from the vector store.
 
-        When ``ids`` is provided, the ``ids`` list itself bounds the result
-        size and ``limit`` is effectively ignored. Without ``ids``, up to
-        ``limit`` documents matching ``filters`` (or all, when no filter is
-        set) are returned — callers who genuinely need the full collection
-        should pass ``limit=None`` explicitly; the bounded default exists to
-        avoid silently loading a whole collection into memory.
+        When ``ids`` is provided, ignore ``filters`` and ``limit``.
 
         Args:
-            ids: Document IDs to retrieve. ``None`` means no ID constraint. An empty
-                list returns no documents, even when ``filters`` is provided.
+            ids: Document IDs to retrieve. An empty list returns no documents.
+                Pass ``None`` to apply ``filters`` and ``limit``.
             collection_name: The collection to retrieve from. Optional.
             filters: Metadata filter in the unified DSL (see
                 :class:`BaseVectorStore`). ``None`` = no filter.
-            limit: Maximum number of documents to return. Defaults to 100;
-                pass ``None`` for unbounded.
+            limit: Maximum number of documents to return. Defaults to 100.
+                With ``None``, the provider decides whether to apply a limit.
             **kwargs: Vector store specific parameters (offset, etc.)
 
         Returns:
@@ -398,9 +402,11 @@ class BaseVectorStore(Resource, ABC):
     ) -> None:
         """Delete documents from the vector store.
 
+        When ``ids`` is provided, ignore ``filters``.
+
         Args:
-            ids: Document IDs to delete. ``None`` means no ID constraint. An empty
-                list deletes nothing, even when ``filters`` is provided.
+            ids: Document IDs to delete. An empty list deletes nothing.
+                Pass ``None`` to apply ``filters``.
             collection_name: The collection name of the documents belong to. Optional.
             filters: Metadata filter in the unified DSL (see
                 :class:`BaseVectorStore`). ``None`` = no filter.

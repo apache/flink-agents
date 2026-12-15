@@ -24,7 +24,6 @@ import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceType;
-import org.apache.flink.annotation.VisibleForTesting;
 import org.apache.flink.util.Preconditions;
 
 import javax.annotation.Nullable;
@@ -44,10 +43,10 @@ import java.util.Map;
  * not specify one.
  */
 public abstract class BaseEmbeddingModelSetup extends Resource {
-    protected final String connectionName;
     protected String model;
 
-    @Nullable protected BaseEmbeddingModelConnection connection;
+    private final String connectionName;
+    @Nullable private BaseEmbeddingModelConnection connection;
 
     // TODO: Remove this entry point after provider and cross-language subclasses migrate to
     // parsed configurations.
@@ -98,17 +97,10 @@ public abstract class BaseEmbeddingModelSetup extends Resource {
         return ResourceType.EMBEDDING_MODEL;
     }
 
-    /**
-     * Get the embedding model connection.
-     *
-     * @return The embedding model connection instance
-     */
-    @VisibleForTesting
-    public BaseEmbeddingModelConnection getConnection() {
-        Preconditions.checkNotNull(
+    private BaseEmbeddingModelConnection getConnection() {
+        return Preconditions.checkNotNull(
                 connection,
                 "Connection is not initialized. Ensure open() is called before embed().");
-        return connection;
     }
 
     /**
