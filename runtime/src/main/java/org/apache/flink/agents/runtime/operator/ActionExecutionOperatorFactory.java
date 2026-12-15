@@ -22,8 +22,13 @@ import org.apache.flink.agents.runtime.actionstate.ActionStateStore;
 import org.apache.flink.annotation.VisibleForTesting;
 import org.apache.flink.api.common.ExecutionConfig;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
+import org.apache.flink.runtime.jobgraph.OperatorID;
+import org.apache.flink.runtime.operators.coordination.OperatorCoordinator;
+import org.apache.flink.runtime.operators.coordination.OperatorEventDispatcher;
+import org.apache.flink.runtime.operators.coordination.OperatorEventGateway;
 import org.apache.flink.streaming.api.operators.AbstractStreamOperatorFactory;
 import org.apache.flink.streaming.api.operators.ChainingStrategy;
+import org.apache.flink.streaming.api.operators.CoordinatedOperatorFactory;
 import org.apache.flink.streaming.api.operators.OneInputStreamOperatorFactory;
 import org.apache.flink.streaming.api.operators.StreamOperator;
 import org.apache.flink.streaming.api.operators.StreamOperatorParameters;
@@ -34,7 +39,7 @@ import static org.apache.flink.util.Preconditions.checkArgument;
 
 /** Operator factory for {@link ActionExecutionOperator}. */
 public class ActionExecutionOperatorFactory<IN, OUT> extends AbstractStreamOperatorFactory<OUT>
-        implements OneInputStreamOperatorFactory<IN, OUT> {
+        implements OneInputStreamOperatorFactory<IN, OUT>, CoordinatedOperatorFactory<OUT> {
 
     private final AgentPlan agentPlan;
 
@@ -53,8 +58,10 @@ public class ActionExecutionOperatorFactory<IN, OUT> extends AbstractStreamOpera
      */
     private @Nullable TypeInformation<OUT> javaOutputType;
 
+    private final boolean planUpdatesEnabled;
+
     public ActionExecutionOperatorFactory(AgentPlan agentPlan, Boolean inputIsJava) {
-        this(agentPlan, inputIsJava, false, null, null);
+        this(agentPlan, inputIsJava, false, null);
         checkArgument(
                 Boolean.TRUE.equals(inputIsJava),
                 "PyFlink input must provide whether its logical key uses pickle serialization");
@@ -62,7 +69,7 @@ public class ActionExecutionOperatorFactory<IN, OUT> extends AbstractStreamOpera
 
     public ActionExecutionOperatorFactory(
             AgentPlan agentPlan, Boolean inputIsJava, boolean pythonKeyIsPickled) {
-        this(agentPlan, inputIsJava, pythonKeyIsPickled, null, null);
+        this(agentPlan, inputIsJava, pythonKeyIsPickled, null);
     }
 
     public ActionExecutionOperatorFactory(
@@ -70,13 +77,28 @@ public class ActionExecutionOperatorFactory<IN, OUT> extends AbstractStreamOpera
             Boolean inputIsJava,
             boolean pythonKeyIsPickled,
             TypeInformation<?> pythonOutputType) {
-        this(agentPlan, inputIsJava, pythonKeyIsPickled, null, pythonOutputType);
+        this(agentPlan, inputIsJava, pythonKeyIsPickled, pythonOutputType, false);
+    }
+
+    public ActionExecutionOperatorFactory(
+            AgentPlan agentPlan,
+            Boolean inputIsJava,
+            boolean pythonKeyIsPickled,
+            TypeInformation<?> pythonOutputType,
+            boolean planUpdatesEnabled) {
+        this(
+                agentPlan,
+                inputIsJava,
+                pythonKeyIsPickled,
+                null,
+                pythonOutputType,
+                planUpdatesEnabled);
     }
 
     @VisibleForTesting
     public ActionExecutionOperatorFactory(
             AgentPlan agentPlan, Boolean inputIsJava, ActionStateStore actionStateStore) {
-        this(agentPlan, inputIsJava, false, actionStateStore, null);
+        this(agentPlan, inputIsJava, false, actionStateStore, null, false);
     }
 
     private ActionExecutionOperatorFactory(
@@ -84,12 +106,14 @@ public class ActionExecutionOperatorFactory<IN, OUT> extends AbstractStreamOpera
             Boolean inputIsJava,
             boolean pythonKeyIsPickled,
             ActionStateStore actionStateStore,
-            TypeInformation<?> pythonOutputType) {
+            TypeInformation<?> pythonOutputType,
+            boolean planUpdatesEnabled) {
         this.agentPlan = agentPlan;
         this.inputIsJava = inputIsJava;
         this.pythonKeyIsPickled = pythonKeyIsPickled;
         this.actionStateStore = actionStateStore;
         this.pythonOutputType = pythonOutputType;
+        this.planUpdatesEnabled = planUpdatesEnabled;
         this.chainingStrategy = ChainingStrategy.ALWAYS;
     }
 
@@ -109,6 +133,13 @@ public class ActionExecutionOperatorFactory<IN, OUT> extends AbstractStreamOpera
                 parameters.getContainingTask(),
                 parameters.getStreamConfig(),
                 parameters.getOutput());
+        if (planUpdatesEnabled) {
+            op.enablePlanUpdates();
+        }
+        final OperatorEventDispatcher dispatcher = parameters.getOperatorEventDispatcher();
+        final OperatorID id = op.getOperatorID();
+        final OperatorEventGateway gateway = dispatcher.getOperatorEventGateway(id);
+        dispatcher.registerEventHandler(id, event -> op.handleOperatorEvent(event, gateway));
         return (T) op;
     }
 
@@ -120,6 +151,12 @@ public class ActionExecutionOperatorFactory<IN, OUT> extends AbstractStreamOpera
     @Override
     public void setOutputType(TypeInformation<OUT> type, ExecutionConfig executionConfig) {
         this.javaOutputType = type;
+    }
+
+    @Override
+    public OperatorCoordinator.Provider getCoordinatorProvider(
+            String operatorName, OperatorID operatorId) {
+        return new ActionExecutionOperatorCoordinator.Provider(operatorId, planUpdatesEnabled);
     }
 
     @Override

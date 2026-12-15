@@ -41,6 +41,7 @@ import org.apache.flink.agents.runtime.memory.IsolatedCachedMemoryStore;
 import org.apache.flink.agents.runtime.memory.MemoryObjectImpl;
 import org.apache.flink.agents.runtime.memory.MemoryScope;
 import org.apache.flink.agents.runtime.metrics.FlinkAgentsMetricGroupImpl;
+import org.apache.flink.agents.runtime.python.context.PythonRunnerContextImpl;
 import org.apache.flink.agents.runtime.subgraph.SubgraphDefinition;
 import org.apache.flink.agents.runtime.subgraph.SubgraphEvent;
 import org.apache.flink.agents.runtime.subgraph.SubgraphInvocation;
@@ -165,6 +166,23 @@ class ActionTaskContextManagerTest {
             assertThat(mgr.getPythonAwaitableRef(t2)).isEqualTo("ref-2");
             assertThat(mgr.hasContinuationContext(t2)).isFalse();
             mgr.removeContexts(t2);
+        }
+    }
+
+    @Test
+    void updatesBothSharedRunnerContextsOnPlanActivation() throws Exception {
+        try (ActionTaskContextManager mgr = newManager()) {
+            AgentPlan initial = newEmptyAgentPlan();
+            AgentPlan replacement = newEmptyAgentPlan();
+            PythonRunnerContextImpl pythonContext =
+                    new PythonRunnerContextImpl(null, () -> {}, initial, null, "job", null);
+            RunnerContextImpl javaContext =
+                    mgr.createOrGetRunnerContext(
+                            true, initial, null, null, "job", () -> {}, pythonContext, null);
+            mgr.updateRootPlan(replacement, pythonContext);
+
+            assertThat(javaContext.currentPlan()).isSameAs(replacement);
+            assertThat(pythonContext.currentPlan()).isSameAs(replacement);
         }
     }
 

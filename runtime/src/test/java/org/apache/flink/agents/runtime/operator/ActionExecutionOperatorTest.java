@@ -50,6 +50,7 @@ import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.trace.ExecutionReporter;
 import org.apache.flink.agents.api.trace.TraceContext;
 import org.apache.flink.agents.api.trace.TraceRecord;
+import org.apache.flink.agents.api.utils.JacksonMapperFactory;
 import org.apache.flink.agents.plan.AgentConfiguration;
 import org.apache.flink.agents.plan.AgentPlan;
 import org.apache.flink.agents.plan.JavaFunction;
@@ -82,6 +83,7 @@ import org.apache.flink.agents.runtime.operator.parallel.ParallelExecutionContex
 import org.apache.flink.agents.runtime.operator.parallel.ParallelExecutionCoordinator;
 import org.apache.flink.agents.runtime.operator.parallel.ParallelExecutionLock;
 import org.apache.flink.agents.runtime.operator.parallel.ParallelExecutionTask;
+import org.apache.flink.agents.runtime.operator.planupdate.PlanUpdateEvent;
 import org.apache.flink.agents.runtime.python.utils.PythonInterpreterManager;
 import org.apache.flink.agents.runtime.tracelog.FileTraceLogger;
 import org.apache.flink.agents.runtime.tracelog.Slf4jTraceLogger;
@@ -96,11 +98,17 @@ import org.apache.flink.api.common.typeutils.base.LongSerializer;
 import org.apache.flink.api.common.typeutils.base.StringSerializer;
 import org.apache.flink.api.java.functions.KeySelector;
 import org.apache.flink.runtime.checkpoint.OperatorSubtaskState;
+import org.apache.flink.runtime.operators.coordination.OperatorEvent;
+import org.apache.flink.runtime.operators.coordination.OperatorEventDispatcher;
+import org.apache.flink.runtime.operators.coordination.OperatorEventGateway;
+import org.apache.flink.runtime.operators.coordination.OperatorEventHandler;
 import org.apache.flink.runtime.state.KeyGroupRangeAssignment;
 import org.apache.flink.runtime.state.PartitionableListState;
 import org.apache.flink.runtime.state.hashmap.HashMapStateBackend;
 import org.apache.flink.state.rocksdb.EmbeddedRocksDBStateBackend;
 import org.apache.flink.streaming.api.operators.AbstractStreamOperator;
+import org.apache.flink.streaming.api.operators.StreamOperator;
+import org.apache.flink.streaming.api.operators.StreamOperatorParameters;
 import org.apache.flink.streaming.api.operators.StreamOperatorStateHandler;
 import org.apache.flink.streaming.api.watermark.Watermark;
 import org.apache.flink.streaming.runtime.streamrecord.StreamRecord;
@@ -116,6 +124,7 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.mockito.MockedConstruction;
 import org.mockito.MockedStatic;
@@ -151,12 +160,18 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockConstruction;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 /** Tests for {@link ActionExecutionOperator}. */
 public class ActionExecutionOperatorTest {
@@ -175,6 +190,76 @@ public class ActionExecutionOperatorTest {
     @AfterEach
     void restoreTraceLoggerFactory() {
         TraceLoggerFactory.registerFactory(LoggerType.SLF4J, Slf4jTraceLogger::new);
+    }
+
+    @Test
+    void snapshotsThePreparedPlanOnlyInTheActivationCheckpoint() throws Exception {
+        final AgentPlan initial = new AgentPlan(Map.of());
+        final AgentPlan replacement = new AgentPlan(Map.of("noop", TestActions.noopAction()));
+        final String json = JacksonMapperFactory.builder().build().writeValueAsString(replacement);
+        try (KeyedOneInputStreamOperatorTestHarness<Long, Long, Object> harness =
+                new KeyedOneInputStreamOperatorTestHarness<>(
+                        new ActionExecutionOperatorFactory<>(initial, true, false, null, true),
+                        (KeySelector<Long, Long>) value -> value,
+                        TypeInformation.of(Long.class))) {
+            harness.open();
+            final ActionExecutionOperator<?, ?> operator =
+                    (ActionExecutionOperator<?, ?>) harness.getOperator();
+            final ListState<String> state =
+                    operator.getOperatorStateBackend()
+                            .getUnionListState(
+                                    new ListStateDescriptor<>(
+                                            "agent-plan-revision-v1", StringSerializer.INSTANCE));
+            final OperatorEventGateway gateway = mock(OperatorEventGateway.class);
+            operator.handleOperatorEvent(new PlanUpdateEvent.Prepare("id", json), gateway);
+            operator.handleOperatorEvent(
+                    new PlanUpdateEvent.ActivationCheckpoint("id", 2L), gateway);
+
+            operator.prepareSnapshotPreBarrier(1L);
+            harness.snapshot(1L, 1L);
+            assertThat(state.get()).isEmpty();
+
+            operator.prepareSnapshotPreBarrier(2L);
+            assertThat(state.get()).isEmpty();
+            harness.snapshot(2L, 2L);
+            assertThat(state.get()).containsExactly(json);
+        }
+    }
+
+    @Test
+    void registersOperatorEventsEvenWhenPlanUpdatesAreDisabled() throws Exception {
+        final OperatorEventDispatcher dispatcher = mock(OperatorEventDispatcher.class);
+        final OperatorEventGateway gateway = mock(OperatorEventGateway.class);
+        when(dispatcher.getOperatorEventGateway(any())).thenReturn(gateway);
+        final ActionExecutionOperatorFactory<Long, Object> factory =
+                new ActionExecutionOperatorFactory<Long, Object>(
+                        TestAgent.getAgentPlan(false), true) {
+                    @Override
+                    public <T extends StreamOperator<Object>> T createStreamOperator(
+                            StreamOperatorParameters<Object> parameters) {
+                        StreamOperatorParameters<Object> withDispatcher = spy(parameters);
+                        when(withDispatcher.getOperatorEventDispatcher()).thenReturn(dispatcher);
+                        return super.createStreamOperator(withDispatcher);
+                    }
+                };
+        try (KeyedOneInputStreamOperatorTestHarness<Long, Long, Object> harness =
+                new KeyedOneInputStreamOperatorTestHarness<>(
+                        factory,
+                        (KeySelector<Long, Long>) value -> value,
+                        TypeInformation.of(Long.class))) {
+            harness.open();
+            final ArgumentCaptor<OperatorEventHandler> handler =
+                    ArgumentCaptor.forClass(OperatorEventHandler.class);
+            verify(dispatcher)
+                    .registerEventHandler(
+                            eq(harness.getStreamConfig().getOperatorID()), handler.capture());
+            handler.getValue().handleOperatorEvent(new PlanUpdateEvent.Prepare("id", "{}"));
+            final OperatorEvent unrelated = mock(OperatorEvent.class);
+            assertThatThrownBy(() -> handler.getValue().handleOperatorEvent(unrelated))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("Unexpected operator event");
+            verifyNoInteractions(gateway);
+        }
     }
 
     @Test

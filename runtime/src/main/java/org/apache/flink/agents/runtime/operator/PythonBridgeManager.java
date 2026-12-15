@@ -41,6 +41,7 @@ import org.apache.flink.agents.runtime.python.utils.JavaResourceAdapter;
 import org.apache.flink.agents.runtime.python.utils.PythonActionExecutor;
 import org.apache.flink.agents.runtime.python.utils.PythonInterpreterManager;
 import org.apache.flink.agents.runtime.python.utils.PythonResourceAdapterImpl;
+import org.apache.flink.annotation.VisibleForTesting;
 import org.apache.flink.api.common.ExecutionConfig;
 import org.apache.flink.api.common.JobID;
 import org.apache.flink.api.common.typeutils.TypeSerializer;
@@ -79,8 +80,8 @@ import static org.apache.flink.agents.plan.actions.Utils.supportAsync;
  *   <li>The Java wrapper around Python Mem0 long-term memory (when configured).
  * </ul>
  *
- * <p>Lifecycle: instantiated by the operator's {@code open()} (lazy — not in the operator
- * constructor), then immediately initialized via {@link #open} in the same call. {@link #open} is a
+ * <p>The operator creates the bridge in {@code setup()} to check runtime requirements during state
+ * restoration. The operator initializes the Python runtime only in {@link #open}. This method is a
  * no-op when the agent plan contains no Python actions, Python resources, Python package skill
  * sources, or Mem0 configuration — in that case all accessors return {@code null} and {@link
  * #isInitialized()} returns {@code false}. {@link #close()} closes the owned resources in the
@@ -230,6 +231,7 @@ class PythonBridgeManager implements AutoCloseable {
     }
 
     /** Inspect serialized configuration only; do not initialize user resources during bootstrap. */
+    @VisibleForTesting
     static boolean hasPackageSkills(AgentPlan agentPlan) throws IOException {
         ResourceProvider provider =
                 agentPlan
@@ -250,7 +252,14 @@ class PythonBridgeManager implements AutoCloseable {
                 .anyMatch(source -> "package".equalsIgnoreCase(source.getScheme()));
     }
 
+    boolean requiresPythonActionExecutor(AgentPlan plan) {
+        return treeContainsPythonAction(plan)
+                || treeContainsPythonResource(plan)
+                || isMem0Configured(plan);
+    }
+
     /** Whether any plan in {@code plan}'s tree declares a {@link PythonFunction} action. */
+    @VisibleForTesting
     static boolean treeContainsPythonAction(AgentPlan plan) {
         return planTree(plan).stream()
                 .flatMap(p -> p.getActions().values().stream())
@@ -258,6 +267,7 @@ class PythonBridgeManager implements AutoCloseable {
     }
 
     /** Whether any plan in {@code plan}'s tree declares a Python-owned resource provider. */
+    @VisibleForTesting
     static boolean treeContainsPythonResource(AgentPlan plan) {
         return planTree(plan).stream()
                 .flatMap(p -> p.getResourceProviders().values().stream())
@@ -272,6 +282,7 @@ class PythonBridgeManager implements AutoCloseable {
      * InternalSubagentPlans#plan(ResourceProvider)}. Compilation rejects cycles. Each descriptor
      * stores its own child-plan data, including when declarations share an Agent.
      */
+    @VisibleForTesting
     static List<AgentPlan> planTree(AgentPlan plan) {
         List<AgentPlan> plans = new ArrayList<>();
         collectPlanTree(plan, plans);

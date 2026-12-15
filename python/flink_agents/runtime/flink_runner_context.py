@@ -146,6 +146,7 @@ class FlinkRunnerContext(RunnerContext, ExecutionReporter):
 
         self._j_runner_context = j_runner_context
         self.__agent_plan = AgentPlan.model_validate_json(agent_plan_json)
+        self.__prepared_plan = None
         self.__resource_cache = ResourceCache(
             self.__agent_plan.resource_providers, self.__agent_plan.config
         )
@@ -395,6 +396,31 @@ class FlinkRunnerContext(RunnerContext, ExecutionReporter):
         executor = cache.get_subagent_executor(setup)
         self.__observe_subagent_setup(setup, cache)
         return await executor.submit(self, prompt, session_id, call_id)
+
+    def prepare_plan_update(self, plan_json: str) -> None:
+        """Validate the replacement with the worker's Python code and model types."""
+        from inspect import signature
+
+        from flink_agents.plan.agent_plan import AgentPlan
+        from flink_agents.plan.function import PythonFunction
+
+        plan = AgentPlan.model_validate_json(plan_json)
+        for action in plan.actions.values():
+            if isinstance(action.exec, PythonFunction):
+                signature(action.exec.as_callable()).bind(None, None)
+        self.__prepared_plan = plan
+
+    def activate_plan_update(self) -> None:
+        """Publish the prepared action configuration while retaining open resources."""
+        if self.__prepared_plan is None:
+            msg = "No Python AgentPlan revision has been prepared."
+            raise RuntimeError(msg)
+        self.__agent_plan = self.__prepared_plan
+        self.__prepared_plan = None
+
+    def cancel_plan_update(self) -> None:
+        """Discard the prepared action configuration."""
+        self.__prepared_plan = None
 
     def __observe_subagent_setup(
         self, resource: Any, cache: ResourceCache | None = None
@@ -1289,6 +1315,21 @@ def close_flink_runner_context(
 ) -> None:
     """Clean up the resources kept by the flink runner context."""
     ctx.close()
+
+
+def prepare_plan_update(ctx: FlinkRunnerContext, plan_json: str) -> None:
+    """Java entry for validating and staging a Python AgentPlan revision."""
+    ctx.prepare_plan_update(plan_json)
+
+
+def activate_plan_update(ctx: FlinkRunnerContext) -> None:
+    """Java entry for committing a staged Python AgentPlan."""
+    ctx.activate_plan_update()
+
+
+def cancel_plan_update(ctx: FlinkRunnerContext) -> None:
+    """Java entry for discarding a staged Python AgentPlan."""
+    ctx.cancel_plan_update()
 
 
 def initialize_mcp_scope(ctx: FlinkRunnerContext, plan_json: str | None) -> None:
