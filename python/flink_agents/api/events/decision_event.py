@@ -29,6 +29,7 @@ from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.decision_models import DecisionRequest, DecisionResult
 from flink_agents.api.decision_models.decision_model import _validate_request_params
 from flink_agents.api.events.event import BuiltInAttribute, Event, copy_user_context
+from flink_agents.api.events.event_type import EventType
 from flink_agents.api.stability import experimental
 
 
@@ -43,7 +44,7 @@ class DecisionRequestEvent(Event):
     is not part of ``request`` or ``request_params``, and is omitted when unset.
     """
 
-    EVENT_TYPE: ClassVar[str] = "_decision_request_event"
+    EVENT_TYPE: ClassVar[str] = EventType.DecisionRequestEvent
     _ATTRIBUTE_SCHEMA: ClassVar[Tuple[BuiltInAttribute, ...]] = (
         BuiltInAttribute.required("model", str),
         BuiltInAttribute.required_untyped("request"),
@@ -139,7 +140,7 @@ class DecisionResponseEvent(Event):
         Application-defined data from the originating request. Omitted when unset.
     """
 
-    EVENT_TYPE: ClassVar[str] = "_decision_response_event"
+    EVENT_TYPE: ClassVar[str] = EventType.DecisionResponseEvent
     SUCCESS: ClassVar[str] = "SUCCESS"
     FAILED: ClassVar[str] = "FAILED"
 

@@ -23,6 +23,7 @@ from typing_extensions import override
 
 from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.events.event import BuiltInAttribute, Event
+from flink_agents.api.events.event_type import EventType
 from flink_agents.api.events.memory_event import _observation_attributes
 from flink_agents.api.stability import experimental
 
@@ -35,7 +36,7 @@ class AgentRunBeginEvent(Event):
     before the run's actions execute.
     """
 
-    EVENT_TYPE: ClassVar[str] = "_agent_run_begin_event"
+    EVENT_TYPE: ClassVar[str] = EventType.AgentRunBeginEvent
 
     _ATTRIBUTE_SCHEMA: ClassVar[Tuple[BuiltInAttribute, ...]] = (
         BuiltInAttribute.required_untyped("key"),

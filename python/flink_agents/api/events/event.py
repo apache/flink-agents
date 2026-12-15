@@ -37,6 +37,7 @@ from pydantic_core import PydanticCustomError, PydanticSerializationError
 from pyflink.common import Row
 
 from flink_agents.api.api_versions import V1_0_0
+from flink_agents.api.events.event_type import EventType
 from flink_agents.api.memory_reference import MemoryRef
 from flink_agents.api.stability import internal, stable
 
@@ -519,7 +520,7 @@ class InputEvent(Event):
         The input data arriving at the agent.
     """
 
-    EVENT_TYPE: ClassVar[str] = "_input_event"
+    EVENT_TYPE: ClassVar[str] = EventType.InputEvent
 
     _ATTRIBUTE_SCHEMA: ClassVar[Tuple[BuiltInAttribute, ...]] = (
         BuiltInAttribute.required_untyped("input"),
@@ -561,7 +562,7 @@ class OutputEvent(Event):
         The output result returned by the agent.
     """
 
-    EVENT_TYPE: ClassVar[str] = "_output_event"
+    EVENT_TYPE: ClassVar[str] = EventType.OutputEvent
 
     _ATTRIBUTE_SCHEMA: ClassVar[Tuple[BuiltInAttribute, ...]] = (
         BuiltInAttribute.required_untyped("output"),
