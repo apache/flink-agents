@@ -523,15 +523,16 @@ For descriptor selection, registration, and runtime requirements, see
 
 ## Custom Providers
 
-{{< hint warning >}}
-The custom provider APIs are experimental and unstable, subject to incompatible changes in future releases.
-{{< /hint >}}
-
-If you want to use vector stores not offered by the built-in providers, you can extend the base vector store class and implement your own! The vector store system is built around the `BaseVectorStore` abstract class and `CollectionManageableVectorStore` interface.
+To add a vector store, extend `BaseVectorStore`. For collection management,
+implement `CollectionManageableVectorStore` in Java or extend it in Python.
+Both APIs are stable.
 
 ### BaseVectorStore
 
-The base class handles text-to-vector conversion and provides the high-level `add`, `update`, and `query` interfaces. You only need to implement the public document-level reads (`get` / `delete`) and the protected pre-computed-embedding hooks (`_query_embedding` / `_add_embedding` / `_update_embedding` in Python; `queryEmbedding` / `addEmbedding` / `updateEmbedding` in Java).
+The base class handles text-to-vector conversion for `add`, `update`, and `query`.
+Implement `get`, `delete`, and the methods that work with precomputed embeddings.
+In Python, these are `_query_embedding`, `_add_embedding`, and `_update_embedding`.
+In Java, they are `queryEmbedding`, `addEmbedding`, and `updateEmbedding`.
 
 {{< tabs "Custom Vector Store" >}}
 

@@ -16,11 +16,12 @@
 # limitations under the License.
 #################################################################################
 from abc import ABC, abstractmethod
-from typing import Any, Mapping, Sequence
+from typing import Annotated, Any, Mapping, Sequence
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from typing_extensions import override
 
+from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.chat_message import (
     DataContentBlock,
     ImageBlock,
@@ -28,11 +29,15 @@ from flink_agents.api.chat_message import (
     VideoBlock,
 )
 from flink_agents.api.resource import Resource, ResourceType
+from flink_agents.api.stability import Experimental, experimental
 
-RerankQuery = TextBlock | ImageBlock
-RerankDocument = TextBlock | ImageBlock | VideoBlock
+RerankQuery = Annotated[TextBlock | ImageBlock, Experimental(since=V1_0_0)]
+RerankDocument = Annotated[
+    TextBlock | ImageBlock | VideoBlock, Experimental(since=V1_0_0)
+]
 
 
+@experimental(since=V1_0_0)
 class RerankHit(BaseModel):
     """One document after ranking, ordered by descending relevance."""
 
@@ -46,6 +51,7 @@ class RerankHit(BaseModel):
     )
 
 
+@experimental(since=V1_0_0)
 class RerankResult(BaseModel):
     """Ranked documents from one synchronous rerank call."""
 
@@ -63,6 +69,7 @@ class RerankResult(BaseModel):
     )
 
 
+@experimental(since=V1_0_0)
 class BaseRerankModel(Resource, ABC):
     """A model that ranks documents against one query.
 

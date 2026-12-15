@@ -20,6 +20,8 @@ package org.apache.flink.agents.api.embedding.model;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Stable;
 
 import javax.annotation.Nullable;
 
@@ -33,6 +35,7 @@ import java.util.stream.Collectors;
  *
  * @param <T> {@code float[]} for a single input or {@code List<float[]>} for a batch
  */
+@Stable(since = ApiVersions.V1_0_0)
 public class EmbeddingResult<T> {
     private final T embeddings;
 

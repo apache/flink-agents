@@ -18,6 +18,8 @@
 
 package org.apache.flink.agents.api.vectorstores;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Stable;
 import org.apache.flink.agents.api.chat.messages.TextBlock;
 import org.apache.flink.agents.api.embedding.model.BaseEmbeddingModelSetup;
 import org.apache.flink.agents.api.resource.Resource;
@@ -62,6 +64,7 @@ import java.util.Objects;
  * ChromaDB's {@code where} dict); implementations that receive an unsupported operator via {@code
  * filters} should throw {@link UnsupportedOperationException}.
  */
+@Stable(since = ApiVersions.V1_0_0)
 public abstract class BaseVectorStore extends Resource {
 
     /**

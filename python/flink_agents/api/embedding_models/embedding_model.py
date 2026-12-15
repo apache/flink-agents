@@ -17,11 +17,12 @@
 #################################################################################
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import Any, Dict, Generic, Sequence, TypeVar, cast
+from typing import Annotated, Any, Dict, Generic, Sequence, TypeVar, cast
 
 from pydantic import Field, field_validator
 from typing_extensions import override
 
+from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.chat_message import (
     DataContentBlock,
     MediaBlock,
@@ -29,11 +30,16 @@ from flink_agents.api.chat_message import (
     UnsupportedContentBlockError,
 )
 from flink_agents.api.resource import Resource, ResourceType
+from flink_agents.api.stability import Stable, internal, stable
 
-EmbeddingContent = str | DataContentBlock | Sequence[str | DataContentBlock]
+EmbeddingContent = Annotated[
+    str | DataContentBlock | Sequence[str | DataContentBlock],
+    Stable(since=V1_0_0),
+]
 EmbeddingValue = TypeVar("EmbeddingValue", list[float], list[list[float]])
 
 
+@internal
 def _text_embedding_input(
     content: EmbeddingContent, provider: str
 ) -> str | Sequence[str]:
@@ -60,6 +66,7 @@ def _text_embedding_input(
     return cast("Sequence[str]", content)
 
 
+@stable(since=V1_0_0)
 @dataclass(frozen=True)
 class EmbeddingTokenUsage:
     """Token usage reported by an embedding provider."""
@@ -68,6 +75,7 @@ class EmbeddingTokenUsage:
     total_tokens: int = 0
 
 
+@stable(since=V1_0_0)
 @dataclass(frozen=True)
 class EmbeddingResult(Generic[EmbeddingValue]):
     """Embedding provider result with optional token usage metadata."""
@@ -76,6 +84,7 @@ class EmbeddingResult(Generic[EmbeddingValue]):
     token_usage: EmbeddingTokenUsage | None = None
 
 
+@stable(since=V1_0_0)
 class BaseEmbeddingModelConnection(Resource, ABC):
     """Base abstract class for an embedding model connection.
 
@@ -113,6 +122,7 @@ class BaseEmbeddingModelConnection(Resource, ABC):
         """
 
 
+@stable(since=V1_0_0)
 class BaseEmbeddingModelSetup(Resource, ABC):
     """Base abstract class for an embedding model setup.
 
@@ -158,6 +168,7 @@ class BaseEmbeddingModelSetup(Resource, ABC):
             ),
         )
 
+    @internal
     def _get_connection(self) -> BaseEmbeddingModelConnection:
         if not isinstance(self.connection, BaseEmbeddingModelConnection):
             err_msg = f"Expect BaseEmbeddingModelConnection, but is {self.connection.__class__.__name__}"

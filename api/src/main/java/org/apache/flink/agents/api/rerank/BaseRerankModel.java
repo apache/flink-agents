@@ -18,6 +18,8 @@
 
 package org.apache.flink.agents.api.rerank;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
 import org.apache.flink.agents.api.chat.messages.DataContentBlock;
 import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceContext;
@@ -31,6 +33,7 @@ import java.util.List;
 import java.util.Map;
 
 /** A model that synchronously ranks documents against one query. */
+@Experimental(since = ApiVersions.V1_0_0)
 public abstract class BaseRerankModel extends Resource {
     protected BaseRerankModel(ResourceDescriptor descriptor, ResourceContext resourceContext) {
         super(descriptor, resourceContext);

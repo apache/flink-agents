@@ -18,6 +18,8 @@
 
 package org.apache.flink.agents.api.embedding.model;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Stable;
 import org.apache.flink.agents.api.chat.messages.DataContentBlock;
 import org.apache.flink.agents.api.chat.messages.TextBlock;
 import org.apache.flink.agents.api.resource.Resource;
@@ -42,6 +44,7 @@ import java.util.Map;
  * <p>Each setup must have a model. Concrete implementations may use a default when the user does
  * not specify one.
  */
+@Stable(since = ApiVersions.V1_0_0)
 public abstract class BaseEmbeddingModelSetup extends Resource {
     protected String model;
 

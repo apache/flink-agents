@@ -23,10 +23,13 @@ from typing import Any, Dict, List, TypeVar, cast
 from pydantic import BaseModel, Field, model_validator
 from typing_extensions import Self, override
 
+from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.embedding_models.embedding_model import BaseEmbeddingModelSetup
 from flink_agents.api.resource import Resource, ResourceType
+from flink_agents.api.stability import internal, stable
 
 
+@stable(since=V1_0_0)
 class VectorStoreQueryMode(str, Enum):
     """Vector store query mode.
 
@@ -42,6 +45,7 @@ class VectorStoreQueryMode(str, Enum):
     # HYBRID = "hybrid"  # TODO: semantic + keyword retrieval
 
 
+@stable(since=V1_0_0)
 class VectorStoreQuery(BaseModel):
     """Structured query object for vector store operations.
 
@@ -92,6 +96,7 @@ class VectorStoreQuery(BaseModel):
         return f"{self.mode.value} query: '{self.query_text}' (limit={self.limit})"
 
 
+@stable(since=V1_0_0)
 class Document(BaseModel):
     """A document retrieved from vector store search.
 
@@ -141,6 +146,7 @@ class Document(BaseModel):
         return f"Document: {content_preview}"
 
 
+@stable(since=V1_0_0)
 class VectorStoreQueryResult(BaseModel):
     """Result from a vector store query operation.
 
@@ -160,6 +166,7 @@ class VectorStoreQueryResult(BaseModel):
         return f"QueryResult: {len(self.documents)} documents"
 
 
+@stable(since=V1_0_0)
 class BaseVectorStore(Resource, ABC):
     """Base abstract class for vector store.
 
@@ -237,6 +244,7 @@ class BaseVectorStore(Resource, ABC):
                 ),
             )
 
+    @internal
     def _get_embedding_model(self) -> BaseEmbeddingModelSetup:
         if not isinstance(self.embedding_model, BaseEmbeddingModelSetup):
             if self.embedding_model is None:
@@ -348,6 +356,7 @@ class BaseVectorStore(Resource, ABC):
             **merged_kwargs,
         )
 
+    @internal
     def _ensure_embeddings(self, documents: List[Document]) -> None:
         """Generate only the missing embeddings in document order."""
         pending = [doc for doc in documents if doc.embedding is None]
@@ -473,6 +482,7 @@ class BaseVectorStore(Resource, ABC):
         """
 
 
+@stable(since=V1_0_0)
 class CollectionManageableVectorStore(BaseVectorStore, ABC):
     """Base abstract class for vector store which support collection management."""
 
@@ -501,6 +511,7 @@ class CollectionManageableVectorStore(BaseVectorStore, ABC):
 _T = TypeVar("_T")
 
 
+@internal
 def _maybe_cast_to_list(value: _T | List[_T] | None) -> List[_T] | None:
     """Wrap a scalar into a single-element list; pass list / None through."""
     if value is None:
@@ -508,6 +519,7 @@ def _maybe_cast_to_list(value: _T | List[_T] | None) -> List[_T] | None:
     return [value] if not isinstance(value, list) else value
 
 
+@internal
 def _finite_score(value: Any) -> float | None:
     """Read a finite native score, preserving signed and zero scores."""
     if value is None:
@@ -519,6 +531,7 @@ def _finite_score(value: Any) -> float | None:
     return score if math.isfinite(score) else None
 
 
+@internal
 def _reciprocal_of_one_plus(value: Any) -> float | None:
     """Apply 1 / (1 + d) to a finite, nonnegative distance (including squared L2)."""
     distance = _finite_score(value)
@@ -527,12 +540,14 @@ def _reciprocal_of_one_plus(value: Any) -> float | None:
     return 1.0 / (1.0 + distance)
 
 
+@internal
 def _one_minus(value: Any) -> float | None:
     """Recover the signed similarity from a distance defined as 1 - similarity."""
     distance = _finite_score(value)
     return None if distance is None else 1.0 - distance
 
 
+@internal
 def _no_score(value: Any) -> None:
     """The driver did not establish the meaning of its numeric value."""
     return None
