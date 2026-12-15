@@ -408,6 +408,20 @@ class BedrockEmbeddingModelTest {
                 .hasMessage("Embedding model setup model must not be blank.");
     }
 
+    @Test
+    @DisplayName("Setup rejects a non-string model rather than converting it")
+    void testSetupNonStringModelRejected() {
+        ResourceDescriptor desc =
+                ResourceDescriptor.Builder.newBuilder(BedrockEmbeddingModelSetup.class.getName())
+                        .addInitialArgument("connection", "conn")
+                        .addInitialArgument("model", 1)
+                        .build();
+
+        assertThatThrownBy(() -> new BedrockEmbeddingModelSetup(desc, NOOP))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("model: expected a string");
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     @DisplayName("An omitted or null model is resolved by the setup")

@@ -56,14 +56,24 @@ public abstract class BaseEmbeddingModelSetup extends Resource {
                 BaseEmbeddingModelSetupConfiguration.extractCommonConfiguration(
                         descriptor.getInitialArguments()),
                 resourceContext);
+        Object value = descriptor.getInitialArguments().get("model");
+        if (value != null && !(value instanceof String)) {
+            throw new IllegalArgumentException("model: expected a string");
+        }
+        this.model = (String) value;
+        if (model != null && model.isBlank()) {
+            throw new IllegalArgumentException("Embedding model setup model must not be blank.");
+        }
     }
 
-    /** Initialize common setup state from an already parsed provider configuration. */
+    /**
+     * Initialize common setup state from an already parsed provider configuration. The provider
+     * sets {@link #model} from its own model declaration.
+     */
     protected BaseEmbeddingModelSetup(
             BaseEmbeddingModelSetupConfiguration configuration, ResourceContext resourceContext) {
         this.resourceContext = resourceContext;
         this.connectionName = configuration.get(BaseEmbeddingModelSetupConfiguration.CONNECTION);
-        this.model = configuration.get(BaseEmbeddingModelSetupConfiguration.MODEL);
     }
 
     /**

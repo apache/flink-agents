@@ -26,12 +26,13 @@ import java.util.HashMap;
 import java.util.Map;
 
 import static org.apache.flink.agents.integrations.embeddingmodels.bedrock.BedrockEmbeddingSetupConfiguration.DIMENSIONS;
+import static org.apache.flink.agents.integrations.embeddingmodels.bedrock.BedrockEmbeddingSetupConfiguration.MODEL;
 
 /**
  * Embedding model setup for Bedrock Titan Text Embeddings.
  *
  * <p>Parameters are declared in {@link BedrockEmbeddingSetupConfiguration}, which inherits {@code
- * connection} and {@code model} from {@link
+ * connection} from {@link
  * org.apache.flink.agents.api.embedding.model.BaseEmbeddingModelSetupConfiguration}:
  *
  * <ul>
@@ -57,8 +58,6 @@ import static org.apache.flink.agents.integrations.embeddingmodels.bedrock.Bedro
  * }</pre>
  */
 public class BedrockEmbeddingModelSetup extends BaseEmbeddingModelSetup {
-    private static final String DEFAULT_MODEL = "amazon.titan-embed-text-v2:0";
-
     private final Integer dimensions;
 
     /**
@@ -76,9 +75,7 @@ public class BedrockEmbeddingModelSetup extends BaseEmbeddingModelSetup {
     private BedrockEmbeddingModelSetup(
             BedrockEmbeddingSetupConfiguration config, ResourceContext resourceContext) {
         super(config, resourceContext);
-        if (model == null) {
-            model = DEFAULT_MODEL;
-        }
+        this.model = config.get(MODEL);
         this.dimensions = config.get(DIMENSIONS);
     }
 

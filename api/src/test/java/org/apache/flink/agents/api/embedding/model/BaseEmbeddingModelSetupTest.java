@@ -115,6 +115,19 @@ class BaseEmbeddingModelSetupTest {
         assertEquals("Unknown resource parameter: dimensions", error.getMessage());
     }
 
+    @Test
+    @DisplayName("Model is left to provider configurations rather than declared in common")
+    void testSharedConfigurationDoesNotDeclareModel() {
+        IllegalArgumentException error =
+                assertThrows(
+                        IllegalArgumentException.class,
+                        () ->
+                                BaseEmbeddingModelSetupConfiguration.fromArguments(
+                                        Map.of("connection", "conn", "model", "m")));
+
+        assertEquals("Unknown resource parameter: model", error.getMessage());
+    }
+
     private static class TestSetup extends BaseEmbeddingModelSetup {
         TestSetup(Map<String, Object> arguments) {
             super(new ResourceDescriptor(TestSetup.class.getName(), arguments), null);

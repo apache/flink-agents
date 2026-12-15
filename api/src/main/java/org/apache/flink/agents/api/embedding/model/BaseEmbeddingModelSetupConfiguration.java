@@ -34,7 +34,8 @@ import java.util.Map;
  * add their own options and RESOURCE_NAME. This shared configuration does not identify a concrete
  * resource.
  *
- * <p>Model defaults remain the responsibility of the provider setup.
+ * <p>Providers declare {@code model} themselves because its default and requiredness differ per
+ * provider.
  */
 @Stable(since = ApiVersions.V1_0_0)
 public class BaseEmbeddingModelSetupConfiguration extends ResourceConfiguration {
@@ -45,23 +46,14 @@ public class BaseEmbeddingModelSetupConfiguration extends ResourceConfiguration 
                     .description("Referenced embedding model connection resource name.")
                     .build();
 
-    public static final ResourceOption<String> MODEL =
-            ResourceOption.builder("model", String.class)
-                    .description("Model name; provider setups resolve their own defaults.")
-                    .build();
-
-    private static final List<ResourceOption<?>> COMMON_OPTIONS = List.of(CONNECTION, MODEL);
+    private static final List<ResourceOption<?>> COMMON_OPTIONS = List.of(CONNECTION);
 
     /** Parse all supplied arguments, rejecting keys not declared by the concrete configuration. */
     protected BaseEmbeddingModelSetupConfiguration(Map<String, Object> arguments) {
-        super(validateArgumentTypes(arguments));
+        super(validateConnectionType(arguments));
         if (get(CONNECTION).isBlank()) {
             throw new IllegalArgumentException(
                     "Embedding model setup connection must not be blank.");
-        }
-        String model = get(MODEL);
-        if (model != null && model.isBlank()) {
-            throw new IllegalArgumentException("Embedding model setup model must not be blank.");
         }
     }
 
@@ -88,14 +80,12 @@ public class BaseEmbeddingModelSetupConfiguration extends ResourceConfiguration 
         return fromArguments(common);
     }
 
-    private static Map<String, Object> validateArgumentTypes(Map<String, Object> arguments) {
-        // ResourceConfiguration converts values to strings; resource references and model names
-        // must keep their declared type rather than silently accepting a number as a name.
-        for (ResourceOption<String> option : List.of(CONNECTION, MODEL)) {
-            Object value = arguments.get(option.getKey());
-            if (value != null && !(value instanceof String)) {
-                throw new IllegalArgumentException(option.getKey() + ": expected a string");
-            }
+    private static Map<String, Object> validateConnectionType(Map<String, Object> arguments) {
+        // ResourceConfiguration converts values to strings; a resource reference must keep its
+        // declared type rather than silently accepting a number as a name.
+        Object connection = arguments.get(CONNECTION.getKey());
+        if (connection != null && !(connection instanceof String)) {
+            throw new IllegalArgumentException(CONNECTION.getKey() + ": expected a string");
         }
         return arguments;
     }
