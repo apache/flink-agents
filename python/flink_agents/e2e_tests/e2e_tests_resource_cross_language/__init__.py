@@ -15,3 +15,5 @@
 #  See the License for the specific language governing permissions and
 # limitations under the License.
 #################################################################################
+
+DEFAULT_OLLAMA_CHAT_MODEL = "qwen3.5:2b"

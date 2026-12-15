@@ -85,6 +85,7 @@ class AgentPlanDeclareChatModelTest {
         @ChatModelSetup
         public static ResourceDescriptor testChatModel() {
             return ResourceDescriptor.Builder.newBuilder(MockChatModel.class.getName())
+                    .addInitialArgument("connection", "test")
                     .addInitialArgument("endpoint", "127.0.0.1")
                     .addInitialArgument("topK", 5)
                     .addInitialArgument("topP", 0.2)
@@ -179,6 +180,7 @@ class AgentPlanDeclareChatModelTest {
                 "testChatModel",
                 ResourceType.CHAT_MODEL,
                 ResourceDescriptor.Builder.newBuilder(MockChatModel.class.getName())
+                        .addInitialArgument("connection", "test")
                         .addInitialArgument("endpoint", "127.0.0.1")
                         .addInitialArgument("topK", 5)
                         .addInitialArgument("topP", 0.2)

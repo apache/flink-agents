@@ -15,21 +15,12 @@
 #  See the License for the specific language governing permissions and
 # limitations under the License.
 #################################################################################
-"""E2E test: parse a single YAML file (chat model + function tool),
-load it via :func:`AgentsExecutionEnvironment.load_yaml`, and run the
-declared agent through the Flink remote runner.
+"""Run YAML-declared agents by name through the Flink remote runner."""
 
-Uses Ollama for the chat backend — the YAML's ``model`` field is
-hardcoded to ``qwen3:1.7b`` (same default as the other Ollama e2e
-tests). Skipped when the Ollama client/model is not available.
-"""
-
-import json
 import os
 import sysconfig
 from pathlib import Path
 
-import pytest
 from pyflink.common import Configuration, Encoder, WatermarkStrategy
 from pyflink.common.typeinfo import Types
 from pyflink.datastream import (
@@ -51,7 +42,12 @@ from flink_agents.e2e_tests.e2e_tests_integration.yaml_test_actions import (
     YamlChatKeySelector,
     YamlChatOutput,
 )
-from flink_agents.e2e_tests.test_utils import check_result, pull_model
+from flink_agents.e2e_tests.test_utils import (
+    assert_tool_invoked,
+    check_result,
+    collect_tool_invocations,
+    require_ollama_model,
+)
 
 current_dir = Path(__file__).parent
 _RESOURCES = current_dir.parent / "resources"
@@ -61,159 +57,91 @@ _PYTHON_PATH = os.pathsep.join(
 
 os.environ["PYTHONPATH"] = _PYTHON_PATH
 
-_OLLAMA_MODEL = "qwen3:1.7b"
-_client = pull_model(_OLLAMA_MODEL)
 
-
-@pytest.mark.skipif(
-    _client is None,
-    reason="Ollama client is not available or test model is missing.",
-)
-def test_single_yaml_agent(tmp_path: Path) -> None:
-    """``load_yaml`` → ``apply(by name)`` through the Flink remote
-    runner, exercising both the tool-using math chat model and the
-    plain creative chat model declared in the same YAML.
-    """
+def _stream_env() -> StreamExecutionEnvironment:
     config = Configuration()
     config.set_string("python.pythonpath", _PYTHON_PATH)
     env = StreamExecutionEnvironment.get_execution_environment(config)
     env.set_runtime_mode(RuntimeExecutionMode.STREAMING)
     env.set_parallelism(1)
+    return env
 
-    input_datastream = env.from_source(
-        source=FileSource.for_record_stream_format(
-            StreamFormat.text_line_format(),
-            f"file:///{_RESOURCES}/yaml_test_input",
-        ).build(),
-        watermark_strategy=WatermarkStrategy.no_watermarks(),
-        source_name="yaml_test_source",
-    )
 
-    deserialize_datastream = input_datastream.map(
-        lambda x: YamlChatInput.model_validate_json(x)
-    )
-
+def test_single_yaml_agent(tmp_path: Path) -> None:
+    """Route the inventory and plain requests to different YAML chat models."""
+    require_ollama_model("qwen3.5:2b")
+    env = _stream_env()
     agents_env = AgentsExecutionEnvironment.get_execution_environment(env=env)
+    log_dir = tmp_path / "trace_logs"
+    log_dir.mkdir()
+    agents_env.get_config().set_str("trace-log.base-dir", str(log_dir))
     agents_env.load_yaml(_RESOURCES / "yaml_test_agent.yaml")
 
-    output_datastream = (
-        agents_env.from_datastream(
-            input=deserialize_datastream, key_selector=YamlChatKeySelector()
-        )
+    inputs = env.from_collection(
+        [
+            YamlChatInput(
+                id=1,
+                text=(
+                    "Use get_stock to look up the stock quantity for SKU AX-104. "
+                    "Reply with the quantity only."
+                ),
+            ),
+            YamlChatInput(id=2, text="Reply with just the word cat."),
+        ]
+    )
+    output = (
+        agents_env.from_datastream(inputs, key_selector=YamlChatKeySelector())
         .apply("yaml_test_agent")
         .to_datastream()
     )
 
-    result_dir = tmp_path / "results"
-    result_dir.mkdir(parents=True, exist_ok=True)
-
-    output_datastream.map(lambda x: json.dumps(x), Types.STRING()).add_sink(
-        StreamingFileSink.for_row_format(
-            base_path=str(result_dir.absolute()),
-            encoder=Encoder.simple_string_encoder(),
-        ).build()
+    with output.execute_and_collect() as results:
+        answers = sorted((item["id"], item["answer"].strip()) for item in results)
+    assert_tool_invoked(
+        collect_tool_invocations(log_dir), "get_stock", {"sku": "AX-104"}
     )
-
-    agents_env.execute()
-
-    answers = _read_answers(result_dir)
-    # Math path went through the ``add`` tool: the model's final
-    # answer should mention ``3``. Creative path should mention cats.
-    assert "3" in answers[1], f"math answer missing '3': {answers[1]!r}"
-    assert "cat" in answers[2].lower(), f"creative answer missing 'cat': {answers[2]!r}"
+    assert answers == [(1, "137"), (2, "cat")]
 
 
-@pytest.mark.skipif(
-    _client is None,
-    reason="Ollama client is not available or test model is missing.",
-)
-def test_chained_yaml_agents(tmp_path: Path) -> None:
-    """One YAML file declares ``math_agent`` and ``commentator_agent``;
-    both reuse a file-level ``ollama_connection`` and the file-level
-    ``process_chat_response`` action.
-
-    The two agents register on the environment via ``load_yaml`` and
-    run as a single chained Flink pipeline:
-
-        FileSource → math_agent → commentator_agent → StreamingFileSink
-
-    The math agent's output ``DataStream`` is fed straight into the
-    commentator agent — same job, same ``agents_env.execute()`` — so
-    the test exercises chaining two YAML-loaded agents end-to-end,
-    proves the file-level shared connection + shared action are
-    reusable across both agents, and asserts the math digit survives
-    the second LLM hop.
-    """
-    config = Configuration()
-    config.set_string("python.pythonpath", _PYTHON_PATH)
-    env = StreamExecutionEnvironment.get_execution_environment(config)
-    env.set_runtime_mode(RuntimeExecutionMode.STREAMING)
-    env.set_parallelism(1)
-
+def test_chained_yaml_agents() -> None:
+    """Both stages share the connection and response action declared at file scope."""
+    require_ollama_model("qwen3.5:2b")
+    env = _stream_env()
     agents_env = AgentsExecutionEnvironment.get_execution_environment(env=env)
     agents_env.load_yaml(_RESOURCES / "yaml_multi_agent.yaml")
 
-    input_datastream = env.from_source(
-        source=FileSource.for_record_stream_format(
-            StreamFormat.text_line_format(),
-            f"file:///{_RESOURCES}/yaml_test_math_input",
-        ).build(),
-        watermark_strategy=WatermarkStrategy.no_watermarks(),
-        source_name="yaml_chained_source",
+    inputs = env.from_collection(
+        [
+            YamlChatInput(
+                id=1,
+                text=(
+                    "Extract the order number from 'Please track order 4827.' "
+                    "Reply with digits only."
+                ),
+            )
+        ]
     )
-    deserialize_datastream = input_datastream.map(
-        lambda x: YamlChatInput.model_validate_json(x)
-    )
-
-    # Stage 1: math_agent answers the question. Stage 2 reads the
-    # YamlChatOutput stream straight from stage 1 and calls a second
-    # chat model — both stages reuse the file-level ``ollama_connection``
-    # and the file-level ``process_chat_response`` action.
-    math_output = (
-        agents_env.from_datastream(
-            input=deserialize_datastream, key_selector=YamlChatKeySelector()
-        )
-        .apply("math_agent")
+    extracted = (
+        agents_env.from_datastream(inputs, key_selector=YamlChatKeySelector())
+        .apply("extractor_agent")
         .to_datastream()
+        .map(lambda item: YamlChatOutput.model_validate(item))
     )
-    # ``to_datastream`` serialises ``OutputEvent.output`` into a plain
-    # dict at the Flink boundary, so re-validate into the pydantic
-    # model before feeding stage 2 (so the key selector and the
-    # ``commentary_request`` action both see a typed ``YamlChatOutput``).
-    math_output_typed = math_output.map(lambda x: YamlChatOutput.model_validate(x))
-    final_output = (
-        agents_env.from_datastream(
-            input=math_output_typed, key_selector=YamlChatKeySelector()
-        )
-        .apply("commentator_agent")
+    formatted = (
+        agents_env.from_datastream(extracted, key_selector=YamlChatKeySelector())
+        .apply("formatter_agent")
         .to_datastream()
     )
 
-    result_dir = tmp_path / "results"
-    result_dir.mkdir(parents=True, exist_ok=True)
-    final_output.map(lambda x: json.dumps(x), Types.STRING()).add_sink(
-        StreamingFileSink.for_row_format(
-            base_path=str(result_dir.absolute()),
-            encoder=Encoder.simple_string_encoder(),
-        ).build()
-    )
-
-    agents_env.execute()
-
-    answers = _read_answers(result_dir)
-    final_answer = answers[1]
-    assert "3" in final_answer, (
-        f"math result missing from chained output: {final_answer!r}"
-    )
+    with formatted.execute_and_collect() as results:
+        assert [(item["id"], item["answer"].strip()) for item in results] == [
+            (1, "ORD-4827")
+        ]
 
 
 def test_yaml_tool_parameter_injection_agent(tmp_path: Path) -> None:
     """YAML ``injected_args`` hides tenant_id from schema and injects it at call time."""
-    config = Configuration()
-    config.set_string("python.pythonpath", _PYTHON_PATH)
-    env = StreamExecutionEnvironment.get_execution_environment(config)
-    env.set_runtime_mode(RuntimeExecutionMode.STREAMING)
-    env.set_parallelism(1)
+    env = _stream_env()
 
     input_datastream = env.from_source(
         source=FileSource.for_record_stream_format(
@@ -252,18 +180,3 @@ def test_yaml_tool_parameter_injection_agent(tmp_path: Path) -> None:
         / "ground_truth"
         / "test_yaml_tool_parameter_injection.txt",
     )
-
-
-def _read_answers(result_dir: Path) -> dict[int, str]:
-    """Collect ``{id: answer}`` from every JSON line under ``result_dir``."""
-    answers: dict[int, str] = {}
-    for path in result_dir.rglob("*"):
-        if not path.is_file():
-            continue
-        for line in path.read_text().splitlines():
-            line = line.strip()
-            if not line:
-                continue
-            record = json.loads(line)
-            answers[record["id"]] = record["answer"]
-    return answers

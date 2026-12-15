@@ -138,6 +138,13 @@ public class ElasticsearchVectorStoreTest {
         all.forEach(document -> document.setScore(null));
         Assertions.assertEquals(documents, all);
 
+        Map<String, Object> filters = Map.of("category", "database");
+        Assertions.assertTrue(store.getByIds(List.of(), name).isEmpty());
+        Assertions.assertTrue(store.get(List.of(), name, filters, 1, Map.of()).isEmpty());
+        store.deleteByIds(List.of(), name);
+        store.delete(List.of(), name, filters, Map.of());
+        Assertions.assertEquals(documents, store.getByIds(List.of("doc1", "doc2"), name));
+
         // test get specific document
         List<Document> specific =
                 store.get(
@@ -311,6 +318,11 @@ public class ElasticsearchVectorStoreTest {
         List<Document> byId = store.get(List.of("doc1"), name, null, null, Collections.emptyMap());
         Assertions.assertEquals(1, byId.size());
         Assertions.assertNull(byId.get(0).getScore());
+
+        // An unfiltered get uses _search, whose match-all hits can have an Elasticsearch score.
+        List<Document> listed = store.get(null, name, null, 2, Map.of());
+        Assertions.assertEquals(2, listed.size());
+        listed.forEach(document -> Assertions.assertNull(document.getScore()));
 
         ((CollectionManageableVectorStore) store).deleteCollection(name);
     }

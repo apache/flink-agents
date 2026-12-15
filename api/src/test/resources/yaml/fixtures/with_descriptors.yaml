@@ -14,4 +14,4 @@ agents:
         clazz: ollama
         type: java
         host: http://localhost:11434
-        request_timeout: 30
+        timeout: 30

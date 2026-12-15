@@ -54,7 +54,9 @@ def test_callable_names_come_from_initialized_java_setup() -> None:
     java_setup = Mock()
     java_setup.getModel.return_value = "resolved-model"
     java_setup.getToolNames.return_value = ["search", "load_skill", "_subagent_review"]
+    java_setup.getConnectionName.return_value = "server"
     wrapper = JavaChatModelSetup(java_setup, Mock(), tools=["stale"])
+    assert wrapper.connection == "server"
     assert wrapper.get_tool_names() == ["search", "load_skill", "_subagent_review"]
 
 

@@ -15,11 +15,7 @@
 #  See the License for the specific language governing permissions and
 # limitations under the License.
 #################################################################################
-"""Functions referenced by ``resources/yaml_test_agent.yaml``.
-
-Each action and tool entry in the YAML points its ``function:`` at one
-of the callables in this module by fully-qualified dotted path.
-"""
+"""Actions and tools for the Python YAML integration tests."""
 
 from pydantic import BaseModel
 from pyflink.datastream import KeySelector
@@ -45,34 +41,11 @@ class YamlChatOutput(BaseModel):
 
 
 class YamlChatKeySelector(KeySelector):
-    """KeySelector partitioning records by their ``id`` attribute.
-
-    Works for both ``YamlChatInput`` (upstream of the math agent) and
-    ``YamlChatOutput`` (the math agent's output, piped into a downstream
-    agent like ``formatter_agent``).
-    """
+    """Partition both input and output records by id."""
 
     def get_key(self, value: "YamlChatInput | YamlChatOutput") -> int:
         """Use the record id as the partition key."""
         return value.id
-
-
-def add(a: int, b: int) -> int:
-    """Calculate the sum of a and b.
-
-    Parameters
-    ----------
-    a : int
-        The first operand
-    b : int
-        The second operand
-
-    Returns:
-    -------
-    int:
-        The sum of a and b
-    """
-    return a + b
 
 
 def query_order(order_id: str, tenant_id: str) -> str:
@@ -94,42 +67,34 @@ def query_order(order_id: str, tenant_id: str) -> str:
 
 
 def process_input(event: Event, ctx: RunnerContext) -> None:
-    """Route the incoming text to the math or creative chat model.
-
-    The math model has access to the ``add`` tool; the creative model
-    does not. Routing is a simple keyword check on the input. The input
-    record's ``id`` is stashed in short-term memory so
-    ``process_chat_response`` can attach it back to the output.
-    """
+    """Only inventory requests have access to the stock tool."""
     data = YamlChatInput.model_validate(InputEvent.from_event(event).input)
-    ctx.short_term_memory.set("input_id", data.id)
-    lower = data.text.lower()
-    model_name = (
-        "math_chat_model"
-        if ("calculate" in lower or "sum" in lower)
-        else "creative_chat_model"
-    )
-    ctx.send_event(
-        ChatRequestEvent(
-            model=model_name,
-            messages=[ChatMessage.of(MessageRole.USER, data.text)],
-        )
-    )
+    model = "inventory_chat_model" if "SKU" in data.text else "plain_chat_model"
+    _request(ctx, data.id, model, data.text)
 
 
 def chat_request(event: Event, ctx: RunnerContext) -> None:
-    """Send the input text to the agent-local ``chat_model``.
-
-    Used by the multi-agent YAML, where each agent declares its own
-    ``chat_model`` (math one with the ``add`` tool, creative one
-    without) and the action simply forwards the user message.
-    """
+    """Send the customer request to the first agent's model."""
     data = YamlChatInput.model_validate(InputEvent.from_event(event).input)
-    ctx.short_term_memory.set("input_id", data.id)
+    _request(ctx, data.id, "chat_model", data.text)
+
+
+def format_request(event: Event, ctx: RunnerContext) -> None:
+    """Format the order number extracted by the first agent."""
+    data = YamlChatOutput.model_validate(InputEvent.from_event(event).input)
+    prompt = (
+        f"Prefix the order number {data.answer} with ORD-. "
+        "Reply with the prefixed number only."
+    )
+    _request(ctx, data.id, "chat_model", prompt)
+
+
+def _request(ctx: RunnerContext, input_id: int, model: str, text: str) -> None:
+    ctx.short_term_memory.set("input_id", input_id)
     ctx.send_event(
         ChatRequestEvent(
-            model="chat_model",
-            messages=[ChatMessage.of(MessageRole.USER, data.text)],
+            model=model,
+            messages=[ChatMessage.of(MessageRole.USER, text)],
         )
     )
 
@@ -143,32 +108,4 @@ def process_chat_response(event: Event, ctx: RunnerContext) -> None:
     input_id = ctx.short_term_memory.get("input_id")
     ctx.send_event(
         OutputEvent(output=YamlChatOutput(id=input_id, answer=response.text))
-    )
-
-
-def commentary_request(event: Event, ctx: RunnerContext) -> None:
-    """Stage-2 action: feed the upstream answer to a second chat model.
-
-    The upstream record is a ``YamlChatOutput`` produced by the math
-    agent. We prompt the model to restate the same answer — the test
-    only needs the chain to actually pass through stage 2 (verifiable
-    by the math digit surviving the second LLM hop). Stashes the id in
-    short-term memory so the shared ``process_chat_response`` action
-    can re-attach it.
-    """
-    data = YamlChatOutput.model_validate(InputEvent.from_event(event).input)
-    ctx.short_term_memory.set("input_id", data.id)
-    ctx.send_event(
-        ChatRequestEvent(
-            model="chat_model",
-            messages=[
-                ChatMessage.of(
-                    MessageRole.USER,
-                    (
-                        "Here is a math answer from another assistant: "
-                        f"{data.answer!r}. Reply with the numeric result only."
-                    ),
-                )
-            ],
-        )
     )

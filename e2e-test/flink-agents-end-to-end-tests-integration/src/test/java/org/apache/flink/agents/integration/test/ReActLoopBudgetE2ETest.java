@@ -24,6 +24,7 @@ import org.apache.flink.agents.api.OutputEvent;
 import org.apache.flink.agents.api.agents.Agent;
 import org.apache.flink.agents.api.agents.AgentExecutionOptions;
 import org.apache.flink.agents.api.agents.ReActLoopBudget;
+import org.apache.flink.agents.api.annotation.ToolParam;
 import org.apache.flink.agents.api.chat.messages.ChatMessage;
 import org.apache.flink.agents.api.chat.messages.ChatResult;
 import org.apache.flink.agents.api.chat.messages.TokenUsage;
@@ -44,29 +45,29 @@ import org.apache.flink.util.CloseableIterator;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.Queue;
+import java.util.concurrent.ConcurrentLinkedQueue;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 /** Exercises per-request budgets in a Java Flink job. */
 @Timeout(60)
 public class ReActLoopBudgetE2ETest {
-    private static final AtomicInteger NORMAL_CALLS = new AtomicInteger();
-    private static final AtomicInteger CLOSING_CALLS = new AtomicInteger();
-    private static final AtomicInteger TOOL_CALLS = new AtomicInteger();
+    private static final Queue<String> NORMAL_CALLS = new ConcurrentLinkedQueue<>();
+    private static final Queue<String> CLOSING_CALLS = new ConcurrentLinkedQueue<>();
+    private static final Queue<String> TOOL_CALLS = new ConcurrentLinkedQueue<>();
 
     @BeforeEach
     void reset() {
-        NORMAL_CALLS.set(0);
-        CLOSING_CALLS.set(0);
-        TOOL_CALLS.set(0);
+        NORMAL_CALLS.clear();
+        CLOSING_CALLS.clear();
+        TOOL_CALLS.clear();
     }
 
     public static class Connection extends BaseChatModelConnection {
@@ -77,15 +78,16 @@ public class ReActLoopBudgetE2ETest {
         @Override
         public ChatResult chat(
                 List<ChatMessage> messages, List<Tool> tools, Map<String, Object> params) {
+            String limit = messages.get(0).getText();
             if (tools.isEmpty()) {
-                CLOSING_CALLS.incrementAndGet();
+                CLOSING_CALLS.add(limit);
                 assertThat(params).doesNotContainKey("tool_choice");
                 assertThat(messages.get(messages.size() - 1).getText())
                         .contains("Do not call tools");
                 return new ChatResult(ChatMessage.assistant("closed"));
             }
-            NORMAL_CALLS.incrementAndGet();
-            if (messages.stream().anyMatch(message -> "hello:time".equals(message.getText()))) {
+            NORMAL_CALLS.add(limit);
+            if ("time".equals(limit)) {
                 try {
                     Thread.sleep(11000);
                 } catch (InterruptedException e) {
@@ -95,7 +97,8 @@ public class ReActLoopBudgetE2ETest {
             }
             assertThat(params).containsEntry("tool_choice", "required");
             return new ChatResult(
-                    ChatMessage.assistant(List.of(new ToolCallBlock("call", "echo", Map.of()))),
+                    ChatMessage.assistant(
+                            List.of(new ToolCallBlock("call", "echo", Map.of("limit", limit)))),
                     null,
                     null,
                     new TokenUsage(3L, 2L),
@@ -115,8 +118,9 @@ public class ReActLoopBudgetE2ETest {
         }
     }
 
-    public static String echo() {
-        TOOL_CALLS.incrementAndGet();
+    public static String echo(
+            @ToolParam(name = "limit", description = "Budget under test") String limit) {
+        TOOL_CALLS.add(limit);
         return "tool result";
     }
 
@@ -138,17 +142,19 @@ public class ReActLoopBudgetE2ETest {
                 throw new IllegalArgumentException("Unknown budget: " + args[1]);
         }
         ctx.sendEvent(
-                new ChatRequestEvent("model", List.of(ChatMessage.user("hello:" + args[1])))
+                new ChatRequestEvent("model", List.of(ChatMessage.user(args[1])))
+                        .withUserContext(Map.of("limit", args[1]))
                         .withBudget(builder.build()));
     }
 
     public static void receive(Event event, RunnerContext ctx) {
         ChatResponseEvent response = ChatResponseEvent.fromEvent(event);
-        ctx.sendEvent(
-                new OutputEvent(
-                        response.isSuccess()
-                                ? response.getResponse().getText()
-                                : response.getError()));
+        Map<String, Object> output = new HashMap<>();
+        output.put("limit", response.getUserContext().get("limit"));
+        output.put(
+                "result",
+                response.isSuccess() ? response.getResponse().getText() : response.getError());
+        ctx.sendEvent(new OutputEvent(output));
     }
 
     private static Agent agent() throws Exception {
@@ -160,7 +166,7 @@ public class ReActLoopBudgetE2ETest {
         agent.addResource(
                 "echo",
                 ResourceType.TOOL,
-                Tool.fromMethod(ReActLoopBudgetE2ETest.class.getMethod("echo")));
+                Tool.fromMethod(ReActLoopBudgetE2ETest.class.getMethod("echo", String.class)));
         ResourceDescriptor descriptor =
                 ResourceDescriptor.Builder.newBuilder(Setup.class.getName())
                         .addInitialArgument("connection", "connection")
@@ -180,8 +186,8 @@ public class ReActLoopBudgetE2ETest {
     }
 
     @ParameterizedTest
-    @CsvSource({"HARD,turn", "SOFT,turn", "HARD,token", "SOFT,token", "HARD,time", "SOFT,time"})
-    void budgetsRunThroughPublicApiInFlinkJob(String mode, String limit) throws Exception {
+    @ValueSource(strings = {"HARD", "SOFT"})
+    void budgetsRunThroughPublicApiInFlinkJob(String mode) throws Exception {
         Configuration config = new Configuration();
         config.setString("restart-strategy.type", "disable");
         StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment(config);
@@ -191,24 +197,36 @@ public class ReActLoopBudgetE2ETest {
         agents.getConfig().set(AgentExecutionOptions.TOOL_CALL_ASYNC, false);
         agents.getConfig().set(AgentExecutionOptions.MODEL_MAX_RETRIES, 0);
         var output =
-                agents.fromDataStream(env.fromElements(mode + ":" + limit), new InputKey())
+                agents.fromDataStream(
+                                env.fromElements(mode + ":turn", mode + ":token", mode + ":time"),
+                                new InputKey())
                         .apply(agent())
                         .toDataStream();
-        List<Object> results = new ArrayList<>();
+        Map<String, String> results = new HashMap<>();
         try (CloseableIterator<Object> iterator = output.collectAsync()) {
             agents.execute();
-            iterator.forEachRemaining(results::add);
+            while (iterator.hasNext()) {
+                Map<?, ?> record = (Map<?, ?>) iterator.next();
+                String limit = (String) record.get("limit");
+                assertThat(results).doesNotContainKey(limit);
+                results.put(limit, record.get("result").toString());
+            }
         }
-        assertThat(results).hasSize(1);
+        assertThat(results).containsOnlyKeys("turn", "token", "time");
+        assertThat(NORMAL_CALLS).containsExactlyInAnyOrder("turn", "token", "time");
+        assertThat(TOOL_CALLS).containsExactlyInAnyOrder("turn", "token", "time");
         if (mode.equals("SOFT")) {
-            assertThat(results.get(0)).isEqualTo("closed");
+            assertThat(results.values()).containsOnly("closed");
+            assertThat(CLOSING_CALLS).containsExactlyInAnyOrder("turn", "token", "time");
         } else {
-            assertThat(results.get(0).toString())
-                    .contains(limit.toUpperCase(java.util.Locale.ROOT) + "_BUDGET_EXCEEDED");
+            assertThat(CLOSING_CALLS).isEmpty();
+            results.forEach(
+                    (limit, error) ->
+                            assertThat(error)
+                                    .contains(
+                                            limit.toUpperCase(java.util.Locale.ROOT)
+                                                    + "_BUDGET_EXCEEDED"));
         }
-        assertThat(NORMAL_CALLS.get()).isEqualTo(1);
-        assertThat(TOOL_CALLS.get()).isEqualTo(1);
-        assertThat(CLOSING_CALLS.get()).isEqualTo(mode.equals("SOFT") ? 1 : 0);
     }
 
     public static class InputKey implements KeySelector<String, String> {

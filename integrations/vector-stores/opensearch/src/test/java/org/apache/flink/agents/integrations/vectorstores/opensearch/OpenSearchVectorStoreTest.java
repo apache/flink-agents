@@ -36,6 +36,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.mockito.Mockito;
+import software.amazon.awssdk.http.SdkHttpClient;
+import software.amazon.awssdk.http.apache.ApacheHttpClient;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -76,11 +78,14 @@ public class OpenSearchVectorStoreTest {
     @Test
     @DisplayName("Constructor creates store with basic auth")
     void testConstructorBasicAuth() {
+        assertThat(createBasicAuthStore()).isInstanceOf(BaseVectorStore.class);
+    }
+
+    private static OpenSearchVectorStore createBasicAuthStore() {
         ResourceDescriptor desc =
                 ResourceDescriptor.Builder.newBuilder(OpenSearchVectorStore.class.getName())
                         .addInitialArgument("embedding_model", "emb")
-                        .addInitialArgument(
-                                "endpoint", "https://my-domain.us-east-1.es.amazonaws.com")
+                        .addInitialArgument("endpoint", "https://opensearch.invalid")
                         .addInitialArgument("index", "test-index")
                         .addInitialArgument("region", "us-east-1")
                         .addInitialArgument("service_type", "domain")
@@ -88,8 +93,31 @@ public class OpenSearchVectorStoreTest {
                         .addInitialArgument("username", "admin")
                         .addInitialArgument("password", "password")
                         .build();
-        OpenSearchVectorStore store = new OpenSearchVectorStore(desc, NOOP);
-        assertThat(store).isInstanceOf(BaseVectorStore.class);
+        return new OpenSearchVectorStore(desc, NOOP);
+    }
+
+    @Test
+    @DisplayName("Empty IDs skip reads and deletes even with filters")
+    void testEmptyIdsSkipOpenSearch() throws Exception {
+        SdkHttpClient client = Mockito.mock(SdkHttpClient.class);
+        Mockito.when(client.prepareRequest(Mockito.any()))
+                .thenAnswer(inv -> Assertions.fail("Unexpected OpenSearch request for empty IDs"));
+        OpenSearchVectorStore store;
+        try (var factory = Mockito.mockStatic(ApacheHttpClient.class)) {
+            factory.when(ApacheHttpClient::create).thenReturn(client);
+            store = createBasicAuthStore();
+        }
+
+        try {
+            Map<String, Object> filters = Map.of("src", "web");
+            Assertions.assertAll(
+                    () -> assertThat(store.getByIds(List.of())).isEmpty(),
+                    () -> assertThat(store.get(List.of(), "docs", filters, 1, Map.of())).isEmpty(),
+                    () -> store.deleteByIds(List.of()),
+                    () -> store.delete(List.of(), "docs", filters, Map.of()));
+        } finally {
+            store.close();
+        }
     }
 
     @Test
@@ -331,27 +359,31 @@ public class OpenSearchVectorStoreTest {
         String name = "test_score";
         ((CollectionManageableVectorStore) store).createCollectionIfNotExists(name, Map.of());
 
-        store.add(
+        float[] query = {0.2f, 0.3f, 0.4f, 0.5f, 0.6f};
+        store.addEmbedding(
                 List.of(
                         new Document(
-                                "OpenSearch is a search engine", Map.of("src", "test"), "doc1"),
+                                "OpenSearch is a search engine",
+                                Map.of("src", "test"),
+                                "doc1",
+                                query),
                         new Document(
-                                "Flink Agents is an AI framework", Map.of("src", "test"), "doc2")),
+                                "Flink Agents is an AI framework",
+                                Map.of("src", "test"),
+                                "doc2",
+                                new float[] {0.1f, 0.2f, 0.3f, 0.4f, 0.5f})),
                 name,
                 Collections.emptyMap());
         Thread.sleep(1000);
 
-        List<Document> hits =
-                store.queryEmbedding(
-                        new float[] {0.2f, 0.3f, 0.4f, 0.5f, 0.6f},
-                        5,
-                        name,
-                        null,
-                        Collections.emptyMap());
+        List<Document> hits = store.queryEmbedding(query, 5, name, null, Collections.emptyMap());
         Assertions.assertFalse(hits.isEmpty());
         Assertions.assertTrue(
                 hits.stream().allMatch(d -> d.getScore() != null),
                 "Every KNN hit should carry an OpenSearch _score");
+
+        List<Document> byId = store.get(List.of(hits.get(0).getId()), name, null, null, Map.of());
+        assertThat(byId).extracting(Document::getScore).containsExactly((Float) null);
 
         ((CollectionManageableVectorStore) store).deleteCollection(name);
     }

@@ -19,6 +19,9 @@
 package org.apache.flink.agents.api.subagent;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
+import org.apache.flink.agents.api.annotation.Internal;
 import org.apache.flink.agents.api.context.RunnerContext;
 import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceContext;
@@ -35,6 +38,7 @@ import java.util.Objects;
  * BaseAsyncSubagentSetup}. Obtain the registered setup through the runner context before submitting
  * calls; the framework owns invocation identities, scheduling and returned futures.
  */
+@Experimental(since = ApiVersions.V1_0_0)
 public abstract class SubagentSetup extends Resource {
 
     /**
@@ -180,6 +184,7 @@ public abstract class SubagentSetup extends Resource {
      * Issues an invocation under the given {@code (sessionId, callId)} identity. This form is
      * reserved for implementation use.
      */
+    @Internal
     public final SubagentFuture submit(
             RunnerContext ctx, Object prompt, String sessionId, String callId) throws Exception {
         return ctx.submitSubagent(

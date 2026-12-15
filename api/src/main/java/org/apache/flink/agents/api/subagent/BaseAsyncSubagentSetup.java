@@ -18,6 +18,8 @@
 
 package org.apache.flink.agents.api.subagent;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 
@@ -33,6 +35,7 @@ import java.time.Duration;
  * action thread; cancellation runs on the action thread. Service clients must support concurrent
  * calls, and worker callbacks must not access action-confined state.
  */
+@Experimental(since = ApiVersions.V1_0_0)
 public abstract class BaseAsyncSubagentSetup extends SubagentSetup {
     /** Descriptor argument for the status-poll interval. */
     protected static final String FIELD_STATUS_POLL_INTERVAL = "status_poll_interval";

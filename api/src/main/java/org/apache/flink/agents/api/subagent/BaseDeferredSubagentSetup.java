@@ -18,11 +18,14 @@
 
 package org.apache.flink.agents.api.subagent;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
 import org.apache.flink.agents.api.context.RunnerContext;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 
 /** External sub-agent whose request is deferred until its handle is resolved. */
+@Experimental(since = ApiVersions.V1_0_0)
 public abstract class BaseDeferredSubagentSetup extends SubagentSetup {
     protected BaseDeferredSubagentSetup(ResourceDescriptor descriptor, ResourceContext context) {
         super(descriptor, context);

@@ -19,6 +19,8 @@
 
 package org.apache.flink.agents.api.metrics;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Stable;
 import org.apache.flink.metrics.Counter;
 import org.apache.flink.metrics.Histogram;
 import org.apache.flink.metrics.Meter;
@@ -27,6 +29,7 @@ import org.apache.flink.metrics.Meter;
  * Abstract base class providing metric group for action execution. This metric group offers access
  * to various types of metrics.
  */
+@Stable(since = ApiVersions.V1_0_0)
 public interface FlinkAgentsMetricGroup {
 
     /**

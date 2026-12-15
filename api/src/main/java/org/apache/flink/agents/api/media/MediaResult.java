@@ -20,6 +20,8 @@ package org.apache.flink.agents.api.media;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
 import org.apache.flink.agents.api.chat.messages.DataContentBlock;
 
 import javax.annotation.Nullable;
@@ -31,6 +33,7 @@ import java.util.Map;
 import java.util.Objects;
 
 /** Output of a finished generation, transcription, or synthesis. */
+@Experimental(since = ApiVersions.V1_0_0)
 public final class MediaResult<T extends DataContentBlock> {
     private final List<T> content;
     @Nullable private final Long expiresAtMs;

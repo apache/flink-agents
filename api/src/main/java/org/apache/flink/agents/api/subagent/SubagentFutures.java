@@ -18,12 +18,16 @@
 
 package org.apache.flink.agents.api.subagent;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
+
 import java.util.List;
 
 /**
  * A group of sub-agent handles to be resolved together. A group is not itself an invocation and
  * carries no {@code (sessionId, callId)} identity.
  */
+@Experimental(since = ApiVersions.V1_0_0)
 public abstract class SubagentFutures {
 
     /** Whether every handle in the group has reached a terminal state. */

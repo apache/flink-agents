@@ -24,11 +24,14 @@ from typing import Any, Generic, TypeVar
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from typing_extensions import override
 
+from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.media.media_result import MediaResult
+from flink_agents.api.stability import experimental, internal
 
 ResultT = TypeVar("ResultT", bound=MediaResult)
 
 
+@internal
 def validate_positive_seconds(value: Any, name: str) -> float:
     """Validate that ``value`` is a finite positive number of seconds."""
     if isinstance(value, bool) or not isinstance(value, int | float):
@@ -41,6 +44,7 @@ def validate_positive_seconds(value: Any, name: str) -> float:
     return seconds
 
 
+@experimental(since=V1_0_0)
 class MediaJobStatus(str, Enum):
     """Lifecycle status of an asynchronous provider media job."""
 
@@ -52,6 +56,7 @@ class MediaJobStatus(str, Enum):
     UNKNOWN = "unknown"
 
 
+@experimental(since=V1_0_0)
 class MediaJob(BaseModel):
     """Serializable handle for one provider-managed media job.
 
@@ -80,6 +85,7 @@ class MediaJob(BaseModel):
         return value
 
 
+@experimental(since=V1_0_0)
 class MediaJobState(BaseModel, Generic[ResultT]):
     """Snapshot returned by ``AsyncJobModel.fetch``."""
 
@@ -101,6 +107,7 @@ class MediaJobState(BaseModel, Generic[ResultT]):
     )
 
 
+@experimental(since=V1_0_0)
 class MediaJobError(Exception):
     """Error raised when a provider media job fails or reaches a terminal status."""
 
@@ -133,6 +140,7 @@ class MediaJobError(Exception):
         return (type(self), (self.job, self.status, self.code, self.message))
 
 
+@experimental(since=V1_0_0)
 class MediaJobTimeoutError(MediaJobError):
     """Error raised when polling a media job exceeds the wait timeout budget."""
 

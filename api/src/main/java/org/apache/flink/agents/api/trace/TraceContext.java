@@ -18,7 +18,9 @@
 
 package org.apache.flink.agents.api.trace;
 
-import org.apache.flink.annotation.Internal;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
+import org.apache.flink.agents.api.annotation.Internal;
 
 import javax.annotation.Nullable;
 
@@ -35,6 +37,7 @@ import java.util.UUID;
  * <p>Field applicability is defined by TraceRecord. A context may also represent the shared run
  * scope before an object is selected for observation.
  */
+@Experimental(since = ApiVersions.V1_0_0)
 public final class TraceContext implements Serializable {
     private static final long serialVersionUID = 1L;
 

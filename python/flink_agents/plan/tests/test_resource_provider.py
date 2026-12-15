@@ -223,6 +223,8 @@ def test_yaml_request_timeout_contract(
     from flink_agents.api.yaml.loader import build_agents
 
     path = tmp_path / "agent.yaml"
+    timeout_key = "timeout" if clazz == "ollama" else "request_timeout"
+    timeout_line = timeout_line.replace("request_timeout", timeout_key)
     path.write_text(
         "agents:\n"
         "  - name: test_agent\n"
@@ -237,13 +239,16 @@ def test_yaml_request_timeout_contract(
     provider = PythonResourceProvider.get("conn", descriptor, resource_type)
 
     if expected is None:
-        with pytest.raises(ValidationError, match="request_timeout"):
+        with pytest.raises(ValidationError, match=timeout_key):
             provider.provide(Mock(spec=ResourceContext), AgentConfiguration())
         return
     connection = provider.provide(Mock(spec=ResourceContext), AgentConfiguration())
     if expected == "default":
-        expected = importlib.import_module(default_module).DEFAULT_REQUEST_TIMEOUT
-    assert connection.request_timeout == expected
+        default_name = (
+            "DEFAULT_TIMEOUT" if clazz == "ollama" else "DEFAULT_REQUEST_TIMEOUT"
+        )
+        expected = getattr(importlib.import_module(default_module), default_name)
+    assert getattr(connection, timeout_key) == expected
 
 
 _UNSET = object()
@@ -268,7 +273,7 @@ _UNSET = object()
         "null-descriptor-overrides-config",
     ],
 )
-def test_request_timeout_from_config_and_descriptor(
+def test_timeout_from_config_and_descriptor(
     config_value: object, descriptor_value: object, expected: object
 ) -> None:
     """Class-level config and descriptor arguments compose as the runtime does.
@@ -283,10 +288,10 @@ def test_request_timeout_from_config_and_descriptor(
 
     conf = {}
     if config_value is not _UNSET:
-        conf["OllamaChatModelConnection.request_timeout"] = config_value
+        conf["OllamaChatModelConnection.timeout"] = config_value
     arguments = {"host": "http://localhost:11434"}
     if descriptor_value is not _UNSET:
-        arguments["request_timeout"] = descriptor_value
+        arguments["timeout"] = descriptor_value
     provider = PythonResourceProvider.get(
         "conn",
         ResourceDescriptor(clazz=ResourceName.ChatModel.OLLAMA_CONNECTION, **arguments),
@@ -294,10 +299,10 @@ def test_request_timeout_from_config_and_descriptor(
     )
 
     if expected is None:
-        with pytest.raises(ValidationError, match="request_timeout"):
+        with pytest.raises(ValidationError, match="timeout"):
             provider.provide(Mock(spec=ResourceContext), AgentConfiguration(conf))
         return
     connection = provider.provide(Mock(spec=ResourceContext), AgentConfiguration(conf))
     if expected == "default":
-        expected = ollama_chat_model.DEFAULT_REQUEST_TIMEOUT
-    assert connection.request_timeout == expected
+        expected = ollama_chat_model.DEFAULT_TIMEOUT
+    assert connection.timeout == expected

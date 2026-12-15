@@ -284,6 +284,7 @@ class ReActAgentModelRouterPlanTest {
         Skills skills = Skills.fromLocalDir("/tmp/pemja-skills");
         PythonResourceDescriptor descriptor =
                 PythonResourceDescriptor.Builder.newBuilder("flink_agents.fake.FakeChatModel")
+                        .addInitialArgument("connection", "test")
                         .addInitialArgument("skills_sources", skills.getSources())
                         .build();
 

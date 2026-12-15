@@ -18,7 +18,6 @@
 
 package org.apache.flink.agents.integrations.embeddingmodels.bedrock;
 
-import org.apache.flink.agents.api.RetryExecutor;
 import org.apache.flink.agents.api.chat.messages.ImageBlock;
 import org.apache.flink.agents.api.chat.messages.TextBlock;
 import org.apache.flink.agents.api.chat.messages.UnsupportedContentBlockException;
@@ -27,26 +26,39 @@ import org.apache.flink.agents.api.embedding.model.BaseEmbeddingModelSetup;
 import org.apache.flink.agents.api.embedding.model.EmbeddingResult;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
+import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.resource.TestResourceContexts;
+import org.apache.flink.agents.api.yaml.YamlLoader;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import software.amazon.awssdk.core.SdkBytes;
+import software.amazon.awssdk.regions.Region;
+import software.amazon.awssdk.retries.AdaptiveRetryStrategy;
+import software.amazon.awssdk.retries.LegacyRetryStrategy;
+import software.amazon.awssdk.retries.StandardRetryStrategy;
+import software.amazon.awssdk.retries.api.RetryStrategy;
 import software.amazon.awssdk.services.bedrockruntime.BedrockRuntimeClient;
 import software.amazon.awssdk.services.bedrockruntime.model.InvokeModelRequest;
 import software.amazon.awssdk.services.bedrockruntime.model.InvokeModelResponse;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
@@ -69,25 +81,349 @@ class BedrockEmbeddingModelTest {
     }
 
     @Test
-    @DisplayName("Connection constructor creates client with defaults")
-    void testConnectionDefaults() {
-        BedrockEmbeddingModelConnection conn =
-                new BedrockEmbeddingModelConnection(connDescriptor(null), NOOP);
-        assertNotNull(conn);
-        assertThat(conn).isInstanceOf(BaseEmbeddingModelConnection.class);
+    @DisplayName(
+            "Without region or max_retries, the AWS SDK resolves the region and keeps its retries")
+    void testConnectionDefaults() throws Exception {
+        String previous = System.getProperty("aws.region");
+        System.setProperty("aws.region", "ap-south-1");
+        BedrockEmbeddingModelConnection conn;
+        try {
+            conn = new BedrockEmbeddingModelConnection(connDescriptor(null), NOOP);
+        } finally {
+            if (previous == null) {
+                System.clearProperty("aws.region");
+            } else {
+                System.setProperty("aws.region", previous);
+            }
+        }
+        try (BedrockRuntimeClient sdkDefault =
+                BedrockRuntimeClient.builder().region(Region.AP_SOUTH_1).build()) {
+            assertThat(conn).isInstanceOf(BaseEmbeddingModelConnection.class);
+            assertThat(conn.client().serviceClientConfiguration().region())
+                    .isEqualTo(Region.AP_SOUTH_1);
+            assertThat(((ThreadPoolExecutor) conn.embedPool()).getCorePoolSize()).isEqualTo(4);
+            assertThat(maxAttempts(conn.client())).isEqualTo(maxAttempts(sdkDefault));
+        } finally {
+            conn.close();
+        }
+    }
+
+    private static RetryStrategy retryStrategy(BedrockRuntimeClient client) {
+        return client.serviceClientConfiguration()
+                .overrideConfiguration()
+                .retryStrategy()
+                .orElseThrow();
+    }
+
+    private static int maxAttempts(BedrockRuntimeClient client) {
+        return retryStrategy(client).maxAttempts();
     }
 
     @Test
-    @DisplayName("Connection constructor with explicit region and concurrency")
-    void testConnectionExplicitParams() {
+    @DisplayName("Explicit connection values are converted and reach the client")
+    void testConnectionExplicitParams() throws Exception {
         ResourceDescriptor desc =
                 ResourceDescriptor.Builder.newBuilder(
                                 BedrockEmbeddingModelConnection.class.getName())
                         .addInitialArgument("region", "eu-west-1")
-                        .addInitialArgument("embed_concurrency", 8)
+                        .addInitialArgument("embed_concurrency", "8")
+                        .addInitialArgument("max_retries", 0L)
                         .build();
         BedrockEmbeddingModelConnection conn = new BedrockEmbeddingModelConnection(desc, NOOP);
-        assertNotNull(conn);
+        try {
+            assertThat(conn.client().serviceClientConfiguration().region())
+                    .isEqualTo(Region.EU_WEST_1);
+            assertThat(((ThreadPoolExecutor) conn.embedPool()).getCorePoolSize()).isEqualTo(8);
+            assertThat(maxAttempts(conn.client())).isOne();
+        } finally {
+            conn.close();
+        }
+    }
+
+    static Stream<Arguments> invalidConnectionArguments() {
+        return Stream.of(
+                Arguments.of("embed_concurrency", 0),
+                Arguments.of("embed_concurrency", -1),
+                Arguments.of("max_retries", -1),
+                Arguments.of("region", "  "),
+                Arguments.of("region", 123),
+                Arguments.of("embed_concurency", 8));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "standard", "legacy", "in-region"})
+    @DisplayName("max_retries sets the attempts of the retry strategy the AWS SDK resolves")
+    void testMaxRetriesKeepsResolvedRetryMode(String defaultsMode) throws Exception {
+        String previous = System.getProperty("aws.defaultsMode");
+        if (!defaultsMode.isEmpty()) {
+            System.setProperty("aws.defaultsMode", defaultsMode);
+        }
+        BedrockEmbeddingModelConnection conn;
+        BedrockRuntimeClient sdkDefault;
+        try {
+            conn =
+                    new BedrockEmbeddingModelConnection(
+                            new ResourceDescriptor(
+                                    BedrockEmbeddingModelConnection.class.getName(),
+                                    Map.of("region", "us-west-2", "max_retries", 5)),
+                            NOOP);
+            sdkDefault = BedrockRuntimeClient.builder().region(Region.US_WEST_2).build();
+        } finally {
+            if (previous == null) {
+                System.clearProperty("aws.defaultsMode");
+            } else {
+                System.setProperty("aws.defaultsMode", previous);
+            }
+        }
+        try {
+            assertThat(maxAttempts(conn.client())).isEqualTo(6);
+            assertThat(retryStrategy(conn.client()).getClass())
+                    .isEqualTo(retryStrategy(sdkDefault).getClass());
+        } finally {
+            sdkDefault.close();
+            conn.close();
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource("retryModes")
+    @DisplayName("retry_mode selects the AWS SDK retry strategy, and max_retries still applies")
+    void testRetryModeSelectsStrategy(
+            String retryMode,
+            Class<? extends RetryStrategy> strategyType,
+            Integer maxRetries,
+            int expectedAttempts)
+            throws Exception {
+        Map<String, Object> arguments = new HashMap<>();
+        arguments.put("region", "us-west-2");
+        arguments.put("retry_mode", retryMode);
+        if (maxRetries != null) {
+            arguments.put("max_retries", maxRetries);
+        }
+        BedrockEmbeddingModelConnection conn =
+                new BedrockEmbeddingModelConnection(
+                        new ResourceDescriptor(
+                                BedrockEmbeddingModelConnection.class.getName(), arguments),
+                        NOOP);
+        try {
+            assertThat(retryStrategy(conn.client())).isInstanceOf(strategyType);
+            assertThat(maxAttempts(conn.client())).isEqualTo(expectedAttempts);
+        } finally {
+            conn.close();
+        }
+    }
+
+    static Stream<Arguments> retryModes() {
+        return Stream.of(
+                Arguments.of("standard", StandardRetryStrategy.class, null, 3),
+                Arguments.of("adaptive", AdaptiveRetryStrategy.class, null, 3),
+                Arguments.of("legacy", LegacyRetryStrategy.class, null, 4),
+                Arguments.of("standard", StandardRetryStrategy.class, 5, 6),
+                Arguments.of("adaptive", AdaptiveRetryStrategy.class, 5, 6),
+                Arguments.of("legacy", LegacyRetryStrategy.class, 5, 6));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"fast", "ADAPTIVE_V2", ""})
+    @DisplayName("An unsupported retry_mode is rejected with its name")
+    void testInvalidRetryModeRejected(String retryMode) {
+        ResourceDescriptor desc =
+                new ResourceDescriptor(
+                        BedrockEmbeddingModelConnection.class.getName(),
+                        Map.of("region", "us-west-2", "retry_mode", retryMode));
+
+        assertThatThrownBy(() -> new BedrockEmbeddingModelConnection(desc, NOOP))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageStartingWith("retry_mode:");
+    }
+
+    @Test
+    @DisplayName("The largest max_retries does not overflow the SDK attempt count")
+    void testMaxRetriesUpperBound() throws Exception {
+        BedrockEmbeddingModelConnection conn =
+                new BedrockEmbeddingModelConnection(
+                        new ResourceDescriptor(
+                                BedrockEmbeddingModelConnection.class.getName(),
+                                Map.of("region", "us-west-2", "max_retries", Integer.MAX_VALUE)),
+                        NOOP);
+        try {
+            assertThat(maxAttempts(conn.client())).isEqualTo(Integer.MAX_VALUE);
+        } finally {
+            conn.close();
+        }
+    }
+
+    @Test
+    @DisplayName("A model on the connection is rejected with a pointer to the setup")
+    void testConnectionRejectsModelWithGuidance() {
+        ResourceDescriptor desc =
+                new ResourceDescriptor(
+                        BedrockEmbeddingModelConnection.class.getName(),
+                        Map.of("model", "amazon.titan-embed-text-v2:0"));
+
+        assertThatThrownBy(() -> new BedrockEmbeddingModelConnection(desc, NOOP))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage(
+                        "model: not a connection parameter; set it on BedrockEmbeddingModelSetup");
+    }
+
+    @Test
+    @DisplayName("YAML-declared resources are converted and validated when created")
+    void testYamlDeclaredResources(@TempDir Path dir) throws Exception {
+        Path valid = dir.resolve("valid.yaml");
+        Files.writeString(
+                valid,
+                String.join(
+                        "\n",
+                        "embedding_model_connections:",
+                        "  - name: bedrock_conn",
+                        "    clazz: bedrock",
+                        "    type: java",
+                        "    region: eu-west-1",
+                        "    embed_concurrency: \"2\"",
+                        "embedding_model_setups:",
+                        "  - name: bedrock_embed",
+                        "    clazz: bedrock",
+                        "    type: java",
+                        "    connection: bedrock_conn",
+                        "    dimensions: 512",
+                        ""));
+        Map<ResourceType, Map<String, Object>> shared =
+                YamlLoader.buildAgents(valid).getSharedResources();
+
+        BedrockEmbeddingModelConnection conn =
+                new BedrockEmbeddingModelConnection(
+                        (ResourceDescriptor)
+                                shared.get(ResourceType.EMBEDDING_MODEL_CONNECTION)
+                                        .get("bedrock_conn"),
+                        NOOP);
+        try {
+            assertThat(conn.client().serviceClientConfiguration().region())
+                    .isEqualTo(Region.EU_WEST_1);
+            assertThat(((ThreadPoolExecutor) conn.embedPool()).getCorePoolSize()).isEqualTo(2);
+        } finally {
+            conn.close();
+        }
+        BedrockEmbeddingModelSetup setup =
+                new BedrockEmbeddingModelSetup(
+                        (ResourceDescriptor)
+                                shared.get(ResourceType.EMBEDDING_MODEL).get("bedrock_embed"),
+                        NOOP);
+        assertThat(setup.getParameters())
+                .containsEntry("model", "amazon.titan-embed-text-v2:0")
+                .containsEntry("dimensions", 512);
+
+        Path typo = dir.resolve("typo.yaml");
+        Files.writeString(
+                typo,
+                String.join(
+                        "\n",
+                        "embedding_model_setups:",
+                        "  - name: bedrock_embed",
+                        "    clazz: bedrock",
+                        "    type: java",
+                        "    connection: bedrock_conn",
+                        "    dimension: 512",
+                        ""));
+        ResourceDescriptor typoDescriptor =
+                (ResourceDescriptor)
+                        YamlLoader.buildAgents(typo)
+                                .getSharedResources()
+                                .get(ResourceType.EMBEDDING_MODEL)
+                                .get("bedrock_embed");
+        assertThatThrownBy(() -> new BedrockEmbeddingModelSetup(typoDescriptor, NOOP))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Unknown resource parameter: dimension");
+    }
+
+    @ParameterizedTest
+    @MethodSource("invalidConnectionArguments")
+    @DisplayName("Invalid or unknown connection parameters fail with the parameter name")
+    void testConnectionRejectsInvalidParams(String key, Object value) {
+        Map<String, Object> arguments = new HashMap<>();
+        arguments.put(key, value);
+        ResourceDescriptor desc =
+                new ResourceDescriptor(BedrockEmbeddingModelConnection.class.getName(), arguments);
+
+        assertThatThrownBy(() -> new BedrockEmbeddingModelConnection(desc, NOOP))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining(key);
+    }
+
+    @Test
+    @DisplayName("Setup converts dimensions and requires a connection")
+    void testSetupDimensionsAndConnection() {
+        BedrockEmbeddingModelSetup setup =
+                new BedrockEmbeddingModelSetup(
+                        new ResourceDescriptor(
+                                BedrockEmbeddingModelSetup.class.getName(),
+                                Map.of("connection", "conn", "dimensions", "512")),
+                        NOOP);
+        assertThat(setup.getParameters()).containsEntry("dimensions", 512);
+
+        assertThatThrownBy(
+                        () ->
+                                new BedrockEmbeddingModelSetup(
+                                        new ResourceDescriptor(
+                                                BedrockEmbeddingModelSetup.class.getName(),
+                                                Map.of()),
+                                        NOOP))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("connection");
+    }
+
+    static Stream<Arguments> invalidSetupArguments() {
+        return Stream.of(
+                Arguments.of("dimensions", 300),
+                Arguments.of("dimensions", 0),
+                Arguments.of("connection", " "),
+                Arguments.of("dimension", 256));
+    }
+
+    @ParameterizedTest
+    @MethodSource("invalidSetupArguments")
+    @DisplayName("Invalid or unknown setup parameters fail with the parameter name")
+    void testSetupRejectsInvalidParams(String key, Object value) {
+        Map<String, Object> arguments = new HashMap<>();
+        arguments.put("connection", "conn");
+        arguments.put(key, value);
+        ResourceDescriptor desc =
+                new ResourceDescriptor(BedrockEmbeddingModelSetup.class.getName(), arguments);
+
+        assertThatThrownBy(() -> new BedrockEmbeddingModelSetup(desc, NOOP))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining(key);
+    }
+
+    @Test
+    @DisplayName("Setup dimensions reach the request body")
+    void testSetupDimensionsReachRequest() throws Exception {
+        BedrockRuntimeClient client = mock(BedrockRuntimeClient.class);
+        when(client.invokeModel(any(InvokeModelRequest.class)))
+                .thenReturn(
+                        InvokeModelResponse.builder()
+                                .body(SdkBytes.fromUtf8String("{\"embedding\":[0.1]}"))
+                                .build());
+        BedrockEmbeddingModelConnection conn =
+                new BedrockEmbeddingModelConnection(
+                        connDescriptor(null), NOOP, client, Executors.newFixedThreadPool(1));
+        try {
+            BedrockEmbeddingModelSetup setup =
+                    new BedrockEmbeddingModelSetup(
+                            new ResourceDescriptor(
+                                    BedrockEmbeddingModelSetup.class.getName(),
+                                    Map.of("connection", "conn", "dimensions", 256)),
+                            TestResourceContexts.fromGetResource((a, b) -> conn));
+            setup.open();
+            setup.embed("text");
+
+            ArgumentCaptor<InvokeModelRequest> request =
+                    ArgumentCaptor.forClass(InvokeModelRequest.class);
+            verify(client).invokeModel(request.capture());
+            assertThat(request.getValue().body().asUtf8String()).contains("\"dimensions\":256");
+        } finally {
+            conn.close();
+        }
     }
 
     @Test
@@ -135,6 +471,20 @@ class BedrockEmbeddingModelTest {
                 .hasMessage("Embedding model setup model must not be blank.");
     }
 
+    @Test
+    @DisplayName("Setup rejects a non-string model rather than converting it")
+    void testSetupNonStringModelRejected() {
+        ResourceDescriptor desc =
+                ResourceDescriptor.Builder.newBuilder(BedrockEmbeddingModelSetup.class.getName())
+                        .addInitialArgument("connection", "conn")
+                        .addInitialArgument("model", 1)
+                        .build();
+
+        assertThatThrownBy(() -> new BedrockEmbeddingModelSetup(desc, NOOP))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("model: expected a string");
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     @DisplayName("An omitted or null model is resolved by the setup")
@@ -164,12 +514,7 @@ class BedrockEmbeddingModelTest {
 
         ExecutorService embedPool = Executors.newFixedThreadPool(2);
         BedrockEmbeddingModelConnection conn =
-                new BedrockEmbeddingModelConnection(
-                        connDescriptor(null),
-                        NOOP,
-                        client,
-                        embedPool,
-                        RetryExecutor.builder().maxRetries(0).build());
+                new BedrockEmbeddingModelConnection(connDescriptor(null), NOOP, client, embedPool);
 
         try {
             EmbeddingResult<List<float[]>> result =
@@ -194,12 +539,7 @@ class BedrockEmbeddingModelTest {
         BedrockRuntimeClient client = mock(BedrockRuntimeClient.class);
         ExecutorService pool = Executors.newFixedThreadPool(2);
         BedrockEmbeddingModelConnection conn =
-                new BedrockEmbeddingModelConnection(
-                        connDescriptor(null),
-                        NOOP,
-                        client,
-                        pool,
-                        RetryExecutor.builder().maxRetries(0).build());
+                new BedrockEmbeddingModelConnection(connDescriptor(null), NOOP, client, pool);
         try {
             ImageBlock image = ImageBlock.fromBase64("image/png", "aGk=");
             org.junit.jupiter.api.Assertions.assertThrows(
@@ -223,11 +563,7 @@ class BedrockEmbeddingModelTest {
                                 .build());
         BedrockEmbeddingModelConnection conn =
                 new BedrockEmbeddingModelConnection(
-                        connDescriptor(null),
-                        NOOP,
-                        client,
-                        Executors.newFixedThreadPool(1),
-                        RetryExecutor.builder().maxRetries(0).build());
+                        connDescriptor(null), NOOP, client, Executors.newFixedThreadPool(1));
         try {
             ResourceContext context = TestResourceContexts.fromGetResource((a, b) -> conn);
             for (Map<String, Object> arguments :
@@ -264,11 +600,7 @@ class BedrockEmbeddingModelTest {
         BedrockRuntimeClient client = mock(BedrockRuntimeClient.class);
         BedrockEmbeddingModelConnection conn =
                 new BedrockEmbeddingModelConnection(
-                        connDescriptor(null),
-                        NOOP,
-                        client,
-                        Executors.newFixedThreadPool(1),
-                        RetryExecutor.builder().maxRetries(0).build());
+                        connDescriptor(null), NOOP, client, Executors.newFixedThreadPool(1));
         try {
             BedrockEmbeddingModelSetup setup =
                     new BedrockEmbeddingModelSetup(

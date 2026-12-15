@@ -18,8 +18,11 @@
 
 package org.apache.flink.agents.api.logger;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
 import org.apache.flink.streaming.api.operators.StreamingRuntimeContext;
 
+@Experimental(since = ApiVersions.V1_0_0)
 public class TraceLoggerOpenParams {
     private final StreamingRuntimeContext runtimeContext;
 

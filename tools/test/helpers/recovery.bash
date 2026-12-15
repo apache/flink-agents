@@ -59,19 +59,6 @@ stub_rest_get() {
     rest_get() { printf '%s' "$REST_STUB_BODY"; }
 }
 
-# json_query reads its body from stdin, and bats's `run` takes a single command
-# rather than a pipeline — so these wrap the pipe. Running it through `bash -c`
-# instead would lose the sourced functions.
-query_fixture() {
-    local fixture="$1" mode="$2" path="$3"
-    "$fixture" | json_query "$mode" "$path"
-}
-
-query_body() {
-    local body="$1" mode="$2" path="$3"
-    printf '%s' "$body" | json_query "$mode" "$path"
-}
-
 # ---------------------------------------------------------------------------
 # Response fixtures, shaped after the real REST payloads.
 # ---------------------------------------------------------------------------

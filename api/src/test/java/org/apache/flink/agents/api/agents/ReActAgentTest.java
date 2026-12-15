@@ -209,7 +209,8 @@ public class ReActAgentTest {
 
     @Test
     @DisplayName(
-            "An agent built on a RowTypeInfo schema registers the native prompt with its JSON Schema")
+            "An agent built on a RowTypeInfo schema registers the native prompt with its JSON"
+                    + " Schema")
     public void testRowTypeSchemaRegistersNativeSchemaPrompt() {
         assertThat(nativeSchemaPromptOf(agentWithSchema(rowTypeInfo())))
                 .isEqualTo(
@@ -472,6 +473,7 @@ public class ReActAgentTest {
         SchemaSetup(StructuredOutputStrategy strategy, BaseChatModelConnection connection) {
             super(
                     ResourceDescriptor.Builder.newBuilder("SchemaSetup")
+                            .addInitialArgument("connection", "test")
                             .addInitialArgument("structured_output_strategy", strategy)
                             .build(),
                     null);

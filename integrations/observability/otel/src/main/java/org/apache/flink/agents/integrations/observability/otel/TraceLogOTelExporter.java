@@ -21,10 +21,15 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.MappingIterator;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.opentelemetry.exporter.otlp.http.trace.OtlpHttpSpanExporter;
+import io.opentelemetry.exporter.otlp.http.trace.OtlpHttpSpanExporterBuilder;
 import io.opentelemetry.exporter.otlp.trace.OtlpGrpcSpanExporter;
+import io.opentelemetry.exporter.otlp.trace.OtlpGrpcSpanExporterBuilder;
 import io.opentelemetry.sdk.common.CompletableResultCode;
 import io.opentelemetry.sdk.trace.data.SpanData;
 import io.opentelemetry.sdk.trace.export.SpanExporter;
+import org.apache.flink.agents.api.configuration.AllowedValues;
+import org.apache.flink.agents.api.configuration.ConfigOption;
+import org.apache.flink.agents.api.configuration.ConfigurationValueConverter;
 import org.apache.flink.agents.api.trace.TraceRecord;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -36,9 +41,20 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.TreeSet;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
+
+import static org.apache.flink.agents.integrations.observability.otel.TraceLogOTelExporterOptions.BATCH_SIZE;
+import static org.apache.flink.agents.integrations.observability.otel.TraceLogOTelExporterOptions.BUSINESS_KEY_AS_CONVERSATION_ID;
+import static org.apache.flink.agents.integrations.observability.otel.TraceLogOTelExporterOptions.ENDPOINT;
+import static org.apache.flink.agents.integrations.observability.otel.TraceLogOTelExporterOptions.PROTOCOL;
+import static org.apache.flink.agents.integrations.observability.otel.TraceLogOTelExporterOptions.PROTOCOL_HTTP_PROTOBUF;
+import static org.apache.flink.agents.integrations.observability.otel.TraceLogOTelExporterOptions.SERVICE_NAME;
 
 /**
  * Exports Trace Logs as OpenTelemetry GenAI traces.
@@ -77,14 +93,16 @@ public class TraceLogOTelExporter implements AutoCloseable {
     /** Per-file cap on malformed-record diagnostics, guarding against a stuck parser. */
     private static final int MAX_MALFORMED_PER_FILE = 1000;
 
-    /** Default spans per OTLP request, matching the SDK {@code BatchSpanProcessor} default. */
-    static final int DEFAULT_MAX_EXPORT_BATCH_SIZE = 512;
+    /** Command-line flags, without the leading {@code --}, mapped to their declarations. */
+    private static final Map<String, ConfigOption<?>> CLI_OPTIONS =
+            Stream.of(ENDPOINT, PROTOCOL, SERVICE_NAME, BATCH_SIZE, BUSINESS_KEY_AS_CONVERSATION_ID)
+                    .collect(Collectors.toMap(ConfigOption::getKey, option -> option));
 
     /** How long each OTLP request may take before the export is reported as failed. */
     private static final long BATCH_EXPORT_TIMEOUT_SECONDS = 30;
 
     private final AgentTraceSpans assembler;
-    private final SpanExporter spanExporter;
+    final SpanExporter spanExporter;
     private final int maxExportBatchSize;
 
     TraceLogOTelExporter(
@@ -296,41 +314,37 @@ public class TraceLogOTelExporter implements AutoCloseable {
         }
     }
 
-    /** Builder for {@link TraceLogOTelExporter}. */
+    /**
+     * Builder for {@link TraceLogOTelExporter}. Each setter checks its value against the
+     * corresponding {@link TraceLogOTelExporterOptions} declaration; unset options use the declared
+     * defaults.
+     */
     public static final class Builder {
-        private String endpoint = "http://localhost:4317";
-        private String protocol = "grpc";
-        private String serviceName = "flink-agents";
-        private int maxExportBatchSize = DEFAULT_MAX_EXPORT_BATCH_SIZE;
-        private boolean businessKeyAsConversationId;
+        private final Map<ConfigOption<?>, Object> values = new HashMap<>();
         private SpanExporter spanExporter;
 
-        /** OTLP endpoint, e.g. {@code http://localhost:4317} (grpc) or {@code .../v1/traces}. */
+        /**
+         * OTLP endpoint, e.g. {@code http://localhost:4317} (grpc) or {@code
+         * http://localhost:4318/v1/traces} (http/protobuf); see {@link
+         * TraceLogOTelExporterOptions#ENDPOINT}.
+         */
         public Builder setEndpoint(String endpoint) {
-            this.endpoint = endpoint;
-            return this;
+            return set(ENDPOINT, endpoint);
         }
 
         /** OTLP transport protocol: {@code grpc} (default) or {@code http/protobuf}. */
         public Builder setProtocol(String protocol) {
-            this.protocol = protocol;
-            return this;
+            return set(PROTOCOL, protocol);
         }
 
         /** Value of the {@code service.name} resource attribute; defaults to "flink-agents". */
         public Builder setServiceName(String serviceName) {
-            this.serviceName = serviceName;
-            return this;
+            return set(SERVICE_NAME, serviceName);
         }
 
         /** Maximum spans per OTLP request; defaults to 512. */
         public Builder setMaxExportBatchSize(int maxExportBatchSize) {
-            if (maxExportBatchSize <= 0) {
-                throw new IllegalArgumentException(
-                        "The export batch size must be positive, got " + maxExportBatchSize + ".");
-            }
-            this.maxExportBatchSize = maxExportBatchSize;
-            return this;
+            return set(BATCH_SIZE, maxExportBatchSize);
         }
 
         /**
@@ -339,35 +353,82 @@ public class TraceLogOTelExporter implements AutoCloseable {
          * flink_agents.business_key}.
          */
         public Builder setBusinessKeyAsConversationId(boolean businessKeyAsConversationId) {
-            this.businessKeyAsConversationId = businessKeyAsConversationId;
-            return this;
+            return set(BUSINESS_KEY_AS_CONVERSATION_ID, businessKeyAsConversationId);
         }
 
-        /** Overrides the underlying exporter; intended for tests. */
+        /**
+         * Overrides the underlying exporter, in which case the protocol and endpoint are not used;
+         * intended for tests.
+         */
         public Builder setSpanExporter(SpanExporter spanExporter) {
             this.spanExporter = spanExporter;
             return this;
         }
 
+        <T> Builder set(ConfigOption<T> option, T value) {
+            values.put(option, validate(option, value));
+            return this;
+        }
+
+        <T> T get(ConfigOption<T> option) {
+            return values.containsKey(option)
+                    ? option.getType().cast(values.get(option))
+                    : option.getDefaultValue();
+        }
+
         public TraceLogOTelExporter build() {
             SpanExporter exporter = spanExporter;
             if (exporter == null) {
-                if ("grpc".equalsIgnoreCase(protocol)) {
-                    exporter = OtlpGrpcSpanExporter.builder().setEndpoint(endpoint).build();
-                } else if ("http/protobuf".equalsIgnoreCase(protocol)
-                        || "http".equalsIgnoreCase(protocol)) {
-                    exporter = OtlpHttpSpanExporter.builder().setEndpoint(endpoint).build();
-                } else {
-                    throw new IllegalArgumentException(
-                            "Unsupported OTLP protocol: "
-                                    + protocol
-                                    + " (expected 'grpc' or 'http/protobuf').");
-                }
+                exporter = createSpanExporter(get(PROTOCOL), get(ENDPOINT));
             }
             return new TraceLogOTelExporter(
-                    new AgentTraceSpans(serviceName, businessKeyAsConversationId),
+                    new AgentTraceSpans(get(SERVICE_NAME), get(BUSINESS_KEY_AS_CONVERSATION_ID)),
                     exporter,
-                    maxExportBatchSize);
+                    get(BATCH_SIZE));
+        }
+    }
+
+    private static <T> T validate(ConfigOption<T> option, T value) {
+        if (value == null) {
+            if (option.getDefaultValue() != null) {
+                throw new IllegalArgumentException(
+                        option.getKey() + ": explicit null is not allowed");
+            }
+            return null;
+        }
+        if (value instanceof String && ((String) value).trim().isEmpty()) {
+            throw new IllegalArgumentException(option.getKey() + ": expected a non-blank value");
+        }
+        try {
+            return option.validate(value);
+        } catch (IllegalArgumentException e) {
+            String allowed =
+                    option.getConstraint() instanceof AllowedValues
+                            ? " " + ((AllowedValues<?>) option.getConstraint()).getValues()
+                            : "";
+            throw new IllegalArgumentException(
+                    e.getMessage() + allowed + ", got '" + value + "'", e);
+        }
+    }
+
+    /** Creates the OTLP exporter; an unset endpoint keeps the SDK default for the protocol. */
+    static SpanExporter createSpanExporter(String protocol, String endpoint) {
+        try {
+            if (PROTOCOL_HTTP_PROTOBUF.equals(protocol)) {
+                OtlpHttpSpanExporterBuilder builder = OtlpHttpSpanExporter.builder();
+                if (endpoint != null) {
+                    builder.setEndpoint(endpoint);
+                }
+                return builder.build();
+            }
+            OtlpGrpcSpanExporterBuilder builder = OtlpGrpcSpanExporter.builder();
+            if (endpoint != null) {
+                builder.setEndpoint(endpoint);
+            }
+            return builder.build();
+        } catch (IllegalArgumentException e) {
+            // The SDK rejects endpoints that are not http or https URLs.
+            throw new IllegalArgumentException(ENDPOINT.getKey() + ": " + e.getMessage(), e);
         }
     }
 
@@ -376,45 +437,19 @@ public class TraceLogOTelExporter implements AutoCloseable {
      *
      * <p>Usage: {@code TraceLogOTelExporter [--endpoint URL] [--protocol grpc|http/protobuf]
      * [--service-name NAME] [--batch-size N] [--business-key-as-conversation-id]
-     * traceLogFileOrDir...}
+     * traceLogFileOrDir...}. Each flag is the key of a {@link TraceLogOTelExporterOptions}
+     * declaration; a repeated flag's last value wins.
      */
     public static void main(String[] args) throws IOException {
-        Builder builder = builder();
         List<Path> files = new ArrayList<>();
-        for (int i = 0; i < args.length; i++) {
-            String arg = args[i];
-            boolean isFlag =
-                    arg.equals("--endpoint")
-                            || arg.equals("--protocol")
-                            || arg.equals("--service-name")
-                            || arg.equals("--batch-size");
-            if (isFlag && i + 1 >= args.length) {
-                exitWithUsage("Missing value for " + arg + ".");
-            }
-            switch (arg) {
-                case "--endpoint":
-                    builder.setEndpoint(args[++i]);
-                    break;
-                case "--protocol":
-                    builder.setProtocol(args[++i]);
-                    break;
-                case "--service-name":
-                    builder.setServiceName(args[++i]);
-                    break;
-                case "--batch-size":
-                    builder.setMaxExportBatchSize(parseBatchSize(args[++i]));
-                    break;
-                case "--business-key-as-conversation-id":
-                    builder.setBusinessKeyAsConversationId(true);
-                    break;
-                default:
-                    files.add(Path.of(arg));
-            }
+        TraceLogOTelExporter exporter;
+        try {
+            exporter = parseArguments(args, files).build();
+        } catch (IllegalArgumentException e) {
+            exitWithUsage(e.getMessage());
+            return;
         }
-        if (files.isEmpty()) {
-            exitWithUsage("No Trace Log file or directory given.");
-        }
-        try (TraceLogOTelExporter exporter = builder.build()) {
+        try (exporter) {
             ExportSummary summary = exporter.exportFiles(files);
             System.out.println(summary);
             for (ConverterDiagnostic diagnostic : summary.getDiagnostics()) {
@@ -423,17 +458,54 @@ public class TraceLogOTelExporter implements AutoCloseable {
         }
     }
 
-    private static int parseBatchSize(String value) {
-        try {
-            int batchSize = Integer.parseInt(value);
-            if (batchSize > 0) {
-                return batchSize;
+    /**
+     * Parses command-line arguments into a builder and the Trace Log paths to read.
+     *
+     * @throws IllegalArgumentException for an unknown flag, a missing or invalid flag value, or no
+     *     paths
+     */
+    static Builder parseArguments(String[] args, List<Path> files) {
+        Builder builder = builder();
+        for (int i = 0; i < args.length; i++) {
+            String arg = args[i];
+            if (!arg.startsWith("--")) {
+                files.add(Path.of(arg));
+                continue;
             }
-        } catch (NumberFormatException e) {
-            // Reported below.
+            ConfigOption<?> option = CLI_OPTIONS.get(arg.substring(2));
+            if (option == null) {
+                throw new IllegalArgumentException("Unknown option " + arg + ".");
+            }
+            if (option == BUSINESS_KEY_AS_CONVERSATION_ID) {
+                builder.set(BUSINESS_KEY_AS_CONVERSATION_ID, true);
+                continue;
+            }
+            if (i + 1 >= args.length || args[i + 1].startsWith("--")) {
+                throw new IllegalArgumentException("Missing value for " + arg + ".");
+            }
+            setFromText(builder, option, args[++i]);
         }
-        exitWithUsage("--batch-size needs a positive integer, got '" + value + "'.");
-        return DEFAULT_MAX_EXPORT_BATCH_SIZE;
+        if (files.isEmpty()) {
+            throw new IllegalArgumentException("No Trace Log file or directory given.");
+        }
+        return builder;
+    }
+
+    private static <T> void setFromText(Builder builder, ConfigOption<T> option, String text) {
+        Object value;
+        try {
+            value = ConfigurationValueConverter.convert(text, option.getType(), (raw, type) -> raw);
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException(
+                    option.getKey()
+                            + ": expected "
+                            + option.getType().getSimpleName()
+                            + ", got '"
+                            + text
+                            + "'",
+                    e);
+        }
+        builder.set(option, option.getType().cast(value));
     }
 
     private static void exitWithUsage(String problem) {

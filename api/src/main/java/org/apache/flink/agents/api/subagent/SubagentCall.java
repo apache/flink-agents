@@ -17,6 +17,9 @@
  */
 package org.apache.flink.agents.api.subagent;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
+
 import javax.annotation.Nullable;
 
 import java.util.concurrent.Callable;
@@ -26,6 +29,7 @@ import java.util.concurrent.Callable;
  * durable identity and result serialization type.
  */
 @FunctionalInterface
+@Experimental(since = ApiVersions.V1_0_0)
 public interface SubagentCall extends Callable<SubagentResult> {
 
     /**

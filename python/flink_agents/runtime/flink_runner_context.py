@@ -1135,13 +1135,19 @@ class FlinkRunnerContext(RunnerContext, ExecutionReporter):
         *,
         prompt_args: dict[str, Any] | None = None,
         output_schema: OutputSchema | None = None,
+        user_context: dict[str, Any] | None = None,
         budget: ReActLoopBudget | None = None,
     ) -> DurableFuture[ChatResult]:
         """Create a lazy chat call driven by the operator's event scheduler."""
         return SubgraphFuture.chat(
             self,
             ChatRequestEvent(
-                model, messages, prompt_args, output_schema, budget=budget
+                model,
+                messages,
+                prompt_args,
+                output_schema,
+                user_context=user_context,
+                budget=budget,
             ),
         )
 

@@ -21,6 +21,9 @@ from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
+from flink_agents.api.api_versions import V1_0_0
+from flink_agents.api.stability import experimental
+
 if TYPE_CHECKING:
     from flink_agents.api.runner_context import RunnerContext
 
@@ -29,6 +32,7 @@ logger = logging.getLogger(__name__)
 _EMPTY_METADATA: Mapping[str, Any] = {}
 
 
+@experimental(since=V1_0_0)
 class ExecutionEntityTypes:
     """Shared entity type names for observing Actions and calls within Actions."""
 
@@ -39,6 +43,7 @@ class ExecutionEntityTypes:
     SUBAGENT = "subagent"
 
 
+@experimental(since=V1_0_0)
 class ExecutionProblemCategories:
     """Shared low-cardinality failure categories for Actions and their calls."""
 
@@ -48,6 +53,7 @@ class ExecutionProblemCategories:
     TOOL_CALL_FAILED = "tool_call_failed"
 
 
+@experimental(since=V1_0_0)
 class ExecutionReporter(ABC):
     """Report the creation, start, and outcome of calls within the current Action.
 
@@ -179,6 +185,7 @@ class ExecutionReporter(ABC):
         )
 
 
+@experimental(since=V1_0_0)
 class ExecutionReporters:
     """Report calls within an Action through ExecutionReporter when available.
 

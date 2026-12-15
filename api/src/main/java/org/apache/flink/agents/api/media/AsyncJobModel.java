@@ -18,6 +18,9 @@
 
 package org.apache.flink.agents.api.media;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
+
 import javax.annotation.Nullable;
 
 import java.time.Duration;
@@ -35,6 +38,7 @@ import java.time.Duration;
  * automatically canceling the remote job or converting cancellation into a {@link
  * MediaJobException}. Callers are responsible for passing job handles back to a matching setup.
  */
+@Experimental(since = ApiVersions.V1_0_0)
 public interface AsyncJobModel<Req, Res extends MediaResult<?>> {
     /** Default polling budget used by {@link #wait(MediaJob)}. */
     Duration DEFAULT_WAIT_TIMEOUT = Duration.ofMinutes(30);

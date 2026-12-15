@@ -18,6 +18,9 @@
 
 package org.apache.flink.agents.api.resource;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Stable;
+
 /**
  * Hierarchical resource class names for pointing a resource implementation in {@link
  * ResourceDescriptor}.
@@ -66,8 +69,11 @@ public final class ResourceName {
                 "org.apache.flink.agents.integrations.chatmodels.gemini.GeminiChatModelSetup";
 
         // Ollama
+        @Stable(since = ApiVersions.V1_0_0)
         public static final String OLLAMA_CONNECTION =
                 "org.apache.flink.agents.integrations.chatmodels.ollama.OllamaChatModelConnection";
+
+        @Stable(since = ApiVersions.V1_0_0)
         public static final String OLLAMA_SETUP =
                 "org.apache.flink.agents.integrations.chatmodels.ollama.OllamaChatModelSetup";
 
@@ -117,8 +123,11 @@ public final class ResourceName {
                     "flink_agents.integrations.chat_models.azure.azure_openai_chat_model.AzureOpenAIChatModelSetup";
 
             // Ollama
+            @Stable(since = ApiVersions.V1_0_0)
             public static final String OLLAMA_CONNECTION =
                     "flink_agents.integrations.chat_models.ollama_chat_model.OllamaChatModelConnection";
+
+            @Stable(since = ApiVersions.V1_0_0)
             public static final String OLLAMA_SETUP =
                     "flink_agents.integrations.chat_models.ollama_chat_model.OllamaChatModelSetup";
 
@@ -182,8 +191,11 @@ public final class ResourceName {
                 "org.apache.flink.agents.integrations.embeddingmodels.ollama.OllamaEmbeddingModelSetup";
 
         // Bedrock
+        @Stable(since = ApiVersions.V1_0_0)
         public static final String BEDROCK_CONNECTION =
                 "org.apache.flink.agents.integrations.embeddingmodels.bedrock.BedrockEmbeddingModelConnection";
+
+        @Stable(since = ApiVersions.V1_0_0)
         public static final String BEDROCK_SETUP =
                 "org.apache.flink.agents.integrations.embeddingmodels.bedrock.BedrockEmbeddingModelSetup";
 

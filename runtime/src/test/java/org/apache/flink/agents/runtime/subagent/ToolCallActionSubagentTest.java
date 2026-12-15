@@ -19,6 +19,7 @@ package org.apache.flink.agents.runtime.subagent;
 
 import org.apache.flink.agents.api.Event;
 import org.apache.flink.agents.api.agents.AgentExecutionOptions;
+import org.apache.flink.agents.api.chat.messages.ChatResult;
 import org.apache.flink.agents.api.chat.messages.ToolCallBlock;
 import org.apache.flink.agents.api.configuration.ReadableConfiguration;
 import org.apache.flink.agents.api.context.AsyncFuture;
@@ -28,6 +29,7 @@ import org.apache.flink.agents.api.context.MemoryObject;
 import org.apache.flink.agents.api.context.Outcome;
 import org.apache.flink.agents.api.context.RunnerContext;
 import org.apache.flink.agents.api.context.TimerMode;
+import org.apache.flink.agents.api.event.ChatRequestEvent;
 import org.apache.flink.agents.api.event.ToolRequestEvent;
 import org.apache.flink.agents.api.event.ToolResponseEvent;
 import org.apache.flink.agents.api.memory.BaseLongTermMemory;
@@ -1002,6 +1004,16 @@ class ToolCallActionSubagentTest {
         @Override
         public MemoryObject getSensoryMemory() {
             return null;
+        }
+
+        @Override
+        public DurableFuture<ChatResult> chat(ChatRequestEvent request) {
+            throw new UnsupportedOperationException("Chat is not supported by this test context.");
+        }
+
+        @Override
+        public boolean hasResource(String name, ResourceType type) {
+            return false;
         }
 
         @Override

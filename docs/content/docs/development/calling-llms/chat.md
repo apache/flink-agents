@@ -194,6 +194,8 @@ async def process_input(event: Event, ctx: RunnerContext) -> None:
 
 Use the optional `prompt_args` and `output_schema` arguments for prompt parameters and structured output.
 
+Use the optional `user_context` argument to carry application-defined data from the request to its matching response.
+
 Use the optional `budget` argument to limit the loop; see [Loop budgets](#loop-budgets) for options and examples.
 {{< /tab >}}
 {{< tab "Java" >}}

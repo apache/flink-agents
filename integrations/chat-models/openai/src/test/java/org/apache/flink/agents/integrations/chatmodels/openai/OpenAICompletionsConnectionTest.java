@@ -47,6 +47,8 @@ import org.apache.flink.agents.api.yaml.YamlLoader;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -390,43 +392,16 @@ class OpenAICompletionsConnectionTest {
         }
     }
 
-    @Test
-    @DisplayName("The finish reason reported by the provider reaches the response extra args")
-    void testResponseCarriesFinishReason() throws IOException {
+    @ParameterizedTest
+    @ValueSource(strings = {"length", "some_vendor_reason", ""})
+    void testResponseCarriesFinishReasonVerbatim(String reason) throws IOException {
         try (FakeOpenAICompletionsEndpoint endpoint =
-                FakeOpenAICompletionsEndpoint.servingFinishReason("length")) {
+                FakeOpenAICompletionsEndpoint.servingFinishReason(reason)) {
             ChatResult response =
                     connection(endpoint.baseUrl())
                             .chat(userMessage(), List.of(), params("gpt-4o"), null);
 
-            assertThat(response.getFinishReason()).isEqualTo("length");
-        }
-    }
-
-    @Test
-    @DisplayName("A finish reason outside the documented set is stored as received")
-    void testResponseCarriesUnknownFinishReasonVerbatim() throws IOException {
-        try (FakeOpenAICompletionsEndpoint endpoint =
-                FakeOpenAICompletionsEndpoint.servingFinishReason("some_vendor_reason")) {
-            ChatResult response =
-                    connection(endpoint.baseUrl())
-                            .chat(userMessage(), List.of(), params("gpt-4o"), null);
-
-            assertThat(response.getFinishReason()).isEqualTo("some_vendor_reason");
-        }
-    }
-
-    @Test
-    @DisplayName("An empty finish reason is recorded rather than discarded")
-    void testResponseCarriesEmptyFinishReason() throws IOException {
-        // The choice carries a value, so it is recorded; emptiness is not treated as absence.
-        try (FakeOpenAICompletionsEndpoint endpoint =
-                FakeOpenAICompletionsEndpoint.servingFinishReason("")) {
-            ChatResult response =
-                    connection(endpoint.baseUrl())
-                            .chat(userMessage(), List.of(), params("gpt-4o"), null);
-
-            assertThat(response.getFinishReason()).isEqualTo("");
+            assertThat(response.getFinishReason()).isEqualTo(reason);
         }
     }
 

@@ -91,8 +91,11 @@ public class PythonVectorStore extends BaseVectorStore implements PythonResource
             @Nullable Integer limit,
             Map<String, Object> extraArgs)
             throws IOException {
+        if (ids != null && ids.isEmpty()) {
+            return List.of();
+        }
         Map<String, Object> kwargs = new HashMap<>(extraArgs);
-        if (ids != null && !ids.isEmpty()) {
+        if (ids != null) {
             kwargs.put("ids", ids);
         }
         if (collection != null) {
@@ -118,8 +121,11 @@ public class PythonVectorStore extends BaseVectorStore implements PythonResource
             @Nullable Map<String, Object> filters,
             Map<String, Object> extraArgs)
             throws IOException {
+        if (ids != null && ids.isEmpty()) {
+            return;
+        }
         Map<String, Object> kwargs = new HashMap<>(extraArgs);
-        if (ids != null && !ids.isEmpty()) {
+        if (ids != null) {
             kwargs.put("ids", ids);
         }
         if (collection != null) {

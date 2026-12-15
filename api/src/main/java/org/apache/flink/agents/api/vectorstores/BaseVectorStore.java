@@ -202,7 +202,8 @@ public abstract class BaseVectorStore extends Resource {
      * need the full collection should pass {@code limit=null} explicitly; the bounded default
      * exists to avoid silently loading a whole collection into memory.
      *
-     * @param ids The ids of the documents. If is null, retrieve documents matching {@code filters}.
+     * @param ids Document IDs to retrieve. {@code null} means no ID constraint. An empty list
+     *     returns no documents, even when {@code filters} is provided.
      * @param collection The name of the collection to be retrieved. If is null, retrieve the
      *     default collection.
      * @param filters Metadata filter in the unified DSL (see class Javadoc); {@code null} = no
@@ -253,7 +254,8 @@ public abstract class BaseVectorStore extends Resource {
     /**
      * Delete documents in the vector store.
      *
-     * @param ids The ids of the documents. If is null, delete documents matching {@code filters}.
+     * @param ids Document IDs to delete. {@code null} means no ID constraint. An empty list deletes
+     *     nothing, even when {@code filters} is provided.
      * @param collection The name of the collection the documents belong to. If is null, use the
      *     default collection.
      * @param filters Metadata filter in the unified DSL (see class Javadoc); {@code null} = no

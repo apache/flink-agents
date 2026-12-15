@@ -26,6 +26,9 @@ import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import com.fasterxml.jackson.databind.annotation.JsonSerialize;
 import com.fasterxml.jackson.databind.deser.std.StdDeserializer;
 import com.fasterxml.jackson.databind.ser.std.StdSerializer;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Internal;
+import org.apache.flink.agents.api.annotation.Stable;
 
 import java.io.IOException;
 import java.io.Serializable;
@@ -41,13 +44,14 @@ import java.util.Objects;
  */
 @JsonSerialize(using = MemoryRef.Serializer.class)
 @JsonDeserialize(using = MemoryRef.Deserializer.class)
+@Stable(since = ApiVersions.V1_0_0)
 public final class MemoryRef implements Serializable {
     private static final long serialVersionUID = 1L;
 
-    public static final String TYPE_FIELD = "@type";
-    public static final String TYPE_VALUE = "memory_ref";
-    public static final String MEMORY_TYPE_FIELD = "memory_type";
-    public static final String PATH_FIELD = "path";
+    @Internal public static final String TYPE_FIELD = "@type";
+    @Internal public static final String TYPE_VALUE = "memory_ref";
+    @Internal public static final String MEMORY_TYPE_FIELD = "memory_type";
+    @Internal public static final String PATH_FIELD = "path";
 
     private final MemoryObject.MemoryType type;
 
@@ -103,6 +107,7 @@ public final class MemoryRef implements Serializable {
     }
 
     /** Serializes a {@link MemoryRef} to JSON. */
+    @Internal
     public static final class Serializer extends StdSerializer<MemoryRef> {
 
         public Serializer() {
@@ -121,6 +126,7 @@ public final class MemoryRef implements Serializable {
     }
 
     /** Deserializes a {@link MemoryRef} from JSON. */
+    @Internal
     public static final class Deserializer extends StdDeserializer<MemoryRef> {
 
         public Deserializer() {

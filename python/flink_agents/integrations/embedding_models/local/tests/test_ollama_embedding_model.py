@@ -22,7 +22,7 @@ import pytest
 
 from flink_agents.api.resource import Resource, ResourceType
 from flink_agents.api.resource_context import ResourceContext
-from flink_agents.e2e_tests.test_utils import pull_model
+from flink_agents.e2e_tests.test_utils import require_ollama_model
 from flink_agents.integrations.embedding_models.local.ollama_embedding_model import (
     OllamaEmbeddingModelConnection,
     OllamaEmbeddingModelSetup,
@@ -32,15 +32,10 @@ pytestmark = pytest.mark.integration
 
 test_model = os.environ.get("OLLAMA_EMBEDDING_MODEL", "all-minilm:22m")
 
-client = pull_model(test_model)
 
-
-@pytest.mark.skipif(
-    client is None,
-    reason="Ollama client is not available or test embedding model is missing",
-)
 def test_ollama_embedding_setup() -> None:
     """Test embedding functionality with OllamaEmbeddingModelSetup."""
+    require_ollama_model(test_model)
     connection = OllamaEmbeddingModelConnection(
         name="ollama_embed", base_url="http://localhost:11434"
     )

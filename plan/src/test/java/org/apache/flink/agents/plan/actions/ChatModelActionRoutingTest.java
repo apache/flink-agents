@@ -58,6 +58,8 @@ import org.apache.flink.agents.api.metrics.FlinkAgentsMetricGroup;
 import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceType;
+import org.apache.flink.agents.api.subagent.SubagentFuture;
+import org.apache.flink.agents.api.subagent.SubagentSetup;
 import org.apache.flink.agents.api.tools.Tool;
 import org.apache.flink.agents.api.tools.ToolResponse;
 import org.apache.flink.agents.api.utils.JacksonMapperFactory;
@@ -128,7 +130,7 @@ public class ChatModelActionRoutingTest {
         final List<List<ChatMessage>> structuredRequests = new ArrayList<>();
 
         FakeChatModel(Object... outcomes) {
-            super(new ResourceDescriptor("fake", Map.of()), null);
+            super(new ResourceDescriptor("fake", Map.of("connection", "test")), null);
             Collections.addAll(this.outcomes, outcomes);
         }
 
@@ -383,6 +385,18 @@ public class ChatModelActionRoutingTest {
         @Override
         public MemoryObject getSensoryMemory() {
             return sensoryMemory;
+        }
+
+        @Override
+        public DurableFuture<ChatResult> chat(ChatRequestEvent request) {
+            throw new UnsupportedOperationException("Chat is not supported by this test context.");
+        }
+
+        @Override
+        public SubagentFuture submitSubagent(
+                SubagentSetup setup, Object prompt, String sessionId, String callId) {
+            throw new UnsupportedOperationException(
+                    "Sub-agents are not supported by this test context.");
         }
 
         @Override

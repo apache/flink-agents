@@ -15,13 +15,7 @@
 #  See the License for the specific language governing permissions and
 # limitations under the License.
 #################################################################################
-"""Python actions for ``resources/yaml_cross_language_agent.yaml``.
-
-The YAML declares a Python Ollama chat model bound to a **Java**
-function tool (``calculateBMI`` on the Java cross-language agent).
-These actions route input to the math (Java-tool-equipped) or creative
-chat model and emit the model's final reply as an ``OutputEvent``.
-"""
+"""Python actions and BMI tool loaded by the Java YAML cross-language test."""
 
 from flink_agents.api.chat_message import ChatMessage, MessageRole
 from flink_agents.api.events.chat_event import ChatRequestEvent, ChatResponseEvent
@@ -30,7 +24,7 @@ from flink_agents.api.runner_context import RunnerContext
 
 
 def process_input(event: Event, ctx: RunnerContext) -> None:
-    """Route the input to math (Java tool) or creative chat model."""
+    """Route the input to math (Python tool) or creative chat model."""
     text = str(InputEvent.from_event(event).input)
     lower = text.lower()
     model_name = (

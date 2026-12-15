@@ -246,12 +246,13 @@ public class PythonResourceAdapterImpl implements PythonResourceAdapter, AutoClo
     public List<Document> fromPythonDocuments(List<PyObject> pythonDocuments) {
         List<Document> documents = new ArrayList<>();
         for (PyObject pythonDocument : pythonDocuments) {
-            Document document =
+            documents.add(
                     new Document(
-                            pythonDocument.getAttr("content").toString(),
+                            pythonDocument.getAttr("content", String.class),
                             (Map<String, Object>) pythonDocument.getAttr("metadata", Map.class),
-                            pythonDocument.getAttr("id").toString());
-            documents.add(document);
+                            pythonDocument.getAttr("id", String.class),
+                            null,
+                            pythonDocument.getAttr("score", Float.class)));
         }
         return documents;
     }

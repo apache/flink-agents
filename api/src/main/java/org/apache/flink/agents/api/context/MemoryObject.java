@@ -17,6 +17,9 @@
  */
 package org.apache.flink.agents.api.context;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Stable;
+
 import java.util.List;
 import java.util.Map;
 
@@ -26,6 +29,7 @@ import java.util.Map;
  * field which stores primitive data directly, while an indirect filed is a field which represents a
  * nested object.Fields can be accessed using an absolute or relative path.
  */
+@Stable(since = ApiVersions.V1_0_0)
 public interface MemoryObject {
     enum MemoryType {
         SENSORY,

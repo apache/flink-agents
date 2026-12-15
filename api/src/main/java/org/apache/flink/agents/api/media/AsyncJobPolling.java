@@ -18,8 +18,8 @@
 
 package org.apache.flink.agents.api.media;
 
+import org.apache.flink.agents.api.annotation.Internal;
 import org.apache.flink.agents.api.configuration.DurationUtils;
-import org.apache.flink.annotation.Internal;
 
 import javax.annotation.Nullable;
 

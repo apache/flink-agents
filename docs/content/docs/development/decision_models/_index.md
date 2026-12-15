@@ -31,6 +31,12 @@ it against an ordered scale. Use them for tasks such as ticket routing, content
 review, and quality checks. Your application supplies the questions and decides
 how to act on the answers.
 
+{{< hint info >}}
+The Java and Python decision model APIs are
+[experimental]({{< ref "docs/development/api-stability" >}}) as of 1.0.0.
+They can change in a minor or major release.
+{{< /hint >}}
+
 Configure a model through two named Resources:
 
 | Resource | Purpose | Settings |

@@ -18,6 +18,8 @@
 
 package org.apache.flink.agents.api.media;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
 import org.apache.flink.agents.api.chat.messages.MediaBlock;
 import org.apache.flink.agents.api.chat.messages.TextBlock;
 import org.apache.flink.agents.api.resource.ResourceContext;
@@ -33,6 +35,7 @@ import java.time.Duration;
  * <p>Implementations that back transcription with resumable cloud jobs also implement {@link
  * AsyncJobModel}{@code <TranscriptionRequest, MediaResult<TextBlock>>}.
  */
+@Experimental(since = ApiVersions.V1_0_0)
 public abstract class BaseTranscriptionModelSetup extends BaseMediaModelSetup {
     protected BaseTranscriptionModelSetup(
             ResourceDescriptor descriptor, @Nullable ResourceContext resourceContext) {

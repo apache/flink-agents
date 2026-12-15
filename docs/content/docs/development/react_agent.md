@@ -52,7 +52,7 @@ agents_env.add_resource(
     "my_ollama_connection",
     ResourceType.CHAT_MODEL_CONNECTION,
     ResourceDescriptor(
-        clazz=ResourceName.ChatModel.OLLAMA_CONNECTION, host="http://localhost:11434", request_timeout=120
+        clazz=ResourceName.ChatModel.OLLAMA_CONNECTION, host="http://localhost:11434", timeout=120
     ),
 )
 
@@ -76,7 +76,7 @@ agentsEnv.addResource(
         ResourceType.CHAT_MODEL_CONNECTION,
         ResourceDescriptor.Builder.newBuilder(ResourceName.ChatModel.OLLAMA_CONNECTION)
                 .addInitialArgument("host", "http://localhost:11434")
-                .addInitialArgument("request_timeout", 120)
+                .addInitialArgument("timeout", 120)
                 .build());
 
 // Define the chat model descriptor.

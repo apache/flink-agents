@@ -18,10 +18,10 @@
 """E2E tests for durable_execute() method in Flink execution environment."""
 
 import json
-import os
 import sysconfig
 from pathlib import Path
 
+import pytest
 from pyflink.common import Configuration, Encoder, WatermarkStrategy
 from pyflink.common.typeinfo import Types
 from pyflink.datastream import (
@@ -49,11 +49,34 @@ from flink_agents.e2e_tests.test_utils import check_result
 
 current_dir = Path(__file__).parent
 
-os.environ["PYTHONPATH"] = sysconfig.get_paths()["purelib"]
 
-
-def test_durable_execute_basic_flink(tmp_path: Path) -> None:
-    """Test basic synchronous durable_execute() functionality in Flink environment."""
+@pytest.mark.parametrize(
+    "scenarios",
+    [
+        pytest.param(
+            [
+                (ExecuteTestAgent, "basic"),
+                (ExecuteMultipleTestAgent, "multiple"),
+                (ExecuteWithKwargsTestAgent, "with_kwargs"),
+            ],
+            id="sync",
+        ),
+        pytest.param([(ExecuteWithAsyncTestAgent, "with_async")], id="async"),
+        pytest.param(
+            [(ExecuteWithAsyncExceptionTestAgent, "async_exception")],
+            id="async-exception",
+        ),
+        pytest.param(
+            [(ExecuteWithSyncExceptionTestAgent, "sync_exception")],
+            id="sync-exception",
+        ),
+    ],
+)
+def test_durable_execute_flink(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scenarios: list[tuple[type, str]]
+) -> None:
+    """Share a source and job for successful sync calls, with independent sinks."""
+    monkeypatch.setenv("PYTHONPATH", sysconfig.get_paths()["purelib"])
     config = Configuration()
     config.set_string("state.backend.type", "rocksdb")
     config.set_string("execution.checkpointing.interval", "1s")
@@ -76,289 +99,27 @@ def test_durable_execute_basic_flink(tmp_path: Path) -> None:
     )
 
     agents_env = AgentsExecutionEnvironment.get_execution_environment(env=env)
-    output_datastream = (
-        agents_env.from_datastream(
-            input=deserialize_datastream, key_selector=ExecuteTestKeySelector()
+    for agent, name in scenarios:
+        output = (
+            agents_env.from_datastream(
+                input=deserialize_datastream, key_selector=ExecuteTestKeySelector()
+            )
+            .apply(agent())
+            .to_datastream()
         )
-        .apply(ExecuteTestAgent())
-        .to_datastream()
-    )
-
-    result_dir = tmp_path / "results"
-    result_dir.mkdir(parents=True, exist_ok=True)
-
-    output_datastream.map(lambda x: json.dumps(x), Types.STRING()).add_sink(
-        StreamingFileSink.for_row_format(
-            base_path=str(result_dir.absolute()),
-            encoder=Encoder.simple_string_encoder(),
-        ).build()
-    )
+        output.map(json.dumps, Types.STRING()).add_sink(
+            StreamingFileSink.for_row_format(
+                base_path=str(tmp_path / name),
+                encoder=Encoder.simple_string_encoder(),
+            ).build()
+        )
 
     agents_env.execute()
-
-    check_result(
-        result_dir=result_dir,
-        ground_truth_dir=Path(
-            f"{current_dir}/../resources/ground_truth/test_execute_basic.txt"
-        ),
-    )
-
-
-def test_durable_execute_multiple_calls_flink(tmp_path: Path) -> None:
-    """Test multiple durable_execute() calls in Flink environment."""
-    config = Configuration()
-    config.set_string("state.backend.type", "rocksdb")
-    config.set_string("execution.checkpointing.interval", "1s")
-    config.set_string("restart-strategy.type", "disable")
-    env = StreamExecutionEnvironment.get_execution_environment(config)
-    env.set_runtime_mode(RuntimeExecutionMode.STREAMING)
-    env.set_parallelism(1)
-
-    input_datastream = env.from_source(
-        source=FileSource.for_record_stream_format(
-            StreamFormat.text_line_format(),
-            f"file:///{current_dir}/../resources/execute_test_input",
-        ).build(),
-        watermark_strategy=WatermarkStrategy.no_watermarks(),
-        source_name="execute_test_source",
-    )
-
-    deserialize_datastream = input_datastream.map(
-        lambda x: ExecuteTestData.model_validate_json(x)
-    )
-
-    agents_env = AgentsExecutionEnvironment.get_execution_environment(env=env)
-    output_datastream = (
-        agents_env.from_datastream(
-            input=deserialize_datastream, key_selector=ExecuteTestKeySelector()
+    for _, name in scenarios:
+        check_result(
+            result_dir=tmp_path / name,
+            ground_truth_dir=current_dir.parent
+            / "resources"
+            / "ground_truth"
+            / f"test_execute_{name}.txt",
         )
-        .apply(ExecuteMultipleTestAgent())
-        .to_datastream()
-    )
-
-    result_dir = tmp_path / "results"
-    result_dir.mkdir(parents=True, exist_ok=True)
-
-    output_datastream.map(lambda x: json.dumps(x), Types.STRING()).add_sink(
-        StreamingFileSink.for_row_format(
-            base_path=str(result_dir.absolute()),
-            encoder=Encoder.simple_string_encoder(),
-        ).build()
-    )
-
-    agents_env.execute()
-
-    check_result(
-        result_dir=result_dir,
-        ground_truth_dir=Path(
-            f"{current_dir}/../resources/ground_truth/test_execute_multiple.txt"
-        ),
-    )
-
-
-def test_durable_execute_with_async_flink(tmp_path: Path) -> None:
-    """Test durable_execute() and durable_execute_async() in Flink environment."""
-    config = Configuration()
-    config.set_string("state.backend.type", "rocksdb")
-    config.set_string("execution.checkpointing.interval", "1s")
-    config.set_string("restart-strategy.type", "disable")
-    env = StreamExecutionEnvironment.get_execution_environment(config)
-    env.set_runtime_mode(RuntimeExecutionMode.STREAMING)
-    env.set_parallelism(1)
-
-    input_datastream = env.from_source(
-        source=FileSource.for_record_stream_format(
-            StreamFormat.text_line_format(),
-            f"file:///{current_dir}/../resources/execute_test_input",
-        ).build(),
-        watermark_strategy=WatermarkStrategy.no_watermarks(),
-        source_name="execute_test_source",
-    )
-
-    deserialize_datastream = input_datastream.map(
-        lambda x: ExecuteTestData.model_validate_json(x)
-    )
-
-    agents_env = AgentsExecutionEnvironment.get_execution_environment(env=env)
-    output_datastream = (
-        agents_env.from_datastream(
-            input=deserialize_datastream, key_selector=ExecuteTestKeySelector()
-        )
-        .apply(ExecuteWithAsyncTestAgent())
-        .to_datastream()
-    )
-
-    result_dir = tmp_path / "results"
-    result_dir.mkdir(parents=True, exist_ok=True)
-
-    output_datastream.map(lambda x: json.dumps(x), Types.STRING()).add_sink(
-        StreamingFileSink.for_row_format(
-            base_path=str(result_dir.absolute()),
-            encoder=Encoder.simple_string_encoder(),
-        ).build()
-    )
-
-    agents_env.execute()
-
-    check_result(
-        result_dir=result_dir,
-        ground_truth_dir=Path(
-            f"{current_dir}/../resources/ground_truth/test_execute_with_async.txt"
-        ),
-    )
-
-
-def test_durable_execute_async_exception_flink(tmp_path: Path) -> None:
-    """Test durable_execute_async() exception handling in Flink environment."""
-    config = Configuration()
-    config.set_string("state.backend.type", "rocksdb")
-    config.set_string("execution.checkpointing.interval", "1s")
-    config.set_string("restart-strategy.type", "disable")
-    env = StreamExecutionEnvironment.get_execution_environment(config)
-    env.set_runtime_mode(RuntimeExecutionMode.STREAMING)
-    env.set_parallelism(1)
-
-    input_datastream = env.from_source(
-        source=FileSource.for_record_stream_format(
-            StreamFormat.text_line_format(),
-            f"file:///{current_dir}/../resources/execute_test_input",
-        ).build(),
-        watermark_strategy=WatermarkStrategy.no_watermarks(),
-        source_name="execute_test_source",
-    )
-
-    deserialize_datastream = input_datastream.map(
-        lambda x: ExecuteTestData.model_validate_json(x)
-    )
-
-    agents_env = AgentsExecutionEnvironment.get_execution_environment(env=env)
-    output_datastream = (
-        agents_env.from_datastream(
-            input=deserialize_datastream, key_selector=ExecuteTestKeySelector()
-        )
-        .apply(ExecuteWithAsyncExceptionTestAgent())
-        .to_datastream()
-    )
-
-    result_dir = tmp_path / "results"
-    result_dir.mkdir(parents=True, exist_ok=True)
-
-    output_datastream.map(lambda x: json.dumps(x), Types.STRING()).add_sink(
-        StreamingFileSink.for_row_format(
-            base_path=str(result_dir.absolute()),
-            encoder=Encoder.simple_string_encoder(),
-        ).build()
-    )
-
-    agents_env.execute()
-
-    check_result(
-        result_dir=result_dir,
-        ground_truth_dir=Path(
-            f"{current_dir}/../resources/ground_truth/test_execute_async_exception.txt"
-        ),
-    )
-
-
-def test_durable_execute_sync_exception_flink(tmp_path: Path) -> None:
-    """Test synchronous durable_execute() exception handling in Flink environment."""
-    config = Configuration()
-    config.set_string("state.backend.type", "rocksdb")
-    config.set_string("execution.checkpointing.interval", "1s")
-    config.set_string("restart-strategy.type", "disable")
-    env = StreamExecutionEnvironment.get_execution_environment(config)
-    env.set_runtime_mode(RuntimeExecutionMode.STREAMING)
-    env.set_parallelism(1)
-
-    input_datastream = env.from_source(
-        source=FileSource.for_record_stream_format(
-            StreamFormat.text_line_format(),
-            f"file:///{current_dir}/../resources/execute_test_input",
-        ).build(),
-        watermark_strategy=WatermarkStrategy.no_watermarks(),
-        source_name="execute_test_source",
-    )
-
-    deserialize_datastream = input_datastream.map(
-        lambda x: ExecuteTestData.model_validate_json(x)
-    )
-
-    agents_env = AgentsExecutionEnvironment.get_execution_environment(env=env)
-    output_datastream = (
-        agents_env.from_datastream(
-            input=deserialize_datastream, key_selector=ExecuteTestKeySelector()
-        )
-        .apply(ExecuteWithSyncExceptionTestAgent())
-        .to_datastream()
-    )
-
-    result_dir = tmp_path / "results"
-    result_dir.mkdir(parents=True, exist_ok=True)
-
-    output_datastream.map(lambda x: json.dumps(x), Types.STRING()).add_sink(
-        StreamingFileSink.for_row_format(
-            base_path=str(result_dir.absolute()),
-            encoder=Encoder.simple_string_encoder(),
-        ).build()
-    )
-
-    agents_env.execute()
-
-    check_result(
-        result_dir=result_dir,
-        ground_truth_dir=Path(
-            f"{current_dir}/../resources/ground_truth/test_execute_sync_exception.txt"
-        ),
-    )
-
-
-def test_durable_execute_with_kwargs_flink(tmp_path: Path) -> None:
-    """Test durable_execute() with keyword arguments in Flink environment."""
-    config = Configuration()
-    config.set_string("state.backend.type", "rocksdb")
-    config.set_string("execution.checkpointing.interval", "1s")
-    config.set_string("restart-strategy.type", "disable")
-    env = StreamExecutionEnvironment.get_execution_environment(config)
-    env.set_runtime_mode(RuntimeExecutionMode.STREAMING)
-    env.set_parallelism(1)
-
-    input_datastream = env.from_source(
-        source=FileSource.for_record_stream_format(
-            StreamFormat.text_line_format(),
-            f"file:///{current_dir}/../resources/execute_test_input",
-        ).build(),
-        watermark_strategy=WatermarkStrategy.no_watermarks(),
-        source_name="execute_test_source",
-    )
-
-    deserialize_datastream = input_datastream.map(
-        lambda x: ExecuteTestData.model_validate_json(x)
-    )
-
-    agents_env = AgentsExecutionEnvironment.get_execution_environment(env=env)
-    output_datastream = (
-        agents_env.from_datastream(
-            input=deserialize_datastream, key_selector=ExecuteTestKeySelector()
-        )
-        .apply(ExecuteWithKwargsTestAgent())
-        .to_datastream()
-    )
-
-    result_dir = tmp_path / "results"
-    result_dir.mkdir(parents=True, exist_ok=True)
-
-    output_datastream.map(lambda x: json.dumps(x), Types.STRING()).add_sink(
-        StreamingFileSink.for_row_format(
-            base_path=str(result_dir.absolute()),
-            encoder=Encoder.simple_string_encoder(),
-        ).build()
-    )
-
-    agents_env.execute()
-
-    check_result(
-        result_dir=result_dir,
-        ground_truth_dir=Path(
-            f"{current_dir}/../resources/ground_truth/test_execute_with_kwargs.txt"
-        ),
-    )

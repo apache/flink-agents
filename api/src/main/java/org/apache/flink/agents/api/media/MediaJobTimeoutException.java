@@ -18,12 +18,16 @@
 
 package org.apache.flink.agents.api.media;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
+
 import javax.annotation.Nullable;
 
 import java.time.Duration;
 import java.util.Objects;
 
 /** The polling budget for wait elapsed before a terminal status was observed. */
+@Experimental(since = ApiVersions.V1_0_0)
 public final class MediaJobTimeoutException extends MediaJobException {
     private final Duration timeout;
 

@@ -18,6 +18,8 @@
 
 package org.apache.flink.agents.integrations.chatmodels.ollama;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Stable;
 import org.apache.flink.agents.api.configuration.NumericRange;
 import org.apache.flink.agents.api.configuration.ResourceConfiguration;
 import org.apache.flink.agents.api.configuration.ResourceOption;
@@ -26,6 +28,7 @@ import org.apache.flink.agents.api.resource.ResourceName;
 import java.util.Map;
 
 /** Initialization parameters for {@link OllamaChatModelConnection}. */
+@Stable(since = ApiVersions.V1_0_0)
 public final class OllamaConnectionConfiguration extends ResourceConfiguration {
     public static final String RESOURCE_NAME = ResourceName.ChatModel.OLLAMA_CONNECTION;
 
@@ -35,8 +38,8 @@ public final class OllamaConnectionConfiguration extends ResourceConfiguration {
                     .description("Base URL of the Ollama server.")
                     .build();
 
-    public static final ResourceOption<Long> REQUEST_TIMEOUT =
-            ResourceOption.builder("request_timeout", Long.class)
+    public static final ResourceOption<Long> TIMEOUT =
+            ResourceOption.builder("timeout", Long.class)
                     .defaultValue(60L)
                     .constraint(NumericRange.greaterThan(0L))
                     .description("Request timeout in seconds.")

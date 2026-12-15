@@ -209,12 +209,6 @@ def test_model_field_roundtrip() -> None:
     assert restored.model == "test-model"
 
 
-def test_default_model_when_omitted() -> None:
-    """Verify per-integration default applies when `model` is omitted from __init__."""
-    setup = DashScopeChatModelSetup(connection="conn")
-    assert setup.model == DEFAULT_MODEL
-
-
 @pytest.mark.parametrize(
     ("api_type", "model"), [("text", test_model), ("multimodal", "qwen3-vl-plus")]
 )

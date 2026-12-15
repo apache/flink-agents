@@ -151,6 +151,10 @@ class ResourceConfiguration:
         """Build the concrete configuration from Resource initialization arguments."""
         return cls(arguments)
 
+    def _as_arguments(self) -> dict[str, Any]:
+        """Return parsed values, including defaults, keyed by resource option name."""
+        return {option.get_key(): value for option, value in self._values.items()}
+
     def get(self, option: ResourceOption[T]) -> T | None:
         """Return the parsed value for an option declared on this configuration."""
         if option not in self._values:

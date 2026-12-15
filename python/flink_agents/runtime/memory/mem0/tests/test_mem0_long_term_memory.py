@@ -32,6 +32,7 @@ from flink_agents.api.resource import ResourceType
 from flink_agents.api.runner_context import RunnerContext
 from flink_agents.api.vector_stores.vector_store import (
     CollectionManageableVectorStore,
+    Document,
 )
 from flink_agents.integrations.vector_stores.chroma.chroma_vector_store import (
     ChromaVectorStore,
@@ -183,6 +184,64 @@ def ltm(mock_ctx):
     # action would have switched to.
     mem0_ltm.switch_context("test_key", observation_id="test-action")
     return mem0_ltm
+
+
+def test_search_threshold_uses_the_vector_query_score(ltm) -> None:
+    memory = ltm.get_memory_set(name="scored_hits")
+    driver = ltm._mem0_instance.vector_store
+    exact = ltm._mem0_instance.embedding_model.embed("query", "search")
+    far = exact.copy()
+    far[:3] = [coordinate + 1 for coordinate in exact[:3]]
+    scope = {
+        "user_id": ltm.job_id,
+        "agent_id": memory.partition_key,
+        "run_id": memory.name,
+    }
+    driver.insert(
+        [exact, far],
+        [dict(scope, data="near"), dict(scope, data="far")],
+        ["near", "far"],
+    )
+
+    hits = driver.search("query", exact, limit=2, filters=scope)
+    assert [hit.score for hit in hits] == pytest.approx([1.0, 0.25])
+    assert [hit.id for hit in memory.search("query", limit=2, threshold=0.5)] == [
+        "near"
+    ]
+
+
+@pytest.mark.parametrize("missing", [None, float("inf"), float("nan")])
+def test_mem0_threshold_on_connector_scores(ltm, monkeypatch, missing) -> None:
+    memory = ltm.get_memory_set(name="signed_hits")
+    adapter = ltm._mem0_instance.vector_store
+    docs = [
+        Document(id="zero", content="zero", score=0.0),
+        Document(id="negative", content="negative", score=-0.5),
+    ]
+    # A custom connector can return a Document with an unvalidated score.
+    docs.append(
+        Document(id="unknown", content="unknown").model_copy(update={"score": missing})
+    )
+    monkeypatch.setattr(
+        type(adapter._vs), "_query_embedding", lambda self, **kwargs: docs
+    )
+
+    assert [item.id for item in memory.search("query", limit=3)] == [
+        "zero",
+        "negative",
+        "unknown",
+    ]
+    with pytest.raises((TypeError, ValueError)):
+        memory.search("query", limit=3, threshold=0.0)
+
+    docs.pop()
+    assert [item.id for item in memory.search("query", limit=2, threshold=-0.5)] == [
+        "zero",
+        "negative",
+    ]
+    assert [item.id for item in memory.search("query", limit=2, threshold=0.0)] == [
+        "zero"
+    ]
 
 
 def test_get_memory_set(ltm) -> None:

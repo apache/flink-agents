@@ -58,6 +58,7 @@ public class PythonEmbeddingModelSetupTest {
     @BeforeEach
     void setUp() throws Exception {
         mocks = MockitoAnnotations.openMocks(this);
+        when(mockDescriptor.getInitialArguments()).thenReturn(Map.of("connection", "test"));
         pythonEmbeddingModelSetup =
                 new PythonEmbeddingModelSetup(
                         mockAdapter, mockEmbeddingModelSetup, mockDescriptor, mockGetResource);

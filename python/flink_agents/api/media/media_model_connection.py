@@ -22,9 +22,12 @@ from abc import ABC
 from pydantic import ConfigDict
 from typing_extensions import override
 
+from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.resource import Resource, ResourceType
+from flink_agents.api.stability import experimental
 
 
+@experimental(since=V1_0_0)
 class BaseMediaModelConnection(Resource, ABC):
     """Shared media model connection resource.
 

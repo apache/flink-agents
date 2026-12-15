@@ -94,7 +94,11 @@ class OllamaEmbeddingModelConnectionTest {
                 connection = new OllamaEmbeddingModelConnection(buildDescriptor(), dummyResource);
             }
         }
-        DummySetup setup = new DummySetup(buildDescriptor(), dummyResource);
+        DummySetup setup =
+                new DummySetup(
+                        new ResourceDescriptor(
+                                DummySetup.class.getName(), Map.of("connection", "ollama")),
+                        dummyResource);
         setup.open();
         assertNotNull(setup.getConnection());
     }

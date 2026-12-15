@@ -48,7 +48,6 @@ from flink_agents.api.prompts.prompt import Prompt
 from flink_agents.api.resource import ResourceDescriptor, ResourceName, ResourceType
 from flink_agents.api.runner_context import RunnerContext
 from flink_agents.api.skills import Skills
-from flink_agents.e2e_tests.e2e_tests_integration.react_agent_test import MyKeySelector
 
 current_dir = Path(__file__).parent
 
@@ -314,7 +313,7 @@ def test_react_agent_with_skills(tmp_path: Path) -> None:
     schema = (Schema.new_builder().column("result", DataTypes.INT())).build()
 
     output_table = (
-        env.from_table(input=table, key_selector=MyKeySelector())
+        env.from_table(input=table, key_selector=lambda row: row[0])
         .apply(agent)
         .to_table(schema=schema, output_type=output_type)
     )

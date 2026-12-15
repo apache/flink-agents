@@ -101,7 +101,7 @@ class ResourceConfigurationTest {
                 .isThrownBy(() -> new Options(Map.of()))
                 .withMessageContaining("host");
         assertThatIllegalArgumentException()
-                .isThrownBy(() -> new Options(Map.of("typo", 3)))
+                .isThrownBy(() -> new Options(Map.of("host", "demo", "typo", 3)))
                 .withMessageContaining("typo");
         Map<String, Object> args = new HashMap<>(Map.of("host", "demo"));
         for (Object value :

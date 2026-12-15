@@ -18,6 +18,8 @@
 
 package org.apache.flink.agents.api.media;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
 import org.apache.flink.agents.api.chat.messages.MediaBlock;
 
 import java.util.Collections;
@@ -31,6 +33,7 @@ import java.util.Objects;
  * <p>Callers should not mutate model parameter collections during execution; implementations create
  * a new map when merging defaults or modifying parameters for a call.
  */
+@Experimental(since = ApiVersions.V1_0_0)
 public final class TranscriptionRequest {
     private final MediaBlock audio;
     private final Map<String, Object> modelParameters;

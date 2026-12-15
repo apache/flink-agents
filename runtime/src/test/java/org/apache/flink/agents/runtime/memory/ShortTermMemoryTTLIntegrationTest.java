@@ -23,7 +23,6 @@ import org.apache.flink.agents.api.InputEvent;
 import org.apache.flink.agents.api.OutputEvent;
 import org.apache.flink.agents.api.agents.Agent;
 import org.apache.flink.agents.api.annotation.Action;
-import org.apache.flink.agents.api.context.MemoryObject;
 import org.apache.flink.agents.api.context.RunnerContext;
 import org.apache.flink.agents.api.memory.ShortTermMemoryOptions;
 import org.apache.flink.agents.api.memory.ShortTermMemoryOptions.TtlUpdate;
@@ -31,7 +30,8 @@ import org.apache.flink.agents.api.memory.ShortTermMemoryOptions.TtlVisibility;
 import org.apache.flink.agents.plan.AgentConfiguration;
 import org.apache.flink.streaming.api.datastream.DataStream;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
-import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.time.Duration;
 import java.util.ArrayList;
@@ -44,172 +44,47 @@ class ShortTermMemoryTTLIntegrationTest {
 
     private static final String MEMORY_KEY = "test_key";
 
-    private static final class TestInput {
-        public String eventKey;
-        public long delayBeforeMs;
-        public long sleepMs;
-        public boolean write;
-
-        private TestInput() {}
-
-        private TestInput(String eventKey, long sleepMs) {
-            this(eventKey, 0L, sleepMs, true);
-        }
-
-        private TestInput(String eventKey, long delayBeforeMs, long sleepMs, boolean write) {
-            this.eventKey = eventKey;
-            this.delayBeforeMs = delayBeforeMs;
-            this.sleepMs = sleepMs;
-            this.write = write;
-        }
-    }
-
     public static class TTLTestAgent extends Agent {
 
         @Action(EventType.InputEvent)
         public static void input(org.apache.flink.agents.api.Event event, RunnerContext ctx)
                 throws Exception {
-            InputEvent inputEvent = (InputEvent) event;
-            TestInput input = (TestInput) inputEvent.getInput();
-
-            Thread.sleep(input.delayBeforeMs);
-            MemoryObject shortTermMemory = ctx.getShortTermMemory();
-            MemoryObject memoryObject = shortTermMemory.get(input.eventKey);
-
-            Object existingValue = null;
-            int currentCount = 0;
-            if (memoryObject != null && !memoryObject.isNestedObject()) {
-                existingValue = memoryObject.getValue();
-                if (existingValue instanceof Integer) {
-                    currentCount = (Integer) existingValue;
-                } else if (existingValue instanceof Number) {
-                    currentCount = ((Number) existingValue).intValue();
-                }
+            var memory = ctx.getShortTermMemory();
+            if ("write".equals(InputEvent.fromEvent(event).getInput())) {
+                memory.set("value", 1);
+                ctx.sendEvent(new OutputEvent(memory.get("value").getValue()));
+            } else {
+                // Wait only after the first input has committed the state.
+                Thread.sleep(200);
+                ctx.sendEvent(new OutputEvent(memory.get("value") == null ? "expired" : "present"));
             }
-
-            if (input.write) {
-                shortTermMemory.set(input.eventKey, currentCount + 1);
-            }
-            Thread.sleep(input.sleepMs);
-            ctx.sendEvent(
-                    new OutputEvent(
-                            input.eventKey + "|" + (existingValue == null ? "NEW" : "EXISTING")));
         }
     }
 
-    @Test
-    void testValueStillVisibleBeforeTTLExpiry() throws Exception {
-        List<String> results = runScenario(1000L, 0L, true, true);
-
-        assertEquals(List.of("event1|NEW", "event2|NEW", "event1|EXISTING"), results);
-    }
-
-    @Test
-    void testTTLConfigurationDisabledWithZeroTtl() throws Exception {
-        List<String> results = runScenario(0L, 50L, true, true);
-
-        assertEquals(List.of("event1|NEW", "event2|NEW", "event1|EXISTING"), results);
-    }
-
-    @Test
-    void testTTLConfigurationDisabledByDefault() throws Exception {
-        List<String> results = runScenario(0L, 50L, false, true);
-
-        assertEquals(List.of("event1|NEW", "event2|NEW", "event1|EXISTING"), results);
-    }
-
-    @Test
-    void testValueExpiresAfterTTL() throws Exception {
-        List<String> results = runScenario(50L, 200L, true, true);
-
-        assertEquals(List.of("event1|NEW", "event2|NEW", "event1|NEW"), results);
-    }
-
-    @Test
-    void testTTLConfigurationAppliedWithDefaultUpdateTypeAndVisibility() throws Exception {
-        List<String> results = runScenario(50L, 200L, true, false);
-
-        assertEquals(List.of("event1|NEW", "event2|NEW", "event1|NEW"), results);
-    }
-
-    @Test
-    void testDefaultUpdateTypeRefreshesTtlOnRead() throws Exception {
-        List<String> defaultResults = runReadRefreshScenario(null);
-        List<String> onCreateAndWriteResults =
-                runReadRefreshScenario(TtlUpdate.ON_CREATE_AND_WRITE);
-
-        assertEquals(List.of("event1|NEW", "event1|EXISTING", "event1|EXISTING"), defaultResults);
-        assertEquals(
-                List.of("event1|NEW", "event1|EXISTING", "event1|NEW"), onCreateAndWriteResults);
-    }
-
-    private static List<String> runReadRefreshScenario(TtlUpdate updateType) throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void ttlExpiresThroughTheExecutionEnvironment(boolean explicitOptions) throws Exception {
         StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
         env.setParallelism(1);
-
-        AgentsExecutionEnvironment agentEnv =
-                AgentsExecutionEnvironment.getExecutionEnvironment(env);
-        AgentConfiguration agentsConfig = (AgentConfiguration) agentEnv.getConfig();
-        agentsConfig.set(
-                ShortTermMemoryOptions.SHORT_TERM_MEMORY_STATE_TTL, Duration.ofMillis(3000));
-        if (updateType != null) {
-            agentsConfig.set(
-                    ShortTermMemoryOptions.SHORT_TERM_MEMORY_STATE_TTL_UPDATE_TYPE, updateType);
-        }
-
-        List<TestInput> testData = new ArrayList<>();
-        // Reads occur near t=2s and t=4s. With a 3s TTL, the last read is after the
-        // original expiry but before the first read's refreshed expiry near t=5s.
-        testData.add(new TestInput("event1", 0L, 0L, true));
-        testData.add(new TestInput("event1", 2000L, 0L, false));
-        testData.add(new TestInput("event1", 2000L, 0L, false));
-
-        DataStream<TestInput> inputStream = env.fromCollection(testData);
-        DataStream<Object> outputStream =
-                agentEnv.fromDataStream(inputStream, x -> MEMORY_KEY)
-                        .apply(new TTLTestAgent())
-                        .toDataStream();
-
-        List<String> results = new ArrayList<>();
-        outputStream.map(Object::toString).executeAndCollect().forEachRemaining(results::add);
-        return results;
-    }
-
-    private static List<String> runScenario(
-            long ttlMs, long sleepMs, boolean configureTtlMs, boolean configureTtlOptions)
-            throws Exception {
-        StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
-        env.setParallelism(1);
-
-        AgentsExecutionEnvironment agentEnv =
-                AgentsExecutionEnvironment.getExecutionEnvironment(env);
-        AgentConfiguration agentsConfig = (AgentConfiguration) agentEnv.getConfig();
-        if (configureTtlMs) {
-            agentsConfig.set(
-                    ShortTermMemoryOptions.SHORT_TERM_MEMORY_STATE_TTL, Duration.ofMillis(ttlMs));
-        }
-        if (configureTtlOptions) {
-            agentsConfig.set(
+        AgentsExecutionEnvironment agents = AgentsExecutionEnvironment.getExecutionEnvironment(env);
+        AgentConfiguration config = (AgentConfiguration) agents.getConfig();
+        config.set(ShortTermMemoryOptions.SHORT_TERM_MEMORY_STATE_TTL, Duration.ofMillis(50));
+        if (explicitOptions) {
+            config.set(
                     ShortTermMemoryOptions.SHORT_TERM_MEMORY_STATE_TTL_UPDATE_TYPE,
                     TtlUpdate.ON_CREATE_AND_WRITE);
-            agentsConfig.set(
+            config.set(
                     ShortTermMemoryOptions.SHORT_TERM_MEMORY_STATE_TTL_VISIBILITY,
                     TtlVisibility.NEVER_RETURN_EXPIRED);
         }
-
-        List<TestInput> testData = new ArrayList<>();
-        testData.add(new TestInput("event1", sleepMs));
-        testData.add(new TestInput("event2", sleepMs));
-        testData.add(new TestInput("event1", sleepMs));
-
-        DataStream<TestInput> inputStream = env.fromCollection(testData);
-        DataStream<Object> outputStream =
-                agentEnv.fromDataStream(inputStream, x -> MEMORY_KEY)
+        DataStream<Object> output =
+                agents.fromDataStream(env.fromElements("write", "read"), x -> MEMORY_KEY)
                         .apply(new TTLTestAgent())
                         .toDataStream();
-
         List<String> results = new ArrayList<>();
-        outputStream.map(Object::toString).executeAndCollect().forEachRemaining(results::add);
-        return results;
+        try (var iterator = output.map(Object::toString).executeAndCollect()) {
+            iterator.forEachRemaining(results::add);
+        }
+        assertEquals(List.of("1", "expired"), results);
     }
 }

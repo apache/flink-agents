@@ -28,7 +28,6 @@ from flink_agents.api.chat_message import ChatMessage, MessageRole
 from flink_agents.api.resource import Resource, ResourceType
 from flink_agents.api.resource_context import ResourceContext
 from flink_agents.integrations.chat_models.openai.openai_chat_model import (
-    DEFAULT_OPENAI_MODEL,
     MAX_OPENAI_RETRIES,
     MAX_OPENAI_TIMEOUT_SECONDS,
     OpenAIChatModelConnection,
@@ -114,12 +113,6 @@ def test_model_field_roundtrip() -> None:
     setup = OpenAIChatModelSetup(connection="conn", model="test-model")
     restored = OpenAIChatModelSetup.model_validate(setup.model_dump())
     assert restored.model == "test-model"
-
-
-def test_default_model_when_omitted() -> None:
-    """Verify per-integration default applies when `model` is omitted from __init__."""
-    setup = OpenAIChatModelSetup(connection="conn")
-    assert setup.model == DEFAULT_OPENAI_MODEL
 
 
 def test_connection_default_timeout_and_max_retries() -> None:

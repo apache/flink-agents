@@ -141,9 +141,10 @@ class JavaChatModelSetup(BaseChatModelSetup):
             j_resource_adapter: The Java resource adapter for method invocation
             **kwargs: Additional keyword arguments
         """
-        connection = kwargs.pop("connection", "")
+        if "connection" not in kwargs:
+            kwargs["connection"] = j_resource.getConnectionName()
         kwargs["model"] = j_resource.getModel()
-        super().__init__(connection=connection, **kwargs)
+        super().__init__(**kwargs)
 
         self._j_resource = j_resource
         self._j_resource_adapter = j_resource_adapter

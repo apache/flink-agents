@@ -48,10 +48,8 @@ public class Document {
     private @Nullable float[] embedding;
 
     /**
-     * Similarity / distance score for this document against a query. Populated by vector search
-     * results; {@code null} for documents returned from non-query operations (e.g. {@code get}) or
-     * from stores that do not surface scores. Semantics (distance vs. similarity, metric) are
-     * implementation-specific — each vector store documents its own.
+     * Relevance within this query. Higher scores indicate closer matches. The scale depends on the
+     * store and metric. Null for ordinary reads and hits without a usable score.
      */
     private @Nullable Float score;
 
@@ -75,7 +73,7 @@ public class Document {
         this.metadata = metadata;
         this.id = id;
         this.embedding = embedding;
-        this.score = score;
+        this.score = SearchScoreConversions.finiteScore(score);
     }
 
     public String getContent() {
@@ -105,7 +103,7 @@ public class Document {
     }
 
     public void setScore(@Nullable Float score) {
-        this.score = score;
+        this.score = SearchScoreConversions.finiteScore(score);
     }
 
     @Override

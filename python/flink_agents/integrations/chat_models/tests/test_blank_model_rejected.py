@@ -80,17 +80,12 @@ def test_omitted_model_uses_the_default(provider: str) -> None:
 
 
 @pytest.mark.parametrize("provider", list(DEFAULT_MODELS))
-def test_null_model_uses_the_default(provider: str) -> None:
-    """Explicit null resolves to the same default as omission."""
+def test_resolved_default_and_override_reach_connection(provider: str) -> None:
+    """Setup defaults and per-call models follow the actual chat delegation path."""
     setup = SETUPS[provider](connection="conn", model=None)
     assert setup.model == DEFAULT_MODELS[provider]
     assert setup.model_kwargs["model"] == DEFAULT_MODELS[provider]
 
-
-@pytest.mark.parametrize("provider", list(DEFAULT_MODELS))
-def test_resolved_default_and_override_reach_connection(provider: str) -> None:
-    """Setup defaults and per-call models follow the actual chat delegation path."""
-    setup = SETUPS[provider](connection="conn", model=None)
     connection = Mock()
     setup._resolved_connection = connection
     messages = [ChatMessage.user("hello")]

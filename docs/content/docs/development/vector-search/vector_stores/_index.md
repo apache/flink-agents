@@ -148,7 +148,7 @@ The `VectorStoreQueryResult` contains:
   - **metadata**: Associated metadata (source, category, timestamp, etc.)
   - **id**: Unique identifier of the document (if available)
   - **embedding**: The pre-computed embedding vector (if available)
-  - **score**: Similarity / distance score against the query (only populated by query results; `null` for non-query operations such as `get`). Semantics — distance vs. similarity, metric — are implementation-specific; consult each store's documentation.
+  - **score**: Relevance within this query. Higher is better. Zero and negative scores are valid. The scale depends on the backend and metric. The score is `null` (`None` in Python) for ordinary reads and unscored hits.
 
 {{< tabs "Query Results" >}}
 
