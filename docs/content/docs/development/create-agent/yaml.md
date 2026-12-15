@@ -116,6 +116,36 @@ agents:
 |-------|----------|-------------|
 | `name` | Required | Agent name. Must be unique across the environment. Used to apply the agent by name later. |
 | `description` | Optional | Free-form description of what the agent does. Not surfaced at runtime. |
+| `operator` | Optional | [Operator settings](#operator-settings) for this Agent in a Flink job. |
+
+#### Operator settings
+
+A [stable UID]({{< ref "docs/development/integrate_with_flink#stable-operator-uid" >}})
+identifies an operator within a Flink job. Flink uses it to match the operator
+to its saved state when the job topology changes.
+
+[AgentPlan updates]({{< ref "docs/operations/deployment#update-an-agentplan" >}})
+use this UID to address the running operator. To enable updates, add the
+following block alongside `actions` in the Agent definition.
+
+```yaml
+operator:
+  uid: review-operator
+  plan_updates_enabled: true
+```
+
+| Field | Default | Description |
+|-------|---------|-------------|
+| `uid` | Unset | Stable operator identifier. Must be non-blank and unique within the job. |
+| `plan_updates_enabled` | `false` | Enables external AgentPlan updates. Set `uid` when enabling this option. |
+
+The [environment that loads the YAML](#loading-and-running) uses these
+defaults when you apply the registered Agent by name or by instance. For
+example, `.apply("review_analysis_agent")` uses `review-operator` as the UID.
+Reusing the instance in another environment does not transfer the settings.
+A UID passed to `apply` overrides the YAML UID for that operator. It leaves
+the update setting unchanged.
+The settings stay outside the AgentPlan and cannot be changed by a plan update.
 
 #### Resources
 

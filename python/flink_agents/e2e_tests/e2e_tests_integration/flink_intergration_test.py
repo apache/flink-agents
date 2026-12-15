@@ -22,6 +22,7 @@ from collections import Counter
 from pathlib import Path
 
 import pytest
+from py4j.protocol import Py4JJavaError
 from pyflink.common import Configuration, Encoder, Row, WatermarkStrategy
 from pyflink.common.typeinfo import BasicTypeInfo, ExternalTypeInfo, RowTypeInfo, Types
 from pyflink.datastream import (
@@ -37,7 +38,11 @@ from pyflink.table import DataTypes, Schema, StreamTableEnvironment, TableDescri
 from pyflink.table.types import DataType
 
 from flink_agents.api.core_options import AgentConfigOptions
-from flink_agents.api.execution_environment import AgentsExecutionEnvironment
+from flink_agents.api.execution_environment import (
+    AgentBuilder,
+    AgentsExecutionEnvironment,
+)
+from flink_agents.api.version_compatibility import flink_version_manager
 from flink_agents.e2e_tests.e2e_tests_integration.flink_integration_agent import (
     DataStreamAgent,
     DataStreamToTableAgent,
@@ -53,6 +58,45 @@ current_dir = Path(__file__).parent
 os.environ["PYTHONPATH"] = (
     f"{current_dir.parent.parent.parent}:{sysconfig.get_paths()['purelib']}"
 )
+
+
+@pytest.mark.skipif(
+    not flink_version_manager.ge("2.5"),
+    reason="Requires external operator coordination.",
+)
+def test_plan_updates_use_operator_settings(tmp_path: Path) -> None:
+    env = StreamExecutionEnvironment.get_execution_environment()
+    agents = AgentsExecutionEnvironment.get_execution_environment(env)
+    path = tmp_path / "agent.yaml"
+    path.write_text(
+        "agents:\n  - name: echo\n"
+        "    operator: {uid: yaml-uid, plan_updates_enabled: true}\n"
+        "    actions:\n      - name: emit\n"
+        f"        function: {ScalarOutputAgent.__module__}:ScalarOutputAgent.emit\n"
+        "        trigger_conditions: [input]\n"
+    )
+    agents.load_yaml(path)
+    source = env.from_collection([{"value": "hello"}])
+
+    def builder() -> AgentBuilder:
+        return agents.from_datastream(source, key_selector=lambda _: "key")
+
+    disabled = (
+        builder()
+        .apply(ScalarOutputAgent(), uid="disabled")
+        .to_datastream(Types.STRING())
+    )
+    assert disabled._j_data_stream.getTransformation().getUid() == "disabled"
+    with pytest.raises(Py4JJavaError, match="aligned exactly-once"):
+        builder().apply("echo").to_datastream(Types.STRING())
+    with pytest.raises(Py4JJavaError, match="aligned exactly-once"):
+        builder().apply(
+            ScalarOutputAgent(), uid="code"
+        ).enable_plan_updates().to_datastream(Types.STRING())
+
+    env.enable_checkpointing(60000)
+    enabled = builder().apply("echo").to_datastream(Types.STRING())
+    assert enabled._j_data_stream.getTransformation().getUid() == "yaml-uid"
 
 
 @pytest.mark.parametrize(

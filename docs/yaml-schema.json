@@ -170,6 +170,17 @@
           "title": "Name",
           "type": "string"
         },
+        "operator": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OperatorSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "prompts": {
           "items": {
             "$ref": "#/$defs/PromptSpec"
@@ -604,6 +615,52 @@
       ],
       "title": "MessageRole",
       "type": "string"
+    },
+    "OperatorSpec": {
+      "additionalProperties": false,
+      "description": "Operator settings for one YAML Agent.",
+      "if": {
+        "properties": {
+          "plan_updates_enabled": {
+            "const": true
+          }
+        },
+        "required": [
+          "plan_updates_enabled"
+        ]
+      },
+      "properties": {
+        "plan_updates_enabled": {
+          "default": false,
+          "title": "Plan Updates Enabled",
+          "type": "boolean"
+        },
+        "uid": {
+          "anyOf": [
+            {
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Uid"
+        }
+      },
+      "then": {
+        "properties": {
+          "uid": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "uid"
+        ]
+      },
+      "title": "OperatorSpec",
+      "type": "object"
     },
     "PackageSkillSpec": {
       "additionalProperties": false,

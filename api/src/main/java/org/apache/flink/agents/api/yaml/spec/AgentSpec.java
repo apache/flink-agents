@@ -21,6 +21,10 @@ package org.apache.flink.agents.api.yaml.spec;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.databind.JsonNode;
+import org.apache.flink.agents.api.annotation.Internal;
+
+import javax.annotation.Nullable;
 
 import java.util.Collections;
 import java.util.List;
@@ -47,6 +51,10 @@ public final class AgentSpec {
     private final List<DescriptorSpec> mcpServers;
     private final List<DescriptorSpec> modelRouters;
     private final List<SubagentSpec> subagents;
+
+    @JsonProperty("operator")
+    @Nullable
+    private OperatorSpec operator;
 
     @JsonCreator
     public AgentSpec(
@@ -94,6 +102,12 @@ public final class AgentSpec {
 
     private static <T> List<T> orEmpty(List<T> list) {
         return list == null ? Collections.emptyList() : list;
+    }
+
+    @Internal
+    @Nullable
+    public OperatorSpec getOperator() {
+        return operator;
     }
 
     public String getName() {
@@ -170,5 +184,39 @@ public final class AgentSpec {
 
     public List<SubagentSpec> getSubagents() {
         return subagents;
+    }
+
+    /** Operator defaults for an Agent registered from YAML. */
+    @Internal
+    public static final class OperatorSpec {
+        @Nullable private final String uid;
+        private final boolean planUpdatesEnabled;
+
+        @JsonCreator
+        private OperatorSpec(
+                @JsonProperty("uid") @Nullable JsonNode uid,
+                @JsonProperty("plan_updates_enabled") @Nullable JsonNode enabled) {
+            if (uid != null && !uid.isNull() && (!uid.isTextual() || uid.textValue().isBlank())) {
+                throw new IllegalArgumentException("operator.uid must be a non-blank string.");
+            }
+            if (enabled != null && !enabled.isBoolean()) {
+                throw new IllegalArgumentException("plan_updates_enabled must be a boolean.");
+            }
+            this.uid = uid == null ? null : uid.textValue();
+            this.planUpdatesEnabled = enabled != null && enabled.booleanValue();
+            if (planUpdatesEnabled && this.uid == null) {
+                throw new IllegalArgumentException("Plan updates require operator.uid.");
+            }
+        }
+
+        @Nullable
+        public String getUid() {
+            return uid;
+        }
+
+        @JsonProperty("plan_updates_enabled")
+        public boolean isPlanUpdatesEnabled() {
+            return planUpdatesEnabled;
+        }
     }
 }

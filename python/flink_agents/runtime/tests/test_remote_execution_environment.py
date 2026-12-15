@@ -464,7 +464,11 @@ def test_to_datastream_submits_java_validated_plan_json() -> None:
 
 
 def _connect_to_agent_call(
-    builder: RemoteAgentBuilder, apply_args: tuple, **kwargs: str
+    builder: RemoteAgentBuilder,
+    apply_args: tuple,
+    *,
+    enabled: bool = False,
+    **kwargs: str,
 ) -> tuple[list, list[str]]:
     """Apply, build the raw stream, and return the ``connectToAgent`` invocation."""
     with (
@@ -475,6 +479,8 @@ def _connect_to_agent_call(
         patch("flink_agents.runtime.remote_execution_environment.DataStream"),
     ):
         builder.apply(*apply_args, **kwargs)
+        if enabled:
+            assert builder.enable_plan_updates() is builder
         builder.to_datastream()
     connect_call = invoke.call_args_list[1]
     _, class_name, method_name, args, parameter_types = connect_call.args
@@ -491,12 +497,13 @@ def test_apply_with_uid_passes_uid_to_java_connect_to_agent() -> None:
         builder, (_agent_with_conditions(["_input_event"]),), uid="my-agent-uid"
     )
 
-    assert args[3] == "my-agent-uid"
+    assert args[3:] == ["my-agent-uid", False]
     assert parameter_types == [
         "org.apache.flink.streaming.api.datastream.KeyedStream",
         "java.lang.String",
         "org.apache.flink.api.common.typeinfo.TypeInformation",
         "java.lang.String",
+        "java.lang.Boolean",
     ]
 
 
@@ -535,6 +542,67 @@ def test_yaml_loaded_agent_with_uid_passes_uid_to_java(tmp_path: Path) -> None:
     args, _ = _connect_to_agent_call(builder, ("named",), uid="my-agent-uid")
 
     assert args[3] == "my-agent-uid"
+
+
+def test_yaml_operator_defaults_are_local_to_each_builder(tmp_path: Path) -> None:
+    with patch(
+        "flink_agents.runtime.remote_execution_environment.StreamExecutionEnvironment"
+    ):
+        agents = RemoteExecutionEnvironment(env=MagicMock())
+    yaml_path = tmp_path / "agent.yaml"
+    yaml_path.write_text(
+        "agents:\n  - name: named\n"
+        "    operator: {uid: yaml-uid, plan_updates_enabled: true}\n"
+        "    actions:\n      - name: handle\n"
+        "        function: "
+        "flink_agents.runtime.tests.test_remote_execution_environment:_action\n"
+        "        trigger_conditions: [_input_event]\n"
+    )
+    agents.load_yaml(yaml_path)
+
+    def builder() -> RemoteAgentBuilder:
+        return agents.from_datastream(input=MagicMock(), key_selector=lambda x: x)
+
+    inherited, _ = _connect_to_agent_call(builder(), ("named",), uid="custom")
+    defaults, _ = _connect_to_agent_call(builder(), ("named",))
+    assert inherited[3:] == ["custom", True]
+    assert defaults[3:] == ["yaml-uid", True]
+    assert json.loads(defaults[1]) == json.loads(inherited[1])
+    assert "operator" not in json.loads(defaults[1])
+    assert "plan_updates_enabled" not in defaults[1]
+
+    registered = agents._agents["named"]
+    by_instance, _ = _connect_to_agent_call(builder(), (registered,))
+    assert by_instance[3:] == ["yaml-uid", True]
+    other, _ = _connect_to_agent_call(_remote_builder(), (registered,))
+    assert other[3:] == [None, False]
+    agents._agents["named"] = _agent_with_conditions(["_input_event"])
+    replaced, _ = _connect_to_agent_call(builder(), ("named",))
+    assert replaced[3:] == [None, False]
+
+
+def test_enable_plan_updates_requires_applied_uid_and_unbuilt_output() -> None:
+    builder = _remote_builder()
+    with pytest.raises(RuntimeError, match="after apply"):
+        builder.enable_plan_updates()
+    with patch(
+        "flink_agents.runtime.remote_execution_environment.invoke_method",
+        return_value=None,
+    ):
+        builder.apply(_agent_with_conditions(["_input_event"]))
+    with pytest.raises(ValueError, match="stable operator UID"):
+        builder.enable_plan_updates()
+
+    builder = _remote_builder()
+    args, _ = _connect_to_agent_call(
+        builder,
+        (_agent_with_conditions(["_input_event"]),),
+        uid="my-agent",
+        enabled=True,
+    )
+    assert args[3:] == ["my-agent", True]
+    with pytest.raises(RuntimeError, match="before building"):
+        builder.enable_plan_updates()
 
 
 def test_table_input_with_uid_passes_uid_to_java() -> None:

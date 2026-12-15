@@ -175,6 +175,64 @@ class AgentOperatorUidTest {
     }
 
     @Test
+    void appliesYamlOperatorDefaultsIndependentlyForEachBuilder(@TempDir Path dir)
+            throws Exception {
+        StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
+        AgentsExecutionEnvironment agents = AgentsExecutionEnvironment.getExecutionEnvironment(env);
+        agents.loadYaml(
+                Files.writeString(
+                        dir.resolve("agent.yaml"),
+                        "agents:\n  - name: named\n    operator: {uid: yaml-uid, plan_updates_enabled: true}\n"
+                                + "    actions:\n      - name: handle\n        function: "
+                                + EchoAgent.class.getName()
+                                + ":handle\n        type: java\n        trigger_conditions: [_input_event]\n"));
+        DataStream<String> input = env.fromData("a");
+        AgentBuilder byName = agents.fromDataStream(input, value -> value).apply("named", UID);
+        assertThatThrownBy(byName::toDataStream)
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("matching Flink Agents distribution");
+
+        Agent registered = agents.getAgents().get("named");
+        AgentBuilder byInstance = agents.fromDataStream(input, value -> value).apply(registered);
+        assertThatThrownBy(byInstance::toDataStream)
+                .hasMessageContaining("matching Flink Agents distribution");
+        AgentsExecutionEnvironment other = AgentsExecutionEnvironment.getExecutionEnvironment(env);
+        assertThat(
+                        other.fromDataStream(input, value -> value)
+                                .apply(registered)
+                                .toDataStream()
+                                .getTransformation()
+                                .getUid())
+                .isNull();
+        agents.getAgents().put("named", new EchoAgent());
+        assertThat(
+                        agents.fromDataStream(input, value -> value)
+                                .apply("named")
+                                .toDataStream()
+                                .getTransformation()
+                                .getUid())
+                .isNull();
+    }
+
+    @Test
+    void planUpdateSettingBelongsToTheAppliedOperator() {
+        StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
+        AgentsExecutionEnvironment agents = AgentsExecutionEnvironment.getExecutionEnvironment(env);
+        AgentBuilder builder = agents.fromDataStream(env.fromData("a"), value -> value);
+        assertThatThrownBy(builder::enablePlanUpdates).isInstanceOf(IllegalStateException.class);
+        builder.apply(new EchoAgent());
+        assertThatThrownBy(builder::enablePlanUpdates)
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("stable operator UID");
+        builder.apply(new EchoAgent(), UID).enablePlanUpdates();
+        assertThatThrownBy(builder::toDataStream)
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("matching Flink Agents distribution");
+        builder.apply(new EchoAgent(), UID).toDataStream();
+        assertThatThrownBy(builder::enablePlanUpdates).isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
     void sameUidKeepsOperatorIdAcrossUpstreamTopologyChange() {
         OperatorIDPair before =
                 agentOperatorIds(buildGraph((e, b) -> b.apply(new EchoAgent(), UID), false));

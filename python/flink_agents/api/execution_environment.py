@@ -22,6 +22,8 @@ from typing import TYPE_CHECKING, Any, Callable, Dict, List
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from flink_agents.api.yaml.specs import OperatorSpec
+
 from importlib_resources import files
 from pyflink.datastream import DataStream, KeySelector, StreamExecutionEnvironment
 from pyflink.table import Schema, StreamTableEnvironment, Table
@@ -35,7 +37,7 @@ from flink_agents.api.resource import (
     SerializableResource,
     check_model_name_collision,
 )
-from flink_agents.api.stability import internal, stable
+from flink_agents.api.stability import experimental, internal, stable
 from flink_agents.api.version_compatibility import flink_version_manager
 
 
@@ -58,9 +60,19 @@ class AgentBuilder(ABC):
         uid : str | None
             Optional stable UID of the agent operator, used by remote execution.
             It identifies the operator in the job, so it must be unique there.
-            When omitted, no UID is set and Flink generates the operator ID. An
-            empty or blank UID is rejected.
+            When omitted, the YAML UID is used if present. Blank UIDs are rejected.
         """
+
+    @experimental(in_progress=True)
+    def enable_plan_updates(self) -> "AgentBuilder":
+        """Enable external plan updates for the applied operator.
+
+        Call after apply and before building the output stream or table.
+        Plan updates require a stable operator UID and are disabled by default
+        unless enabled in YAML.
+        """
+        msg = "Plan updates require a remote Agent operator."
+        raise NotImplementedError(msg)
 
     @abstractmethod
     def to_datastream(self, output_type: Any = None) -> DataStream:
@@ -137,6 +149,7 @@ class AgentsExecutionEnvironment(ABC):
         for type in ResourceType:
             self._resources[type] = {}
         self._agents: Dict[str, Agent] = {}
+        self._operator_specs: list[tuple[Agent, OperatorSpec]] = []
 
     @property
     @internal

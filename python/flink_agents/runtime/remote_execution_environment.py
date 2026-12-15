@@ -16,7 +16,10 @@
 # limitations under the License.
 #################################################################################
 import os
-from typing import Any, Callable, Dict
+from typing import TYPE_CHECKING, Any, Callable, Dict
+
+if TYPE_CHECKING:
+    from flink_agents.api.yaml.specs import OperatorSpec
 
 import cloudpickle
 from pyflink.common.typeinfo import (
@@ -70,6 +73,7 @@ class RemoteAgentBuilder(AgentBuilder):
     __input: DataStream
     __agent_plan_json: str | None = None
     __agent_uid: str | None = None
+    __plan_updates_enabled: bool = False
     __output_stream: DataStream | None = None
     __output_type: Any = None
     __t_env: StreamTableEnvironment
@@ -84,13 +88,15 @@ class RemoteAgentBuilder(AgentBuilder):
         t_env: StreamTableEnvironment | None = None,
         resources: Dict[ResourceType, Dict[str, Any]] | None = None,
         agents: Dict[str, Agent] | None = None,
+        operator_specs: "list[tuple[Agent, OperatorSpec]] | None" = None,
     ) -> None:
         """Init method of RemoteAgentBuilder."""
         self.__input = input
         self.__t_env = t_env
         self.__config = config
         self.__resources = resources
-        self.__agents = agents or {}
+        self.__agents = agents if agents is not None else {}
+        self.__operator_specs = operator_specs if operator_specs is not None else []
 
     @property
     def t_env(self) -> StreamTableEnvironment:
@@ -111,19 +117,14 @@ class RemoteAgentBuilder(AgentBuilder):
             on the environment (e.g. by ``load_yaml``).
         uid : str | None
             Optional stable UID of the agent operator. It identifies the operator
-            in the job, so it must be unique there. When omitted, no UID is set
-            and the generated operator ID is unchanged. An empty or blank UID is
-            rejected.
+            in the job, so it must be unique there. When omitted, the YAML UID
+            is used if present. Blank UIDs are rejected.
         """
         if self.__agent_plan_json is not None:
             err_msg = "RemoteAgentBuilder doesn't support apply multiple agents yet."
             raise RuntimeError(err_msg)
         if uid is not None and (not isinstance(uid, str) or not uid.strip()):
-            msg = (
-                "The agent operator UID must not be empty or blank; pass a "
-                "non-blank UID, or None to leave the UID unset and keep the "
-                "generated operator ID."
-            )
+            msg = "The agent operator UID must not be empty or blank."
             raise ValueError(msg)
         agent_name = None
         if isinstance(agent, str):
@@ -158,7 +159,24 @@ class RemoteAgentBuilder(AgentBuilder):
         self.__validate_agent_plan_json(agent_plan_json)
         self.__agent_plan_json = agent_plan_json
         self.__agent_uid = uid
+        for registered, operator in self.__operator_specs:
+            if registered is agent:
+                if uid is None:
+                    self.__agent_uid = operator.uid
+                self.__plan_updates_enabled = operator.plan_updates_enabled
+                break
 
+        return self
+
+    def enable_plan_updates(self) -> "AgentBuilder":
+        """Enable external plan updates for the applied operator."""
+        if self.__agent_plan_json is None or self.__output_stream is not None:
+            msg = "Call enable_plan_updates after apply and before building the output stream."
+            raise RuntimeError(msg)
+        if self.__agent_uid is None:
+            msg = "Plan updates require a stable operator UID."
+            raise ValueError(msg)
+        self.__plan_updates_enabled = True
         return self
 
     @staticmethod
@@ -204,12 +222,14 @@ class RemoteAgentBuilder(AgentBuilder):
                 self.__agent_plan_json,
                 output_type.get_java_type_info() if output_type is not None else None,
                 self.__agent_uid,
+                self.__plan_updates_enabled,
             ],
             [
                 "org.apache.flink.streaming.api.datastream.KeyedStream",
                 "java.lang.String",
                 "org.apache.flink.api.common.typeinfo.TypeInformation",
                 "java.lang.String",
+                "java.lang.Boolean",
             ],
         )
         self.__output_stream = DataStream(j_data_stream_output)
@@ -412,6 +432,7 @@ class RemoteExecutionEnvironment(AgentsExecutionEnvironment):
             t_env=self.__t_env,
             resources=self.resources,
             agents=self._agents,
+            operator_specs=self._operator_specs,
         )
 
     def from_table(
@@ -447,6 +468,7 @@ class RemoteExecutionEnvironment(AgentsExecutionEnvironment):
             t_env=self.t_env,
             resources=self.resources,
             agents=self._agents,
+            operator_specs=self._operator_specs,
         )
 
     def execute(self, job_name: str | None = None) -> None:

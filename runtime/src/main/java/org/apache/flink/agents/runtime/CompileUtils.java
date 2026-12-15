@@ -30,12 +30,16 @@ import org.apache.flink.agents.plan.AgentConfiguration;
 import org.apache.flink.agents.plan.AgentPlan;
 import org.apache.flink.agents.plan.contextmanagement.ContextManager;
 import org.apache.flink.agents.runtime.operator.ActionExecutionOperatorFactory;
+import org.apache.flink.agents.runtime.operator.planupdate.ExternalCoordinationSupport;
+import org.apache.flink.annotation.VisibleForTesting;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.api.java.functions.KeySelector;
 import org.apache.flink.api.java.typeutils.RowTypeInfo;
+import org.apache.flink.core.execution.CheckpointingMode;
 import org.apache.flink.streaming.api.datastream.DataStream;
 import org.apache.flink.streaming.api.datastream.KeyedStream;
 import org.apache.flink.streaming.api.datastream.SingleOutputStreamOperator;
+import org.apache.flink.streaming.api.environment.CheckpointConfig;
 import org.apache.flink.streaming.api.typeinfo.python.PickledByteArrayTypeInfo;
 import org.apache.flink.types.Row;
 import org.apache.flink.util.StringUtils;
@@ -62,12 +66,23 @@ public class CompileUtils {
      *     byte[]} type emits the payload's bytes rather than pickle bytes.
      * @param uid The operator UID, or {@code null} to leave it unset.
      */
-    @SuppressWarnings("unchecked")
     public static <OUT> DataStream<OUT> connectToAgent(
             KeyedStream<Row, Row> inputDataStream,
             String agentPlanJson,
             @Nullable TypeInformation<OUT> outputType,
             @Nullable String uid)
+            throws JsonProcessingException {
+        return connectToAgent(inputDataStream, agentPlanJson, outputType, uid, false);
+    }
+
+    /** PyFlink resolves this signature by reflection using boxed argument types. */
+    @SuppressWarnings("unchecked")
+    public static <OUT> DataStream<OUT> connectToAgent(
+            KeyedStream<Row, Row> inputDataStream,
+            String agentPlanJson,
+            @Nullable TypeInformation<OUT> outputType,
+            @Nullable String uid,
+            Boolean planUpdatesEnabled)
             throws JsonProcessingException {
         TypeInformation<?> inputType = inputDataStream.getType();
         checkArgument(
@@ -92,7 +107,8 @@ public class CompileUtils {
                 false,
                 isPickledPythonFieldType(inputDataStream.getKeyType(), PYTHON_KEY_FIELD_INDEX),
                 uid,
-                outputType);
+                outputType,
+                planUpdatesEnabled);
     }
 
     // ============================ invoke by java ====================================
@@ -128,14 +144,7 @@ public class CompileUtils {
      */
     public static <IN, K> DataStream<Object> connectToAgent(
             KeyedStream<IN, K> keyedInputStream, AgentPlan agentPlan, @Nullable String uid) {
-        return connectToAgent(
-                keyedInputStream,
-                agentPlan,
-                TypeInformation.of(Object.class),
-                true,
-                false,
-                uid,
-                null);
+        return connectToAgent(keyedInputStream, agentPlan, TypeInformation.of(Object.class), uid);
     }
 
     /** Connects a keyed Java stream with an explicit agent output type. */
@@ -144,7 +153,25 @@ public class CompileUtils {
             AgentPlan agentPlan,
             TypeInformation<OUT> outputType,
             @Nullable String uid) {
-        return connectToAgent(keyedInputStream, agentPlan, outputType, true, false, uid, null);
+        return connectToAgent(keyedInputStream, agentPlan, outputType, uid, false);
+    }
+
+    /** Connects a Java stream with the plan update policy of this operator. */
+    public static <IN, K, OUT> DataStream<OUT> connectToAgent(
+            KeyedStream<IN, K> keyedInputStream,
+            AgentPlan agentPlan,
+            TypeInformation<OUT> outputType,
+            @Nullable String uid,
+            boolean planUpdatesEnabled) {
+        return connectToAgent(
+                keyedInputStream,
+                agentPlan,
+                outputType,
+                true,
+                false,
+                uid,
+                null,
+                planUpdatesEnabled);
     }
 
     /**
@@ -156,9 +183,7 @@ public class CompileUtils {
     public static void validateOperatorUid(@Nullable String uid) {
         if (uid != null && StringUtils.isNullOrWhitespaceOnly(uid)) {
             throw new IllegalArgumentException(
-                    "The agent operator UID must not be empty or blank; pass a non-blank UID,"
-                            + " or null to leave the UID unset and keep the generated"
-                            + " operator ID.");
+                    "The agent operator UID must not be empty or blank.");
         }
     }
 
@@ -189,23 +214,40 @@ public class CompileUtils {
             boolean inputIsJava,
             boolean pythonKeyIsPickled,
             @Nullable String uid,
-            @Nullable TypeInformation<?> pythonOutputType) {
+            @Nullable TypeInformation<?> pythonOutputType,
+            boolean planUpdatesEnabled) {
         validateOperatorUid(uid);
         // Java plans and Python plan JSON both reach this method before the operator exists.
         validateExecutionOptions(agentPlan.getConfig());
         String agentName = agentPlan.getAgentName();
         String operatorName =
                 StringUtils.isNullOrWhitespaceOnly(agentName) ? DEFAULT_OPERATOR_NAME : agentName;
+        if (planUpdatesEnabled) {
+            checkArgument(uid != null, "Plan updates require a stable operator UID.");
+            final CheckpointConfig checkpoints =
+                    keyedInputStream.getExecutionEnvironment().getCheckpointConfig();
+            checkArgument(
+                    ExternalCoordinationSupport.isAvailable(),
+                    "AgentPlan updates require Flink with external operator coordination and a matching Flink Agents distribution.");
+            checkArgument(
+                    checkpoints.isCheckpointingEnabled()
+                            && checkpoints.getCheckpointingConsistencyMode()
+                                    == CheckpointingMode.EXACTLY_ONCE
+                            && !checkpoints.isUnalignedCheckpointsEnabled()
+                            && checkpoints.getMaxConcurrentCheckpoints() == 1,
+                    "Plan updates require aligned exactly-once checkpointing with one concurrent checkpoint.");
+        }
         SingleOutputStreamOperator<OUT> agentStream =
                 keyedInputStream
                         .transform(
                                 operatorName,
                                 outTypeInformation,
-                                new ActionExecutionOperatorFactory(
+                                new ActionExecutionOperatorFactory<>(
                                         agentPlan,
                                         inputIsJava,
                                         pythonKeyIsPickled,
-                                        pythonOutputType))
+                                        pythonOutputType,
+                                        planUpdatesEnabled))
                         .setParallelism(keyedInputStream.getParallelism());
         if (uid != null) {
             agentStream.uid(uid);
@@ -214,6 +256,7 @@ public class CompileUtils {
     }
 
     /** Returns whether a PyFlink Row field uses its default pickle representation. */
+    @VisibleForTesting
     static boolean isPickledPythonFieldType(TypeInformation<?> typeInformation, int fieldIndex) {
         checkArgument(fieldIndex >= 0, "Field index must not be negative, but got %s", fieldIndex);
         checkArgument(

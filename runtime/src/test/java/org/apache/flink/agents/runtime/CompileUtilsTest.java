@@ -145,6 +145,37 @@ public class CompileUtilsTest {
         assertThat(nullUid.getTransformation().getUid()).isNull();
     }
 
+    @Test
+    void onlyEnabledOperatorsRequireExternalCoordination() throws Exception {
+        StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
+        KeyedStream<Long, Long> javaInput = env.fromData(1L).keyBy(value -> value);
+        KeyedStream<Row, Row> pythonInput = pickledPythonInput(env);
+        String json = new ObjectMapper().writeValueAsString(TEST_AGENT_PLAN);
+
+        assertThat(CompileUtils.connectToAgent(javaInput, TEST_AGENT_PLAN, "disabled")).isNotNull();
+        assertThat(CompileUtils.connectToAgent(pythonInput, json, null, null)).isNotNull();
+        assertThatThrownBy(() -> CompileUtils.connectToAgent(pythonInput, json, null, null, true))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("stable operator UID");
+
+        assertThatThrownBy(
+                        () ->
+                                CompileUtils.connectToAgent(
+                                        javaInput,
+                                        TEST_AGENT_PLAN,
+                                        TypeInformation.of(Object.class),
+                                        "enable/plan+updates",
+                                        true))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("matching Flink Agents distribution");
+        assertThatThrownBy(
+                        () ->
+                                CompileUtils.connectToAgent(
+                                        pythonInput, json, null, "enable/plan+updates", true))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("matching Flink Agents distribution");
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"", " ", "   "})
     void connectToAgentRejectsBlankUid(String uid) {
@@ -294,7 +325,10 @@ public class CompileUtilsTest {
      * generic, which the JSON overload rejects only after the plan parses.
      */
     private static KeyedStream<Row, Row> pickledPythonInput() {
-        StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
+        return pickledPythonInput(StreamExecutionEnvironment.getExecutionEnvironment());
+    }
+
+    private static KeyedStream<Row, Row> pickledPythonInput(StreamExecutionEnvironment env) {
         TypeInformation<Row> inputType =
                 Types.ROW(
                         PickledByteArrayTypeInfo.PICKLED_BYTE_ARRAY_TYPE_INFO,

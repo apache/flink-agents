@@ -21,21 +21,23 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.apache.flink.FlinkVersion;
+import org.apache.flink.agents.api.AgentsExecutionEnvironment;
 import org.apache.flink.agents.api.Event;
 import org.apache.flink.agents.api.InputEvent;
 import org.apache.flink.agents.api.OutputEvent;
 import org.apache.flink.agents.api.context.MemoryObject;
 import org.apache.flink.agents.api.context.RunnerContext;
 import org.apache.flink.agents.api.utils.JacksonMapperFactory;
+import org.apache.flink.agents.api.yaml.YamlLoader;
 import org.apache.flink.agents.plan.AgentConfiguration;
 import org.apache.flink.agents.plan.AgentPlan;
 import org.apache.flink.agents.plan.Function;
 import org.apache.flink.agents.plan.JavaFunction;
 import org.apache.flink.agents.plan.PythonFunction;
 import org.apache.flink.agents.plan.actions.Action;
+import org.apache.flink.agents.runtime.CompileUtils;
 import org.apache.flink.agents.runtime.operator.ActionExecutionOperator;
 import org.apache.flink.agents.runtime.operator.ActionExecutionOperatorCoordinator;
-import org.apache.flink.agents.runtime.operator.ActionExecutionOperatorFactory;
 import org.apache.flink.agents.runtime.operator.planupdate.ExternalCoordinationSupport;
 import org.apache.flink.api.common.JobID;
 import org.apache.flink.api.common.JobStatus;
@@ -110,7 +112,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.apache.flink.runtime.testutils.CommonTestUtils.waitUntilCondition;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowable;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /** Verifies that plan updates submitted over REST take effect after a checkpoint. */
@@ -191,11 +195,7 @@ class AgentPlanUpdateE2ETest {
                         .keyBy(value -> value);
         final AgentPlan initial = plan(false, "countWithBlockedRun");
         // Keep the observer in a separate task so the checkpoint barrier crosses a network edge.
-        keyed.transform(
-                        initial.getAgentName(),
-                        TypeInformation.of(Object.class),
-                        new ActionExecutionOperatorFactory<>(initial, true, false, null, enabled))
-                .uid(UID)
+        CompileUtils.connectToAgent(keyed, initial, TypeInformation.of(Object.class), UID, enabled)
                 .rebalance()
                 .map(new ObserveRecovery())
                 .uid("observer")
@@ -510,6 +510,110 @@ class AgentPlanUpdateE2ETest {
 
     @Test
     @Timeout(60)
+    void yamlAndBuilderConfigureIndependentOperators(@TempDir Path directory) throws Exception {
+        assumeTrue(FlinkVersion.byCode("2.5").isPresent(), "Requires Flink 2.5 or later.");
+        final StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
+        env.setParallelism(1);
+        final AgentsExecutionEnvironment agents =
+                AgentsExecutionEnvironment.getExecutionEnvironment(env);
+        final String definition =
+                "agents:\n  - name: test-agent\n    operator: {uid: "
+                        + UID
+                        + "}\n"
+                        + "    actions:\n      - name: emit\n        type: java\n        function: "
+                        + FixtureActions.class.getName()
+                        + ":first\n        trigger_conditions: [_input_event]\n"
+                        + "        config: {prefix: initial}\n";
+        agents.loadYaml(Files.writeString(directory.resolve("agent.yaml"), definition));
+        final Path input = Files.createDirectory(directory.resolve("input"));
+        final FileSource<String> source =
+                FileSource.forRecordStreamFormat(
+                                new TextLineInputFormat(),
+                                new org.apache.flink.core.fs.Path(input.toUri()))
+                        .monitorContinuously(Duration.ofMillis(50))
+                        .build();
+        final KeyedStream<String, String> keyed =
+                env.fromSource(source, WatermarkStrategy.noWatermarks(), "input")
+                        .keyBy(value -> value);
+        assertThatThrownBy(
+                        () ->
+                                agents.fromDataStream(keyed)
+                                        .apply("test-agent")
+                                        .enablePlanUpdates()
+                                        .toDataStream())
+                .hasMessageContaining("aligned exactly-once checkpointing");
+        env.enableCheckpointing(Duration.ofHours(1).toMillis());
+        agents.fromDataStream(keyed)
+                .apply("test-agent", "disabled")
+                .toDataStream()
+                .sinkTo(new DiscardingSink<>());
+        agents.fromDataStream(keyed)
+                .apply("test-agent")
+                .enablePlanUpdates()
+                .toDataStream()
+                .map(new CollectResult())
+                .sinkTo(new DiscardingSink<>());
+        final JobGraph job = env.getStreamGraph().getJobGraph();
+        try (MiniCluster cluster =
+                new MiniCluster(
+                        new MiniClusterConfiguration.Builder()
+                                .withRandomPorts()
+                                .setNumSlotsPerTaskManager(2)
+                                .build())) {
+            cluster.start();
+            final URI rest = cluster.getRestAddress().get(20, TimeUnit.SECONDS);
+            cluster.submitJob(job).get(20, TimeUnit.SECONDS);
+            writeInput(directory, input, "one");
+            awaitOutput("first:initial:one");
+            assertThat(status(rest, job.getJobID()).path("phase").asText()).isEqualTo("IDLE");
+            final HttpResponse<String> response =
+                    send(
+                            rest,
+                            job.getJobID(),
+                            "disabled",
+                            JSON.createObjectNode().put("operation", "status"));
+            assertThat(response.statusCode()).isEqualTo(404);
+            assertThat(response.body()).contains("AgentPlan updates are disabled");
+            final Path revised =
+                    Files.writeString(
+                            directory.resolve("revised.yaml"),
+                            definition.replace("prefix: initial", "prefix: revised"));
+            final AgentPlan replacement =
+                    new AgentPlan(
+                            YamlLoader.buildAgents(revised).getAgents().get("test-agent"),
+                            (AgentConfiguration) agents.getConfig(),
+                            "test-agent");
+            final JsonNode planJson = JSON.valueToTree(replacement);
+            assertThat(planJson.has("operator")).isFalse();
+            final String id = submit(rest, job.getJobID(), planJson).path("planId").asText();
+            assertThat(id).hasSize(64);
+            awaitStatus(rest, job.getJobID(), "phase", "WAITING_FOR_CHECKPOINT");
+            cluster.triggerCheckpoint(job.getJobID(), CheckpointType.CONFIGURED)
+                    .get(20, TimeUnit.SECONDS);
+            awaitStatus(rest, job.getJobID(), "activePlanId", id);
+            writeInput(directory, input, "after");
+            waitUntilCondition(
+                    () -> OUTPUTS.stream().anyMatch(value -> value.endsWith(":after")), 50L, 400);
+            assertThat(OUTPUTS)
+                    .contains("first:revised:after")
+                    .doesNotContain("first:initial:after");
+            cluster.cancelJob(job.getJobID()).get(20, TimeUnit.SECONDS);
+        }
+    }
+
+    @Test
+    void rejectsEnablingUpdatesOnFlinkWithoutExternalCoordination(@TempDir Path directory)
+            throws Exception {
+        assumeFalse(FlinkVersion.byCode("2.5").isPresent(), "Requires a pre-2.5 Flink runtime.");
+        final AgentPlan enabled = plan(false, "count");
+        assertThatThrownBy(() -> jobGraph(directory, null, enabled, 1, true, false))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage(
+                        "AgentPlan updates require Flink with external operator coordination and a matching Flink Agents distribution.");
+    }
+
+    @Test
+    @Timeout(60)
     void restoresStateFromSavepointWithoutAgentCoordinator(@TempDir Path directory)
             throws Exception {
         final Path input = Files.createDirectory(directory.resolve("input"));
@@ -631,12 +735,12 @@ class AgentPlanUpdateE2ETest {
                                         TypeInformation.of(Object.class),
                                         new LegacyAgentOperatorFactory(initial))
                                 .uid(UID)
-                        : keyed.transform(
-                                        initial.getAgentName(),
-                                        TypeInformation.of(Object.class),
-                                        new ActionExecutionOperatorFactory<>(
-                                                initial, true, false, null, planUpdatesEnabled))
-                                .uid(UID);
+                        : CompileUtils.connectToAgent(
+                                keyed,
+                                initial,
+                                TypeInformation.of(Object.class),
+                                UID,
+                                planUpdatesEnabled);
         output.map(new CollectResult()).uid("collect").sinkTo(new DiscardingSink<>()).uid("sink");
         return env.getStreamGraph().getJobGraph();
     }
@@ -715,8 +819,13 @@ class AgentPlanUpdateE2ETest {
 
     private static HttpResponse<String> send(URI rest, JobID jobId, ObjectNode body)
             throws Exception {
+        return send(rest, jobId, "agent%2Fplan+update", body);
+    }
+
+    private static HttpResponse<String> send(
+            URI rest, JobID jobId, String encodedUid, ObjectNode body) throws Exception {
         final URI endpoint =
-                rest.resolve("/jobs/" + jobId + "/coordinators/agent%2Fplan+update/external");
+                rest.resolve("/jobs/" + jobId + "/coordinators/" + encodedUid + "/external");
         final HttpRequest request =
                 HttpRequest.newBuilder(endpoint)
                         .timeout(Duration.ofSeconds(10))
