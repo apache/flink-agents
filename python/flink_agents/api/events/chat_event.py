@@ -28,6 +28,7 @@ from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.chat_message import ChatMessage
 from flink_agents.api.chat_result import ChatResult
 from flink_agents.api.events.event import BuiltInAttribute, Event, copy_user_context
+from flink_agents.api.events.event_type import EventType
 from flink_agents.api.react_loop_budget import ReActLoopBudget
 from flink_agents.api.stability import Experimental, experimental, stable
 
@@ -52,7 +53,7 @@ class ChatRequestEvent(Event):
         to messages or prompt arguments. Omitted when unset.
     """
 
-    EVENT_TYPE: ClassVar[str] = "_chat_request_event"
+    EVENT_TYPE: ClassVar[str] = EventType.ChatRequestEvent
 
     _ATTRIBUTE_SCHEMA: ClassVar[Tuple[BuiltInAttribute, ...]] = (
         BuiltInAttribute.required("model", str),
@@ -192,7 +193,7 @@ class ChatResponseEvent(Event):
         Application-defined data from the originating request. Omitted when unset.
     """
 
-    EVENT_TYPE: ClassVar[str] = "_chat_response_event"
+    EVENT_TYPE: ClassVar[str] = EventType.ChatResponseEvent
     SUCCESS: ClassVar[str] = "SUCCESS"
     FAILED: ClassVar[str] = "FAILED"
 

@@ -27,6 +27,7 @@ from uuid import UUID
 from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.chat_message import ToolCallBlock
 from flink_agents.api.events.event import BuiltInAttribute, Event, copy_user_context
+from flink_agents.api.events.event_type import EventType
 from flink_agents.api.stability import Experimental, experimental, stable
 from flink_agents.api.tools.tool_response import ToolResponse
 
@@ -46,7 +47,7 @@ class ToolRequestEvent(Event):
         to tool-call arguments. Omitted when unset.
     """
 
-    EVENT_TYPE: ClassVar[str] = "_tool_request_event"
+    EVENT_TYPE: ClassVar[str] = EventType.ToolRequestEvent
 
     _ATTRIBUTE_SCHEMA: ClassVar[Tuple[BuiltInAttribute, ...]] = (
         BuiltInAttribute.required("model", str),
@@ -124,7 +125,7 @@ class ToolResponseEvent(Event):
         Application-defined data from the originating request. Omitted when unset.
     """
 
-    EVENT_TYPE: ClassVar[str] = "_tool_response_event"
+    EVENT_TYPE: ClassVar[str] = EventType.ToolResponseEvent
 
     _ATTRIBUTE_SCHEMA: ClassVar[Tuple[BuiltInAttribute, ...]] = (
         BuiltInAttribute.required_uuid("request_id"),
