@@ -74,11 +74,11 @@ public class ResourceCache implements AutoCloseable {
     private final ReadableConfiguration config;
 
     /**
-     * Child plan JSON identifying the sub-agent scope this cache serves, or {@code null} for the
-     * root cache. Handed to the Python runtime so it materializes the scope's Python-owned
+     * Unique name identifying the sub-agent scope this cache serves, or {@code null} for the root
+     * cache. Handed to the Python runtime so it initializes and looks up the scope's Python-owned
      * resources against the child plan instead of the root plan.
      */
-    @Nullable private final String scopePlanJson;
+    @Nullable private final String scope;
 
     /**
      * Construct a cache that resolves {@code classpath:} skill sources via {@code classLoader}.
@@ -114,38 +114,32 @@ public class ResourceCache implements AutoCloseable {
 
     /**
      * Construct a cache for a sub-agent scope. Resolution and the Python bridge fall back to {@code
-     * parent}; {@code scopePlanJson} is the child plan JSON the Python runtime materializes this
-     * scope's Python-owned resources against, so they are built once in the scope rather than
-     * looked up in the root plan. A scope uses a {@code () -> null} interpreter supplier, matching
-     * the base-cache default, so it resolves {@code classpath:} skills through {@code classLoader}
+     * parent}; {@code scope} is the unique scope name the Python runtime initializes and keys this
+     * scope's Python-owned resources under, so they are built once in the scope rather than looked
+     * up in the root plan. A scope uses a {@code () -> null} interpreter supplier, matching the
+     * base-cache default, so it resolves {@code classpath:} skills through {@code classLoader}
      * without the operator's interpreter, exactly as it did before the supplier existed.
      */
     public ResourceCache(
             Map<ResourceType, Map<String, ResourceProvider>> resourceProviders,
             ClassLoader classLoader,
             ResourceCache parent,
-            @Nullable String scopePlanJson) {
-        this(resourceProviders, classLoader, parent, scopePlanJson, () -> null);
+            @Nullable String scope) {
+        this(resourceProviders, classLoader, parent, scope, () -> null);
     }
 
     /**
-     * Full constructor: a cache with a parent, its sub-agent scope's child plan JSON, and the
-     * operator's interpreter supplier. The root cache passes a real supplier; a sub-agent scope
-     * passes {@code () -> null}.
+     * Full constructor: a cache with a parent, its sub-agent scope name, and the operator's
+     * interpreter supplier. The root cache passes a real supplier; a sub-agent scope passes {@code
+     * () -> null}.
      */
     public ResourceCache(
             Map<ResourceType, Map<String, ResourceProvider>> resourceProviders,
             ClassLoader classLoader,
             ResourceCache parent,
-            @Nullable String scopePlanJson,
+            @Nullable String scope,
             Supplier<PythonInterpreterManager> interpreterManagerSupplier) {
-        this(
-                resourceProviders,
-                classLoader,
-                parent,
-                scopePlanJson,
-                interpreterManagerSupplier,
-                null);
+        this(resourceProviders, classLoader, parent, scope, interpreterManagerSupplier, null);
     }
 
     /**
@@ -168,7 +162,7 @@ public class ResourceCache implements AutoCloseable {
             Map<ResourceType, Map<String, ResourceProvider>> resourceProviders,
             ClassLoader classLoader,
             ResourceCache parent,
-            @Nullable String scopePlanJson,
+            @Nullable String scope,
             Supplier<PythonInterpreterManager> interpreterManagerSupplier,
             @Nullable ReadableConfiguration config) {
         this.parent = parent;
@@ -176,7 +170,7 @@ public class ResourceCache implements AutoCloseable {
                 config != null
                         ? config
                         : (parent != null ? parent.config : new AgentConfiguration());
-        this.scopePlanJson = scopePlanJson;
+        this.scope = scope;
         // Defensive copy: the cache must not be affected by later mutations to the source map.
         this.resourceProviders = new HashMap<>();
         for (Map.Entry<ResourceType, Map<String, ResourceProvider>> entry :
@@ -239,13 +233,34 @@ public class ResourceCache implements AutoCloseable {
         return parent != null ? parent.effectivePythonResourceAdapter() : null;
     }
 
+    @Nullable
+    public String getScope() {
+        return scope;
+    }
+
     public ResourceContextImpl getResourceContext() {
         return resourceContext;
     }
 
-    /** Discovers the local MCP servers of a child scope before its first action. */
-    public void discoverMCPResources() throws Exception {
+    /**
+     * Initializes a child scope's Java and Python resource caches and discovers its local MCP
+     * servers before its first action.
+     */
+    public void initializeResourceScope(@Nullable String planJson) throws Exception {
         JavaMCPResourceDiscovery.discoverJavaMCPResources(resourceProviders, this);
+        PythonActionExecutor executor = effectivePythonActionExecutor();
+        if (scope != null && executor != null) {
+            checkState(
+                    planJson != null,
+                    "Sub-agent scope '%s' requires a serialized plan to initialize its Python"
+                            + " resource cache",
+                    scope);
+            executor.initializeResourceScope(scope, planJson, resourceContext);
+        }
+        discoverPythonMCPResourcesIfPresent();
+    }
+
+    private void discoverPythonMCPResourcesIfPresent() throws Exception {
         Map<String, ResourceProvider> servers = resourceProviders.get(ResourceType.MCP_SERVER);
         if (servers == null
                 || servers.values().stream().noneMatch(ResourceProvider::isPythonOwned)) {
@@ -256,13 +271,6 @@ public class ResourceCache implements AutoCloseable {
         checkState(
                 executor != null && adapter != null,
                 "Python MCP servers require an initialized Python runtime");
-        // The Python cache serves Python actions; bridge wrappers in this cache serve Java
-        // actions. Initialize both now, even when the child declares no AGENT resources.
-        if (scopePlanJson != null) {
-            executor.initializeMCPScope(scopePlanJson, resourceContext);
-        } else {
-            executor.initializeMCPScope(null);
-        }
         PythonMCPResourceDiscovery.discoverPythonMCPResources(resourceProviders, adapter, this);
     }
 
@@ -433,10 +441,7 @@ public class ResourceCache implements AutoCloseable {
                 type);
         // The Python runtime owns these resources: it built and opened them, so the handles are
         // cached as they are instead of being opened again here.
-        Map<String, Resource> handles =
-                scopePlanJson != null
-                        ? executor.eagerMaterialize(type, scopePlanJson, resourceContext)
-                        : executor.eagerMaterialize(type, null);
+        Map<String, Resource> handles = executor.eagerMaterialize(type, scope);
         for (Map.Entry<String, Resource> handle : handles.entrySet()) {
             put(handle.getKey(), type, handle.getValue());
             materialized.add(handle.getValue());

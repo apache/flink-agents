@@ -64,11 +64,13 @@ class PythonMCPResourceDiscoveryTest {
                                 providers,
                                 getClass().getClassLoader(),
                                 parent,
-                                "child-plan-json")) {
+                                "child-scope")) {
             parent.setPythonActionExecutor(executor);
             parent.setPythonResourceAdapter(adapter);
-            child.discoverMCPResources();
-            verify(executor).initializeMCPScope("child-plan-json", child.getResourceContext());
+            child.initializeResourceScope("child-plan-json");
+            verify(executor)
+                    .initializeResourceScope(
+                            "child-scope", "child-plan-json", child.getResourceContext());
             assertThat(child.getResource("lookup", TOOL)).isSameAs(tool);
             assertThat(child.getResource("ask", PROMPT)).isSameAs(prompt);
         }

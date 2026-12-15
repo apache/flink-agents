@@ -41,7 +41,6 @@ import java.io.IOException;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static org.apache.flink.util.Preconditions.checkState;
@@ -60,7 +59,8 @@ public class PythonActionExecutor implements AutoCloseable {
 
     // =========== PYTHON RESOURCE MATERIALIZATION ===========
     private static final String EAGER_MATERIALIZE = "flink_runner_context.eager_materialize";
-    private static final String INITIALIZE_MCP_SCOPE = "flink_runner_context.initialize_mcp_scope";
+    private static final String INITIALIZE_RESOURCE_SCOPE =
+            "flink_runner_context.initialize_resource_scope";
 
     // =========== TASK LIFECYCLE FORWARDING ===========
     private static final String ADD_TASK_LIFECYCLE_LISTENER =
@@ -111,8 +111,6 @@ public class PythonActionExecutor implements AutoCloseable {
     private final PythonRunnerContextImpl runnerContext;
     private final JavaResourceAdapter javaResourceAdapter;
     private final String jobIdentifier;
-    private final Map<ResourceContext, JavaResourceAdapter> scopedJavaResourceAdapters =
-            new ConcurrentHashMap<>();
     private PyObject pythonAsyncThreadPool;
     private PyObject pythonRunnerContext;
 
@@ -134,68 +132,35 @@ public class PythonActionExecutor implements AutoCloseable {
         return pythonRunnerContext;
     }
 
-    @Nullable
-    private JavaResourceAdapter scopedJavaResourceAdapter(
-            @Nullable ResourceContext scopeResourceContext) {
-        if (javaResourceAdapter == null) {
-            return null;
-        }
-        if (scopeResourceContext == null) {
-            return javaResourceAdapter;
-        }
-        return scopedJavaResourceAdapters.computeIfAbsent(
-                scopeResourceContext, javaResourceAdapter::withResourceContext);
-    }
-
-    /** Initializes a child's MCP cache without returning or retaining Python resource handles. */
-    public void initializeMCPScope(String scopePlanJson) {
-        initializeMCPScope(scopePlanJson, null);
-    }
-
     /**
-     * Initializes a child's MCP cache and binds its Python resource cache to the child's Java
-     * resource context when {@code scopePlanJson} selects a sub-agent scope.
+     * Initializes a child scope's Python resource cache and binds it to the child's Java resource
+     * context.
      */
-    public void initializeMCPScope(
-            String scopePlanJson, @Nullable ResourceContext scopeResourceContext) {
+    public void initializeResourceScope(
+            String scope, String planJson, @Nullable ResourceContext resourceContext) {
         JavaResourceAdapter scopeAdapter =
-                scopePlanJson != null ? scopedJavaResourceAdapter(scopeResourceContext) : null;
+                javaResourceAdapter != null
+                        ? javaResourceAdapter.withResourceContext(resourceContext)
+                        : null;
         interpreterManager.invoke(
-                INITIALIZE_MCP_SCOPE, pythonRunnerContext, scopePlanJson, scopeAdapter);
+                INITIALIZE_RESOURCE_SCOPE, pythonRunnerContext, scope, planJson, scopeAdapter);
     }
 
     /**
      * Materializes every resource of the given type that the Python runtime owns and returns one
      * handle per resource, keyed by resource name.
      *
-     * <p>{@code scopePlanJson} selects the plan the Python runtime materializes against: {@code
-     * null} for the root plan, or a sub-agent scope's child plan JSON so an internal child's
-     * Python-owned resources are built against its own plan and cached in that scope.
+     * <p>{@code scope} selects the pre-initialized resource scope in Python: {@code null} for the
+     * root plan, or a sub-agent scope's unique name so an internal child's Python-owned resources
+     * are built against its own plan and cached in that scope.
      *
      * <p>See {@link PythonRuntimeResource} for what the returned handle may and may not do.
      */
-    public Map<String, Resource> eagerMaterialize(ResourceType type, String scopePlanJson) {
-        return eagerMaterialize(type, scopePlanJson, null);
-    }
-
-    /**
-     * Materializes Python-owned resources for {@code scopePlanJson}, binding any newly created
-     * sub-agent scope cache to the adapter for {@code scopeResourceContext}.
-     */
     @SuppressWarnings("unchecked")
-    public Map<String, Resource> eagerMaterialize(
-            ResourceType type,
-            String scopePlanJson,
-            @Nullable ResourceContext scopeResourceContext) {
-        JavaResourceAdapter scopeAdapter =
-                scopePlanJson != null ? scopedJavaResourceAdapter(scopeResourceContext) : null;
+    public Map<String, Resource> eagerMaterialize(ResourceType type, @Nullable String scope) {
         Object pythonResources =
                 interpreterManager.invoke(
-                        EAGER_MATERIALIZE,
-                        pythonRunnerContext,
-                        type.getValue(),
-                        scopePlanJson,
-                        scopeAdapter);
+                        EAGER_MATERIALIZE, pythonRunnerContext, type.getValue(), scope);
         if (pythonResources == null) {
             return Collections.emptyMap();
         }

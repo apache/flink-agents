@@ -161,7 +161,7 @@ class FlinkRunnerContext(RunnerContext, ExecutionReporter):
             raise
         self.__config = self.__agent_plan.config
         self.__j_resource_adapter = j_resource_adapter
-        # Resource caches for sub-agent scopes, keyed by the child plan JSON.
+        # Resource caches for sub-agent scopes, keyed by unique scope identifier.
         self.__scoped_resource_caches: dict = {}
         self.executor = executor
         # Task lifecycle listeners the operator's callbacks fan out to,
@@ -328,70 +328,23 @@ class FlinkRunnerContext(RunnerContext, ExecutionReporter):
         self.__observe_subagent_setup(resource)
         return resource
 
-    def __active_scope_java_resource_adapter(self) -> Any:
-        root_adapter = getattr(self, "_FlinkRunnerContext__j_resource_adapter", None)
-        if root_adapter is None:
-            return None
-        getter = getattr(
-            self._j_runner_context, "getActiveScopeJavaResourceAdapter", None
-        )
-        if callable(getter):
-            adapter = getter()
-            if adapter is not None:
-                return adapter
-        return root_adapter
+    def __scoped_entry(self, scope: str) -> tuple[Any, ResourceCache]:
+        """Return the ``(plan, cache)`` pair for a pre-initialized scope."""
+        entry = self.__scoped_resource_caches.get(scope)
+        if entry is None:
+            msg = f"Resource scope '{scope}' has not been initialized"
+            raise KeyError(msg)
+        return entry
 
     def __active_resource_cache(self) -> ResourceCache:
         """The resource cache in effect: the child plan's while inside a
         sub-agent call (so a child agent resolves its own resources, including
         any nested sub-agents), else the root plan's.
         """
-        plan_json = self._j_runner_context.getActiveScopePlanJson()
-        if plan_json is None:
+        scope = self._j_runner_context.getActiveScopeName()
+        if scope is None:
             return self.__resource_cache
-        entry = self.__scoped_resource_caches.get(plan_json)
-        if entry is not None:
-            return entry[1]
-        return self.__scoped_plan_and_cache(
-            plan_json, self.__active_scope_java_resource_adapter()
-        )[1]
-
-    def __scoped_plan_and_cache(
-        self, plan_json: str, j_resource_adapter: Any = None
-    ) -> tuple:
-        """The ``(plan, cache)`` pair of a sub-agent scope, built once.
-
-        Keyed by the child plan JSON so the eager materialization the operator
-        runs at open and the lazy resolution a child action performs at call
-        time share one cache: a Python-owned resource of the scope is built a
-        single time and every later lookup resolves to that same instance.
-        """
-        entry = self.__scoped_resource_caches.get(plan_json)
-        if entry is None:
-            from flink_agents.plan.agent_plan import AgentPlan
-
-            scoped_plan = AgentPlan.model_validate_json(plan_json)
-            # Match Java's child scopes: local resources override resources
-            # shared by the root, including for nested sub-agents.
-            cache = ResourceCache(
-                scoped_plan.resource_providers,
-                scoped_plan.config,
-                parent=self.__resource_cache,
-            )
-            adapter = (
-                j_resource_adapter
-                if j_resource_adapter is not None
-                else getattr(self, "_FlinkRunnerContext__j_resource_adapter", None)
-            )
-            cache.set_java_resource_adapter(adapter)
-            try:
-                discover_mcp_resources(cache)
-            except Exception as failure:
-                first_or_logged(failure_of(cache.close), failure, "MCP scope cleanup")
-                raise
-            entry = (scoped_plan, cache)
-            self.__scoped_resource_caches[plan_json] = entry
-        return entry
+        return self.__scoped_entry(scope)[1]
 
     def __active_plan(self) -> Any:
         """The plan in effect: the child plan's while inside a sub-agent call, else
@@ -402,15 +355,10 @@ class FlinkRunnerContext(RunnerContext, ExecutionReporter):
         action reads its own config instead of failing on the root plan, which
         does not carry that action.
         """
-        plan_json = self._j_runner_context.getActiveScopePlanJson()
-        if plan_json is None:
+        scope = self._j_runner_context.getActiveScopeName()
+        if scope is None:
             return self.__agent_plan
-        entry = self.__scoped_resource_caches.get(plan_json)
-        if entry is not None:
-            return entry[0]
-        return self.__scoped_plan_and_cache(
-            plan_json, self.__active_scope_java_resource_adapter()
-        )[0]
+        return self.__scoped_entry(scope)[0]
 
     async def submit_subagent(
         self,
@@ -460,18 +408,37 @@ class FlinkRunnerContext(RunnerContext, ExecutionReporter):
         except AttributeError:
             self.__prepared_namespace = None
 
-    def initialize_mcp_scope(
-        self, plan_json: str | None, j_resource_adapter: Any = None
+    def initialize_resource_scope(
+        self, scope: str, plan_json: str, j_resource_adapter: Any = None
     ) -> None:
-        """Discover a child's MCP resources before its first action."""
-        if plan_json is not None:
-            self.__scoped_plan_and_cache(plan_json, j_resource_adapter)
+        """Initialize a child resource scope and bind its Java resource adapter."""
+        if scope in self.__scoped_resource_caches:
+            return
+        from flink_agents.plan.agent_plan import AgentPlan
+
+        scoped_plan = AgentPlan.model_validate_json(plan_json)
+        # Match Java's child scopes: local resources override resources
+        # shared by the root, including for nested sub-agents.
+        cache = ResourceCache(
+            scoped_plan.resource_providers,
+            scoped_plan.config,
+            parent=self.__resource_cache,
+        )
+        adapter = (
+            j_resource_adapter
+            if j_resource_adapter is not None
+            else getattr(self, "_FlinkRunnerContext__j_resource_adapter", None)
+        )
+        cache.set_java_resource_adapter(adapter)
+        try:
+            discover_mcp_resources(cache)
+        except Exception as failure:
+            first_or_logged(failure_of(cache.close), failure, "MCP scope cleanup")
+            raise
+        self.__scoped_resource_caches[scope] = (scoped_plan, cache)
 
     def eager_materialize(
-        self,
-        resource_type: str,
-        plan_json: str | None = None,
-        j_resource_adapter: Any = None,
+        self, resource_type: str, scope: str | None = None
     ) -> Dict[str, Resource]:
         """Materialize every Python-owned resource of ``resource_type``.
 
@@ -480,20 +447,20 @@ class FlinkRunnerContext(RunnerContext, ExecutionReporter):
         so the Java side asks for them instead of building its own. Returns them
         keyed by resource name.
 
-        ``plan_json`` identifies a sub-agent scope: the resources are then
-        materialized from that child plan into the scope's cache -- the same one
-        a child action resolves through at call time -- so an internal child's
+        ``scope`` identifies a pre-initialized sub-agent scope: the resources are
+        then materialized from that child plan into the scope's cache -- the same
+        one a child action resolves through at call time -- so an internal child's
         Python-owned resources are built against its own plan rather than the
         root plan, where they do not exist.
         """
         from flink_agents.plan.resource_provider import is_python_owned
 
         type_ = ResourceType(resource_type)
-        if plan_json is None:
+        if scope is None:
             plan = self.__agent_plan
             cache = self.__resource_cache
         else:
-            plan, cache = self.__scoped_plan_and_cache(plan_json, j_resource_adapter)
+            plan, cache = self.__scoped_entry(scope)
         materialized = {}
         providers = (
             plan.resource_providers.get(type_, {}) if plan.resource_providers else {}
@@ -1326,25 +1293,27 @@ def close_flink_runner_context(
     ctx.close()
 
 
-def initialize_mcp_scope(
-    ctx: FlinkRunnerContext, plan_json: str | None, j_resource_adapter: Any = None
+def initialize_resource_scope(
+    ctx: FlinkRunnerContext,
+    scope: str,
+    plan_json: str,
+    j_resource_adapter: Any = None,
 ) -> None:
-    """Java entry: initialize a child's MCP cache without returning resource handles."""
-    ctx.initialize_mcp_scope(plan_json, j_resource_adapter)
+    """Java entry: initialize a child resource scope and bind its Java adapter."""
+    ctx.initialize_resource_scope(scope, plan_json, j_resource_adapter)
 
 
 def eager_materialize(
     ctx: FlinkRunnerContext,
     resource_type: str,
-    plan_json: str | None = None,
-    j_resource_adapter: Any = None,
+    scope: str | None = None,
 ) -> Dict[str, Resource]:
     """Java entry: materialize the Python-owned resources of ``resource_type``.
 
-    ``plan_json`` identifies a sub-agent scope, so an internal child's
-    Python-owned resources are materialized against its own plan.
+    ``scope`` identifies a pre-initialized sub-agent scope, so an internal
+    child's Python-owned resources are materialized against its own plan.
     """
-    return ctx.eager_materialize(resource_type, plan_json, j_resource_adapter)
+    return ctx.eager_materialize(resource_type, scope)
 
 
 def add_task_lifecycle_listener(ctx: FlinkRunnerContext, listener: Any) -> bool:

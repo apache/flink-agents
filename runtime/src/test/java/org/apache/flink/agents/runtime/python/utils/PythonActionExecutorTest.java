@@ -72,7 +72,8 @@ class PythonActionExecutorTest {
             "flink_runner_context.create_flink_runner_context";
     private static final String CLOSE_FLINK_RUNNER_CONTEXT =
             "flink_runner_context.close_flink_runner_context";
-    private static final String INITIALIZE_MCP_SCOPE = "flink_runner_context.initialize_mcp_scope";
+    private static final String INITIALIZE_RESOURCE_SCOPE =
+            "flink_runner_context.initialize_resource_scope";
     private static final String EAGER_MATERIALIZE = "flink_runner_context.eager_materialize";
     private static final String CONVERT_JSON_TO_PYTHON_EVENT =
             "python_java_utils.convert_json_to_python_event";
@@ -499,7 +500,7 @@ class PythonActionExecutorTest {
     }
 
     @Test
-    void initializeMcpAndEagerMaterializeBindChildResourceContextToScopedAdapter()
+    void initializeResourceScopeBindsChildContextAndEagerMaterializePassesScopeName()
             throws Exception {
         PythonInterpreter interpreter = mockInterpreter();
         PythonRunnerContextImpl runnerContext = mock(PythonRunnerContextImpl.class);
@@ -525,44 +526,38 @@ class PythonActionExecutorTest {
                         "job-1");
         setField(executor, "pythonRunnerContext", pythonRunnerContext);
 
-        ArgumentCaptor<JavaResourceAdapter> mcpAdapterCaptor =
+        ArgumentCaptor<JavaResourceAdapter> scopeAdapterCaptor =
                 ArgumentCaptor.forClass(JavaResourceAdapter.class);
-        executor.initializeMCPScope("child-plan-json", childContext);
+        executor.initializeResourceScope("child#1", "child-plan-json", childContext);
         verify(interpreter)
                 .invoke(
-                        eq(INITIALIZE_MCP_SCOPE),
+                        eq(INITIALIZE_RESOURCE_SCOPE),
                         same(pythonRunnerContext),
+                        eq("child#1"),
                         eq("child-plan-json"),
-                        mcpAdapterCaptor.capture());
+                        scopeAdapterCaptor.capture());
 
-        JavaResourceAdapter capturedMcpAdapter = mcpAdapterCaptor.getValue();
-        assertThat(capturedMcpAdapter).isNotSameAs(rootAdapter);
+        JavaResourceAdapter capturedAdapter = scopeAdapterCaptor.getValue();
+        assertThat(capturedAdapter).isNotSameAs(rootAdapter);
         assertThat(
-                        capturedMcpAdapter.getResource(
+                        capturedAdapter.getResource(
                                 "conn", ResourceType.EMBEDDING_MODEL_CONNECTION.getValue()))
                 .isSameAs(childResource);
 
-        ArgumentCaptor<JavaResourceAdapter> materializeAdapterCaptor =
-                ArgumentCaptor.forClass(JavaResourceAdapter.class);
-        executor.eagerMaterialize(ResourceType.AGENT, "child-plan-json", childContext);
+        executor.eagerMaterialize(ResourceType.AGENT, "child#1");
         verify(interpreter)
                 .invoke(
-                        eq(EAGER_MATERIALIZE),
-                        same(pythonRunnerContext),
-                        eq(ResourceType.AGENT.getValue()),
-                        eq("child-plan-json"),
-                        materializeAdapterCaptor.capture());
-        assertThat(materializeAdapterCaptor.getValue()).isSameAs(capturedMcpAdapter);
+                        EAGER_MATERIALIZE,
+                        pythonRunnerContext,
+                        ResourceType.AGENT.getValue(),
+                        "child#1");
 
-        executor.initializeMCPScope(null);
-        verify(interpreter).invoke(INITIALIZE_MCP_SCOPE, pythonRunnerContext, null, null);
         executor.eagerMaterialize(ResourceType.CHAT_MODEL, null);
         verify(interpreter)
                 .invoke(
                         EAGER_MATERIALIZE,
                         pythonRunnerContext,
                         ResourceType.CHAT_MODEL.getValue(),
-                        null,
                         null);
     }
 

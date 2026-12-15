@@ -22,23 +22,19 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.Event;
 import org.apache.flink.agents.api.context.TimerMode;
-import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.trace.TraceRecord;
 import org.apache.flink.agents.api.trace.TraceRecords;
 import org.apache.flink.agents.plan.AgentPlan;
 import org.apache.flink.agents.runtime.ResourceCache;
 import org.apache.flink.agents.runtime.context.RunnerContextImpl;
 import org.apache.flink.agents.runtime.metrics.FlinkAgentsMetricGroupImpl;
-import org.apache.flink.agents.runtime.python.utils.JavaResourceAdapter;
 import org.apache.flink.api.common.typeutils.TypeSerializer;
 
-import javax.annotation.Nullable;
 import javax.annotation.concurrent.NotThreadSafe;
 
 import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -56,11 +52,6 @@ public class PythonRunnerContextImpl extends RunnerContextImpl {
      * yields an awaitable and is used by PythonGeneratorActionTask to resume execution.
      */
     private String pythonAwaitableRef;
-
-    @Nullable private JavaResourceAdapter javaResourceAdapter;
-
-    private final Map<ResourceContext, JavaResourceAdapter> scopedJavaResourceAdapters =
-            new IdentityHashMap<>();
 
     public PythonRunnerContextImpl(
             FlinkAgentsMetricGroupImpl agentMetricGroup,
@@ -219,29 +210,6 @@ public class PythonRunnerContextImpl extends RunnerContextImpl {
 
     public void setPythonAwaitableRef(String pythonAwaitableRef) {
         this.pythonAwaitableRef = pythonAwaitableRef;
-    }
-
-    public void setJavaResourceAdapter(@Nullable JavaResourceAdapter javaResourceAdapter) {
-        this.javaResourceAdapter = javaResourceAdapter;
-        this.scopedJavaResourceAdapters.clear();
-    }
-
-    /**
-     * Returns the {@link JavaResourceAdapter} bound to the active sub-agent scope's Java resource
-     * context, or the root adapter when no child scope is active.
-     */
-    @Nullable
-    public JavaResourceAdapter getActiveScopeJavaResourceAdapter() {
-        if (javaResourceAdapter == null) {
-            return null;
-        }
-        ResourceScope scope = getResourceScope();
-        if (scope == null) {
-            return javaResourceAdapter;
-        }
-        ResourceContext childContext = scope.getChildResourceCache().getResourceContext();
-        return scopedJavaResourceAdapters.computeIfAbsent(
-                childContext, javaResourceAdapter::withResourceContext);
     }
 
     private static Map<String, Object> parseEntityMetadata(String entityMetadataJson)
