@@ -1,4 +1,5 @@
 {
+  "$comment": "Generated from python/flink_agents/api/yaml/specs.py. Do not edit manually.",
   "$defs": {
     "ActionSpec": {
       "additionalProperties": false,
@@ -1159,5 +1160,7 @@
     }
   },
   "title": "YamlAgentsDocument",
-  "type": "object"
+  "type": "object",
+  "x-clazz-aliases": {},
+  "x-event-aliases": {}
 }

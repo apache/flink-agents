@@ -25,7 +25,7 @@ docs/yaml-schema.json.
 import json
 import sys
 from enum import Enum
-from typing import Annotated, Any, Dict, List, Literal
+from typing import Annotated, Any, Dict, List
 
 from pydantic import (
     BaseModel,
@@ -42,9 +42,9 @@ from flink_agents.api.tools.tool_parameter_injection import (
     InjectedArg,
     normalize_injected_args,
 )
-
-Language = Literal["python", "java"]
-"""Implementation language of a YAML-declared resource, action, or tool."""
+from flink_agents.api.yaml import Language as Language
+from flink_agents.api.yaml._lifecycle import _apply_field_lifecycles
+from flink_agents.api.yaml.aliases import _clazz_alias_metadata, _event_alias_metadata
 
 
 class DescriptorSpec(BaseModel):
@@ -359,6 +359,12 @@ def export() -> str:
     keep it in sync by re-running this helper after editing the specs.
     """
     schema = YamlAgentsDocument.model_json_schema()
+    schema["$comment"] = (
+        "Generated from python/flink_agents/api/yaml/specs.py. Do not edit manually."
+    )
+    _apply_field_lifecycles(schema)
+    schema["x-clazz-aliases"] = _clazz_alias_metadata()
+    schema["x-event-aliases"] = _event_alias_metadata()
     # YAML parsing requires an explicit discriminator, even though direct
     # construction of concrete block/source models has defaults.
     for name in _DISCRIMINATED_DEFS:
