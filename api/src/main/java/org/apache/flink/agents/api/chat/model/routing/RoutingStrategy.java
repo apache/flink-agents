@@ -232,6 +232,7 @@ public final class RoutingStrategy implements Serializable {
      * anchor adds its prompt and skill-discovery messages. Truncation is flagged in the decision
      * metadata ({@code judge_context_truncated} or {@code decision_context_truncated}).
      */
+    @Experimental(inProgress = true)
     public RoutingStrategy withMaxContextChars(int maxContextChars) {
         if (type != RoutingStrategyType.LLM_JUDGE && type != RoutingStrategyType.DECISION_MODEL) {
             throw new IllegalStateException(
@@ -250,6 +251,7 @@ public final class RoutingStrategy implements Serializable {
      * probability map stay in the decision metadata. The probability is the provider's reported
      * value for the chosen candidate; the framework does not normalize the distribution.
      */
+    @Experimental(inProgress = true)
     public RoutingStrategy withMinProbability(double minProbability) {
         if (type != RoutingStrategyType.DECISION_MODEL) {
             throw new IllegalStateException(

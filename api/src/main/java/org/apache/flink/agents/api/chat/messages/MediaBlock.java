@@ -21,8 +21,8 @@ package org.apache.flink.agents.api.chat.messages;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
 import org.apache.flink.agents.api.annotation.Internal;
-import org.apache.flink.agents.api.annotation.Stable;
 
 import javax.annotation.Nullable;
 
@@ -45,7 +45,7 @@ import java.util.Objects;
  * which records media metadata instead of payload bytes — see {@link #sanitize()}.
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
-@Stable(since = ApiVersions.V1_0_0)
+@Experimental(since = ApiVersions.V1_0_0)
 public abstract class MediaBlock extends DataContentBlock {
 
     @JsonProperty("media_type")

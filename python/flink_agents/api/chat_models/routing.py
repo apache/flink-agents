@@ -32,7 +32,7 @@ from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.chat_message import ChatMessage, MessageRole
 from flink_agents.api.chat_models.escalation import Escalation
 from flink_agents.api.resource import ResourceDescriptor, ResourceName
-from flink_agents.api.stability import Internal, experimental, internal
+from flink_agents.api.stability import Experimental, Internal, experimental, internal
 
 RULE_PATTERN_FLAGS: Annotated[re.RegexFlag, Internal()] = re.IGNORECASE | re.ASCII
 
@@ -43,8 +43,8 @@ class RoutingStrategyType(str, Enum):
 
     RULE_BASED = "rule_based"
     CUSTOM = "custom"
-    LLM_JUDGE = "llm_judge"
-    DECISION_MODEL = "decision_model"
+    LLM_JUDGE: Annotated[str, Experimental(in_progress=True)] = "llm_judge"
+    DECISION_MODEL: Annotated[str, Experimental(in_progress=True)] = "decision_model"
 
 
 @experimental(since=V1_0_0)
@@ -202,7 +202,7 @@ class CustomRoutingExecutor(ABC):
         """Return a selection or abstention."""
 
 
-@experimental(since=V1_0_0)
+@internal
 class RouterDeclaration(BaseModel):
     """Model router descriptor arguments, checked against the declaration rules.
 
@@ -305,6 +305,7 @@ class ModelRouter:
 class ModelRouterBuilder:
     """Build a serializable ModelRouter descriptor."""
 
+    @internal
     def __init__(self, candidates: list[str]) -> None:
         """Start with the declared candidate order."""
         self._args = {"candidates": candidates, "fallback": False}

@@ -358,28 +358,33 @@ public final class Escalation implements Serializable {
         }
 
         /** The decision model name of a decision-model signal. */
+        @Internal
         public String decisionModel() {
             return (String) arguments.get(DECISION_MODEL_KEY);
         }
 
         /** The threshold of a decision-model signal. */
+        @Internal
         public double minProbability() {
             return ((Number) arguments.get(MIN_PROBABILITY_KEY)).doubleValue();
         }
 
         /** The predicate instructions of a decision-model signal, or null for the default. */
         @Nullable
+        @Internal
         public String instructions() {
             return (String) arguments.get(INSTRUCTIONS_KEY);
         }
 
         /** The class name of a custom signal. */
+        @Internal
         public String signalClass() {
             return (String) arguments.get(SIGNAL_CLASS_KEY);
         }
 
         /** The arguments of a custom signal, never null. */
         @SuppressWarnings("unchecked")
+        @Internal
         public Map<String, Object> signalArgs() {
             Object args = arguments.get(ARGS_KEY);
             return args instanceof Map ? (Map<String, Object>) args : Collections.emptyMap();

@@ -22,8 +22,8 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
 import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
 import org.apache.flink.agents.api.annotation.Internal;
-import org.apache.flink.agents.api.annotation.Stable;
 
 import javax.annotation.Nullable;
 
@@ -46,7 +46,7 @@ import java.util.Map;
     @JsonSubTypes.Type(value = Base64Source.class, name = "base64"),
     @JsonSubTypes.Type(value = UrlSource.class, name = "url")
 })
-@Stable(since = ApiVersions.V1_0_0)
+@Experimental(since = ApiVersions.V1_0_0)
 public abstract class MediaSource {
 
     // Package-private: source types are the closed set registered in @JsonSubTypes.

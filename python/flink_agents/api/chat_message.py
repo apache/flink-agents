@@ -29,7 +29,13 @@ from pydantic import (
 from typing_extensions import Annotated, Self
 
 from flink_agents.api.api_versions import V1_0_0
-from flink_agents.api.stability import experimental, internal, stable
+from flink_agents.api.stability import (
+    Experimental,
+    Stable,
+    experimental,
+    internal,
+    stable,
+)
 
 
 @stable(since=V1_0_0)
@@ -68,7 +74,7 @@ class TextBlock(BaseModel):
         return self.text
 
 
-@stable(since=V1_0_0)
+@experimental(since=V1_0_0)
 class Base64Source(BaseModel):
     """An inline media payload, carried as base64 text."""
 
@@ -87,7 +93,7 @@ class Base64Source(BaseModel):
         return f"Base64Source({self.size_bytes} bytes)"
 
 
-@stable(since=V1_0_0)
+@experimental(since=V1_0_0)
 class UrlSource(BaseModel):
     """An externally managed media location: a URL or a provider file URI.
 
@@ -107,6 +113,7 @@ class UrlSource(BaseModel):
 MediaSource = Annotated[
     Base64Source | UrlSource,
     Field(discriminator="type"),
+    Experimental(since=V1_0_0),
 ]
 """Where a MediaBlock's payload lives: a discriminated, immutable value.
 
@@ -117,7 +124,7 @@ support.
 """
 
 
-@stable(since=V1_0_0)
+@experimental(since=V1_0_0)
 class MediaBlock(BaseModel):
     """Shared shape for binary media blocks: modality is the concrete type,
     encoding is the media type (RFC 6838; historically called a MIME type), and
@@ -181,28 +188,28 @@ class MediaBlock(BaseModel):
         return f"{type(self).__name__}({self.media_type}, {self.source})"
 
 
-@stable(since=V1_0_0)
+@experimental(since=V1_0_0)
 class ImageBlock(MediaBlock):
     """The image content of a ChatMessage — see MediaBlock for the media shape."""
 
     type: Literal["image"] = "image"
 
 
-@stable(since=V1_0_0)
+@experimental(since=V1_0_0)
 class AudioBlock(MediaBlock):
     """The audio content of a ChatMessage — see MediaBlock for the media shape."""
 
     type: Literal["audio"] = "audio"
 
 
-@stable(since=V1_0_0)
+@experimental(since=V1_0_0)
 class VideoBlock(MediaBlock):
     """The video content of a ChatMessage — see MediaBlock for the media shape."""
 
     type: Literal["video"] = "video"
 
 
-@stable(since=V1_0_0)
+@experimental(since=V1_0_0)
 class DocumentBlock(MediaBlock):
     """The document content of a ChatMessage — see MediaBlock for the media shape."""
 
@@ -212,6 +219,7 @@ class DocumentBlock(MediaBlock):
 DataContentBlock = Annotated[
     TextBlock | ImageBlock | AudioBlock | VideoBlock | DocumentBlock,
     Field(discriminator="type"),
+    Stable(since=V1_0_0),
 ]
 """Text and media data allowed in both messages and tool results."""
 
@@ -266,6 +274,7 @@ class ToolResultBlock(BaseModel):
 ContentBlock = Annotated[
     DataContentBlock | ReasoningBlock | ToolCallBlock | ToolResultBlock,
     Field(discriminator="type"),
+    Stable(since=V1_0_0),
 ]
 
 

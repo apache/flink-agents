@@ -22,6 +22,7 @@ import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import org.apache.flink.agents.api.annotation.ApiVersions;
 import org.apache.flink.agents.api.annotation.Experimental;
+import org.apache.flink.agents.api.annotation.Internal;
 
 import javax.annotation.Nullable;
 
@@ -100,6 +101,7 @@ public final class RoutingDecision implements Serializable {
      * decision reports its <em>original</em> latency, not the replay's. Without a store (the
      * default) the decision re-executes on recovery and reports fresh timing.
      */
+    @Internal
     public RoutingDecision withDecisionMs(double decisionMs) {
         return new RoutingDecision(selectedModel, abstain, reason, score, metadata, decisionMs);
     }

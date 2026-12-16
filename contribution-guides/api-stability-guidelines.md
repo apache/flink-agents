@@ -144,6 +144,20 @@ class Names:
 
 `Internal()` and `Experimental(in_progress=True)` work in `Annotated` as well.
 
+Mark a public type alias the same way, next to any existing metadata:
+
+```python
+MediaSource = Annotated[
+    Base64Source | UrlSource,
+    Field(discriminator="type"),
+    Experimental(since=V1_0_0),
+]
+```
+
+The marker classifies the alias itself. The types in a union and the fields that
+use the alias keep their own classifications. Give an alias used only within its
+module a leading underscore instead of a marker.
+
 Use the same metadata on parameter types when a `Stable` constructor or factory
 accepts an experimental option, for example
 `budget: Annotated[ReActLoopBudget | None, Experimental(since=V1_0_0)] = None`.

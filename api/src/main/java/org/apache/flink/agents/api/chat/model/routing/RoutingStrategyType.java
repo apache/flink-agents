@@ -37,6 +37,7 @@ public enum RoutingStrategyType {
      * Framework-managed LLM-as-judge: the engine executes the judge chat call on its durable,
      * metered, observable path and derives the decision from the verdict.
      */
+    @Experimental(inProgress = true)
     LLM_JUDGE,
 
     /**
@@ -44,12 +45,14 @@ public enum RoutingStrategyType {
      * one choice question over the candidates and routes on the returned choice and its
      * probability.
      */
+    @Experimental(inProgress = true)
     DECISION_MODEL,
 
     /** A user-provided {@link CustomRoutingExecutor} referenced by class name. */
     CUSTOM;
 
     /** The plan-serialized form of this type ({@code rule_based}, {@code llm_judge}, ...). */
+    @Internal
     public String tag() {
         return name().toLowerCase(java.util.Locale.ROOT);
     }

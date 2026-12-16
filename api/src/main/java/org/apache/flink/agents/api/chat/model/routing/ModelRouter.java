@@ -20,6 +20,7 @@ package org.apache.flink.agents.api.chat.model.routing;
 
 import org.apache.flink.agents.api.annotation.ApiVersions;
 import org.apache.flink.agents.api.annotation.Experimental;
+import org.apache.flink.agents.api.annotation.Internal;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceName;
 
@@ -51,25 +52,25 @@ import java.util.Map;
 public final class ModelRouter {
 
     /** Descriptor key carrying the candidate model names. */
-    public static final String CANDIDATES_KEY = "candidates";
+    @Internal public static final String CANDIDATES_KEY = "candidates";
 
     /** Descriptor key carrying the strategy type tag ({@link RoutingStrategyType#tag()}). */
-    public static final String STRATEGY_TYPE_KEY = "strategy_type";
+    @Internal public static final String STRATEGY_TYPE_KEY = "strategy_type";
 
     /** Descriptor key carrying the strategy arguments. */
-    public static final String STRATEGY_ARGS_KEY = "strategy_args";
+    @Internal public static final String STRATEGY_ARGS_KEY = "strategy_args";
 
     /** Descriptor key carrying the custom executor class name ({@code CUSTOM} only). */
-    public static final String STRATEGY_EXECUTOR_CLASS_KEY = "strategy_executor_class";
+    @Internal public static final String STRATEGY_EXECUTOR_CLASS_KEY = "strategy_executor_class";
 
     /** Descriptor argument naming the candidate the router lands on when the strategy abstains. */
-    public static final String DEFAULT_MODEL_KEY = "default_model";
+    @Internal public static final String DEFAULT_MODEL_KEY = "default_model";
 
     /** Descriptor argument mapping candidate names to their {@code describe(...)} descriptions. */
-    public static final String CANDIDATE_DESCRIPTIONS_KEY = "candidate_descriptions";
+    @Internal public static final String CANDIDATE_DESCRIPTIONS_KEY = "candidate_descriptions";
 
     /** Descriptor argument switching fallback on; see {@link Builder#fallback(boolean)}. */
-    public static final String FALLBACK_KEY = "fallback";
+    @Internal public static final String FALLBACK_KEY = "fallback";
 
     private ModelRouter() {}
 
