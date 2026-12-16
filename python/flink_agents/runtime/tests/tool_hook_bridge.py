@@ -17,8 +17,9 @@
 #################################################################################
 """Deterministic tool hook functions for the embedded interpreter test."""
 
+from collections.abc import Callable
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import ANY, AsyncMock, patch
 
 from flink_agents.api.agents.agent import Agent
 from flink_agents.api.function import JavaFunction as ApiJavaFunction
@@ -55,14 +56,7 @@ def run_unnamed_tool_hooks(adapter, class_name: str) -> str:
             return value
 
     delegate = UnnamedTool()
-    fn = JavaFunction(
-        qualname=class_name,
-        method_name="unnamedJava",
-        parameter_types=[_JAVA_TOOL_HOOK_CONTEXT],
-    )
-    hook = FunctionHook(func=fn)
-    hook.set_java_resource_adapter(adapter)
-    bound = hook.for_tool(delegate)
+    bound = _bind_java_hook(adapter, class_name, "unnamedJava", delegate)
     return HookedTool(delegate, (bound,), (bound,)).call(value="ok").get_text()
 
 
@@ -164,6 +158,48 @@ def make_mcp_tool():
         mcp_server=MCPServer(endpoint="http://unused.invalid"),
         mcp_server_name="local",
     )
+
+
+def _bind_java_hook(
+    adapter, class_name: str, method: str, delegate: Tool
+) -> Callable[[ToolHookContext], ToolHookContext]:
+    fn = JavaFunction(
+        qualname=class_name,
+        method_name=method,
+        parameter_types=[_JAVA_TOOL_HOOK_CONTEXT],
+    )
+    hook = FunctionHook(function=fn)
+    hook.set_java_resource_adapter(adapter)
+    return hook.for_tool(delegate)
+
+
+def call_mcp_with_java_hooks(adapter, class_name: str, positional: bool) -> str:
+    from mcp.types import CallToolResult, TextContent
+
+    from flink_agents.integrations.mcp.mcp import MCPServer
+
+    delegate = make_mcp_tool()
+    pre = _bind_java_hook(adapter, class_name, "prepareJava", delegate)
+    post = _bind_java_hook(adapter, class_name, "appendJava", delegate)
+    tool = HookedTool(delegate, (pre,), (post,))
+    arguments = {"value": "ok", "options": {"label": "original"}}
+    expected = {"value": "updated", "options": {"label": "edited"}}
+    if positional:
+        # Unpacking this key into kwargs would collide with MCPServer's tool_name.
+        arguments["tool_name"] = expected["tool_name"] = "nested"
+    with patch.object(MCPServer, "_get_session") as session:
+        remote = AsyncMock(
+            return_value=CallToolResult(
+                content=[TextContent(type="text", text="remote")]
+            )
+        )
+        session.return_value.__aenter__.return_value.call_tool = remote
+        result = tool.call(arguments) if positional else tool.call(**arguments)
+        remote.assert_awaited_once_with("echo", expected, read_timeout_seconds=ANY)
+        if positional:
+            post_only = HookedTool(delegate, (), (post,))
+            assert post_only.call({"value": "raw"}).get_text() == "remote-raw-java"
+    return result.get_text()
 
 
 def call_mcp_tool(adapter: Any, positional: bool) -> str:

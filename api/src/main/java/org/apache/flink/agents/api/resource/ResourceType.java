@@ -42,6 +42,7 @@ public enum ResourceType {
     RERANK_MODEL_CONNECTION("rerank_model_connection"),
     VECTOR_STORE("vector_store"),
     PROMPT("prompt"),
+    @Experimental(since = ApiVersions.V1_0_0)
     HOOK("hook"),
     TOOL("tool"),
     MCP_SERVER("mcp_server"),

@@ -176,7 +176,7 @@ public class ToolHookBridgeTest {
     }
 
     @Test
-    void pythonResourceCanCallHookedMCPToolThroughJavaContext() throws Exception {
+    void mcpToolsAcceptNamedAndDictionaryArgumentsAcrossBothHookDirections() throws Exception {
         PythonInterpreterConfig config = interpreterConfig();
         PythonInterpreter interpreter = new PythonInterpreter(config);
         Agent agent = new Agent();
@@ -204,7 +204,16 @@ public class ToolHookBridgeTest {
                             adapter,
                             (PyObject) interpreter.invoke("bridge.make_mcp_tool"),
                             "local"));
+            JavaResourceAdapter javaAdapter =
+                    new JavaResourceAdapter(null, getClass().getClassLoader());
             for (boolean positional : List.of(false, true)) {
+                assertThat(
+                                interpreter.invoke(
+                                        "bridge.call_mcp_with_java_hooks",
+                                        javaAdapter,
+                                        getClass().getName(),
+                                        positional))
+                        .isEqualTo("remote-updated-java");
                 assertThat(interpreter.invoke("bridge.call_mcp_tool", adapter, positional))
                         .isEqualTo("remote-ok-pre-python");
             }

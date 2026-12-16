@@ -31,7 +31,7 @@ from flink_agents.api.hooks import (
     ToolHookContext,
 )
 from flink_agents.api.resource import ResourceType, SerializableResource
-from flink_agents.api.tools.tool import Tool
+from flink_agents.api.tools.tool import Tool, ToolType
 from flink_agents.api.tools.tool_response import ToolResponse
 from flink_agents.plan.function import (
     JavaFunction,
@@ -48,7 +48,7 @@ _NAMED_PARAMETERS_REQUIRED = "Java tool hooks require named tool parameters"
 class FunctionHook(SerializableResource):
     """Resolve and execute a hook independently of its tool's hook chain."""
 
-    func: PythonFunction | JavaFunction
+    function: PythonFunction | JavaFunction
     _context_type: type[HookContext] | None = PrivateAttr(default=None)
     _adapter: Any = PrivateAttr(default=None)
 
@@ -63,14 +63,14 @@ class FunctionHook(SerializableResource):
 
     def model_post_init(self, __context: Any, /) -> None:
         """Validate local hook signatures when the executable resource is built."""
-        if isinstance(self.func, PythonFunction):
-            self._context_type = _context_type(self.func.as_callable())
+        if isinstance(self.function, PythonFunction):
+            self._context_type = _context_type(self.function.as_callable())
 
     def _validate_tool_context(self) -> None:
         if self._context_type is not None and not issubclass(
             ToolHookContext, self._context_type
         ):
-            msg = f"Incompatible context type for tool hook {self.func.qualname}"
+            msg = f"Incompatible context type for tool hook {self.function.qualname}"
             raise TypeError(msg)
 
     def _require_java_resource_adapter(self) -> Any:
@@ -81,10 +81,12 @@ class FunctionHook(SerializableResource):
 
     def for_tool(self, tool: Tool) -> Callable:
         """Bind positional argument handling to this particular Python tool."""
-        if isinstance(self.func, PythonFunction):
+        if isinstance(self.function, PythonFunction):
             self._validate_tool_context()
             return self.call
         self._require_java_resource_adapter()
+        if tool.tool_type() == ToolType.MCP:
+            return partial(self.call, is_mcp=True)
         func = (
             tool.func.as_callable()
             if isinstance(tool, FunctionTool) and isinstance(tool.func, PythonFunction)
@@ -97,16 +99,20 @@ class FunctionHook(SerializableResource):
         return partial(self.call, signature=signature)
 
     def call(
-        self, ctx: ToolHookContext, *, signature: inspect.Signature | None = None
+        self,
+        ctx: ToolHookContext,
+        *,
+        signature: inspect.Signature | None = None,
+        is_mcp: bool = False,
     ) -> ToolHookContext:
         """Execute one hook on the supplied context."""
-        if isinstance(self.func, PythonFunction):
+        if isinstance(self.function, PythonFunction):
             self._validate_tool_context()
-            updated = self.func(ctx)
+            updated = self.function(ctx)
             _validate_output(ctx, updated)
             return updated
         adapter = self._require_java_resource_adapter()
-        fn = self.func
+        fn = self.function
         positional_only = (
             tuple(
                 p for p in signature.parameters.values() if p.kind is p.POSITIONAL_ONLY
@@ -125,11 +131,17 @@ class FunctionHook(SerializableResource):
                 )
                 raise ValueError(msg)
         positional_names = ()
-        if ctx.request.args:
+        call_args = ctx.request.args
+        is_mcp_dict = is_mcp and bool(call_args)
+        if is_mcp_dict:
+            if kwargs or len(call_args) != 1 or not isinstance(call_args[0], dict):
+                raise ValueError(_NAMED_PARAMETERS_REQUIRED)
+            kwargs = call_args[0]
+        elif call_args:
             if signature is None:
                 raise ValueError(_NAMED_PARAMETERS_REQUIRED)
             # Bind only positional values: later pre-hooks can consume extra keywords.
-            bound = signature.bind_partial(*ctx.request.args)
+            bound = signature.bind_partial(*call_args)
             positional_names = tuple(bound.arguments)
             for name, value in bound.arguments.items():
                 if signature.parameters[name].kind is inspect.Parameter.VAR_POSITIONAL:
@@ -165,6 +177,10 @@ class FunctionHook(SerializableResource):
             ):
                 break
             args.append(updated.pop(name))
+        if is_mcp_dict:
+            # Keep MCP payload keys separate from the server method's parameters.
+            args.append(updated)
+            updated = {}
         next_context = decode_tool_hook_context(data, tuple(args), updated)
         if ctx.result is not None:
             return ctx.with_result(next_context.result)

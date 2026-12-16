@@ -745,7 +745,7 @@ def call_rerank_model(
 def _compiled_python_hook(module: str, qualname: str) -> FunctionHook:
     from flink_agents.plan.function import PythonFunction
 
-    return FunctionHook(func=PythonFunction(module=module, qualname=qualname))
+    return FunctionHook(function=PythonFunction(module=module, qualname=qualname))
 
 
 def invoke_python_tool_hook(module: str, qualname: str, data: dict) -> dict:

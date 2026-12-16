@@ -18,7 +18,11 @@
 
 package org.apache.flink.agents.api.hooks;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
+
 /** Built-in hook points for individual tool calls. */
+@Experimental(since = ApiVersions.V1_0_0)
 public final class ToolHookPoint {
     public static final String PRE_CALL = "pre_call";
     public static final String POST_CALL = "post_call";

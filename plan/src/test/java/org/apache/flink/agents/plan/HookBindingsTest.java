@@ -39,7 +39,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 
-class HookBindingsTest {
+public class HookBindingsTest {
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     public static class SearchAgent extends Agent {

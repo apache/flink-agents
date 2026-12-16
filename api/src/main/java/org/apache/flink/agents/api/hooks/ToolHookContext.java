@@ -18,12 +18,15 @@
 
 package org.apache.flink.agents.api.hooks;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
 import org.apache.flink.agents.api.tools.ToolParameters;
 import org.apache.flink.agents.api.tools.ToolResponse;
 
 import javax.annotation.Nullable;
 
 /** Context transformed by hooks on a single tool call. */
+@Experimental(since = ApiVersions.V1_0_0)
 public interface ToolHookContext extends HookContext {
     ToolCallRequest getRequest();
 

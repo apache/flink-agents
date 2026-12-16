@@ -24,19 +24,22 @@ from typing import Any, Callable, TypeVar
 
 from pydantic import BaseModel, field_validator
 
+from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.function import (
     JavaFunction,
     PythonFunction,
 )
 from flink_agents.api.resource import ResourceType, SerializableResource
-from flink_agents.api.stability import internal
+from flink_agents.api.stability import experimental, internal
 from flink_agents.api.tools.tool_response import ToolResponse
 
 
+@experimental(since=V1_0_0)
 class HookContext:
     """Common type for hook inputs and outputs."""
 
 
+@experimental(since=V1_0_0)
 class ToolHookPoint:
     """Built-in hook points for individual tool calls."""
 
@@ -44,14 +47,17 @@ class ToolHookPoint:
     POST_CALL = "post_call"
 
 
+@experimental(since=V1_0_0)
 class CallRejectedError(RuntimeError):
     """A pre-hook rejected a call."""
 
 
+@experimental(since=V1_0_0)
 class HookExecutionError(RuntimeError):
     """A hook failed to transform the context."""
 
 
+@experimental(since=V1_0_0)
 @dataclass(frozen=True)
 class ToolCallRequest:
     """Arguments and the tool's own name, or None for an unnamed tool."""
@@ -61,6 +67,7 @@ class ToolCallRequest:
     kwargs: Mapping[str, Any]
 
 
+@experimental(since=V1_0_0)
 class ToolHookContext(HookContext, ABC):
     """Framework-provided context for a single tool call."""
 
@@ -91,6 +98,7 @@ class ToolHookContext(HookContext, ABC):
 _Context = TypeVar("_Context", bound=HookContext)
 
 
+@experimental(since=V1_0_0)
 class Hook(SerializableResource):
     """A named function that transforms a hook context."""
 

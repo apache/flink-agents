@@ -16,11 +16,11 @@
 # limitations under the License.
 #################################################################################
 from dataclasses import dataclass
-from typing import Callable
+from typing import Annotated, Callable
 
 from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.function import Function
-from flink_agents.api.stability import experimental
+from flink_agents.api.stability import Experimental, experimental
 from flink_agents.api.tools.tool_parameter_injection import (
     InjectedArg,
     normalize_injected_args,
@@ -217,8 +217,8 @@ def embedding_model_setup(func: Callable) -> Callable:
 def tool(
     func: Callable | None = None,
     *,
-    pre_hooks: list[str] | None = None,
-    post_hooks: list[str] | None = None,
+    pre_hooks: Annotated[list[str] | None, Experimental(since=V1_0_0)] = None,
+    post_hooks: Annotated[list[str] | None, Experimental(since=V1_0_0)] = None,
     injected_args: dict[str, InjectedArg | dict] | None = None,
 ) -> Callable:
     """Decorator for marking a function declaring a tool.
@@ -269,6 +269,7 @@ def prompt(func: Callable) -> Callable:
     return func
 
 
+@experimental(since=V1_0_0)
 def hook(func: Callable) -> Callable:
     """Declare a named hook resource on an agent static method."""
     func._is_hook = True

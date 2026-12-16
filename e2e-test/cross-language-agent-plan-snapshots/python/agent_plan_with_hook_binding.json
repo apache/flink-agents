@@ -68,7 +68,7 @@
         "module": "flink_agents.plan.function_hook",
         "clazz": "FunctionHook",
         "serialized": {
-          "func": {
+          "function": {
             "func_type": "PythonFunction",
             "module": "flink_agents.plan.tests.test_agent_plan_cross_language",
             "qualname": "_audit"

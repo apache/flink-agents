@@ -87,6 +87,16 @@ public class ToolHooksTest {
         }
     }
 
+    private static class InaccessibleHooks {
+        public static ToolHookContext check(ToolHookContext ctx) {
+            return ctx;
+        }
+    }
+
+    public static ToolHookContext childTag(ToolHookContext ctx) {
+        return ctx.withResult(ToolResponse.text(ctx.getResult().getText() + ":child"));
+    }
+
     public static ToolHookContext invalid(ToolHookContext ctx) {
         assertThat(ctx.getRequest().getToolName()).isEqualTo("search");
         return ctx.reject("late");
@@ -104,6 +114,28 @@ public class ToolHooksTest {
 
     private static ToolParameters args(String query) {
         return new ToolParameters(Map.of("query", query));
+    }
+
+    @Test
+    void rejectsInaccessibleHookWhenBuildingPlan() throws Exception {
+        Hook hook =
+                Hook.fromMethod(InaccessibleHooks.class.getMethod("check", ToolHookContext.class));
+        Agent agent = new Agent().addResource("check", ResourceType.HOOK, hook);
+        assertThatThrownBy(() -> new AgentPlan(agent))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("not accessible")
+                .hasMessageContaining("InaccessibleHooks.check");
+    }
+
+    @Test
+    void rejectsUnsupportedToolHookPointAtInitialization() {
+        Agent agent =
+                new SearchAgent()
+                        .addHooks(ResourceType.TOOL, "search", "pre-call", List.of("prepare"));
+        assertThatThrownBy(() -> open(agent, null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("pre-call")
+                .hasMessageContaining("search");
     }
 
     @Test
@@ -258,18 +290,28 @@ public class ToolHooksTest {
                                 "local",
                                 ResourceType.HOOK,
                                 Hook.fromMethod(
-                                        SearchAgent.class.getMethod("tag", ToolHookContext.class)));
+                                        ToolHooksTest.class.getMethod(
+                                                "childTag", ToolHookContext.class)));
         child.addHooks(ResourceType.TOOL, "search", ToolHookPoint.POST_CALL, List.of("local"));
         try (ResourceCache parent = open(root, null);
                 ResourceCache nested = open(child, parent);
                 ResourceCache sibling = open(new Agent(), parent)) {
             Tool inherited = (Tool) nested.getResource("search", ResourceType.TOOL);
             assertThat(nested.getResource("search", ResourceType.TOOL)).isSameAs(inherited);
-            assertThat(inherited.call(args("query")).getText()).isEqualTo("query!:tag:tag");
-            assertThat(inherited.call(args("skip")).getText()).isEqualTo("cached:tag:tag");
+            assertThat(inherited.call(args("query")).getText()).isEqualTo("query!:tag:child");
+            assertThat(inherited.call(args("skip")).getText()).isEqualTo("cached:tag:child");
             assertThatThrownBy(() -> inherited.call(args("deny")))
                     .isInstanceOf(CallRejectedException.class)
                     .hasMessage("blocked");
+
+            Tool local =
+                    FunctionTool.fromStaticMethod(
+                            SearchAgent.class.getMethod("search", String.class));
+            nested.put("search", ResourceType.TOOL, local);
+            HookedTool replacement = (HookedTool) nested.getResource("search", ResourceType.TOOL);
+            assertThat(replacement.getDelegate()).isSameAs(local);
+            assertThat(replacement.call(args("deny")).getText()).isEqualTo("deny:child");
+
             assertThat(
                             ((Tool) sibling.getResource("search", ResourceType.TOOL))
                                     .call(args("q"))
@@ -296,10 +338,8 @@ public class ToolHooksTest {
                             SearchAgent.class.getMethod("search", String.class));
             cache.put("remote", ResourceType.TOOL, raw);
             cache.validateToolHookTargets();
-            assertThatThrownBy(
-                            () ->
-                                    ((Tool) cache.getResource("remote", ResourceType.TOOL))
-                                            .call(args("q")))
+            Tool view = (Tool) cache.getResource("remote", ResourceType.TOOL);
+            assertThatThrownBy(() -> view.call(args("q")))
                     .isInstanceOf(HookExecutionException.class)
                     .hasMessage("Hook failed for tool search")
                     .hasCauseInstanceOf(IllegalStateException.class);
@@ -336,6 +376,7 @@ public class ToolHooksTest {
             nested.validateToolHookTargets();
             AsyncTool tool = (AsyncTool) nested.getResource(target, ResourceType.TOOL);
             assertThat(nested.getResourceContext().getSubagentTool("reviewer")).isSameAs(tool);
+            assertThat(((Tool) tool).getResourceContext()).isSameAs(nested.getResourceContext());
             assertThat(
                             tool.callAsync(
                                             mock(RunnerContext.class),
