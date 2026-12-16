@@ -113,14 +113,17 @@ class OllamaEmbeddingModelConnectionTest {
     }
 
     @Test
-    void testRejectsMediaBeforePullingModel() {
-        OllamaEmbeddingModelConnection conn =
-                new OllamaEmbeddingModelConnection(buildDescriptor(), dummyResource);
-        ImageBlock image = ImageBlock.fromBase64("image/png", "aGk=");
-        assertThrows(UnsupportedContentBlockException.class, () -> conn.embed(image, Map.of()));
-        assertThrows(
-                UnsupportedContentBlockException.class,
-                () -> conn.embed(List.of(new TextBlock("first"), image), Map.of()));
+    void testRejectsMediaBeforeAnyRequest() throws Exception {
+        try (MockedConstruction<Ollama> clients = mockConstruction(Ollama.class)) {
+            OllamaEmbeddingModelConnection conn =
+                    new OllamaEmbeddingModelConnection(buildDescriptor(), dummyResource);
+            ImageBlock image = ImageBlock.fromBase64("image/png", "aGk=");
+            assertThrows(UnsupportedContentBlockException.class, () -> conn.embed(image, Map.of()));
+            assertThrows(
+                    UnsupportedContentBlockException.class,
+                    () -> conn.embed(List.of(new TextBlock("first"), image), Map.of()));
+            verify(clients.constructed().get(0), never()).embed(any());
+        }
     }
 
     @ParameterizedTest
@@ -193,14 +196,12 @@ class OllamaEmbeddingModelConnectionTest {
                             " custom-model ",
                             "override-model"),
                     models);
-            verify(client).pullModel("nomic-embed-text");
-            verify(client).pullModel(" custom-model ");
-            verify(client, times(2)).pullModel("override-model");
+            verify(client, never()).pullModel(any());
         }
     }
 
     @Test
-    void testInvalidCallModelsFailBeforePullingModel() throws Exception {
+    void testInvalidCallModelsFailBeforeAnyRequest() throws Exception {
         try (MockedConstruction<Ollama> clients = mockConstruction(Ollama.class)) {
             OllamaEmbeddingModelConnection connection =
                     new OllamaEmbeddingModelConnection(buildDescriptor(), dummyResource);
@@ -218,7 +219,7 @@ class OllamaEmbeddingModelConnectionTest {
                 assertThrows(IllegalArgumentException.class, () -> setup.embed("one", params));
             }
             assertThrows(IllegalArgumentException.class, () -> connection.embed("one", Map.of()));
-            verify(clients.constructed().get(0), never()).pullModel(any());
+            verify(clients.constructed().get(0), never()).embed(any());
         }
     }
 
@@ -328,24 +329,16 @@ class OllamaEmbeddingModelConnectionTest {
     }
 
     /**
-     * A local server that answers {@code <basePath>/api/pull} and {@code <basePath>/api/embed} with
-     * fixed statuses and bodies, recording each path and request body.
+     * A local server that answers {@code <basePath>/api/embed} with a fixed status and body and
+     * every other path with 404, recording each path and request body.
      */
     private static final class FakeOllamaServer implements AutoCloseable {
-        private static final String PULL_SUCCESS = "{\"status\":\"success\"}\n";
-
         private final HttpServer server;
         private final String basePath;
         private final List<String> paths = new ArrayList<>();
         private final List<String> bodies = new ArrayList<>();
 
         FakeOllamaServer(String basePath, int embedStatus, String embedBody) throws IOException {
-            this(basePath, 200, PULL_SUCCESS, embedStatus, embedBody);
-        }
-
-        FakeOllamaServer(
-                String basePath, int pullStatus, String pullBody, int embedStatus, String embedBody)
-                throws IOException {
             this.basePath = basePath;
             server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
             server.createContext(
@@ -362,10 +355,7 @@ class OllamaEmbeddingModelConnectionTest {
                         }
                         int status;
                         String body;
-                        if (path.equals(basePath + "/api/pull")) {
-                            status = pullStatus;
-                            body = pullBody;
-                        } else if (path.equals(basePath + "/api/embed")) {
+                        if (path.equals(basePath + "/api/embed")) {
                             status = embedStatus;
                             body = embedBody;
                         } else {
@@ -411,8 +401,8 @@ class OllamaEmbeddingModelConnectionTest {
                             "text", Map.of("model", "m", "keep_alive", 300, "num_ctx", 512));
 
             assertThat(result.getEmbeddings()).containsExactly(0.1f);
-            assertThat(server.paths()).containsExactly("/base/api/pull", "/base/api/embed");
-            JsonNode embed = JSON.readTree(server.bodies().get(1));
+            assertThat(server.paths()).containsExactly("/base/api/embed");
+            JsonNode embed = JSON.readTree(server.bodies().get(0));
             assertThat(embed.get("model").asText()).isEqualTo("m");
             assertThat(embed.get("input").size()).isEqualTo(1);
             assertThat(embed.get("input").get(0).asText()).isEqualTo("text");
@@ -450,7 +440,7 @@ class OllamaEmbeddingModelConnectionTest {
                     new OllamaEmbeddingModelConnection(
                             buildDescriptor(server.host() + "/"), dummyResource);
             connection.embed("text", Map.of("model", "m"));
-            assertThat(server.paths()).containsExactly("/base/api/pull", "/base/api/embed");
+            assertThat(server.paths()).containsExactly("/base/api/embed");
         }
         // ollama4j strips only one trailing slash; a second one remains in the path.
         try (FakeOllamaServer server = new FakeOllamaServer("/base/", 200, EMBED_BODY)) {
@@ -458,24 +448,29 @@ class OllamaEmbeddingModelConnectionTest {
                     new OllamaEmbeddingModelConnection(
                             buildDescriptor(server.host() + "/"), dummyResource);
             connection.embed("text", Map.of("model", "m"));
-            assertThat(server.paths()).containsExactly("/base//api/pull", "/base//api/embed");
+            assertThat(server.paths()).containsExactly("/base//api/embed");
         }
     }
 
     @Test
-    @DisplayName("a failed model pull fails before the embed request")
-    void testPullFailureFailsBeforeEmbed() throws Exception {
-        String error = "{\"error\":\"pull failed\"}";
-        try (FakeOllamaServer server = new FakeOllamaServer("", 500, error, 200, EMBED_BODY)) {
+    @DisplayName("embed never pulls the model")
+    void testEmbedDoesNotPullModel() throws Exception {
+        try (MockedConstruction<Ollama> clients = mockClients(embedResult(EMBED_BODY))) {
+            OllamaEmbeddingModelConnection connection =
+                    new OllamaEmbeddingModelConnection(buildDescriptor(), dummyResource);
+            connection.embed("first", Map.of("model", "m"));
+            openSetup(connection, Map.of()).embed("second");
+            Ollama client = clients.constructed().get(0);
+            verify(client, times(2)).embed(any());
+            verify(client, never()).pullModel(any());
+        }
+        try (FakeOllamaServer server = new FakeOllamaServer("", 200, EMBED_BODY)) {
             OllamaEmbeddingModelConnection connection =
                     new OllamaEmbeddingModelConnection(
                             buildDescriptor(server.host()), dummyResource);
-            assertThatThrownBy(() -> connection.embed("first", Map.of("model", "m")))
-                    .isInstanceOf(RuntimeException.class)
-                    .hasMessage("Error generating embeddings for texts")
-                    .cause()
-                    .isInstanceOf(OllamaException.class);
-            assertThat(server.paths()).containsExactly("/api/pull");
+            connection.embed("first", Map.of("model", "m"));
+            connection.embed("second", Map.of("model", "m"));
+            assertThat(server.paths()).containsExactly("/api/embed", "/api/embed");
         }
     }
 
@@ -700,8 +695,9 @@ class OllamaEmbeddingModelConnectionTest {
 
     @ParameterizedTest
     @MethodSource("invalidCallParameters")
-    @DisplayName("wrong-typed per-call truncate or keep_alive fails before pullModel")
-    void testWrongTypedCallParametersFailBeforePull(String key, Object value) throws Exception {
+    @DisplayName("wrong-typed per-call truncate or keep_alive fails before any request")
+    void testWrongTypedCallParametersFailBeforeAnyRequest(String key, Object value)
+            throws Exception {
         try (MockedConstruction<Ollama> clients = mockConstruction(Ollama.class)) {
             OllamaEmbeddingModelConnection connection =
                     new OllamaEmbeddingModelConnection(buildDescriptor(), dummyResource);
@@ -712,7 +708,7 @@ class OllamaEmbeddingModelConnectionTest {
             assertThatThrownBy(() -> connection.embed("one", Map.of("model", "m", key, value)))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageStartingWith(key + ":");
-            verify(clients.constructed().get(0), never()).pullModel(any());
+            verify(clients.constructed().get(0), never()).embed(any());
         }
     }
 
@@ -738,7 +734,7 @@ class OllamaEmbeddingModelConnectionTest {
 
     @ParameterizedTest
     @MethodSource("keepAlivesBeyondLimit")
-    @DisplayName("a numeric keep_alive beyond Ollama's duration limit fails before pullModel")
+    @DisplayName("a numeric keep_alive beyond Ollama's duration limit fails before any request")
     void testKeepAliveBeyondLimitRejected(Object keepAlive) throws Exception {
         String message = "keep_alive: expected at most 9223372036 seconds in absolute value";
         try (MockedConstruction<Ollama> clients = mockConstruction(Ollama.class)) {
@@ -757,7 +753,7 @@ class OllamaEmbeddingModelConnectionTest {
                                             "one", Map.of("model", "m", "keep_alive", keepAlive)))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageStartingWith(message);
-            verify(clients.constructed().get(0), never()).pullModel(any());
+            verify(clients.constructed().get(0), never()).embed(any());
         }
     }
 }

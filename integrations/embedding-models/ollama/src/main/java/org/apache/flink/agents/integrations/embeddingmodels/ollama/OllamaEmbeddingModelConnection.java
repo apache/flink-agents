@@ -52,6 +52,9 @@ import static org.apache.flink.agents.integrations.embeddingmodels.ollama.Ollama
  * <p>There is no {@code timeout} parameter: embedding requests have no client-side time limit,
  * because ollama4j does not bound them.
  *
+ * <p>The connection does not pull models. Each model must already be available on the Ollama
+ * server, for example through {@code ollama pull <model>}; otherwise the embedding request fails.
+ *
  * <p>Unknown parameters are rejected.
  */
 public class OllamaEmbeddingModelConnection extends BaseEmbeddingModelConnection {
@@ -93,6 +96,7 @@ public class OllamaEmbeddingModelConnection extends BaseEmbeddingModelConnection
      * 9223372036, which is sent as a duration in seconds such as {@code "300s"}. An omitted {@code
      * truncate} sends true; an explicit null {@code truncate} and an omitted or null {@code
      * keep_alive} use the server default. Every other parameter is sent as an Ollama model option.
+     * The model must already be available on the Ollama server; it is not pulled.
      */
     @Override
     public EmbeddingResult<List<float[]>> embed(
@@ -109,8 +113,6 @@ public class OllamaEmbeddingModelConnection extends BaseEmbeddingModelConnection
 
         OllamaEmbedResult response;
         try {
-            // Pull the model if needed
-            ollamaAPI.pullModel(model);
             response = ollamaAPI.embed(request);
         } catch (OllamaException e) {
             throw new RuntimeException("Error generating embeddings for texts", e);

@@ -61,7 +61,7 @@ class OllamaEmbeddingModelSetupTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"", "   "})
-    @DisplayName("Setup rejects a blank model instead of pulling and sending it")
+    @DisplayName("Setup rejects a blank model instead of sending it")
     void testSetupBlankModelRejected(String model) {
         ResourceDescriptor desc = descriptorBuilder().addInitialArgument("model", model).build();
 

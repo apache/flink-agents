@@ -238,7 +238,7 @@ Ollama provides local embedding models that run on your machine, offering privac
 
 1. Install Ollama from [https://ollama.com/](https://ollama.com/)
 2. Start the Ollama server: `ollama serve`
-3. Download an embedding model: `ollama pull nomic-embed-text`
+3. Download each embedding model you use beforehand: `ollama pull <model>`, for example `ollama pull nomic-embed-text`. Neither the Python nor the Java connection pulls models; a request for a model that is not available on the server fails.
 
 #### OllamaEmbeddingModelConnection Parameters
 
