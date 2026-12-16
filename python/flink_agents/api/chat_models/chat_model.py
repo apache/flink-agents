@@ -45,10 +45,17 @@ from flink_agents.api.resource import Resource, ResourceType
 from flink_agents.api.resource_configuration import ResourceConfiguration
 from flink_agents.api.resource_option import ResourceOption
 from flink_agents.api.skills import LOAD_SKILL_TOOL, SkillSourceSpec
-from flink_agents.api.stability import Experimental, stable
+from flink_agents.api.stability import (
+    Experimental,
+    Internal,
+    experimental,
+    internal,
+    stable,
+)
 from flink_agents.api.tools.tool import Tool
 
 
+@experimental(since=V1_0_0)
 class NativeStructuredOutputSupport(str, Enum):
     """How far a connection can apply an output schema natively to one request.
 
@@ -71,6 +78,7 @@ class NativeStructuredOutputSupport(str, Enum):
     NATIVE_RECOMMENDED = "native_recommended"
 
 
+@experimental(since=V1_0_0)
 class StructuredOutputStrategy(str, Enum):
     """User intent about how an output schema should be applied to a chat request.
 
@@ -155,6 +163,7 @@ class StructuredOutputStrategy(str, Enum):
         return None
 
 
+@stable(since=V1_0_0)
 class BaseChatModelConnection(Resource, ABC):
     """Base abstract class for chat model connection.
 
@@ -170,7 +179,9 @@ class BaseChatModelConnection(Resource, ABC):
     with each request. One connection can be shared by multiple chat model setups.
     """
 
-    DEFAULT_REASONING_PATTERNS: ClassVar[Tuple[re.Pattern[str], ...]] = (
+    DEFAULT_REASONING_PATTERNS: ClassVar[
+        Annotated[Tuple[re.Pattern[str], ...], Internal()]
+    ] = (
         re.compile(r"<think>(.*?)</think>", re.DOTALL | re.IGNORECASE),
         re.compile(r"<analysis>(.*?)</analysis>", re.DOTALL | re.IGNORECASE),
         re.compile(r"<reasoning>(.*?)</reasoning>", re.DOTALL | re.IGNORECASE),
@@ -197,6 +208,7 @@ class BaseChatModelConnection(Resource, ABC):
         """Return resource type of class."""
         return ResourceType.CHAT_MODEL_CONNECTION
 
+    @experimental(since=V1_0_0)
     def supports_native_structured_output(
         self,
         output_schema: OutputSchema | None,
@@ -329,7 +341,9 @@ class BaseChatModelConnection(Resource, ABC):
         self,
         messages: Sequence[ChatMessage],
         tools: List[Tool] | None = None,
-        output_schema: OutputSchema | None = None,
+        output_schema: Annotated[
+            OutputSchema | None, Experimental(since=V1_0_0)
+        ] = None,
         **kwargs: Any,
     ) -> ChatResult:
         """Direct communication with model service for chat conversation.
@@ -524,6 +538,7 @@ class BaseChatModelSetupConfiguration(ResourceConfiguration):
         return {key: parsed[key] for key in common}
 
 
+@stable(since=V1_0_0)
 class BaseChatModelSetup(Resource):
     """Base abstract class for chat model setup.
 
@@ -554,22 +569,24 @@ class BaseChatModelSetup(Resource):
     tools: List[str] | List[Tool] = Field(
         default_factory=BaseChatModelSetupConfiguration.TOOLS.get_default_value
     )
-    subagents: List[str] = Field(
+    subagents: Annotated[List[str], Experimental(since=V1_0_0)] = Field(
         default_factory=BaseChatModelSetupConfiguration.SUBAGENTS.get_default_value,
         description="Names of the AGENT resources this setup may delegate to.",
     )
     skills: List[str] | None = Field(
         default_factory=BaseChatModelSetupConfiguration.SKILLS.get_default_value
     )
-    skills_sources: List[SkillSourceSpec] | None = None
-    skill_discovery_prompt: str | None = None
+    skills_sources: Annotated[List[SkillSourceSpec] | None, Internal()] = None
+    skill_discovery_prompt: Annotated[str | None, Internal()] = None
     allowed_commands: List[str] = Field(
         default_factory=BaseChatModelSetupConfiguration.ALLOWED_COMMANDS.get_default_value
     )
     allowed_script_dirs: List[str] = Field(
         default_factory=BaseChatModelSetupConfiguration.ALLOWED_SCRIPT_DIRS.get_default_value
     )
-    structured_output_strategy: StructuredOutputStrategy = Field(
+    structured_output_strategy: Annotated[
+        StructuredOutputStrategy, Experimental(since=V1_0_0)
+    ] = Field(
         default_factory=BaseChatModelSetupConfiguration.STRUCTURED_OUTPUT_STRATEGY.get_default_value,
         description=(
             "Intent about how an output schema should be applied. "
@@ -700,6 +717,7 @@ class BaseChatModelSetup(Resource):
         self._subagent_tools = subagent_tools
         self.tools = callables
 
+    @internal
     def prepare_request_messages(
         self,
         messages: Sequence[ChatMessage],
@@ -736,7 +754,9 @@ class BaseChatModelSetup(Resource):
         prompt_args: Mapping[str, Any] | None = None,
         *,
         tools: List[Tool] | None = None,
-        output_schema: OutputSchema | None = None,
+        output_schema: Annotated[
+            OutputSchema | None, Experimental(since=V1_0_0)
+        ] = None,
         **kwargs: Any,
     ) -> ChatResult:
         """Send a chat request to the connection.
@@ -792,6 +812,7 @@ class BaseChatModelSetup(Resource):
             messages, tools=tools, output_schema=output_schema, **merged_kwargs
         )
 
+    @experimental(since=V1_0_0)
     def will_apply_native_structured_output(
         self, output_schema: OutputSchema | None
     ) -> bool:
