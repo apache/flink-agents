@@ -177,11 +177,18 @@
           "title": "Prompts",
           "type": "array"
         },
-        "rerank_models": {
+        "rerank_model_connections": {
           "items": {
             "$ref": "#/$defs/DescriptorSpec"
           },
-          "title": "Rerank Models",
+          "title": "Rerank Model Connections",
+          "type": "array"
+        },
+        "rerank_model_setups": {
+          "items": {
+            "$ref": "#/$defs/DescriptorSpec"
+          },
+          "title": "Rerank Model Setups",
           "type": "array"
         },
         "skills": {
@@ -1108,11 +1115,18 @@
       "title": "Prompts",
       "type": "array"
     },
-    "rerank_models": {
+    "rerank_model_connections": {
       "items": {
         "$ref": "#/$defs/DescriptorSpec"
       },
-      "title": "Rerank Models",
+      "title": "Rerank Model Connections",
+      "type": "array"
+    },
+    "rerank_model_setups": {
+      "items": {
+        "$ref": "#/$defs/DescriptorSpec"
+      },
+      "title": "Rerank Model Setups",
       "type": "array"
     },
     "skills": {

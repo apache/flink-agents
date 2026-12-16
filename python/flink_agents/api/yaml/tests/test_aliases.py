@@ -249,8 +249,11 @@ def test_resolve_clazz_covers_media_and_rerank_dashscope() -> None:
     assert resolve_clazz("dashscope", ResourceType.MEDIA_MODEL_CONNECTION).endswith(
         "dashscope_media_model.DashScopeMediaModelConnection"
     )
+    assert resolve_clazz("dashscope", ResourceType.RERANK_MODEL_CONNECTION).endswith(
+        "dashscope_rerank_model.DashScopeRerankModelConnection"
+    )
     assert resolve_clazz("dashscope", ResourceType.RERANK_MODEL).endswith(
-        "dashscope_rerank_model.DashScopeRerankModel"
+        "dashscope_rerank_model.DashScopeRerankModelSetup"
     )
     assert (
         resolve_clazz("dashscope_tts", ResourceType.MEDIA_MODEL, "python")

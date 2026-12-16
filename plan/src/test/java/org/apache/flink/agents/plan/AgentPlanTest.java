@@ -27,7 +27,8 @@ import org.apache.flink.agents.api.annotation.ChatModelSetup;
 import org.apache.flink.agents.api.annotation.MCPServer;
 import org.apache.flink.agents.api.annotation.MediaModelConnection;
 import org.apache.flink.agents.api.annotation.MediaModelSetup;
-import org.apache.flink.agents.api.annotation.RerankModel;
+import org.apache.flink.agents.api.annotation.RerankModelConnection;
+import org.apache.flink.agents.api.annotation.RerankModelSetup;
 import org.apache.flink.agents.api.annotation.Tool;
 import org.apache.flink.agents.api.context.RunnerContext;
 import org.apache.flink.agents.api.function.PythonFunction;
@@ -655,10 +656,19 @@ public class AgentPlanTest {
                     .build();
         }
 
-        @RerankModel
+        @RerankModelConnection
+        public static ResourceDescriptor rerankConnection() {
+            return PythonResourceDescriptor.Builder.newBuilder(
+                            ResourceName.RerankModel.Python.DASHSCOPE_CONNECTION)
+                    .build();
+        }
+
+        @RerankModelSetup
         public static ResourceDescriptor ranker() {
             return PythonResourceDescriptor.Builder.newBuilder(
-                            ResourceName.RerankModel.Python.DASHSCOPE)
+                            ResourceName.RerankModel.Python.DASHSCOPE_SETUP)
+                    .addInitialArgument("connection", "rerankConnection")
+                    .addInitialArgument("model", "qwen3-rerank")
                     .build();
         }
     }
@@ -699,11 +709,19 @@ public class AgentPlanTest {
         assertThat(((PythonResourceProvider) pythonNarrator).getDescriptor().getClazz())
                 .isEqualTo("DashScopeSpeechSynthesisModelSetup");
 
+        ResourceProvider rerankConnection =
+                plan.getResourceProviders()
+                        .get(ResourceType.RERANK_MODEL_CONNECTION)
+                        .get("rerankConnection");
+        assertThat(rerankConnection).isInstanceOf(PythonResourceProvider.class);
+        assertThat(((PythonResourceProvider) rerankConnection).getDescriptor().getClazz())
+                .isEqualTo("DashScopeRerankModelConnection");
+
         ResourceProvider rerank =
                 plan.getResourceProviders().get(ResourceType.RERANK_MODEL).get("ranker");
         assertThat(rerank).isInstanceOf(PythonResourceProvider.class);
         assertThat(((PythonResourceProvider) rerank).getDescriptor().getClazz())
-                .isEqualTo("DashScopeRerankModel");
+                .isEqualTo("DashScopeRerankModelSetup");
     }
 
     /** Test agent with explicit Python MCP server declaration. */

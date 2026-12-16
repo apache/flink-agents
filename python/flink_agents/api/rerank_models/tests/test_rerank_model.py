@@ -15,20 +15,18 @@
 #  See the License for the specific language governing permissions and
 # limitations under the License.
 #################################################################################
-from collections.abc import Mapping, Sequence
-from typing import Any
+from unittest.mock import Mock
 
 import pytest
 
 from flink_agents.api.chat_message import TextBlock
 from flink_agents.api.rerank_models.rerank_model import (
-    BaseRerankModel,
-    RerankDocument,
+    BaseRerankModelConnection,
+    BaseRerankModelSetup,
     RerankHit,
-    RerankQuery,
     RerankResult,
 )
-from flink_agents.api.resource import ResourceType
+from flink_agents.api.resource import ResourceContext, ResourceType
 
 
 def test_rerank_result_json_roundtrip_keeps_the_document() -> None:
@@ -46,19 +44,41 @@ def test_rerank_result_json_roundtrip_keeps_the_document() -> None:
 
 
 def test_base_rerank_model_rejects_blank_model() -> None:
-    class _DummyRerank(BaseRerankModel):
-        def rerank(
-            self,
-            query: RerankQuery,
-            documents: Sequence[RerankDocument],
-            *,
-            top_n: int | None = None,
-            return_documents: bool | None = None,
-            model_parameters: Mapping[str, Any] | None = None,
-            timeout: float | None = None,
-        ) -> RerankResult:
-            return RerankResult(results=[])
-
     for blank in ("", "   "):
         with pytest.raises(ValueError, match="non-blank"):
-            _DummyRerank(model=blank)
+            BaseRerankModelSetup(connection="server", model=blank)
+        with pytest.raises(ValueError, match="connection"):
+            BaseRerankModelSetup(connection=blank, model="ranker")
+
+
+def test_setup_delegates_effective_parameters_to_connection() -> None:
+    class _Setup(BaseRerankModelSetup):
+        @property
+        def model_kwargs(self) -> dict[str, object]:
+            return {"instruct": "rank", "top_n": 3, "fps": 1}
+
+    context = Mock(spec=ResourceContext)
+    connection = Mock(spec=BaseRerankModelConnection)
+    context.get_resource.return_value = connection
+    setup = _Setup(connection="server", model="ranker", resource_context=context)
+    setup.open()
+    query = TextBlock(text="query")
+    docs = [TextBlock(text="candidate")]
+    params = {"model": "other", "top_n": 2, "fps": 5, "return_documents": True}
+    result = setup.rerank(
+        query, docs, top_n=1, return_documents=False, model_parameters=params, timeout=3
+    )
+    assert result is connection.rerank.return_value
+    connection.rerank.assert_called_once_with(
+        query,
+        docs,
+        model="ranker",
+        model_parameters={
+            "instruct": "rank",
+            "top_n": 1,
+            "fps": 5,
+            "return_documents": False,
+        },
+        timeout=3,
+    )
+    assert params["top_n"] == 2

@@ -72,7 +72,8 @@ _DESCRIPTOR_TYPES: Dict[str, ResourceType] = {
     "vector_stores": ResourceType.VECTOR_STORE,
     "media_model_connections": ResourceType.MEDIA_MODEL_CONNECTION,
     "media_model_setups": ResourceType.MEDIA_MODEL,
-    "rerank_models": ResourceType.RERANK_MODEL,
+    "rerank_model_connections": ResourceType.RERANK_MODEL_CONNECTION,
+    "rerank_model_setups": ResourceType.RERANK_MODEL,
     "mcp_servers": ResourceType.MCP_SERVER,
     "model_routers": ResourceType.MODEL_ROUTER,
 }

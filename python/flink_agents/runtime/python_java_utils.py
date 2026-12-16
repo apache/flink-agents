@@ -49,7 +49,11 @@ from flink_agents.api.media import (
 )
 from flink_agents.api.media.media_model_setup import _MediaTask
 from flink_agents.api.memory.long_term_memory import MemorySet, MemorySetItem
-from flink_agents.api.rerank_models.rerank_model import RerankDocument, RerankQuery
+from flink_agents.api.rerank_models.rerank_model import (
+    BaseRerankModelSetup,
+    RerankDocument,
+    RerankQuery,
+)
 from flink_agents.api.resource import Resource, ResourceType, get_resource_class
 from flink_agents.api.tools.tool import Tool, ToolMetadata
 from flink_agents.api.vector_stores.vector_store import (
@@ -706,12 +710,18 @@ def call_media_model_cancel(resource: Any, job_json: str) -> dict[str, Any]:
     return _media_outcome(resource.cancel, job)
 
 
+def inspect_rerank_model(resource: BaseRerankModelSetup) -> dict[str, str]:
+    """Return the connection name and model resolved by the Python setup."""
+    return {"connection": resource.connection, "model": resource.model}
+
+
 def call_rerank_model(
     resource: Any,
     query_json: str,
     documents_json: str,
     model_parameters_json: str | None,
     timeout: float | None,
+    model: str | None = None,
 ) -> dict[str, Any]:
     """Rerank documents and return a tagged JSON result for the Java bridge."""
     query = _QUERY.validate_json(query_json)
@@ -723,4 +733,5 @@ def call_rerank_model(
         documents,
         model_parameters=params,
         timeout=timeout,
+        **({"model": model} if model is not None else {}),
     )

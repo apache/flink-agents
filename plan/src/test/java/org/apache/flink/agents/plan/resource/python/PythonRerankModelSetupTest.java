@@ -38,12 +38,41 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
-class PythonRerankModelTest {
+class PythonRerankModelSetupTest {
+    private static PythonRerankModelSetup setup(PythonResourceAdapter adapter) {
+        doReturn(Map.of("connection", "server", "model", "ranker"))
+                .when(adapter)
+                .invoke("python_java_utils.inspect_rerank_model", (Object) null);
+        PythonRerankModelSetup setup =
+                new PythonRerankModelSetup(
+                        adapter, null, new ResourceDescriptor("unused", Map.of()), null);
+        verify(adapter).invoke("python_java_utils.inspect_rerank_model", (Object) null);
+        return setup;
+    }
+
+    @Test
+    void usesPythonMetadataWithoutChangingTheDeclaration() {
+        PythonResourceAdapter adapter = mock(PythonResourceAdapter.class);
+        when(adapter.invoke("python_java_utils.inspect_rerank_model", (Object) null))
+                .thenReturn(Map.of("connection", "server", "model", "resolved"));
+        ResourceDescriptor descriptor =
+                new ResourceDescriptor(
+                        "unused", Map.of("connection", "alias", "model", "requested"));
+        PythonRerankModelSetup setup = new PythonRerankModelSetup(adapter, null, descriptor, null);
+        assertThat(setup.getConnectionName()).isEqualTo("server");
+        assertThat(setup.getModel()).isEqualTo("resolved");
+        assertThat(descriptor.getInitialArguments())
+                .containsEntry("connection", "alias")
+                .containsEntry("model", "requested");
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"INTERRUPTED", "CANCELLED"})
     void preservesCancellation(String status) {
@@ -51,9 +80,7 @@ class PythonRerankModelTest {
                 mock(
                         PythonResourceAdapter.class,
                         invocation -> Map.of("status", status, "message", "operation stopped"));
-        PythonRerankModel model =
-                new PythonRerankModel(
-                        adapter, null, new ResourceDescriptor("unused", Map.of()), null);
+        PythonRerankModelSetup model = setup(adapter);
         Throwable failure = catchThrowable(() -> model.rerank(TextBlock.of("query"), List.of()));
         assertThat(failure)
                 .isInstanceOf(CancellationException.class)
@@ -72,9 +99,7 @@ class PythonRerankModelTest {
                         invocation -> {
                             throw error;
                         });
-        PythonRerankModel model =
-                new PythonRerankModel(
-                        adapter, null, new ResourceDescriptor("unused", Map.of()), null);
+        PythonRerankModelSetup model = setup(adapter);
         assertThat(catchThrowable(() -> model.rerank(TextBlock.of("query"), List.of())))
                 .isSameAs(error);
     }
@@ -82,9 +107,7 @@ class PythonRerankModelTest {
     @Test
     void closedModelRejectsUseBeforeCallingPython() throws Exception {
         PythonResourceAdapter adapter = mock(PythonResourceAdapter.class);
-        PythonRerankModel model =
-                new PythonRerankModel(
-                        adapter, null, new ResourceDescriptor("unused", Map.of()), null);
+        PythonRerankModelSetup model = setup(adapter);
 
         model.open();
         model.close();
@@ -108,7 +131,8 @@ class PythonRerankModelTest {
                         any(),
                         any(),
                         any(),
-                        any()))
+                        any(),
+                        isNull()))
                 .thenReturn(
                         Map.of(
                                 "status",
@@ -116,9 +140,7 @@ class PythonRerankModelTest {
                                 "result",
                                 "{\"results\":[{\"index\":0,\"relevance_score\":0.75}],"
                                         + "\"usage\":{\"total_tokens\":4},\"request_id\":\"req-1\"}"));
-        PythonRerankModel model =
-                new PythonRerankModel(
-                        adapter, null, new ResourceDescriptor("unused", Map.of()), null);
+        PythonRerankModelSetup model = setup(adapter);
 
         List<TextBlock> textDocs = List.of(TextBlock.of("doc"));
         RerankResult result =
@@ -146,15 +168,14 @@ class PythonRerankModelTest {
                         any(),
                         any(),
                         eq("{}"),
-                        eq(2.5));
+                        eq(2.5),
+                        isNull());
     }
 
     @Test
     void rejectsNullInputsAndInvalidTimeoutBeforeCallingPython() {
         PythonResourceAdapter adapter = mock(PythonResourceAdapter.class);
-        PythonRerankModel model =
-                new PythonRerankModel(
-                        adapter, null, new ResourceDescriptor("unused", Map.of()), null);
+        PythonRerankModelSetup model = setup(adapter);
 
         assertThatThrownBy(() -> model.rerank(null, List.of(TextBlock.of("doc"))))
                 .isInstanceOf(NullPointerException.class)

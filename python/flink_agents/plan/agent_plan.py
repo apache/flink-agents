@@ -374,7 +374,8 @@ def _get_resource_providers(
             or hasattr(value, "_is_vector_store")
             or hasattr(value, "_is_media_model_connection")
             or hasattr(value, "_is_media_model_setup")
-            or hasattr(value, "_is_rerank_model")
+            or hasattr(value, "_is_rerank_model_connection")
+            or hasattr(value, "_is_rerank_model_setup")
         ):
             if isinstance(value, staticmethod):
                 value = value.__func__
@@ -393,7 +394,8 @@ def _get_resource_providers(
                         "_is_vector_store": ResourceType.VECTOR_STORE,
                         "_is_media_model_connection": ResourceType.MEDIA_MODEL_CONNECTION,
                         "_is_media_model_setup": ResourceType.MEDIA_MODEL,
-                        "_is_rerank_model": ResourceType.RERANK_MODEL,
+                        "_is_rerank_model_connection": ResourceType.RERANK_MODEL_CONNECTION,
+                        "_is_rerank_model_setup": ResourceType.RERANK_MODEL,
                     }.items()
                     if hasattr(value, marker)
                     or hasattr(agent.__class__.__dict__[name], marker)
@@ -521,6 +523,7 @@ def _get_resource_providers(
         ResourceType.VECTOR_STORE,
         ResourceType.MEDIA_MODEL_CONNECTION,
         ResourceType.MEDIA_MODEL,
+        ResourceType.RERANK_MODEL_CONNECTION,
         ResourceType.RERANK_MODEL,
     ]:
         for name, descriptor in agent.resources[resource_type].items():

@@ -34,8 +34,8 @@ class ResourceType(Enum):
     """Type enum of resource.
 
     Currently, support chat_model, decision_model, tool, embedding_model,
-    vector_store, media_model, media_model_connection, rerank_model, prompt,
-    mcp_server, skills, model_router, agent.
+    vector_store, media_model, media_model_connection, rerank_model,
+    rerank_model_connection, prompt, mcp_server, skills, model_router, agent.
     """
 
     CHAT_MODEL = "chat_model"
@@ -49,6 +49,7 @@ class ResourceType(Enum):
     MEDIA_MODEL = "media_model"
     MEDIA_MODEL_CONNECTION = "media_model_connection"
     RERANK_MODEL = "rerank_model"
+    RERANK_MODEL_CONNECTION = "rerank_model_connection"
     PROMPT = "prompt"
     MCP_SERVER = "mcp_server"
     SKILLS = "skills"
@@ -525,7 +526,8 @@ class ResourceName:
         """RerankModel resource names."""
 
         # DashScope
-        DASHSCOPE = "flink_agents.integrations.rerank_models.dashscope_rerank_model.DashScopeRerankModel"
+        DASHSCOPE_CONNECTION = "flink_agents.integrations.rerank_models.dashscope_rerank_model.DashScopeRerankModelConnection"
+        DASHSCOPE_SETUP = "flink_agents.integrations.rerank_models.dashscope_rerank_model.DashScopeRerankModelSetup"
 
     # MCP resource names
     MCP_SERVER = "flink_agents.integrations.mcp.mcp.MCPServer"

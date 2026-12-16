@@ -16,9 +16,9 @@
 # limitations under the License.
 #################################################################################
 from abc import ABC, abstractmethod
-from typing import Annotated, Any, Mapping, Sequence
+from typing import Annotated, Any, ClassVar, Mapping, Sequence
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator
 from typing_extensions import override
 
 from flink_agents.api.api_versions import V1_0_0
@@ -70,7 +70,35 @@ class RerankResult(BaseModel):
 
 
 @experimental(since=V1_0_0)
-class BaseRerankModel(Resource, ABC):
+class BaseRerankModelConnection(Resource, ABC):
+    """Own credentials, transport settings and the client shared by rerank setups."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    @classmethod
+    @override
+    def resource_type(cls) -> ResourceType:
+        """Return the rerank connection resource type."""
+        return ResourceType.RERANK_MODEL_CONNECTION
+
+    @abstractmethod
+    def rerank(
+        self,
+        query: RerankQuery,
+        documents: Sequence[RerankDocument],
+        *,
+        model: str,
+        model_parameters: Mapping[str, Any] | None = None,
+        timeout: float | None = None,
+    ) -> RerankResult:
+        """Rank documents with the given model and effective request parameters.
+
+        Parameters can include ``top_n``, ``return_documents`` and provider options.
+        A timeout in seconds overrides the connection default for this call.
+        """
+
+
+class BaseRerankModelSetup(Resource, ABC):
     """A model that ranks documents against one query.
 
     One instance binds a single ``model``. The call is synchronous: there is
@@ -82,7 +110,20 @@ class BaseRerankModel(Resource, ABC):
 
     model_config = ConfigDict(extra="forbid")
 
+    connection: str = Field(description="Registered rerank model connection name.")
     model: str = Field(description="Name of the model to call.")
+    _connection_type: ClassVar[type[BaseRerankModelConnection]] = (
+        BaseRerankModelConnection
+    )
+    _resolved_connection: BaseRerankModelConnection | None = PrivateAttr(default=None)
+
+    @field_validator("connection")
+    @classmethod
+    def _check_connection(cls, value: str) -> str:
+        if not value.strip():
+            msg = "connection must be a non-blank string."
+            raise ValueError(msg)
+        return value
 
     @field_validator("model")
     @classmethod
@@ -98,7 +139,41 @@ class BaseRerankModel(Resource, ABC):
         """Return resource type of class."""
         return ResourceType.RERANK_MODEL
 
-    @abstractmethod
+    @override
+    def open(self) -> None:
+        """Resolve the named connection in the setup's resource scope."""
+        if self._resolved_connection is not None:
+            return
+        if self.resource_context is None:
+            msg = f"ResourceContext is required to resolve rerank connection '{self.connection}'."
+            raise RuntimeError(msg)
+        connection = self.resource_context.get_resource(
+            self.connection, ResourceType.RERANK_MODEL_CONNECTION
+        )
+        if not isinstance(connection, self._connection_type):
+            msg = (
+                f"Rerank connection '{self.connection}' must be a "
+                f"{self._connection_type.__name__}, got {type(connection).__name__}."
+            )
+            raise TypeError(msg)
+        self._resolved_connection = connection
+
+    @override
+    def close(self) -> None:
+        """Detach from the shared connection without closing it."""
+        self._resolved_connection = None
+
+    def _get_connection(self) -> BaseRerankModelConnection:
+        if self._resolved_connection is None:
+            msg = "The rerank setup is not open. Call open() before reranking."
+            raise RuntimeError(msg)
+        return self._resolved_connection
+
+    @property
+    def model_kwargs(self) -> dict[str, Any]:
+        """Return the provider's default request parameters for this setup."""
+        return {}
+
     def rerank(
         self,
         query: RerankQuery,
@@ -128,3 +203,16 @@ class BaseRerankModel(Resource, ABC):
                 defaults (for example ``instruct`` or ``fps``).
             timeout: Seconds for this request. None uses the provider timeout.
         """
+        parameters = {**self.model_kwargs, **(model_parameters or {})}
+        parameters.pop("model", None)
+        if top_n is not None:
+            parameters["top_n"] = top_n
+        if return_documents is not None:
+            parameters["return_documents"] = return_documents
+        return self._get_connection().rerank(
+            query,
+            documents,
+            model=self.model,
+            model_parameters=parameters,
+            timeout=timeout,
+        )
