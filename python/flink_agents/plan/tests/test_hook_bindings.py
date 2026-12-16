@@ -104,7 +104,7 @@ def test_nested_specialized_hook_survives_plan_transport() -> None:
     resource = plan.resource_providers[ResourceType.HOOK]["check"].provide(
         None, plan.config
     )
-    assert resource.func.as_callable() is Nested.Hooks.check
+    assert resource.function.as_callable() is Nested.Hooks.check
 
 
 class HookSignatures:
@@ -193,7 +193,7 @@ def test_local_registration_order_and_child_scope() -> None:
     resource = plan.resource_providers[ResourceType.HOOK]["audit"].provide(
         None, plan.config
     )
-    assert resource.func.as_callable() is SearchAgent.check
+    assert resource.function.as_callable() is SearchAgent.check
 
 
 def test_repeated_add_appends_without_mutating_agent() -> None:
@@ -235,4 +235,4 @@ def test_yaml_hook_resource_survives_transport(tmp_path: Path) -> None:
     agents, _, _ = build_agents(path)
     plan = restore(agents["test"])
     provider = plan.resource_providers[ResourceType.HOOK]["audit"]
-    assert provider.provide(None, plan.config).func.as_callable() is audit
+    assert provider.provide(None, plan.config).function.as_callable() is audit

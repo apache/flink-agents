@@ -28,7 +28,7 @@ from flink_agents.api.resource import (
     SerializableResource,
     check_model_name_collision,
 )
-from flink_agents.api.stability import Internal, internal, stable
+from flink_agents.api.stability import Internal, experimental, internal, stable
 
 STRUCTURED_OUTPUT: Annotated[str, Internal()] = "structured_output"
 
@@ -205,6 +205,7 @@ class Agent(ABC):
         self._resources[resource_type][name] = instance
         return self
 
+    @experimental(since=V1_0_0)
     def add_hooks(
         self,
         resource_type: ResourceType,
