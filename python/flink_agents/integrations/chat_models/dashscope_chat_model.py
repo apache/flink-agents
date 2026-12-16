@@ -448,6 +448,9 @@ class DashScopeChatModelConnection(DashScopeClientMixin, BaseChatModelConnection
         Maximum SDK retries per request. Defaults to zero.
     """
 
+    _configuration: ClassVar[type[DashScopeConnectionConfiguration]] = (
+        DashScopeConnectionConfiguration
+    )
     timeout: DashScopeTimeout = DEFAULT_TIMEOUT
 
     def __init__(
@@ -458,16 +461,8 @@ class DashScopeChatModelConnection(DashScopeClientMixin, BaseChatModelConnection
         **kwargs: Any,
     ) -> None:
         """Create a connection with the configured timeout and SDK retry limit."""
-        context = kwargs.pop("resource_context", None)
-        config = DashScopeConnectionConfiguration.from_arguments(
-            {
-                "api_key": api_key,
-                "timeout": timeout,
-                "max_retries": max_retries,
-                **kwargs,
-            }
-        )
-        super().__init__(resource_context=context, **config._as_arguments())
+        kwargs.update(api_key=api_key, timeout=timeout, max_retries=max_retries)
+        super().__init__(**self._configuration._parse_resource_arguments(kwargs))
 
     @override
     def supports_native_structured_output(

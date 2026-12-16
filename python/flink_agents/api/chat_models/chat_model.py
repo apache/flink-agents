@@ -592,22 +592,16 @@ class BaseChatModelSetup(Resource):
     @model_validator(mode="before")
     @classmethod
     def _parse_setup_options(cls, values: Any) -> Any:
+        if cls._setup_configuration is not None:
+            return cls._setup_configuration._parse_resource_arguments(
+                values, passthrough_fields=("skill_discovery_prompt", "skills_sources")
+            )
         if not isinstance(values, Mapping):
             return values
-        if cls._setup_configuration is None:
-            return {
-                **values,
-                **BaseChatModelSetupConfiguration._common_arguments(values),
-            }
-
-        arguments = dict(values)
-        runtime = {
-            key: arguments.pop(key)
-            for key in ("resource_context", "skill_discovery_prompt", "skills_sources")
-            if key in arguments
+        return {
+            **values,
+            **BaseChatModelSetupConfiguration._common_arguments(values),
         }
-        configuration = cls._setup_configuration.from_arguments(arguments)
-        return {**configuration._as_arguments(), **runtime}
 
     @property
     @abstractmethod
