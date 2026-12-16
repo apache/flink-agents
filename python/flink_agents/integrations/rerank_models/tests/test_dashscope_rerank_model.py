@@ -33,28 +33,36 @@ from flink_agents.api.chat_message import (
     UnsupportedContentBlockError,
     VideoBlock,
 )
+from flink_agents.api.resource import ResourceType
+from flink_agents.api.resource_context import ResourceContext
 from flink_agents.integrations.common.dashscope.tests.http_fixture import (
     record_dashscope_requests as record_dashscope_requests,
 )
 from flink_agents.integrations.rerank_models.dashscope_rerank_model import (
-    DashScopeRerankModel,
+    DashScopeRerankModelConnection,
+    DashScopeRerankModelSetup,
 )
 
 _PATH = "/services/rerank/text-rerank/text-rerank"
 
 
 @pytest.fixture
-def model_factory() -> Iterator[Callable[..., DashScopeRerankModel]]:
+def model_factory() -> Iterator[Callable[..., DashScopeRerankModelSetup]]:
     with ExitStack() as resources:
 
-        def create(**overrides: Any) -> DashScopeRerankModel:
-            values = {
-                "model": "qwen3-rerank",
-                "api_key": "sk-test",
-                "workspace": "ws-1",
-                **overrides,
-            }
-            model = DashScopeRerankModel(**values)
+        def create(**overrides: Any) -> DashScopeRerankModelSetup:
+            connection = DashScopeRerankModelConnection(
+                api_key="sk-test", workspace="ws-1"
+            )
+            resources.callback(connection.close)
+            connection.open()
+            context = Mock(spec=ResourceContext)
+            context.get_resource.return_value = connection
+            model = DashScopeRerankModelSetup(
+                connection="server",
+                resource_context=context,
+                **{"model": "qwen3-rerank", **overrides},
+            )
             resources.callback(model.close)
             model.open()
             return model
@@ -76,7 +84,7 @@ def _ranked(*indexes: int) -> dict[str, Any]:
 
 def test_text_rerank_sends_query_documents_and_options(
     http_calls: tuple[list[httpx.Request], list[httpx.Response]],
-    model_factory: Callable[..., DashScopeRerankModel],
+    model_factory: Callable[..., DashScopeRerankModelSetup],
 ) -> None:
     requests, responses = http_calls
     responses.append(httpx.Response(200, json=_ranked(1, 0)))
@@ -119,7 +127,7 @@ def test_text_rerank_sends_query_documents_and_options(
 
 def test_configured_options_are_used_when_the_call_omits_them(
     http_calls: tuple[list[httpx.Request], list[httpx.Response]],
-    model_factory: Callable[..., DashScopeRerankModel],
+    model_factory: Callable[..., DashScopeRerankModelSetup],
 ) -> None:
     requests, responses = http_calls
     responses.append(httpx.Response(200, json=_ranked(0)))
@@ -136,7 +144,7 @@ def test_configured_options_are_used_when_the_call_omits_them(
 
 def test_multimodal_documents_use_rerank_create(
     http_calls: tuple[list[httpx.Request], list[httpx.Response]],
-    model_factory: Callable[..., DashScopeRerankModel],
+    model_factory: Callable[..., DashScopeRerankModelSetup],
 ) -> None:
     requests, responses = http_calls
     responses.append(httpx.Response(200, json=_ranked(2, 0)))
@@ -169,7 +177,7 @@ def test_multimodal_documents_use_rerank_create(
 
 def test_text_query_is_an_object_when_a_document_is_media(
     http_calls: tuple[list[httpx.Request], list[httpx.Response]],
-    model_factory: Callable[..., DashScopeRerankModel],
+    model_factory: Callable[..., DashScopeRerankModelSetup],
 ) -> None:
     requests, responses = http_calls
     responses.append(httpx.Response(200, json=_ranked(0)))
@@ -191,7 +199,7 @@ def test_text_query_is_an_object_when_a_document_is_media(
 
 
 def test_video_base64_is_rejected(
-    model_factory: Callable[..., DashScopeRerankModel],
+    model_factory: Callable[..., DashScopeRerankModelSetup],
 ) -> None:
     with pytest.raises(UnsupportedContentBlockError, match="http or https"):
         model_factory(model="qwen3-vl-rerank").rerank(
@@ -201,7 +209,7 @@ def test_video_base64_is_rejected(
 
 
 def test_audio_document_is_rejected(
-    model_factory: Callable[..., DashScopeRerankModel],
+    model_factory: Callable[..., DashScopeRerankModelSetup],
 ) -> None:
     with pytest.raises(UnsupportedContentBlockError):
         model_factory().rerank(
@@ -211,34 +219,27 @@ def test_audio_document_is_rejected(
 
 
 def test_empty_documents_are_rejected(
-    model_factory: Callable[..., DashScopeRerankModel],
+    model_factory: Callable[..., DashScopeRerankModelSetup],
 ) -> None:
     with pytest.raises(ValueError, match="at least one document"):
         model_factory().rerank(TextBlock(text="query"), [])
 
 
-def test_api_key_is_resolved_when_the_resource_opens(
+def test_connection_resolves_api_key_before_the_first_request(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.delenv("DASHSCOPE_API_KEY", raising=False)
-    model = DashScopeRerankModel(model="qwen3-rerank", api_key=None, workspace="ws-1")
-    monkeypatch.setenv("DASHSCOPE_API_KEY", "sk-env")
-    try:
-        model.open()
-        monkeypatch.setenv("DASHSCOPE_API_KEY", "changed-after-open")
-        assert model._client().config.api_key == "sk-env"
-    finally:
-        model.close()
-
-
-def test_missing_api_key_is_rejected_when_the_resource_opens(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.delenv("DASHSCOPE_API_KEY", raising=False)
-    model = DashScopeRerankModel(model="qwen3-rerank", api_key=None)
-
     with pytest.raises(ValueError, match="DASHSCOPE_API_KEY"):
-        model.open()
+        DashScopeRerankModelConnection()
+
+    monkeypatch.setenv("DASHSCOPE_API_KEY", "sk-env")
+    connection = DashScopeRerankModelConnection(api_key=None, workspace="ws-1")
+    try:
+        monkeypatch.setenv("DASHSCOPE_API_KEY", "changed-after-construction")
+        connection.open()
+        assert connection._sdk_client.config.api_key == "sk-env"
+    finally:
+        connection.close()
 
 
 @pytest.mark.parametrize(
@@ -247,18 +248,19 @@ def test_missing_api_key_is_rejected_when_the_resource_opens(
         {"parameters": {"top_n": 1}},
         {"model_parameters": {"top_n": 1}},
         {"req_timeout": 10},
+        {"api_key": "misplaced"},
     ],
 )
 def test_extra_configuration_fields_are_rejected(extra: dict[str, Any]) -> None:
     with pytest.raises(ValueError, match="Extra inputs are not permitted"):
-        DashScopeRerankModel(model="qwen3-rerank", api_key="sk-test", **extra)
+        DashScopeRerankModelSetup(model="qwen3-rerank", connection="server", **extra)
 
 
 def test_additional_kwargs_shallow_copy_and_model_kwargs_precedence() -> None:
     configured: dict[str, Any] = {"top_n": 3, "instruct": "override"}
-    model = DashScopeRerankModel(
+    model = DashScopeRerankModelSetup(
         model="qwen3-rerank",
-        api_key="sk-test",
+        connection="server",
         top_n=5,
         return_documents=True,
         instruct="original",
@@ -276,21 +278,21 @@ def test_additional_kwargs_shallow_copy_and_model_kwargs_precedence() -> None:
         "fps": 0.5,
     }
 
-    defaulted = DashScopeRerankModel(
+    defaulted = DashScopeRerankModelSetup(
         model="qwen3-rerank",
-        api_key="sk-test",
+        connection="server",
         additional_kwargs=None,  # type: ignore[arg-type]
     )
     assert defaulted.additional_kwargs == {}
     with pytest.raises(ValidationError):
-        DashScopeRerankModel(
+        DashScopeRerankModelSetup(
             model="qwen3-rerank",
-            api_key="sk-test",
+            connection="server",
             additional_kwargs="bad",  # type: ignore[arg-type]
         )
 
 
-def test_rerank_client_is_owned_by_open_and_close(
+def test_connection_creates_one_client_in_open(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     client = Mock()
@@ -299,44 +301,62 @@ def test_rerank_client_is_owned_by_open_and_close(
     )
     create_client = Mock(return_value=client)
     monkeypatch.setattr(
-        "flink_agents.integrations.rerank_models.dashscope_rerank_model.create_client",
+        "flink_agents.integrations.common.dashscope.utils.create_client",
         create_client,
     )
-    model = DashScopeRerankModel(model="qwen3-rerank", api_key="sk-test")
+    connection = DashScopeRerankModelConnection(api_key="sk-test")
+    context = Mock(spec=ResourceContext)
+    context.get_resource.return_value = connection
+    model = DashScopeRerankModelSetup(
+        connection="server", model="qwen3-rerank", resource_context=context
+    )
     query = TextBlock(text="query")
     documents = [TextBlock(text="document")]
 
     with pytest.raises(RuntimeError, match="Call open"):
         model.rerank(query, documents)
     create_client.assert_not_called()
-
+    connection.open()
+    connection.open()
     model.open()
     model.open()
-    assert model.rerank(query, documents).results == []
-    client.rerank.create.assert_called_once()
+    context.get_resource.assert_called_once_with(
+        "server", ResourceType.RERANK_MODEL_CONNECTION
+    )
     create_client.assert_called_once()
-
+    client.rerank.create.assert_not_called()
+    assert model.rerank(query, documents).results == []
+    create_client.assert_called_once()
     model.close()
     model.close()
-    client.close.assert_called_once_with()
+    client.close.assert_not_called()
     with pytest.raises(RuntimeError, match=r"Call open\(\)"):
         model.rerank(query, documents)
-    assert create_client.call_count == 1
-    client.rerank.create.assert_called_once()
-
     model.open()
-    assert create_client.call_count == 2
     assert model.rerank(query, documents).results == []
     assert client.rerank.create.call_count == 2
-    model.close()
-    assert client.close.call_count == 2
+    connection.close()
+    connection.close()
+    client.close.assert_called_once_with()
+    create_client.assert_called_once()
+    assert not hasattr(connection, "_sdk_client")
+
+
+def test_setup_rejects_an_incompatible_connection() -> None:
+    context = Mock(spec=ResourceContext)
+    context.get_resource.return_value = object()
+    setup = DashScopeRerankModelSetup(
+        connection="server", model="rank", resource_context=context
+    )
+    with pytest.raises(TypeError, match="DashScopeRerankModelConnection"):
+        setup.open()
 
 
 @pytest.mark.parametrize("index", [-1, 2])
 @pytest.mark.parametrize("return_documents", [False, True])
 def test_out_of_range_response_index_is_rejected(
     http_calls: tuple[list[httpx.Request], list[httpx.Response]],
-    model_factory: Callable[..., DashScopeRerankModel],
+    model_factory: Callable[..., DashScopeRerankModelSetup],
     index: int,
     return_documents: bool,
 ) -> None:
@@ -351,15 +371,14 @@ def test_out_of_range_response_index_is_rejected(
         )
 
 
-@pytest.mark.parametrize("request_timeout", [0, -1.0, float("nan"), float("inf")])
-def test_configured_request_timeout_must_be_positive_and_finite(
-    request_timeout: float,
+@pytest.mark.parametrize("timeout", [0, -1.0, float("nan"), float("inf")])
+def test_configured_timeout_must_be_positive_and_finite(
+    timeout: float,
 ) -> None:
     with pytest.raises(ValueError):
-        DashScopeRerankModel(
-            model="qwen3-rerank",
+        DashScopeRerankModelConnection(
             api_key="sk-test",
-            request_timeout=request_timeout,
+            timeout=timeout,
         )
 
 
@@ -375,7 +394,7 @@ def test_configured_request_timeout_must_be_positive_and_finite(
 )
 def test_rerank_rejects_invalid_timeout_before_request(
     http_calls: tuple[list[httpx.Request], list[httpx.Response]],
-    model_factory: Callable[..., DashScopeRerankModel],
+    model_factory: Callable[..., DashScopeRerankModelSetup],
     timeout: Any,
     error_type: type[Exception],
     pattern: str,
@@ -393,7 +412,7 @@ def test_rerank_rejects_invalid_timeout_before_request(
 
 
 def test_rerank_rejects_unexpected_kwargs_outside_model_parameters(
-    model_factory: Callable[..., DashScopeRerankModel],
+    model_factory: Callable[..., DashScopeRerankModelSetup],
 ) -> None:
     with pytest.raises(TypeError, match="unexpected keyword argument 'fps'"):
         model_factory().rerank(
@@ -413,7 +432,7 @@ def test_rerank_rejects_unexpected_kwargs_outside_model_parameters(
 )
 def test_rerank_parameter_precedence(
     http_calls: tuple[list[httpx.Request], list[httpx.Response]],
-    model_factory: Callable[..., DashScopeRerankModel],
+    model_factory: Callable[..., DashScopeRerankModelSetup],
     call_top_n: int | None,
     call_parameters: dict[str, Any] | None,
     expected_top_n: int,
@@ -439,7 +458,7 @@ def test_rerank_parameter_precedence(
 )
 def test_disallowed_media_url_schemes_are_rejected_before_request(
     http_calls: tuple[list[httpx.Request], list[httpx.Response]],
-    model_factory: Callable[..., DashScopeRerankModel],
+    model_factory: Callable[..., DashScopeRerankModelSetup],
     bad_url: str,
 ) -> None:
     requests, _ = http_calls

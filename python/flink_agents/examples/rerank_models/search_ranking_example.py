@@ -41,10 +41,16 @@ def main() -> None:
     env.set_parallelism(1)
     agents_env = AgentsExecutionEnvironment.get_execution_environment(env)
     agents_env.add_resource(
+        "rerank_connection",
+        ResourceType.RERANK_MODEL_CONNECTION,
+        ResourceDescriptor(clazz=ResourceName.RerankModel.DASHSCOPE_CONNECTION),
+    )
+    agents_env.add_resource(
         "ranker",
         ResourceType.RERANK_MODEL,
         ResourceDescriptor(
-            clazz=ResourceName.RerankModel.DASHSCOPE,
+            clazz=ResourceName.RerankModel.DASHSCOPE_SETUP,
+            connection="rerank_connection",
             model="qwen3-vl-rerank",
         ),
     )

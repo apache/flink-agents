@@ -16,13 +16,17 @@
 # limitations under the License.
 #################################################################################
 import os
-from contextlib import closing
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
+from unittest.mock import Mock
 
 import pytest
 
 from flink_agents.api.chat_message import ImageBlock, TextBlock, VideoBlock
+from flink_agents.api.resource_context import ResourceContext
 from flink_agents.integrations.rerank_models.dashscope_rerank_model import (
-    DashScopeRerankModel,
+    DashScopeRerankModelConnection,
+    DashScopeRerankModelSetup,
 )
 
 pytestmark = pytest.mark.integration
@@ -43,12 +47,26 @@ _DOCUMENTS = [
 _api_key_available = "DASHSCOPE_API_KEY" in os.environ
 
 
+@contextmanager
+def _open_setup(model_name: str) -> Iterator[DashScopeRerankModelSetup]:
+    with closing(DashScopeRerankModelConnection()) as connection:
+        connection.open()
+        context = Mock(spec=ResourceContext)
+        context.get_resource.return_value = connection
+        with closing(
+            DashScopeRerankModelSetup(
+                connection="server", model=model_name, resource_context=context
+            )
+        ) as setup:
+            setup.open()
+            yield setup
+
+
 @pytest.mark.skipif(not _api_key_available, reason="DashScope API key is not set")
 @pytest.mark.parametrize("model_name", ["qwen3-rerank", "qwen3.7-text-rerank"])
 def test_text_rerank_orders_the_relevant_document_first(model_name: str) -> None:
     """The passage that answers the query ranks first."""
-    with closing(DashScopeRerankModel(model=model_name)) as model:
-        model.open()
+    with _open_setup(model_name) as model:
         result = model.rerank(
             TextBlock(text="What is a text reranking model?"),
             _DOCUMENTS,
@@ -64,8 +82,7 @@ def test_text_rerank_orders_the_relevant_document_first(model_name: str) -> None
 @pytest.mark.skipif(not _api_key_available, reason="DashScope API key is not set")
 def test_multimodal_rerank_accepts_text_image_and_video() -> None:
     """A text query can rank text, an image, and a video together."""
-    with closing(DashScopeRerankModel(model="qwen3-vl-rerank")) as model:
-        model.open()
+    with _open_setup("qwen3-vl-rerank") as model:
         result = model.rerank(
             TextBlock(text="What is a text reranking model?"),
             [

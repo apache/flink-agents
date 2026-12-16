@@ -330,20 +330,15 @@ def media_model_setup(func: Callable) -> Callable:
     return func
 
 
-def rerank_model(func: Callable) -> Callable:
-    """Decorator for marking a function declaring a rerank model.
+def rerank_model_connection(func: Callable) -> Callable:
+    """Declare a shared rerank model connection."""
+    func._is_rerank_model_connection = True
+    return func
 
-    Parameters
-    ----------
-    func : Callable
-        Function to be decorated.
 
-    Returns:
-    -------
-    Callable
-        Decorator function that marks the target function declare a rerank model.
-    """
-    func._is_rerank_model = True
+def rerank_model_setup(func: Callable) -> Callable:
+    """Declare a named rerank setup that references a connection."""
+    func._is_rerank_model_setup = True
     return func
 
 

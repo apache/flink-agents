@@ -24,11 +24,12 @@ import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 
 /**
- * Annotation to mark a static method as a rerank model resource managed by the agent plan.
+ * Declares a named rerank model setup managed by the agent plan.
  *
- * <p>The method is scanned during agent plan creation. It must be static and return a {@code
- * ResourceDescriptor}.
+ * <p>Annotate a public static, zero-argument method returning a {@link
+ * org.apache.flink.agents.api.resource.ResourceDescriptor}. The method name becomes the resource
+ * name.
  */
 @Target(ElementType.METHOD)
 @Retention(RetentionPolicy.RUNTIME)
-public @interface RerankModel {}
+public @interface RerankModelSetup {}

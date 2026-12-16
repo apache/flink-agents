@@ -345,8 +345,11 @@ public final class ResourceName {
     public static final class RerankModel {
         /** Python implementations of RerankModel. */
         public static final class Python {
-            public static final String DASHSCOPE =
-                    "flink_agents.integrations.rerank_models.dashscope_rerank_model.DashScopeRerankModel";
+            public static final String DASHSCOPE_CONNECTION =
+                    "flink_agents.integrations.rerank_models.dashscope_rerank_model.DashScopeRerankModelConnection";
+
+            public static final String DASHSCOPE_SETUP =
+                    "flink_agents.integrations.rerank_models.dashscope_rerank_model.DashScopeRerankModelSetup";
 
             private Python() {}
         }

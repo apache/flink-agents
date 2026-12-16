@@ -201,11 +201,19 @@ public final class Aliases {
                         Map.of(),
                         Map.of("dashscope", ResourceName.MediaModel.Python.DASHSCOPE_CONNECTION)));
 
+        // RERANK_MODEL_CONNECTION
+        ca.put(
+                ResourceType.RERANK_MODEL_CONNECTION,
+                buildLangBuckets(
+                        Map.of(),
+                        Map.of("dashscope", ResourceName.RerankModel.Python.DASHSCOPE_CONNECTION)));
+
         // RERANK_MODEL
         ca.put(
                 ResourceType.RERANK_MODEL,
                 buildLangBuckets(
-                        Map.of(), Map.of("dashscope", ResourceName.RerankModel.Python.DASHSCOPE)));
+                        Map.of(),
+                        Map.of("dashscope", ResourceName.RerankModel.Python.DASHSCOPE_SETUP)));
 
         // MCP_SERVER
         ca.put(
