@@ -18,5 +18,9 @@
 
 package org.apache.flink.agents.api.hooks;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
+
 /** Common type for the input and output of a hook. */
+@Experimental(since = ApiVersions.V1_0_0)
 public interface HookContext {}

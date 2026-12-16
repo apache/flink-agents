@@ -47,6 +47,7 @@ from flink_agents.plan.function import (
 from flink_agents.plan.function import (
     PythonFunction as PlanPythonFunction,
 )
+from flink_agents.plan.function_hook import FunctionHook
 from flink_agents.plan.resource_provider import (
     JavaResourceProvider,
 )
@@ -625,3 +626,8 @@ def test_python_can_read_java_hook_binding() -> None:
     assert binding.target_name == "search"
     assert binding.hook_point == ToolHookPoint.PRE_CALL
     assert binding.hooks == ("audit",)
+
+    provider = json.loads(source)["resource_providers"]["hook"]["audit"]
+    hook = FunctionHook.model_validate_json(provider["serializedResource"])
+    assert isinstance(hook.function, PlanJavaFunction)
+    assert hook.function.method_name == "audit"

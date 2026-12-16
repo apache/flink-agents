@@ -42,7 +42,9 @@ public @interface Tool {
      */
     String description() default "";
     /** Hooks run before each call, in declaration order. */
+    @Experimental(since = ApiVersions.V1_0_0)
     String[] preHooks() default {};
     /** Hooks run after a result is available, in declaration order. */
+    @Experimental(since = ApiVersions.V1_0_0)
     String[] postHooks() default {};
 }

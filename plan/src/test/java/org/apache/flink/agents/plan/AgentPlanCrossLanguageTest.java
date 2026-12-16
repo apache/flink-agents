@@ -36,7 +36,9 @@ import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.plan.actions.Action;
 import org.apache.flink.agents.plan.condition.TriggerCondition.ExpressionCondition;
+import org.apache.flink.agents.plan.hooks.FunctionHook;
 import org.apache.flink.agents.plan.resourceprovider.JavaResourceProvider;
+import org.apache.flink.agents.plan.resourceprovider.PythonSerializableResourceProvider;
 import org.apache.flink.agents.plan.resourceprovider.ResourceProvider;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -70,7 +72,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  *
  * <p>Snapshots live under {@code e2e-test/cross-language-agent-plan-snapshots/}.
  */
-class AgentPlanCrossLanguageTest {
+public class AgentPlanCrossLanguageTest {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
@@ -495,6 +497,13 @@ class AgentPlanCrossLanguageTest {
         assertThat(binding.getTargetName()).isEqualTo("search");
         assertThat(binding.getHookPoint()).isEqualTo(ToolHookPoint.PRE_CALL);
         assertThat(binding.getHooks()).containsExactly("audit");
+
+        PythonSerializableResourceProvider provider =
+                (PythonSerializableResourceProvider)
+                        plan.getResourceProviders().get(ResourceType.HOOK).get("audit");
+        FunctionHook hook = MAPPER.convertValue(provider.getSerialized(), FunctionHook.class);
+        assertThat(hook.getFunction()).isInstanceOf(PythonFunction.class);
+        assertThat(((PythonFunction) hook.getFunction()).getQualName()).isEqualTo("_audit");
     }
 
     @Test

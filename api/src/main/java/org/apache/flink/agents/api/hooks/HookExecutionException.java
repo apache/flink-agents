@@ -18,7 +18,11 @@
 
 package org.apache.flink.agents.api.hooks;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
+
 /** A hook failed to transform the call context. */
+@Experimental(since = ApiVersions.V1_0_0)
 public final class HookExecutionException extends RuntimeException {
     public HookExecutionException(String message, Throwable cause) {
         super(message, cause);

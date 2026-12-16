@@ -22,6 +22,8 @@ import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
 import org.apache.flink.agents.api.function.Function;
 import org.apache.flink.agents.api.function.JavaFunction;
 import org.apache.flink.agents.api.function.PythonFunction;
@@ -32,6 +34,7 @@ import java.lang.reflect.Method;
 import java.util.Objects;
 
 /** A named function that transforms a hook context. */
+@Experimental(since = ApiVersions.V1_0_0)
 public final class Hook extends SerializableResource {
     private final Function func;
 

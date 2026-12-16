@@ -18,6 +18,8 @@
 
 package org.apache.flink.agents.api.hooks;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
 import org.apache.flink.agents.api.tools.ToolParameters;
 
 import javax.annotation.Nullable;
@@ -25,6 +27,7 @@ import javax.annotation.Nullable;
 import java.util.Objects;
 
 /** The tool and the arguments supplied to it. */
+@Experimental(since = ApiVersions.V1_0_0)
 public interface ToolCallRequest {
     /** The tool's own name, or null for an unnamed tool. */
     @Nullable

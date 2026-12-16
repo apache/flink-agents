@@ -19,6 +19,7 @@
 package org.apache.flink.agents.api.agents;
 
 import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
 import org.apache.flink.agents.api.annotation.Internal;
 import org.apache.flink.agents.api.annotation.Stable;
 import org.apache.flink.agents.api.function.Function;
@@ -193,6 +194,7 @@ public class Agent {
     }
 
     /** Append named hooks to a resource's hook point in this scope. */
+    @Experimental(since = ApiVersions.V1_0_0)
     public Agent addHooks(
             ResourceType resourceType, String targetName, String hookPoint, List<String> hooks) {
         hookBindings.add(new HookBinding(resourceType.getValue(), targetName, hookPoint, hooks));

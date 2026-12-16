@@ -469,7 +469,8 @@ def _get_resource_providers(
         elif resource_type == ResourceType.HOOK:
             resource_providers.append(
                 PythonSerializableResourceProvider.from_resource(
-                    name=name, resource=FunctionHook(func=PythonFunction.from_callable(func))
+                    name=name,
+                    resource=FunctionHook(function=PythonFunction.from_callable(func)),
                 )
             )
         elif resource_type == ResourceType.PROMPT:
@@ -500,7 +501,7 @@ def _get_resource_providers(
     for name, hook in agent.resources[ResourceType.HOOK].items():
         resource_providers.append(
             PythonSerializableResourceProvider.from_resource(
-                name=name, resource=FunctionHook(func=_to_plan_function(hook.func))
+                name=name, resource=FunctionHook(function=_to_plan_function(hook.func))
             )
         )
 

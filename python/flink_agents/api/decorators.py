@@ -233,8 +233,8 @@ def embedding_model_setup(func: Callable) -> Callable:
 def tool(
     func: Callable | None = None,
     *,
-    pre_hooks: list[str] | None = None,
-    post_hooks: list[str] | None = None,
+    pre_hooks: Annotated[list[str] | None, Experimental(since=V1_0_0)] = None,
+    post_hooks: Annotated[list[str] | None, Experimental(since=V1_0_0)] = None,
     injected_args: Annotated[
         dict[str, InjectedArg | dict] | None, Experimental(since=V1_0_0)
     ] = None,
@@ -288,6 +288,7 @@ def prompt(func: Callable) -> Callable:
     return func
 
 
+@experimental(since=V1_0_0)
 def hook(func: Callable) -> Callable:
     """Declare a named hook resource on an agent static method."""
     func._is_hook = True

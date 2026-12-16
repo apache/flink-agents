@@ -17,7 +17,7 @@
 #################################################################################
 from typing import Any, Dict
 
-from flink_agents.api.hooks import HookBinding, ToolHookPoint
+from flink_agents.api.hooks import HookBinding
 from flink_agents.api.resource import Resource, ResourceType
 from flink_agents.api.subagent import SubagentSetup
 from flink_agents.plan.configuration import AgentConfiguration
@@ -25,13 +25,11 @@ from flink_agents.plan.function import JavaFunction
 from flink_agents.plan.function_hook import FunctionHook
 from flink_agents.plan.resource_provider import JavaResourceProvider, ResourceProvider
 from flink_agents.plan.subagent_constants import TOOL_NAME_PREFIX
-from flink_agents.plan.tools.async_tool import AsyncTool
 from flink_agents.plan.tools.function_tool import FunctionTool
-from flink_agents.plan.tools.hooked_tool import HookedTool
 from flink_agents.runtime.close_utils import failure_of, first_or_logged
 from flink_agents.runtime.resource_context import ResourceContextImpl
 from flink_agents.runtime.subagent_executor import SubagentExecutor
-from flink_agents.runtime.tool_hooks import AsyncHookedTool
+from flink_agents.runtime.tool_hook_resolver import ToolHookResolver
 
 
 class ResourceCache:
@@ -63,6 +61,8 @@ class ResourceCache:
         parent : ResourceCache | None
             Fallback cache for resources not declared in this scope. Resources
             resolved there remain owned by that cache, including their lifecycle.
+        hook_bindings : list[HookBinding] | None
+            Hook bindings declared in this scope.
         """
         self._resource_providers = resource_providers or {}
         self._config = (
@@ -72,21 +72,12 @@ class ResourceCache:
             if parent is not None
             else AgentConfiguration()
         )
-        self._tool_bindings = {}
-        self._tool_views = {}
-        for binding in hook_bindings or ():
-            if binding.resource_type == ResourceType.TOOL and binding.hook_point in (
-                ToolHookPoint.PRE_CALL,
-                ToolHookPoint.POST_CALL,
-            ):
-                self._tool_bindings.setdefault(binding.target_name, {}).setdefault(
-                    binding.hook_point, []
-                ).extend(binding.hooks)
         self._parent = parent
         self._cache: Dict[ResourceType, Dict[str, Resource]] = {}
         self._subagent_executors: dict[int, SubagentExecutor] = {}
         self._j_resource_adapter: Any = None
         self._resource_context = ResourceContextImpl(self)
+        self._tool_hooks = ToolHookResolver(self, hook_bindings or [])
 
     def get_java_resource_adapter(self) -> Any:
         """Return this operator's Java bridge, or None in a standalone Python runner."""
@@ -151,7 +142,7 @@ class ResourceCache:
         self._initialize_hook(resource)
         self._cache.setdefault(type, {})[name] = resource
         if type == ResourceType.TOOL:
-            self._tool_views.pop(name, None)
+            self._tool_hooks.invalidate(name)
 
     def _initialize_hook(self, resource: Resource) -> None:
         if isinstance(resource, FunctionHook):
@@ -159,39 +150,13 @@ class ResourceCache:
 
     def get_resource(self, name: str, type: ResourceType) -> Resource:
         """Return the resource with the calling scope's hook chain."""
-        if type != ResourceType.TOOL or name not in self._tool_bindings:
-            return self._get_resource(name, type)
-        if name not in self._tool_views:
-            tool = self._get_resource(name, type)
-            inherited = tool if isinstance(tool, HookedTool) else None
-            delegate = inherited.delegate if inherited else tool
-            bindings = self._tool_bindings[name]
-            hooks = {
-                hook_name: self.get_resource(hook_name, ResourceType.HOOK)
-                for names in bindings.values()
-                for hook_name in names
-            }
-            pre = tuple(
-                hooks[h].for_tool(delegate)
-                for h in bindings.get(ToolHookPoint.PRE_CALL, ())
-            )
-            post = tuple(
-                hooks[h].for_tool(delegate)
-                for h in bindings.get(ToolHookPoint.POST_CALL, ())
-            )
-            if inherited:
-                pre = inherited._pre + pre
-                post = inherited._post + post
-            cls = AsyncHookedTool if isinstance(delegate, AsyncTool) else HookedTool
-            self._tool_views[name] = cls(delegate, pre, post)
-        return self._tool_views[name]
+        if type == ResourceType.TOOL:
+            return self._tool_hooks.resolve(name)
+        return self._get_resource(name, type)
 
     def validate_tool_hooks(self) -> None:
         """Check bound targets after local MCP tools have been discovered."""
-        for target in self._tool_bindings:
-            if not self.has_resource(target, ResourceType.TOOL):
-                msg = f"Unknown tool hook target: {target}"
-                raise ValueError(msg)
+        self._tool_hooks.validate_targets()
 
     def _get_resource(self, name: str, type: ResourceType) -> Resource:
         """Get resource by name and type, creating it from its provider if not cached.
@@ -288,7 +253,7 @@ class ResourceCache:
                 first_failure = first_or_logged(
                     failure_of(resource.close), first_failure, "resource"
                 )
-        self._tool_views.clear()
+        self._tool_hooks.clear()
         self._cache.clear()
         self._subagent_executors.clear()
         first_failure = first_or_logged(
