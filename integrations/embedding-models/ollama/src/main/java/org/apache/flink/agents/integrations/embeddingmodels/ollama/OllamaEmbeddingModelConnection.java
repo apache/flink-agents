@@ -19,6 +19,7 @@
 package org.apache.flink.agents.integrations.embeddingmodels.ollama;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectReader;
 import com.fasterxml.jackson.databind.ObjectWriter;
@@ -57,8 +58,15 @@ import static org.apache.flink.agents.integrations.embeddingmodels.ollama.Ollama
  * <p>Connection parameters are declared in {@link OllamaEmbeddingConnectionConfiguration}:
  *
  * <ul>
- *   <li><b>host</b> (required): http or https URL of the Ollama server, including the scheme, for
- *       example {@code http://localhost:11434}
+ *   <li><b>host</b> (required): URL of the Ollama server, for example {@code
+ *       http://localhost:11434}. It needs a lowercase {@code http://} or {@code https://} scheme; a
+ *       host name, optionally ending in a dot, of dot-separated labels of letters, digits and inner
+ *       hyphens (no underscores; not only digits and dots; not a {@code 0x} hexadecimal number;
+ *       with several labels the last one starts with a letter), an IPv4 address, or a bracketed
+ *       IPv6 address without a zone id; an optional port from 1 to 65535; and an optional path,
+ *       which may end with one {@code /}, without empty, {@code .} or {@code ..} segments. It must
+ *       be ASCII and may not contain whitespace, {@code @}, a query or a fragment; path characters
+ *       must be URL path characters or {@code %XX} escapes.
  *   <li><b>timeout</b> (optional): timeout in whole seconds for each request to the Ollama server,
  *       including pulling the model; greater than 0 and at most 86400, default 60
  * </ul>
@@ -137,6 +145,13 @@ public class OllamaEmbeddingModelConnection extends BaseEmbeddingModelConnection
         }
         String model = (String) value;
         OllamaEmbedRequest request = buildRequest(model, texts, parameters);
+        // Serialize before pulling so an unserializable option fails without a download.
+        String body;
+        try {
+            body = REQUEST_WRITER.writeValueAsString(request);
+        } catch (JsonProcessingException e) {
+            throw new RuntimeException("Error generating embeddings for texts", e);
+        }
 
         try {
             // Pull the model if needed
@@ -145,7 +160,7 @@ public class OllamaEmbeddingModelConnection extends BaseEmbeddingModelConnection
             throw new RuntimeException("Error generating embeddings for texts", e);
         }
 
-        OllamaEmbedResult response = send(request);
+        OllamaEmbedResult response = send(body);
 
         // Extract embeddings from the response
         List<List<Double>> embeddings = response.getEmbeddings();
@@ -161,13 +176,6 @@ public class OllamaEmbeddingModelConnection extends BaseEmbeddingModelConnection
 
         int tokens = response.getPromptEvalCount();
         return new EmbeddingResult<>(results, new EmbeddingTokenUsage(tokens, tokens));
-    }
-
-    /** The embed URI with any user info masked, safe to include in error messages. */
-    private String redactedEmbedUri() {
-        String userInfo = embedUri.getRawUserInfo();
-        String uri = embedUri.toString();
-        return userInfo == null ? uri : uri.replace(userInfo + "@", "***@");
     }
 
     private static OllamaEmbedRequest buildRequest(
@@ -221,10 +229,9 @@ public class OllamaEmbeddingModelConnection extends BaseEmbeddingModelConnection
         return ollamaAPI;
     }
 
-    private OllamaEmbedResult send(OllamaEmbedRequest request) {
+    private OllamaEmbedResult send(String body) {
         try {
-            HttpRequest httpRequest =
-                    newEmbedHttpRequest(REQUEST_WRITER.writeValueAsString(request));
+            HttpRequest httpRequest = newEmbedHttpRequest(body);
             HttpResponse<String> response =
                     httpClient.send(
                             httpRequest,
@@ -232,7 +239,7 @@ public class OllamaEmbeddingModelConnection extends BaseEmbeddingModelConnection
             if (response.statusCode() != 200) {
                 throw new RuntimeException(
                         "Ollama embedding request to "
-                                + redactedEmbedUri()
+                                + embedUri
                                 + " failed with HTTP status "
                                 + response.statusCode()
                                 + ": "

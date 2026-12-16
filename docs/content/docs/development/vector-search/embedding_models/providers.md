@@ -247,7 +247,7 @@ Ollama provides local embedding models that run on your machine, offering privac
 
 | Parameter         | Type  | Default  | Description                                                                         |
 |-------------------|-------|----------|-------------------------------------------------------------------------------------|
-| `host`            | str   | Required | http or https URL of the Ollama server, including the scheme, such as `"http://localhost:11434"`; a value without a scheme, such as `"localhost:11434"`, is rejected |
+| `host`            | str   | Required | URL of the Ollama server, such as `"http://localhost:11434"`. It needs a lowercase `http://` or `https://` scheme; a host name, optionally ending in a dot, of dot-separated labels of letters, digits and inner hyphens (no underscores; not only digits and dots; not a `0x` hexadecimal number; with several labels the last one starts with a letter), an IPv4 address, or a bracketed IPv6 address without a zone id; an optional port from 1 to 65535; and an optional path, which may end with one `/`, without empty, `.` or `..` segments. It must be ASCII and may not contain whitespace, `@`, a query or a fragment; path characters must be URL path characters or `%XX` escapes |
 | `timeout`         | float | `60.0`   | Request timeout in seconds; must be greater than 0 and at most 86400 (one day)     |
 
 {{< /tab >}}
@@ -256,7 +256,7 @@ Ollama provides local embedding models that run on your machine, offering privac
 
 | Parameter         | Type   | Default  | Description                                                                         |
 |-------------------|--------|----------|-------------------------------------------------------------------------------------|
-| `host`            | String | Required | http or https URL of the Ollama server, including the scheme, such as `"http://localhost:11434"`; a value without a scheme, such as `"localhost:11434"`, is rejected |
+| `host`            | String | Required | URL of the Ollama server, such as `"http://localhost:11434"`. It needs a lowercase `http://` or `https://` scheme; a host name, optionally ending in a dot, of dot-separated labels of letters, digits and inner hyphens (no underscores; not only digits and dots; not a `0x` hexadecimal number; with several labels the last one starts with a letter), an IPv4 address, or a bracketed IPv6 address without a zone id; an optional port from 1 to 65535; and an optional path, which may end with one `/`, without empty, `.` or `..` segments. It must be ASCII and may not contain whitespace, `@`, a query or a fragment; path characters must be URL path characters or `%XX` escapes |
 | `timeout`         | long   | `60`     | Timeout in whole seconds for each request to the Ollama server, including pulling the model; must be greater than 0 and at most 86400 (one day) |
 
 {{< /tab >}}

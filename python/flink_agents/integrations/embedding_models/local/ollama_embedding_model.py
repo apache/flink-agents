@@ -18,7 +18,6 @@
 import math
 from collections.abc import Mapping
 from typing import Any, ClassVar, Dict
-from urllib.parse import urlsplit
 
 from ollama import Client
 from pydantic import Field
@@ -58,32 +57,187 @@ def _check_keep_alive(keep_alive: Any) -> None:
     if (
         isinstance(keep_alive, bool)
         or not isinstance(keep_alive, float | int)
-        or not math.isfinite(keep_alive)
+        or not _is_finite(keep_alive)
     ):
         msg = "keep_alive: expected a duration string or number of seconds"
         raise ValueError(msg)
 
 
-def _is_http_url(host: str) -> bool:
-    """Return whether ``host`` is an http or https URL with a network location.
-
-    Mirrors the Java check: whitespace anywhere, a query or a fragment is rejected,
-    since ``urlsplit`` would otherwise accept values that ``java.net.URI`` refuses.
-    """
-    if any(ch.isspace() for ch in host):
-        return False
+def _is_finite(value: float | int) -> bool:
+    """Return whether ``value`` is finite as a double; larger integers are not."""
     try:
-        parts = urlsplit(host)
-    except ValueError:
+        return math.isfinite(value)
+    except OverflowError:
         return False
-    return (
-        parts.scheme.lower() in {"http", "https"}
-        and bool(parts.netloc)
-        and not parts.query
-        and not parts.fragment
-        and "?" not in host
-        and "#" not in host
+
+
+# The host rule in _is_valid_host_url is duplicated in
+# OllamaEmbeddingConnectionConfiguration.java;
+# keep both copies identical so the same host is accepted in Python and Java.
+_HEX_DIGITS = frozenset("0123456789abcdefABCDEF")
+_DECIMAL_DIGITS = frozenset("0123456789")
+_ALPHA = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
+_LABEL_CHARS = _ALPHA | _DECIMAL_DIGITS | {"-"}
+_SEGMENT_CHARS = _ALPHA | _DECIMAL_DIGITS | frozenset("-._~!$&'()*+,;=:")
+
+
+def _is_valid_host_url(host: str) -> bool:
+    """Return whether ``host`` is an explicit http(s) URL naming a server.
+
+    The URL needs a lowercase ``http://`` or ``https://`` scheme; a host name,
+    optionally ending in a dot, of dot-separated labels of letters, digits and
+    inner hyphens (no underscores; not only digits and dots; not a ``0x``
+    hexadecimal number; with several labels the last one starts with a letter),
+    an IPv4 address, or a bracketed IPv6 address without a zone id; an optional
+    port from 1 to 65535; and an optional path, which may end with one ``/``,
+    without empty, ``.`` or ``..`` segments. It must be ASCII and may not
+    contain whitespace, ``@``, a query or a fragment; path characters must be
+    URL path characters or ``%XX`` escapes.
+    """
+    for ch in host:
+        if ch < "!" or ch > "~" or ch in "?#@":
+            return False
+    if host.startswith("http://"):
+        rest = host[7:]
+    elif host.startswith("https://"):
+        rest = host[8:]
+    else:
+        return False
+    slash = rest.find("/")
+    authority = rest if slash < 0 else rest[:slash]
+    path = "" if slash < 0 else rest[slash:]
+    if authority.startswith("["):
+        close = authority.find("]")
+        if close < 0 or not _is_ipv6(authority[1:close]):
+            return False
+        port = authority[close + 1 :]
+    else:
+        colon = authority.find(":")
+        name = authority if colon < 0 else authority[:colon]
+        if not _is_ipv4(name) and not _is_host_name(name):
+            return False
+        port = "" if colon < 0 else authority[colon:]
+    if port and not _is_port(port):
+        return False
+    return _is_path(path)
+
+
+def _is_path(path: str) -> bool:
+    """Return whether ``path`` is empty or ``/``-separated segments.
+
+    The path may end with one ``/``. A segment may not be empty, ``.`` or
+    ``..``, even percent-encoded.
+    """
+    if not path:
+        return True
+    segments = path[1:].split("/")
+    if not segments[-1]:
+        segments = segments[:-1]
+    for segment in segments:
+        decoded_dots = segment.lower().replace("%2e", ".")
+        if (
+            not segment
+            or not _has_only(segment, _SEGMENT_CHARS)
+            or decoded_dots == "."
+            or decoded_dots == ".."
+        ):
+            return False
+    return True
+
+
+def _has_only(text: str, allowed: frozenset[str]) -> bool:
+    """Return whether ``text`` holds only ``allowed`` characters and ``%XX``."""
+    i = 0
+    while i < len(text):
+        if text[i] == "%":
+            escape = text[i + 1 : i + 3]
+            if len(escape) != 2 or not all(ch in _HEX_DIGITS for ch in escape):
+                return False
+            i += 3
+        elif text[i] in allowed:
+            i += 1
+        else:
+            return False
+    return True
+
+
+def _is_ipv4(text: str) -> bool:
+    """Return whether ``text`` is a dotted IPv4 address without leading zeros."""
+    octets = text.split(".")
+    return len(octets) == 4 and all(
+        1 <= len(octet) <= 3
+        and all(ch in _DECIMAL_DIGITS for ch in octet)
+        and (octet == "0" or octet[0] != "0")
+        and int(octet) <= 255
+        for octet in octets
     )
+
+
+def _is_host_name(text: str) -> bool:
+    """Return whether ``text`` is a DNS host name, optionally with a final dot.
+
+    Labels hold letters, digits and inner hyphens. A name of only digits and
+    dots is not a host name, and a name with several labels needs a last label
+    that starts with a letter, as ``java.net.URI`` requires. A single ``0x``
+    label with only hex digits after it is not a host name either, since some
+    resolvers read it as an IPv4 address.
+    """
+    if all(ch in _DECIMAL_DIGITS or ch == "." for ch in text):
+        return False
+    labels = text[:-1].split(".") if text.endswith(".") else text.split(".")
+    if (
+        len(labels) == 1
+        and labels[0][:2] in ("0x", "0X")
+        and all(ch in _HEX_DIGITS for ch in labels[0][2:])
+    ):
+        return False
+    if len(labels) > 1 and labels[-1][:1] not in _ALPHA:
+        return False
+    return all(
+        label
+        and all(ch in _LABEL_CHARS for ch in label)
+        and label[0] != "-"
+        and label[-1] != "-"
+        for label in labels
+    )
+
+
+def _is_ipv6(text: str) -> bool:
+    """Return whether ``text`` is an IPv6 address without a zone id."""
+    if "." in text:
+        last_colon = text.rfind(":")
+        if last_colon < 0 or not _is_ipv4(text[last_colon + 1 :]):
+            return False
+        # An embedded IPv4 address takes the place of two groups.
+        text = text[: last_colon + 1] + "0:0"
+    if text.count("::") > 1:
+        return False
+    if "::" in text:
+        head, tail = text.split("::")
+        groups = (head.split(":") if head else []) + (tail.split(":") if tail else [])
+        if len(groups) > 7:
+            return False
+    else:
+        groups = text.split(":")
+        if len(groups) != 8:
+            return False
+    return all(
+        1 <= len(group) <= 4 and all(ch in _HEX_DIGITS for ch in group)
+        for group in groups
+    )
+
+
+def _is_port(text: str) -> bool:
+    """Return whether ``text`` is ``:`` followed by a port from 1 to 65535."""
+    digits = text[1:]
+    if (
+        text[:1] != ":"
+        or not 1 <= len(digits) <= 5
+        or not all(ch in _DECIMAL_DIGITS for ch in digits)
+    ):
+        return False
+    port = int(digits)
+    return 1 <= port <= 65535
 
 
 @stable(since=V1_0_0)
@@ -96,7 +250,7 @@ class OllamaEmbeddingConnectionConfiguration(ResourceConfiguration):
         "host",
         str,
         required=True,
-        description="http or https URL of the Ollama server, including the scheme.",
+        description="Base URL of the Ollama server.",
     )
     TIMEOUT: ClassVar[ResourceOption[float]] = ResourceOption(
         "timeout",
@@ -119,14 +273,13 @@ class OllamaEmbeddingConnectionConfiguration(ResourceConfiguration):
             msg = f"{self.HOST.get_key()}: expected a string"
             raise ValueError(msg)
         super().__init__(arguments)
-        host = self.get(self.HOST)
-        if not host.strip():
-            msg = f"{self.HOST.get_key()}: expected a non-blank URL"
+        if not self.get(self.HOST):
+            msg = f"{self.HOST.get_key()}: expected a non-empty URL"
             raise ValueError(msg)
-        if not _is_http_url(host):
+        if not _is_valid_host_url(self.get(self.HOST)):
             msg = (
                 f"{self.HOST.get_key()}: expected a URL such as"
-                f" http://localhost:11434, got {host!r}"
+                f" http://localhost:11434, got '{self.get(self.HOST)}'"
             )
             raise ValueError(msg)
 
@@ -235,8 +388,17 @@ class OllamaEmbeddingModelConnection(BaseEmbeddingModelConnection):
     Attributes:
     ----------
     host : str
-        Required http or https URL of the Ollama server, including the scheme,
-        for example ``http://localhost:11434``.
+        Required URL of the Ollama server, for example
+        ``http://localhost:11434``. It needs a lowercase ``http://`` or
+        ``https://`` scheme; a host name, optionally ending in a dot, of
+        dot-separated labels of letters, digits and inner hyphens (no
+        underscores; not only digits and dots; not a ``0x`` hexadecimal number;
+        with several labels the last one starts with a letter), an IPv4 address,
+        or a bracketed IPv6 address without a zone id; an optional port from 1
+        to 65535; and an optional path, which may end with one ``/``, without
+        empty, ``.`` or ``..`` segments. It must be ASCII and may not contain
+        whitespace, ``@``, a query or a fragment; path characters must be URL
+        path characters or ``%XX`` escapes.
     timeout : float
         Timeout in seconds for requests to the Ollama server; greater than 0 and
         at most 86400 (default: 60).

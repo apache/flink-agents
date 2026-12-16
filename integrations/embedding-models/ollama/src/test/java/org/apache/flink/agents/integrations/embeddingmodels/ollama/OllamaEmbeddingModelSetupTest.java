@@ -28,6 +28,8 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -135,6 +137,17 @@ class OllamaEmbeddingModelSetupTest {
     }
 
     @Test
+    @DisplayName("the largest integer that fits in a double is accepted as keep_alive")
+    void testSetupLargestFiniteKeepAlive() {
+        BigInteger largest =
+                BigInteger.TWO.pow(1024).subtract(BigInteger.TWO.pow(970)).subtract(BigInteger.ONE);
+        ResourceDescriptor desc =
+                descriptorBuilder().addInitialArgument("keep_alive", largest).build();
+        assertThat(new OllamaEmbeddingModelSetup(desc, NOOP).getParameters())
+                .containsEntry("keep_alive", largest);
+    }
+
+    @Test
     @DisplayName("additional_kwargs entries override the named parameters")
     void testAdditionalKwargsOverrideNamedParameters() {
         Map<String, Object> extras = new HashMap<>();
@@ -200,6 +213,27 @@ class OllamaEmbeddingModelSetupTest {
                 Arguments.of(
                         "keep_alive",
                         Double.NaN,
+                        "keep_alive: expected a duration string or number of seconds"),
+                Arguments.of(
+                        "keep_alive",
+                        Double.POSITIVE_INFINITY,
+                        "keep_alive: expected a duration string or number of seconds"),
+                // Numbers that do not fit in a double, matching the Python integer cases.
+                Arguments.of(
+                        "keep_alive",
+                        new BigInteger("1" + "0".repeat(400)),
+                        "keep_alive: expected a duration string or number of seconds"),
+                Arguments.of(
+                        "keep_alive",
+                        new BigInteger("1" + "0".repeat(400)).negate(),
+                        "keep_alive: expected a duration string or number of seconds"),
+                Arguments.of(
+                        "keep_alive",
+                        new BigDecimal("1e400"),
+                        "keep_alive: expected a duration string or number of seconds"),
+                Arguments.of(
+                        "keep_alive",
+                        BigInteger.TWO.pow(1024).subtract(BigInteger.TWO.pow(970)),
                         "keep_alive: expected a duration string or number of seconds"),
                 Arguments.of("keep_alive", "", "keep_alive: expected a non-blank duration"),
                 Arguments.of("keep_alive", "  ", "keep_alive: expected a non-blank duration"),
