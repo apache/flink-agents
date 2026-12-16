@@ -160,7 +160,6 @@ class FlinkRunnerContext(RunnerContext, ExecutionReporter):
             )
             raise
         self.__config = self.__agent_plan.config
-        self.__j_resource_adapter = j_resource_adapter
         # Resource caches for sub-agent scopes, keyed by unique scope identifier.
         self.__scoped_resource_caches: dict = {}
         self.executor = executor
@@ -409,7 +408,7 @@ class FlinkRunnerContext(RunnerContext, ExecutionReporter):
             self.__prepared_namespace = None
 
     def initialize_resource_scope(
-        self, scope: str, plan_json: str, j_resource_adapter: Any = None
+        self, scope: str, plan_json: str, j_resource_adapter: Any
     ) -> None:
         """Initialize a child resource scope and bind its Java resource adapter."""
         if scope in self.__scoped_resource_caches:
@@ -424,12 +423,7 @@ class FlinkRunnerContext(RunnerContext, ExecutionReporter):
             scoped_plan.config,
             parent=self.__resource_cache,
         )
-        adapter = (
-            j_resource_adapter
-            if j_resource_adapter is not None
-            else getattr(self, "_FlinkRunnerContext__j_resource_adapter", None)
-        )
-        cache.set_java_resource_adapter(adapter)
+        cache.set_java_resource_adapter(j_resource_adapter)
         try:
             discover_mcp_resources(cache)
         except Exception as failure:
@@ -1297,7 +1291,7 @@ def initialize_resource_scope(
     ctx: FlinkRunnerContext,
     scope: str,
     plan_json: str,
-    j_resource_adapter: Any = None,
+    j_resource_adapter: Any,
 ) -> None:
     """Java entry: initialize a child resource scope and bind its Java adapter."""
     ctx.initialize_resource_scope(scope, plan_json, j_resource_adapter)

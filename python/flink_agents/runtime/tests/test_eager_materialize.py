@@ -215,13 +215,12 @@ def test_new_child_scopes_can_resolve_root_resources() -> None:
     """Lazy lookup and eager materialization share the root-backed child cache."""
     ctx, root_cache = _context({})
     ctx._FlinkRunnerContext__scoped_resource_caches = {}
-    ctx._FlinkRunnerContext__j_resource_adapter = None
     ctx._j_runner_context = Mock()
 
     for idx, name in enumerate(("child", "nested_child"), start=1):
         scope = f"{name}#{idx}"
         plan_json = AgentPlan(actions={}, agent_name=name).model_dump_json()
-        ctx.initialize_resource_scope(scope, plan_json)
+        ctx.initialize_resource_scope(scope, plan_json, None)
         # Inherited resources must not be materialized or owned by the child.
         assert ctx.eager_materialize(ResourceType.CHAT_MODEL.value, scope) == {}
         ctx._j_runner_context.getActiveScopeName.return_value = scope

@@ -348,7 +348,7 @@ def test_failed_child_scope_discovery_closes_the_new_cache(
     j_context = Mock()
     ctx = FlinkRunnerContext(j_context, root_plan.model_dump_json(), Mock(), Mock())
     with pytest.raises(RuntimeError, match="MCP server 'child'"):
-        initialize_resource_scope(ctx, "child#1", child_plan.model_dump_json())
+        initialize_resource_scope(ctx, "child#1", child_plan.model_dump_json(), Mock())
     assert fake.closed == ["child"]
     ctx.close()
 
@@ -363,11 +363,11 @@ def test_child_mcp_is_discovered_before_the_first_action(
     ctx = FlinkRunnerContext(j_context, root_plan.model_dump_json(), Mock(), Mock())
     assert fake.listed == []
     child_json = child_plan.model_dump_json()
-    initialize_resource_scope(ctx, "child#1", child_json)
+    initialize_resource_scope(ctx, "child#1", child_json, Mock())
     assert fake.listed == ["child"]
     j_context.getActiveScopeName.return_value = "child#1"
     assert ctx.get_resource("lookup", ResourceType.TOOL).name == "lookup"
-    initialize_resource_scope(ctx, "child#1", child_json)
+    initialize_resource_scope(ctx, "child#1", child_json, Mock())
     assert fake.listed == ["child"]
     ctx.close()
     assert fake.closed == ["child"]
