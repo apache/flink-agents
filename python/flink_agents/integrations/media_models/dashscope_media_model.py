@@ -22,6 +22,7 @@ import time
 from abc import ABC
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any, ClassVar, TypeVar, cast
 from urllib.parse import parse_qs, quote, urlparse
 
@@ -79,7 +80,6 @@ _AUDIO_MEDIA_TYPES = {
     "opus": "audio/ogg",
     "pcm": "audio/pcm",
 }
-_DEFAULT_AUDIO_FORMAT = "mp3"
 # In SDK 2.1 these model families submit messages to image-generation. Other
 # model names default to text2image, which takes a different input format.
 _IMAGE_JOB_MODEL_PREFIXES = (
@@ -330,7 +330,7 @@ class DashScopeSpeechSynthesisModelSetup(
         return MediaResult[AudioBlock](
             content=[
                 AudioBlock.from_url(
-                    _audio_media_type(audio_format),
+                    _audio_media_type(audio_format, audio_url),
                     audio_url,
                 )
             ],
@@ -1036,9 +1036,13 @@ def _generated_image_urls(output: Mapping[str, Any]) -> list[str]:
     return urls
 
 
-def _audio_media_type(audio_format: str | None) -> str:
-    name = audio_format or _DEFAULT_AUDIO_FORMAT
-    return _AUDIO_MEDIA_TYPES.get(name, f"audio/{name}")
+def _audio_media_type(audio_format: str | None, audio_url: str) -> str:
+    if not audio_format:
+        suffix = PurePosixPath(urlparse(audio_url).path).suffix
+        audio_format = suffix.removeprefix(".").lower()
+    if not audio_format:
+        return "application/octet-stream"
+    return _AUDIO_MEDIA_TYPES.get(audio_format, f"audio/{audio_format}")
 
 
 def _result_expiry_ms(url: str) -> int | None:
