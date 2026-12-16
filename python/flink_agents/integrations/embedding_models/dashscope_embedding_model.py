@@ -40,14 +40,15 @@ from flink_agents.api.embedding_models.embedding_model import (
     _text_embedding_input,
 )
 from flink_agents.integrations.dashscope_utils import (
+    DEFAULT_MAX_RETRIES,
     DashScopeClientMixin,
-    DashScopeRequestTimeout,
+    DashScopeTimeout,
     dashscope_request_errors,
     split_request_options,
     usage_counters,
 )
 
-DEFAULT_REQUEST_TIMEOUT = 30.0
+DEFAULT_TIMEOUT = 30.0
 DEFAULT_MODEL = "text-embedding-v4"
 DEFAULT_MULTIMODAL_MODEL = "qwen3-vl-embedding"
 _DashScopeApiType = Literal["text", "multimodal"]
@@ -140,20 +141,25 @@ class DashScopeEmbeddingModelConnection(
     ----------
     api_key : str
         DashScope API key for authentication.
-    request_timeout : float
+    timeout : float
         The timeout for making http request to DashScope API server.
+    max_retries : int
+        Maximum SDK retries per request. Defaults to zero.
     """
 
-    request_timeout: DashScopeRequestTimeout = DEFAULT_REQUEST_TIMEOUT
+    timeout: DashScopeTimeout = DEFAULT_TIMEOUT
 
     def __init__(
         self,
         api_key: str | None = None,
-        request_timeout: float = DEFAULT_REQUEST_TIMEOUT,
+        timeout: float = DEFAULT_TIMEOUT,
+        max_retries: int = DEFAULT_MAX_RETRIES,
         **kwargs: Any,
     ) -> None:
-        """Create a connection with the configured per-request timeout."""
-        super().__init__(api_key=api_key, request_timeout=request_timeout, **kwargs)
+        """Create a connection with the configured timeout and SDK retry limit."""
+        super().__init__(
+            api_key=api_key, timeout=timeout, max_retries=max_retries, **kwargs
+        )
 
     def embed(
         self, content: EmbeddingContent, **kwargs: Any
@@ -170,7 +176,7 @@ class DashScopeEmbeddingModelConnection(
         if "input" in kwargs:
             msg = "Pass the embedding input as content"
             raise ValueError(msg)
-        options = split_request_options(kwargs, default_timeout=self.request_timeout)
+        options = split_request_options(kwargs, default_timeout=self.timeout)
         single = isinstance(content, str | TextBlock | MediaBlock)
         if not single and not isinstance(content, Sequence):
             msg = (

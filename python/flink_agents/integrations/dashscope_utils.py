@@ -27,7 +27,7 @@ from urllib.parse import urlsplit
 
 import dashscope
 from dashscope.errors import DashScopeError
-from pydantic import BaseModel, Field, PrivateAttr, TypeAdapter
+from pydantic import BaseModel, BeforeValidator, Field, PrivateAttr, TypeAdapter
 
 from flink_agents.api.chat_message import (
     Base64Source,
@@ -36,6 +36,7 @@ from flink_agents.api.chat_message import (
     UrlSource,
 )
 
+DEFAULT_MAX_RETRIES = 0
 _HTTP_SCHEMES = frozenset({"http", "https"})
 
 
@@ -75,11 +76,12 @@ def create_client(
     api_key: str,
     base_url: str | None,
     workspace: str | None,
-    region: str,
+    region: str | None,
     timeout: float,
+    max_retries: int = DEFAULT_MAX_RETRIES,
     protocol: str | None = None,
 ) -> dashscope.Client:
-    """Create a client that does not read local config and does not retry."""
+    """Create a client without local config files or implicit SDK retries."""
     return dashscope.Client(
         api_key=api_key,
         base_url=base_url,
@@ -87,16 +89,24 @@ def create_client(
         region=region,
         timeout=timeout,
         protocol=protocol,
-        max_retries=0,
+        max_retries=max_retries,
         config_path=os.devnull,
     )
 
 
-DashScopeRequestTimeout = Annotated[
+def _reject_boolean_timeout(value: Any) -> Any:
+    if isinstance(value, bool):
+        msg = "timeout must be a positive, finite number of seconds."
+        raise ValueError(msg)  # noqa: TRY004 - Pydantic validation failure
+    return value
+
+
+DashScopeTimeout = Annotated[
     float,
     Field(gt=0, allow_inf_nan=False, description="HTTP request timeout in seconds."),
+    BeforeValidator(_reject_boolean_timeout),
 ]
-_REQUEST_TIMEOUT = TypeAdapter(DashScopeRequestTimeout)
+_TIMEOUT = TypeAdapter(DashScopeTimeout)
 
 
 def _api_key_from_env() -> str:
@@ -116,8 +126,16 @@ class DashScopeClientMixin(BaseModel):
     api_key: str = Field(
         default_factory=_api_key_from_env, repr=False, description="DashScope API key."
     )
-    request_timeout: DashScopeRequestTimeout
-    region: str = Field(default="cn-beijing", description="DashScope gateway region.")
+    timeout: DashScopeTimeout
+    max_retries: Annotated[
+        int, BeforeValidator(lambda v: int(v) if isinstance(v, str) else v)
+    ] = Field(
+        default=DEFAULT_MAX_RETRIES,
+        ge=0,
+        strict=True,
+        description="Maximum SDK retries per request.",
+    )
+    region: str | None = Field(default=None, description="DashScope gateway region.")
     workspace: str | None = Field(default=None, description="Bailian workspace ID.")
     base_url: str | None = Field(default=None, description="DashScope HTTP API root.")
     _sdk_client: dashscope.Client | None = PrivateAttr(default=None)
@@ -137,7 +155,8 @@ class DashScopeClientMixin(BaseModel):
                     base_url=self.base_url,
                     workspace=self.workspace,
                     region=self.region,
-                    timeout=self.request_timeout,
+                    timeout=self.timeout,
+                    max_retries=self.max_retries,
                     protocol="native",
                 )
             return self._sdk_client
@@ -159,7 +178,7 @@ def split_request_options(
     if kwargs.pop("stream", False):
         msg = "DashScope requires stream=False."
         raise ValueError(msg)
-    timeout = kwargs.pop("request_timeout", None)
+    timeout = kwargs.pop("timeout", None)
     names = {
         "api_key": "api_key",
         "workspace": "workspace",
@@ -172,12 +191,10 @@ def split_request_options(
     }
     try:
         options["timeout"] = (
-            default_timeout
-            if timeout is None
-            else _REQUEST_TIMEOUT.validate_python(timeout)
+            default_timeout if timeout is None else _TIMEOUT.validate_python(timeout)
         )
     except ValueError as exc:
-        msg = "request_timeout must be a positive, finite number of seconds."
+        msg = "timeout must be a positive, finite number of seconds."
         raise ValueError(msg) from exc
     return options
 
