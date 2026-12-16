@@ -19,8 +19,11 @@ package org.apache.flink.agents.api.tools;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonValue;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
 
 /** Source for a framework-injected tool parameter. */
+@Experimental(since = ApiVersions.V1_0_0)
 public enum ToolParameterSource {
     CONFIG("config"),
     SENSORY_MEMORY("sensory_memory"),

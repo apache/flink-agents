@@ -22,6 +22,9 @@ import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Internal;
+import org.apache.flink.agents.api.annotation.Stable;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.resource.SerializableResource;
 
@@ -52,28 +55,31 @@ import java.util.stream.Collectors;
  * <p>Multiple {@code @Skills} declarations on the same agent are merged at plan-build time;
  * duplicate {@link SkillSourceSpec} entries (same {@code scheme} and {@code params}) are collapsed.
  */
+@Stable(since = ApiVersions.V1_0_0)
 @JsonIgnoreProperties(
         ignoreUnknown = true,
         value = {"metricGroup", "resourceType"})
 public class Skills extends SerializableResource {
 
     /** Reserved resource name under which AgentPlan registers the merged Skills config. */
-    public static final String SKILLS_CONFIG = "_skills_config";
+    @Internal public static final String SKILLS_CONFIG = "_skills_config";
 
     /** Reserved name of the built-in skill loader tool. */
-    public static final String LOAD_SKILL_TOOL = "load_skill";
+    @Internal public static final String LOAD_SKILL_TOOL = "load_skill";
 
     /** Reserved name of the built-in bash tool used to execute skill scripts. */
-    public static final String BASH_TOOL = "bash";
+    @Internal public static final String BASH_TOOL = "bash";
 
     private final List<SkillSourceSpec> sources;
 
     /** Required by Jackson. */
+    @Internal
     public Skills() {
         this.sources = Collections.emptyList();
     }
 
     @JsonCreator
+    @Internal
     public Skills(@JsonProperty("sources") List<SkillSourceSpec> sources) {
         this.sources = sources == null ? Collections.emptyList() : List.copyOf(sources);
     }
@@ -180,6 +186,7 @@ public class Skills extends SerializableResource {
     }
 
     @JsonProperty("sources")
+    @Internal
     public List<SkillSourceSpec> getSources() {
         return sources;
     }
