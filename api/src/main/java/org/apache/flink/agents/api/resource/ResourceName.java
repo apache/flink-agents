@@ -57,8 +57,11 @@ public final class ResourceName {
                 "org.apache.flink.agents.integrations.chatmodels.anthropic.AnthropicChatModelSetup";
 
         // Bedrock
+        @Stable(since = ApiVersions.V1_0_0)
         public static final String BEDROCK_CONNECTION =
                 "org.apache.flink.agents.integrations.chatmodels.bedrock.BedrockChatModelConnection";
+
+        @Stable(since = ApiVersions.V1_0_0)
         public static final String BEDROCK_SETUP =
                 "org.apache.flink.agents.integrations.chatmodels.bedrock.BedrockChatModelSetup";
 
