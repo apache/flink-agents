@@ -67,6 +67,9 @@ public final class FunctionHook extends SerializableResource {
                     "Hook must be public static and accept and return the same HookContext type: "
                             + method);
         }
+        if (!method.canAccess(null)) {
+            throw new IllegalArgumentException("Hook method is not accessible: " + method);
+        }
     }
 
     public static FunctionHook fromMethod(Method method) {

@@ -131,7 +131,7 @@ def test_shared_yaml_hook_scope_and_binding(tmp_path) -> None:
         func = (
             plan.resource_providers[ResourceType.HOOK][name]
             .provide(None, plan.config)
-            .func
+            .function
         )
         assert isinstance(func, PythonFunction)
         return func

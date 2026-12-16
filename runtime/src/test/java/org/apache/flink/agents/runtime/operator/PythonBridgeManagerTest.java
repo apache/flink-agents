@@ -58,7 +58,7 @@ import static org.mockito.Mockito.mockConstruction;
 import static org.mockito.Mockito.verify;
 
 /** Contract tests for {@link PythonBridgeManager}. */
-class PythonBridgeManagerTest {
+public class PythonBridgeManagerTest {
 
     public static HookContext identity(HookContext context) {
         return context;

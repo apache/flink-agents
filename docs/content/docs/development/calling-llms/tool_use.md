@@ -384,9 +384,13 @@ In an agent declaration, use `@tool(pre_hooks=[...], post_hooks=[...])` in
 Python or `@Tool(preHooks = {...}, postHooks = {...})` in Java.
 A tool hook takes one context and returns the same declared type. Use
 `ToolHookContext` for tool-specific hooks or `HookContext` for generic hooks.
+In Java, declare hook methods as `public static` in a public class.
 
 Bindings use the registered resource name; the hook context reports the tool's
 own name, or `null`/`None` if it has none.
+
+Tools currently support only `ToolHookPoint.PRE_CALL` and
+`ToolHookPoint.POST_CALL`.
 
 {{< tabs "Bind Tool Hooks" >}}
 {{< tab "Python" >}}

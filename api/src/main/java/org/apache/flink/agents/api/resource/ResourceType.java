@@ -18,6 +18,9 @@
 
 package org.apache.flink.agents.api.resource;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
+
 /**
  * Type enum of resource.
  *
@@ -36,6 +39,7 @@ public enum ResourceType {
     RERANK_MODEL("rerank_model"),
     VECTOR_STORE("vector_store"),
     PROMPT("prompt"),
+    @Experimental(since = ApiVersions.V1_0_0)
     HOOK("hook"),
     TOOL("tool"),
     MCP_SERVER("mcp_server"),

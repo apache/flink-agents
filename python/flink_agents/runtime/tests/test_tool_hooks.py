@@ -88,7 +88,7 @@ class HookAgent(Agent):
 def _java_tool_hook(
     adapter, fn, delegate
 ) -> Callable[[ToolHookContext], ToolHookContext]:
-    hook = FunctionHook(func=fn)
+    hook = FunctionHook(function=fn)
     hook.set_java_resource_adapter(adapter)
     return hook.for_tool(delegate)
 
@@ -133,6 +133,15 @@ def test_context_cannot_be_constructed_by_callers() -> None:
         ToolHookContext(request=None, result="cached")
 
 
+def test_unsupported_tool_hook_point_fails_at_initialization() -> None:
+    agent = HookAgent()
+    agent.add_hooks(
+        ResourceType.TOOL, "query_order", hook_point="pre-call", hooks=["check"]
+    )
+    with pytest.raises(ValueError, match="pre-call.*query_order"):
+        cache_for(agent)
+
+
 def test_incompatible_hook_context_is_rejected_at_resolution() -> None:
     agent = HookAgent().add_resource(
         "other", ResourceType.HOOK, Hook.from_callable(other_hook)
@@ -166,6 +175,12 @@ def test_scoped_hook_execution() -> None:
     assert tool.call(order_id="cached").get_text() == "cached:tag:child"
     with pytest.raises(CallRejectedError, match="denied by policy"):
         tool.call(order_id="denied")
+
+    local = QueryOrderTool()
+    scoped.put("query_order", ResourceType.TOOL, local)
+    replacement = scoped.get_resource("query_order", ResourceType.TOOL)
+    assert replacement.delegate is local
+    assert replacement.call(order_id="denied").get_text() == "denied:child"
     scoped.close()
     assert (
         root.get_resource("query_order", ResourceType.TOOL)
@@ -560,18 +575,11 @@ def test_discovered_tool_is_wrapped_after_registration() -> None:
     cache = cache_for(agent)
     with pytest.raises(ValueError, match="remote"):
         cache.validate_tool_hooks()
-    cache.put(
-        "remote",
-        ResourceType.TOOL,
-        cache.get_resource("query_order", ResourceType.TOOL).delegate,
-    )
+    raw = cache.get_resource("query_order", ResourceType.TOOL).delegate
+    cache.put("remote", ResourceType.TOOL, raw)
     cache.validate_tool_hooks()
-    assert (
-        cache.get_resource("remote", ResourceType.TOOL)
-        .call(order_id="a", tenant_id="t")
-        .get_text()
-        == "t:a:tag"
-    )
+    tool = cache.get_resource("remote", ResourceType.TOOL)
+    assert tool.call(order_id="a", tenant_id="t").get_text() == "t:a:tag"
 
 
 def test_async_tool_preserves_future_and_short_circuit() -> None:

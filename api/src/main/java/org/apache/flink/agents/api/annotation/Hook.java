@@ -23,7 +23,8 @@ import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 
-/** Declares a named hook on a public static agent method. */
+/** Declares a named hook on a public static method of a public agent class. */
 @Target(ElementType.METHOD)
 @Retention(RetentionPolicy.RUNTIME)
+@Experimental(since = ApiVersions.V1_0_0)
 public @interface Hook {}

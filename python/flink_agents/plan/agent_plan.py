@@ -399,7 +399,7 @@ def _get_resource_providers(
                 PythonSerializableResourceProvider.from_resource(
                     name=name,
                     resource=FunctionHook(
-                        func=PythonFunction.from_callable(value.__func__)
+                        function=PythonFunction.from_callable(value.__func__)
                     ),
                 )
             )
@@ -506,7 +506,7 @@ def _get_resource_providers(
     for name, hook in agent.resources[ResourceType.HOOK].items():
         resource_providers.append(
             PythonSerializableResourceProvider.from_resource(
-                name=name, resource=FunctionHook(func=_to_plan_function(hook.func))
+                name=name, resource=FunctionHook(function=_to_plan_function(hook.func))
             )
         )
 
