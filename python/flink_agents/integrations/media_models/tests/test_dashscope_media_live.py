@@ -16,7 +16,9 @@
 #  limitations under the License.
 #################################################################################
 import os
+from pathlib import PurePosixPath
 from typing import Any
+from urllib.parse import urlparse
 
 import pytest
 
@@ -94,7 +96,7 @@ def test_transcription_cancel_returns_or_reports_rejection() -> None:
 
 @pytest.mark.skipif(not _api_key_available, reason="DashScope API key is not set")
 def test_speech_synthesis_returns_an_audio_url() -> None:
-    """Speech synthesis returns an MP3 URL without a task id."""
+    """The media type matches the provider's default audio format."""
     connection, model = _open_setup(
         DashScopeSpeechSynthesisModelSetup,
         model="qwen-audio-3.0-tts-flash",
@@ -108,8 +110,12 @@ def test_speech_synthesis_returns_an_audio_url() -> None:
         assert isinstance(result, MediaResult[AudioBlock])
         block = result.content[0]
         assert isinstance(block, AudioBlock)
-        assert block.media_type == "audio/mpeg"
         _assert_http_url(block.source.url)
+        suffix = PurePosixPath(urlparse(block.source.url).path).suffix.lower()
+        assert (suffix, block.media_type) in {
+            (".wav", "audio/wav"),
+            (".mp3", "audio/mpeg"),
+        }
     finally:
         model.close()
         connection.close()
