@@ -32,7 +32,7 @@ from flink_agents.api.tools.tool import Tool
 from flink_agents.integrations.chat_models.dashscope_chat_model import (
     DashScopeChatModelConnection,
 )
-from flink_agents.integrations.tests.dashscope_http import (
+from flink_agents.integrations.common.dashscope.tests.http_fixture import (
     record_dashscope_requests as record_dashscope_requests,
 )
 from flink_agents.plan.function import PythonFunction

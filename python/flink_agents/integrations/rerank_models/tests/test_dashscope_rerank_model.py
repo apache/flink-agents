@@ -33,11 +33,11 @@ from flink_agents.api.chat_message import (
     UnsupportedContentBlockError,
     VideoBlock,
 )
+from flink_agents.integrations.common.dashscope.tests.http_fixture import (
+    record_dashscope_requests as record_dashscope_requests,
+)
 from flink_agents.integrations.rerank_models.dashscope_rerank_model import (
     DashScopeRerankModel,
-)
-from flink_agents.integrations.tests.dashscope_http import (
-    record_dashscope_requests as record_dashscope_requests,
 )
 
 _PATH = "/services/rerank/text-rerank/text-rerank"

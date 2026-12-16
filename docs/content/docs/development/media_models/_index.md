@@ -70,7 +70,7 @@ class PosterAgent(Agent):
     def media() -> ResourceDescriptor:
         return ResourceDescriptor(
             clazz=ResourceName.MediaModel.DASHSCOPE_CONNECTION,
-            request_timeout=60.0,
+            timeout=60.0,
         )
 ```
 {{< /tab >}}
@@ -87,7 +87,7 @@ public class PosterAgent extends Agent {
     public static ResourceDescriptor media() {
         return PythonResourceDescriptor.Builder.newBuilder(
                         ResourceName.MediaModel.Python.DASHSCOPE_CONNECTION)
-                .addInitialArgument("request_timeout", 60.0)
+                .addInitialArgument("timeout", 60.0)
                 .build();
     }
 }
@@ -99,7 +99,7 @@ media_model_connections:
   - name: media
     clazz: dashscope
     type: python
-    request_timeout: 60
+    timeout: 60
 ```
 {{< /tab >}}
 {{< /tabs >}}
@@ -233,12 +233,12 @@ see [Built-in Media Model Connections]({{< ref "docs/development/media_models/pr
 ## Asynchronous jobs
 
 Synchronous setups (such as DashScope speech synthesis) complete within a single
-request, where per-call `timeout` overrides the connection's HTTP
-`request_timeout`. Asynchronous setups backed by cloud jobs (such as image
+request. A per-call `timeout` overrides the connection's HTTP timeout.
+Asynchronous setups backed by cloud jobs (such as image
 generation, video generation, and file transcription on DashScope) implement
 `AsyncJobModel`. On those setups, calling `generate()` or `transcribe()`
-directly submits the job and waits until completion using `timeout` as the
-positive polling budget rather than changing HTTP `request_timeout`.
+directly submits the job. The per-call `timeout` limits how long the caller
+waits for completion. The connection timeout still applies to each HTTP request.
 
 To split submission and completion—so you can track the job handle, inspect
 intermediate status, poll with a custom interval, or cancel a pending task—check
@@ -319,8 +319,8 @@ cancellation exception without canceling the remote job.
 ### Implement a connection
 
 Extend `BaseMediaModelConnection` to hold shared configuration (credentials,
-endpoints, request timeouts) and manage the underlying SDK client lifecycle in
-`open()` and `close()`.
+endpoints, request timeouts) and manage the shared SDK client.
+Create the client in `open()` and release it in `close()`.
 
 ### Implement a model setup
 

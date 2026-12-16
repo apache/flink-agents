@@ -39,8 +39,8 @@ from flink_agents.api.embedding_models.embedding_model import (
     EmbeddingTokenUsage,
     _text_embedding_input,
 )
-from flink_agents.integrations.dashscope_utils import (
-    DEFAULT_MAX_RETRIES,
+from flink_agents.integrations.common.dashscope.configuration import DEFAULT_MAX_RETRIES
+from flink_agents.integrations.common.dashscope.utils import (
     DashScopeClientMixin,
     DashScopeTimeout,
     dashscope_request_errors,

@@ -37,10 +37,10 @@ from flink_agents.api.rerank_models.rerank_model import (
     RerankQuery,
     RerankResult,
 )
-from flink_agents.integrations.dashscope_utils import (
+from flink_agents.integrations.common.dashscope.configuration import merge_model_kwargs
+from flink_agents.integrations.common.dashscope.utils import (
     create_client,
     media_source_url,
-    merge_model_kwargs,
     usage_counters,
 )
 
