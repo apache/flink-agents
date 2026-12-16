@@ -17,7 +17,7 @@
 #################################################################################
 """Parsing for built-in Resource initialization arguments."""
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from datetime import timedelta
 from enum import Enum
 from functools import cache, partial
@@ -150,6 +150,21 @@ class ResourceConfiguration:
     def from_arguments(cls, arguments: Mapping[str, Any]) -> Self:
         """Build the concrete configuration from Resource initialization arguments."""
         return cls(arguments)
+
+    @classmethod
+    def _parse_resource_arguments(
+        cls, values: Any, *, passthrough_fields: Collection[str] = ()
+    ) -> Any:
+        """Parse options and keep the context and other resource fields for Pydantic."""
+        if not isinstance(values, Mapping):
+            return values
+        arguments = dict(values)
+        passthrough = {
+            key: arguments.pop(key)
+            for key in ("resource_context", *passthrough_fields)
+            if key in arguments
+        }
+        return {**cls.from_arguments(arguments)._as_arguments(), **passthrough}
 
     def _as_arguments(self) -> dict[str, Any]:
         """Return parsed values, including defaults, keyed by resource option name."""

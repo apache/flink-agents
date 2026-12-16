@@ -25,13 +25,15 @@ module path, so this module must import without side effects.
 import json
 import threading
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 from ollama import ChatResponse, Client
 from pydantic import BaseModel, Field
 
+from flink_agents.api.resource_option import ResourceOption
 from flink_agents.integrations.chat_models.ollama_chat_model import (
     OllamaChatModelConnection,
+    OllamaConnectionConfiguration,
 )
 
 _RECORD_LOCK = threading.Lock()
@@ -75,11 +77,25 @@ class _RecordingClient:
         return response
 
 
+class RecordingOllamaConnectionConfiguration(OllamaConnectionConfiguration):
+    """Add a request log to the standard Ollama connection options."""
+
+    RESOURCE_NAME: ClassVar[str] = f"{__name__}.RecordingOllamaChatModelConnection"
+    RECORD_FILE: ClassVar[ResourceOption[str]] = ResourceOption(
+        "record_file",
+        str,
+        required=True,
+        description="JSONL file each Ollama chat request is appended to.",
+    )
+
+
 class RecordingOllamaChatModelConnection(OllamaChatModelConnection):
     """Ollama connection that records every request it sends to the server."""
 
+    _configuration = RecordingOllamaConnectionConfiguration
+
     record_file: str = Field(
-        description="JSONL file each Ollama chat request is appended to."
+        description=RecordingOllamaConnectionConfiguration.RECORD_FILE.get_description()
     )
 
     @property
