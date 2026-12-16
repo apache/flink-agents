@@ -49,6 +49,9 @@ import java.util.Map;
 @Stable(since = ApiVersions.V1_0_0)
 public abstract class MediaSource {
 
+    // Package-private: source types are the closed set registered in @JsonSubTypes.
+    MediaSource() {}
+
     /** The wire discriminator of this source: {@code base64} or {@code url}. */
     @JsonIgnore
     public abstract String getType();

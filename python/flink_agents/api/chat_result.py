@@ -28,7 +28,7 @@ from flink_agents.api.chat_message import (
 )
 from flink_agents.api.stability import internal, stable
 
-TokenCount = Annotated[int, Field(strict=True, ge=0, le=2**63 - 1)]
+_TokenCount = Annotated[int, Field(strict=True, ge=0, le=2**63 - 1)]
 
 
 @stable(since=V1_0_0)
@@ -36,10 +36,10 @@ class TokenUsage(BaseModel):
     """Per-call usage; None means unknown and zero is a measured value."""
 
     model_config = ConfigDict(extra="forbid", frozen=True, validate_default=True)
-    prompt_tokens: TokenCount | None = None
-    completion_tokens: TokenCount | None = None
-    prompt_token_details: dict[str, TokenCount] = Field(default_factory=dict)
-    completion_token_details: dict[str, TokenCount] = Field(default_factory=dict)
+    prompt_tokens: _TokenCount | None = None
+    completion_tokens: _TokenCount | None = None
+    prompt_token_details: dict[str, _TokenCount] = Field(default_factory=dict)
+    completion_token_details: dict[str, _TokenCount] = Field(default_factory=dict)
 
 
 @stable(since=V1_0_0)

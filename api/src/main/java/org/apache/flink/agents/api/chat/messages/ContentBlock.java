@@ -57,6 +57,9 @@ import java.util.Map;
 @Stable(since = ApiVersions.V1_0_0)
 public abstract class ContentBlock {
 
+    // Package-private: block types are the closed set registered in @JsonSubTypes.
+    ContentBlock() {}
+
     /** The wire discriminator of this block: {@code text}, {@code image}, {@code audio}, ... */
     @JsonProperty("type")
     public abstract String getType();

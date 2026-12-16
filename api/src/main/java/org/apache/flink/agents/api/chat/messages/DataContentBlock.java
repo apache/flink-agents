@@ -38,4 +38,8 @@ import org.apache.flink.agents.api.annotation.Stable;
     @JsonSubTypes.Type(value = DocumentBlock.class, name = "document")
 })
 @Stable(since = ApiVersions.V1_0_0)
-public abstract class DataContentBlock extends ContentBlock {}
+public abstract class DataContentBlock extends ContentBlock {
+
+    // Package-private: block types are the closed set registered in @JsonSubTypes.
+    DataContentBlock() {}
+}

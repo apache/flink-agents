@@ -61,7 +61,8 @@ public abstract class MediaBlock extends DataContentBlock {
 
     @Nullable private final String sha256;
 
-    protected MediaBlock(
+    // Package-private: block types are the closed set registered in @JsonSubTypes.
+    MediaBlock(
             String mediaType,
             MediaSource source,
             @Nullable String name,
