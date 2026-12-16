@@ -40,6 +40,7 @@ import java.io.IOException;
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Executable;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.Parameter;
@@ -80,6 +81,7 @@ class SchemaParityTest {
     static {
         Map<String, Class<?>> m = new HashMap<>();
         m.put("ActionSpec", ActionSpec.class);
+        m.put("OperatorSpec", AgentSpec.OperatorSpec.class);
         m.put("AgentSpec", AgentSpec.class);
         m.put("DescriptorSpec", DescriptorSpec.class);
         m.put("InternalSubagentSpec", InternalSubagentSpec.class);
@@ -293,6 +295,12 @@ class SchemaParityTest {
                                 + " is missing @JsonProperty — Jackson can't deserialize it");
             }
             out.put(jp.value(), jp.required());
+        }
+        for (Field field : clz.getDeclaredFields()) {
+            JsonProperty property = field.getAnnotation(JsonProperty.class);
+            if (property != null) {
+                out.putIfAbsent(property.value(), property.required());
+            }
         }
         return out;
     }

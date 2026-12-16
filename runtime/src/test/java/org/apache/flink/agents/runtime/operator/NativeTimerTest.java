@@ -23,6 +23,7 @@ import org.apache.flink.agents.api.OutputEvent;
 import org.apache.flink.agents.api.agents.AgentExecutionOptions;
 import org.apache.flink.agents.api.context.RunnerContext;
 import org.apache.flink.agents.api.context.TimerMode;
+import org.apache.flink.agents.api.utils.JacksonMapperFactory;
 import org.apache.flink.agents.plan.AgentConfiguration;
 import org.apache.flink.agents.plan.AgentPlan;
 import org.apache.flink.agents.plan.JavaFunction;
@@ -30,8 +31,10 @@ import org.apache.flink.agents.plan.actions.Action;
 import org.apache.flink.agents.runtime.actionstate.ActionState;
 import org.apache.flink.agents.runtime.actionstate.ActionStateSerde;
 import org.apache.flink.agents.runtime.actionstate.InMemoryActionStateStore;
+import org.apache.flink.agents.runtime.operator.planupdate.PlanUpdateEvent;
 import org.apache.flink.api.common.typeinfo.Types;
 import org.apache.flink.runtime.checkpoint.OperatorSubtaskState;
+import org.apache.flink.runtime.operators.coordination.OperatorEventGateway;
 import org.apache.flink.runtime.state.hashmap.HashMapStateBackend;
 import org.apache.flink.state.rocksdb.EmbeddedRocksDBStateBackend;
 import org.apache.flink.streaming.runtime.streamrecord.StreamRecord;
@@ -177,6 +180,51 @@ public class NativeTimerTest {
     private static void drain(KeyedOneInputStreamOperatorTestHarness<Long, Long, Object> harness)
             throws Exception {
         ((ActionExecutionOperator<?, ?>) harness.getOperator()).waitInFlightEventsFinished();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void firesDeferredTimerOnceWithTheActivatedPlan(boolean parallel) throws Exception {
+        final AgentPlan replacement = plan(parallel);
+        final AgentPlan initial =
+                new AgentPlan(
+                        Map.of("input", replacement.getActions().get("input")),
+                        Map.of(),
+                        replacement.getConfig());
+        final String json = JacksonMapperFactory.builder().build().writeValueAsString(replacement);
+        final OperatorSubtaskState snapshot;
+        try (var h =
+                new KeyedOneInputStreamOperatorTestHarness<Long, Long, Object>(
+                        new ActionExecutionOperatorFactory<>(initial, true, false, null, true),
+                        value -> 0L,
+                        Types.LONG)) {
+            h.open();
+            h.processElement(new StreamRecord<>(1L));
+            drain(h);
+            assertThat(h.numProcessingTimeTimers()).isEqualTo(1);
+            final ActionExecutionOperator<?, ?> operator =
+                    (ActionExecutionOperator<?, ?>) h.getOperator();
+            final OperatorEventGateway gateway = event -> {};
+            operator.handleOperatorEvent(new PlanUpdateEvent.Prepare("id", json), gateway);
+            operator.handleOperatorEvent(
+                    new PlanUpdateEvent.ActivationCheckpoint("id", 1L), gateway);
+            operator.prepareSnapshotPreBarrier(1L);
+            h.setProcessingTime(10);
+            assertThat(h.numProcessingTimeTimers()).isZero();
+            assertThat(h.getRecordOutput()).isEmpty();
+            snapshot = h.snapshot(1L, 10L);
+            operator.handleOperatorEvent(
+                    new PlanUpdateEvent.ActivationDecision("id", true), gateway);
+            drain(h);
+            assertThat(h.extractOutputValues()).containsExactly(1L);
+        }
+        try (var restored = harness(parallel, null)) {
+            restored.initializeState(snapshot);
+            restored.open();
+            restored.setProcessingTime(10);
+            drain(restored);
+            assertThat(restored.extractOutputValues()).containsExactly(1L);
+        }
     }
 
     @ParameterizedTest

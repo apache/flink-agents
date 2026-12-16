@@ -41,6 +41,34 @@ from flink_agents.api.yaml.specs import (
 )
 
 
+def test_uid_alone_does_not_enable_updates() -> None:
+    spec = AgentSpec.model_validate({"name": "test", "operator": {"uid": "review"}})
+    assert spec.operator is not None
+    assert spec.operator.uid == "review"
+    assert not spec.operator.plan_updates_enabled
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {"uid": "  "},
+        {"uid": 42},
+        {"plan_updates_enabled": True},
+        {"uid": None, "plan_updates_enabled": True},
+        {"uid": "agent", "plan_updates_enabled": "false"},
+        {"uid": "agent", "plan_updates_enabled": 1},
+        {"uid": "agent", "plan_updates_enabled": None},
+        {"uid": "agent", "unknown": True},
+    ],
+)
+def test_rejects_invalid_operator_settings(settings: dict) -> None:
+    agent = {"name": "test", "operator": settings}
+    with pytest.raises(ValidationError, match="operator"):
+        AgentSpec.model_validate(agent)
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate({"agents": [agent]}, json.loads(export()))
+
+
 def test_descriptor_spec_requires_name_and_clazz() -> None:
     with pytest.raises(ValidationError):
         DescriptorSpec.model_validate({"clazz": "x.Y"})

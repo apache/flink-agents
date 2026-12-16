@@ -36,7 +36,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -46,6 +48,37 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class YamlLoaderBuildAgentsTest {
+    @Test
+    void uidAloneDoesNotEnableUpdates(@TempDir Path tmp) throws Exception {
+        Path yaml =
+                Files.writeString(
+                        tmp.resolve("agent.yaml"),
+                        "agents:\n  - name: test\n    operator: {uid: review}\n");
+        var operator = YamlLoader.buildAgents(yaml).getAgentSpecs().get("test").getOperator();
+        assertThat(operator.getUid()).isEqualTo("review");
+        assertThat(operator.isPlanUpdatesEnabled()).isFalse();
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "uid: '   '",
+                "uid: 42",
+                "plan_updates_enabled: true",
+                "uid: agent, plan_updates_enabled: 'false'",
+                "uid: agent, plan_updates_enabled: 1",
+                "uid: agent, plan_updates_enabled: null",
+                "uid: agent, unknown: true"
+            })
+    void rejectsInvalidOperatorSettings(String settings, @TempDir Path tmp) throws Exception {
+        Path yaml =
+                Files.writeString(
+                        tmp.resolve("agent.yaml"),
+                        "agents:\n  - name: test\n    operator: {" + settings + "}\n");
+        assertThatThrownBy(() -> YamlLoader.buildAgents(yaml))
+                .isInstanceOf(UncheckedIOException.class)
+                .hasStackTraceContaining("operator");
+    }
 
     private static final Path FIXTURES = Paths.get("src/test/resources/yaml/fixtures");
 

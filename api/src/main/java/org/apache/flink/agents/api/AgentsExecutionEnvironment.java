@@ -26,6 +26,7 @@ import org.apache.flink.agents.api.configuration.Configuration;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.resource.SerializableResource;
+import org.apache.flink.agents.api.yaml.spec.AgentSpec.OperatorSpec;
 import org.apache.flink.api.java.functions.KeySelector;
 import org.apache.flink.streaming.api.datastream.DataStream;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
@@ -36,6 +37,7 @@ import org.apache.flink.util.Preconditions;
 import javax.annotation.Nullable;
 
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.Map;
 
 /**
@@ -52,6 +54,9 @@ import java.util.Map;
 public abstract class AgentsExecutionEnvironment {
     @Internal protected final Map<ResourceType, Map<String, Object>> resources;
     @Internal protected final Map<String, Agent> agents = new HashMap<>();
+
+    // Replacing a registered Agent under the same name must not transfer update permissions.
+    @Internal protected final Map<Agent, OperatorSpec> operatorSpecs = new IdentityHashMap<>();
 
     @Internal
     protected AgentsExecutionEnvironment() {
@@ -70,6 +75,15 @@ public abstract class AgentsExecutionEnvironment {
     @Internal
     public Map<String, Agent> getAgents() {
         return agents;
+    }
+
+    /** Registers an Agent and its optional operator defaults in this environment. */
+    @Internal
+    public void registerAgent(String name, Agent agent, @Nullable OperatorSpec operator) {
+        agents.put(name, agent);
+        if (operator != null) {
+            operatorSpecs.put(agent, operator);
+        }
     }
 
     /**

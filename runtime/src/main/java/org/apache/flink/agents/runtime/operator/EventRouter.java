@@ -85,7 +85,7 @@ class EventRouter<IN, OUT> {
     private final AgentPlan agentPlan;
 
     /** Handles event-to-action matching, including condition expressions. */
-    private final ActionMatcher actionMatcher;
+    private ActionMatcher actionMatcher;
 
     /**
      * Class of the output type declared on the agent operator, or {@code null} when no check
@@ -312,6 +312,10 @@ class EventRouter<IN, OUT> {
 
     SegmentedQueue getKeySegmentQueue() {
         return keySegmentQueue;
+    }
+
+    void updateActions(ActionMatcher matcher) {
+        this.actionMatcher = matcher;
     }
 
     StreamRecord<OUT> getReusedStreamRecord() {

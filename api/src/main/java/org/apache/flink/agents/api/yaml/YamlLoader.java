@@ -466,7 +466,13 @@ public final class YamlLoader {
                     env.addResource(r.getKey(), e.getKey(), r.getValue());
                 }
             }
-            env.getAgents().putAll(loaded.getAgents());
+            loaded.getAgents()
+                    .forEach(
+                            (name, agent) ->
+                                    env.registerAgent(
+                                            name,
+                                            agent,
+                                            loaded.getAgentSpecs().get(name).getOperator()));
         }
     }
 

@@ -22,6 +22,7 @@ import org.apache.flink.agents.api.AgentBuilder;
 import org.apache.flink.agents.api.AgentsExecutionEnvironment;
 import org.apache.flink.agents.api.agents.Agent;
 import org.apache.flink.agents.api.resource.ResourceType;
+import org.apache.flink.agents.api.yaml.spec.AgentSpec.OperatorSpec;
 import org.apache.flink.agents.plan.AgentConfiguration;
 import org.apache.flink.agents.plan.AgentPlan;
 import org.apache.flink.agents.runtime.CompileUtils;
@@ -77,7 +78,8 @@ public class RemoteExecutionEnvironment extends AgentsExecutionEnvironment {
 
     @Override
     public <T, K> AgentBuilder fromDataStream(DataStream<T> input, KeySelector<T, K> keySelector) {
-        return new RemoteAgentBuilder<>(input, tEnv, keySelector, env, config, resources, agents);
+        return new RemoteAgentBuilder<>(
+                input, tEnv, keySelector, env, config, resources, agents, operatorSpecs);
     }
 
     @Override
@@ -87,7 +89,14 @@ public class RemoteExecutionEnvironment extends AgentsExecutionEnvironment {
                     "A key selector must be provided for Table input; pass a key selector to fromTable.");
         }
         return new RemoteAgentBuilder<>(
-                input, getTableEnvironment(), keySelector, env, config, resources, agents);
+                input,
+                getTableEnvironment(),
+                keySelector,
+                env,
+                config,
+                resources,
+                agents,
+                operatorSpecs);
     }
 
     @Override
@@ -110,9 +119,11 @@ public class RemoteExecutionEnvironment extends AgentsExecutionEnvironment {
         private final AgentConfiguration config;
         private final Map<ResourceType, Map<String, Object>> resources;
         private final Map<String, Agent> agents;
+        private final Map<Agent, OperatorSpec> operatorSpecs;
 
         private AgentPlan agentPlan;
         private @Nullable String agentUid;
+        private boolean planUpdatesEnabled;
         private DataStream<?> outputDataStream;
 
         // Constructor for DataStream input
@@ -123,7 +134,8 @@ public class RemoteExecutionEnvironment extends AgentsExecutionEnvironment {
                 StreamExecutionEnvironment env,
                 AgentConfiguration config,
                 Map<ResourceType, Map<String, Object>> resources,
-                Map<String, Agent> agents) {
+                Map<String, Agent> agents,
+                Map<Agent, OperatorSpec> operatorSpecs) {
             this.inputDataStream = inputDataStream;
             this.keySelector = keySelector;
             this.env = env;
@@ -131,6 +143,7 @@ public class RemoteExecutionEnvironment extends AgentsExecutionEnvironment {
             this.config = config;
             this.resources = resources;
             this.agents = agents;
+            this.operatorSpecs = operatorSpecs;
         }
 
         // Constructor for Table input
@@ -142,7 +155,8 @@ public class RemoteExecutionEnvironment extends AgentsExecutionEnvironment {
                 StreamExecutionEnvironment env,
                 AgentConfiguration config,
                 Map<ResourceType, Map<String, Object>> resources,
-                Map<String, Agent> agents) {
+                Map<String, Agent> agents,
+                Map<Agent, OperatorSpec> operatorSpecs) {
             this.inputDataStream = (DataStream<T>) tableEnv.toDataStream(inputTable);
             this.keySelector = (KeySelector<T, K>) keySelector;
             this.env = env;
@@ -150,6 +164,7 @@ public class RemoteExecutionEnvironment extends AgentsExecutionEnvironment {
             this.config = config;
             this.resources = resources;
             this.agents = agents;
+            this.operatorSpecs = operatorSpecs;
         }
 
         private StreamTableEnvironment getTableEnvironment() {
@@ -180,7 +195,9 @@ public class RemoteExecutionEnvironment extends AgentsExecutionEnvironment {
                 // Inspect resources registered in environment to agent.
                 agent.addResourcesIfAbsent(resources);
                 this.agentPlan = new AgentPlan(agent, config, agentName);
-                this.agentUid = uid;
+                final OperatorSpec operator = operatorSpecs.get(agent);
+                this.agentUid = uid == null && operator != null ? operator.getUid() : uid;
+                this.planUpdatesEnabled = operator != null && operator.isPlanUpdatesEnabled();
                 return this;
             } catch (Exception e) {
                 throw new RuntimeException("Failed to create agent plan from agent", e);
@@ -203,6 +220,19 @@ public class RemoteExecutionEnvironment extends AgentsExecutionEnvironment {
                                 + "Did you forget to call env.loadYaml(...) or env.getAgents().put(...) first?");
             }
             return applyAgent(agent, agentName, uid);
+        }
+
+        @Override
+        public AgentBuilder enablePlanUpdates() {
+            if (agentPlan == null || outputDataStream != null) {
+                throw new IllegalStateException(
+                        "Call enablePlanUpdates after apply and before building the output stream.");
+            }
+            if (agentUid == null) {
+                throw new IllegalArgumentException("Plan updates require a stable operator UID.");
+            }
+            planUpdatesEnabled = true;
+            return this;
         }
 
         @Override
@@ -233,7 +263,11 @@ public class RemoteExecutionEnvironment extends AgentsExecutionEnvironment {
             if (outputDataStream == null) {
                 outputDataStream =
                         CompileUtils.connectToAgent(
-                                keyedInput(), agentPlan, typeInformation, agentUid);
+                                keyedInput(),
+                                agentPlan,
+                                typeInformation,
+                                agentUid,
+                                planUpdatesEnabled);
             } else if (!outputDataStream.getType().equals(typeInformation)) {
                 throw new IllegalStateException(
                         "The agent output type was already declared as "

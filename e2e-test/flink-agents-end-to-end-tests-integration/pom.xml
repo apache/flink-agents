@@ -40,6 +40,13 @@ under the License.
     </properties>
 
     <dependencies>
+        <!-- Resolve the selected SLF4J API before dependencies that bundle a copy. -->
+        <dependency>
+            <groupId>org.slf4j</groupId>
+            <artifactId>slf4j-api</artifactId>
+            <version>${slf4j.version}</version>
+            <scope>test</scope>
+        </dependency>
         <dependency>
             <groupId>org.apache.flink</groupId>
             <artifactId>flink-agents-external-subagent-test-fixtures</artifactId>
@@ -137,6 +144,12 @@ under the License.
         </dependency>
         <dependency>
             <groupId>org.apache.flink</groupId>
+            <artifactId>flink-python</artifactId>
+            <version>${flink.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.flink</groupId>
             <artifactId>flink-runtime</artifactId>
             <version>${flink.version}</version>
             <type>test-jar</type>
@@ -159,7 +172,7 @@ under the License.
                 </exclusion>
                 <exclusion>
                     <groupId>org.apache.logging.log4j</groupId>
-                    <artifactId>log4j-slf4j-impl</artifactId>
+                    <artifactId>${flink.log4j2.binding.artifactId}</artifactId>
                 </exclusion>
             </exclusions>
         </dependency>
@@ -247,6 +260,25 @@ under the License.
                 <flink.version>${flink.2.3.version}</flink.version>
                 <flink.agents.dist.artifactId>flink-agents-dist-flink-2.3</flink.agents.dist.artifactId>
             </properties>
+        </profile>
+        <profile>
+            <id>preview-flink-2.5</id>
+            <properties>
+                <flink.version>${flink.2.5.version}</flink.version>
+                <flink.agents.dist.artifactId>flink-agents-dist-flink-2.5</flink.agents.dist.artifactId>
+                <flink.log4j2.version>2.26.1</flink.log4j2.version>
+                <flink.log4j2.binding.artifactId>log4j-slf4j2-impl</flink.log4j2.binding.artifactId>
+                <slf4j.version>2.0.20</slf4j.version>
+                <junit5.version>5.14.4</junit5.version>
+            </properties>
+            <dependencies>
+                <dependency>
+                    <groupId>org.junit.platform</groupId>
+                    <artifactId>junit-platform-launcher</artifactId>
+                    <version>1.14.4</version>
+                    <scope>test</scope>
+                </dependency>
+            </dependencies>
         </profile>
     </profiles>
 

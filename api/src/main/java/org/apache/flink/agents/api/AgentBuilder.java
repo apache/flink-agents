@@ -20,6 +20,7 @@ package org.apache.flink.agents.api;
 
 import org.apache.flink.agents.api.agents.Agent;
 import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
 import org.apache.flink.agents.api.annotation.Stable;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.streaming.api.datastream.DataStream;
@@ -67,16 +68,16 @@ public interface AgentBuilder {
      *
      * <p>The UID identifies the agent operator in the job, so it must be unique there. Setting it
      * keeps the operator's saved state mapped to the operator when upstream topology changes would
-     * otherwise change the generated operator ID. A {@code null} UID means no UID is set, and the
-     * graph is built as with {@link #apply(Agent)}; a blank UID is rejected. Set the UID before
-     * obtaining the output stream or table. A remote builder cannot be reconfigured after its
-     * output stream has been built.
+     * otherwise change the generated operator ID. A non-null UID overrides the YAML UID. A blank
+     * UID is rejected. Set the UID before obtaining the output stream or table. A remote builder
+     * cannot be reconfigured after its output stream has been built.
      *
      * <p>Default implementation throws — concrete builders that support operator UIDs override
      * this.
      *
      * @param agent The agent user defined to run in execution environment.
-     * @param uid The UID of the agent operator, or {@code null} to leave it unset.
+     * @param uid The UID of the agent operator, or {@code null} to use the UID registered in this
+     *     environment, if any.
      * @return A configured AgentBuilder for method chaining.
      */
     default AgentBuilder apply(Agent agent, String uid) {
@@ -95,12 +96,25 @@ public interface AgentBuilder {
      * this.
      *
      * @param agentName the name under which the agent was registered on the environment.
-     * @param uid The UID of the agent operator, or {@code null} to leave it unset.
+     * @param uid The UID of the agent operator, or {@code null} to use the UID registered in this
+     *     environment, if any.
      * @return a configured AgentBuilder for method chaining.
      */
     default AgentBuilder apply(String agentName, String uid) {
         throw new UnsupportedOperationException(
                 "apply(String, String) is not supported by this AgentBuilder; operator UIDs are not available.");
+    }
+
+    /**
+     * Enables external plan updates for the applied operator. Requires a stable UID. Call after
+     * {@code apply} and before building the output stream or table. Updates are disabled by default
+     * unless enabled in YAML.
+     *
+     * @return this builder
+     */
+    @Experimental(inProgress = true)
+    default AgentBuilder enablePlanUpdates() {
+        throw new UnsupportedOperationException("Plan updates require a remote Agent operator.");
     }
 
     /**

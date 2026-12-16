@@ -202,7 +202,7 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
 
     protected final FlinkAgentsMetricGroupImpl agentMetricGroup;
     protected final Runnable mailboxThreadChecker;
-    protected final AgentPlan agentPlan;
+    protected AgentPlan agentPlan;
     protected final ResourceCache resourceCache;
     protected final BuiltInMetrics builtInMetrics;
 
@@ -1048,6 +1048,11 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
     public boolean hasResource(String name, ResourceType type) {
         ResourceCache cache = currentResourceCache();
         return cache != null && cache.hasResource(name, type);
+    }
+
+    /** Replaces the root plan after all runs of the previous revision have finished. */
+    public void updateRootPlan(AgentPlan plan) {
+        agentPlan = Preconditions.checkNotNull(plan);
     }
 
     /** The plan in effect: the child plan while inside a sub-agent call, else the root plan. */

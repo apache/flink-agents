@@ -53,6 +53,9 @@ public class PythonActionExecutor implements AutoCloseable {
 
     private static final String CLOSE_FLINK_RUNNER_CONTEXT =
             "flink_runner_context.close_flink_runner_context";
+    private static final String PREPARE_PLAN_UPDATE = "flink_runner_context.prepare_plan_update";
+    private static final String ACTIVATE_PLAN_UPDATE = "flink_runner_context.activate_plan_update";
+    private static final String CANCEL_PLAN_UPDATE = "flink_runner_context.cancel_plan_update";
 
     // =========== PYTHON RESOURCE MATERIALIZATION ===========
     private static final String EAGER_MATERIALIZE = "flink_runner_context.eager_materialize";
@@ -126,6 +129,15 @@ public class PythonActionExecutor implements AutoCloseable {
 
     public PyObject getPythonRunnerContext() {
         return pythonRunnerContext;
+    }
+
+    public void preparePlanUpdate(String planJson) {
+        interpreterManager.invoke(PREPARE_PLAN_UPDATE, pythonRunnerContext, planJson);
+    }
+
+    public void finishPlanUpdate(boolean activate) {
+        interpreterManager.invoke(
+                activate ? ACTIVATE_PLAN_UPDATE : CANCEL_PLAN_UPDATE, pythonRunnerContext);
     }
 
     /** Initializes a child's MCP cache without returning or retaining Python resource handles. */

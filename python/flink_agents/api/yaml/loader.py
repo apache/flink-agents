@@ -480,3 +480,7 @@ def load_yaml(
             for name, resource in name_to_resource.items():
                 env.add_resource(name, resource_type, resource)
         env._agents.update(agents)
+        for name, agent in agents.items():
+            operator = agent_specs[name].operator
+            if operator is not None:
+                env._operator_specs.append((agent, operator))

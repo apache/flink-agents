@@ -28,7 +28,7 @@ import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Utility class for job identifier state manipulation. Copy from Apache Paimon. */
+/** Utilities for operator state shared by all subtasks of an operator. */
 public class StateUtils {
 
     public static @Nullable <T> T getSingleValueFromState(
@@ -41,6 +41,19 @@ public class StateUtils {
                 context.getOperatorStateStore()
                         .getUnionListState(new ListStateDescriptor<>(stateName, valueClass));
 
+        T value = readSingleValue(context, state, defaultValue);
+        List<T> newList = new ArrayList<>();
+        newList.add(value);
+        state.update(newList);
+
+        return value;
+    }
+
+    /** Reads a replicated value without writing a default into an empty state. */
+    @Nullable
+    static <T> T readSingleValue(
+            StateInitializationContext context, ListState<T> state, @Nullable T defaultValue)
+            throws Exception {
         List<T> values = new ArrayList<>();
         state.get().forEach(values::add);
 
@@ -61,15 +74,6 @@ public class StateUtils {
                             + ". This is unexpected.");
         }
 
-        if (values.isEmpty()) {
-            values.add(defaultValue);
-        }
-
-        T value = values.get(0);
-        List<T> newList = new ArrayList<>();
-        newList.add(value);
-        state.update(newList);
-
-        return value;
+        return values.isEmpty() ? defaultValue : values.get(0);
     }
 }

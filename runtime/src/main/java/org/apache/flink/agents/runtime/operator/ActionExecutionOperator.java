@@ -43,6 +43,7 @@ import org.apache.flink.agents.runtime.actionstate.ActionStateKeyEncoder;
 import org.apache.flink.agents.runtime.actionstate.ActionStateStore;
 import org.apache.flink.agents.runtime.async.ContinuationActionExecutor;
 import org.apache.flink.agents.runtime.async.ContinuationContext;
+import org.apache.flink.agents.runtime.condition.ActionMatcher;
 import org.apache.flink.agents.runtime.context.RunnerContextImpl;
 import org.apache.flink.agents.runtime.context.RunnerContextImpl.ExecutionReportingContext;
 import org.apache.flink.agents.runtime.lifecycle.ComponentExecutionListener;
@@ -57,6 +58,7 @@ import org.apache.flink.agents.runtime.metrics.FlinkAgentsMetricGroupImpl;
 import org.apache.flink.agents.runtime.operator.parallel.ParallelExecutionCoordinator;
 import org.apache.flink.agents.runtime.operator.parallel.ParallelExecutionLock;
 import org.apache.flink.agents.runtime.operator.parallel.ParallelExecutionTask;
+import org.apache.flink.agents.runtime.operator.planupdate.PlanUpdateEvent;
 import org.apache.flink.agents.runtime.python.operator.PythonActionTask;
 import org.apache.flink.agents.runtime.python.resource.PythonRuntimeResource;
 import org.apache.flink.agents.runtime.python.utils.PythonActionExecutor;
@@ -76,6 +78,8 @@ import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.api.common.typeutils.TypeSerializer;
 import org.apache.flink.api.common.typeutils.base.StringSerializer;
 import org.apache.flink.runtime.checkpoint.CheckpointOptions;
+import org.apache.flink.runtime.operators.coordination.OperatorEvent;
+import org.apache.flink.runtime.operators.coordination.OperatorEventGateway;
 import org.apache.flink.runtime.state.CheckpointStreamFactory;
 import org.apache.flink.runtime.state.KeyGroupRange;
 import org.apache.flink.runtime.state.StateInitializationContext;
@@ -99,6 +103,7 @@ import org.apache.flink.streaming.runtime.tasks.StreamTask;
 import org.apache.flink.streaming.runtime.tasks.mailbox.MailboxExecutorImpl;
 import org.apache.flink.streaming.runtime.tasks.mailbox.MailboxProcessor;
 import org.apache.flink.util.ExceptionUtils;
+import org.apache.flink.util.FlinkRuntimeException;
 import org.apache.flink.util.function.ThrowingRunnable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -175,6 +180,7 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
         private InternalNoopInputAction() {}
     }
 
+    @VisibleForTesting
     static boolean shouldEnableParallelExecutionWithoutCoroutine(
             AgentPlan agentPlan, boolean continuationSupported) {
         return !continuationSupported
@@ -189,6 +195,7 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
      * and a Python-owned resource needs the cross-language async support {@link
      * #shouldEnableParallelExecutionWithoutCoroutine} screens only the root plan for.
      */
+    @VisibleForTesting
     static void checkChildPlansRunOnParallelEngine(AgentPlan agentPlan) {
         for (Map<String, ResourceProvider> providersByName :
                 agentPlan.getResourceProviders().values()) {
@@ -232,7 +239,9 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
                 .collect(Collectors.toList());
     }
 
-    private final AgentPlan agentPlan;
+    private AgentPlan agentPlan;
+
+    private transient SubtaskPlanUpdateHandler planUpdateHandler;
 
     private transient ResourceCache resourceCache;
 
@@ -381,6 +390,14 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
             StreamConfig config,
             Output<StreamRecord<OUT>> output) {
         super.setup(containingTask, config, output);
+        pythonBridge = new PythonBridgeManager();
+        planUpdateHandler =
+                new SubtaskPlanUpdateHandler(
+                        getRuntimeContext().getTaskInfo().getIndexOfThisSubtask(),
+                        this::usesCurrentExecutionEngine,
+                        pythonBridge::requiresPythonActionExecutor,
+                        this::installPlan,
+                        this::processPendingWatermarks);
     }
 
     @Override
@@ -404,7 +421,6 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
         // down so classpath: skill sources resolve against the Flink user JAR regardless of
         // which thread (mailbox / Python interpreter / async pool) later triggers the lazy
         // SkillManager construction.
-        pythonBridge = new PythonBridgeManager();
         resourceCache =
                 new ResourceCache(
                         agentPlan.getResourceProviders(),
@@ -531,8 +547,53 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
         }
     }
 
+    void enablePlanUpdates() {
+        planUpdateHandler.enableUpdates();
+    }
+
+    void handleOperatorEvent(OperatorEvent event, OperatorEventGateway gateway) {
+        checkArgument(
+                event instanceof PlanUpdateEvent,
+                "Unexpected operator event %s",
+                event.getClass().getName());
+        final ThrowingRunnable<Exception> handle =
+                () ->
+                        planUpdateHandler.handleEvent(
+                                (PlanUpdateEvent) event,
+                                agentPlan,
+                                pythonBridge.getPythonActionExecutor(),
+                                gateway);
+        try {
+            if (parallelExecutionWithoutCoroutineEnabled) {
+                runWithParallelExecutionLock(handle);
+            } else {
+                handle.run();
+            }
+        } catch (Exception error) {
+            throw new FlinkRuntimeException("AgentPlan update failed.", error);
+        }
+    }
+
+    private boolean usesCurrentExecutionEngine(AgentPlan plan) {
+        return parallelExecutionWithoutCoroutineEnabled
+                == shouldEnableParallelExecutionWithoutCoroutine(
+                        plan, ContinuationActionExecutor.isContinuationSupported());
+    }
+
+    private void installPlan(AgentPlan plan, ActionMatcher matcher) {
+        agentPlan = plan;
+        eventRouter.updateActions(matcher);
+        // Restore installs the plan before open() creates the runner contexts.
+        if (contextManager != null) {
+            contextManager.updateRootPlan(plan, pythonBridge.getPythonRunnerContext());
+        }
+    }
+
     @Override
     public void processWatermark(Watermark mark) throws Exception {
+        while (planUpdateHandler.isWaitingForCommit()) {
+            mailboxExecutor.yield();
+        }
         if (parallelExecutionWithoutCoroutineEnabled) {
             runWithParallelExecutionLock(() -> processWatermarkInternal(mark));
         } else {
@@ -547,7 +608,7 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
 
     /** Advances event time after earlier inputs finish, then waits for the triggered runs. */
     private void processPendingWatermarks() throws Exception {
-        if (processingWatermarks) {
+        if (processingWatermarks || planUpdateHandler.isWaitingForCommit()) {
             return;
         }
         Object previousKey = getCurrentKey();
@@ -630,7 +691,8 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
                         // current key, so the record's key is set after the last yield. Release
                         // around yield (non-reentrant lock); re-acquire in finally for the outer
                         // release.
-                        while (inFlightInputRecords >= maxInFlightInputRecords) {
+                        while (inFlightInputRecords >= maxInFlightInputRecords
+                                || planUpdateHandler.isWaitingForCommit()) {
                             parallelExecutionLock.release();
                             try {
                                 mailboxExecutor.yield();
@@ -644,7 +706,8 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
         } else {
             // Mails run while yielding can change the current key, so set the record's key
             // after the last yield.
-            while (inFlightInputRecords >= maxInFlightInputRecords) {
+            while (inFlightInputRecords >= maxInFlightInputRecords
+                    || planUpdateHandler.isWaitingForCommit()) {
                 mailboxExecutor.yield();
             }
             super.setKeyContextElement1(record);
@@ -745,6 +808,14 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
 
     @Override
     public void onProcessingTime(InternalTimer<Object, String> timer) throws Exception {
+        if (planUpdateHandler.isWaitingForCommit()) {
+            planUpdateHandler.deferTimer(
+                    () -> {
+                        setCurrentKey(timer.getKey());
+                        onProcessingTime(timer);
+                    });
+            return;
+        }
         TimerOperation registration =
                 stateManager.getTimerRegistrations().get(timer.getNamespace());
         // Wait until this key's Actions finish recovery and apply their timer operations.
@@ -1433,6 +1504,7 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
     @Override
     public void initializeState(StateInitializationContext context) throws Exception {
         super.initializeState(context);
+        planUpdateHandler.initializeState(context, agentPlan);
 
         int maxParallelism = getRuntimeContext().getTaskInfo().getMaxNumberOfParallelSubtasks();
         occurrenceIdentityKeyEncoder =
@@ -1477,6 +1549,12 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
     }
 
     @Override
+    public void prepareSnapshotPreBarrier(long checkpointId) throws Exception {
+        super.prepareSnapshotPreBarrier(checkpointId);
+        planUpdateHandler.prepareSnapshotPreBarrier(checkpointId, this::waitInFlightEventsFinished);
+    }
+
+    @Override
     public OperatorSnapshotFutures snapshotState(
             long checkpointId,
             long timestamp,
@@ -1508,6 +1586,7 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
     }
 
     private void snapshotStateInternal(StateSnapshotContext context) throws Exception {
+        planUpdateHandler.snapshotState(context.getCheckpointId());
         durableExecManager.snapshotState(getKeyedStateBackend(), context.getCheckpointId());
 
         super.snapshotState(context);

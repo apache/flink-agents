@@ -139,6 +139,13 @@ under the License.
 
     <profiles>
         <profile>
+            <id>preview-flink-2.5</id>
+            <properties>
+                <flink.2.5.version>2.5-SNAPSHOT</flink.2.5.version>
+            </properties>
+        </profile>
+
+        <profile>
             <id>java-11</id>
             <activation>
                 <jdk>[11,17)</jdk>

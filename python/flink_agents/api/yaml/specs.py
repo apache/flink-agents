@@ -266,6 +266,31 @@ class ActionSpec(BaseModel):
     type: Language | None = None
 
 
+class OperatorSpec(BaseModel):
+    """Operator settings for one YAML Agent."""
+
+    model_config = ConfigDict(
+        extra="forbid",
+        json_schema_extra={
+            "if": {
+                "required": ["plan_updates_enabled"],
+                "properties": {"plan_updates_enabled": {"const": True}},
+            },
+            "then": {"required": ["uid"], "properties": {"uid": {"type": "string"}}},
+        },
+    )
+
+    uid: str | None = Field(default=None, pattern=r"\S")
+    plan_updates_enabled: StrictBool = False
+
+    @model_validator(mode="after")
+    def _validate_uid(self) -> "OperatorSpec":
+        if self.plan_updates_enabled and self.uid is None:
+            msg = "Plan updates require operator.uid."
+            raise ValueError(msg)
+        return self
+
+
 class AgentSpec(BaseModel):
     """One agent inside a YAML file's ``agents:`` list.
 
@@ -277,6 +302,7 @@ class AgentSpec(BaseModel):
 
     name: str
     description: str | None = None
+    operator: OperatorSpec | None = None
 
     prompts: List[PromptSpec] = Field(default_factory=list)
     tools: List[ToolSpec] = Field(default_factory=list)

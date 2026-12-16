@@ -287,6 +287,16 @@ class ActionTaskContextManager implements AutoCloseable {
         }
     }
 
+    /** Keeps the shared runner contexts on the same revision as the operator's action matcher. */
+    void updateRootPlan(AgentPlan plan, @Nullable PythonRunnerContextImpl pythonRunnerContext) {
+        if (runnerContext != null) {
+            runnerContext.updateRootPlan(plan);
+        }
+        if (pythonRunnerContext != null) {
+            pythonRunnerContext.updateRootPlan(plan);
+        }
+    }
+
     /**
      * Resolves the runner context for the given action task, switches it to that task's action, and
      * wires its memory, continuation, and Python-awaitable contexts.

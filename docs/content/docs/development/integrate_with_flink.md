@@ -263,7 +263,9 @@ The agent operator holds the agent's memory, pending actions and input events. B
 Flink derives its operator ID from the job topology, so some upstream changes can change the
 ID, and state in a savepoint no longer maps back to the operator on restore. Pass a UID to
 `apply` to pin the operator ID. The UID must be unique in the job; an empty or blank UID is
-rejected. When you omit it, the operator ID is generated as before.
+rejected. When you omit it, the builder uses `operator.uid` from the
+[Agent's YAML definition]({{< ref "docs/development/create-agent/yaml#operator-settings" >}})
+if present. Otherwise Flink generates the operator ID.
 
 Supply the UID before obtaining the output stream or table. To use another agent or UID after
 the output has been built, create a new builder.
@@ -285,11 +287,12 @@ agentsEnv
         .apply(yourAgent, "my-agent-uid")
         .toDataStream();
 ```
-
-An agent loaded from YAML takes the UID the same way: `apply("my-agent-name", "my-agent-uid")`.
 {{< /tab >}}
 
 {{< /tabs >}}
+
+A stable UID is required for [updating an AgentPlan at runtime]({{< ref "docs/operations/deployment#update-an-agentplan" >}}).
+Setting the UID alone leaves updates disabled.
 
 Set the UID from the first deployment. Adding or changing it later changes the operator ID,
 so existing savepoints may need to be migrated before their state can be restored.
