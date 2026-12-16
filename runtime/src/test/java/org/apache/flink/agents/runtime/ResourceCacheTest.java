@@ -300,8 +300,8 @@ public class ResourceCacheTest {
     /**
      * An internal child that registers a Python-owned external sub-agent must materialize it even
      * though the operator never wires the child cache with the Python bridge: the cache inherits
-     * the root's executor, initializes its Python resource scope once under a unique scope key,
-     * and asks Python for that scope's resources rather than the root plan's.
+     * the root's executor, initializes its Python resource scope once under a unique scope key, and
+     * asks Python for that scope's resources rather than the root plan's.
      */
     @Test
     public void testInternalChildCacheMaterializesPythonOwnedResourcesThroughTheRootBridge()

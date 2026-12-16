@@ -142,6 +142,7 @@ public class SubagentJavaResourceBridgeTest {
                 "model",
                 ResourceType.CHAT_MODEL,
                 ResourceDescriptor.Builder.newBuilder(ToolRequestModel.class.getName())
+                        .addInitialArgument("connection", "test")
                         .addInitialArgument("tools", List.of(CHILD_TOOL))
                         .build());
         parent.addResource(

@@ -211,9 +211,7 @@ public class InternalSubagentSetup extends SubagentSetup {
                             failure.addSuppressed(closeFailure);
                         }
                         throw new IllegalStateException(
-                                "Failed to initialize resource scope for sub-agent '"
-                                        + scope
-                                        + "'",
+                                "Failed to initialize resource scope for sub-agent '" + scope + "'",
                                 failure);
                     }
                 });
