@@ -40,6 +40,7 @@ from flink_agents.api.embedding_models.embedding_model import (
     _text_embedding_input,
 )
 from flink_agents.integrations.dashscope_utils import (
+    DEFAULT_MAX_RETRIES,
     DashScopeClientMixin,
     DashScopeTimeout,
     dashscope_request_errors,
@@ -142,6 +143,8 @@ class DashScopeEmbeddingModelConnection(
         DashScope API key for authentication.
     timeout : float
         The timeout for making http request to DashScope API server.
+    max_retries : int
+        Maximum SDK retries per request. Defaults to zero.
     """
 
     timeout: DashScopeTimeout = DEFAULT_TIMEOUT
@@ -150,10 +153,13 @@ class DashScopeEmbeddingModelConnection(
         self,
         api_key: str | None = None,
         timeout: float = DEFAULT_TIMEOUT,
+        max_retries: int = DEFAULT_MAX_RETRIES,
         **kwargs: Any,
     ) -> None:
-        """Create a connection with the configured per-request timeout."""
-        super().__init__(api_key=api_key, timeout=timeout, **kwargs)
+        """Create a connection with the configured timeout and SDK retry limit."""
+        super().__init__(
+            api_key=api_key, timeout=timeout, max_retries=max_retries, **kwargs
+        )
 
     def embed(
         self, content: EmbeddingContent, **kwargs: Any

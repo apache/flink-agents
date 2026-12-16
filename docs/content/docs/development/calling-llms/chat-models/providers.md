@@ -105,18 +105,19 @@ The DashScope integration currently has a Python implementation only. To use it 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `api_key` | str | `$DASHSCOPE_API_KEY` | DashScope API key for authentication |
-| `region` | str | `"cn-beijing"` | Region used to select the gateway. Set this field for a different region. |
+| `region` | str | `None` | Gateway region. If unset, the SDK resolves it. |
 | `workspace` | str | `None` | Selects the workspace's gateway in `region` when `base_url` is unset. |
 | `base_url` | str | `None` | Custom HTTP API root, including the native API path (usually `/api/v1`). Overrides the gateway URL. |
 | `timeout` | float | `60.0` | Positive HTTP request timeout in seconds. |
+| `max_retries` | int | `0` | Maximum SDK retries per request. Must be non-negative. |
 
 #### DashScopeChatModelSetup Parameters
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `model` | str | `"qwen-plus"` | Name of the chat model to use. See [Structured Output](#dashscope-structured-output) for native `output_schema` support. |
-| `api_type` | str | `"text"` | Selects the text or multimodal chat API. Use `auto` to select by model name. See [Interface Selection](#interface-selection). |
-| `task` | str | `None` | Omit for chat and media understanding. Set `asr` for speech recognition or `image_generation` for image generation and editing. Both select the multimodal API. |
+| `api_type` | str | `"auto"` | Selects the text or multimodal API. See [Interface Selection](#interface-selection). |
+| `task` | str | `None` | Omit for chat and media understanding. Set `asr` for speech recognition or `image_generation` for image generation and editing. Both require an explicit `model` and select the multimodal API. |
 | `temperature` | float | `None` | Sampling temperature in `[0, 2)`. Defaults to the model’s setting. |
 | `extract_reasoning` | bool | `False` | Extract reasoning content from response |
 | `additional_kwargs` | dict | `{}` | Additional model parameters such as `top_p`. Entries override matching model fields before validation. |
@@ -156,14 +157,12 @@ Adding media to a message does not automatically select the multimodal interface
 
 | Operation | Configuration |
 |---|---|
-| Chat with text, [images](#image-input), or [video](#video-input) | Leave `task` unset. Select `api_type="text"` or `"multimodal"` as required by the model, or use `"auto"` for model-name routing. |
+| Chat with text, [images](#image-input), or [video](#video-input) | Leave `task` unset. [Automatic routing](#automatic-routing) selects the interface by model name unless you specify `text` or `multimodal`. |
 | [Speech recognition](#audio-input-speech-recognition) | Set `task="asr"` and a compatible model such as `qwen-audio-3.1-asr-flash`; `api_type` can be omitted. |
 | [Image generation and editing](#synchronous-image-generation-and-editing) | Set `task="image_generation"` and a compatible model such as `qwen-image-3.0`; `api_type` can be omitted. |
 
-Chat defaults to `api_type="text"` and `model="qwen-plus"`. Image and video
-inputs require the multimodal interface and a compatible model, such as
-`qwen3.7-plus`. Select `api_type="multimodal"` explicitly, or use `auto` when
-the model name matches the [multimodal routing rules](#automatic-routing).
+Image and video inputs require the multimodal interface and a compatible model,
+such as `qwen3.7-plus`.
 
 Setting `task="asr"` or `task="image_generation"` selects the multimodal API,
 even when `api_type` is set to `text` or `auto`.

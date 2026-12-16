@@ -99,10 +99,11 @@ for accepted inputs and return values.
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `api_key` | str | `$DASHSCOPE_API_KEY` | DashScope API key for authentication |
-| `region` | str | `"cn-beijing"` | Region used to select the gateway. Set this field for a different region. |
+| `region` | str | `None` | Gateway region. If unset, the SDK resolves it. |
 | `workspace` | str | `None` | Selects the workspace's gateway in `region` when `base_url` is unset. |
 | `base_url` | str | `None` | Custom HTTP API root, including the native API path (usually `/api/v1`). Overrides the gateway URL. |
 | `timeout` | float | `30.0` | Positive HTTP request timeout in seconds. |
+| `max_retries` | int | `0` | Maximum SDK retries per request. Must be non-negative. |
 
 #### DashScopeEmbeddingModelSetup Parameters
 

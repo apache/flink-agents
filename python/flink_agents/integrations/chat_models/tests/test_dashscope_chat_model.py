@@ -59,6 +59,11 @@ from flink_agents.plan.tools.function_tool import FunctionTool
 test_model = os.environ.get("DASHSCOPE_CHAT_MODEL", "qwen-plus")
 api_key_available = "DASHSCOPE_API_KEY" in os.environ
 
+_TASK_MODELS = {
+    None: DEFAULT_MODEL,
+    "asr": "qwen-audio-3.1-asr-flash",
+    "image_generation": "qwen-image-3.0",
+}
 _AUDIO_URL = "https://example.invalid/recording.mp3"
 _IMAGE_URL = "https://example.invalid/image.png"
 
@@ -206,7 +211,7 @@ def test_dashscope_chat_with_extract_reasoning(http_calls) -> None:
     ("key", "value"),
     [
         ("api_key", 123),
-        ("region", None),
+        ("region", 123),
         ("workspace", False),
         ("base_url", []),
         ("unknown", "value"),
@@ -223,7 +228,7 @@ def test_setup_defaults() -> None:
     assert setup.additional_kwargs == {}
     assert setup.model_kwargs == {
         "model": DEFAULT_MODEL,
-        "api_type": "text",
+        "api_type": "auto",
         "extract_reasoning": False,
     }
 
@@ -238,7 +243,9 @@ def test_effective_setup_roundtrip_and_request(http_calls) -> None:
         "extract_reasoning": "true",
         "top_p": 0.8,
     }
-    setup = _open_setup(model="other", temperature=-1, additional_kwargs=overrides)
+    setup = _open_setup(
+        model="other", temperature=-1, api_type="text", additional_kwargs=overrides
+    )
     assert setup.model == "qwen-vl-plus"
     assert setup.temperature == 0.0
     assert setup.api_type == "auto"
@@ -264,6 +271,17 @@ def test_effective_setup_roundtrip_and_request(http_calls) -> None:
         ({"additional_kwargs": {"temperature": 2.0}}, "temperature"),
         ({"additional_kwargs": {"model": 123}}, "model"),
         ({"additional_kwargs": {"task": "chat"}}, "task"),
+        ({"task": "asr"}, "model.*task"),
+        ({"task": "image_generation"}, "model.*task"),
+        ({"additional_kwargs": {"task": "asr"}}, "model.*task"),
+        (
+            {
+                "task": "image_generation",
+                "model": "qwen-image-3.0",
+                "additional_kwargs": {"model": None},
+            },
+            "model.*task",
+        ),
         ({"api_type": "unknown"}, "api_type"),
         ({"temperature": -0.1}, "temperature"),
         ({"extract_reasoning": 1}, "extract_reasoning"),
@@ -387,10 +405,11 @@ def _assistant_output(content: str | list[dict[str, str]]) -> dict[str, Any]:
 @pytest.mark.parametrize(
     ("model", "options", "interface"),
     [
-        ("qwen3-vl-plus", {}, "text"),
+        ("qwen-plus", {}, "text"),
+        ("qwen3-vl-plus", {}, "multimodal"),
+        ("custom-vision-model", {}, "text"),
+        ("qwen3-vl-plus", {"api_type": "text"}, "text"),
         ("custom-vision-model", {"api_type": "multimodal"}, "multimodal"),
-        ("qwen3-vl-plus", {"api_type": "auto"}, "multimodal"),
-        ("qwen-plus", {"api_type": "auto"}, "text"),
     ],
 )
 def test_dashscope_chat_selects_interface(
@@ -422,7 +441,9 @@ def test_result_format_text_applies_only_to_asr(http_calls, task) -> None:
         output = _assistant_output("Hello")
     responses.append(_response(output))
 
-    result = _open_setup(task=task).chat([message], result_format="text")
+    result = _open_setup(task=task, model=_TASK_MODELS[task]).chat(
+        [message], result_format="text"
+    )
 
     assert result.text == "Hello"
     expected = "text" if task == "asr" else "message"
@@ -487,7 +508,7 @@ def test_dashscope_multimodal_chat_preserves_user_content_order(
     responses.append(
         _response(_assistant_output([{"text": "multimodal "}, {"text": "response"}]))
     )
-    setup = _open_setup(model="qwen3-vl-plus", api_type="multimodal")
+    setup = _open_setup(model="qwen3-vl-plus")
     image = ImageBlock.from_url("image/png", _IMAGE_URL)
     video = VideoBlock.from_base64("video/mp4", "dmlkZW8=")
 
@@ -588,7 +609,8 @@ def test_dashscope_asr_transcribes_one_recording(
     usage: dict[str, int],
     expected_usage: TokenUsage | None,
 ) -> None:
-    setup = _open_setup(model=model, task="asr")
+    setup = _open_setup(task="asr", api_type="text", additional_kwargs={"model": model})
+    assert setup.model == model
     requests, responses = http_calls
     responses.append(_response({"text": "Hello."}, usage))
 
@@ -599,6 +621,7 @@ def test_dashscope_asr_transcribes_one_recording(
     assert len(requests) == 1
     assert requests[0].url.path.endswith("/multimodal-generation/generation")
     request = json.loads(requests[0].content)
+    assert request["model"] == model
     assert request["parameters"]["format"] == "mp3"
     assert request["parameters"]["result_format"] == "message"
     assert request["input"]["messages"] == [
@@ -675,12 +698,14 @@ def test_dashscope_image_generation_can_edit_returned_image(
     assert "x-example" not in second.headers
     assert second.headers["authorization"] == "Bearer fake-key"
     assert set(second.extensions["timeout"].values()) == {60.0}
-    assert json.loads(first.content)["parameters"] == {
+    bodies = [json.loads(r.content) for r in requests]
+    assert all(body["model"] == "qwen-image-3.0" for body in bodies)
+    assert bodies[0]["parameters"] == {
         "size": "1024*1024",
         "n": 1,
         "result_format": "message",
     }
-    assert json.loads(second.content)["parameters"]["n"] == 2
+    assert bodies[1]["parameters"]["n"] == 2
     assert generated.blocks == (ImageBlock.from_url("image/png", generated_url),)
     assert edited.blocks == (ImageBlock.from_url("image/png", edited_url),)
     assert generated.usage is None
@@ -688,7 +713,7 @@ def test_dashscope_image_generation_can_edit_returned_image(
     assert all(
         r.url.path.endswith("/multimodal-generation/generation") for r in requests
     )
-    assert [json.loads(r.content)["input"]["messages"] for r in requests] == [
+    assert [body["input"]["messages"] for body in bodies] == [
         [{"role": "user", "content": [{"text": "Draw a circle."}]}],
         [
             {
@@ -795,7 +820,7 @@ def test_chat_service_errors_preserve_message_and_cause(
         )
     )
     with pytest.raises(RuntimeError, match="DashScope call failed: .*Slow down") as err:
-        _open_setup(task=task).chat([user_message])
+        _open_setup(task=task, model=_TASK_MODELS[task]).chat([user_message])
     assert err.value.__cause__.status_code == 429
     assert err.value.__cause__.request_id == "req-1"
     assert len(requests) == 1
@@ -838,7 +863,7 @@ class _StructuredResponse(BaseModel):
 def test_dashscope_task_rejects_invalid_input_before_request(
     http_calls, task: str, message: ChatMessage, error: str
 ) -> None:
-    setup = _open_setup(task=task)
+    setup = _open_setup(task=task, model=_TASK_MODELS[task])
 
     with pytest.raises(ValueError, match=error):
         setup.chat([message])

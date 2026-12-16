@@ -67,6 +67,7 @@ from flink_agents.api.resource_option import ResourceOption
 from flink_agents.api.stability import Experimental, stable
 from flink_agents.api.tools.tool import Tool, ToolMetadata
 from flink_agents.integrations.dashscope_utils import (
+    DEFAULT_MAX_RETRIES,
     DashScopeClientMixin,
     DashScopeTimeout,
     dashscope_request_errors,
@@ -78,7 +79,7 @@ DEFAULT_TIMEOUT = 60.0
 DEFAULT_MODEL = "qwen-plus"
 _UNSET = object()
 _DashScopeApiType = Literal["auto", "text", "multimodal"]
-_DEFAULT_API_TYPE: _DashScopeApiType = "text"
+_DEFAULT_API_TYPE: _DashScopeApiType = "auto"
 _DashScopeTask = Literal["asr", "image_generation"]
 
 # JSON Schema capability is checked against the selected interface. Snapshots in
@@ -403,8 +404,15 @@ class DashScopeConnectionConfiguration(ResourceConfiguration):
         constraint=NumericRange.greater_than(0.0),
         description="HTTP request timeout in seconds.",
     )
+    MAX_RETRIES: ClassVar[ResourceOption[int]] = ResourceOption(
+        "max_retries",
+        int,
+        DEFAULT_MAX_RETRIES,
+        constraint=NumericRange.at_least(0),
+        description="Maximum SDK retries per request.",
+    )
     REGION: ClassVar[ResourceOption[str]] = ResourceOption(
-        "region", str, "cn-beijing", description="DashScope gateway region."
+        "region", str, description="DashScope gateway region."
     )
     WORKSPACE: ClassVar[ResourceOption[str]] = ResourceOption(
         "workspace", str, description="Bailian workspace ID."
@@ -436,6 +444,8 @@ class DashScopeChatModelConnection(DashScopeClientMixin, BaseChatModelConnection
         Your DashScope API key.
     timeout : float
         The timeout for making http request to DashScope API server.
+    max_retries : int
+        Maximum SDK retries per request. Defaults to zero.
     """
 
     timeout: DashScopeTimeout = DEFAULT_TIMEOUT
@@ -444,12 +454,18 @@ class DashScopeChatModelConnection(DashScopeClientMixin, BaseChatModelConnection
         self,
         api_key: str | None = None,
         timeout: float = DEFAULT_TIMEOUT,
+        max_retries: int = DEFAULT_MAX_RETRIES,
         **kwargs: Any,
     ) -> None:
-        """Create a connection with the configured per-request timeout."""
+        """Create a connection with the configured timeout and SDK retry limit."""
         context = kwargs.pop("resource_context", None)
         config = DashScopeConnectionConfiguration.from_arguments(
-            {"api_key": api_key, "timeout": timeout, **kwargs}
+            {
+                "api_key": api_key,
+                "timeout": timeout,
+                "max_retries": max_retries,
+                **kwargs,
+            }
         )
         super().__init__(resource_context=context, **config._as_arguments())
 
@@ -567,10 +583,10 @@ class DashScopeChatModelConnection(DashScopeClientMixin, BaseChatModelConnection
             schema is refused rather than resolved. ASR, image generation and image
             editing requests reject output schemas.
         **kwargs : Any
-            ``api_type`` selects ``text`` (default), ``multimodal``, or ``auto``.
-            Auto uses the multimodal interface for documented model names and text
-            otherwise. Both interfaces accept text messages and tool calls. The
-            multimodal interface accepts user images and video files from HTTP(S)
+            ``api_type`` defaults to ``auto``, which selects ``multimodal`` for
+            recognized multimodal model names and ``text`` otherwise.
+            Both interfaces accept text messages and tool calls. The multimodal
+            interface accepts user images and video files from HTTP(S)
             URLs or Base64 sources. Set ``task="asr"`` with a Qwen-Audio-ASR model
             to transcribe one user AudioBlock. The audio format is inferred from the
             media type unless ``format`` is supplied. ASR does not accept tools or
@@ -831,6 +847,10 @@ class DashScopeSetupConfiguration(BaseChatModelSetupConfiguration):
             merged["additional_kwargs"] = extras
         model = merged.get("model")
         if model is None:
+            task = merged.get("task")
+            if task in get_args(_DashScopeTask):
+                msg = f"Specify a compatible model for task={task!r}."
+                raise ValueError(msg)
             merged.pop("model", None)
         elif not isinstance(model, str):
             msg = "model: expected a string"
@@ -853,8 +873,8 @@ class DashScopeChatModelSetup(BaseChatModelSetup):
     connection : str
         Name of the referenced connection. (Inherited from BaseChatModelSetup)
     model : str
-        Model name to use. Defaults to ``DEFAULT_MODEL`` when omitted via
-        ``__init__``. (Inherited from BaseChatModelSetup)
+        Defaults to ``qwen-plus`` for chat. Specify a compatible model for
+        transcription or image generation.
     prompt : Optional[Union[Prompt, str]
         Prompt template or string for the model. (Inherited from BaseChatModelSetup)
     tools : Optional[List[str]]
@@ -866,8 +886,8 @@ class DashScopeChatModelSetup(BaseChatModelSetup):
     extract_reasoning : bool
         If True, extracts reasoning content into reasoning blocks.
     api_type : Literal["auto", "text", "multimodal"]
-        Interface selection. Defaults to text generation. Auto selects the
-        multimodal interface only for documented model names.
+        Defaults to ``auto``, which selects the interface by model name and
+        falls back to ``text`` for unrecognized models.
     task : Literal["asr", "image_generation"] | None
         Select synchronous transcription or image generation and editing.
     """
@@ -900,7 +920,7 @@ class DashScopeChatModelSetup(BaseChatModelSetup):
     def __init__(
         self,
         connection: str,
-        model: str | None = DEFAULT_MODEL,
+        model: str | None = None,
         temperature: float
         | None = DashScopeSetupConfiguration.TEMPERATURE.get_default_value(),
         additional_kwargs: Dict[str, Any] | object = _UNSET,
