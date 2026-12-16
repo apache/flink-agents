@@ -1249,7 +1249,7 @@ def test_media_model_connections_support_agent_and_shared_resources() -> None:
             "flink_agents.integrations.media_models.dashscope_media_model"
         )
         assert descriptor.clazz.__name__ == "DashScopeMediaModelConnection"
-        assert descriptor.arguments == {"request_timeout": 12}
+        assert descriptor.arguments == {"timeout": 12}
 
 
 def test_media_model_setups_support_agent_and_shared_resources(

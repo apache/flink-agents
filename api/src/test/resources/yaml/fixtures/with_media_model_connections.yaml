@@ -2,7 +2,7 @@ media_model_connections:
   - name: shared_media
     clazz: dashscope
     type: python
-    request_timeout: 12
+    timeout: 12
 
 agents:
   - name: media_agent
@@ -10,4 +10,4 @@ agents:
       - name: own_media
         clazz: dashscope
         type: python
-        request_timeout: 12
+        timeout: 12

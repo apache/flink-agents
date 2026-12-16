@@ -34,12 +34,12 @@ from flink_agents.api.chat_message import (
 from flink_agents.api.embedding_models.embedding_model import EmbeddingTokenUsage
 from flink_agents.api.resource import Resource, ResourceType
 from flink_agents.api.resource_context import ResourceContext
+from flink_agents.integrations.common.dashscope.tests.http_fixture import (
+    record_dashscope_requests as record_dashscope_requests,
+)
 from flink_agents.integrations.embedding_models.dashscope_embedding_model import (
     DashScopeEmbeddingModelConnection,
     DashScopeEmbeddingModelSetup,
-)
-from flink_agents.integrations.tests.dashscope_http import (
-    record_dashscope_requests as record_dashscope_requests,
 )
 
 test_model = os.environ.get("DASHSCOPE_EMBEDDING_MODEL", "text-embedding-v4")

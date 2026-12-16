@@ -15,11 +15,11 @@
 #  See the License for the specific language governing permissions and
 # limitations under the License.
 #################################################################################
-"""Shared DashScope utility functions."""
+"""Shared DashScope client and request utilities."""
 
 import math
 import os
-from collections.abc import Collection, Iterator, Mapping
+from collections.abc import Collection, Iterator
 from contextlib import contextmanager
 from typing import Annotated, Any
 from urllib.parse import urlsplit
@@ -34,20 +34,12 @@ from flink_agents.api.chat_message import (
     UnsupportedContentBlockError,
     UrlSource,
 )
+from flink_agents.integrations.common.dashscope.configuration import (
+    DEFAULT_MAX_RETRIES,
+    DEFAULT_TIMEOUT,
+)
 
-DEFAULT_MAX_RETRIES = 0
 _HTTP_SCHEMES = frozenset({"http", "https"})
-
-
-def merge_model_kwargs(
-    explicit_fields: Mapping[str, Any],
-    additional_kwargs: Mapping[str, Any],
-) -> dict[str, Any]:
-    """Merge non-None explicit setup fields with ``additional_kwargs`` overrides."""
-    return {
-        **{key: value for key, value in explicit_fields.items() if value is not None},
-        **additional_kwargs,
-    }
 
 
 def media_source_url(
@@ -125,7 +117,7 @@ class DashScopeClientMixin(BaseModel):
     api_key: str = Field(
         default_factory=_api_key_from_env, repr=False, description="DashScope API key."
     )
-    timeout: DashScopeTimeout
+    timeout: DashScopeTimeout = DEFAULT_TIMEOUT
     max_retries: Annotated[
         int, BeforeValidator(lambda v: int(v) if isinstance(v, str) else v)
     ] = Field(

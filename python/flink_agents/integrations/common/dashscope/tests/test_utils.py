@@ -30,20 +30,19 @@ from flink_agents.api.chat_message import (
     UnsupportedContentBlockError,
 )
 from flink_agents.api.resource import ResourceDescriptor
-from flink_agents.integrations import dashscope_utils
 from flink_agents.integrations.chat_models.dashscope_chat_model import (
     DashScopeChatModelConnection,
 )
-from flink_agents.integrations.dashscope_utils import (
+from flink_agents.integrations.common.dashscope import utils
+from flink_agents.integrations.common.dashscope.tests.http_fixture import (
+    record_dashscope_requests as record_dashscope_requests,
+)
+from flink_agents.integrations.common.dashscope.utils import (
     media_source_url,
-    merge_model_kwargs,
     usage_counters,
 )
 from flink_agents.integrations.embedding_models.dashscope_embedding_model import (
     DashScopeEmbeddingModelConnection,
-)
-from flink_agents.integrations.tests.dashscope_http import (
-    record_dashscope_requests as record_dashscope_requests,
 )
 from flink_agents.plan.resource_provider import PythonResourceProvider
 from flink_agents.runtime.resource_cache import ResourceCache
@@ -56,7 +55,7 @@ def test_connection_can_reopen_after_client_failures(monkeypatch) -> None:
     broken, replacement = Mock(), Mock()
     broken.close.side_effect = RuntimeError("close failed")
     factory = Mock(side_effect=[RuntimeError("open failed"), broken, replacement])
-    monkeypatch.setattr(dashscope_utils, "create_client", factory)
+    monkeypatch.setattr(utils, "create_client", factory)
     connection = DashScopeChatModelConnection(api_key="test-key")
 
     with pytest.raises(RuntimeError, match="open failed"):
@@ -90,16 +89,6 @@ def test_usage_counters_keep_scalar_fields_and_drop_bools() -> None:
         "ratio": "16:9",
     }
     assert usage_counters(None) == {}
-
-
-def test_merge_model_kwargs_drops_none_and_applies_additional_kwargs_overrides() -> (
-    None
-):
-    merged = merge_model_kwargs(
-        {"model": "qwen-image", "n": None, "seed": 7},
-        {"seed": 42, "extra": "x"},
-    )
-    assert merged == {"model": "qwen-image", "seed": 42, "extra": "x"}
 
 
 def test_media_source_url_enforces_allowed_schemes() -> None:
@@ -175,14 +164,14 @@ def test_dashscope_connection_lifetime(
     config_file.write_text("[invalid TOML", encoding="utf-8")
     monkeypatch.setenv("DASHSCOPE_CONFIG", str(config_file))
     clients = []
-    create = dashscope_utils.create_client
+    create = utils.create_client
 
     def capture_client(**options: Any) -> "Client":
         client = create(**options)
         clients.append(client)
         return client
 
-    monkeypatch.setattr(dashscope_utils, "create_client", capture_client)
+    monkeypatch.setattr(utils, "create_client", capture_client)
     options = {"api_key": "test-key"}
     if managed:
         options.update(

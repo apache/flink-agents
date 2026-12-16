@@ -17,7 +17,6 @@
 #################################################################################
 """DashScope media connection and capability setups with a shared client."""
 
-import os
 import time
 from abc import ABC
 from collections.abc import Callable, Mapping, Sequence
@@ -29,7 +28,7 @@ from urllib.parse import parse_qs, quote, urlparse
 import dashscope
 import httpx
 from dashscope.errors import DashScopeError, check_response, response_json
-from pydantic import Field, PrivateAttr, field_validator
+from pydantic import Field, field_validator
 from typing_extensions import override
 
 from flink_agents.api.chat_message import (
@@ -57,10 +56,10 @@ from flink_agents.api.media import (
     MediaResult,
 )
 from flink_agents.api.media.media_job import validate_positive_seconds
-from flink_agents.integrations.dashscope_utils import (
-    create_client,
+from flink_agents.integrations.common.dashscope.configuration import merge_model_kwargs
+from flink_agents.integrations.common.dashscope.utils import (
+    DashScopeClientMixin,
     media_source_url,
-    merge_model_kwargs,
     usage_counters,
 )
 
@@ -68,8 +67,6 @@ if TYPE_CHECKING:
     from dashscope.resources._jobs import Job
 
 
-DEFAULT_REQUEST_TIMEOUT = 60.0
-DEFAULT_REGION = "cn-beijing"
 _DAY_MS = 24 * 60 * 60 * 1000
 _PROVIDER_LABEL = "DashScope"
 _ROLES_REQUIRED = "video_media_roles is required when media is not empty."
@@ -115,7 +112,7 @@ def _require_dashscope_connection(
     return connection
 
 
-class DashScopeMediaModelConnection(BaseMediaModelConnection):
+class DashScopeMediaModelConnection(DashScopeClientMixin, BaseMediaModelConnection):
     """DashScope media connection managing a shared SDK client.
 
     Register ``ResourceDescriptor(clazz=ResourceName.MediaModel.DASHSCOPE_CONNECTION)``
@@ -124,14 +121,10 @@ class DashScopeMediaModelConnection(BaseMediaModelConnection):
     ``DashScopeImageGenerationModelSetup``, or ``DashScopeVideoGenerationModelSetup``)
     referencing it by resource name.
 
-    The SDK client is created by ``open()`` before any model requests. An omitted
-    API key is read from ``DASHSCOPE_API_KEY`` when the connection opens.
-    ``request_timeout`` bounds each HTTP request. SDK retries and local SDK
-    configuration-file loading are disabled.
-    ``workspace`` and ``base_url`` retain SDK environment defaults when omitted.
-    Closing the connection closes the shared client; closing a setup detaches it
-    without closing the connection. When using the connection directly, call
-    ``open()`` before use and ``close()`` when finished.
+    The connection resolves an omitted API key from ``DASHSCOPE_API_KEY`` at
+    construction and creates the shared client in ``open()``.
+    SDK retries default to zero. Local SDK configuration files are disabled.
+    Closing a setup detaches it. Only the connection closes the shared client.
 
     Attributes:
     ----------
@@ -140,69 +133,16 @@ class DashScopeMediaModelConnection(BaseMediaModelConnection):
     workspace : str | None
         Bailian workspace id. With ``region``, it selects the workspace
         gateway ``https://{workspace}.{region}.maas.aliyuncs.com``.
-    region : str
-        Gateway region. Defaults to ``cn-beijing``.
+    region : str | None
+        Gateway region. Omit to use the SDK region settings.
     base_url : str | None
         Replaces the SDK-derived address when set. The value is the API root,
         including its path, and is not given an extra ``/api/v1``.
-    request_timeout : float
+    max_retries : int
+        Maximum SDK retries per request. Defaults to zero.
+    timeout : float
         Timeout in seconds for one HTTP request. Defaults to 60.
     """
-
-    api_key: str | None = Field(
-        default=None, repr=False, description="DashScope API key."
-    )
-    workspace: str | None = Field(
-        default=None,
-        description="Bailian workspace id used in the gateway host.",
-    )
-    region: str = Field(
-        default=DEFAULT_REGION,
-        description="DashScope gateway region.",
-    )
-    base_url: str | None = Field(
-        default=None,
-        description="API root that replaces the SDK-derived address.",
-    )
-    request_timeout: float = Field(
-        default=DEFAULT_REQUEST_TIMEOUT,
-        gt=0,
-        allow_inf_nan=False,
-        description="Timeout in seconds for one HTTP request.",
-    )
-    _sdk_client: dashscope.Client | None = PrivateAttr(default=None)
-
-    @override
-    def open(self) -> None:
-        """Open the shared client before using any bound setup."""
-        if self._sdk_client is None:
-            api_key = self.api_key or os.environ.get("DASHSCOPE_API_KEY")
-            if not api_key:
-                msg = "Pass api_key or set DASHSCOPE_API_KEY before opening DashScope."
-                raise ValueError(msg)
-            self._sdk_client = create_client(
-                api_key=api_key,
-                base_url=self.base_url,
-                workspace=self.workspace,
-                region=self.region,
-                timeout=self.request_timeout,
-            )
-
-    @override
-    def close(self) -> None:
-        """Close the shared SDK client, if opened."""
-        if self._sdk_client is not None:
-            try:
-                self._sdk_client.close()
-            finally:
-                self._sdk_client = None
-
-    def _client(self) -> dashscope.Client:
-        """Return the shared client of an open connection."""
-        if self._sdk_client is None:
-            msg = "The DashScope connection is not open. Call open() before using it."
-            raise RuntimeError(msg)
-        return self._sdk_client
 
 
 class _DashScopeMediaSetupMixin(BaseMediaModelSetup, ABC):
@@ -232,7 +172,7 @@ class _DashScopeMediaSetupMixin(BaseMediaModelSetup, ABC):
         return cast("DashScopeMediaModelConnection", self._get_connection())
 
     def _client(self) -> dashscope.Client:
-        return self._connection()._client()
+        return self._connection()._sdk_client
 
     def _request_parameters(
         self, model_parameters: Mapping[str, Any] | None
@@ -590,7 +530,7 @@ class DashScopeTranscriptionModelSetup(
     def _media_result(self, snapshot: "_TaskSnapshot") -> MediaResult[TextBlock]:
         url = _transcription_result_url(snapshot.output)
         # The signed result URL uses a separate request without SDK credentials.
-        response = httpx.get(url, timeout=self._connection().request_timeout)
+        response = httpx.get(url, timeout=self._connection().timeout)
         response.raise_for_status()
         payload = response.json()
         if not isinstance(payload, dict):

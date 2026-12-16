@@ -124,7 +124,7 @@ class YamlLoaderBuildAgentsTest {
                     .isEqualTo("flink_agents.integrations.media_models.dashscope_media_model");
             assertThat(descriptor.getClazz()).isEqualTo("DashScopeMediaModelConnection");
             assertThat(descriptor.getInitialArguments())
-                    .containsExactlyEntriesOf(Map.of("request_timeout", 12));
+                    .containsExactlyEntriesOf(Map.of("timeout", 12));
         }
     }
 

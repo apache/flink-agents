@@ -66,16 +66,24 @@ from flink_agents.api.resource_configuration import ResourceConfiguration
 from flink_agents.api.resource_option import ResourceOption
 from flink_agents.api.stability import Experimental, stable
 from flink_agents.api.tools.tool import Tool, ToolMetadata
-from flink_agents.integrations.dashscope_utils import (
+from flink_agents.integrations.common.dashscope.configuration import (
+    API_KEY_OPTION,
+    BASE_URL_OPTION,
     DEFAULT_MAX_RETRIES,
+    DEFAULT_TIMEOUT,
+    MAX_RETRIES_OPTION,
+    REGION_OPTION,
+    TIMEOUT_OPTION,
+    WORKSPACE_OPTION,
+    validate_connection_strings,
+)
+from flink_agents.integrations.common.dashscope.utils import (
     DashScopeClientMixin,
-    DashScopeTimeout,
     dashscope_request_errors,
     split_request_options,
     usage_counters,
 )
 
-DEFAULT_TIMEOUT = 60.0
 DEFAULT_MODEL = "qwen-plus"
 _UNSET = object()
 _DashScopeApiType = Literal["auto", "text", "multimodal"]
@@ -394,41 +402,16 @@ class DashScopeConnectionConfiguration(ResourceConfiguration):
 
     RESOURCE_NAME: ClassVar[str] = ResourceName.ChatModel.DASHSCOPE_CONNECTION
 
-    API_KEY: ClassVar[ResourceOption[str]] = ResourceOption(
-        "api_key", str, description="DashScope API key. Defaults to DASHSCOPE_API_KEY."
-    )
-    TIMEOUT: ClassVar[ResourceOption[float]] = ResourceOption(
-        "timeout",
-        float,
-        DEFAULT_TIMEOUT,
-        constraint=NumericRange.greater_than(0.0),
-        description="HTTP request timeout in seconds.",
-    )
-    MAX_RETRIES: ClassVar[ResourceOption[int]] = ResourceOption(
-        "max_retries",
-        int,
-        DEFAULT_MAX_RETRIES,
-        constraint=NumericRange.at_least(0),
-        description="Maximum SDK retries per request.",
-    )
-    REGION: ClassVar[ResourceOption[str]] = ResourceOption(
-        "region", str, description="DashScope gateway region."
-    )
-    WORKSPACE: ClassVar[ResourceOption[str]] = ResourceOption(
-        "workspace", str, description="Bailian workspace ID."
-    )
-    BASE_URL: ClassVar[ResourceOption[str]] = ResourceOption(
-        "base_url", str, description="Custom HTTP API root overriding the gateway URL."
-    )
+    API_KEY: ClassVar[ResourceOption[str]] = API_KEY_OPTION
+    TIMEOUT: ClassVar[ResourceOption[float]] = TIMEOUT_OPTION
+    MAX_RETRIES: ClassVar[ResourceOption[int]] = MAX_RETRIES_OPTION
+    REGION: ClassVar[ResourceOption[str]] = REGION_OPTION
+    WORKSPACE: ClassVar[ResourceOption[str]] = WORKSPACE_OPTION
+    BASE_URL: ClassVar[ResourceOption[str]] = BASE_URL_OPTION
 
     def __init__(self, arguments: Mapping[str, Any]) -> None:
-        """Keep non-string credentials and gateway settings out of the SDK."""
-        for option in (self.API_KEY, self.REGION, self.WORKSPACE, self.BASE_URL):
-            key = option.get_key()
-            value = arguments.get(key)
-            if value is not None and not isinstance(value, str):
-                msg = f"{key}: expected a string"
-                raise ValueError(msg)
+        """Validate credentials and gateway settings before conversion."""
+        validate_connection_strings(arguments)
         super().__init__(arguments)
 
 
@@ -451,7 +434,6 @@ class DashScopeChatModelConnection(DashScopeClientMixin, BaseChatModelConnection
     _configuration: ClassVar[type[DashScopeConnectionConfiguration]] = (
         DashScopeConnectionConfiguration
     )
-    timeout: DashScopeTimeout = DEFAULT_TIMEOUT
 
     def __init__(
         self,
