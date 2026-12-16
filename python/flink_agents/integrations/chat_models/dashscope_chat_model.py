@@ -480,7 +480,7 @@ class DashScopeChatModelConnection(DashScopeClientMixin, BaseChatModelConnection
 
         Feasibility is the helper the native branch asks; capability only separates
         ``FEASIBLE`` from ``NATIVE_RECOMMENDED``, judged on the effective model and
-        the selected interface. An omitted interface uses text generation.
+        the selected interface.
         """
         if not self._can_apply_native_structured_output(
             output_schema, tools, model_kwargs
