@@ -18,9 +18,7 @@
 
 package org.apache.flink.agents.integrations.vectorstores.s3vectors;
 
-import org.apache.flink.agents.api.chat.messages.TextBlock;
-import org.apache.flink.agents.api.embedding.model.BaseEmbeddingModelSetup;
-import org.apache.flink.agents.api.embedding.model.EmbeddingResult;
+import org.apache.flink.agents.api.embedding.model.TestingEmbeddingModelSetup;
 import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
@@ -136,24 +134,10 @@ public class S3VectorsVectorStoreTest {
     private static BaseVectorStore store;
 
     private static Resource getResource(String name, ResourceType type) {
-        BaseEmbeddingModelSetup emb = Mockito.mock(BaseEmbeddingModelSetup.class);
-        Mockito.when(emb.embed("Test document one"))
-                .thenReturn(
-                        new EmbeddingResult<>(new float[] {0.1f, 0.2f, 0.3f, 0.4f, 0.5f}, null));
-        Mockito.when(emb.embed("Test document two"))
-                .thenReturn(
-                        new EmbeddingResult<>(new float[] {0.5f, 0.4f, 0.3f, 0.2f, 0.1f}, null));
-        Mockito.when(emb.embed(Mockito.anyList()))
-                .thenAnswer(
-                        inv -> {
-                            List<TextBlock> texts = inv.getArgument(0);
-                            List<float[]> result = new ArrayList<>();
-                            for (TextBlock t : texts) {
-                                result.add(emb.embed(t.getText()).getEmbeddings());
-                            }
-                            return new EmbeddingResult<>(result, null);
-                        });
-        return emb;
+        return new TestingEmbeddingModelSetup(
+                Map.of(
+                        "Test document one", new float[] {0.1f, 0.2f, 0.3f, 0.4f, 0.5f},
+                        "Test document two", new float[] {0.5f, 0.4f, 0.3f, 0.2f, 0.1f}));
     }
 
     @BeforeAll

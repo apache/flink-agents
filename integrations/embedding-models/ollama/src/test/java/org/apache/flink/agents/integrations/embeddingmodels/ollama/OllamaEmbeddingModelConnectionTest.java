@@ -26,7 +26,6 @@ import org.apache.flink.agents.api.annotation.EmbeddingModelConnection;
 import org.apache.flink.agents.api.chat.messages.ImageBlock;
 import org.apache.flink.agents.api.chat.messages.TextBlock;
 import org.apache.flink.agents.api.chat.messages.UnsupportedContentBlockException;
-import org.apache.flink.agents.api.embedding.model.BaseEmbeddingModelSetup;
 import org.apache.flink.agents.api.embedding.model.EmbeddingResult;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
@@ -71,36 +70,6 @@ class OllamaEmbeddingModelConnectionTest {
     void testAnnotationPresence() {
         assertNull(
                 OllamaEmbeddingModelConnection.class.getAnnotation(EmbeddingModelConnection.class));
-    }
-
-    @Test
-    @DisplayName("Test EmbeddingModelSetup annotation presence on setup class")
-    void testSetupAnnotationPresence() {
-        class DummySetup extends BaseEmbeddingModelSetup {
-            public DummySetup(ResourceDescriptor descriptor, ResourceContext resourceContext) {
-                super(descriptor, resourceContext);
-            }
-
-            public Map<String, Object> getParameters() {
-                Map<String, Object> parameters = new HashMap<>();
-                if (model != null) {
-                    parameters.put("model", model);
-                }
-                return parameters;
-            }
-
-            @Override
-            public void open() {
-                connection = new OllamaEmbeddingModelConnection(buildDescriptor(), dummyResource);
-            }
-        }
-        DummySetup setup =
-                new DummySetup(
-                        new ResourceDescriptor(
-                                DummySetup.class.getName(), Map.of("connection", "ollama")),
-                        dummyResource);
-        setup.open();
-        assertNotNull(setup.getConnection());
     }
 
     @Test

@@ -20,6 +20,8 @@ package org.apache.flink.agents.api.rerank;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
 
 import javax.annotation.Nullable;
 
@@ -30,6 +32,7 @@ import java.util.Map;
 import java.util.Objects;
 
 /** Ranked documents from one synchronous rerank call. */
+@Experimental(since = ApiVersions.V1_0_0)
 public final class RerankResult {
     private final List<RerankHit> results;
     private final Map<String, Object> usage;

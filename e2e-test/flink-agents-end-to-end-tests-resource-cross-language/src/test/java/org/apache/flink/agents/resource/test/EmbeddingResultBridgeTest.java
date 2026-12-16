@@ -26,6 +26,7 @@ import org.apache.flink.agents.api.embedding.model.BaseEmbeddingModelSetup;
 import org.apache.flink.agents.api.embedding.model.EmbeddingResult;
 import org.apache.flink.agents.api.embedding.model.EmbeddingTokenUsage;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
+import org.apache.flink.agents.api.resource.TestResourceContexts;
 import org.apache.flink.agents.integrations.embeddingmodels.ollama.OllamaEmbeddingModelSetup;
 import org.apache.flink.agents.plan.resource.python.PythonEmbeddingModelConnection;
 import org.apache.flink.agents.plan.resource.python.PythonEmbeddingModelSetup;
@@ -152,11 +153,17 @@ public class EmbeddingResultBridgeTest {
                     }
                 }
             }
+            OllamaEmbeddingModelSetup ollamaSetup =
+                    new OllamaEmbeddingModelSetup(
+                            new ResourceDescriptor(
+                                    OllamaEmbeddingModelSetup.class.getName(),
+                                    Map.of("connection", "conn")),
+                            TestResourceContexts.fromGetResource(
+                                    (name, type) -> new ModelNameConnection()));
+            ollamaSetup.open();
             assertThat(
                             interpreter.invoke(
-                                    "bridge.check_java_setup_default",
-                                    new DefaultOllamaSetup(),
-                                    javaAdapter))
+                                    "bridge.check_java_setup_default", ollamaSetup, javaAdapter))
                     .isEqualTo(true);
             assertThat(
                             interpreter.invoke(
@@ -165,12 +172,11 @@ public class EmbeddingResultBridgeTest {
                                     javaAdapter,
                                     false))
                     .isEqualTo(true);
+            FixtureSetup fixtureSetup = new FixtureSetup();
+            fixtureSetup.open();
             assertThat(
                             interpreter.invoke(
-                                    "bridge.check_java_model",
-                                    new FixtureSetup(),
-                                    javaAdapter,
-                                    true))
+                                    "bridge.check_java_model", fixtureSetup, javaAdapter, true))
                     .isEqualTo(true);
         }
     }
@@ -196,18 +202,6 @@ public class EmbeddingResultBridgeTest {
             assertThat(result.getTokenUsage().getTotalTokens()).isEqualTo(9);
         } else {
             assertThat(result.getTokenUsage()).isNull();
-        }
-    }
-
-    /** Public so Pemja can invoke it through the Java wrappers. */
-    public static class DefaultOllamaSetup extends OllamaEmbeddingModelSetup {
-        public DefaultOllamaSetup() {
-            super(
-                    new ResourceDescriptor(
-                            OllamaEmbeddingModelSetup.class.getName(),
-                            Map.of("connection", "conn")),
-                    null);
-            connection = new ModelNameConnection();
         }
     }
 
@@ -258,8 +252,9 @@ public class EmbeddingResultBridgeTest {
     /** Uses the production setup forwarding and parameter merge implementation. */
     public static class FixtureSetup extends BaseEmbeddingModelSetup {
         public FixtureSetup() {
-            super(DESCRIPTOR, null);
-            connection = new FixtureConnection();
+            super(
+                    DESCRIPTOR,
+                    TestResourceContexts.fromGetResource((name, type) -> new FixtureConnection()));
         }
 
         @Override

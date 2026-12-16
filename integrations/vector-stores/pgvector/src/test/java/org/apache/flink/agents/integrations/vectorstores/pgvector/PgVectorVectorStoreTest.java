@@ -17,8 +17,7 @@
  */
 package org.apache.flink.agents.integrations.vectorstores.pgvector;
 
-import org.apache.flink.agents.api.embedding.model.BaseEmbeddingModelSetup;
-import org.apache.flink.agents.api.embedding.model.EmbeddingResult;
+import org.apache.flink.agents.api.embedding.model.TestingEmbeddingModelSetup;
 import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
@@ -31,7 +30,6 @@ import org.apache.flink.agents.api.vectorstores.VectorStoreQuery;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
-import org.mockito.Mockito;
 
 import java.io.IOException;
 import java.sql.Connection;
@@ -1255,16 +1253,12 @@ public class PgVectorVectorStoreTest {
     }
 
     private static Resource getResource(String name, ResourceType type) {
-        BaseEmbeddingModelSetup embeddingModel = Mockito.mock(BaseEmbeddingModelSetup.class);
-        Mockito.when(embeddingModel.embed("pgvector is a PostgreSQL extension"))
-                .thenReturn(
-                        new EmbeddingResult<>(new float[] {1.0f, 0.0f, 0.0f, 0.0f, 0.0f}, null));
-        Mockito.when(embeddingModel.embed("pgvector stores dense vectors"))
-                .thenReturn(
-                        new EmbeddingResult<>(new float[] {0.0f, 1.0f, 0.0f, 0.0f, 0.0f}, null));
-        Mockito.when(embeddingModel.embed("Apache Flink Agents is an AI framework"))
-                .thenReturn(
-                        new EmbeddingResult<>(new float[] {0.0f, 1.0f, 0.0f, 0.0f, 0.0f}, null));
-        return embeddingModel;
+        return new TestingEmbeddingModelSetup(
+                Map.of(
+                        "pgvector is a PostgreSQL extension",
+                                new float[] {1.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+                        "pgvector stores dense vectors", new float[] {0.0f, 1.0f, 0.0f, 0.0f, 0.0f},
+                        "Apache Flink Agents is an AI framework",
+                                new float[] {0.0f, 1.0f, 0.0f, 0.0f, 0.0f}));
     }
 }
