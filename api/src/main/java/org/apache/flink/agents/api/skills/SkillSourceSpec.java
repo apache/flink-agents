@@ -20,6 +20,7 @@ package org.apache.flink.agents.api.skills;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import org.apache.flink.agents.api.annotation.Internal;
 
 import java.util.Collections;
 import java.util.Locale;
@@ -34,6 +35,7 @@ import java.util.Objects;
  * <p>The {@code scheme} is normalized to lowercase. Unknown schemes deserialize successfully — the
  * registry is the fail point at load time.
  */
+@Internal
 public final class SkillSourceSpec {
 
     private final String scheme;

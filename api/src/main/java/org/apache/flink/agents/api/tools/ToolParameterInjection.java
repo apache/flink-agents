@@ -19,11 +19,15 @@ package org.apache.flink.agents.api.tools;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
+import org.apache.flink.agents.api.annotation.Internal;
 
 import java.io.Serializable;
 import java.util.Objects;
 
 /** Declarative source binding for a framework-injected tool parameter. */
+@Experimental(since = ApiVersions.V1_0_0)
 public final class ToolParameterInjection implements Serializable {
     private final ToolParameterSource source;
     private final String key;
@@ -55,6 +59,7 @@ public final class ToolParameterInjection implements Serializable {
         return key;
     }
 
+    @Internal
     public ToolParameterInjection withDefaultKey(String defaultKey) {
         if (key != null && !key.isEmpty()) {
             return this;

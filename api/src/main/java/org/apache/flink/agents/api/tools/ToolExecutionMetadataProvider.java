@@ -17,6 +17,9 @@
  */
 package org.apache.flink.agents.api.tools;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
+
 import java.util.Map;
 
 /**
@@ -26,6 +29,7 @@ import java.util.Map;
  * relationships, or event payload. Implementations should keep values small, stable, and JSON
  * serializable.
  */
+@Experimental(since = ApiVersions.V1_0_0)
 public interface ToolExecutionMetadataProvider {
 
     /**

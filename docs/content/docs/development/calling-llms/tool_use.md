@@ -252,6 +252,12 @@ Some tools need runtime data that should not be chosen by the model, such as a t
 
 The model only sees and provides normal tool parameters. The built-in `tool_call_action` resolves injected values and overwrites any model-supplied values for the same parameters before calling the tool.
 
+{{< hint info >}}
+The Java and Python tool parameter injection APIs are
+[experimental]({{< ref "docs/development/api-stability" >}}) as of 1.0.0.
+They can change in a minor or major release.
+{{< /hint >}}
+
 Choose the source according to where the value is available when the tool runs:
 
 | Source | Runtime value | Python declaration |
