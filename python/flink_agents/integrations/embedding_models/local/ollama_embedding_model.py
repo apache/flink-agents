@@ -42,11 +42,17 @@ DEFAULT_TIMEOUT = 60.0
 # Largest accepted timeout, one day in seconds.
 MAX_TIMEOUT_SECONDS = 86_400.0
 DEFAULT_MODEL = "nomic-embed-text"
+# Largest numeric keep_alive magnitude: Ollama's Go duration is int64 nanoseconds.
+MAX_KEEP_ALIVE_SECONDS = 9_223_372_036
 _UNSET = object()
 
 
 def _check_keep_alive(keep_alive: Any) -> None:
-    """Require None, a non-blank duration string, or a finite number of seconds."""
+    """Require None, a non-blank duration string, or a finite number of seconds.
+
+    A number of seconds must be at most ``MAX_KEEP_ALIVE_SECONDS`` in absolute
+    value.
+    """
     if keep_alive is None:
         return
     if isinstance(keep_alive, str):
@@ -61,6 +67,12 @@ def _check_keep_alive(keep_alive: Any) -> None:
     ):
         msg = "keep_alive: expected a duration string or number of seconds"
         raise ValueError(msg)
+    if abs(keep_alive) > MAX_KEEP_ALIVE_SECONDS:
+        msg = (
+            f"keep_alive: expected at most {MAX_KEEP_ALIVE_SECONDS} seconds in"
+            f" absolute value, got {keep_alive}"
+        )
+        raise ValueError(msg)
 
 
 def _is_finite(value: float | int) -> bool:
@@ -69,175 +81,6 @@ def _is_finite(value: float | int) -> bool:
         return math.isfinite(value)
     except OverflowError:
         return False
-
-
-# The host rule in _is_valid_host_url is duplicated in
-# OllamaEmbeddingConnectionConfiguration.java;
-# keep both copies identical so the same host is accepted in Python and Java.
-_HEX_DIGITS = frozenset("0123456789abcdefABCDEF")
-_DECIMAL_DIGITS = frozenset("0123456789")
-_ALPHA = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
-_LABEL_CHARS = _ALPHA | _DECIMAL_DIGITS | {"-"}
-_SEGMENT_CHARS = _ALPHA | _DECIMAL_DIGITS | frozenset("-._~!$&'()*+,;=:")
-
-
-def _is_valid_host_url(host: str) -> bool:
-    """Return whether ``host`` is an explicit http(s) URL naming a server.
-
-    The URL needs a lowercase ``http://`` or ``https://`` scheme; a host name,
-    optionally ending in a dot, of dot-separated labels of letters, digits and
-    inner hyphens (no underscores; not only digits and dots; not a ``0x``
-    hexadecimal number; with several labels the last one starts with a letter),
-    an IPv4 address, or a bracketed IPv6 address without a zone id; an optional
-    port from 1 to 65535; and an optional path, which may end with one ``/``,
-    without empty, ``.`` or ``..`` segments. It must be ASCII and may not
-    contain whitespace, ``@``, a query or a fragment; path characters must be
-    URL path characters or ``%XX`` escapes.
-    """
-    for ch in host:
-        if ch < "!" or ch > "~" or ch in "?#@":
-            return False
-    if host.startswith("http://"):
-        rest = host[7:]
-    elif host.startswith("https://"):
-        rest = host[8:]
-    else:
-        return False
-    slash = rest.find("/")
-    authority = rest if slash < 0 else rest[:slash]
-    path = "" if slash < 0 else rest[slash:]
-    if authority.startswith("["):
-        close = authority.find("]")
-        if close < 0 or not _is_ipv6(authority[1:close]):
-            return False
-        port = authority[close + 1 :]
-    else:
-        colon = authority.find(":")
-        name = authority if colon < 0 else authority[:colon]
-        if not _is_ipv4(name) and not _is_host_name(name):
-            return False
-        port = "" if colon < 0 else authority[colon:]
-    if port and not _is_port(port):
-        return False
-    return _is_path(path)
-
-
-def _is_path(path: str) -> bool:
-    """Return whether ``path`` is empty or ``/``-separated segments.
-
-    The path may end with one ``/``. A segment may not be empty, ``.`` or
-    ``..``, even percent-encoded.
-    """
-    if not path:
-        return True
-    segments = path[1:].split("/")
-    if not segments[-1]:
-        segments = segments[:-1]
-    for segment in segments:
-        decoded_dots = segment.lower().replace("%2e", ".")
-        if (
-            not segment
-            or not _has_only(segment, _SEGMENT_CHARS)
-            or decoded_dots == "."
-            or decoded_dots == ".."
-        ):
-            return False
-    return True
-
-
-def _has_only(text: str, allowed: frozenset[str]) -> bool:
-    """Return whether ``text`` holds only ``allowed`` characters and ``%XX``."""
-    i = 0
-    while i < len(text):
-        if text[i] == "%":
-            escape = text[i + 1 : i + 3]
-            if len(escape) != 2 or not all(ch in _HEX_DIGITS for ch in escape):
-                return False
-            i += 3
-        elif text[i] in allowed:
-            i += 1
-        else:
-            return False
-    return True
-
-
-def _is_ipv4(text: str) -> bool:
-    """Return whether ``text`` is a dotted IPv4 address without leading zeros."""
-    octets = text.split(".")
-    return len(octets) == 4 and all(
-        1 <= len(octet) <= 3
-        and all(ch in _DECIMAL_DIGITS for ch in octet)
-        and (octet == "0" or octet[0] != "0")
-        and int(octet) <= 255
-        for octet in octets
-    )
-
-
-def _is_host_name(text: str) -> bool:
-    """Return whether ``text`` is a DNS host name, optionally with a final dot.
-
-    Labels hold letters, digits and inner hyphens. A name of only digits and
-    dots is not a host name, and a name with several labels needs a last label
-    that starts with a letter, as ``java.net.URI`` requires. A single ``0x``
-    label with only hex digits after it is not a host name either, since some
-    resolvers read it as an IPv4 address.
-    """
-    if all(ch in _DECIMAL_DIGITS or ch == "." for ch in text):
-        return False
-    labels = text[:-1].split(".") if text.endswith(".") else text.split(".")
-    if (
-        len(labels) == 1
-        and labels[0][:2] in ("0x", "0X")
-        and all(ch in _HEX_DIGITS for ch in labels[0][2:])
-    ):
-        return False
-    if len(labels) > 1 and labels[-1][:1] not in _ALPHA:
-        return False
-    return all(
-        label
-        and all(ch in _LABEL_CHARS for ch in label)
-        and label[0] != "-"
-        and label[-1] != "-"
-        for label in labels
-    )
-
-
-def _is_ipv6(text: str) -> bool:
-    """Return whether ``text`` is an IPv6 address without a zone id."""
-    if "." in text:
-        last_colon = text.rfind(":")
-        if last_colon < 0 or not _is_ipv4(text[last_colon + 1 :]):
-            return False
-        # An embedded IPv4 address takes the place of two groups.
-        text = text[: last_colon + 1] + "0:0"
-    if text.count("::") > 1:
-        return False
-    if "::" in text:
-        head, tail = text.split("::")
-        groups = (head.split(":") if head else []) + (tail.split(":") if tail else [])
-        if len(groups) > 7:
-            return False
-    else:
-        groups = text.split(":")
-        if len(groups) != 8:
-            return False
-    return all(
-        1 <= len(group) <= 4 and all(ch in _HEX_DIGITS for ch in group)
-        for group in groups
-    )
-
-
-def _is_port(text: str) -> bool:
-    """Return whether ``text`` is ``:`` followed by a port from 1 to 65535."""
-    digits = text[1:]
-    if (
-        text[:1] != ":"
-        or not 1 <= len(digits) <= 5
-        or not all(ch in _DECIMAL_DIGITS for ch in digits)
-    ):
-        return False
-    port = int(digits)
-    return 1 <= port <= 65535
 
 
 @stable(since=V1_0_0)
@@ -275,12 +118,6 @@ class OllamaEmbeddingConnectionConfiguration(ResourceConfiguration):
         super().__init__(arguments)
         if not self.get(self.HOST):
             msg = f"{self.HOST.get_key()}: expected a non-empty URL"
-            raise ValueError(msg)
-        if not _is_valid_host_url(self.get(self.HOST)):
-            msg = (
-                f"{self.HOST.get_key()}: expected a URL such as"
-                f" http://localhost:11434, got '{self.get(self.HOST)}'"
-            )
             raise ValueError(msg)
 
 
@@ -388,17 +225,11 @@ class OllamaEmbeddingModelConnection(BaseEmbeddingModelConnection):
     Attributes:
     ----------
     host : str
-        Required URL of the Ollama server, for example
-        ``http://localhost:11434``. It needs a lowercase ``http://`` or
-        ``https://`` scheme; a host name, optionally ending in a dot, of
-        dot-separated labels of letters, digits and inner hyphens (no
-        underscores; not only digits and dots; not a ``0x`` hexadecimal number;
-        with several labels the last one starts with a letter), an IPv4 address,
-        or a bracketed IPv6 address without a zone id; an optional port from 1
-        to 65535; and an optional path, which may end with one ``/``, without
-        empty, ``.`` or ``..`` segments. It must be ASCII and may not contain
-        whitespace, ``@``, a query or a fragment; path characters must be URL
-        path characters or ``%XX`` escapes.
+        Required URL of the Ollama server, such as ``http://localhost:11434``.
+        Passed to the ``ollama`` client without validation; an invalid URL fails,
+        or may be normalized by the client, when the first request is made. Must
+        not contain credentials or other sensitive information, because it may
+        appear in logs and error messages.
     timeout : float
         Timeout in seconds for requests to the Ollama server; greater than 0 and
         at most 86400 (default: 60).
@@ -456,10 +287,11 @@ class OllamaEmbeddingModelConnection(BaseEmbeddingModelConnection):
 
         The ``model`` keyword argument must be a non-blank string. ``truncate``
         must be a bool. ``keep_alive`` must be a non-blank Ollama duration string
-        or a finite number of seconds. An omitted ``truncate`` sends ``True``; an
-        explicit ``None`` ``truncate`` and an omitted or ``None`` ``keep_alive`` use
-        the server default. Every other keyword argument is sent as an Ollama model
-        option. Default models are supplied by the setup.
+        or a number of seconds with an absolute value of at most 9223372036. An
+        omitted ``truncate`` sends ``True``; an explicit ``None`` ``truncate`` and
+        an omitted or ``None`` ``keep_alive`` use the server default. Every other
+        keyword argument is sent as an Ollama model option. Default models are
+        supplied by the setup.
         """
         text = _text_embedding_input(content, "Ollama")
         # Extract specific parameters
@@ -513,8 +345,9 @@ class OllamaEmbeddingModelSetup(BaseEmbeddingModelSetup):
         if false, such inputs fail (default: True).
     keep_alive : float | int | str | None
         How long the model stays loaded after a request, as an Ollama duration
-        string such as ``"5m"`` or ``"-1m"`` or a finite number of seconds. Blank
-        strings are rejected; omitted or ``None`` uses the Ollama server default.
+        string such as ``"5m"`` or ``"-1m"`` or a number of seconds with an
+        absolute value of at most 9223372036. Blank strings are rejected; omitted
+        or ``None`` uses the Ollama server default.
     additional_kwargs : Dict[str, Any]
         Additional Ollama parameters sent with each request, such as num_ctx.
         Entries named model, truncate, or keep_alive override the named

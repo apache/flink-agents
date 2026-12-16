@@ -18,11 +18,13 @@
 
 package org.apache.flink.agents.integrations.embeddingmodels.ollama;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 import io.github.ollama4j.Ollama;
+import io.github.ollama4j.exceptions.OllamaException;
+import io.github.ollama4j.models.embed.OllamaEmbedRequest;
+import io.github.ollama4j.models.embed.OllamaEmbedResult;
 import org.apache.flink.agents.api.annotation.EmbeddingModelConnection;
 import org.apache.flink.agents.api.chat.messages.ImageBlock;
 import org.apache.flink.agents.api.chat.messages.TextBlock;
@@ -31,38 +33,29 @@ import org.apache.flink.agents.api.embedding.model.EmbeddingResult;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.TestResourceContexts;
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
-import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
 import org.mockito.MockedConstruction;
 
 import java.io.IOException;
 import java.io.OutputStream;
 import java.math.BigDecimal;
 import java.math.BigInteger;
-import java.net.InetAddress;
 import java.net.InetSocketAddress;
-import java.net.URI;
-import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
-import java.time.Duration;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Deque;
 import java.util.HashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -81,55 +74,27 @@ class OllamaEmbeddingModelConnectionTest {
                 .build();
     }
 
-    /** A local server that answers /api/embed with queued bodies and records requests. */
-    private static final class FakeOllamaServer implements AutoCloseable {
-        private final HttpServer server;
-        private final Deque<String> responses = new ArrayDeque<>();
-        private final List<JsonNode> requests = new ArrayList<>();
-        private volatile int status = 200;
-        private volatile long delayMillis = 0;
-
-        FakeOllamaServer(String... bodies) throws IOException {
-            responses.addAll(List.of(bodies));
-            server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-            server.createContext(
-                    "/api/embed",
-                    exchange -> {
-                        synchronized (this) {
-                            requests.add(JSON.readTree(exchange.getRequestBody()));
-                        }
-                        if (delayMillis > 0) {
-                            try {
-                                Thread.sleep(delayMillis);
-                            } catch (InterruptedException e) {
-                                Thread.currentThread().interrupt();
-                            }
-                        }
-                        byte[] body = responses.pop().getBytes(StandardCharsets.UTF_8);
-                        exchange.sendResponseHeaders(status, body.length);
-                        try (OutputStream out = exchange.getResponseBody()) {
-                            out.write(body);
-                        }
-                    });
-            server.start();
-        }
-
-        String host() {
-            return "http://127.0.0.1:" + server.getAddress().getPort();
-        }
-
-        synchronized List<JsonNode> requests() {
-            return new ArrayList<>(requests);
-        }
-
-        @Override
-        public void close() {
-            server.stop(0);
-        }
-    }
-
     private static ResourceContext dummyResource =
             TestResourceContexts.fromGetResource((a, b) -> null);
+
+    private static OllamaEmbedResult embedResult(String json) throws IOException {
+        return JSON.readValue(json, OllamaEmbedResult.class);
+    }
+
+    /** Mocks every constructed Ollama client so that embed returns {@code result}. */
+    private static MockedConstruction<Ollama> mockClients(OllamaEmbedResult result) {
+        return mockConstruction(
+                Ollama.class, (mock, context) -> when(mock.embed(any())).thenReturn(result));
+    }
+
+    /** Returns the requests the single constructed client received, in order. */
+    private static List<OllamaEmbedRequest> capturedRequests(
+            MockedConstruction<Ollama> clients, int count) throws OllamaException {
+        ArgumentCaptor<OllamaEmbedRequest> requests =
+                ArgumentCaptor.forClass(OllamaEmbedRequest.class);
+        verify(clients.constructed().get(0), times(count)).embed(requests.capture());
+        return requests.getAllValues();
+    }
 
     @Test
     @DisplayName("Create OllamaEmbeddingModelConnection and check embed method")
@@ -163,14 +128,14 @@ class OllamaEmbeddingModelConnectionTest {
     @ValueSource(ints = {0, 7})
     void testPreservesServerUsageForSingleAndBatchInputs(Integer reportedCount) throws Exception {
         String usage = reportedCount == null ? "" : ",\"prompt_eval_count\":" + reportedCount;
-        try (FakeOllamaServer server =
-                        new FakeOllamaServer(
-                                "{\"embeddings\":[[0.1,0.2]]" + usage + "}",
-                                "{\"embeddings\":[[0.1,0.2],[0.3,0.4]]" + usage + "}");
-                MockedConstruction<Ollama> clients = mockConstruction(Ollama.class)) {
+        OllamaEmbedResult single = embedResult("{\"embeddings\":[[0.1,0.2]]" + usage + "}");
+        OllamaEmbedResult batch =
+                embedResult("{\"embeddings\":[[0.1,0.2],[0.3,0.4]]" + usage + "}");
+        try (MockedConstruction<Ollama> clients = mockConstruction(Ollama.class)) {
             OllamaEmbeddingModelConnection connection =
-                    new OllamaEmbeddingModelConnection(
-                            buildDescriptor(server.host()), dummyResource);
+                    new OllamaEmbeddingModelConnection(buildDescriptor(), dummyResource);
+            Ollama client = clients.constructed().get(0);
+            when(client.embed(any(OllamaEmbedRequest.class))).thenReturn(single, batch);
 
             EmbeddingResult<float[]> singleResult =
                     connection.embed("first", Map.of("model", "nomic-embed-text"));
@@ -190,18 +155,17 @@ class OllamaEmbeddingModelConnectionTest {
                 assertEquals(expected, result.getTokenUsage().getPromptTokens());
                 assertEquals(expected, result.getTokenUsage().getTotalTokens());
             }
-            assertEquals(2, server.requests().size());
+            List<OllamaEmbedRequest> requests = capturedRequests(clients, 2);
+            assertEquals(List.of("first"), requests.get(0).getInput());
+            assertEquals(List.of("first", "second"), requests.get(1).getInput());
         }
     }
 
     @Test
     void testSetupModelAndPerCallOverrideReachRequest() throws Exception {
-        String body = "{\"embeddings\":[[0.1]]}";
-        try (FakeOllamaServer server = new FakeOllamaServer(body, body, body, body);
-                MockedConstruction<Ollama> clients = mockConstruction(Ollama.class)) {
+        try (MockedConstruction<Ollama> clients = mockClients(embedResult(EMBED_BODY))) {
             OllamaEmbeddingModelConnection connection =
-                    new OllamaEmbeddingModelConnection(
-                            buildDescriptor(server.host()), dummyResource);
+                    new OllamaEmbeddingModelConnection(buildDescriptor(), dummyResource);
             Ollama client = clients.constructed().get(0);
             ResourceContext context = TestResourceContexts.fromGetResource((a, b) -> connection);
             for (Map<String, Object> arguments :
@@ -219,8 +183,8 @@ class OllamaEmbeddingModelConnectionTest {
                 setup.embed("second", Map.of("model", "override-model"));
             }
             List<String> models = new ArrayList<>();
-            for (JsonNode request : server.requests()) {
-                models.add(request.get("model").asText());
+            for (OllamaEmbedRequest request : capturedRequests(clients, 4)) {
+                models.add(request.getModel());
             }
             assertEquals(
                     List.of(
@@ -339,326 +303,77 @@ class OllamaEmbeddingModelConnectionTest {
                 .hasMessage("host: expected a string");
     }
 
-    /**
-     * Hosts the connection accepts. Keep identical to {@code ACCEPTED_HOSTS} in
-     * test_ollama_embedding_contract.py so Java and Python accept the same hosts.
-     */
-    private static final List<String> ACCEPTED_HOSTS =
-            List.of(
-                    "http://localhost:11434",
-                    "https://localhost:11434/",
-                    "http://LOCALHOST:11434",
-                    "http://127.0.0.1:11434",
-                    "http://[::1]:11434",
-                    "http://[::1]",
-                    "http://[::ffff:1.2.3.4]:11434",
-                    "http://[FE80::A]:11434",
-                    "http://ollama",
-                    "http://my-host.example.com:11434/",
-                    "http://localhost:11434/ollama",
-                    "https://ollama.internal:443/base/",
-                    "http://localhost:65535",
-                    "http://localhost:1",
-                    "http://xn--bcher-kva.example",
-                    "http://localhost.",
-                    "http://[::]",
-                    "http://[1:2:3:4:5:6:7::]",
-                    "http://[::1:2:3:4:5:6:7]",
-                    "http://[1:2:3:4:5:6:1.2.3.4]",
-                    "http://a.b.",
-                    "http://1.2.3.4",
-                    "http://0.0.0.0:1",
-                    "http://x/%41",
-                    "http://localhost:00080",
-                    "http://4f3c2a1b9d8e:11434",
-                    "http://1abc",
-                    "http://123abc.example",
-                    "http://localhost/...",
-                    "http://localhost/%2e%2e%2e",
-                    "http://1abc.",
-                    "http://1-2",
-                    "http://0xg");
-
-    /**
-     * Hosts the connection rejects. Keep identical to {@code REJECTED_HOSTS} in
-     * test_ollama_embedding_contract.py so Java and Python reject the same hosts. Includes hosts
-     * that a URL parser fills in with a default (localhost:11434, example.com, my_host), hosts with
-     * an empty server (http://:11434, http://@, http://user@), names Java cannot route (a..b, -a,
-     * a.1b, 1abc.2def), names of only digits and dots that are not IPv4 (123, 999.1.1.1), an IPv6
-     * zone id, non-ASCII characters that case-fold to ASCII (U+212A, U+017F), and ports 0, 65536
-     * and empty.
-     */
-    private static final List<String> REJECTED_HOSTS =
-            List.of(
-                    "http://user:pass@localhost:11434",
-                    "http://user@localhost",
-                    "http://user:p%40ss@localhost:11434",
-                    "http://[::1]/p@q",
-                    "http://localhost:11434@evil.com",
-                    "http://u@localhost",
-                    "http://localhost//",
-                    "http://localhost//a",
-                    "http://localhost/a//",
-                    "http://localhost/./a",
-                    "http://localhost/a/..",
-                    "http://localhost/a/../b",
-                    "http://localhost/..",
-                    "http://localhost/%2e/a",
-                    "http://localhost/a/%2E%2E",
-                    "HTTP://LOCALHOST:11434",
-                    "hTTpS://Localhost",
-                    "HTTP://LOCALHOST",
-                    "Http://localhost:11434",
-                    "localhost:11434",
-                    "example.com",
-                    "my_host",
-                    "http://:11434",
-                    "http://@",
-                    "http://@:11434",
-                    "http://user@",
-                    "http://user:pass@:11434",
-                    "http://",
-                    "http:///path",
-                    "http:/localhost",
-                    "ftp://localhost",
-                    "http://my_host:11434",
-                    "http://bad host",
-                    " http://localhost:11434",
-                    "http://localhost:11434 ",
-                    "http://localhost:",
-                    "http://localhost:0",
-                    "http://localhost:65536",
-                    "http://localhost:99999",
-                    "http://localhost:abc",
-                    "http://localhost:+80",
-                    "http://localhost?x=1",
-                    "http://localhost#f",
-                    "http://[::1",
-                    "http://[]:11434",
-                    "http://[1:2:3]:11434",
-                    "http://[fe80::1%25en0]:11434",
-                    "http://a@b@localhost",
-                    "http://us%zz@localhost",
-                    "http://localhost/a|b",
-                    "http://localhost/a%zz",
-                    "http://caf\u00e9.local",
-                    "http://\u212aelvin",
-                    "http://exa%41mple",
-                    "http://a..b",
-                    "http://-a",
-                    "http://a-",
-                    "http://a.1b",
-                    "http://999.1.1.1",
-                    "http://1.2.3",
-                    "http://123",
-                    "http://01.2.3.4",
-                    "http://01.1.1.1",
-                    "http://1.2.3.4.5",
-                    "http://1abc.2def",
-                    "http://a.1b.",
-                    "http://0x7f000001",
-                    "http://0X7F000001:11434",
-                    "http://0x0",
-                    "http://[::1.2.3.04]",
-                    "http://[1:2:3:4:5:6:7:1.2.3.4]",
-                    "http://[::1.2.3]",
-                    "http://[:::1]",
-                    "http://[1::2::3]",
-                    "http://[::1]x",
-                    "http://[::1]:",
-                    "http://localhost..",
-                    " ",
-                    "http://\tlocalhost",
-                    "http://localhost\u007f",
-                    "http://localhost:123456",
-                    "http://[::1]]",
-                    "http://[[::1]]",
-                    "http://x%4",
-                    "http\u017f://localhost:11434",
-                    "http\u212a://localhost:11434",
-                    "http://1.2.3.4.",
-                    "http://[::1%en0]:11434",
-                    "http://x.123");
-
-    static Stream<String> acceptedHosts() {
-        return ACCEPTED_HOSTS.stream();
-    }
-
-    static Stream<String> rejectedHosts() {
-        return REJECTED_HOSTS.stream();
-    }
-
     @ParameterizedTest
-    @MethodSource("acceptedHosts")
-    @DisplayName("an http(s) URL naming a server is accepted and yields an embed URI with a host")
-    void testConnectionAcceptsHost(String host) {
-        assertThat(
-                        OllamaEmbeddingConnectionConfiguration.fromArguments(Map.of("host", host))
-                                .get(OllamaEmbeddingConnectionConfiguration.HOST))
-                .isEqualTo(host);
-        assertThatCode(
-                        () ->
-                                new OllamaEmbeddingModelConnection(
-                                        buildDescriptor(host), dummyResource))
-                .doesNotThrowAnyException();
-        String baseUrl = host.endsWith("/") ? host.substring(0, host.length() - 1) : host;
-        assertThat(URI.create(baseUrl + "/api/embed").getHost()).isNotNull();
-    }
-
-    @ParameterizedTest
-    @MethodSource("rejectedHosts")
-    @DisplayName("a host that is not an http(s) URL naming a server is rejected")
-    void testConnectionRejectsInvalidHost(String host) {
-        String message = "host: expected a URL such as http://localhost:11434, got '" + host + "'";
-        assertThatThrownBy(
-                        () ->
-                                OllamaEmbeddingConnectionConfiguration.fromArguments(
-                                        Map.of("host", host)))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage(message);
-        assertThatThrownBy(
-                        () ->
-                                new OllamaEmbeddingModelConnection(
-                                        buildDescriptor(host), dummyResource))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage(message);
-    }
-
-    @Test
-    @DisplayName("the accepted and rejected host lists do not overlap")
-    void testHostListsAreDisjoint() {
-        assertThat(ACCEPTED_HOSTS).doesNotContainAnyElementsOf(REJECTED_HOSTS);
-        assertThat(ACCEPTED_HOSTS).hasSize(33);
-        assertThat(REJECTED_HOSTS).hasSize(89);
-    }
-
-    /**
-     * The URL each accepted host sends embed requests to, as scheme, lowercase host, effective port
-     * and raw path. Keep identical to {@code EXPECTED_EMBED_URLS} in
-     * test_ollama_embedding_contract.py so Java and Python call the same URL for the same host.
-     */
-    private static final List<List<String>> EXPECTED_EMBED_URLS =
-            List.of(
-                    List.of("http://localhost:11434", "http://localhost:11434/api/embed"),
-                    List.of("https://localhost:11434/", "https://localhost:11434/api/embed"),
-                    List.of("http://LOCALHOST:11434", "http://localhost:11434/api/embed"),
-                    List.of("http://127.0.0.1:11434", "http://127.0.0.1:11434/api/embed"),
-                    List.of("http://[::1]:11434", "http://[::1]:11434/api/embed"),
-                    List.of("http://[::1]", "http://[::1]:80/api/embed"),
-                    List.of(
-                            "http://[::ffff:1.2.3.4]:11434",
-                            "http://[::ffff:1.2.3.4]:11434/api/embed"),
-                    List.of("http://[FE80::A]:11434", "http://[fe80::a]:11434/api/embed"),
-                    List.of("http://ollama", "http://ollama:80/api/embed"),
-                    List.of(
-                            "http://my-host.example.com:11434/",
-                            "http://my-host.example.com:11434/api/embed"),
-                    List.of(
-                            "http://localhost:11434/ollama",
-                            "http://localhost:11434/ollama/api/embed"),
-                    List.of(
-                            "https://ollama.internal:443/base/",
-                            "https://ollama.internal:443/base/api/embed"),
-                    List.of("http://localhost:65535", "http://localhost:65535/api/embed"),
-                    List.of("http://localhost:1", "http://localhost:1/api/embed"),
-                    List.of(
-                            "http://xn--bcher-kva.example",
-                            "http://xn--bcher-kva.example:80/api/embed"),
-                    List.of("http://localhost.", "http://localhost.:80/api/embed"),
-                    List.of("http://[::]", "http://[::]:80/api/embed"),
-                    List.of("http://[1:2:3:4:5:6:7::]", "http://[1:2:3:4:5:6:7::]:80/api/embed"),
-                    List.of("http://[::1:2:3:4:5:6:7]", "http://[::1:2:3:4:5:6:7]:80/api/embed"),
-                    List.of(
-                            "http://[1:2:3:4:5:6:1.2.3.4]",
-                            "http://[1:2:3:4:5:6:1.2.3.4]:80/api/embed"),
-                    List.of("http://a.b.", "http://a.b.:80/api/embed"),
-                    List.of("http://1.2.3.4", "http://1.2.3.4:80/api/embed"),
-                    List.of("http://0.0.0.0:1", "http://0.0.0.0:1/api/embed"),
-                    List.of("http://x/%41", "http://x:80/%41/api/embed"),
-                    List.of("http://localhost:00080", "http://localhost:80/api/embed"),
-                    List.of("http://4f3c2a1b9d8e:11434", "http://4f3c2a1b9d8e:11434/api/embed"),
-                    List.of("http://1abc", "http://1abc:80/api/embed"),
-                    List.of("http://123abc.example", "http://123abc.example:80/api/embed"),
-                    List.of("http://localhost/...", "http://localhost:80/.../api/embed"),
-                    List.of(
-                            "http://localhost/%2e%2e%2e",
-                            "http://localhost:80/%2e%2e%2e/api/embed"),
-                    List.of("http://1abc.", "http://1abc.:80/api/embed"),
-                    List.of("http://1-2", "http://1-2:80/api/embed"),
-                    List.of("http://0xg", "http://0xg:80/api/embed"));
-
-    static Stream<Arguments> expectedEmbedUrls() {
-        return EXPECTED_EMBED_URLS.stream().map(pair -> Arguments.of(pair.get(0), pair.get(1)));
-    }
-
-    /** Renders a URI as scheme, lowercase host, effective port and raw path. */
-    private static String effectiveUrl(URI uri) {
-        int port = uri.getPort();
-        if (port == -1) {
-            port = "https".equals(uri.getScheme()) ? 443 : 80;
+    @ValueSource(
+            strings = {
+                "localhost:11434",
+                "http://my_host:11434",
+                "http://ollama.example:11434/base/",
+                // Hostile URLs are not validated here; ollama4j receives them as given.
+                "http://",
+                "http://:11434",
+                "http://@",
+                "   "
+            })
+    @DisplayName("a non-empty host reaches the ollama4j client unchanged")
+    void testHostReachesOllamaClientUnchanged(String host) {
+        List<List<?>> arguments = new ArrayList<>();
+        try (MockedConstruction<Ollama> clients =
+                mockConstruction(
+                        Ollama.class, (mock, context) -> arguments.add(context.arguments()))) {
+            new OllamaEmbeddingModelConnection(buildDescriptor(host), dummyResource);
+            assertThat(clients.constructed()).hasSize(1);
         }
-        return uri.getScheme()
-                + "://"
-                + uri.getHost().toLowerCase(Locale.ROOT)
-                + ":"
-                + port
-                + uri.getRawPath();
+        assertThat(arguments).containsExactly(List.of(host));
     }
 
-    @Test
-    @DisplayName("every accepted host has exactly one expected embed URL")
-    void testExpectedEmbedUrlsCoverAcceptedHosts() {
-        assertThat(EXPECTED_EMBED_URLS)
-                .allSatisfy(pair -> assertThat(pair).hasSize(2))
-                .extracting(pair -> pair.get(0))
-                .containsExactlyElementsOf(ACCEPTED_HOSTS);
-    }
+    /**
+     * A local server that answers {@code <basePath>/api/pull} and {@code <basePath>/api/embed} with
+     * fixed statuses and bodies, recording each path and request body.
+     */
+    private static final class FakeOllamaServer implements AutoCloseable {
+        private static final String PULL_SUCCESS = "{\"status\":\"success\"}\n";
 
-    @ParameterizedTest
-    @MethodSource("expectedEmbedUrls")
-    @DisplayName("an accepted host sends embed requests to its expected URL")
-    void testAcceptedHostEmbedUrl(String host, String expected) {
-        OllamaEmbeddingModelConnection connection =
-                new OllamaEmbeddingModelConnection(buildDescriptor(host), dummyResource);
-        assertThat(effectiveUrl(connection.newEmbedHttpRequest("{}").uri())).isEqualTo(expected);
-    }
-
-    @ParameterizedTest
-    @CsvSource({
-        "http://ollama.example, http://ollama.example:80/api/embed",
-        "http://ollama.example/, http://ollama.example:80/api/embed",
-        "https://ollama.example, https://ollama.example:443/api/embed",
-        "https://ollama.example/, https://ollama.example:443/api/embed",
-        "https://ollama.example/base, https://ollama.example:443/base/api/embed"
-    })
-    @DisplayName("a host without a port uses the scheme default port, not 11434")
-    void testHostWithoutPortUsesSchemeDefault(String host, String expected) {
-        OllamaEmbeddingModelConnection connection =
-                new OllamaEmbeddingModelConnection(buildDescriptor(host), dummyResource);
-        assertThat(effectiveUrl(connection.newEmbedHttpRequest("{}").uri())).isEqualTo(expected);
-    }
-
-    /** A local server that answers every path and records each raw request target. */
-    private static final class RecordingServer implements AutoCloseable {
         private final HttpServer server;
-        private final List<String> targets = new ArrayList<>();
+        private final String basePath;
+        private final List<String> paths = new ArrayList<>();
+        private final List<String> bodies = new ArrayList<>();
 
-        RecordingServer(InetSocketAddress address) throws IOException {
-            server = HttpServer.create(address, 0);
+        FakeOllamaServer(String basePath, int embedStatus, String embedBody) throws IOException {
+            this(basePath, 200, PULL_SUCCESS, embedStatus, embedBody);
+        }
+
+        FakeOllamaServer(
+                String basePath, int pullStatus, String pullBody, int embedStatus, String embedBody)
+                throws IOException {
+            this.basePath = basePath;
+            server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
             server.createContext(
                     "/",
                     exchange -> {
-                        String target = exchange.getRequestURI().toString();
+                        String path = exchange.getRequestURI().getRawPath();
+                        String request =
+                                new String(
+                                        exchange.getRequestBody().readAllBytes(),
+                                        StandardCharsets.UTF_8);
                         synchronized (this) {
-                            targets.add(exchange.getRequestMethod() + " " + target);
+                            paths.add(path);
+                            bodies.add(request);
                         }
-                        exchange.getRequestBody().readAllBytes();
-                        String body =
-                                target.endsWith("/api/pull")
-                                        ? "{\"status\":\"success\"}\n"
-                                        : EMBED_BODY;
+                        int status;
+                        String body;
+                        if (path.equals(basePath + "/api/pull")) {
+                            status = pullStatus;
+                            body = pullBody;
+                        } else if (path.equals(basePath + "/api/embed")) {
+                            status = embedStatus;
+                            body = embedBody;
+                        } else {
+                            status = 404;
+                            body = "{\"error\":\"not found\"}";
+                        }
                         byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
-                        exchange.sendResponseHeaders(200, bytes.length);
+                        exchange.sendResponseHeaders(status, bytes.length);
                         try (OutputStream out = exchange.getResponseBody()) {
                             out.write(bytes);
                         }
@@ -666,12 +381,16 @@ class OllamaEmbeddingModelConnectionTest {
             server.start();
         }
 
-        int port() {
-            return server.getAddress().getPort();
+        String host() {
+            return "http://127.0.0.1:" + server.getAddress().getPort() + basePath;
         }
 
-        synchronized List<String> targets() {
-            return new ArrayList<>(targets);
+        synchronized List<String> paths() {
+            return new ArrayList<>(paths);
+        }
+
+        synchronized List<String> bodies() {
+            return new ArrayList<>(bodies);
         }
 
         @Override
@@ -680,155 +399,125 @@ class OllamaEmbeddingModelConnectionTest {
         }
     }
 
-    static Stream<Arguments> wireHosts() {
-        return Stream.of(
-                Arguments.of("127.0.0.1", "", "/api/pull", "/api/embed"),
-                Arguments.of("127.0.0.1", "/", "/api/pull", "/api/embed"),
-                Arguments.of("127.0.0.1", "/ollama", "/ollama/api/pull", "/ollama/api/embed"),
-                Arguments.of("127.0.0.1", "/ollama/", "/ollama/api/pull", "/ollama/api/embed"),
-                Arguments.of("127.0.0.1", "/x/%41", "/x/%41/api/pull", "/x/%41/api/embed"),
-                Arguments.of("[::1]", "", "/api/pull", "/api/embed"));
-    }
-
-    @ParameterizedTest
-    @MethodSource("wireHosts")
-    @DisplayName("embed pulls and embeds at the host path on the wire")
-    void testEmbedRequestPathOnTheWire(
-            String address, String path, String pullTarget, String embedTarget) throws Exception {
-        InetSocketAddress bind;
-        try {
-            bind =
-                    new InetSocketAddress(
-                            InetAddress.getByName(address.replace("[", "").replace("]", "")), 0);
-            HttpServer.create(bind, 0).stop(0);
-        } catch (IOException e) {
-            Assumptions.assumeTrue(false, address + " loopback unavailable: " + e);
-            return;
-        }
-        try (RecordingServer server = new RecordingServer(bind)) {
-            String host = "http://" + address + ":" + server.port() + path;
+    @Test
+    @DisplayName("the request reaches the server through the ollama4j client")
+    void testRequestReachesServerThroughOllamaClient() throws Exception {
+        try (FakeOllamaServer server = new FakeOllamaServer("/base", 200, EMBED_BODY)) {
             OllamaEmbeddingModelConnection connection =
-                    new OllamaEmbeddingModelConnection(buildDescriptor(host), dummyResource);
-            EmbeddingResult<float[]> result = connection.embed("text", Map.of("model", "m"));
+                    new OllamaEmbeddingModelConnection(
+                            buildDescriptor(server.host()), dummyResource);
+            EmbeddingResult<float[]> result =
+                    connection.embed(
+                            "text", Map.of("model", "m", "keep_alive", 300, "num_ctx", 512));
+
             assertThat(result.getEmbeddings()).containsExactly(0.1f);
-            assertThat(server.targets())
-                    .containsExactly("POST " + pullTarget, "POST " + embedTarget);
+            assertThat(server.paths()).containsExactly("/base/api/pull", "/base/api/embed");
+            JsonNode embed = JSON.readTree(server.bodies().get(1));
+            assertThat(embed.get("model").asText()).isEqualTo("m");
+            assertThat(embed.get("input").size()).isEqualTo(1);
+            assertThat(embed.get("input").get(0).asText()).isEqualTo("text");
+            assertThat(embed.get("truncate").isBoolean()).isTrue();
+            assertThat(embed.get("truncate").asBoolean()).isTrue();
+            assertThat(embed.get("keep_alive").asText()).isEqualTo("300s");
+            assertThat(embed.get("options").size()).isEqualTo(1);
+            assertThat(embed.get("options").get("num_ctx").asInt()).isEqualTo(512);
         }
     }
 
     @Test
-    @DisplayName("the default 60 s timeout is set on the embed HTTP request")
-    void testDefaultTimeoutOnEmbedHttpRequest() {
-        try (MockedConstruction<Ollama> clients = mockConstruction(Ollama.class)) {
-            OllamaEmbeddingModelConnection connection =
-                    new OllamaEmbeddingModelConnection(
-                            buildDescriptor("https://ollama.example:8443/"), dummyResource);
-            java.net.http.HttpRequest request = connection.newEmbedHttpRequest("{}");
-            assertThat(request.timeout()).contains(Duration.ofSeconds(60));
-            assertThat(request.uri().toString()).isEqualTo("https://ollama.example:8443/api/embed");
-            assertThat(connection.httpClient().connectTimeout()).contains(Duration.ofSeconds(60));
-            assertThat(connection.ollamaClient()).isSameAs(clients.constructed().get(0));
-        }
-    }
-
-    @Test
-    @DisplayName("the largest timeout, 86400 s, is accepted")
-    void testMaximumTimeoutAccepted() {
-        try (MockedConstruction<Ollama> clients = mockConstruction(Ollama.class)) {
-            OllamaEmbeddingModelConnection connection =
-                    new OllamaEmbeddingModelConnection(
-                            connectionDescriptor(
-                                    Map.of("host", "http://localhost:11434", "timeout", 86_400L)),
-                            dummyResource);
-            assertThat(connection.newEmbedHttpRequest("{}").timeout())
-                    .contains(Duration.ofSeconds(86_400));
-            verify(clients.constructed().get(0)).setRequestTimeoutSeconds(86_400L);
-        }
-    }
-
-    @Test
-    @DisplayName("host is contacted and timeout defaults to 60 s on the client")
-    void testHostIsContactedAndDefaultTimeoutApplied() throws Exception {
-        try (FakeOllamaServer server = new FakeOllamaServer(EMBED_BODY, EMBED_BODY);
-                MockedConstruction<Ollama> clients =
-                        mockConstruction(
-                                Ollama.class,
-                                (mock, context) ->
-                                        assertEquals(
-                                                List.of(server.host() + "/"),
-                                                context.arguments()))) {
-            OllamaEmbeddingModelConnection connection =
-                    new OllamaEmbeddingModelConnection(
-                            buildDescriptor(server.host() + "/"), dummyResource);
-            connection.embed("first", Map.of("model", "m"));
-
-            assertThat(server.requests()).hasSize(1);
-            Ollama client = clients.constructed().get(0);
-            verify(client).setRequestTimeoutSeconds(60L);
-            verify(client).pullModel("m");
-        }
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = {"long", "string"})
-    @DisplayName("timeout reaches the Ollama client from longs and integral strings")
-    void testConfiguredTimeoutApplied(String form) throws Exception {
-        Object timeout = "long".equals(form) ? (Object) 7L : "7";
-        try (MockedConstruction<Ollama> clients = mockConstruction(Ollama.class)) {
-            new OllamaEmbeddingModelConnection(
-                    connectionDescriptor(
-                            Map.of("host", "http://localhost:11434", "timeout", timeout)),
-                    dummyResource);
-            verify(clients.constructed().get(0)).setRequestTimeoutSeconds(7L);
-        }
-    }
-
-    @Test
-    @DisplayName("an embed request exceeding timeout fails with HttpTimeoutException")
-    void testEmbedRequestTimeout() throws Exception {
-        try (FakeOllamaServer server = new FakeOllamaServer(EMBED_BODY);
-                MockedConstruction<Ollama> clients = mockConstruction(Ollama.class)) {
-            server.delayMillis = 3_000;
-            OllamaEmbeddingModelConnection connection =
-                    new OllamaEmbeddingModelConnection(
-                            connectionDescriptor(Map.of("host", server.host(), "timeout", 1)),
-                            dummyResource);
-            long start = System.nanoTime();
-            assertThatThrownBy(() -> connection.embed("first", Map.of("model", "m")))
-                    .isInstanceOf(RuntimeException.class)
-                    .hasCauseInstanceOf(HttpTimeoutException.class);
-            assertThat(Duration.ofNanos(System.nanoTime() - start))
-                    .isLessThan(Duration.ofSeconds(3));
-        }
-    }
-
-    @Test
-    @DisplayName("A non-200 response fails with the status and body")
-    void testNon200ResponseFails() throws Exception {
-        try (FakeOllamaServer server = new FakeOllamaServer("{\"error\":\"model not found\"}");
-                MockedConstruction<Ollama> clients = mockConstruction(Ollama.class)) {
-            server.status = 500;
+    @DisplayName("a non-200 embed response fails with the status and body")
+    void testNon200EmbedResponseFails() throws Exception {
+        String error = "{\"error\":\"model not found\"}";
+        try (FakeOllamaServer server = new FakeOllamaServer("", 500, error)) {
             OllamaEmbeddingModelConnection connection =
                     new OllamaEmbeddingModelConnection(
                             buildDescriptor(server.host()), dummyResource);
             assertThatThrownBy(() -> connection.embed("first", Map.of("model", "m")))
                     .isInstanceOf(RuntimeException.class)
+                    .hasMessage("Error generating embeddings for texts")
+                    .cause()
+                    .isInstanceOf(OllamaException.class)
                     .hasMessageContaining("500")
-                    .hasMessageContaining("{\"error\":\"model not found\"}");
+                    .hasMessageContaining(error);
+        }
+    }
+
+    @Test
+    @DisplayName("a trailing slash on the host is stripped once by ollama4j")
+    void testTrailingSlashHostReachesBasePath() throws Exception {
+        try (FakeOllamaServer server = new FakeOllamaServer("/base", 200, EMBED_BODY)) {
+            OllamaEmbeddingModelConnection connection =
+                    new OllamaEmbeddingModelConnection(
+                            buildDescriptor(server.host() + "/"), dummyResource);
+            connection.embed("text", Map.of("model", "m"));
+            assertThat(server.paths()).containsExactly("/base/api/pull", "/base/api/embed");
+        }
+        // ollama4j strips only one trailing slash; a second one remains in the path.
+        try (FakeOllamaServer server = new FakeOllamaServer("/base/", 200, EMBED_BODY)) {
+            OllamaEmbeddingModelConnection connection =
+                    new OllamaEmbeddingModelConnection(
+                            buildDescriptor(server.host() + "/"), dummyResource);
+            connection.embed("text", Map.of("model", "m"));
+            assertThat(server.paths()).containsExactly("/base//api/pull", "/base//api/embed");
+        }
+    }
+
+    @Test
+    @DisplayName("a failed model pull fails before the embed request")
+    void testPullFailureFailsBeforeEmbed() throws Exception {
+        String error = "{\"error\":\"pull failed\"}";
+        try (FakeOllamaServer server = new FakeOllamaServer("", 500, error, 200, EMBED_BODY)) {
+            OllamaEmbeddingModelConnection connection =
+                    new OllamaEmbeddingModelConnection(
+                            buildDescriptor(server.host()), dummyResource);
+            assertThatThrownBy(() -> connection.embed("first", Map.of("model", "m")))
+                    .isInstanceOf(RuntimeException.class)
+                    .hasMessage("Error generating embeddings for texts")
+                    .cause()
+                    .isInstanceOf(OllamaException.class);
+            assertThat(server.paths()).containsExactly("/api/pull");
+        }
+    }
+
+    @Test
+    @DisplayName("an unreachable server fails with an OllamaException cause")
+    void testUnreachableServerFails() throws Exception {
+        String host;
+        try (FakeOllamaServer server = new FakeOllamaServer("", 200, EMBED_BODY)) {
+            host = server.host();
+        }
+        OllamaEmbeddingModelConnection connection =
+                new OllamaEmbeddingModelConnection(buildDescriptor(host), dummyResource);
+        assertThatThrownBy(() -> connection.embed("first", Map.of("model", "m")))
+                .isInstanceOf(RuntimeException.class)
+                .hasMessage("Error generating embeddings for texts")
+                .cause()
+                .isInstanceOf(OllamaException.class);
+    }
+
+    @Test
+    @DisplayName("invalid per-call parameters send no request to the server")
+    void testInvalidCallParametersSendNoRequest() throws Exception {
+        try (FakeOllamaServer server = new FakeOllamaServer("", 200, EMBED_BODY)) {
+            OllamaEmbeddingModelConnection connection =
+                    new OllamaEmbeddingModelConnection(
+                            buildDescriptor(server.host()), dummyResource);
+            assertThatThrownBy(
+                            () -> connection.embed("one", Map.of("model", "m", "keep_alive", "")))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageStartingWith("keep_alive:");
+            assertThatThrownBy(
+                            () -> connection.embed("one", Map.of("model", "m", "truncate", "yes")))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageStartingWith("truncate:");
+            assertThat(server.paths()).isEmpty();
         }
     }
 
     static Stream<Arguments> invalidConnectionArguments() {
         return Stream.of(
-                Arguments.of("timeout", 0),
-                Arguments.of("timeout", -5),
-                Arguments.of("timeout", "abc"),
-                Arguments.of("timeout", 1.5),
-                Arguments.of("timeout", 3.0),
-                Arguments.of("timeout", true),
-                Arguments.of("timeout", null),
-                Arguments.of("timeout", 86_401L),
-                Arguments.of("timeout", Long.MAX_VALUE),
+                Arguments.of("timeout", 60),
+                Arguments.of("timeout", 86_400L),
                 Arguments.of("request_timeout", 10),
                 Arguments.of("base_url", "http://localhost:11434"),
                 Arguments.of("think", true));
@@ -836,7 +525,7 @@ class OllamaEmbeddingModelConnectionTest {
 
     @ParameterizedTest
     @MethodSource("invalidConnectionArguments")
-    @DisplayName("invalid or unknown connection parameters fail naming the key")
+    @DisplayName("unknown connection parameters fail naming the key")
     void testConnectionRejectsInvalidParams(String key, Object value) throws Exception {
         Map<String, Object> arguments = new HashMap<>();
         arguments.put("host", "http://localhost:11434");
@@ -847,36 +536,32 @@ class OllamaEmbeddingModelConnectionTest {
                                     new OllamaEmbeddingModelConnection(
                                             connectionDescriptor(arguments), dummyResource))
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessageContaining(key);
+                    .hasMessageContaining("Unknown resource parameter: " + key);
         }
     }
 
     @Test
     @DisplayName("defaults send truncate=true and no keep_alive or options")
     void testSetupDefaultsReachRequest() throws Exception {
-        try (FakeOllamaServer server = new FakeOllamaServer(EMBED_BODY);
-                MockedConstruction<Ollama> clients = mockConstruction(Ollama.class)) {
+        try (MockedConstruction<Ollama> clients = mockClients(embedResult(EMBED_BODY))) {
             OllamaEmbeddingModelConnection connection =
-                    new OllamaEmbeddingModelConnection(
-                            buildDescriptor(server.host()), dummyResource);
+                    new OllamaEmbeddingModelConnection(buildDescriptor(), dummyResource);
             openSetup(connection, Map.of()).embed("first");
 
-            JsonNode request = server.requests().get(0);
-            assertThat(request.get("model").asText()).isEqualTo("nomic-embed-text");
-            assertThat(request.get("truncate").asBoolean()).isTrue();
-            assertThat(request.has("keep_alive")).isFalse();
-            assertThat(request.has("options")).isFalse();
+            OllamaEmbedRequest request = capturedRequests(clients, 1).get(0);
+            assertThat(request.getModel()).isEqualTo("nomic-embed-text");
+            assertThat(request.getTruncate()).isEqualTo(Boolean.TRUE);
+            assertThat(request.getKeepAlive()).isNull();
+            assertThat(request.getOptions()).isNull();
         }
     }
 
     @Test
     @DisplayName("setup truncate, keep_alive and additional_kwargs reach the request")
     void testSetupValuesReachRequest() throws Exception {
-        try (FakeOllamaServer server = new FakeOllamaServer(EMBED_BODY);
-                MockedConstruction<Ollama> clients = mockConstruction(Ollama.class)) {
+        try (MockedConstruction<Ollama> clients = mockClients(embedResult(EMBED_BODY))) {
             OllamaEmbeddingModelConnection connection =
-                    new OllamaEmbeddingModelConnection(
-                            buildDescriptor(server.host()), dummyResource);
+                    new OllamaEmbeddingModelConnection(buildDescriptor(), dummyResource);
             OllamaEmbeddingModelSetup setup =
                     openSetup(
                             connection,
@@ -891,44 +576,39 @@ class OllamaEmbeddingModelConnectionTest {
                                     Map.of("num_ctx", 512, "seed", 3)));
             setup.embed("first");
 
-            JsonNode request = server.requests().get(0);
-            assertThat(request.get("model").asText()).isEqualTo("all-minilm");
-            assertThat(request.get("truncate").asBoolean()).isFalse();
-            assertThat(request.get("keep_alive").asText()).isEqualTo("5m");
-            assertThat(request.get("options").get("num_ctx").asInt()).isEqualTo(512);
-            assertThat(request.get("options").get("seed").asInt()).isEqualTo(3);
-            assertThat(request.get("options").size()).isEqualTo(2);
+            OllamaEmbedRequest request = capturedRequests(clients, 1).get(0);
+            assertThat(request.getModel()).isEqualTo("all-minilm");
+            assertThat(request.getTruncate()).isEqualTo(Boolean.FALSE);
+            assertThat(request.getKeepAlive()).isEqualTo("5m");
+            assertThat(request.getOptions())
+                    .containsExactlyInAnyOrderEntriesOf(Map.of("num_ctx", 512, "seed", 3));
         }
     }
 
     @Test
     @DisplayName("numeric keep_alive is sent as a duration in seconds")
     void testNumericKeepAliveSentAsSeconds() throws Exception {
-        try (FakeOllamaServer server = new FakeOllamaServer(EMBED_BODY, EMBED_BODY, EMBED_BODY);
-                MockedConstruction<Ollama> clients = mockConstruction(Ollama.class)) {
+        try (MockedConstruction<Ollama> clients = mockClients(embedResult(EMBED_BODY))) {
             OllamaEmbeddingModelConnection connection =
-                    new OllamaEmbeddingModelConnection(
-                            buildDescriptor(server.host()), dummyResource);
+                    new OllamaEmbeddingModelConnection(buildDescriptor(), dummyResource);
             OllamaEmbeddingModelSetup setup = openSetup(connection, Map.of("keep_alive", 300));
             setup.embed("first");
             setup.embed("second", Map.of("keep_alive", 1.5));
             connection.embed("third", Map.of("model", "m", "keep_alive", 60.0));
 
-            List<JsonNode> requests = server.requests();
-            assertThat(requests.get(0).get("keep_alive").asText()).isEqualTo("300s");
-            assertThat(requests.get(1).get("keep_alive").asText()).isEqualTo("1.5s");
-            assertThat(requests.get(2).get("keep_alive").asText()).isEqualTo("60s");
+            List<OllamaEmbedRequest> requests = capturedRequests(clients, 3);
+            assertThat(requests.get(0).getKeepAlive()).isEqualTo("300s");
+            assertThat(requests.get(1).getKeepAlive()).isEqualTo("1.5s");
+            assertThat(requests.get(2).getKeepAlive()).isEqualTo("60s");
         }
     }
 
     @Test
     @DisplayName("additional_kwargs entries override named model, truncate and keep_alive")
     void testAdditionalKwargsOverrideReachRequest() throws Exception {
-        try (FakeOllamaServer server = new FakeOllamaServer(EMBED_BODY);
-                MockedConstruction<Ollama> clients = mockConstruction(Ollama.class)) {
+        try (MockedConstruction<Ollama> clients = mockClients(embedResult(EMBED_BODY))) {
             OllamaEmbeddingModelConnection connection =
-                    new OllamaEmbeddingModelConnection(
-                            buildDescriptor(server.host()), dummyResource);
+                    new OllamaEmbeddingModelConnection(buildDescriptor(), dummyResource);
             OllamaEmbeddingModelSetup setup =
                     openSetup(
                             connection,
@@ -952,23 +632,20 @@ class OllamaEmbeddingModelConnectionTest {
             assertThat(setup.getModel()).isEqualTo("extra");
             setup.embed("first");
 
-            JsonNode request = server.requests().get(0);
-            assertThat(request.get("model").asText()).isEqualTo("extra");
-            assertThat(request.get("truncate").asBoolean()).isFalse();
-            assertThat(request.get("keep_alive").asText()).isEqualTo("120s");
-            assertThat(request.get("options").size()).isEqualTo(1);
-            assertThat(request.get("options").get("num_ctx").asInt()).isEqualTo(512);
+            OllamaEmbedRequest request = capturedRequests(clients, 1).get(0);
+            assertThat(request.getModel()).isEqualTo("extra");
+            assertThat(request.getTruncate()).isEqualTo(Boolean.FALSE);
+            assertThat(request.getKeepAlive()).isEqualTo("120s");
+            assertThat(request.getOptions()).containsExactlyEntriesOf(Map.of("num_ctx", 512));
         }
     }
 
     @Test
     @DisplayName("per-call parameters override setup values")
     void testPerCallOverridesReachRequest() throws Exception {
-        try (FakeOllamaServer server = new FakeOllamaServer(EMBED_BODY);
-                MockedConstruction<Ollama> clients = mockConstruction(Ollama.class)) {
+        try (MockedConstruction<Ollama> clients = mockClients(embedResult(EMBED_BODY))) {
             OllamaEmbeddingModelConnection connection =
-                    new OllamaEmbeddingModelConnection(
-                            buildDescriptor(server.host()), dummyResource);
+                    new OllamaEmbeddingModelConnection(buildDescriptor(), dummyResource);
             OllamaEmbeddingModelSetup setup =
                     openSetup(
                             connection,
@@ -993,17 +670,13 @@ class OllamaEmbeddingModelConnectionTest {
                             "temperature",
                             0.5));
 
-            JsonNode request = server.requests().get(0);
-            assertThat(request.get("model").asText()).isEqualTo("override");
-            assertThat(request.get("truncate").asBoolean()).isFalse();
-            assertThat(request.get("keep_alive").asText()).isEqualTo("-1m");
-            JsonNode options = request.get("options");
-            assertThat(options.get("num_ctx").asInt()).isEqualTo(1024);
-            assertThat(options.get("seed").asInt()).isEqualTo(3);
-            assertThat(options.get("temperature").asDouble()).isEqualTo(0.5);
-            assertThat(options.has("truncate")).isFalse();
-            assertThat(options.has("keep_alive")).isFalse();
-            assertThat(options.has("model")).isFalse();
+            OllamaEmbedRequest request = capturedRequests(clients, 1).get(0);
+            assertThat(request.getModel()).isEqualTo("override");
+            assertThat(request.getTruncate()).isEqualTo(Boolean.FALSE);
+            assertThat(request.getKeepAlive()).isEqualTo("-1m");
+            assertThat(request.getOptions())
+                    .containsExactlyInAnyOrderEntriesOf(
+                            Map.of("num_ctx", 1024, "seed", 3, "temperature", 0.5));
         }
     }
 
@@ -1043,51 +716,48 @@ class OllamaEmbeddingModelConnectionTest {
         }
     }
 
-    @Test
-    @DisplayName("the largest integer that fits in a double is accepted as keep_alive")
-    void testLargestFiniteKeepAliveReachesRequest() throws Exception {
-        BigInteger largest =
-                BigInteger.TWO.pow(1024).subtract(BigInteger.TWO.pow(970)).subtract(BigInteger.ONE);
-        try (FakeOllamaServer server = new FakeOllamaServer(EMBED_BODY, EMBED_BODY);
-                MockedConstruction<Ollama> clients = mockConstruction(Ollama.class)) {
+    @ParameterizedTest
+    @ValueSource(longs = {9_223_372_036L, -9_223_372_036L})
+    @DisplayName("a numeric keep_alive at Ollama's duration limit reaches the request")
+    void testKeepAliveAtLimitReachesRequest(long keepAlive) throws Exception {
+        try (MockedConstruction<Ollama> clients = mockClients(embedResult(EMBED_BODY))) {
             OllamaEmbeddingModelConnection connection =
-                    new OllamaEmbeddingModelConnection(
-                            buildDescriptor(server.host()), dummyResource);
-            openSetup(connection, Map.of("keep_alive", largest)).embed("first");
-            connection.embed("second", Map.of("model", "m", "keep_alive", largest));
+                    new OllamaEmbeddingModelConnection(buildDescriptor(), dummyResource);
+            openSetup(connection, Map.of("keep_alive", keepAlive)).embed("first");
+            connection.embed("second", Map.of("model", "m", "keep_alive", keepAlive));
 
-            for (JsonNode request : server.requests()) {
-                assertThat(request.get("keep_alive").asText()).isEqualTo(largest + "s");
+            for (OllamaEmbedRequest request : capturedRequests(clients, 2)) {
+                assertThat(request.getKeepAlive()).isEqualTo(keepAlive + "s");
             }
-            assertThat(server.requests()).hasSize(2);
         }
     }
 
-    /** A per-call option value Jackson cannot serialize. */
-    public static final class Unserializable {
-        public String getValue() {
-            throw new IllegalStateException("not serializable");
-        }
+    static Stream<Object> keepAlivesBeyondLimit() {
+        return Stream.of(9_223_372_037L, 1e10, Long.MAX_VALUE, BigInteger.TWO.pow(1023));
     }
 
-    @Test
-    @DisplayName("an option Jackson cannot serialize fails before pulling the model")
-    void testUnserializableOptionFailsBeforePull() throws Exception {
-        try (FakeOllamaServer server = new FakeOllamaServer(EMBED_BODY);
-                MockedConstruction<Ollama> clients = mockConstruction(Ollama.class)) {
+    @ParameterizedTest
+    @MethodSource("keepAlivesBeyondLimit")
+    @DisplayName("a numeric keep_alive beyond Ollama's duration limit fails before pullModel")
+    void testKeepAliveBeyondLimitRejected(Object keepAlive) throws Exception {
+        String message = "keep_alive: expected at most 9223372036 seconds in absolute value";
+        try (MockedConstruction<Ollama> clients = mockConstruction(Ollama.class)) {
             OllamaEmbeddingModelConnection connection =
-                    new OllamaEmbeddingModelConnection(
-                            buildDescriptor(server.host()), dummyResource);
+                    new OllamaEmbeddingModelConnection(buildDescriptor(), dummyResource);
+            assertThatThrownBy(() -> openSetup(connection, Map.of("keep_alive", keepAlive)))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageStartingWith(message);
+            OllamaEmbeddingModelSetup setup = openSetup(connection, Map.of());
+            assertThatThrownBy(() -> setup.embed("one", Map.of("keep_alive", keepAlive)))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageStartingWith(message);
             assertThatThrownBy(
                             () ->
                                     connection.embed(
-                                            "first",
-                                            Map.of("model", "m", "bad", new Unserializable())))
-                    .isInstanceOf(RuntimeException.class)
-                    .hasMessage("Error generating embeddings for texts")
-                    .hasCauseInstanceOf(JsonProcessingException.class);
+                                            "one", Map.of("model", "m", "keep_alive", keepAlive)))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageStartingWith(message);
             verify(clients.constructed().get(0), never()).pullModel(any());
-            assertThat(server.requests()).isEmpty();
         }
     }
 }

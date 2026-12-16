@@ -39,8 +39,9 @@ import static org.apache.flink.agents.integrations.embeddingmodels.ollama.Ollama
  *   <li><b>truncate</b> (optional): whether Ollama truncates inputs that exceed the model's context
  *       length; if false, such inputs fail (default: true)
  *   <li><b>keep_alive</b> (optional): how long the model stays loaded after a request, as an Ollama
- *       duration string such as {@code "5m"} or {@code "-1m"} or a finite number of seconds; blank
- *       strings are rejected and omitted or null uses the Ollama server default
+ *       duration string such as {@code "5m"} or {@code "-1m"} or a number of seconds with an
+ *       absolute value of at most 9223372036; blank strings are rejected and omitted or null uses
+ *       the Ollama server default
  *   <li><b>additional_kwargs</b> (optional): additional Ollama parameters sent with each request,
  *       such as {@code num_ctx}; entries named {@code model}, {@code truncate}, or {@code
  *       keep_alive} override the named parameters (default: empty)

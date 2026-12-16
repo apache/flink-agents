@@ -24,8 +24,6 @@ import org.apache.flink.agents.api.configuration.ResourceOption;
 import org.apache.flink.agents.api.embedding.model.BaseEmbeddingModelSetupConfiguration;
 import org.apache.flink.agents.api.resource.ResourceName;
 
-import javax.annotation.Nullable;
-
 import java.math.BigDecimal;
 import java.util.HashMap;
 import java.util.List;
@@ -108,11 +106,14 @@ public final class OllamaEmbeddingSetupConfiguration extends BaseEmbeddingModelS
         return parameters;
     }
 
+    /** Largest numeric keep_alive magnitude: Ollama's Go duration is int64 nanoseconds. */
+    static final long MAX_KEEP_ALIVE_SECONDS = 9_223_372_036L;
+
     /**
      * Checks that a keep_alive value is null, a non-blank duration string, or a finite number of
-     * seconds.
+     * seconds whose absolute value is at most {@value #MAX_KEEP_ALIVE_SECONDS}.
      */
-    static void validateKeepAlive(@Nullable Object keepAlive) {
+    static void validateKeepAlive(Object keepAlive) {
         if (keepAlive == null) {
             return;
         }
@@ -128,11 +129,23 @@ public final class OllamaEmbeddingSetupConfiguration extends BaseEmbeddingModelS
             throw new IllegalArgumentException(
                     KEEP_ALIVE.getKey() + ": expected a duration string or number of seconds");
         }
+        if (new BigDecimal(keepAlive.toString())
+                        .abs()
+                        .compareTo(BigDecimal.valueOf(MAX_KEEP_ALIVE_SECONDS))
+                > 0) {
+            throw new IllegalArgumentException(
+                    KEEP_ALIVE.getKey()
+                            + ": expected at most "
+                            + MAX_KEEP_ALIVE_SECONDS
+                            + " seconds in absolute value, got "
+                            + keepAlive);
+        }
     }
 
-    /** Converts a validated keep_alive value to the duration string Ollama expects. */
-    @Nullable
-    static String toDuration(@Nullable Object keepAlive) {
+    /**
+     * Converts a validated keep_alive value to the duration string Ollama expects; null stays null.
+     */
+    static String toDuration(Object keepAlive) {
         validateKeepAlive(keepAlive);
         if (keepAlive instanceof Number) {
             return new BigDecimal(keepAlive.toString()).stripTrailingZeros().toPlainString() + "s";

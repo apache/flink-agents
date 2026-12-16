@@ -247,7 +247,7 @@ Ollama provides local embedding models that run on your machine, offering privac
 
 | Parameter         | Type  | Default  | Description                                                                         |
 |-------------------|-------|----------|-------------------------------------------------------------------------------------|
-| `host`            | str   | Required | URL of the Ollama server, such as `"http://localhost:11434"`. It needs a lowercase `http://` or `https://` scheme; a host name, optionally ending in a dot, of dot-separated labels of letters, digits and inner hyphens (no underscores; not only digits and dots; not a `0x` hexadecimal number; with several labels the last one starts with a letter), an IPv4 address, or a bracketed IPv6 address without a zone id; an optional port from 1 to 65535; and an optional path, which may end with one `/`, without empty, `.` or `..` segments. It must be ASCII and may not contain whitespace, `@`, a query or a fragment; path characters must be URL path characters or `%XX` escapes |
+| `host`            | str   | Required | URL of the Ollama server, such as `http://localhost:11434`. Passed to the `ollama` client without validation; an invalid URL fails, or may be normalized by the client, when the first request is made. Must not contain credentials or other sensitive information, because it may appear in logs and error messages |
 | `timeout`         | float | `60.0`   | Request timeout in seconds; must be greater than 0 and at most 86400 (one day)     |
 
 {{< /tab >}}
@@ -256,8 +256,9 @@ Ollama provides local embedding models that run on your machine, offering privac
 
 | Parameter         | Type   | Default  | Description                                                                         |
 |-------------------|--------|----------|-------------------------------------------------------------------------------------|
-| `host`            | String | Required | URL of the Ollama server, such as `"http://localhost:11434"`. It needs a lowercase `http://` or `https://` scheme; a host name, optionally ending in a dot, of dot-separated labels of letters, digits and inner hyphens (no underscores; not only digits and dots; not a `0x` hexadecimal number; with several labels the last one starts with a letter), an IPv4 address, or a bracketed IPv6 address without a zone id; an optional port from 1 to 65535; and an optional path, which may end with one `/`, without empty, `.` or `..` segments. It must be ASCII and may not contain whitespace, `@`, a query or a fragment; path characters must be URL path characters or `%XX` escapes |
-| `timeout`         | long   | `60`     | Timeout in whole seconds for each request to the Ollama server, including pulling the model; must be greater than 0 and at most 86400 (one day) |
+| `host`            | String | Required | URL of the Ollama server, such as `http://localhost:11434`. Passed to the ollama4j client without validation; an invalid URL fails, or may be normalized by the client, when the first request is made. Must not contain credentials or other sensitive information, because it may appear in logs and error messages |
+
+The Java connection has no `timeout` parameter: Java embedding requests have no client-side time limit, because ollama4j does not apply a timeout to them. Passing `timeout` is rejected as an unknown parameter.
 
 {{< /tab >}}
 
@@ -276,7 +277,7 @@ Unknown parameters are rejected when the connection is created.
 | `connection`        | str  | Required             | Registered connection Resource name; must not be blank |
 | `model`             | str  | `"nomic-embed-text"` | Embedding model name; omitted or `None` uses this setup default |
 | `truncate`          | bool | `True`               | Whether Ollama truncates inputs that exceed the model's context length; if `False`, such inputs fail |
-| `keep_alive`        | str / float | None          | How long the model stays loaded after a request: an Ollama duration such as `"5m"` or `"-1m"`, or a finite number of seconds; omitted or `None` uses the Ollama server's default (5 minutes unless `OLLAMA_KEEP_ALIVE` is set). Blank strings are rejected |
+| `keep_alive`        | str / float | None          | How long the model stays loaded after a request: an Ollama duration such as `"5m"` or `"-1m"`, or a number of seconds with an absolute value of at most 9223372036 (the largest duration Ollama accepts); omitted or `None` uses the Ollama server's default (5 minutes unless `OLLAMA_KEEP_ALIVE` is set). Blank strings are rejected |
 | `additional_kwargs` | dict | `{}`                 | Additional Ollama parameters sent with each request, such as `num_ctx`; entries named `model`, `truncate`, or `keep_alive` override the named parameters. Keys must be strings; `None` is rejected |
 
 {{< /tab >}}
@@ -288,7 +289,7 @@ Unknown parameters are rejected when the connection is created.
 | `connection`        | String  | Required             | Registered connection Resource name; must not be blank |
 | `model`             | String  | `"nomic-embed-text"` | Embedding model name; omitted or null uses this setup default |
 | `truncate`          | boolean | `true`               | Whether Ollama truncates inputs that exceed the model's context length; if `false`, such inputs fail |
-| `keep_alive`        | String / Number | None         | How long the model stays loaded after a request: an Ollama duration such as `"5m"` or `"-1m"`, or a finite number of seconds, sent as a duration such as `"300s"`; omitted or null uses the Ollama server's default (5 minutes unless `OLLAMA_KEEP_ALIVE` is set). Blank strings are rejected |
+| `keep_alive`        | String / Number | None         | How long the model stays loaded after a request: an Ollama duration such as `"5m"` or `"-1m"`, or a number of seconds with an absolute value of at most 9223372036 (the largest duration Ollama accepts), sent as a duration such as `"300s"`; omitted or null uses the Ollama server's default (5 minutes unless `OLLAMA_KEEP_ALIVE` is set). Blank strings are rejected |
 | `additional_kwargs` | Map     | `{}`                 | Additional Ollama parameters sent with each request, such as `num_ctx`; entries named `model`, `truncate`, or `keep_alive` override the named parameters. Keys must be strings; null is rejected |
 
 {{< /tab >}}
@@ -338,7 +339,6 @@ public class MyAgent extends Agent {
         return ResourceDescriptor.Builder.newBuilder(
                         ResourceName.EmbeddingModel.OLLAMA_CONNECTION)
                 .addInitialArgument("host", "http://localhost:11434")
-                .addInitialArgument("timeout", 60)
                 .build();
     }
 

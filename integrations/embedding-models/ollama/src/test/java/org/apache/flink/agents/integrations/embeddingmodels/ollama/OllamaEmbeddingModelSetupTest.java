@@ -136,15 +136,27 @@ class OllamaEmbeddingModelSetupTest {
                 .containsEntry("keep_alive", 300);
     }
 
-    @Test
-    @DisplayName("the largest integer that fits in a double is accepted as keep_alive")
-    void testSetupLargestFiniteKeepAlive() {
-        BigInteger largest =
-                BigInteger.TWO.pow(1024).subtract(BigInteger.TWO.pow(970)).subtract(BigInteger.ONE);
+    @ParameterizedTest
+    @ValueSource(longs = {9_223_372_036L, -9_223_372_036L})
+    @DisplayName("a numeric keep_alive at Ollama's duration limit is accepted")
+    void testSetupKeepAliveAtLimit(long keepAlive) {
         ResourceDescriptor desc =
-                descriptorBuilder().addInitialArgument("keep_alive", largest).build();
+                descriptorBuilder().addInitialArgument("keep_alive", keepAlive).build();
         assertThat(new OllamaEmbeddingModelSetup(desc, NOOP).getParameters())
-                .containsEntry("keep_alive", largest);
+                .containsEntry("keep_alive", keepAlive);
+    }
+
+    @ParameterizedTest
+    @ValueSource(longs = {9_223_372_037L, -9_223_372_037L, Long.MAX_VALUE})
+    @DisplayName("a numeric keep_alive beyond Ollama's duration limit is rejected")
+    void testSetupKeepAliveBeyondLimitRejected(long keepAlive) {
+        ResourceDescriptor desc =
+                descriptorBuilder().addInitialArgument("keep_alive", keepAlive).build();
+        assertThatThrownBy(() -> new OllamaEmbeddingModelSetup(desc, NOOP))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage(
+                        "keep_alive: expected at most 9223372036 seconds in absolute value, got "
+                                + keepAlive);
     }
 
     @Test

@@ -75,7 +75,6 @@ public class VectorStoreCrossLanguageAgent extends Agent {
             return ResourceDescriptor.Builder.newBuilder(
                             ResourceName.EmbeddingModel.OLLAMA_CONNECTION)
                     .addInitialArgument("host", "http://localhost:11434")
-                    .addInitialArgument("timeout", 60)
                     .build();
         }
     }

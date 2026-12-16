@@ -47,13 +47,23 @@ def assert_resource_options_match_java(
     java_class: Any,
     jvm: Any,
     differences: dict[str, dict[str, tuple[Any, Any]]],
+    python_only: frozenset[str] = frozenset(),
 ) -> None:
-    """Compare all declarations, pinning both sides of intentional differences."""
+    """Compare all declarations, pinning both sides of intentional differences.
+
+    Options named in ``python_only`` are declared only in Python and skipped.
+    """
     python_options = collect_python_config_options(python_class)
     java_options = collect_java_config_options(java_class, jvm)
-    assert python_options.keys() == java_options.keys(), python_class.__name__
+    assert python_only <= python_options.keys(), python_class.__name__
+    assert python_only.isdisjoint(java_options.keys()), python_class.__name__
+    assert python_options.keys() - python_only == java_options.keys(), (
+        python_class.__name__
+    )
     assert differences.keys() <= python_options.keys(), python_class.__name__
     for name, option in python_options.items():
+        if name in python_only:
+            continue
         assert isinstance(option, ResourceOption), name
         java_option = java_options[name]
         assert java_option.getClass().getName() == (
@@ -143,27 +153,19 @@ def _assert_ollama_embedding_options_match_java(class_loader: Any, jvm: Any) -> 
         jvm,
         {},
     )
-    for python_configuration, resource_name, java_resource_name, differences in (
+    # The Java connection has no timeout: ollama4j does not bound embedding requests.
+    for python_configuration, resource_name, java_resource_name, python_only in (
         (
             OllamaEmbeddingConnectionConfiguration,
             ResourceName.EmbeddingModel.OLLAMA_CONNECTION,
             ResourceName.EmbeddingModel.Java.OLLAMA_CONNECTION,
-            {
-                "TIMEOUT": {
-                    "config_type": (float, int),
-                    "default": (60.0, 60),
-                    "constraint": (
-                        NumericRange.open_closed(0.0, 86_400.0),
-                        NumericRange.open_closed(0, 86_400),
-                    ),
-                },
-            },
+            frozenset({"TIMEOUT"}),
         ),
         (
             OllamaEmbeddingSetupConfiguration,
             ResourceName.EmbeddingModel.OLLAMA_SETUP,
             ResourceName.EmbeddingModel.Java.OLLAMA_SETUP,
-            {},
+            frozenset(),
         ),
     ):
         java_configuration = class_loader.loadClass(
@@ -175,7 +177,11 @@ def _assert_ollama_embedding_options_match_java(class_loader: Any, jvm: Any) -> 
             == java_resource_name
         )
         assert_resource_options_match_java(
-            python_configuration, java_configuration, jvm, differences
+            python_configuration,
+            java_configuration,
+            jvm,
+            {},
+            python_only=python_only,
         )
 
 
