@@ -283,8 +283,8 @@ The `API stability markers` CI job checks the declarations that `API.md` covers,
 once per run rather than in the OS and version matrices:
 
 - Every public Java type under `org.apache.flink.agents.api`, and every public
-  Python class and module-level function under `flink_agents.api`, resolves a
-  classification from its own marker or the nearest enclosing type's. Members
+  Python class, module-level function and type alias under `flink_agents.api`,
+  resolves a classification from its own marker or the nearest enclosing type's. Members
   use their type's classification unless they carry their own marker.
 - Markers carry valid metadata: at most one classification per declaration,
   `since` as a release version such as `1.0.0`, `Experimental` with either

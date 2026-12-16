@@ -67,6 +67,24 @@ class _ModuleScan:
     problems: List[str] = field(default_factory=list)
 
 
+_BUILTIN_TYPES = frozenset(
+    [
+        "bool",
+        "bytes",
+        "dict",
+        "float",
+        "frozenset",
+        "int",
+        "list",
+        "object",
+        "set",
+        "str",
+        "tuple",
+        "type",
+    ]
+)
+
+
 def _load_versions() -> Dict[str, str]:
     """The release constants in api_versions.py, such as ``V1_0_0 = "1.0.0"``."""
     path = _API_ROOT / "api_versions.py"
@@ -187,6 +205,57 @@ def _annotated_markers(names: _StabilityNames, node: ast.AnnAssign) -> List[_Mar
     return markers
 
 
+def _is_type(node: ast.expr | None) -> bool:
+    """Whether an expression reads as a type: ``Annotated[...]`` or ``A | B``."""
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
+        return all(_is_type(side) for side in (node.left, node.right))
+    if isinstance(node, ast.Subscript):
+        node = node.value
+        name = node.attr if isinstance(node, ast.Attribute) else getattr(node, "id", "")
+    elif isinstance(node, ast.Name):
+        name = node.id
+    else:
+        return isinstance(node, ast.Constant) and node.value is None
+    # CapWords or a builtin type; an upper-case name is a constant.
+    return name in _BUILTIN_TYPES or (name[:1].isupper() and not name.isupper())
+
+
+def _type_alias(node: ast.AST) -> Tuple[str, ast.expr] | None:
+    """The name and value of ``X = <type>`` or ``X: TypeAlias = <type>``, if any."""
+    if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+        annotation = node.annotation
+        kind = getattr(annotation, "attr", None) or getattr(annotation, "id", None)
+        if kind == "TypeAlias" and node.value is not None:
+            return node.target.id, node.value
+    if (
+        isinstance(node, ast.Assign)
+        and len(node.targets) == 1
+        and isinstance(node.targets[0], ast.Name)
+        and isinstance(node.value, ast.Subscript | ast.BinOp)
+        and _is_type(node.value)
+    ):
+        return node.targets[0].id, node.value
+    return None
+
+
+def _alias_markers(names: _StabilityNames, value: ast.expr) -> List[_Marker]:
+    """Markers on the alias itself, not those of the types it is built from."""
+    if not (
+        isinstance(value, ast.Subscript)
+        and (getattr(value.value, "attr", None) or getattr(value.value, "id", None))
+        == "Annotated"
+        and isinstance(value.slice, ast.Tuple)
+    ):
+        return []
+    markers = []
+    for metadata in value.slice.elts[1:]:
+        if isinstance(metadata, ast.Call) and names.resolve(metadata.func) in _METADATA:
+            marker = _marker_from_call(names, metadata)
+            if marker is not None:
+                markers.append(marker)
+    return markers
+
+
 def _problems(name: str, markers: List[_Marker]) -> List[str]:
     problems = []
     if sum(m.kind in _CLASSIFICATIONS for m in markers) > 1:
@@ -244,6 +313,16 @@ def scan_source(source: str, module: str, *, is_package: bool = False) -> _Modul
         node: ast.AST, qualname: str, inherited: str | None, *, top_level: bool
     ) -> None:
         for child in ast.iter_child_nodes(node):
+            alias = _type_alias(child) if top_level else None
+            if alias is not None:
+                name, markers = (
+                    f"{qualname}.{alias[0]}",
+                    _alias_markers(names, alias[1]),
+                )
+                scan.problems.extend(_problems(name, markers))
+                if is_public(alias[0], top_level=True) and not _classification(markers):
+                    scan.unmarked.append(name)
+                continue
             if isinstance(child, ast.AnnAssign):
                 markers = _annotated_markers(names, child)
                 target = getattr(child.target, "id", "<target>")
@@ -361,6 +440,34 @@ class Broken:
         "@stable(since=V9_9_9)\nclass C:\n    pass\n",
         "flink_agents.api.sample",
     )
+    # Type aliases: the marker must be the alias's own, and a field that uses a marked
+    # alias does not need or repeat it.
+    aliases = scan_source(
+        "import re\n"
+        "from typing import Annotated, Literal, TypeAlias\n"
+        "from flink_agents.api.stability import Experimental, Stable, stable\n\n"
+        "Marked = Annotated[int | str, object(), Stable(since='1.0.0')]\n"
+        "Nested = Annotated[Annotated[int, Stable(since='1.0.0')] | str, object()]\n"
+        "Union = int | None\n"
+        "Language = Literal['python', 'java']\n"
+        "Explicit: TypeAlias = 'int'\n"
+        "Invalid = Annotated[int, Experimental()]\n"
+        "_Private = Annotated[int, object()]\n"
+        "FLAGS = re.IGNORECASE | re.ASCII\n"
+        "ENTRY = FLAGS[0]\n\n"
+        "@stable(since='1.0.0')\nclass A:\n    field: Marked = 1\n",
+        "flink_agents.api.sample",
+    )
+    assert aliases.unmarked == [
+        "flink_agents.api.sample.Nested",
+        "flink_agents.api.sample.Union",
+        "flink_agents.api.sample.Language",
+        "flink_agents.api.sample.Explicit",
+    ]
+    assert aliases.problems == [
+        "flink_agents.api.sample.Invalid: experimental needs since as a release version"
+        " such as 1.0.0, or in_progress=True",
+    ]
     assert _VERSIONS.get("V1_0_0") == "1.0.0"
     assert constants.unmarked == []
     assert constants.problems == [
