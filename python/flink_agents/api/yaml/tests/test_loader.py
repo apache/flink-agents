@@ -250,6 +250,67 @@ def test_loader_resolves_exact_event_aliases(tmp_path: Path) -> None:
     ]
 
 
+def test_action_config_keeps_keys_named_like_add_action_parameters(
+    tmp_path: Path,
+) -> None:
+    action = (
+        f"function: {_TARGETS_MODULE}:increment, trigger_conditions: [input], "
+        "config: {self: s, name: n, trigger_conditions: t, func: f, other: o}"
+    )
+    path = tmp_path / "config_keys.yaml"
+    path.write_text(
+        "agents:\n"
+        "  - name: a\n"
+        "    actions:\n"
+        f"      - {{name: inline, {action}}}\n"
+        "      - shared\n"
+        "actions:\n"
+        f"  - {{name: shared, {action}}}\n"
+    )
+    env = _registration_env()
+
+    load_yaml(env, path)
+
+    actions = env._agents["a"].actions
+    expected = {
+        "self": "s",
+        "name": "n",
+        "trigger_conditions": "t",
+        "func": "f",
+        "other": "o",
+    }
+    assert actions["inline"][2] == expected
+    assert actions["shared"][2] == expected
+
+
+@pytest.mark.parametrize("language", ["python", "java"])
+def test_descriptor_keeps_keys_named_like_constructor_parameters(
+    tmp_path: Path, language: str
+) -> None:
+    path = tmp_path / "descriptor_keys.yaml"
+    path.write_text(
+        "chat_model_setups:\n"
+        "  - name: custom\n"
+        "    clazz: example.Custom\n"
+        f"    type: {language}\n"
+        "    language: en\n"
+        "    arguments: {a: b}\n"
+        "    target_module: m\n"
+        "    target_clazz: c\n"
+    )
+
+    _, shared_resources, _ = build_agents(path)
+
+    descriptor = shared_resources[ResourceType.CHAT_MODEL]["custom"]
+    assert descriptor.language == language
+    assert descriptor.arguments == {
+        "language": "en",
+        "arguments": {"a": "b"},
+        "target_module": "m",
+        "target_clazz": "c",
+    }
+
+
 def test_build_agents_resolves_event_alias_and_clazz_alias() -> None:
     agents, _, _ = build_agents(_FIXTURES / "with_descriptors.yaml")
     agent = agents["chat_agent"]
