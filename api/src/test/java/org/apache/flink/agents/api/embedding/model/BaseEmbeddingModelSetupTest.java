@@ -18,7 +18,9 @@
 
 package org.apache.flink.agents.api.embedding.model;
 
+import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
+import org.apache.flink.agents.api.resource.ResourceType;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -33,6 +35,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 
 /** Tests for how {@link BaseEmbeddingModelSetup} parses its common arguments. */
 class BaseEmbeddingModelSetupTest {
@@ -66,10 +70,14 @@ class BaseEmbeddingModelSetupTest {
 
     @Test
     @DisplayName("A descriptor setup keeps provider arguments for the provider constructor")
-    void testDescriptorSetupIgnoresProviderArguments() {
-        TestSetup setup = new TestSetup(Map.of("connection", "conn", "provider_option", 1));
+    void testDescriptorSetupIgnoresProviderArguments() throws Exception {
+        ResourceContext context = mock(ResourceContext.class);
+        TestSetup setup =
+                new TestSetup(Map.of("connection", "conn", "provider_option", 1), context);
 
-        assertEquals("conn", setup.connectionName);
+        setup.open();
+
+        verify(context).getResource("conn", ResourceType.EMBEDDING_MODEL_CONNECTION);
     }
 
     @ParameterizedTest
@@ -130,7 +138,11 @@ class BaseEmbeddingModelSetupTest {
 
     private static class TestSetup extends BaseEmbeddingModelSetup {
         TestSetup(Map<String, Object> arguments) {
-            super(new ResourceDescriptor(TestSetup.class.getName(), arguments), null);
+            this(arguments, null);
+        }
+
+        TestSetup(Map<String, Object> arguments, ResourceContext context) {
+            super(new ResourceDescriptor(TestSetup.class.getName(), arguments), context);
         }
 
         @Override

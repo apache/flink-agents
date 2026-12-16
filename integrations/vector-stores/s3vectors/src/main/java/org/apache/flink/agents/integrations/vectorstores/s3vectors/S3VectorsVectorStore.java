@@ -19,7 +19,6 @@
 package org.apache.flink.agents.integrations.vectorstores.s3vectors;
 
 import org.apache.flink.agents.api.RetryExecutor;
-import org.apache.flink.agents.api.chat.messages.TextBlock;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.vectorstores.BaseVectorStore;
@@ -120,33 +119,6 @@ public class S3VectorsVectorStore extends BaseVectorStore {
     @Override
     public void close() throws Exception {
         this.client.close();
-    }
-
-    /**
-     * Batch-embeds all documents in a single call, then delegates to addEmbedding.
-     *
-     * <p>TODO: This batch embedding logic is duplicated in OpenSearchVectorStore. Consider
-     * extracting to BaseVectorStore in a follow-up.
-     */
-    @Override
-    public List<String> add(
-            List<Document> documents, @Nullable String collection, Map<String, Object> extraArgs)
-            throws IOException {
-        List<TextBlock> texts = new ArrayList<>();
-        List<Integer> needsEmbedding = new ArrayList<>();
-        for (int i = 0; i < documents.size(); i++) {
-            if (documents.get(i).getEmbedding() == null) {
-                texts.add(new TextBlock(documents.get(i).getContent()));
-                needsEmbedding.add(i);
-            }
-        }
-        if (!texts.isEmpty()) {
-            List<float[]> embeddings = this.embeddingModel.embed(texts).getEmbeddings();
-            for (int j = 0; j < needsEmbedding.size(); j++) {
-                documents.get(needsEmbedding.get(j)).setEmbedding(embeddings.get(j));
-            }
-        }
-        return this.addEmbedding(documents, collection, extraArgs);
     }
 
     @Override

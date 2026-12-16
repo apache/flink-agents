@@ -94,17 +94,10 @@ public class PythonVectorStore extends BaseVectorStore implements PythonResource
         if (ids != null && ids.isEmpty()) {
             return List.of();
         }
-        Map<String, Object> kwargs = new HashMap<>(extraArgs);
-        if (ids != null) {
-            kwargs.put("ids", ids);
-        }
-        if (collection != null) {
-            kwargs.put("collection_name", collection);
-        }
-        if (filters != null) {
-            kwargs.put("filters", filters);
-        }
-        if (limit != null) {
+        Map<String, Object> kwargs = documentArgs(ids, collection, filters, extraArgs);
+        if (kwargs.get("ids") != null) {
+            kwargs.remove("limit");
+        } else if (limit != null) {
             kwargs.put("limit", limit);
         }
 
@@ -124,6 +117,15 @@ public class PythonVectorStore extends BaseVectorStore implements PythonResource
         if (ids != null && ids.isEmpty()) {
             return;
         }
+        adapter.callMethod(
+                vectorStore, "delete", documentArgs(ids, collection, filters, extraArgs));
+    }
+
+    private static Map<String, Object> documentArgs(
+            @Nullable List<String> ids,
+            @Nullable String collection,
+            @Nullable Map<String, Object> filters,
+            Map<String, Object> extraArgs) {
         Map<String, Object> kwargs = new HashMap<>(extraArgs);
         if (ids != null) {
             kwargs.put("ids", ids);
@@ -131,10 +133,12 @@ public class PythonVectorStore extends BaseVectorStore implements PythonResource
         if (collection != null) {
             kwargs.put("collection_name", collection);
         }
-        if (filters != null) {
+        if (kwargs.get("ids") != null) {
+            kwargs.remove("filters");
+        } else if (filters != null) {
             kwargs.put("filters", filters);
         }
-        adapter.callMethod(vectorStore, "delete", kwargs);
+        return kwargs;
     }
 
     @Override

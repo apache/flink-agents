@@ -20,6 +20,8 @@ package org.apache.flink.agents.api.vectorstores;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Stable;
 
 import javax.annotation.Nullable;
 
@@ -34,6 +36,7 @@ import java.util.Objects;
  * support different content types while maintaining consistent metadata and identification
  * structure.
  */
+@Stable(since = ApiVersions.V1_0_0)
 public class Document {
 
     /** Unique identifier of the document (if available). */

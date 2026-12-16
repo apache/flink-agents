@@ -238,11 +238,8 @@ For descriptor selection, registration, and runtime requirements, see
 
 ## Custom Providers
 
-{{< hint warning >}}
-The custom provider APIs are experimental and unstable, subject to incompatible changes in future releases.
-{{< /hint >}}
-
-If you want to use embedding models not offered by the built-in providers, you can extend the base embedding classes and implement your own! The embedding system is built around two main abstract classes:
+To add an embedding provider, extend the stable `BaseEmbeddingModelConnection`
+and `BaseEmbeddingModelSetup` classes.
 
 ### BaseEmbeddingModelConnection
 
@@ -287,9 +284,9 @@ public class MyEmbeddingConnection extends BaseEmbeddingModelConnection {
 Implement the batch `embed` method and return one vector per input, in input
 order, with optional token usage. Single-input calls are supported by the base class.
 
-For a text-only provider, `EmbeddingModelUtils.requireTextInputs` extracts text and
-rejects media before any service call. A multimodal provider converts its supported
-block types directly and rejects unsupported ones.
+For text-only providers, the experimental `EmbeddingModelUtils.requireTextInputs`
+helper extracts text and rejects media before any service call. A multimodal
+provider converts its supported block types directly and rejects unsupported ones.
 {{< /tab >}}
 
 {{< /tabs >}}
