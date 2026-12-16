@@ -21,17 +21,24 @@ package org.apache.flink.agents.api.yaml.spec;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class YamlAgentsDocumentTest {
     private static final ObjectMapper M = new ObjectMapper(new YAMLFactory());
 
-    @Test
-    void singleAgentOnly() throws Exception {
-        YamlAgentsDocument doc = M.readValue("agents:\n  - name: a\n", YamlAgentsDocument.class);
+    @ParameterizedTest
+    @ValueSource(strings = {"", "hooks: null\n", "hooks: []\n"})
+    void singleAgentOnly(String hooks) throws Exception {
+        YamlAgentsDocument doc =
+                M.readValue("agents:\n  - name: a\n" + hooks, YamlAgentsDocument.class);
         assertThat(doc.getAgents()).hasSize(1);
         assertThat(doc.getActions()).isEmpty();
+        assertThat(doc.getHooks()).isEmpty();
+        assertThat(doc.getAgents().get(0).getHooks()).isEmpty();
         assertThat(doc.getChatModelConnections()).isEmpty();
     }
 
@@ -46,6 +53,15 @@ class YamlAgentsDocumentTest {
         assertThat(doc.getChatModelConnections()).hasSize(1);
         assertThat(doc.getActions()).hasSize(1);
         assertThat(doc.getActions().get(0).getName()).isEqualTo("shared_a");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"pre_hooks", "post_hooks"})
+    void sharedToolCannotBindHooks(String field) {
+        String yaml = "tools:\n  - name: search\n    " + field + ": [audit]\n";
+        assertThatThrownBy(() -> M.readValue(yaml, YamlAgentsDocument.class))
+                .hasRootCauseInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Top-level tool 'search' cannot bind hooks");
     }
 
     @Test

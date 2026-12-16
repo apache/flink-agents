@@ -25,6 +25,7 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import org.apache.flink.agents.api.yaml.Language;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -32,7 +33,7 @@ import java.util.Map;
  * {@code type} optionally pins the language. All remaining properties are captured into {@link
  * #getExtras()} and forwarded as ResourceDescriptor init args by the loader.
  */
-public final class DescriptorSpec {
+public class DescriptorSpec {
     private final String name;
     private final String clazz;
     private final Language type;
@@ -63,6 +64,20 @@ public final class DescriptorSpec {
 
     public Language getType() {
         return type;
+    }
+
+    /** Read hook bindings reserved by chat model setup declarations. */
+    public List<String> chatHooks(String field) {
+        if (!extras.containsKey(field)) {
+            return List.of();
+        }
+        Object value = extras.get(field);
+        if (!(value instanceof List)
+                || ((List<?>) value)
+                        .stream().anyMatch(v -> !(v instanceof String) || ((String) v).isBlank())) {
+            throw new IllegalArgumentException(field + " must contain non-blank hook names");
+        }
+        return List.copyOf((List<String>) value);
     }
 
     @JsonAnyGetter

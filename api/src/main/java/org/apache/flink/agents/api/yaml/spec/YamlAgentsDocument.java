@@ -21,6 +21,7 @@ package org.apache.flink.agents.api.yaml.spec;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 
 import java.util.Collections;
 import java.util.List;
@@ -30,6 +31,7 @@ import java.util.List;
 public final class YamlAgentsDocument {
     private final List<AgentSpec> agents;
     private final List<PromptSpec> prompts;
+    private final List<HookSpec> hooks;
     private final List<ToolSpec> tools;
     private final List<SkillsSpec> skills;
     private final List<ActionSpec> actions;
@@ -51,11 +53,14 @@ public final class YamlAgentsDocument {
     public YamlAgentsDocument(
             @JsonProperty("agents") List<AgentSpec> agents,
             @JsonProperty("prompts") List<PromptSpec> prompts,
+            @JsonProperty("hooks") List<HookSpec> hooks,
             @JsonProperty("tools") List<ToolSpec> tools,
             @JsonProperty("skills") List<SkillsSpec> skills,
             @JsonProperty("actions") List<ActionSpec> actions,
             @JsonProperty("chat_model_connections") List<DescriptorSpec> chatModelConnections,
-            @JsonProperty("chat_model_setups") List<DescriptorSpec> chatModelSetups,
+            @JsonProperty("chat_model_setups")
+                    @JsonDeserialize(contentAs = ChatModelSetupSpec.class)
+                    List<DescriptorSpec> chatModelSetups,
             @JsonProperty("decision_model_connections")
                     List<DescriptorSpec> decisionModelConnections,
             @JsonProperty("decision_model_setups") List<DescriptorSpec> decisionModelSetups,
@@ -71,11 +76,29 @@ public final class YamlAgentsDocument {
             @JsonProperty("subagents") List<DescriptorSpec> subagents) {
         this.agents = orEmpty(agents);
         this.prompts = orEmpty(prompts);
+        this.hooks = orEmpty(hooks);
         this.tools = orEmpty(tools);
+        for (ToolSpec tool : this.tools) {
+            if (!tool.getPreHooks().isEmpty() || !tool.getPostHooks().isEmpty()) {
+                throw new IllegalArgumentException(
+                        "Top-level tool '"
+                                + tool.getName()
+                                + "' cannot bind hooks. Declare the binding on the agent.");
+            }
+        }
         this.skills = orEmpty(skills);
         this.actions = orEmpty(actions);
         this.chatModelConnections = orEmpty(chatModelConnections);
         this.chatModelSetups = orEmpty(chatModelSetups);
+        for (DescriptorSpec setup : this.chatModelSetups) {
+            if (!setup.chatHooks("pre_hooks").isEmpty()
+                    || !setup.chatHooks("post_hooks").isEmpty()) {
+                throw new IllegalArgumentException(
+                        "Top-level model '"
+                                + setup.getName()
+                                + "' cannot bind hooks. Declare the binding on the agent.");
+            }
+        }
         this.decisionModelConnections = orEmpty(decisionModelConnections);
         this.decisionModelSetups = orEmpty(decisionModelSetups);
         this.embeddingModelConnections = orEmpty(embeddingModelConnections);
@@ -99,6 +122,10 @@ public final class YamlAgentsDocument {
 
     public List<PromptSpec> getPrompts() {
         return prompts;
+    }
+
+    public List<HookSpec> getHooks() {
+        return hooks;
     }
 
     public List<ToolSpec> getTools() {

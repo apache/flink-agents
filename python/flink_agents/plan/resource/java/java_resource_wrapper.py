@@ -25,6 +25,7 @@ from flink_agents.api.chat_message import ChatMessage, MessageRole
 from flink_agents.api.prompts.prompt import Prompt
 from flink_agents.api.resource import Resource, ResourceType
 from flink_agents.api.resource_context import ResourceContext
+from flink_agents.api.tools import ToolExecutionMetadataProvider, ToolResponse
 from flink_agents.api.tools.tool import Tool, ToolMetadata, ToolType
 from flink_agents.plan.resource.java.java_resource_adapter import JavaResourceAdapter
 
@@ -55,6 +56,29 @@ class JavaTool(Tool):
     def call(self, *args: Any, **kwargs: Any) -> Any:
         err_msg = "Java tool is defined in Java and needs to be executed through the Java runtime."
         raise NotImplementedError(err_msg)
+
+
+class JavaHookedMCPTool(JavaTool, ToolExecutionMetadataProvider):
+    """Python proxy for an MCP tool wrapped by Java's HookedTool."""
+
+    handle: Any = Field(exclude=True)
+    execution_metadata: dict[str, Any] = Field(exclude=True)
+
+    @classmethod
+    @override
+    def tool_type(cls) -> ToolType:
+        return ToolType.MCP
+
+    @override
+    def call(self, *args: Any, **kwargs: Any) -> ToolResponse:
+        arguments = kwargs if kwargs else (args[0] if args else {})
+        return ToolResponse.model_validate(self.handle.call(arguments))
+
+    @override
+    def get_tool_execution_metadata(
+        self, parameters: Mapping[str, Any]
+    ) -> Mapping[str, Any]:
+        return dict(self.execution_metadata)
 
 
 class JavaPrompt(Prompt):

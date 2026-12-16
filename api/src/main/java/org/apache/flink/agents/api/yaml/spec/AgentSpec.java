@@ -21,6 +21,7 @@ package org.apache.flink.agents.api.yaml.spec;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 
 import java.util.Collections;
 import java.util.List;
@@ -31,6 +32,7 @@ public final class AgentSpec {
     private final String name;
     private final String description;
     private final List<PromptSpec> prompts;
+    private final List<HookSpec> hooks;
     private final List<ToolSpec> tools;
     private final List<SkillsSpec> skills;
     private final List<AgentActionRef> actions;
@@ -53,11 +55,14 @@ public final class AgentSpec {
             @JsonProperty(value = "name", required = true) String name,
             @JsonProperty("description") String description,
             @JsonProperty("prompts") List<PromptSpec> prompts,
+            @JsonProperty("hooks") List<HookSpec> hooks,
             @JsonProperty("tools") List<ToolSpec> tools,
             @JsonProperty("skills") List<SkillsSpec> skills,
             @JsonProperty("actions") List<AgentActionRef> actions,
             @JsonProperty("chat_model_connections") List<DescriptorSpec> chatModelConnections,
-            @JsonProperty("chat_model_setups") List<DescriptorSpec> chatModelSetups,
+            @JsonProperty("chat_model_setups")
+                    @JsonDeserialize(contentAs = ChatModelSetupSpec.class)
+                    List<DescriptorSpec> chatModelSetups,
             @JsonProperty("decision_model_connections")
                     List<DescriptorSpec> decisionModelConnections,
             @JsonProperty("decision_model_setups") List<DescriptorSpec> decisionModelSetups,
@@ -74,6 +79,7 @@ public final class AgentSpec {
         this.name = name;
         this.description = description;
         this.prompts = orEmpty(prompts);
+        this.hooks = orEmpty(hooks);
         this.tools = orEmpty(tools);
         this.skills = orEmpty(skills);
         this.actions = orEmpty(actions);
@@ -106,6 +112,10 @@ public final class AgentSpec {
 
     public List<PromptSpec> getPrompts() {
         return prompts;
+    }
+
+    public List<HookSpec> getHooks() {
+        return hooks;
     }
 
     public List<ToolSpec> getTools() {

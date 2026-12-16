@@ -226,6 +226,9 @@ class JavaResourceProvider(ResourceProvider):
                 self.descriptor, resource_context
             )
         j_resource = self._j_resource_adapter.getResource(self.name, self.type.value)
+        if self.type == ResourceType.CHAT_MODEL:
+            # The Python cache assembles its own chain around the Java-owned setup.
+            j_resource = self._j_resource_adapter.unwrapChatModel(j_resource)
 
         class_path = JAVA_RESOURCE_MAPPING.get(self.type)
         if not class_path:
@@ -233,7 +236,9 @@ class JavaResourceProvider(ResourceProvider):
             raise ValueError(err_msg)
         module_path, class_name = class_path.rsplit(".", 1)
         cls = get_resource_class(module_path, class_name)
-        kwargs = self.descriptor.arguments
+        kwargs = dict(self.descriptor.arguments)
+        if self.type == ResourceType.CHAT_MODEL:
+            kwargs["managed"] = True
 
         return cls(
             **kwargs,

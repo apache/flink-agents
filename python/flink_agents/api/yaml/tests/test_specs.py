@@ -41,6 +41,28 @@ from flink_agents.api.yaml.specs import (
 )
 
 
+def test_agent_accepts_existing_tool_spec() -> None:
+    tool = ToolSpec(name="search", function="example:search")
+    assert AgentSpec(name="agent", tools=[tool]).tools == [tool]
+
+
+@pytest.mark.parametrize("field", ["pre_hooks", "post_hooks"])
+def test_tool_bindings_are_agent_scoped(field: str) -> None:
+    tool = {"name": "search", field: ["audit"]}
+    schema = json.loads(export())
+    with pytest.raises(
+        ValidationError, match="Top-level tool 'search' cannot bind hooks"
+    ):
+        YamlAgentsDocument.model_validate({"tools": [tool]})
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate({"tools": [tool]}, schema)
+
+    document = {"agents": [{"name": "agent", "tools": [tool]}]}
+    jsonschema.validate(document, schema)
+    agent = YamlAgentsDocument.model_validate(document).agents[0]
+    assert getattr(agent.tools[0], field) == ["audit"]
+
+
 def test_descriptor_spec_requires_name_and_clazz() -> None:
     with pytest.raises(ValidationError):
         DescriptorSpec.model_validate({"clazz": "x.Y"})
@@ -524,6 +546,26 @@ def test_action_spec_rejects_parameter_types() -> None:
                 "parameter_types": ["x.Y"],
             }
         )
+
+
+@pytest.mark.parametrize(
+    ("fields", "valid"),
+    [
+        ({}, True),
+        ({"type": "java"}, True),
+        ({"type": "java", "parameter_types": None}, True),
+        ({"type": "python", "parameter_types": None}, True),
+        ({"type": "java", "parameter_types": ["pkg.Context"]}, True),
+        ({"type": "java", "parameter_types": []}, False),
+        ({"type": "java", "parameter_types": ["pkg.A", "pkg.B"]}, False),
+        ({"type": "python", "parameter_types": ["pkg.Context"]}, False),
+        ({"parameter_types": ["pkg.Context"]}, False),
+    ],
+)
+def test_hook_parameter_types_schema(fields: dict, valid: bool) -> None:
+    document = {"hooks": [{"name": "check", "function": "pkg:check", **fields}]}
+    validator = jsonschema.Draft202012Validator(json.loads(export()))
+    assert validator.is_valid(document) == valid
 
 
 def test_tool_spec_accepts_parameter_types() -> None:

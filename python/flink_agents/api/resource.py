@@ -24,7 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
 from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.resource_context import ResourceContext
-from flink_agents.api.stability import Stable
+from flink_agents.api.stability import Experimental, Stable
 
 if TYPE_CHECKING:
     from flink_agents.api.metric_group import MetricGroup
@@ -42,6 +42,7 @@ class ResourceType(Enum):
     CHAT_MODEL_CONNECTION = "chat_model_connection"
     DECISION_MODEL = "decision_model"
     DECISION_MODEL_CONNECTION = "decision_model_connection"
+    HOOK: Annotated[str, Experimental(since=V1_0_0)] = "hook"
     TOOL = "tool"
     EMBEDDING_MODEL = "embedding_model"
     EMBEDDING_MODEL_CONNECTION = "embedding_model_connection"

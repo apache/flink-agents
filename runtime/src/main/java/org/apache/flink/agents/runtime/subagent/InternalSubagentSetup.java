@@ -199,11 +199,14 @@ public class InternalSubagentSetup extends SubagentSetup {
                     ResourceCache cache =
                             new ResourceCache(
                                     plan.getResourceProviders(),
+                                    plan.getHookBindings(),
                                     userCodeClassLoader,
                                     rootResourceCache,
                                     planJson);
                     try {
+                        cache.validateChatHookTargets();
                         cache.discoverMCPResources();
+                        cache.validateToolHookTargets();
                         return cache;
                     } catch (Exception failure) {
                         try {

@@ -377,6 +377,69 @@ The built-in `tool_call_action` resolves injection before invoking a function to
 This resolution is part of the built-in tool-call flow. When calling a function
 tool directly, supply its required arguments yourself.
 
+## Tool call hooks
+
+Bind named hook resources to a tool to inspect or change individual calls.
+In an agent declaration, use `@tool(pre_hooks=[...], post_hooks=[...])` in
+Python or `@Tool(preHooks = {...}, postHooks = {...})` in Java.
+A tool hook takes one context and returns the same declared type. Use
+`ToolHookContext` for tool-specific hooks or `HookContext` for generic hooks.
+In Java, declare hook methods as `public static` in a public class.
+
+Bindings use the registered resource name; the hook context reports the tool's
+own name, or `null`/`None` if it has none.
+
+Tools currently support only `ToolHookPoint.PRE_CALL` and
+`ToolHookPoint.POST_CALL`.
+
+{{< tabs "Bind Tool Hooks" >}}
+{{< tab "Python" >}}
+```python
+from flink_agents.api.hooks import ToolHookPoint
+from flink_agents.api.resource import ResourceType
+
+agent.add_hooks(
+    ResourceType.TOOL, "search", hook_point=ToolHookPoint.PRE_CALL, hooks=["check"]
+)
+agent.add_hooks(
+    ResourceType.TOOL, "search", hook_point=ToolHookPoint.POST_CALL, hooks=["record"]
+)
+```
+{{< /tab >}}
+{{< tab "Java" >}}
+```java
+import org.apache.flink.agents.api.hooks.ToolHookPoint;
+import org.apache.flink.agents.api.resource.ResourceType;
+
+import java.util.List;
+
+agent.addHooks(ResourceType.TOOL, "search", ToolHookPoint.PRE_CALL, List.of("check"));
+agent.addHooks(ResourceType.TOOL, "search", ToolHookPoint.POST_CALL, List.of("record"));
+```
+{{< /tab >}}
+{{< /tabs >}}
+
+A pre-hook receives the arguments that will be passed to the tool. It can
+replace the arguments, supply a result directly, or reject the call. The target
+tool remains fixed. A supplied result goes through the post-hooks. A rejection
+skips all remaining hooks.
+Tools with post-hooks require JSON-compatible arguments. Each post-hook receives
+a copy of the effective request. Only result updates are passed to the next hook.
+Each stage runs in binding order.
+When a child agent adds hooks to an inherited tool, the parent hooks run first
+in each stage.
+
+In both languages, the context result is a `ToolResponse`, or `null`/`None` before
+a result is available. In Python, a direct tool call preserves the tool's original
+result unless a pre-hook supplies a result or a post-hook runs. In either case,
+the final result is a `ToolResponse`.
+
+These bindings also apply to direct calls on a tool obtained from the runner
+context. For ordinary tools, replaying a completed durable call in the built-in
+tool action reuses the final result and skips the hook chain. An asynchronous
+tool manages its own durable calls, so its surrounding hooks can run again
+during recovery.
+
 ## Parallel Tool Calls
 
 A model may request several tool calls in one `ToolRequestEvent`. The built-in

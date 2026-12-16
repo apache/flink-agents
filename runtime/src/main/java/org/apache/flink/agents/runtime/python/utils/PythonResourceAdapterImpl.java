@@ -19,18 +19,24 @@ package org.apache.flink.agents.runtime.python.utils;
 
 import org.apache.flink.agents.api.chat.messages.ChatMessage;
 import org.apache.flink.agents.api.chat.messages.ChatResult;
+import org.apache.flink.agents.api.hooks.ChatHookContext;
+import org.apache.flink.agents.api.hooks.ToolHookContext;
 import org.apache.flink.agents.api.metrics.FlinkAgentsMetricGroup;
 import org.apache.flink.agents.api.prompt.Prompt;
 import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.tools.Tool;
+import org.apache.flink.agents.api.tools.ToolParameters;
 import org.apache.flink.agents.api.vectorstores.Document;
 import org.apache.flink.agents.api.vectorstores.VectorStoreQuery;
 import org.apache.flink.agents.api.vectorstores.VectorStoreQueryResult;
+import org.apache.flink.agents.plan.chat.HookedChatModelSetup;
+import org.apache.flink.agents.plan.resource.python.PythonMCPTool;
 import org.apache.flink.agents.plan.resource.python.PythonObjectScope;
 import org.apache.flink.agents.plan.resource.python.PythonResourceAdapter;
 import org.apache.flink.agents.plan.resource.python.PythonResourceWrapper;
+import org.apache.flink.agents.plan.tools.HookedTool;
 import org.apache.flink.util.ExceptionUtils;
 import pemja.core.object.PyObject;
 
@@ -40,6 +46,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.ConcurrentHashMap;
 
 public class PythonResourceAdapterImpl implements PythonResourceAdapter, AutoCloseable {
@@ -133,6 +140,26 @@ public class PythonResourceAdapterImpl implements PythonResourceAdapter, AutoClo
         }
     }
 
+    @Override
+    public ChatHookContext invokePythonChatHook(
+            String module, String qualName, ChatHookContext context, ResourceContext resources) {
+        Map<String, Object> data =
+                (Map<String, Object>)
+                        interpreterManager.invoke(
+                                PYTHON_MODULE_PREFIX + "invoke_python_chat_hook",
+                                module,
+                                qualName,
+                                ChatHookContextCodec.encode(context),
+                                javaResourceAdapter.withResourceContext(resources));
+        if (data.containsKey("cancelled")) {
+            throw new CancellationException((String) data.get("cancelled"));
+        }
+        ChatHookContext updated = ChatHookContextCodec.decode(data, resources);
+        return context.getResult() == null
+                ? updated
+                : new HookedChatModelSetup.Context(context.getRequest(), updated.getResult(), null);
+    }
+
     public Object getResource(String resourceName, String resourceType) {
         Resource resource;
         try {
@@ -148,6 +175,17 @@ public class PythonResourceAdapterImpl implements PythonResourceAdapter, AutoClo
             PythonResourceWrapper pythonResource = (PythonResourceWrapper) resource;
             return pythonResource.getPythonResource();
         }
+        if (resource instanceof HookedTool) {
+            HookedTool target = (HookedTool) resource;
+            if (target.getDelegate() instanceof PythonMCPTool) {
+                PythonMCPTool mcp = (PythonMCPTool) target.getDelegate();
+                return interpreterManager.invoke(
+                        FROM_JAVA_TOOL,
+                        target,
+                        new MCPToolHandle(target),
+                        mcp.getToolExecutionMetadata(new ToolParameters()));
+            }
+        }
         if (resource instanceof Tool) {
             return convertToPythonTool((Tool) resource);
         }
@@ -155,6 +193,20 @@ public class PythonResourceAdapterImpl implements PythonResourceAdapter, AutoClo
             return convertToPythonPrompt((Prompt) resource);
         }
         return toPythonResource(resourceType, resource);
+    }
+
+    /** Non-owning handle used by the Python proxy to call the tool in its original scope. */
+    public static final class MCPToolHandle {
+        private final HookedTool target;
+
+        private MCPToolHandle(HookedTool target) {
+            this.target = target;
+        }
+
+        public Map<String, Object> call(Map<String, Object> arguments) throws Exception {
+            return JavaResourceAdapter.encodeToolResponse(
+                    target.call(new ToolParameters(arguments)));
+        }
     }
 
     private Object toPythonResource(String resourceType, Resource resource) {
@@ -330,5 +382,23 @@ public class PythonResourceAdapterImpl implements PythonResourceAdapter, AutoClo
     @Override
     public Object invokePythonTool(String module, String qualName, Map<String, Object> kwargs) {
         return interpreterManager.invoke(INVOKE_PYTHON_TOOL, module, qualName, kwargs);
+    }
+
+    @Override
+    public ToolHookContext invokePythonToolHook(
+            String module, String qualName, ToolHookContext context) {
+        Map<String, Object> data =
+                ToolHookContextCodec.encode(
+                        context, ToolHookContextCodec.arguments(context.getRequest()));
+        ToolHookContext next =
+                ToolHookContextCodec.decode(
+                        (Map<String, Object>)
+                                interpreterManager.invoke(
+                                        PYTHON_MODULE_PREFIX + "invoke_python_tool_hook",
+                                        module,
+                                        qualName,
+                                        data));
+        // Keep the Java request identity after the Python post-hook validated its copy.
+        return context.getResult() == null ? next : context.withResult(next.getResult());
     }
 }

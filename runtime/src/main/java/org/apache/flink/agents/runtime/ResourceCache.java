@@ -19,10 +19,12 @@
 package org.apache.flink.agents.runtime;
 
 import org.apache.flink.agents.api.configuration.ReadableConfiguration;
+import org.apache.flink.agents.api.hooks.HookBinding;
 import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.subagent.SubagentSetup;
 import org.apache.flink.agents.plan.AgentConfiguration;
+import org.apache.flink.agents.plan.hooks.FunctionHook;
 import org.apache.flink.agents.plan.resource.python.PythonResourceAdapter;
 import org.apache.flink.agents.plan.resourceprovider.PythonResourceProvider;
 import org.apache.flink.agents.plan.resourceprovider.ResourceProvider;
@@ -32,7 +34,9 @@ import org.apache.flink.agents.runtime.python.utils.PythonActionExecutor;
 import org.apache.flink.agents.runtime.python.utils.PythonInterpreterManager;
 import org.apache.flink.agents.runtime.resource.ResourceContextImpl;
 import org.apache.flink.agents.runtime.subagent.SubagentExecutor;
+import org.apache.flink.agents.runtime.subagent.SubagentTool;
 import org.apache.flink.util.ExceptionUtils;
+import org.apache.flink.util.TemporaryClassLoaderContext;
 
 import javax.annotation.Nullable;
 
@@ -66,6 +70,9 @@ public class ResourceCache implements AutoCloseable {
     private volatile PythonActionExecutor pythonActionExecutor;
     private final ResourceContextImpl resourceContext;
     private final ResourceCache parent;
+    private final ToolHookResolver toolHooks;
+    private final ChatHookResolver chatHooks;
+    private final ClassLoader userClassLoader;
 
     /**
      * Agent configuration that supplies the skill download/extraction limits. A sub-agent scope
@@ -97,7 +104,7 @@ public class ResourceCache implements AutoCloseable {
             Map<ResourceType, Map<String, ResourceProvider>> resourceProviders,
             ClassLoader classLoader,
             Supplier<PythonInterpreterManager> interpreterManagerSupplier) {
-        this(resourceProviders, classLoader, null, null, interpreterManagerSupplier);
+        this(resourceProviders, List.of(), classLoader, interpreterManagerSupplier, null);
     }
 
     /**
@@ -109,7 +116,7 @@ public class ResourceCache implements AutoCloseable {
             Map<ResourceType, Map<String, ResourceProvider>> resourceProviders,
             ClassLoader classLoader,
             ResourceCache parent) {
-        this(resourceProviders, classLoader, parent, null);
+        this(resourceProviders, List.of(), classLoader, parent, null);
     }
 
     /**
@@ -122,30 +129,11 @@ public class ResourceCache implements AutoCloseable {
      */
     public ResourceCache(
             Map<ResourceType, Map<String, ResourceProvider>> resourceProviders,
+            List<HookBinding> hookBindings,
             ClassLoader classLoader,
             ResourceCache parent,
             @Nullable String scopePlanJson) {
-        this(resourceProviders, classLoader, parent, scopePlanJson, () -> null);
-    }
-
-    /**
-     * Full constructor: a cache with a parent, its sub-agent scope's child plan JSON, and the
-     * operator's interpreter supplier. The root cache passes a real supplier; a sub-agent scope
-     * passes {@code () -> null}.
-     */
-    public ResourceCache(
-            Map<ResourceType, Map<String, ResourceProvider>> resourceProviders,
-            ClassLoader classLoader,
-            ResourceCache parent,
-            @Nullable String scopePlanJson,
-            Supplier<PythonInterpreterManager> interpreterManagerSupplier) {
-        this(
-                resourceProviders,
-                classLoader,
-                parent,
-                scopePlanJson,
-                interpreterManagerSupplier,
-                null);
+        this(resourceProviders, hookBindings, classLoader, parent, scopePlanJson, () -> null, null);
     }
 
     /**
@@ -154,10 +142,18 @@ public class ResourceCache implements AutoCloseable {
      */
     public ResourceCache(
             Map<ResourceType, Map<String, ResourceProvider>> resourceProviders,
+            List<HookBinding> hookBindings,
             ClassLoader classLoader,
             Supplier<PythonInterpreterManager> interpreterManagerSupplier,
             @Nullable ReadableConfiguration config) {
-        this(resourceProviders, classLoader, null, null, interpreterManagerSupplier, config);
+        this(
+                resourceProviders,
+                hookBindings,
+                classLoader,
+                null,
+                null,
+                interpreterManagerSupplier,
+                config);
     }
 
     /**
@@ -166,12 +162,14 @@ public class ResourceCache implements AutoCloseable {
      */
     public ResourceCache(
             Map<ResourceType, Map<String, ResourceProvider>> resourceProviders,
+            List<HookBinding> hookBindings,
             ClassLoader classLoader,
             ResourceCache parent,
             @Nullable String scopePlanJson,
             Supplier<PythonInterpreterManager> interpreterManagerSupplier,
             @Nullable ReadableConfiguration config) {
         this.parent = parent;
+        this.userClassLoader = classLoader;
         this.config =
                 config != null
                         ? config
@@ -184,6 +182,8 @@ public class ResourceCache implements AutoCloseable {
             this.resourceProviders.put(entry.getKey(), new HashMap<>(entry.getValue()));
         }
 
+        this.toolHooks = new ToolHookResolver(this, hookBindings);
+        this.chatHooks = new ChatHookResolver(this, hookBindings);
         this.resourceContext =
                 new ResourceContextImpl(
                         (name, type) -> {
@@ -239,6 +239,16 @@ public class ResourceCache implements AutoCloseable {
         return parent != null ? parent.effectivePythonResourceAdapter() : null;
     }
 
+    /** Validate targets after dynamic tools are visible, without opening tools. */
+    public void validateToolHookTargets() {
+        toolHooks.validateTargets();
+    }
+
+    /** Validate bound models without opening them. */
+    public void validateChatHookTargets() {
+        chatHooks.validateTargets();
+    }
+
     public ResourceContextImpl getResourceContext() {
         return resourceContext;
     }
@@ -277,8 +287,13 @@ public class ResourceCache implements AutoCloseable {
                         && parent.hasResource(name, type));
     }
 
+    @Nullable
+    ResourceCache getParent() {
+        return parent;
+    }
+
     /** Includes registered providers and resources inserted directly via {@link #put}. */
-    private boolean hasLocalResource(String name, ResourceType type) {
+    boolean hasLocalResource(String name, ResourceType type) {
         Map<String, Resource> cached = cache.get(type);
         if (cached != null && cached.containsKey(name)) {
             return true;
@@ -305,10 +320,21 @@ public class ResourceCache implements AutoCloseable {
      * @throws Exception if the resource cannot be found or created
      */
     public synchronized Resource getResource(String name, ResourceType type) throws Exception {
+        if (type == ResourceType.TOOL) {
+            return toolHooks.resolve(name);
+        }
+        if (type == ResourceType.CHAT_MODEL) {
+            return chatHooks.resolve(name);
+        }
+        return resolveResource(name, type);
+    }
+
+    Resource resolveResource(String name, ResourceType type) throws Exception {
         // The reserved callable namespace is a view of AGENT resources in the current scope.
         if (type == ResourceType.TOOL && name.startsWith(SubagentConstants.TOOL_NAME_PREFIX)) {
-            return resourceContext.getSubagentTool(
-                    name.substring(SubagentConstants.TOOL_NAME_PREFIX.length()));
+            String agentName = name.substring(SubagentConstants.TOOL_NAME_PREFIX.length());
+            return SubagentTool.of(
+                    agentName, getResource(agentName, ResourceType.AGENT), resourceContext);
         }
         Map<String, Resource> typed = cache.get(type);
         if (typed != null) {
@@ -332,7 +358,12 @@ public class ResourceCache implements AutoCloseable {
             ((PythonResourceProvider) provider).setPythonResourceAdapter(adapter);
         }
 
-        Resource resource = provider.provide(resourceContext);
+        Resource resource;
+        try (TemporaryClassLoaderContext ignored =
+                TemporaryClassLoaderContext.of(userClassLoader)) {
+            resource = provider.provide(resourceContext);
+        }
+        initializeHook(resource);
 
         if (adapter != null && resource instanceof FunctionTool) {
             ((FunctionTool) resource).setPythonResourceAdapter(adapter);
@@ -378,7 +409,19 @@ public class ResourceCache implements AutoCloseable {
      * @param resource the resource instance
      */
     public void put(String name, ResourceType type, Resource resource) {
+        initializeHook(resource);
         cache.computeIfAbsent(type, k -> new ConcurrentHashMap<>()).put(name, resource);
+        if (type == ResourceType.TOOL) {
+            toolHooks.invalidate(name);
+        } else if (type == ResourceType.CHAT_MODEL) {
+            chatHooks.invalidate(name);
+        }
+    }
+
+    private void initializeHook(Resource resource) {
+        if (resource instanceof FunctionHook) {
+            ((FunctionHook) resource).setPythonResourceAdapter(effectivePythonResourceAdapter());
+        }
     }
 
     /** Snapshot of the resources of the given type already materialized in this cache. */
@@ -457,6 +500,8 @@ public class ResourceCache implements AutoCloseable {
                 }
             }
         }
+        toolHooks.clear();
+        chatHooks.clear();
         cache.clear();
         subagentExecutors.clear();
         try {
