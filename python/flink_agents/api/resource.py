@@ -343,8 +343,12 @@ class ResourceName:
         OPENAI_COMPLETIONS_SETUP = "flink_agents.integrations.chat_models.openai.openai_chat_model.OpenAIChatModelSetup"
 
         # DashScope
-        DASHSCOPE_CONNECTION = "flink_agents.integrations.chat_models.dashscope_chat_model.DashScopeChatModelConnection"
-        DASHSCOPE_SETUP = "flink_agents.integrations.chat_models.dashscope_chat_model.DashScopeChatModelSetup"
+        DASHSCOPE_CONNECTION: Annotated[str, Stable(since=V1_0_0)] = (
+            "flink_agents.integrations.chat_models.dashscope_chat_model.DashScopeChatModelConnection"
+        )
+        DASHSCOPE_SETUP: Annotated[str, Stable(since=V1_0_0)] = (
+            "flink_agents.integrations.chat_models.dashscope_chat_model.DashScopeChatModelSetup"
+        )
 
         # vLLM (OpenAI-compatible)
         VLLM_CONNECTION = "flink_agents.integrations.chat_models.vllm.vllm_chat_model.VLLMChatModelConnection"

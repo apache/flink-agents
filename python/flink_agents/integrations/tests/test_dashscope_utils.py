@@ -119,6 +119,21 @@ def test_media_source_url_enforces_allowed_schemes() -> None:
             )
 
 
+def _assert_successful_call(
+    connection: DashScopeChatModelConnection | DashScopeEmbeddingModelConnection,
+    responses: list[httpx.Response],
+) -> None:
+    if isinstance(connection, DashScopeChatModelConnection):
+        message = {"role": "assistant", "content": "ok"}
+        output = {"choices": [{"message": message}]}
+        responses.append(httpx.Response(200, json={"output": output}))
+        assert connection.chat([ChatMessage.user("hi")], model="qwen-plus").text == "ok"
+    else:
+        output = {"embeddings": [{"embedding": [0.5]}]}
+        responses.append(httpx.Response(200, json={"output": output}))
+        assert connection.embed("hi", model="text-embedding-v4").embeddings == [0.5]
+
+
 @pytest.mark.parametrize("managed", [True, False], ids=["resource-cache", "direct"])
 @pytest.mark.parametrize(
     "connection_type",
@@ -133,6 +148,7 @@ def test_dashscope_connection_lifetime(
     """Exercise lazy acquisition, pooling and release through the public entry points."""
     monkeypatch.setenv("DASHSCOPE_BASE_URL", "https://default.example/api/v1")
     monkeypatch.setenv("DASHSCOPE_REGION", "us-east-1")
+    monkeypatch.setenv("DASHSCOPE_MAX_RETRIES", "5")
     monkeypatch.setenv("DASHSCOPE_WORKSPACE", "ws-env")
     monkeypatch.setenv("DASHSCOPE_PROTOCOL", "openai")
     config_file = tmp_path / "config.toml"
@@ -149,7 +165,12 @@ def test_dashscope_connection_lifetime(
     monkeypatch.setattr(dashscope_utils, "create_client", capture_client)
     options = {"api_key": "test-key"}
     if managed:
-        options.update(base_url="https://explicit.example/api/v1", workspace="ws-FA")
+        options.update(
+            base_url="https://explicit.example/api/v1",
+            workspace="ws-FA",
+            region="ap-southeast-1",
+            max_retries="2",
+        )
         descriptor = ResourceDescriptor(
             target_module=connection_type.__module__,
             target_clazz=connection_type.__name__,
@@ -168,34 +189,10 @@ def test_dashscope_connection_lifetime(
     assert clients == []
     try:
         for _ in range(2):
-            if connection_type is DashScopeChatModelConnection:
-                responses.append(
-                    httpx.Response(
-                        200,
-                        json={
-                            "output": {
-                                "choices": [
-                                    {"message": {"role": "assistant", "content": "ok"}}
-                                ]
-                            }
-                        },
-                    )
-                )
-                assert (
-                    connection.chat([ChatMessage.user("hi")], model="qwen-plus").text
-                    == "ok"
-                )
-            else:
-                responses.append(
-                    httpx.Response(
-                        200, json={"output": {"embeddings": [{"embedding": [0.5]}]}}
-                    )
-                )
-                assert connection.embed("hi", model="text-embedding-v4").embeddings == [
-                    0.5
-                ]
+            _assert_successful_call(connection, responses)
         (client,) = clients
-        assert client.config.region == "cn-beijing"
+        assert client.config.region == ("ap-southeast-1" if managed else "us-east-1")
+        assert client.config.max_retries == (2 if managed else 0)
         assert client.config.protocol == "native"
         for request in requests_sent:
             assert request.url.host == (
@@ -214,22 +211,52 @@ def test_dashscope_connection_lifetime(
 
 
 @pytest.mark.parametrize(
-    ("error", "expected"),
+    "connection_type", [DashScopeChatModelConnection, DashScopeEmbeddingModelConnection]
+)
+@pytest.mark.parametrize("value", [-1, True, 1.0, None])
+def test_invalid_max_retries(connection_type, value) -> None:
+    with pytest.raises(ValueError, match="max_retries"):
+        connection_type(api_key="test-key", max_retries=value)
+
+
+@pytest.mark.parametrize(
+    "connection_type", [DashScopeChatModelConnection, DashScopeEmbeddingModelConnection]
+)
+def test_dashscope_retries_throttled_request(
+    connection_type, http_calls, monkeypatch
+) -> None:
+    monkeypatch.setattr("time.sleep", lambda _: None)
+    requests, responses = http_calls
+    responses.append(
+        httpx.Response(429, json={"code": "Throttling", "message": "Slow down"})
+    )
+    connection = connection_type(api_key="test-key", workspace="ws-FA", max_retries=1)
+    try:
+        _assert_successful_call(connection, responses)
+        assert len(requests) == 2
+    finally:
+        connection.close()
+
+
+@pytest.mark.parametrize(
+    ("error", "expected", "options", "attempts"),
     [
-        (httpx.ConnectError("connection refused"), APIConnectionError),
-        (httpx.ReadTimeout("read timed out"), APITimeoutError),
-        (httpx.ConnectTimeout("connect timed out"), APITimeoutError),
+        (httpx.ConnectError("connection refused"), APIConnectionError, {}, 1),
+        (httpx.ReadTimeout("read timed out"), APITimeoutError, {}, 1),
+        (httpx.ConnectTimeout("connect timed out"), APITimeoutError, {}, 1),
+        (httpx.ReadTimeout("read timed out"), APITimeoutError, {"max_retries": 1}, 2),
     ],
 )
 @pytest.mark.parametrize(
     "connection_type", [DashScopeChatModelConnection, DashScopeEmbeddingModelConnection]
 )
-def test_dashscope_native_http_failure_is_not_retried(
-    error, expected, connection_type, monkeypatch: pytest.MonkeyPatch
+def test_dashscope_native_http_retry_limit(
+    error, expected, connection_type, options, attempts, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr("time.sleep", lambda _: None)
     send = Mock(side_effect=error)
     monkeypatch.setattr(httpx.HTTPTransport, "handle_request", send)
-    connection = connection_type(api_key="test-key", workspace="ws-FA")
+    connection = connection_type(api_key="test-key", workspace="ws-FA", **options)
     try:
         if isinstance(connection, DashScopeChatModelConnection):
             invoke = partial(connection.chat, model="qwen-plus")
@@ -239,7 +266,7 @@ def test_dashscope_native_http_failure_is_not_retried(
             payload = "hi"
         with pytest.raises(expected) as exc_info:
             invoke(payload)
-        send.assert_called_once()
+        assert send.call_count == attempts
         assert exc_info.value.__cause__ is error
     finally:
         connection.close()
@@ -290,17 +317,17 @@ def test_dashscope_credentials_and_positional_timeout(
     assert connection_type().api_key == "from-env"
     connection = connection_type("explicit-key", 3.5)
     assert connection.api_key == "explicit-key"
-    assert connection.request_timeout == 3.5
+    assert connection.timeout == 3.5
 
 
 @pytest.mark.parametrize(
     "connection_type", [DashScopeChatModelConnection, DashScopeEmbeddingModelConnection]
 )
-@pytest.mark.parametrize("timeout", [0, -1.0, float("inf"), float("nan")])
-def test_invalid_request_timeout_fails_before_request(
+@pytest.mark.parametrize("timeout", [True, 0, -1.0, float("inf"), float("nan")])
+def test_invalid_timeout_fails_before_request(
     connection_type, timeout, http_calls
 ) -> None:
-    with pytest.raises(ValueError, match="request_timeout"):
+    with pytest.raises(ValueError, match="timeout"):
         connection_type("test-key", timeout)
     connection = connection_type("test-key")
     if isinstance(connection, DashScopeChatModelConnection):
@@ -309,6 +336,6 @@ def test_invalid_request_timeout_fails_before_request(
     else:
         invoke = partial(connection.embed, model="text-embedding-v4")
         payload = "Hello"
-    with pytest.raises(ValueError, match="request_timeout"):
-        invoke(payload, request_timeout=timeout)
+    with pytest.raises(ValueError, match="timeout"):
+        invoke(payload, timeout=timeout)
     assert not http_calls[0]
