@@ -18,6 +18,8 @@
 
 package org.apache.flink.agents.api.rerank;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
 import org.apache.flink.agents.api.chat.messages.DataContentBlock;
 import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceContext;
@@ -37,6 +39,7 @@ import java.util.Objects;
  * A synchronous rerank model bound to a named {@link BaseRerankModelConnection}. Opening a setup
  * resolves the shared connection. Closing the setup releases only its reference.
  */
+@Experimental(since = ApiVersions.V1_0_0)
 public abstract class BaseRerankModelSetup extends Resource {
     private final String connectionName;
     private final String model;
@@ -141,7 +144,7 @@ public abstract class BaseRerankModelSetup extends Resource {
      * @param query query to rank the documents against
      * @param documents candidates in request order, which determines the index in each hit
      * @param modelParameters model parameters for this call, such as {@code top_n}, {@code
-     *     return_documents}, and {@code instruct}
+     *     return_documents}, and {@code instruct}. Must not contain {@code model}.
      * @param timeout HTTP timeout for this request, or null to use the configured request timeout
      */
     public RerankResult rerank(
@@ -151,6 +154,10 @@ public abstract class BaseRerankModelSetup extends Resource {
             @Nullable Duration timeout) {
         Map<String, Object> parameters = new HashMap<>(getModelParameters());
         if (modelParameters != null) {
+            if (modelParameters.containsKey("model")) {
+                throw new IllegalArgumentException(
+                        "modelParameters cannot override the setup's model.");
+            }
             parameters.putAll(modelParameters);
         }
         parameters.remove("model");

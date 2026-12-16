@@ -50,9 +50,11 @@ _PATH = "/services/rerank/text-rerank/text-rerank"
 def model_factory() -> Iterator[Callable[..., DashScopeRerankModelSetup]]:
     with ExitStack() as resources:
 
-        def create(**overrides: Any) -> DashScopeRerankModelSetup:
+        def create(
+            *, client_options: dict[str, Any] | None = None, **overrides: Any
+        ) -> DashScopeRerankModelSetup:
             connection = DashScopeRerankModelConnection(
-                api_key="sk-test", workspace="ws-1"
+                api_key="sk-test", workspace="ws-1", **(client_options or {})
             )
             resources.callback(connection.close)
             connection.open()
@@ -140,6 +142,38 @@ def test_configured_options_are_used_when_the_call_omits_them(
     body = json.loads(requests[0].content)
     assert body["parameters"]["top_n"] == 1
     assert body["parameters"]["instruct"] == "answer"
+
+
+def test_declared_options_reach_sdk_after_merging_overrides(
+    model_factory: Callable[..., DashScopeRerankModelSetup], http_calls
+) -> None:
+    requests, responses = http_calls
+    responses.extend(
+        [
+            httpx.Response(429, json={"code": "Throttling", "message": "busy"}),
+            httpx.Response(200, json=_ranked(0)),
+        ]
+    )
+    overrides = {"top_n": "1", "return_documents": "false", "model": "qwen3-vl-rerank"}
+    model = model_factory(
+        client_options={"timeout": "3.5", "max_retries": "1"},
+        top_n=0,
+        additional_kwargs=overrides,
+    )
+    model.rerank(TextBlock(text="query"), [TextBlock(text="document")])
+
+    assert len(requests) == 2
+    assert requests[1].extensions["timeout"]["read"] == 3.5
+    body = json.loads(requests[1].content)
+    assert body["model"] == model.model == "qwen3-vl-rerank"
+    assert model.model_kwargs["model"] == model.model
+    assert model.additional_kwargs == {}
+    assert body["parameters"] == {"top_n": 1, "return_documents": False}
+    assert overrides == {
+        "top_n": "1",
+        "return_documents": "false",
+        "model": "qwen3-vl-rerank",
+    }
 
 
 def test_multimodal_documents_use_rerank_create(
@@ -269,7 +303,9 @@ def test_additional_kwargs_shallow_copy_and_model_kwargs_precedence() -> None:
     )
     configured["top_n"] = 99
     configured["extra"] = "added"
-    assert model.additional_kwargs == {"top_n": 3, "instruct": "override"}
+    assert model.top_n == 3
+    assert model.instruct == "override"
+    assert model.additional_kwargs == {}
     assert model.model_kwargs == {
         "model": "qwen3-rerank",
         "top_n": 3,

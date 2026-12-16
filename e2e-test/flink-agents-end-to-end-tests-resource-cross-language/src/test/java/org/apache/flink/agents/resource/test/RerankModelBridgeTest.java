@@ -103,7 +103,8 @@ class RerankModelBridgeTest {
                     PythonResourceDescriptor.Builder.newBuilder(
                                     ResourceName.RerankModel.Python.DASHSCOPE_SETUP)
                             .addInitialArgument("connection", "server")
-                            .addInitialArgument("model", model)
+                            .addInitialArgument("model", "original")
+                            .addInitialArgument("additional_kwargs", Map.of("model", model))
                             .build());
         }
         agent.addResource(
@@ -139,6 +140,7 @@ class RerankModelBridgeTest {
             for (String model : models) {
                 BaseRerankModelSetup setup =
                         (BaseRerankModelSetup) cache.getResource(model, ResourceType.RERANK_MODEL);
+                assertThat(setup.getModel()).isEqualTo(model);
                 assertThat(
                                 setup.rerank(
                                                 TextBlock.of("query"),

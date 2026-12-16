@@ -85,12 +85,21 @@ Every `DashScope*ModelSetup` (`DashScopeSpeechSynthesisModelSetup`,
 | `model` | str | Yes | DashScope model name to invoke (for example `qwen-image-3.0`, `wan2.7-i2v`, `fun-asr`, `cosyvoice-v3-plus`). |
 | `additional_kwargs` | dict | No | Additional DashScope setup parameters merged over explicit setup fields and overridden by per-call `model_parameters`. Defaults to `{}`. |
 
+At initialization, `additional_kwargs` overrides matching setup options, including
+`model`, before validation. The resulting model stays fixed. Passing `model` in
+`model_parameters` raises an error. An explicit `voice` on a speech synthesis
+call takes precedence over `model_parameters`.
+
 Capability-specific setup parameters:
 
 - `DashScopeSpeechSynthesisModelSetup`: `voice`, `format`, `sample_rate`, `language_type`.
 - `DashScopeTranscriptionModelSetup`: `language_hints`, `diarization_enabled`, `speaker_count`, `channel_id`.
 - `DashScopeImageGenerationModelSetup`: `size`, `n`, `negative_prompt`, `prompt_extend`, `watermark`, `seed`.
 - `DashScopeVideoGenerationModelSetup`: `size`, `resolution`, `ratio`, `duration`, `prompt_extend`, `watermark`, `seed`, `video_media_roles`.
+
+Use positive integers for `sample_rate`, `speaker_count`, `n`, and `duration`.
+Seeds and the entries in `channel_id` must be non-negative integers.
+Use non-blank strings for entries in `language_hints` and `video_media_roles`.
 
 #### Models and API References
 

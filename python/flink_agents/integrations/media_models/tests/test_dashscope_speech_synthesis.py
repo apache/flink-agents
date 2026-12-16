@@ -132,7 +132,11 @@ def test_synthesize_sends_text_voice_and_format(
 def test_qwen3_tts_serializes_controls_into_input(
     model_factory: Callable[..., BaseSpeechSynthesisModelSetup],
 ) -> None:
-    model = model_factory(model="qwen3-tts-flash", voice="Cherry")
+    model = model_factory(
+        voice="Cherry", additional_kwargs={"model": "qwen3-tts-flash"}
+    )
+    assert model.model == "qwen3-tts-flash"
+    assert model.additional_kwargs == {}
     seen = _install(model)
 
     model.synthesize(
@@ -293,6 +297,16 @@ def test_format_maps_to_media_type(
     result = model.synthesize("Hello.", model_parameters={"format": audio_format})
 
     assert result.content[0].media_type == media_type
+
+
+def test_synthesize_rejects_per_call_model_before_request(
+    model_factory: Callable[..., BaseSpeechSynthesisModelSetup],
+) -> None:
+    model = model_factory()
+    seen = _install(model)
+    with pytest.raises(ValueError, match="model"):
+        model.synthesize("Hello.", model_parameters={"model": "other"})
+    assert not seen
 
 
 def test_synthesize_requires_a_voice(

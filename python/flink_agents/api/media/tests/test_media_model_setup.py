@@ -32,6 +32,7 @@ from flink_agents.api.media import (
     AsyncJobModel,
     BaseImageGenerationModelSetup,
     BaseMediaModelConnection,
+    BaseMediaModelSetupConfiguration,
     BaseSpeechSynthesisModelSetup,
     BaseTranscriptionModelSetup,
     BaseVideoGenerationModelSetup,
@@ -204,3 +205,22 @@ def test_connection_rejects_extra_fields() -> None:
     assert _RecordingConnection.resource_type() is ResourceType.MEDIA_MODEL_CONNECTION
     with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
         _RecordingConnection(unknown_field="x")  # type: ignore[call-arg]
+
+
+def test_media_setup_options() -> None:
+    arguments = {"connection": "server", "model": "example"}
+    configuration = BaseMediaModelSetupConfiguration.from_arguments(arguments)
+    assert configuration.get(BaseMediaModelSetupConfiguration.CONNECTION) == "server"
+    assert configuration.get(BaseMediaModelSetupConfiguration.MODEL) == "example"
+    for key in arguments:
+        with pytest.raises(ValidationError, match=key):
+            BaseMediaModelSetupConfiguration.from_arguments(
+                {k: v for k, v in arguments.items() if k != key}
+            )
+        for invalid in (None, 42, " "):
+            with pytest.raises(ValueError, match=key):
+                BaseMediaModelSetupConfiguration.from_arguments(
+                    {**arguments, key: invalid}
+                )
+    with pytest.raises(ValidationError, match="voice"):
+        BaseMediaModelSetupConfiguration.from_arguments({**arguments, "voice": "other"})

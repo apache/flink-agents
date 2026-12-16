@@ -21,7 +21,14 @@ import json
 from collections.abc import Mapping
 from typing import Any, ClassVar
 
-from pydantic import Field, JsonValue, PrivateAttr, RootModel, TypeAdapter
+from pydantic import (
+    Field,
+    JsonValue,
+    PrivateAttr,
+    RootModel,
+    TypeAdapter,
+    model_validator,
+)
 from typesafe_sdk import Answer as TypeSafeAnswer
 from typesafe_sdk import Choice, Noul, RetryPolicy, Score, TypeSafeClient
 from typesafe_sdk import ChoiceAnswer as TypeSafeChoiceAnswer
@@ -29,9 +36,12 @@ from typesafe_sdk import NoulAnswer as TypeSafeNoulAnswer
 from typesafe_sdk import SystemOneResponse as TypeSafeSystemOneResponse
 from typing_extensions import Self, override
 
+from flink_agents.api.api_versions import V1_0_0
+from flink_agents.api.configuration import NumericRange
 from flink_agents.api.decision_models import (
     BaseDecisionModelConnection,
     BaseDecisionModelSetup,
+    BaseDecisionModelSetupConfiguration,
     ChoiceAnswer,
     ChoiceQuestion,
     DecisionRequest,
@@ -42,9 +52,14 @@ from flink_agents.api.decision_models import (
     ScoreQuestion,
 )
 from flink_agents.api.decision_models.decision_model import _validate_model_name
+from flink_agents.api.resource import ResourceName
+from flink_agents.api.resource_configuration import ResourceConfiguration
+from flink_agents.api.resource_option import ResourceOption
+from flink_agents.api.stability import experimental
 from flink_agents.integrations.decision_models.decision_model_utils import (
     create_result,
     prepare_request_params,
+    validate_connection_arguments,
 )
 
 _RETRY_POLICY = TypeAdapter(RetryPolicy)
@@ -135,6 +150,41 @@ def _result(request: DecisionRequest, response: _SystemOneResponse) -> DecisionR
     return create_result(request, raw_response, answers)
 
 
+@experimental(since=V1_0_0)
+class TypeSafeDecisionConnectionConfiguration(ResourceConfiguration):
+    """Initialization parameters for the TypeSafe decision client."""
+
+    RESOURCE_NAME: ClassVar[str] = ResourceName.DecisionModel.TYPESAFE_CONNECTION
+
+    API_KEY: ClassVar[ResourceOption[str]] = ResourceOption(
+        "api_key", str, description="TypeSafe API key. Defaults to TYPESAFE_API_KEY."
+    )
+    BASE_URL: ClassVar[ResourceOption[str]] = ResourceOption(
+        "base_url",
+        str,
+        default="https://api.typesafe.ai",
+        description="System One API root without /v1/systemone.",
+    )
+    TIMEOUT: ClassVar[ResourceOption[float]] = ResourceOption(
+        "timeout",
+        float,
+        constraint=NumericRange.greater_than(0.0),
+        description="HTTP timeout in seconds. Omit for the SDK default.",
+    )
+
+    def __init__(self, arguments: Mapping[str, Any]) -> None:
+        """Validate credentials and the API root before applying client defaults."""
+        validate_connection_arguments(arguments)
+        super().__init__(arguments)
+
+
+@experimental(since=V1_0_0)
+class TypeSafeDecisionSetupConfiguration(BaseDecisionModelSetupConfiguration):
+    """Initialization parameters for the TypeSafe decision setup."""
+
+    RESOURCE_NAME: ClassVar[str] = ResourceName.DecisionModel.TYPESAFE_SETUP
+
+
 class TypeSafeDecisionModelConnection(BaseDecisionModelConnection):
     """Connect to Jev or a TypeSafe System One compatible endpoint.
 
@@ -160,11 +210,20 @@ class TypeSafeDecisionModelConnection(BaseDecisionModelConnection):
         {"model", "state", "questions", "response_model"}
     )
 
+    _configuration: ClassVar[type[TypeSafeDecisionConnectionConfiguration]] = (
+        TypeSafeDecisionConnectionConfiguration
+    )
+
     api_key: str | None = Field(default=None, repr=False)
-    base_url: str = Field(default="https://api.typesafe.ai", min_length=1)
-    timeout: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    base_url: str = TypeSafeDecisionConnectionConfiguration.BASE_URL.get_default_value()
+    timeout: float | None = None
 
     _client: TypeSafeClient = PrivateAttr()
+
+    @model_validator(mode="before")
+    @classmethod
+    def _parse_connection_options(cls, values: Any) -> Any:
+        return cls._configuration._parse_resource_arguments(values)
 
     @override
     def open(self) -> None:
@@ -226,3 +285,5 @@ class TypeSafeDecisionModelConnection(BaseDecisionModelConnection):
 
 class TypeSafeDecisionModelSetup(BaseDecisionModelSetup):
     """A TypeSafe connection and an explicitly selected Jev or compatible model."""
+
+    _setup_configuration = TypeSafeDecisionSetupConfiguration

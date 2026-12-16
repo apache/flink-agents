@@ -15,11 +15,12 @@
 #  See the License for the specific language governing permissions and
 # limitations under the License.
 #################################################################################
-from typing import Any, Mapping, Sequence
+from typing import Any, ClassVar, Mapping, Sequence
 
-from pydantic import Field, field_validator
+from pydantic import Field
 from typing_extensions import override
 
+from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.chat_message import (
     ImageBlock,
     TextBlock,
@@ -27,16 +28,25 @@ from flink_agents.api.chat_message import (
     UrlSource,
     VideoBlock,
 )
+from flink_agents.api.configuration import NumericRange
 from flink_agents.api.media.media_job import validate_positive_seconds
 from flink_agents.api.rerank_models.rerank_model import (
     BaseRerankModelConnection,
     BaseRerankModelSetup,
+    BaseRerankModelSetupConfiguration,
     RerankDocument,
     RerankHit,
     RerankQuery,
     RerankResult,
 )
-from flink_agents.integrations.common.dashscope.configuration import merge_model_kwargs
+from flink_agents.api.resource import ResourceName
+from flink_agents.api.resource_option import ResourceOption
+from flink_agents.api.stability import experimental
+from flink_agents.integrations.common.dashscope.configuration import (
+    DashScopeClientConfiguration,
+    merge_model_options,
+    model_kwargs,
+)
 from flink_agents.integrations.common.dashscope.utils import (
     DashScopeClientMixin,
     media_source_url,
@@ -46,8 +56,23 @@ from flink_agents.integrations.common.dashscope.utils import (
 _PROVIDER_LABEL = "DashScope"
 
 
+@experimental(since=V1_0_0)
+class DashScopeRerankConnectionConfiguration(DashScopeClientConfiguration):
+    """DashScope rerank client options."""
+
+    RESOURCE_NAME: ClassVar[str] = ResourceName.RerankModel.DASHSCOPE_CONNECTION
+
+
 class DashScopeRerankModelConnection(DashScopeClientMixin, BaseRerankModelConnection):
     """Manage the SDK client shared by DashScope rerank setups."""
+
+    _configuration: ClassVar[type[DashScopeClientConfiguration]] = (
+        DashScopeRerankConnectionConfiguration
+    )
+
+    def __init__(self, **kwargs: Any) -> None:
+        """Validate descriptor options before resolving the API key."""
+        super().__init__(**self._configuration._parse_resource_arguments(kwargs))
 
     @override
     def rerank(
@@ -98,6 +123,49 @@ class DashScopeRerankModelConnection(DashScopeClientMixin, BaseRerankModelConnec
         )
 
 
+@experimental(since=V1_0_0)
+class DashScopeRerankSetupConfiguration(BaseRerankModelSetupConfiguration):
+    """DashScope rerank setup parameters."""
+
+    RESOURCE_NAME: ClassVar[str] = ResourceName.RerankModel.DASHSCOPE_SETUP
+
+    TOP_N: ClassVar[ResourceOption[int]] = ResourceOption(
+        "top_n",
+        int,
+        constraint=NumericRange.greater_than(0),
+        description="Maximum number of ranked hits to return.",
+    )
+    RETURN_DOCUMENTS: ClassVar[ResourceOption[bool]] = ResourceOption(
+        "return_documents",
+        bool,
+        description="Include the original documents in ranked hits.",
+    )
+    INSTRUCT: ClassVar[ResourceOption[str]] = ResourceOption(
+        "instruct",
+        str,
+        description="Task instruction guiding rerank relevance.",
+    )
+    FPS: ClassVar[ResourceOption[float]] = ResourceOption(
+        "fps",
+        float,
+        constraint=NumericRange.greater_than(0.0),
+        description="Sampling frame rate for video documents.",
+    )
+    ADDITIONAL_KWARGS: ClassVar[ResourceOption[dict]] = ResourceOption(
+        "additional_kwargs",
+        dict,
+        default={},
+        description="Extra provider parameters overriding named rerank options.",
+    )
+    MODEL_OPTIONS = (TOP_N, RETURN_DOCUMENTS, INSTRUCT, FPS)
+
+    def __init__(self, arguments: Mapping[str, Any]) -> None:
+        """Validate the effective rerank parameters after applying overrides."""
+        super().__init__(
+            merge_model_options(arguments, (self.MODEL, *self.MODEL_OPTIONS))
+        )
+
+
 class DashScopeRerankModelSetup(BaseRerankModelSetup):
     """Rank text and multimodal documents through a shared DashScope connection.
 
@@ -106,54 +174,23 @@ class DashScopeRerankModelSetup(BaseRerankModelSetup):
     """
 
     _connection_type = DashScopeRerankModelConnection
+    _setup_configuration = DashScopeRerankSetupConfiguration
 
-    top_n: int | None = Field(
-        default=None,
-        gt=0,
-        description="Maximum number of ranked hits to return.",
-    )
-    return_documents: bool | None = Field(
-        default=None,
-        description="Whether hits include the original document.",
-    )
-    instruct: str | None = Field(
-        default=None,
-        description="Task instruction guiding rerank relevance.",
-    )
-    fps: float | None = Field(
-        default=None,
-        gt=0,
-        allow_inf_nan=False,
-        description="Sampling frame rate for video documents.",
-    )
+    top_n: int | None = None
+    return_documents: bool | None = None
+    instruct: str | None = None
+    fps: float | None = None
+
     additional_kwargs: dict[str, Any] = Field(
-        default_factory=dict,
-        description=(
-            "Additional DashScope rerank parameters. Shallow-copied at "
-            "configuration time, merged over explicit setup fields, and overridden "
-            "by per-call model_parameters; nested values are not mutated during "
-            "execution."
-        ),
+        default_factory=DashScopeRerankSetupConfiguration.ADDITIONAL_KWARGS.get_default_value
     )
-
-    @field_validator("additional_kwargs", mode="before")
-    @classmethod
-    def _normalize_null_additional_kwargs(cls, value: Any) -> Any:
-        return {} if value is None else value
 
     @property
     @override
     def model_kwargs(self) -> dict[str, Any]:
         """Return effective DashScope rerank setup parameters."""
-        return merge_model_kwargs(
-            {
-                "model": self.model,
-                "top_n": self.top_n,
-                "return_documents": self.return_documents,
-                "instruct": self.instruct,
-                "fps": self.fps,
-            },
-            self.additional_kwargs,
+        return model_kwargs(
+            self, self._setup_configuration.MODEL_OPTIONS, self.additional_kwargs
         )
 
 

@@ -89,6 +89,12 @@ If your YAML uses `rerank_models`, move client settings to
 To keep using the Beijing gateway regardless of `DASHSCOPE_REGION`, set
 `region` to `cn-beijing` explicitly.
 
+At initialization, `additional_kwargs` overrides matching setup options, including
+`model`, before validation. The resulting model stays fixed. Passing `model` in
+`model_parameters` raises an error. For other options, explicit `top_n` and
+`return_documents` arguments take precedence over `model_parameters`, followed
+by the setup defaults.
+
 #### Run the Example
 
 After [setting up PyFlink]({{< ref "docs/get-started/setup" >}}), run

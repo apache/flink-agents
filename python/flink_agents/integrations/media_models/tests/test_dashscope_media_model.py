@@ -570,8 +570,9 @@ def test_setups_shallow_copy_additional_kwargs() -> None:
 
     assert first.model == "model-a"
     assert second.model == "model-b"
-    assert first.additional_kwargs == {"n": 1, "style": "watercolor", "seed": 11}
-    assert second.additional_kwargs == {"n": 1, "style": "watercolor"}
+    assert first.n == second.n == 1
+    assert first.additional_kwargs == {"style": "watercolor", "seed": 11}
+    assert second.additional_kwargs == {"style": "watercolor"}
 
 
 def test_setup_additional_kwargs_override_explicit_fields() -> None:
@@ -684,7 +685,7 @@ def test_dashscope_config_validation() -> None:
     )
     assert setup.additional_kwargs == {}
     with pytest.raises(ValidationError):
-        DashScopeMediaModelConnection(api_key="sk-test", timeout=0)
+        DashScopeMediaModelConnection(timeout=0)
     with pytest.raises(ValidationError):
         DashScopeImageGenerationModelSetup(
             connection="dashscope",

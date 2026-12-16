@@ -23,6 +23,7 @@ from flink_agents.api.chat_message import TextBlock
 from flink_agents.api.rerank_models.rerank_model import (
     BaseRerankModelConnection,
     BaseRerankModelSetup,
+    BaseRerankModelSetupConfiguration,
     RerankHit,
     RerankResult,
 )
@@ -43,7 +44,28 @@ def test_rerank_result_json_roundtrip_keeps_the_document() -> None:
     assert ResourceType.RERANK_MODEL.value == "rerank_model"
 
 
-def test_base_rerank_model_rejects_blank_model() -> None:
+def test_rerank_setup_options() -> None:
+    arguments = {"connection": "server", "model": "ranker"}
+    configuration = BaseRerankModelSetupConfiguration.from_arguments(arguments)
+    assert configuration.get(BaseRerankModelSetupConfiguration.CONNECTION) == "server"
+    assert configuration.get(BaseRerankModelSetupConfiguration.MODEL) == "ranker"
+    for key in arguments:
+        with pytest.raises(ValueError, match=key):
+            BaseRerankModelSetupConfiguration.from_arguments(
+                {k: v for k, v in arguments.items() if k != key}
+            )
+        for invalid in (None, 42, " "):
+            with pytest.raises(ValueError, match=key):
+                BaseRerankModelSetupConfiguration.from_arguments(
+                    {**arguments, key: invalid}
+                )
+    with pytest.raises(ValueError, match="api_key"):
+        BaseRerankModelSetupConfiguration.from_arguments(
+            {**arguments, "api_key": "misplaced"}
+        )
+
+
+def test_base_rerank_model_rejects_blank_names() -> None:
     for blank in ("", "   "):
         with pytest.raises(ValueError, match="non-blank"):
             BaseRerankModelSetup(connection="server", model=blank)
@@ -64,7 +86,10 @@ def test_setup_delegates_effective_parameters_to_connection() -> None:
     setup.open()
     query = TextBlock(text="query")
     docs = [TextBlock(text="candidate")]
-    params = {"model": "other", "top_n": 2, "fps": 5, "return_documents": True}
+    with pytest.raises(ValueError, match="model"):
+        setup.rerank(query, docs, model_parameters={"model": "other"})
+    connection.rerank.assert_not_called()
+    params = {"top_n": 2, "fps": 5, "return_documents": True}
     result = setup.rerank(
         query, docs, top_n=1, return_documents=False, model_parameters=params, timeout=3
     )
