@@ -745,12 +745,14 @@ The Gemini integration currently has a Java implementation only. To use Gemini f
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `api_key` | String | Required unless `base_url` is set or `vertex_ai` is `true` | Gemini Developer API key |
-| `base_url` | String | None | Custom endpoint, such as a proxy that injects credentials |
-| `timeout` | int | None | API request timeout in milliseconds; `0` disables it. |
-| `vertex_ai` | boolean | `false` | Use the experimental Vertex AI backend; not yet verified end to end |
-| `project` | String | None | Vertex AI project id |
-| `location` | String | None | Vertex AI location |
+| `api_key` | String | None | Developer API only. Required unless a proxy at `base_url` supplies the key. |
+| `base_url` | String | SDK endpoint | Custom endpoint for the selected backend |
+| `timeout` | int | SDK default | Non-negative integer milliseconds. Use numeric `0` to disable the timeout. |
+| `vertex_ai` | boolean | `false` | Select Vertex AI (experimental). This setting takes precedence over SDK backend environment variables. |
+| `project` | String | SDK default | Vertex AI project ID (experimental) |
+| `location` | String | SDK default | Vertex AI location (experimental) |
+
+Use `project` and `location` only with `vertex_ai=true`. Omit `api_key` for Vertex AI and configure Google Cloud credentials. String options must be non-blank when supplied.
 
 {{< /tab >}}
 
@@ -764,14 +766,19 @@ The Gemini integration currently has a Java implementation only. To use Gemini f
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `model` | String | `"gemini-3.1-pro-preview"` | Name of the chat model to use |
-| `temperature` | double | `0.1` | Sampling temperature (0.0 to 2.0) |
-| `max_output_tokens` | long | `1024` | Maximum number of tokens to generate |
-| `additional_kwargs` | Map<String, Object> | `{}` | Additional Gemini parameters (`top_k`, `top_p`, `stop_sequences`) |
+| `connection` | String | Required | Name of the Gemini connection resource |
+| `model` | String | `"gemini-3.1-pro-preview"` | Non-blank model name. Omitting it or passing `null` selects the default. |
+| `temperature` | double | Model default | Sampling temperature from 0.0 to 2.0. Omit it for models that do not support sampling controls. |
+| `max_output_tokens` | long | `1024` | Positive integer that fits in the SDK's signed 32-bit field. The model may impose a lower limit. |
+| `additional_kwargs` | Map<String, Object> | `{}` | Supports `top_k`, `top_p` and `stop_sequences`. Other keys are ignored. |
 
 {{< /tab >}}
 
 {{< /tabs >}}
+
+Per-call parameters override the setup for one request. A per-call `additional_kwargs` map replaces the whole map. A `null` override clears `temperature`, `max_output_tokens` or `additional_kwargs` for that call. Direct calls to the connection must supply a model.
+
+If you previously relied on a temperature of `0.1`, set it explicitly. Move any connection-level `model` to the setup. Both resources reject unknown initialization parameters. Omit `max_output_tokens` and `additional_kwargs` in the setup to use their defaults instead of passing `null`.
 
 #### Usage Example
 
@@ -792,7 +799,6 @@ public class MyAgent extends Agent {
         return ResourceDescriptor.Builder.newBuilder(ResourceName.ChatModel.GEMINI_SETUP)
                 .addInitialArgument("connection", "geminiConnection")
                 .addInitialArgument("model", "gemini-3.1-pro-preview")
-                .addInitialArgument("temperature", 0.1d)
                 .addInitialArgument("max_output_tokens", 1024)
                 .build();
     }

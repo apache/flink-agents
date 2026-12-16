@@ -374,8 +374,12 @@ class ResourceName:
             )
 
             # Gemini
-            GEMINI_CONNECTION = "org.apache.flink.agents.integrations.chatmodels.gemini.GeminiChatModelConnection"
-            GEMINI_SETUP = "org.apache.flink.agents.integrations.chatmodels.gemini.GeminiChatModelSetup"
+            GEMINI_CONNECTION: Annotated[str, Stable(since=V1_0_0)] = (
+                "org.apache.flink.agents.integrations.chatmodels.gemini.GeminiChatModelConnection"
+            )
+            GEMINI_SETUP: Annotated[str, Stable(since=V1_0_0)] = (
+                "org.apache.flink.agents.integrations.chatmodels.gemini.GeminiChatModelSetup"
+            )
 
             # Ollama
             OLLAMA_CONNECTION: Annotated[str, Stable(since=V1_0_0)] = (

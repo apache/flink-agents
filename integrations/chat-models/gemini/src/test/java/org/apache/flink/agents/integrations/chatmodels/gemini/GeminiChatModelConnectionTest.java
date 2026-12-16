@@ -25,6 +25,7 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo;
 import com.fasterxml.jackson.annotation.JsonValue;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.google.genai.Client;
 import com.google.genai.types.Content;
 import com.google.genai.types.FunctionCall;
 import com.google.genai.types.FunctionDeclaration;
@@ -50,6 +51,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.MockedStatic;
 
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
@@ -65,6 +67,10 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.RETURNS_SELF;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.verify;
 
 /**
  * Unit tests for {@link GeminiChatModelConnection}. These exercise the protocol-conversion logic
@@ -81,7 +87,7 @@ class GeminiChatModelConnectionTest {
     /** A model on the same endpoint that is outside the Gemini family. */
     private static final String INCAPABLE_MODEL = "gemma-4-31b-it";
 
-    private static ResourceDescriptor descriptor(String apiKey, String baseUrl, String model) {
+    private static ResourceDescriptor descriptor(String apiKey, String baseUrl) {
         ResourceDescriptor.Builder b =
                 ResourceDescriptor.Builder.newBuilder(GeminiChatModelConnection.class.getName());
         if (apiKey != null) {
@@ -90,15 +96,11 @@ class GeminiChatModelConnectionTest {
         if (baseUrl != null) {
             b.addInitialArgument("base_url", baseUrl);
         }
-        if (model != null) {
-            b.addInitialArgument("model", model);
-        }
         return b.build();
     }
 
     private static GeminiChatModelConnection connection() {
-        return new GeminiChatModelConnection(
-                descriptor("test-key", null, "gemini-3-pro-preview"), NOOP);
+        return new GeminiChatModelConnection(descriptor("test-key", null), NOOP);
     }
 
     /**
@@ -279,51 +281,81 @@ class GeminiChatModelConnectionTest {
     @DisplayName("Constructor with base_url (proxy) creates a connection without api_key")
     void testConstructorWithBaseUrl() {
         GeminiChatModelConnection conn =
-                new GeminiChatModelConnection(
-                        descriptor(null, "http://127.0.0.1:15799", "gemini-3-pro-preview"), NOOP);
+                new GeminiChatModelConnection(descriptor(null, "http://127.0.0.1:15799"), NOOP);
         assertThat(conn).isInstanceOf(BaseChatModelConnection.class);
     }
 
     @Test
     @DisplayName("Constructor throws when neither api_key nor base_url is provided")
     void testConstructorThrowsWithoutCredentials() {
-        assertThatThrownBy(
-                        () ->
-                                new GeminiChatModelConnection(
-                                        descriptor(null, null, "gemini-3-pro-preview"), NOOP))
+        assertThatThrownBy(() -> new GeminiChatModelConnection(descriptor(null, null), NOOP))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("api_key or base_url");
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"model", "project", "location", "api_keys"})
+    void rejectsConnectionOptionsThatWouldOtherwiseBeIgnored(String key) {
+        ResourceDescriptor descriptor =
+                new ResourceDescriptor(
+                        GeminiChatModelConnection.class.getName(),
+                        Map.of("api_key", "test-key", key, "ignored"));
+        assertThatThrownBy(() -> new GeminiChatModelConnection(descriptor, NOOP))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining(key);
+    }
+
     @Test
-    @DisplayName(
-            "Vertex AI path is wired but not e2e-tested in CI. We only assert here that "
-                    + "vertex_ai=true does NOT silently fall through to the Developer-API "
-                    + "construction success path; either it succeeds with ADC, or it surfaces a "
-                    + "credentials / configuration error. A real Vertex run is a follow-up.")
-    void testConstructorVertexAiIsWired() {
-        ResourceDescriptor desc =
-                ResourceDescriptor.Builder.newBuilder(GeminiChatModelConnection.class.getName())
-                        .addInitialArgument("vertex_ai", true)
-                        .addInitialArgument("project", "test-project-does-not-exist")
-                        .addInitialArgument("location", "us-central1")
-                        .addInitialArgument("model", "gemini-3-pro-preview")
-                        .build();
-        // Two acceptable outcomes:
-        //   1. CI/dev box without ADC -> the SDK throws while resolving credentials.
-        //   2. A machine with ADC configured -> construction succeeds. We close the client to
-        //      release resources.
-        // What must NOT happen: vertex_ai is silently ignored and the Developer-API path is taken,
-        // which would mean the Vertex flag is dead code.
-        try {
-            GeminiChatModelConnection conn = new GeminiChatModelConnection(desc, NOOP);
-            // Reached only when ADC is configured locally. Smoke-checked the build path.
-            assertThat(conn).isInstanceOf(BaseChatModelConnection.class);
-            conn.close();
-        } catch (RuntimeException e) {
-            // ADC missing: the SDK surfaces a credentials error. The exact message is SDK-internal;
-            // the important assertion is that an error was raised, not silent fallthrough.
-            assertThat(e).isNotNull();
+    void rejectsInvalidApiKeysEvenWithACustomEndpoint() {
+        for (Object key : List.of(" ", 42)) {
+            ResourceDescriptor descriptor =
+                    new ResourceDescriptor(
+                            GeminiChatModelConnection.class.getName(),
+                            Map.of("api_key", key, "base_url", "http://127.0.0.1"));
+            assertThatThrownBy(() -> new GeminiChatModelConnection(descriptor, NOOP))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("api_key");
+        }
+    }
+
+    @Test
+    void rejectsDeveloperKeyOnVertexWithoutEchoingIt() {
+        ResourceDescriptor descriptor =
+                new ResourceDescriptor(
+                        GeminiChatModelConnection.class.getName(),
+                        Map.of(
+                                "vertex_ai",
+                                true,
+                                "api_key",
+                                "private-key",
+                                "base_url",
+                                "http://127.0.0.1"));
+        assertThatThrownBy(() -> new GeminiChatModelConnection(descriptor, NOOP))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("api_key")
+                .hasMessageNotContaining("private-key");
+    }
+
+    @Test
+    void vertexOptionsReachTheSdkWithoutResolvingCredentials() {
+        ResourceDescriptor descriptor =
+                new ResourceDescriptor(
+                        GeminiChatModelConnection.class.getName(),
+                        Map.of(
+                                "vertex_ai",
+                                true,
+                                "project",
+                                "test-project",
+                                "location",
+                                "us-central1"));
+        Client.Builder builder = mock(Client.Builder.class, RETURNS_SELF);
+        try (MockedStatic<Client> client = mockStatic(Client.class)) {
+            client.when(Client::builder).thenReturn(builder);
+            new GeminiChatModelConnection(descriptor, NOOP);
+            verify(builder).vertexAI(true);
+            verify(builder).project("test-project");
+            verify(builder).location("us-central1");
+            verify(builder).build();
         }
     }
 
@@ -722,10 +754,8 @@ class GeminiChatModelConnectionTest {
     /** The query's answer for a POJO, no tools, and the request model. */
     private static NativeStructuredOutputSupport supportFor(String model) {
         // Without a default, a null or blank model reaches the capability check unresolved.
-        GeminiChatModelConnection connection =
-                new GeminiChatModelConnection(descriptor("test-key", null, null), NOOP);
-        return connection.supportsNativeStructuredOutput(
-                Report.class, List.of(), paramsWithModel(model));
+        return connection()
+                .supportsNativeStructuredOutput(Report.class, List.of(), paramsWithModel(model));
     }
 
     @Test
@@ -924,8 +954,7 @@ class GeminiChatModelConnectionTest {
         // The three-argument overload holds no body of its own; everything, including the model
         // resolution that raises this error, lives in the four-argument one. A three-argument call
         // that stopped delegating would never reach it.
-        GeminiChatModelConnection conn =
-                new GeminiChatModelConnection(descriptor("test-key", null, null), NOOP);
+        GeminiChatModelConnection conn = connection();
 
         assertThatThrownBy(() -> conn.chat(List.of(ChatMessage.user("hi")), null, params()))
                 .isInstanceOf(IllegalArgumentException.class)
@@ -955,77 +984,78 @@ class GeminiChatModelConnectionTest {
     @DisplayName(
             "The query judges the model the request is issued against, which carries the schema")
     void queryJudgesTheModelTheRequestPathResolves() throws Exception {
-        // chat resolves the model separately from the query, so the model and the schema are read
-        // off the request a loopback stub receives. The stub answers 400, which the SDK does not
-        // retry.
         AtomicReference<String> requestedPath = new AtomicReference<>();
-        AtomicReference<String> requestedBody = new AtomicReference<>();
+        AtomicReference<JsonNode> generationConfig = new AtomicReference<>();
+        ObjectMapper mapper = new ObjectMapper();
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext(
                 "/",
                 exchange -> {
-                    requestedPath.set(exchange.getRequestURI().getPath());
-                    requestedBody.set(
-                            new String(
-                                    exchange.getRequestBody().readAllBytes(),
-                                    StandardCharsets.UTF_8));
-                    byte[] body = "{\"error\":{\"code\":400}}".getBytes(StandardCharsets.UTF_8);
-                    exchange.sendResponseHeaders(400, body.length);
-                    exchange.getResponseBody().write(body);
-                    exchange.close();
+                    try {
+                        requestedPath.set(exchange.getRequestURI().getPath());
+                        generationConfig.set(
+                                mapper.readTree(exchange.getRequestBody())
+                                        .path("generationConfig"));
+                        byte[] body =
+                                ("{\"candidates\":[{\"content\":{\"role\":\"model\","
+                                                + "\"parts\":[{\"text\":\"ok\"}]},\"finishReason\":\"STOP\"}]}")
+                                        .getBytes(StandardCharsets.UTF_8);
+                        exchange.getResponseHeaders().add("Content-Type", "application/json");
+                        exchange.sendResponseHeaders(200, body.length);
+                        exchange.getResponseBody().write(body);
+                    } finally {
+                        exchange.close();
+                    }
                 });
         server.start();
         try {
             String baseUrl = "http://127.0.0.1:" + server.getAddress().getPort();
-            for (String configured : List.of(CAPABLE_MODEL, INCAPABLE_MODEL)) {
-                GeminiChatModelConnection connection =
-                        new GeminiChatModelConnection(
-                                descriptor("test-key", baseUrl, configured), NOOP);
-                try {
-                    for (Map<String, Object> modelParams :
-                            List.<Map<String, Object>>of(
-                                    paramsWithModel(CAPABLE_MODEL),
-                                    paramsWithModel(INCAPABLE_MODEL))) {
-                        NativeStructuredOutputSupport answer =
+            GeminiChatModelConnection connection =
+                    new GeminiChatModelConnection(descriptor("test-key", baseUrl), NOOP);
+            try {
+                GeminiChatModelSetup setup =
+                        new GeminiChatModelSetup(
+                                new ResourceDescriptor(
+                                        GeminiChatModelSetup.class.getName(),
+                                        Map.of(
+                                                "connection",
+                                                "conn",
+                                                "model",
+                                                CAPABLE_MODEL,
+                                                "skills_sources",
+                                                List.of())),
+                                TestResourceContexts.fromGetResource((name, type) -> connection));
+                setup.open();
+                Map<String, Object> overrides =
+                        Map.of("model", INCAPABLE_MODEL, "temperature", 0, "max_output_tokens", 32);
+
+                assertThat(
                                 connection.supportsNativeStructuredOutput(
-                                        Report.class, List.of(), modelParams);
-                        String expectedModel =
-                                modelParams.get("model") == null
-                                                || modelParams.get("model").toString().isBlank()
-                                        ? configured
-                                        : modelParams.get("model").toString();
-                        String label =
-                                String.format("configured %s, params %s", configured, modelParams);
+                                        Report.class, List.of(), overrides))
+                        .isEqualTo(NativeStructuredOutputSupport.FEASIBLE);
+                assertThat(setup.chat(userMessage(), List.of(), overrides, Report.class).getModel())
+                        .isEqualTo(INCAPABLE_MODEL);
+                assertThat(requestedPath.get())
+                        .endsWith("/models/" + INCAPABLE_MODEL + ":generateContent");
+                assertThat(generationConfig.get().has("responseJsonSchema")).isTrue();
+                assertThat(generationConfig.get().get("temperature").doubleValue()).isZero();
+                assertThat(generationConfig.get().get("maxOutputTokens").intValue()).isEqualTo(32);
 
-                        requestedPath.set(null);
-                        requestedBody.set(null);
-                        assertThatThrownBy(
-                                () ->
-                                        connection.chat(
-                                                userMessage(), null, modelParams, Report.class));
-
-                        assertThat(requestedPath.get())
-                                .as(label)
-                                .endsWith("/models/" + expectedModel + ":generateContent");
-                        // A POJO with no tools is feasible throughout, so the schema is on the
-                        // wire whatever the model, and only the query's answer moves with it.
-                        assertThat(
-                                        new ObjectMapper()
-                                                .readTree(requestedBody.get())
-                                                .path("generationConfig")
-                                                .has("responseJsonSchema"))
-                                .as(label)
-                                .isTrue();
-                        assertThat(answer)
-                                .as(label)
-                                .isEqualTo(
-                                        CAPABLE_MODEL.equals(expectedModel)
-                                                ? NativeStructuredOutputSupport.NATIVE_RECOMMENDED
-                                                : NativeStructuredOutputSupport.FEASIBLE);
-                    }
-                } finally {
-                    connection.close();
-                }
+                // The next request uses the setup again, with no temperature.
+                assertThat(
+                                connection.supportsNativeStructuredOutput(
+                                        Report.class, List.of(), setup.getParameters()))
+                        .isEqualTo(NativeStructuredOutputSupport.NATIVE_RECOMMENDED);
+                assertThat(setup.chat(userMessage(), List.of(), Map.of(), Report.class).getModel())
+                        .isEqualTo(CAPABLE_MODEL);
+                assertThat(requestedPath.get())
+                        .endsWith("/models/" + CAPABLE_MODEL + ":generateContent");
+                assertThat(generationConfig.get().has("responseJsonSchema")).isTrue();
+                assertThat(generationConfig.get().has("temperature")).isFalse();
+                assertThat(generationConfig.get().get("maxOutputTokens").intValue())
+                        .isEqualTo(1024);
+            } finally {
+                connection.close();
             }
         } finally {
             server.stop(0);

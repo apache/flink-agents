@@ -66,8 +66,11 @@ public final class ResourceName {
                 "org.apache.flink.agents.integrations.chatmodels.bedrock.BedrockChatModelSetup";
 
         // Gemini
+        @Stable(since = ApiVersions.V1_0_0)
         public static final String GEMINI_CONNECTION =
                 "org.apache.flink.agents.integrations.chatmodels.gemini.GeminiChatModelConnection";
+
+        @Stable(since = ApiVersions.V1_0_0)
         public static final String GEMINI_SETUP =
                 "org.apache.flink.agents.integrations.chatmodels.gemini.GeminiChatModelSetup";
 

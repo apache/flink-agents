@@ -32,6 +32,8 @@ import org.apache.flink.agents.api.chat.messages.MessageRole;
 import org.apache.flink.agents.api.chat.messages.TokenUsage;
 import org.apache.flink.agents.api.chat.model.BaseChatModelConnection;
 import org.apache.flink.agents.api.chat.model.NativeStructuredOutputSupport;
+import org.apache.flink.agents.api.configuration.ResourceConfiguration;
+import org.apache.flink.agents.api.configuration.ResourceOption;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.utils.StringValidationUtils;
@@ -39,14 +41,23 @@ import org.apache.flink.agents.integrations.chatmodels.common.PojoJsonSchemaGene
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.math.BigDecimal;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
+
+import static org.apache.flink.agents.integrations.chatmodels.gemini.GeminiConnectionConfiguration.API_KEY;
+import static org.apache.flink.agents.integrations.chatmodels.gemini.GeminiConnectionConfiguration.BASE_URL;
+import static org.apache.flink.agents.integrations.chatmodels.gemini.GeminiConnectionConfiguration.LOCATION;
+import static org.apache.flink.agents.integrations.chatmodels.gemini.GeminiConnectionConfiguration.PROJECT;
+import static org.apache.flink.agents.integrations.chatmodels.gemini.GeminiConnectionConfiguration.TIMEOUT;
+import static org.apache.flink.agents.integrations.chatmodels.gemini.GeminiConnectionConfiguration.VERTEX_AI;
+import static org.apache.flink.agents.integrations.chatmodels.gemini.GeminiSetupConfiguration.ADDITIONAL_KWARGS;
+import static org.apache.flink.agents.integrations.chatmodels.gemini.GeminiSetupConfiguration.MAX_OUTPUT_TOKENS;
+import static org.apache.flink.agents.integrations.chatmodels.gemini.GeminiSetupConfiguration.MODEL;
+import static org.apache.flink.agents.integrations.chatmodels.gemini.GeminiSetupConfiguration.TEMPERATURE;
 
 /**
  * A chat model integration for the Google Gemini {@code generateContent} API using the official
@@ -63,32 +74,15 @@ import java.util.stream.Collectors;
  *       functionResponse} parts inside a {@code user} turn.
  * </ul>
  *
- * <p>Supported connection parameters:
- *
- * <ul>
- *   <li><b>api_key</b> (optional): Gemini Developer API key. May be omitted when a local proxy
- *       injects the credential, but either {@code api_key} or {@code base_url} must be provided.
- *   <li><b>base_url</b> (optional): Custom endpoint, e.g. a local proxy such as {@code
- *       http://127.0.0.1:15721}. When set, requests are routed there instead of the default Google
- *       endpoint.
- *   <li><b>timeout</b> (optional): Request timeout in integer milliseconds; 0 disables it.
- *   <li><b>vertex_ai</b> (optional): When true, use the Vertex AI backend together with {@code
- *       project} and {@code location}. The Vertex path wires the SDK builder flags and is
- *       smoke-tested at construction, but a full end-to-end run against Vertex is a follow-up.
- *   <li><b>project</b> / <b>location</b> (optional): Vertex AI project id and location.
- * </ul>
- *
- * <p>Example usage:
+ * <p>See {@link GeminiConnectionConfiguration} for Developer API and Vertex AI options. Configure
+ * the model on {@link GeminiChatModelSetup} or supply it on each direct call.
  *
  * <pre>{@code
- * public class MyAgent extends Agent {
- *   @ChatModelConnection
- *   public static ResourceDesc gemini() {
+ * @ChatModelConnection
+ * public static ResourceDescriptor geminiConnection() {
  *     return ResourceDescriptor.Builder.newBuilder(GeminiChatModelConnection.class.getName())
  *             .addInitialArgument("api_key", System.getenv("GEMINI_API_KEY"))
- *             .addInitialArgument("model", "gemini-3.1-pro-preview")
  *             .build();
- *   }
  * }
  * }</pre>
  */
@@ -124,79 +118,37 @@ public class GeminiChatModelConnection extends BaseChatModelConnection {
             ResourceDescriptor descriptor, ResourceContext resourceContext) {
         super(descriptor, resourceContext);
 
-        String apiKey = descriptor.getArgument("api_key");
-        String baseUrl = descriptor.getArgument("base_url");
-        Boolean vertexAi = descriptor.getArgument("vertex_ai");
-
-        boolean useVertex = Boolean.TRUE.equals(vertexAi);
-        if (!useVertex
-                && (apiKey == null || apiKey.isBlank())
-                && (baseUrl == null || baseUrl.isBlank())) {
-            throw new IllegalArgumentException(
-                    "Either api_key or base_url must be provided for the Gemini connection.");
-        }
-
-        Client.Builder builder = Client.builder();
-        if (!useVertex) {
-            // The SDK requires a non-blank API key for the Gemini Developer backend. When the
-            // caller relies on a proxy (base_url) to inject the real credential, supply a
-            // placeholder so the SDK's own validation passes; the proxy overrides it on the wire.
-            if (apiKey != null && !apiKey.isBlank()) {
-                builder.apiKey(apiKey);
-            } else {
-                builder.apiKey("proxy-injected");
-            }
-        }
-
-        HttpOptions.Builder httpOptions = null;
-        if (baseUrl != null && !baseUrl.isBlank()) {
-            httpOptions = HttpOptions.builder().baseUrl(baseUrl);
-        }
-        Integer timeoutMillis = parseTimeout(descriptor.getArgument("timeout"));
-        if (timeoutMillis != null) {
-            if (httpOptions == null) {
-                httpOptions = HttpOptions.builder();
-            }
-            httpOptions.timeout(timeoutMillis);
-        }
-        if (httpOptions != null) {
-            builder.httpOptions(httpOptions.build());
-        }
-
+        GeminiConnectionConfiguration config =
+                GeminiConnectionConfiguration.fromArguments(descriptor.getInitialArguments());
+        boolean useVertex = config.get(VERTEX_AI);
+        // Select the declared backend even when an SDK environment variable selects the other one.
+        Client.Builder builder = Client.builder().vertexAI(useVertex);
         if (useVertex) {
-            builder.vertexAI(true);
-            String project = descriptor.getArgument("project");
-            String location = descriptor.getArgument("location");
-            if (project != null && !project.isBlank()) {
-                builder.project(project);
+            if (config.get(PROJECT) != null) {
+                builder.project(config.get(PROJECT));
             }
-            if (location != null && !location.isBlank()) {
-                builder.location(location);
+            if (config.get(LOCATION) != null) {
+                builder.location(config.get(LOCATION));
             }
+        } else {
+            // The SDK requires a key even when the proxy injects the real credential.
+            String apiKey = config.get(API_KEY);
+            builder.apiKey(apiKey == null ? "proxy-injected" : apiKey);
         }
 
+        String baseUrl = config.get(BASE_URL);
+        Integer timeout = config.get(TIMEOUT);
+        if (baseUrl != null || timeout != null) {
+            HttpOptions.Builder options = HttpOptions.builder();
+            if (baseUrl != null) {
+                options.baseUrl(baseUrl);
+            }
+            if (timeout != null) {
+                options.timeout(timeout);
+            }
+            builder.httpOptions(options.build());
+        }
         this.client = builder.build();
-    }
-
-    private static Integer parseTimeout(Object value) {
-        if (value == null) {
-            return null;
-        }
-        if (value instanceof Number) {
-            try {
-                int timeout = new BigDecimal(value.toString()).intValueExact();
-                if (timeout >= 0) {
-                    return timeout;
-                }
-            } catch (ArithmeticException | NumberFormatException ignored) {
-                // Report invalid numeric values with the parameter name below.
-            }
-        }
-        throw new IllegalArgumentException(
-                "timeout must be an integer between 0 and "
-                        + Integer.MAX_VALUE
-                        + " milliseconds, got: "
-                        + value);
     }
 
     @Override
@@ -253,7 +205,7 @@ public class GeminiChatModelConnection extends BaseChatModelConnection {
 
     /** The request model, or null when the capability query does not name a valid model. */
     private String effectiveModelFor(Map<String, Object> modelParams) {
-        Object model = modelParams != null ? modelParams.get("model") : null;
+        Object model = modelParams != null ? modelParams.get(MODEL.getKey()) : null;
         return model instanceof String && !((String) model).isBlank() ? (String) model : null;
     }
 
@@ -268,10 +220,6 @@ public class GeminiChatModelConnection extends BaseChatModelConnection {
      * outside a documented preview, Gemini answers a request combining function declarations with a
      * JSON response mime type with {@code 400 INVALID_ARGUMENT}, so a tool-carrying request keeps
      * its tools and drops the schema. This is the only connection whose answer the tools can move.
-     *
-     * <p>No parameter is read today. It is nonetheless asked with the caller's parameters rather
-     * than a copy the request builder has consumed, so that a conjunct added here later reads the
-     * map the request is actually built from instead of one several keys short of it.
      *
      * @param outputSchema the schema the request would carry, or null for an unconstrained request
      * @param tools the tools the request would bind; null and empty alike mean none
@@ -313,12 +261,10 @@ public class GeminiChatModelConnection extends BaseChatModelConnection {
             List<org.apache.flink.agents.api.tools.Tool> tools,
             Map<String, Object> arguments,
             Object outputSchema) {
-        // Passed through to buildConfig rather than stripped here, so the feasibility query is
-        // asked about the same map a caller outside this connection would ask with. buildConfig
-        // copies before consuming, so the caller's map is still never mutated.
-        Map<String, Object> callerArgs = arguments != null ? arguments : new HashMap<>();
-
-        String modelName = StringValidationUtils.requireNonBlank(callerArgs.get("model"), "model");
+        Map<String, Object> callerArgs = arguments != null ? arguments : Map.of();
+        String modelName =
+                StringValidationUtils.requireNonBlank(
+                        callerArgs.get(MODEL.getKey()), MODEL.getKey());
 
         // Gemini requires the function name in tool results. Recover it from the matching
         // assistant tool call using the shared call ID.
@@ -363,18 +309,21 @@ public class GeminiChatModelConnection extends BaseChatModelConnection {
         }
     }
 
+    // Per-call null clears the setup value. Direct connection calls have no setup defaults.
+    private static <T> T requestOption(ResourceOption<T> option, Map<String, Object> arguments) {
+        Object value = arguments.get(option.getKey());
+        return value == null ? null : ResourceConfiguration.parse(option, value);
+    }
+
     // Package-visible for unit testing of the request-config assembly.
-    //
-    // arguments is the caller's parameter map and is not consumed: the keys recognized here are
-    // taken from a copy, so the map stays whole for the feasibility query below, which has to be
-    // asked about the same parameters a caller outside this connection would ask with.
     GenerateContentConfig buildConfig(
             List<ChatMessage> messages,
             List<org.apache.flink.agents.api.tools.Tool> tools,
             Map<String, Object> arguments,
             Object outputSchema) {
-        Map<String, Object> consumable =
-                arguments != null ? new HashMap<>(arguments) : new HashMap<>();
+        if (arguments == null) {
+            arguments = Map.of();
+        }
         GenerateContentConfig.Builder builder = GenerateContentConfig.builder();
 
         Content systemInstruction = GeminiChatUtils.extractSystemInstruction(messages);
@@ -382,20 +331,19 @@ public class GeminiChatModelConnection extends BaseChatModelConnection {
             builder.systemInstruction(systemInstruction);
         }
 
-        Object temperature = consumable.remove("temperature");
-        if (temperature instanceof Number) {
-            builder.temperature(((Number) temperature).floatValue());
+        Double temperature = requestOption(TEMPERATURE, arguments);
+        if (temperature != null) {
+            builder.temperature(temperature.floatValue());
         }
 
-        Object maxOutputTokens = consumable.remove("max_output_tokens");
-        if (maxOutputTokens instanceof Number) {
-            builder.maxOutputTokens(((Number) maxOutputTokens).intValue());
+        Long maxOutputTokens = requestOption(MAX_OUTPUT_TOKENS, arguments);
+        if (maxOutputTokens != null) {
+            builder.maxOutputTokens(Math.toIntExact(maxOutputTokens));
         }
 
-        @SuppressWarnings("unchecked")
-        Map<String, Object> additionalKwargs =
-                (Map<String, Object>) consumable.remove("additional_kwargs");
+        Map<String, Object> additionalKwargs = requestOption(ADDITIONAL_KWARGS, arguments);
         if (additionalKwargs != null) {
+            GeminiSetupConfiguration.validateAdditionalKwargs(additionalKwargs);
             applyAdditionalKwargs(builder, additionalKwargs);
         }
 
