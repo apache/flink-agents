@@ -18,10 +18,14 @@
 """Shared DashScope connection options and model configuration helpers."""
 
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, ClassVar
 
+from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.configuration import NumericRange
+from flink_agents.api.resource import Resource
+from flink_agents.api.resource_configuration import ResourceConfiguration
 from flink_agents.api.resource_option import ResourceOption
+from flink_agents.api.stability import experimental
 
 DEFAULT_TIMEOUT = 60.0
 DEFAULT_MAX_RETRIES = 0
@@ -61,6 +65,58 @@ def validate_connection_strings(arguments: Mapping[str, Any]) -> None:
             raise ValueError(msg)
 
 
+@experimental(since=V1_0_0)
+class DashScopeClientConfiguration(ResourceConfiguration):
+    """Client options shared by media and rerank connections."""
+
+    API_KEY: ClassVar[ResourceOption[str]] = API_KEY_OPTION
+    TIMEOUT: ClassVar[ResourceOption[float]] = TIMEOUT_OPTION
+    MAX_RETRIES: ClassVar[ResourceOption[int]] = MAX_RETRIES_OPTION
+    REGION: ClassVar[ResourceOption[str]] = REGION_OPTION
+    WORKSPACE: ClassVar[ResourceOption[str]] = WORKSPACE_OPTION
+    BASE_URL: ClassVar[ResourceOption[str]] = BASE_URL_OPTION
+
+    def __init__(self, arguments: Mapping[str, Any]) -> None:
+        """Require a non-blank API root when the caller supplies one."""
+        validate_connection_strings(arguments)
+        super().__init__(arguments)
+        base_url = self.get(self.BASE_URL)
+        if base_url is not None and not base_url.strip():
+            msg = "base_url must be a non-blank string."
+            raise ValueError(msg)
+
+
+def merge_model_options(
+    arguments: Mapping[str, Any], options: tuple[ResourceOption, ...]
+) -> dict[str, Any]:
+    """Apply named model overrides before validation and preserve provider extras."""
+    merged = dict(arguments)
+    raw = merged.get("additional_kwargs")
+    if raw is None:
+        merged.pop("additional_kwargs", None)
+    elif isinstance(raw, Mapping):
+        extras = dict(raw)
+        if any(not isinstance(key, str) for key in extras):
+            msg = "additional_kwargs: expected string keys"
+            raise ValueError(msg)
+        for option in options:
+            key = option.get_key()
+            if key in extras:
+                merged[key] = extras.pop(key)
+        merged["additional_kwargs"] = extras
+    for option in options:
+        key = option.get_key()
+        value = merged.get(key)
+        if (
+            option.get_type() is str
+            and value is not None
+            and not isinstance(value, str)
+        ):
+            msg = f"{key}: expected a string"
+            raise ValueError(msg)
+    return merged
+
+
 def merge_model_kwargs(
     explicit_fields: Mapping[str, Any],
     additional_kwargs: Mapping[str, Any],
@@ -70,3 +126,11 @@ def merge_model_kwargs(
         **{key: value for key, value in explicit_fields.items() if value is not None},
         **additional_kwargs,
     }
+
+
+def model_kwargs(
+    resource: Resource, options: tuple[ResourceOption, ...], extras: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Forward only the model and its declared request options to the SDK."""
+    keys = {"model", *(option.get_key() for option in options)}
+    return merge_model_kwargs(resource.model_dump(include=keys), extras)

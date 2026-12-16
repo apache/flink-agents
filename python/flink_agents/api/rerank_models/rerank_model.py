@@ -18,7 +18,14 @@
 from abc import ABC, abstractmethod
 from typing import Annotated, Any, ClassVar, Mapping, Sequence
 
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PrivateAttr,
+    field_validator,
+    model_validator,
+)
 from typing_extensions import override
 
 from flink_agents.api.api_versions import V1_0_0
@@ -29,6 +36,8 @@ from flink_agents.api.chat_message import (
     VideoBlock,
 )
 from flink_agents.api.resource import Resource, ResourceType
+from flink_agents.api.resource_configuration import ResourceConfiguration
+from flink_agents.api.resource_option import ResourceOption
 from flink_agents.api.stability import Experimental, experimental
 
 RerankQuery = Annotated[TextBlock | ImageBlock, Experimental(since=V1_0_0)]
@@ -98,6 +107,32 @@ class BaseRerankModelConnection(Resource, ABC):
         """
 
 
+@experimental(since=V1_0_0)
+class BaseRerankModelSetupConfiguration(ResourceConfiguration):
+    """Common rerank setup options inherited by provider configurations."""
+
+    CONNECTION: ResourceOption[str] = ResourceOption(
+        "connection",
+        str,
+        required=True,
+        description="Registered rerank model connection name.",
+    )
+    MODEL: ResourceOption[str] = ResourceOption(
+        "model", str, required=True, description="Rerank model identifier."
+    )
+
+    def __init__(self, arguments: Mapping[str, Any]) -> None:
+        """Require explicit names without coercing other types to strings."""
+        for option in (self.CONNECTION, self.MODEL):
+            key = option.get_key()
+            value = arguments.get(key)
+            if value is not None and (not isinstance(value, str) or not value.strip()):
+                msg = f"{key} must be a non-blank string."
+                raise ValueError(msg)
+        super().__init__(arguments)
+
+
+@experimental(since=V1_0_0)
 class BaseRerankModelSetup(Resource, ABC):
     """A model that ranks documents against one query.
 
@@ -110,12 +145,27 @@ class BaseRerankModelSetup(Resource, ABC):
 
     model_config = ConfigDict(extra="forbid")
 
-    connection: str = Field(description="Registered rerank model connection name.")
-    model: str = Field(description="Name of the model to call.")
+    _setup_configuration: ClassVar[type[BaseRerankModelSetupConfiguration] | None] = (
+        None
+    )
+
+    connection: str = Field(
+        description=BaseRerankModelSetupConfiguration.CONNECTION.get_description()
+    )
+    model: str = Field(
+        description=BaseRerankModelSetupConfiguration.MODEL.get_description()
+    )
     _connection_type: ClassVar[type[BaseRerankModelConnection]] = (
         BaseRerankModelConnection
     )
     _resolved_connection: BaseRerankModelConnection | None = PrivateAttr(default=None)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _parse_setup_options(cls, values: Any) -> Any:
+        if cls._setup_configuration is None:
+            return values
+        return cls._setup_configuration._parse_resource_arguments(values)
 
     @field_validator("connection")
     @classmethod
@@ -200,9 +250,12 @@ class BaseRerankModelSetup(Resource, ABC):
                 None falls back to ``model_parameters["return_documents"]``,
                 configured defaults, or the provider default.
             model_parameters: Provider model parameters overriding configured
-                defaults (for example ``instruct`` or ``fps``).
+                defaults (for example ``instruct`` or ``fps``). Excludes ``model``.
             timeout: Seconds for this request. None uses the provider timeout.
         """
+        if model_parameters is not None and "model" in model_parameters:
+            msg = "model_parameters cannot override the setup's model."
+            raise ValueError(msg)
         parameters = {**self.model_kwargs, **(model_parameters or {})}
         parameters.pop("model", None)
         if top_n is not None:

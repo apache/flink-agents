@@ -20,6 +20,7 @@
 from flink_agents.api.decision_models.decision_model import (
     BaseDecisionModelConnection,
     BaseDecisionModelSetup,
+    BaseDecisionModelSetupConfiguration,
 )
 from flink_agents.api.decision_models.decision_request import (
     ChoiceQuestion,
@@ -42,6 +43,7 @@ from flink_agents.api.decision_models.decision_result import (
 __all__ = [
     "BaseDecisionModelConnection",
     "BaseDecisionModelSetup",
+    "BaseDecisionModelSetupConfiguration",
     "ChoiceAnswer",
     "ChoiceQuestion",
     "DecisionAnswer",

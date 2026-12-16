@@ -99,7 +99,10 @@ class RerankModelTest {
         TextBlock query = TextBlock.of("query");
         List<TextBlock> documents = List.of(TextBlock.of("candidate"));
         Duration timeout = Duration.ofSeconds(3);
-        setup.rerank(query, documents, Map.of("model", "other", "top_n", 1), timeout);
+        assertThatThrownBy(() -> setup.rerank(query, documents, Map.of("model", "other")))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("model");
+        setup.rerank(query, documents, Map.of("top_n", 1), timeout);
         verify(connection)
                 .rerank(
                         "ranker",

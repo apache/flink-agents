@@ -28,9 +28,10 @@ from urllib.parse import parse_qs, quote, urlparse
 import dashscope
 import httpx
 from dashscope.errors import DashScopeError, check_response, response_json
-from pydantic import Field, field_validator
+from pydantic import Field
 from typing_extensions import override
 
+from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.chat_message import (
     AudioBlock,
     DataContentBlock,
@@ -41,11 +42,13 @@ from flink_agents.api.chat_message import (
     UrlSource,
     VideoBlock,
 )
+from flink_agents.api.configuration import NumericRange
 from flink_agents.api.media import (
     AsyncJobModel,
     BaseImageGenerationModelSetup,
     BaseMediaModelConnection,
     BaseMediaModelSetup,
+    BaseMediaModelSetupConfiguration,
     BaseSpeechSynthesisModelSetup,
     BaseTranscriptionModelSetup,
     BaseVideoGenerationModelSetup,
@@ -56,7 +59,14 @@ from flink_agents.api.media import (
     MediaResult,
 )
 from flink_agents.api.media.media_job import validate_positive_seconds
-from flink_agents.integrations.common.dashscope.configuration import merge_model_kwargs
+from flink_agents.api.resource import ResourceName
+from flink_agents.api.resource_option import ResourceOption
+from flink_agents.api.stability import experimental
+from flink_agents.integrations.common.dashscope.configuration import (
+    DashScopeClientConfiguration,
+    merge_model_options,
+    model_kwargs,
+)
 from flink_agents.integrations.common.dashscope.utils import (
     DashScopeClientMixin,
     media_source_url,
@@ -112,6 +122,13 @@ def _require_dashscope_connection(
     return connection
 
 
+@experimental(since=V1_0_0)
+class DashScopeMediaConnectionConfiguration(DashScopeClientConfiguration):
+    """DashScope media connection parameters."""
+
+    RESOURCE_NAME: ClassVar[str] = ResourceName.MediaModel.DASHSCOPE_CONNECTION
+
+
 class DashScopeMediaModelConnection(DashScopeClientMixin, BaseMediaModelConnection):
     """DashScope media connection managing a shared SDK client.
 
@@ -144,23 +161,49 @@ class DashScopeMediaModelConnection(DashScopeClientMixin, BaseMediaModelConnecti
         Timeout in seconds for one HTTP request. Defaults to 60.
     """
 
-
-class _DashScopeMediaSetupMixin(BaseMediaModelSetup, ABC):
-    """Shared DashScope ``additional_kwargs`` and connection helpers."""
-
-    additional_kwargs: dict[str, Any] = Field(
-        default_factory=dict,
-        description=(
-            "Additional DashScope setup parameters. Shallow-copied at configuration"
-            " time and merged over explicit setup fields and overridden by per-call"
-            " parameters; nested values are not mutated during execution."
-        ),
+    _configuration: ClassVar[type[DashScopeClientConfiguration]] = (
+        DashScopeMediaConnectionConfiguration
     )
 
-    @field_validator("additional_kwargs", mode="before")
-    @classmethod
-    def _normalize_null_additional_kwargs(cls, value: Any) -> Any:
-        return {} if value is None else value
+    def __init__(self, **kwargs: Any) -> None:
+        """Validate descriptor options before resolving the API key."""
+        super().__init__(**self._configuration._parse_resource_arguments(kwargs))
+
+
+@experimental(since=V1_0_0)
+class DashScopeMediaSetupConfiguration(BaseMediaModelSetupConfiguration):
+    """DashScope parameters shared by the four media capabilities."""
+
+    ADDITIONAL_KWARGS: ClassVar[ResourceOption[dict]] = ResourceOption(
+        "additional_kwargs",
+        dict,
+        default={},
+        description="Extra provider parameters overriding named media options.",
+    )
+    MODEL_OPTIONS: ClassVar[tuple[ResourceOption, ...]] = ()
+
+    def __init__(self, arguments: Mapping[str, Any]) -> None:
+        """Apply overrides only to the selected capability's model options."""
+        super().__init__(
+            merge_model_options(arguments, (self.MODEL, *self.MODEL_OPTIONS))
+        )
+
+
+class _DashScopeMediaSetupMixin(BaseMediaModelSetup, ABC):
+    """Shared DashScope setup parameters and connection helpers."""
+
+    _setup_configuration: ClassVar[type[DashScopeMediaSetupConfiguration]]
+    additional_kwargs: dict[str, Any] = Field(
+        default_factory=DashScopeMediaSetupConfiguration.ADDITIONAL_KWARGS.get_default_value
+    )
+
+    @property
+    @override
+    def model_kwargs(self) -> dict[str, Any]:
+        """Return the effective parameters for this capability."""
+        return model_kwargs(
+            self, self._setup_configuration.MODEL_OPTIONS, self.additional_kwargs
+        )
 
     @override
     def open(self) -> None:
@@ -177,9 +220,52 @@ class _DashScopeMediaSetupMixin(BaseMediaModelSetup, ABC):
     def _request_parameters(
         self, model_parameters: Mapping[str, Any] | None
     ) -> dict[str, Any]:
+        if model_parameters is not None and "model" in model_parameters:
+            msg = "model_parameters cannot override the setup's model."
+            raise ValueError(msg)
         parameters = {**self.model_kwargs, **(model_parameters or {})}
         parameters.pop("model", None)
         return parameters
+
+
+@experimental(since=V1_0_0)
+class DashScopeSpeechSynthesisSetupConfiguration(DashScopeMediaSetupConfiguration):
+    """DashScope speech synthesis setup parameters."""
+
+    RESOURCE_NAME: ClassVar[str] = (
+        ResourceName.MediaModel.DASHSCOPE_SPEECH_SYNTHESIS_SETUP
+    )
+
+    VOICE: ClassVar[ResourceOption[str]] = ResourceOption(
+        "voice",
+        str,
+        description="Default voice identifier. Supply it here or per call.",
+    )
+    FORMAT: ClassVar[ResourceOption[str]] = ResourceOption(
+        "format",
+        str,
+        description="Output audio format such as mp3, wav, pcm or opus.",
+    )
+    SAMPLE_RATE: ClassVar[ResourceOption[int]] = ResourceOption(
+        "sample_rate",
+        int,
+        constraint=NumericRange.greater_than(0),
+        description="Output audio sample rate in Hz.",
+    )
+    LANGUAGE_TYPE: ClassVar[ResourceOption[str]] = ResourceOption(
+        "language_type",
+        str,
+        description="Language hint for speech synthesis.",
+    )
+    MODEL_OPTIONS = (VOICE, FORMAT, SAMPLE_RATE, LANGUAGE_TYPE)
+
+    def __init__(self, arguments: Mapping[str, Any]) -> None:
+        """Check the optional default voice after applying speech overrides."""
+        super().__init__(arguments)
+        voice = self.get(self.VOICE)
+        if voice is not None and not voice.strip():
+            msg = "voice must be a non-blank string."
+            raise ValueError(msg)
 
 
 class DashScopeSpeechSynthesisModelSetup(
@@ -188,34 +274,11 @@ class DashScopeSpeechSynthesisModelSetup(
 ):
     """DashScope text-to-speech model setup (synchronous)."""
 
-    format: str | None = Field(
-        default=None,
-        description="Audio output format (e.g. 'mp3', 'wav', 'pcm', 'opus').",
-    )
-    sample_rate: int | None = Field(
-        default=None,
-        gt=0,
-        description="Output audio sample rate in Hz.",
-    )
-    language_type: str | None = Field(
-        default=None,
-        description="Language hint for speech synthesis.",
-    )
+    _setup_configuration = DashScopeSpeechSynthesisSetupConfiguration
 
-    @property
-    @override
-    def model_kwargs(self) -> dict[str, Any]:
-        """Return effective DashScope speech setup parameters."""
-        return merge_model_kwargs(
-            {
-                "model": self.model,
-                "voice": self.voice,
-                "format": self.format,
-                "sample_rate": self.sample_rate,
-                "language_type": self.language_type,
-            },
-            self.additional_kwargs,
-        )
+    format: str | None = None
+    sample_rate: int | None = None
+    language_type: str | None = None
 
     @override
     def synthesize(
@@ -424,6 +487,52 @@ def _video_media_result(snapshot: "_TaskSnapshot") -> MediaResult[VideoBlock]:
     )
 
 
+@experimental(since=V1_0_0)
+class DashScopeTranscriptionSetupConfiguration(DashScopeMediaSetupConfiguration):
+    """DashScope transcription setup parameters."""
+
+    RESOURCE_NAME: ClassVar[str] = ResourceName.MediaModel.DASHSCOPE_TRANSCRIPTION_SETUP
+
+    LANGUAGE_HINTS: ClassVar[ResourceOption[list]] = ResourceOption(
+        "language_hints",
+        list,
+        description="BCP-47 or DashScope codes for the spoken languages.",
+    )
+    DIARIZATION_ENABLED: ClassVar[ResourceOption[bool]] = ResourceOption(
+        "diarization_enabled",
+        bool,
+        description="Enable speaker diarization.",
+    )
+    SPEAKER_COUNT: ClassVar[ResourceOption[int]] = ResourceOption(
+        "speaker_count",
+        int,
+        constraint=NumericRange.greater_than(0),
+        description="Expected number of speakers for diarization.",
+    )
+    CHANNEL_ID: ClassVar[ResourceOption[list]] = ResourceOption(
+        "channel_id",
+        list,
+        description="Zero-based audio channel indices to transcribe.",
+    )
+    MODEL_OPTIONS = (LANGUAGE_HINTS, DIARIZATION_ENABLED, SPEAKER_COUNT, CHANNEL_ID)
+
+    def __init__(self, arguments: Mapping[str, Any]) -> None:
+        """Validate each language hint and audio channel after merging overrides."""
+        super().__init__(arguments)
+        if any(
+            not isinstance(hint, str) or not hint.strip()
+            for hint in self.get(self.LANGUAGE_HINTS) or []
+        ):
+            msg = "language_hints must contain non-blank strings."
+            raise ValueError(msg)
+        if any(
+            type(channel) is not int or channel < 0
+            for channel in self.get(self.CHANNEL_ID) or []
+        ):
+            msg = "channel_id must contain non-negative integers."
+            raise ValueError(msg)
+
+
 class DashScopeTranscriptionModelSetup(
     BaseTranscriptionModelSetup,
     _DashScopeMediaSetupMixin,
@@ -435,44 +544,12 @@ class DashScopeTranscriptionModelSetup(
         MediaResult[TextBlock]
     ]
 
-    language_hints: list[str] | None = Field(
-        default=None,
-        description="BCP-47 or DashScope language codes hinting spoken languages.",
-    )
-    diarization_enabled: bool | None = Field(
-        default=None,
-        description="Whether to enable speaker diarization.",
-    )
-    speaker_count: int | None = Field(
-        default=None,
-        gt=0,
-        description="Expected speaker count hint for diarization.",
-    )
-    channel_id: list[int] | None = Field(
-        default=None,
-        description="Audio channel indices to transcribe.",
-    )
+    _setup_configuration = DashScopeTranscriptionSetupConfiguration
 
-    @property
-    @override
-    def model_kwargs(self) -> dict[str, Any]:
-        """Return effective DashScope transcription setup parameters."""
-        return merge_model_kwargs(
-            {
-                "model": self.model,
-                "language_hints": (
-                    list(self.language_hints)
-                    if self.language_hints is not None
-                    else None
-                ),
-                "diarization_enabled": self.diarization_enabled,
-                "speaker_count": self.speaker_count,
-                "channel_id": (
-                    list(self.channel_id) if self.channel_id is not None else None
-                ),
-            },
-            self.additional_kwargs,
-        )
+    language_hints: list[str] | None = None
+    diarization_enabled: bool | None = None
+    speaker_count: int | None = None
+    channel_id: list[int] | None = None
 
     @override
     def transcribe(
@@ -544,6 +621,56 @@ class DashScopeTranscriptionModelSetup(
         )
 
 
+@experimental(since=V1_0_0)
+class _GenerationConfiguration(DashScopeMediaSetupConfiguration):
+    """Shared image and video generation parameters."""
+
+    PROMPT_EXTEND: ClassVar[ResourceOption[bool]] = ResourceOption(
+        "prompt_extend",
+        bool,
+        description="Enable prompt extension.",
+    )
+    WATERMARK: ClassVar[ResourceOption[bool]] = ResourceOption(
+        "watermark",
+        bool,
+        description="Apply a DashScope watermark.",
+    )
+    SEED: ClassVar[ResourceOption[int]] = ResourceOption(
+        "seed",
+        int,
+        constraint=NumericRange.at_least(0),
+        description="Random seed for reproducible generation.",
+    )
+    MODEL_OPTIONS = (PROMPT_EXTEND, WATERMARK, SEED)
+
+
+@experimental(since=V1_0_0)
+class DashScopeImageGenerationSetupConfiguration(_GenerationConfiguration):
+    """DashScope image generation setup parameters."""
+
+    RESOURCE_NAME: ClassVar[str] = (
+        ResourceName.MediaModel.DASHSCOPE_IMAGE_GENERATION_SETUP
+    )
+
+    SIZE: ClassVar[ResourceOption[str]] = ResourceOption(
+        "size",
+        str,
+        description="Generated image dimensions, for example 1024*1024.",
+    )
+    N: ClassVar[ResourceOption[int]] = ResourceOption(
+        "n",
+        int,
+        constraint=NumericRange.greater_than(0),
+        description="Number of images to generate.",
+    )
+    NEGATIVE_PROMPT: ClassVar[ResourceOption[str]] = ResourceOption(
+        "negative_prompt",
+        str,
+        description="Elements to exclude from the image.",
+    )
+    MODEL_OPTIONS = (SIZE, N, NEGATIVE_PROMPT, *_GenerationConfiguration.MODEL_OPTIONS)
+
+
 class DashScopeImageGenerationModelSetup(
     BaseImageGenerationModelSetup,
     _DashScopeMediaSetupMixin,
@@ -555,49 +682,14 @@ class DashScopeImageGenerationModelSetup(
         MediaResult[ImageBlock]
     ]
 
-    size: str | None = Field(
-        default=None,
-        description="Generated image dimensions (e.g. '1024*1024', '512*512').",
-    )
-    n: int | None = Field(
-        default=None,
-        gt=0,
-        description="Number of output images to generate.",
-    )
-    negative_prompt: str | None = Field(
-        default=None,
-        description="Negative prompt describing elements to exclude.",
-    )
-    prompt_extend: bool | None = Field(
-        default=None,
-        description="Whether to enable prompt extension.",
-    )
-    watermark: bool | None = Field(
-        default=None,
-        description="Whether to apply a DashScope watermark.",
-    )
-    seed: int | None = Field(
-        default=None,
-        ge=0,
-        description="Non-negative random seed for reproducible generation.",
-    )
+    _setup_configuration = DashScopeImageGenerationSetupConfiguration
 
-    @property
-    @override
-    def model_kwargs(self) -> dict[str, Any]:
-        """Return effective DashScope image generation setup parameters."""
-        return merge_model_kwargs(
-            {
-                "model": self.model,
-                "size": self.size,
-                "n": self.n,
-                "negative_prompt": self.negative_prompt,
-                "prompt_extend": self.prompt_extend,
-                "watermark": self.watermark,
-                "seed": self.seed,
-            },
-            self.additional_kwargs,
-        )
+    size: str | None = None
+    n: int | None = None
+    negative_prompt: str | None = None
+    prompt_extend: bool | None = None
+    watermark: bool | None = None
+    seed: int | None = None
 
     @override
     def generate(
@@ -673,6 +765,60 @@ class DashScopeImageGenerationModelSetup(
         _cancel_task(jobs.cancel, jobs.fetch, job)
 
 
+@experimental(since=V1_0_0)
+class DashScopeVideoGenerationSetupConfiguration(_GenerationConfiguration):
+    """DashScope video generation setup parameters."""
+
+    RESOURCE_NAME: ClassVar[str] = (
+        ResourceName.MediaModel.DASHSCOPE_VIDEO_GENERATION_SETUP
+    )
+
+    SIZE: ClassVar[ResourceOption[str]] = ResourceOption(
+        "size",
+        str,
+        description="Output video dimensions, for example 1280*720.",
+    )
+    RESOLUTION: ClassVar[ResourceOption[str]] = ResourceOption(
+        "resolution",
+        str,
+        description="Output resolution preset, for example 720P.",
+    )
+    RATIO: ClassVar[ResourceOption[str]] = ResourceOption(
+        "ratio",
+        str,
+        description="Output aspect ratio.",
+    )
+    DURATION: ClassVar[ResourceOption[int]] = ResourceOption(
+        "duration",
+        int,
+        constraint=NumericRange.greater_than(0),
+        description="Target video duration in seconds.",
+    )
+    VIDEO_MEDIA_ROLES: ClassVar[ResourceOption[list]] = ResourceOption(
+        "video_media_roles",
+        list,
+        description="Roles in the order of the input media blocks.",
+    )
+    MODEL_OPTIONS = (
+        SIZE,
+        RESOLUTION,
+        RATIO,
+        DURATION,
+        VIDEO_MEDIA_ROLES,
+        *_GenerationConfiguration.MODEL_OPTIONS,
+    )
+
+    def __init__(self, arguments: Mapping[str, Any]) -> None:
+        """Validate role names before a request supplies the matching media."""
+        super().__init__(arguments)
+        if any(
+            not isinstance(role, str) or not role.strip()
+            for role in self.get(self.VIDEO_MEDIA_ROLES) or []
+        ):
+            msg = "video_media_roles must contain non-blank strings."
+            raise ValueError(msg)
+
+
 class DashScopeVideoGenerationModelSetup(
     BaseVideoGenerationModelSetup,
     _DashScopeMediaSetupMixin,
@@ -684,63 +830,16 @@ class DashScopeVideoGenerationModelSetup(
         MediaResult[VideoBlock]
     ]
 
-    size: str | None = Field(
-        default=None,
-        description="Output video pixel dimensions (e.g. '1280*720').",
-    )
-    resolution: str | None = Field(
-        default=None,
-        description="Output video resolution preset (e.g. '720P', '1080P').",
-    )
-    ratio: str | None = Field(
-        default=None,
-        description="Output aspect ratio.",
-    )
-    duration: int | None = Field(
-        default=None,
-        gt=0,
-        description="Target video duration in seconds.",
-    )
-    prompt_extend: bool | None = Field(
-        default=None,
-        description="Whether to enable prompt extension.",
-    )
-    watermark: bool | None = Field(
-        default=None,
-        description="Whether to apply a DashScope watermark.",
-    )
-    seed: int | None = Field(
-        default=None,
-        ge=0,
-        description="Non-negative random seed for reproducible generation.",
-    )
-    video_media_roles: list[str] | None = Field(
-        default=None,
-        description="Ordered role names matching the media blocks passed to generate/submit.",
-    )
+    _setup_configuration = DashScopeVideoGenerationSetupConfiguration
 
-    @property
-    @override
-    def model_kwargs(self) -> dict[str, Any]:
-        """Return effective DashScope video generation setup parameters."""
-        return merge_model_kwargs(
-            {
-                "model": self.model,
-                "size": self.size,
-                "resolution": self.resolution,
-                "ratio": self.ratio,
-                "duration": self.duration,
-                "prompt_extend": self.prompt_extend,
-                "watermark": self.watermark,
-                "seed": self.seed,
-                "video_media_roles": (
-                    list(self.video_media_roles)
-                    if self.video_media_roles is not None
-                    else None
-                ),
-            },
-            self.additional_kwargs,
-        )
+    size: str | None = None
+    resolution: str | None = None
+    ratio: str | None = None
+    duration: int | None = None
+    video_media_roles: list[str] | None = None
+    prompt_extend: bool | None = None
+    watermark: bool | None = None
+    seed: int | None = None
 
     @override
     def generate(

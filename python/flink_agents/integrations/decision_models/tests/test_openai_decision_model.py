@@ -518,7 +518,7 @@ def test_client_reused_closed_and_reopened(sdk_transport):
             DEFAULT_MAX_RETRIES,
         ),
         (
-            {"timeout": 12.0, "max_retries": 0},
+            {"timeout": "12.0", "max_retries": "0"},
             {"connect": 12.0, "read": 12.0, "write": 12.0, "pool": 12.0},
             0,
         ),
