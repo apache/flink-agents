@@ -21,6 +21,7 @@ package org.apache.flink.agents.api.skills;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.resource.ResourceType;
+import org.apache.flink.agents.api.resource.TestResourceContexts;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -33,6 +34,18 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SkillsResourceTest {
+
+    @Test
+    void bindingResourceContextDoesNotChangeSerializedSkills() {
+        ObjectMapper mapper = new ObjectMapper();
+        Skills skills = Skills.fromLocalDir("/tmp/skills");
+        JsonNode unbound = mapper.valueToTree(skills);
+        assertFalse(unbound.has("resourceContext"));
+
+        skills.setResourceContext(TestResourceContexts.fromGetResource((name, type) -> null));
+
+        assertEquals(unbound, mapper.valueToTree(skills));
+    }
 
     @Test
     void pythonPackageDeclarationRoundTripsWithoutPython() throws Exception {
