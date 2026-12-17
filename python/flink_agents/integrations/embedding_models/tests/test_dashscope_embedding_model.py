@@ -19,6 +19,7 @@ import json
 import os
 from collections.abc import Iterator
 from pathlib import Path
+from types import MappingProxyType
 from unittest.mock import MagicMock
 
 import httpx
@@ -54,7 +55,7 @@ def _make_ctx(get_resource) -> ResourceContext:
 
 @pytest.fixture
 def live_connection() -> Iterator[DashScopeEmbeddingModelConnection]:
-    connection = DashScopeEmbeddingModelConnection(name="dashscope")
+    connection = DashScopeEmbeddingModelConnection()
     try:
         connection.open()
         yield connection
@@ -77,7 +78,6 @@ def test_dashscope_embedding_model(
             raise ValueError(msg)
 
     embedding_model = DashScopeEmbeddingModelSetup(
-        name="dashscope",
         model=test_model,
         connection="dashscope",
         resource_context=_make_ctx(get_resource),
@@ -108,7 +108,6 @@ def test_dashscope_embedding_with_text_type(
             raise ValueError(msg)
 
     embedding_model_query = DashScopeEmbeddingModelSetup(
-        name="dashscope",
         model=test_model,
         connection="dashscope",
         text_type="query",
@@ -122,7 +121,6 @@ def test_dashscope_embedding_with_text_type(
     assert len(response_query) > 0
 
     embedding_model_doc = DashScopeEmbeddingModelSetup(
-        name="dashscope",
         model=test_model,
         connection="dashscope",
         text_type="document",
@@ -184,6 +182,82 @@ def test_text_embedding_sends_parameters_and_returns_vector(
 
 
 @pytest.mark.parametrize(
+    ("named", "overrides", "expected", "endpoint"),
+    [
+        (
+            {"api_type": "multimodal", "text_type": "document"},
+            {"api_type": "text", "text_type": "query", "model": "effective"},
+            {"api_type": "text", "text_type": "query", "model": "effective"},
+            "/text-embedding/text-embedding",
+        ),
+        (
+            {"api_type": "text", "text_type": "query"},
+            {"api_type": "multimodal", "text_type": None, "model": None},
+            {"api_type": "multimodal", "model": "qwen3-vl-embedding"},
+            "/multimodal-embedding/multimodal-embedding",
+        ),
+    ],
+)
+def test_setup_reports_the_overrides_it_sends(
+    connection, http_calls, named, overrides, expected, endpoint
+) -> None:
+    requests, responses = http_calls
+    entry = {"index": 0, "embedding": [0.1]}
+    responses.append(httpx.Response(200, json={"output": {"embeddings": [entry]}}))
+    extras = MappingProxyType({**overrides, "dimension": 512, "output_type": "dense"})
+    setup = DashScopeEmbeddingModelSetup(
+        connection="dashscope",
+        resource_context=_make_ctx(lambda *_: connection),
+        model="named",
+        dimension=256,
+        instruct="find rivers",
+        additional_kwargs=extras,
+        **named,
+    )
+    expected = {**expected, "dimension": 512, "instruct": "find rivers"}
+    assert setup.additional_kwargs == {"output_type": "dense"}
+    reported = setup.model_dump(include={"text_type", *expected}, exclude_none=True)
+    assert reported == expected
+
+    setup.open()
+    setup.embed("a river")
+
+    [request] = requests
+    assert request.url.path.endswith(endpoint)
+    body = json.loads(request.content)
+    sent = {"model": body["model"], **body["parameters"]}
+    sent.pop("enable_fusion", None)
+    del expected["api_type"]
+    assert sent == {**expected, "output_type": "dense"}
+
+
+@pytest.mark.parametrize(
+    ("options", "error"),
+    [
+        ({"dimensions": 256}, "dimensions"),
+        ({"dimension": 0}, "dimension"),
+        ({"additional_kwargs": {"api_type": "x"}}, "api_type"),
+        ({"api_type": "multimodal", "text_type": "query"}, "text_type is not"),
+        (
+            {"api_type": "multimodal", "additional_kwargs": {"text_type": "query"}},
+            "text_type is not",
+        ),
+    ],
+)
+def test_setup_rejects_invalid_options(options: dict, error: str) -> None:
+    with pytest.raises(ValueError, match=error):
+        DashScopeEmbeddingModelSetup(connection="dashscope", **options)
+
+
+def test_setup_error_hides_additional_kwargs() -> None:
+    # Pydantic shortens the middle of a long input, so the key must come last.
+    extras = {"text_type": 3, "api_key": "sk-SECRET"}
+    with pytest.raises(ValueError, match="text_type") as error:
+        DashScopeEmbeddingModelSetup(connection="dashscope", additional_kwargs=extras)
+    assert "sk-SECRET" not in str(error.value)
+
+
+@pytest.mark.parametrize(
     ("usage", "expected"),
     [
         (None, None),
@@ -233,7 +307,7 @@ def test_dashscope_embedding_error_handling(
 def test_dashscope_embedding_without_api_key(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("DASHSCOPE_API_KEY", raising=False)
     with pytest.raises(ValueError, match="DashScope API key is not provided"):
-        DashScopeEmbeddingModelConnection(name="dashscope")
+        DashScopeEmbeddingModelConnection()
 
 
 @pytest.mark.parametrize(
@@ -266,7 +340,6 @@ def multimodal_embedding(
     connection: DashScopeEmbeddingModelConnection,
 ) -> DashScopeEmbeddingModelSetup:
     setup = DashScopeEmbeddingModelSetup(
-        name="dashscope_multimodal",
         connection="dashscope",
         api_type="multimodal",
         dimension=256,

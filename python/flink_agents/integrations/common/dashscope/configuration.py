@@ -56,13 +56,17 @@ BASE_URL_OPTION = ResourceOption(
 
 
 def validate_connection_strings(arguments: Mapping[str, Any]) -> None:
-    """Reject non-string credentials and gateway settings before option conversion."""
+    """Reject non-string connection settings and a blank base URL before conversion."""
     for option in (API_KEY_OPTION, REGION_OPTION, WORKSPACE_OPTION, BASE_URL_OPTION):
         key = option.get_key()
         value = arguments.get(key)
         if value is not None and not isinstance(value, str):
             msg = f"{key}: expected a string"
             raise ValueError(msg)
+    base_url = arguments.get(BASE_URL_OPTION.get_key())
+    if base_url is not None and not base_url.strip():
+        msg = "base_url must be a non-blank string."
+        raise ValueError(msg)
 
 
 @experimental(since=V1_0_0)
@@ -77,13 +81,9 @@ class DashScopeClientConfiguration(ResourceConfiguration):
     BASE_URL: ClassVar[ResourceOption[str]] = BASE_URL_OPTION
 
     def __init__(self, arguments: Mapping[str, Any]) -> None:
-        """Require a non-blank API root when the caller supplies one."""
+        """Validate credentials and gateway settings before conversion."""
         validate_connection_strings(arguments)
         super().__init__(arguments)
-        base_url = self.get(self.BASE_URL)
-        if base_url is not None and not base_url.strip():
-            msg = "base_url must be a non-blank string."
-            raise ValueError(msg)
 
 
 def merge_model_options(

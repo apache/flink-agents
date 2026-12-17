@@ -442,8 +442,12 @@ class ResourceName:
         OPENAI_SETUP = "flink_agents.integrations.embedding_models.openai_embedding_model.OpenAIEmbeddingModelSetup"
 
         # DashScope
-        DASHSCOPE_CONNECTION = "flink_agents.integrations.embedding_models.dashscope_embedding_model.DashScopeEmbeddingModelConnection"
-        DASHSCOPE_SETUP = "flink_agents.integrations.embedding_models.dashscope_embedding_model.DashScopeEmbeddingModelSetup"
+        DASHSCOPE_CONNECTION: Annotated[str, Stable(since=V1_0_0)] = (
+            "flink_agents.integrations.embedding_models.dashscope_embedding_model.DashScopeEmbeddingModelConnection"
+        )
+        DASHSCOPE_SETUP: Annotated[str, Stable(since=V1_0_0)] = (
+            "flink_agents.integrations.embedding_models.dashscope_embedding_model.DashScopeEmbeddingModelSetup"
+        )
 
         class Java:
             """Java implementations of EmbeddingModel."""

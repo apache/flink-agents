@@ -101,9 +101,11 @@ for accepted inputs and return values.
 | `api_key` | str | `$DASHSCOPE_API_KEY` | DashScope API key for authentication |
 | `region` | str | `None` | Gateway region. If unset, the SDK resolves it. |
 | `workspace` | str | `None` | Selects the workspace's gateway in `region` when `base_url` is unset. |
-| `base_url` | str | `None` | Custom HTTP API root, including the native API path (usually `/api/v1`). Overrides the gateway URL. |
+| `base_url` | str | `None` | Custom HTTP API root, including the native API path (usually `/api/v1`). Overrides the gateway URL. Must not be blank or contain credentials. |
 | `timeout` | float | `30.0` | Positive HTTP request timeout in seconds. |
 | `max_retries` | int | `0` | Maximum SDK retries per request. Must be non-negative. |
+
+Unknown connection and setup parameters are rejected.
 
 #### DashScopeEmbeddingModelSetup Parameters
 
@@ -112,9 +114,18 @@ for accepted inputs and return values.
 | `connection` | str | Required | Registered connection Resource name |
 | `api_type` | str | `"text"` | Selects the text or multimodal embedding API |
 | `model` | str | `"text-embedding-v4"` for text, `"qwen3-vl-embedding"` for multimodal | Embedding model name |
-| `text_type` | str | None | `"query"` or `"document"` for the text API |
-| `dimension` | int | None | Output vector dimensions (model-dependent) |
+| `text_type` | str | None | `"query"` or `"document"` for the text API. Rejected with `api_type="multimodal"`. |
+| `dimension` | int | None | Positive number of output vector dimensions (model-dependent) |
+| `instruct` | str | None | Task instruction for queries. The text API ignores it unless `text_type="query"`. |
 | `additional_kwargs` | dict | `{}` | Additional DashScope model parameters |
+
+Entries in `additional_kwargs` that match `model`, `api_type`, `text_type`,
+`dimension` or `instruct` override that parameter before validation. Other entries
+are not checked when the setup is created, so a misspelled name there is not reported.
+
+Keyword arguments to `embed()` apply to that call only. Model parameters such as
+`dimension` are sent without the setup's checks. When a call changes `api_type`,
+also pass a `model` for that API.
 
 #### Available Models
 

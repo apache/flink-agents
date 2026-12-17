@@ -38,6 +38,8 @@ from flink_agents.plan.resource_provider import PythonResourceProvider
         (ResourceName.DecisionModel, "OPENAI_CONNECTION", {}),
         (ResourceName.DecisionModel, "TYPESAFE_CONNECTION", {}),
         (ResourceName.ChatModel, "DASHSCOPE_CONNECTION", {}),
+        (ResourceName.EmbeddingModel, "DASHSCOPE_CONNECTION", {}),
+        (ResourceName.EmbeddingModel, "DASHSCOPE_SETUP", {"connection": "server"}),
         (ResourceName.MediaModel, "DASHSCOPE_CONNECTION", {}),
         (ResourceName.RerankModel, "DASHSCOPE_CONNECTION", {}),
         *[
@@ -71,7 +73,8 @@ def test_resource_options_cover_constructor_and_match_runtime_defaults(
         else descriptor.clazz._configuration
     )
     assert path == configuration.RESOURCE_NAME
-    marker = (Stable if group is ResourceName.ChatModel else Experimental)(since=V1_0_0)
+    stable = group in (ResourceName.ChatModel, ResourceName.EmbeddingModel)
+    marker = (Stable if stable else Experimental)(since=V1_0_0)
     assert marker in get_args(get_type_hints(group, include_extras=True)[name])
     assert vars(configuration)["__flink_agents_stability__"] == marker
 
@@ -99,9 +102,23 @@ def test_resource_options_cover_constructor_and_match_runtime_defaults(
                     descriptor.clazz(**{**arguments, key: invalid})
 
 
+def test_dashscope_embedding_experimental_options():
+    path = ResourceName.EmbeddingModel.DASHSCOPE_SETUP
+    configuration = ResourceDescriptor(clazz=path).clazz._setup_configuration
+    hints = get_type_hints(configuration, include_extras=True)
+    marker = Experimental(since=V1_0_0)
+    assert {name for name, hint in hints.items() if marker in get_args(hint)} == {
+        "API_TYPE",
+        "INSTRUCT",
+    }
+
+
 @pytest.mark.parametrize(
     ("path", "arguments"),
     [
+        (ResourceName.ChatModel.DASHSCOPE_CONNECTION, {"base_url": " "}),
+        (ResourceName.EmbeddingModel.DASHSCOPE_CONNECTION, {"base_url": " "}),
+        (ResourceName.EmbeddingModel.DASHSCOPE_CONNECTION, {"request_timeout": 5}),
         (ResourceName.DecisionModel.OPENAI_CONNECTION, {"timeout": -1}),
         (ResourceName.DecisionModel.OPENAI_CONNECTION, {"max_retries": True}),
         (ResourceName.DecisionModel.OPENAI_CONNECTION, {"max_retries": -1}),
