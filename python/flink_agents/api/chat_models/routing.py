@@ -23,7 +23,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from enum import Enum
 from types import MappingProxyType
-from typing import Annotated, Any, Mapping, Sequence
+from typing import TYPE_CHECKING, Annotated, Any, Mapping, Sequence
 from uuid import UUID
 
 from pydantic import BaseModel, Field, model_validator
@@ -43,8 +43,13 @@ class RoutingStrategyType(str, Enum):
 
     RULE_BASED = "rule_based"
     CUSTOM = "custom"
-    LLM_JUDGE: Annotated[str, Experimental(in_progress=True)] = "llm_judge"
-    DECISION_MODEL: Annotated[str, Experimental(in_progress=True)] = "decision_model"
+    LLM_JUDGE = "llm_judge"
+    DECISION_MODEL = "decision_model"
+
+    # Keep enum assignments unannotated so type checkers infer their literal values.
+    if not TYPE_CHECKING:
+        LLM_JUDGE: Annotated[str, Experimental(in_progress=True)]
+        DECISION_MODEL: Annotated[str, Experimental(in_progress=True)]
 
 
 @experimental(since=V1_0_0)
