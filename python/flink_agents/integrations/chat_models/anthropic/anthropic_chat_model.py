@@ -19,7 +19,7 @@ import base64
 import binascii
 import logging
 import uuid
-from typing import Any, Dict, List, Mapping, Sequence
+from typing import Any, ClassVar, Dict, List, Mapping, Sequence
 
 from anthropic import Anthropic, transform_schema
 from anthropic._types import NOT_GIVEN
@@ -33,6 +33,7 @@ from flink_agents.api.agents.types import (
     native_output_model,
     render_output_schema,
 )
+from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.chat_message import (
     Base64Source,
     ChatMessage,
@@ -50,9 +51,15 @@ from flink_agents.api.chat_message import (
 from flink_agents.api.chat_models.chat_model import (
     BaseChatModelConnection,
     BaseChatModelSetup,
+    BaseChatModelSetupConfiguration,
     NativeStructuredOutputSupport,
 )
 from flink_agents.api.chat_result import ChatResult, TokenUsage
+from flink_agents.api.configuration import NumericRange
+from flink_agents.api.resource import ResourceName
+from flink_agents.api.resource_configuration import ResourceConfiguration
+from flink_agents.api.resource_option import ResourceOption
+from flink_agents.api.stability import stable
 from flink_agents.api.tools.tool import Tool, ToolMetadata
 
 logger = logging.getLogger(__name__)
@@ -350,6 +357,7 @@ _SAMPLING_UNSUPPORTED_MODELS = frozenset(
 
 # The request parameters those models withdraw.
 _SAMPLING_PARAMS = ("temperature", "top_p", "top_k")
+_SAMPLING_API_VERSION = "2023-06-01"
 
 # The (model name, parameter name) pairs already reported through the warning in
 # ``chat``, so a rejected sampling parameter is surfaced once per model and parameter
@@ -401,48 +409,206 @@ def _native_output_config(output_schema: Any) -> Dict[str, Any] | None:
     }
 
 
+DEFAULT_ANTHROPIC_MODEL = "claude-sonnet-4-6"
+DEFAULT_MAX_TOKENS = 1024
+DEFAULT_TEMPERATURE = 0.1
+DEFAULT_JSON_PREFILL = False
+
+
+def _require_non_blank(key: str, value: Any) -> None:
+    if not isinstance(value, str) or not value.strip():
+        msg = f"{key}: expected a non-blank string"
+        raise ValueError(msg)
+
+
+@stable(since=V1_0_0)
+class AnthropicConnectionConfiguration(ResourceConfiguration):
+    """Initialization parameters for an Anthropic chat connection."""
+
+    RESOURCE_NAME: ClassVar[str] = ResourceName.ChatModel.ANTHROPIC_CONNECTION
+
+    API_KEY: ClassVar[ResourceOption[str]] = ResourceOption(
+        "api_key", str, required=True, description="Anthropic API key."
+    )
+    MAX_RETRIES: ClassVar[ResourceOption[int]] = ResourceOption(
+        "max_retries",
+        int,
+        3,
+        constraint=NumericRange.closed(0, 2**31 - 1),
+        description="Maximum SDK retries after the initial request. Zero disables retries.",
+    )
+    TIMEOUT: ClassVar[ResourceOption[float]] = ResourceOption(
+        "timeout",
+        float,
+        60.0,
+        constraint=NumericRange.at_least(0.0),
+        description="Request timeout in seconds. Zero disables the timeout.",
+    )
+
+    def __init__(self, arguments: Mapping[str, Any]) -> None:
+        """Check the key before resource string conversion."""
+        _require_non_blank("api_key", arguments.get("api_key"))
+        super().__init__(arguments)
+
+
+@stable(since=V1_0_0)
+class AnthropicSetupConfiguration(BaseChatModelSetupConfiguration):
+    """Initialization parameters for an Anthropic chat setup."""
+
+    RESOURCE_NAME: ClassVar[str] = ResourceName.ChatModel.ANTHROPIC_SETUP
+
+    MODEL: ClassVar[ResourceOption[str]] = ResourceOption(
+        "model", str, DEFAULT_ANTHROPIC_MODEL, description="Anthropic model name."
+    )
+    MAX_TOKENS: ClassVar[ResourceOption[int]] = ResourceOption(
+        "max_tokens",
+        int,
+        DEFAULT_MAX_TOKENS,
+        constraint=NumericRange.closed(1, 2**63 - 1),
+        description="Maximum number of tokens to generate.",
+    )
+    TEMPERATURE: ClassVar[ResourceOption[float]] = ResourceOption(
+        "temperature",
+        float,
+        DEFAULT_TEMPERATURE,
+        constraint=NumericRange.closed(0.0, 1.0),
+        description="Sampling temperature for models that support it.",
+    )
+    JSON_PREFILL: ClassVar[ResourceOption[bool]] = ResourceOption(
+        "json_prefill",
+        bool,
+        DEFAULT_JSON_PREFILL,
+        description="Start the assistant response with '{' on compatible requests.",
+    )
+
+    def __init__(self, arguments: Mapping[str, Any]) -> None:
+        """An omitted or null model selects the setup default."""
+        model = arguments.get("model")
+        if model is None:
+            arguments = {**arguments, "model": self.MODEL.get_default_value()}
+        elif not isinstance(model, str):
+            msg = "model: expected a string"
+            raise ValueError(msg)
+        elif not model.strip():
+            msg = "Chat model setup model must not be blank."
+            raise ValueError(msg)
+        super().__init__(arguments)
+
+
+def _validate_request_options(kwargs: Mapping[str, Any]) -> None:
+    """Check explicit overrides without adding setup defaults to direct calls."""
+    if "model" in kwargs:
+        _require_non_blank("model", kwargs["model"])
+    for option in (
+        AnthropicSetupConfiguration.MAX_TOKENS,
+        AnthropicSetupConfiguration.JSON_PREFILL,
+    ):
+        key = option.get_key()
+        if key in kwargs and option.validate(kwargs[key]) is None:
+            msg = f"{key} must not be null"
+            raise ValueError(msg)
+
+    body = kwargs.get("extra_body") or {}
+    for key in ("model", "max_tokens", "json_prefill"):
+        if key in body:
+            msg = f"extra_body cannot override {key}. Pass it as a top-level chat argument."
+            raise ValueError(msg)
+
+    for source in (kwargs, body):
+        if "temperature" in source:
+            value = source["temperature"]
+            if type(value) is int and value in (0, 1):
+                value = float(value)
+            if AnthropicSetupConfiguration.TEMPERATURE.validate(value) is None:
+                msg = "temperature must not be null"
+                raise ValueError(msg)
+
+
+def _has_output_config(options: Mapping[str, Any] | None) -> bool:
+    """The SDK merges extra_body into the outgoing request."""
+    return options is not None and (
+        "output_config" in options
+        or "output_config" in (options.get("extra_body") or {})
+    )
+
+
+def _prepare_sampling(kwargs: Dict[str, Any]) -> None:
+    """Use the sampling-compatible API only for requests that need it."""
+    # SDK 2.x removed the sampling keywords. The SDK merges extra_body last.
+    body = dict(kwargs.get("extra_body") or {})
+    for key in _SAMPLING_PARAMS:
+        if key in kwargs:
+            body.setdefault(key, kwargs.pop(key))
+    if not any(key in body for key in _SAMPLING_PARAMS):
+        return
+
+    # https://platform.claude.com/docs/en/api/migration-2026-10-21
+    # Even older models reject sampling fields on the 2026-10-21 API.
+    model = kwargs.get("model")
+    headers = kwargs.get("extra_headers") or {}
+    version = next(
+        (value for key, value in headers.items() if key.lower() == "anthropic-version"),
+        None,
+    )
+    if _supports_sampling_params(model) and version in (None, _SAMPLING_API_VERSION):
+        if version is None:
+            kwargs["extra_headers"] = {
+                **headers,
+                "anthropic-version": _SAMPLING_API_VERSION,
+            }
+    else:
+        for key in _SAMPLING_PARAMS:
+            if key not in body:
+                continue
+            dropped = body.pop(key)
+            if (model, key) not in _SAMPLING_WARNED_PARAMS:
+                _SAMPLING_WARNED_PARAMS.add((model, key))
+                logger.warning(
+                    "The request for %s does not support sampling, so the "
+                    "configured %s %s was not sent.",
+                    model,
+                    key,
+                    dropped,
+                )
+    if body:
+        kwargs["extra_body"] = body
+    else:
+        kwargs.pop("extra_body", None)
+
+
 class AnthropicChatModelConnection(BaseChatModelConnection):
-    """Manages the connection to the Anthropic AI models for chat interactions.
+    """Connect to Anthropic using an API key, SDK retry limit and timeout in seconds."""
 
-    Attributes:
-    ----------
-    api_key : str
-        The Anthropic API key.
-    max_retries : int
-        The number of times to retry the API call upon failure.
-    timeout : float
-        API request timeout in seconds; zero disables timeouts.
-    reuse_client : bool
-        Whether to reuse the Anthropic client between requests.
-    """
-
-    api_key: str = Field(default=None, description="The Anthropic API key.")
-
+    api_key: str = Field(
+        description=AnthropicConnectionConfiguration.API_KEY.get_description()
+    )
     max_retries: int = Field(
-        default=3,
-        description="The number of times to retry the API call upon failure.",
-        ge=0,
+        default=AnthropicConnectionConfiguration.MAX_RETRIES.get_default_value(),
+        description=AnthropicConnectionConfiguration.MAX_RETRIES.get_description(),
     )
     timeout: float = Field(
-        default=60.0,
-        description="API request timeout in seconds; zero disables timeouts.",
-        ge=0,
+        default=AnthropicConnectionConfiguration.TIMEOUT.get_default_value(),
+        description=AnthropicConnectionConfiguration.TIMEOUT.get_description(),
     )
 
     def __init__(
         self,
         api_key: str | None = None,
-        max_retries: int = 3,
-        timeout: float = 60.0,
+        max_retries: int = AnthropicConnectionConfiguration.MAX_RETRIES.get_default_value(),
+        timeout: float = AnthropicConnectionConfiguration.TIMEOUT.get_default_value(),
         **kwargs: Any,
     ) -> None:
         """Initialize the Anthropic chat model connection."""
-        super().__init__(
-            api_key=api_key,
-            max_retries=max_retries,
-            timeout=timeout,
-            **kwargs,
+        context = kwargs.pop("resource_context", None)
+        config = AnthropicConnectionConfiguration.from_arguments(
+            {
+                "api_key": api_key,
+                "max_retries": max_retries,
+                "timeout": timeout,
+                **kwargs,
+            }
         )
+        super().__init__(resource_context=context, **config._as_arguments())
 
     _client: Anthropic | None = PrivateAttr(default=None)
 
@@ -547,7 +713,7 @@ class AnthropicChatModelConnection(BaseChatModelConnection):
         model = native_output_model(output_schema)
         return (
             model is not None
-            and (model_kwargs is None or "output_config" not in model_kwargs)
+            and not _has_output_config(model_kwargs)
             and not contains_open_object(model)
         )
 
@@ -583,6 +749,8 @@ class AnthropicChatModelConnection(BaseChatModelConnection):
         ChatResult
             Model response message
         """
+        _validate_request_options(kwargs)
+
         anthropic_tools = None
         if tools is not None:
             anthropic_tools = [
@@ -638,7 +806,7 @@ class AnthropicChatModelConnection(BaseChatModelConnection):
         prefill_applied = (
             json_prefill is True
             and not anthropic_tools
-            and "output_config" not in kwargs
+            and not _has_output_config(kwargs)
             and _supports_json_prefill(kwargs.get("model"))
         )
         if prefill_applied:
@@ -647,27 +815,7 @@ class AnthropicChatModelConnection(BaseChatModelConnection):
                 {"role": MessageRole.ASSISTANT.value, "content": "{"},
             ]
 
-        # Dropped rather than clamped on a model that rejects them: the provider
-        # accepts an omitted parameter but answers a non-default one with a 400,
-        # and substituting the provider default would quietly change sampling
-        # behaviour instead of leaving it to the provider.
-        if not _supports_sampling_params(kwargs.get("model")):
-            model_name = kwargs.get("model")
-            for param in _SAMPLING_PARAMS:
-                if param not in kwargs:
-                    continue
-                dropped = kwargs.pop(param)
-                if (model_name, param) not in _SAMPLING_WARNED_PARAMS:
-                    _SAMPLING_WARNED_PARAMS.add((model_name, param))
-                    logger.warning(
-                        "Model %s rejects non-default sampling parameters, so the "
-                        "configured %s %s was not sent. Steer the model through its "
-                        "prompt instead.",
-                        model_name,
-                        param,
-                        dropped,
-                    )
-
+        _prepare_sampling(kwargs)
         message = self.client.messages.create(
             messages=anthropic_messages,
             tools=anthropic_tools or NOT_GIVEN,
@@ -725,12 +873,6 @@ class AnthropicChatModelConnection(BaseChatModelConnection):
                 self._client = None
 
 
-DEFAULT_ANTHROPIC_MODEL = "claude-sonnet-4-6"
-DEFAULT_MAX_TOKENS = 1024
-DEFAULT_TEMPERATURE = 0.1
-DEFAULT_JSON_PREFILL = False
-
-
 class AnthropicChatModelSetup(BaseChatModelSetup):
     """The settings for Anthropic Chat Model.
 
@@ -757,23 +899,21 @@ class AnthropicChatModelSetup(BaseChatModelSetup):
         schema or supplied by the caller. Defaults to False.
     """
 
+    _setup_configuration: ClassVar[type[AnthropicSetupConfiguration]] = (
+        AnthropicSetupConfiguration
+    )
+
     max_tokens: int = Field(
-        default=DEFAULT_MAX_TOKENS,
-        description="The maximum number of tokens to generate before stopping. Defaults to 1024.",
-        ge=1,
+        default=AnthropicSetupConfiguration.MAX_TOKENS.get_default_value(),
+        description=AnthropicSetupConfiguration.MAX_TOKENS.get_description(),
     )
     temperature: float = Field(
-        default=DEFAULT_TEMPERATURE,
-        description="Amount of randomness injected into the response. Defaults to 0.1",
-        ge=0.0,
-        le=1.0,
+        default=AnthropicSetupConfiguration.TEMPERATURE.get_default_value(),
+        description=AnthropicSetupConfiguration.TEMPERATURE.get_description(),
     )
     json_prefill: bool = Field(
-        default=DEFAULT_JSON_PREFILL,
-        description=(
-            'When True, prefills the assistant response with "{" to enforce JSON '
-            "output. Defaults to False."
-        ),
+        default=AnthropicSetupConfiguration.JSON_PREFILL.get_default_value(),
+        description=AnthropicSetupConfiguration.JSON_PREFILL.get_description(),
     )
 
     def __init__(
@@ -789,7 +929,7 @@ class AnthropicChatModelSetup(BaseChatModelSetup):
         """Init method."""
         super().__init__(
             connection=connection,
-            model=DEFAULT_ANTHROPIC_MODEL if model is None else model,
+            model=model,
             max_tokens=max_tokens,
             temperature=temperature,
             json_prefill=json_prefill,

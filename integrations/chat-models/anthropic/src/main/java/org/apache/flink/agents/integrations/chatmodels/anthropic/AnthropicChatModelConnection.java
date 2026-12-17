@@ -37,6 +37,8 @@ import org.apache.flink.agents.api.chat.messages.MessageRole;
 import org.apache.flink.agents.api.chat.messages.UnsupportedContentBlockException;
 import org.apache.flink.agents.api.chat.model.BaseChatModelConnection;
 import org.apache.flink.agents.api.chat.model.NativeStructuredOutputSupport;
+import org.apache.flink.agents.api.configuration.ResourceConfiguration;
+import org.apache.flink.agents.api.configuration.ResourceOption;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.utils.StringValidationUtils;
@@ -45,7 +47,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.time.Duration;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -54,23 +55,27 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 
+import static org.apache.flink.agents.integrations.chatmodels.anthropic.AnthropicConnectionConfiguration.API_KEY;
+import static org.apache.flink.agents.integrations.chatmodels.anthropic.AnthropicConnectionConfiguration.MAX_RETRIES;
+import static org.apache.flink.agents.integrations.chatmodels.anthropic.AnthropicConnectionConfiguration.TIMEOUT;
+import static org.apache.flink.agents.integrations.chatmodels.anthropic.AnthropicSetupConfiguration.ADDITIONAL_KWARGS;
+import static org.apache.flink.agents.integrations.chatmodels.anthropic.AnthropicSetupConfiguration.JSON_PREFILL;
+import static org.apache.flink.agents.integrations.chatmodels.anthropic.AnthropicSetupConfiguration.MAX_TOKENS;
+import static org.apache.flink.agents.integrations.chatmodels.anthropic.AnthropicSetupConfiguration.MODEL;
+import static org.apache.flink.agents.integrations.chatmodels.anthropic.AnthropicSetupConfiguration.STRICT_TOOLS;
+import static org.apache.flink.agents.integrations.chatmodels.anthropic.AnthropicSetupConfiguration.TEMPERATURE;
+
 /**
  * A chat model integration for the Anthropic Chat service using the official Java SDK.
  *
- * <p>Supported connection parameters:
- *
- * <ul>
- *   <li><b>api_key</b> (required): Anthropic API key
- *   <li><b>timeout</b> (optional): API request timeout in duration format; zero disables timeouts
- *   <li><b>max_retries</b> (optional): Maximum number of retry attempts (default: 2)
- * </ul>
+ * <p>See {@link AnthropicConnectionConfiguration} for credentials, timeouts and SDK retries.
  *
  * <p>Example usage:
  *
  * <pre>{@code
  * public class MyAgent extends Agent {
  *   @ChatModelConnection
- *   public static ResourceDesc anthropic() {
+ *   public static ResourceDescriptor anthropic() {
  *     return ResourceDescriptor.Builder.newBuilder(AnthropicChatModelConnection.class.getName())
  *             .addInitialArgument("api_key", System.getenv("ANTHROPIC_API_KEY"))
  *             .addInitialArgument("timeout", Duration.ofSeconds(120))
@@ -90,36 +95,22 @@ public class AnthropicChatModelConnection extends BaseChatModelConnection {
             ResourceDescriptor descriptor, ResourceContext resourceContext) {
         super(descriptor, resourceContext);
 
-        String apiKey = descriptor.getArgument("api_key");
-        if (apiKey == null || apiKey.isBlank()) {
-            throw new IllegalArgumentException("api_key should not be null or empty.");
-        }
-
-        AnthropicOkHttpClient.Builder builder = AnthropicOkHttpClient.builder().apiKey(apiKey);
-
-        Timeout timeout = parseTimeout(descriptor);
+        AnthropicConnectionConfiguration config =
+                AnthropicConnectionConfiguration.fromArguments(descriptor.getInitialArguments());
+        AnthropicOkHttpClient.Builder builder =
+                AnthropicOkHttpClient.builder().apiKey(config.get(API_KEY));
+        Duration timeout = config.get(TIMEOUT);
         if (timeout != null) {
-            builder.timeout(timeout);
+            builder.timeout(sdkTimeout(timeout));
         }
-
-        Integer maxRetries = descriptor.getArgument("max_retries");
-        if (maxRetries != null && maxRetries >= 0) {
+        Integer maxRetries = config.get(MAX_RETRIES);
+        if (maxRetries != null) {
             builder.maxRetries(maxRetries);
         }
-
         this.client = builder.build();
     }
 
-    private static Timeout parseTimeout(ResourceDescriptor descriptor) {
-        Duration timeout = descriptor.getDurationArgument("timeout", null);
-        if (timeout == null) {
-            return null;
-        }
-        if (timeout.isNegative() || timeout.compareTo(Duration.ofMillis(Integer.MAX_VALUE)) > 0) {
-            throw new IllegalArgumentException(
-                    "timeout must be between Duration.ZERO and"
-                            + " Duration.ofMillis(Integer.MAX_VALUE).");
-        }
+    private static Timeout sdkTimeout(Duration timeout) {
         // Avoid turning a positive sub-millisecond timeout into an unlimited timeout.
         long millis = timeout.toMillis();
         if (timeout.getNano() % 1_000_000 != 0) {
@@ -212,7 +203,7 @@ public class AnthropicChatModelConnection extends BaseChatModelConnection {
 
     /** The request model, or null when the capability query does not name a valid model. */
     private String effectiveModelFor(Map<String, Object> modelParams) {
-        Object model = modelParams != null ? modelParams.get("model") : null;
+        Object model = modelParams != null ? modelParams.get(MODEL.getKey()) : null;
         return model instanceof String && !((String) model).isBlank() ? (String) model : null;
     }
 
@@ -233,9 +224,7 @@ public class AnthropicChatModelConnection extends BaseChatModelConnection {
      * @param outputSchema the schema the request would carry, or null for an unconstrained request
      * @param tools not read
      * @param modelParams read for a caller-supplied {@code output_config} under {@code
-     *     additional_kwargs}. These must be the parameters as they arrived: {@code buildRequest}
-     *     removes that key from its own copy before the native branch runs, so the stripped copy
-     *     would report every caller's {@code output_config} absent
+     *     additional_kwargs}.
      * @return true if {@code outputSchema} is a POJO {@link Class} that reaches no {@code Map} or
      *     {@code JsonNode} and the caller supplied no {@code output_config} of its own
      */
@@ -255,7 +244,8 @@ public class AnthropicChatModelConnection extends BaseChatModelConnection {
      * about what the caller supplied. Reads the parameters as they arrived.
      */
     private static boolean carriesCallerOutputConfig(Map<String, Object> modelParams) {
-        Object additionalKwargs = modelParams == null ? null : modelParams.get("additional_kwargs");
+        Object additionalKwargs =
+                modelParams == null ? null : modelParams.get(ADDITIONAL_KWARGS.getKey());
         return additionalKwargs instanceof Map
                 && ((Map<?, ?>) additionalKwargs).containsKey("output_config");
     }
@@ -423,7 +413,7 @@ public class AnthropicChatModelConnection extends BaseChatModelConnection {
         if (additionalKwargs == null) {
             return topLevel;
         }
-        Object override = additionalKwargs.get("temperature");
+        Object override = additionalKwargs.get(TEMPERATURE.getKey());
         return override instanceof Number ? override : topLevel;
     }
 
@@ -513,6 +503,12 @@ public class AnthropicChatModelConnection extends BaseChatModelConnection {
         }
     }
 
+    private static <T> T requestOption(ResourceOption<T> option, Map<String, Object> arguments) {
+        return arguments.containsKey(option.getKey())
+                ? ResourceConfiguration.parse(option, arguments.get(option.getKey()))
+                : null;
+    }
+
     /**
      * Builds the request and reports the JSON prefill decision it made.
      *
@@ -526,11 +522,11 @@ public class AnthropicChatModelConnection extends BaseChatModelConnection {
             List<org.apache.flink.agents.api.tools.Tool> tools,
             Map<String, Object> rawModelParams,
             Object outputSchema) {
-        Map<String, Object> modelParams =
-                rawModelParams != null ? new HashMap<>(rawModelParams) : new HashMap<>();
+        Map<String, Object> modelParams = rawModelParams != null ? rawModelParams : Map.of();
 
         String modelName =
-                StringValidationUtils.requireNonBlank(modelParams.remove("model"), "model");
+                StringValidationUtils.requireNonBlank(
+                        modelParams.get(MODEL.getKey()), MODEL.getKey());
 
         List<TextBlockParam> systemBlocks = AnthropicChatUtils.extractSystemMessages(messages);
 
@@ -550,8 +546,7 @@ public class AnthropicChatModelConnection extends BaseChatModelConnection {
         }
 
         // Handle strict tools - enables structured outputs for tool use
-        Object strictTools = modelParams.remove("strict_tools");
-        boolean strictToolsEnabled = Boolean.TRUE.equals(strictTools);
+        boolean strictToolsEnabled = Boolean.TRUE.equals(requestOption(STRICT_TOOLS, modelParams));
 
         if (tools != null && !tools.isEmpty()) {
             for (Tool tool : AnthropicChatUtils.convertTools(tools, strictToolsEnabled)) {
@@ -565,19 +560,25 @@ public class AnthropicChatModelConnection extends BaseChatModelConnection {
             builder.putAdditionalHeader("anthropic-beta", "structured-outputs-2025-11-13");
         }
 
-        Object maxTokens = modelParams.remove("max_tokens");
-        if (maxTokens instanceof Number) {
-            builder.maxTokens(((Number) maxTokens).longValue());
+        Long maxTokens = requestOption(MAX_TOKENS, modelParams);
+        if (maxTokens != null) {
+            builder.maxTokens(maxTokens);
         }
 
-        @SuppressWarnings("unchecked")
-        Map<String, Object> additionalKwargs =
-                (Map<String, Object>) modelParams.remove("additional_kwargs");
-
-        Object temperature =
-                effectiveTemperature(modelParams.remove("temperature"), additionalKwargs);
-        if (temperature instanceof Number
-                && sendSamplingParam(modelName, "temperature", temperature)) {
+        Map<String, Object> additionalKwargs = requestOption(ADDITIONAL_KWARGS, modelParams);
+        if (additionalKwargs != null) {
+            AnthropicSetupConfiguration.validateAdditionalKwargs(additionalKwargs);
+        }
+        Object topLevel = modelParams.get(TEMPERATURE.getKey());
+        if (topLevel instanceof Number) {
+            // Preserve the original value for the once-per-model sampling warning.
+            TEMPERATURE.validate(((Number) topLevel).doubleValue());
+        } else {
+            topLevel = requestOption(TEMPERATURE, modelParams);
+        }
+        Object temperature = effectiveTemperature(topLevel, additionalKwargs);
+        if (temperature != null
+                && sendSamplingParam(modelName, TEMPERATURE.getKey(), temperature)) {
             builder.temperature(((Number) temperature).doubleValue());
         }
 
@@ -585,10 +586,8 @@ public class AnthropicChatModelConnection extends BaseChatModelConnection {
             applyAdditionalKwargs(builder, additionalKwargs, modelName);
         }
 
-        // Read from the parameters as they arrived, because the local copy no longer carries
-        // additional_kwargs by this point. It governs the JSON prefill too, and a caller can supply
-        // an output_config without supplying any output schema for the native branch to look at.
-        boolean callerSuppliedOutputConfig = carriesCallerOutputConfig(rawModelParams);
+        // A caller can supply output_config even without an output schema.
+        boolean callerSuppliedOutputConfig = carriesCallerOutputConfig(modelParams);
 
         // Native structured output applies only for a POJO Class schema; a RowTypeInfo (wrapped in
         // OutputSchema) carries no derived output_config. A caller-supplied output_config is the
@@ -599,7 +598,7 @@ public class AnthropicChatModelConnection extends BaseChatModelConnection {
         // answers other than INFEASIBLE. Model capability is not asked: a caller that hands this
         // connection a schema has already chosen to send it.
         boolean nativeSchemaApplied = false;
-        if (canApplyNativeStructuredOutput(outputSchema, tools, rawModelParams)) {
+        if (canApplyNativeStructuredOutput(outputSchema, tools, modelParams)) {
             builder.outputConfig(toNativeOutputConfig((Class<?>) outputSchema));
             nativeSchemaApplied = true;
         }
@@ -617,7 +616,7 @@ public class AnthropicChatModelConnection extends BaseChatModelConnection {
         // the request ends up carrying rather than on what was supplied, so a schema that could not
         // be sent natively keeps the prefill its prompt-engineering fallback depends on — unless
         // the caller supplied an output_config of its own.
-        Object jsonPrefill = modelParams.remove("json_prefill");
+        Boolean jsonPrefill = requestOption(JSON_PREFILL, modelParams);
         boolean hasToolsInRequest = tools != null && !tools.isEmpty();
         boolean requestCarriesOutputConfig = nativeSchemaApplied || callerSuppliedOutputConfig;
         boolean jsonPrefillApplied =

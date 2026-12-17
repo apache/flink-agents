@@ -592,6 +592,21 @@ def test_json_prefill_suppressed_by_caller_output_config() -> None:
     ) == (False, _CONTINUATION)
 
 
+def test_extra_body_output_config_suppresses_derived_schema_and_prefill() -> None:
+    options = {
+        "model": _CAPABLE_MODEL,
+        "extra_body": {"output_config": _CALLER_OUTPUT_CONFIG},
+    }
+    schema = OutputSchema(output_schema=_Answer)
+    assert (
+        _connection().supports_native_structured_output(schema, [], options)
+        is NativeStructuredOutputSupport.INFEASIBLE
+    )
+    assert _prefill_outcome(
+        model=_INCAPABLE_MODEL, json_prefill=True, extra_body=options["extra_body"]
+    ) == (False, _CONTINUATION)
+
+
 def test_json_prefill_suppressed_by_derived_output_config() -> None:
     # The schema reaches the request as an output_config of the framework's own making,
     # which the provider documents as incompatible with prefilling just the same. The
@@ -745,7 +760,11 @@ def _sent_sampling(model: str, **sampling: Any) -> Dict[str, Any]:
         **sampling,
     )
     sent = connection.client.messages.create.call_args.kwargs
-    return {param: sent.get(param, _ABSENT) for param in _SAMPLING_PARAM_NAMES}
+    assert not set(_SAMPLING_PARAM_NAMES).intersection(sent)
+    return {
+        param: sent.get("extra_body", {}).get(param, _ABSENT)
+        for param in _SAMPLING_PARAM_NAMES
+    }
 
 
 @pytest.mark.parametrize("model", _SAMPLING_UNSUPPORTED)
@@ -833,8 +852,8 @@ def _judging_connection() -> tuple[AnthropicChatModelConnection, list]:
 
 @pytest.mark.parametrize(
     "model_kwargs",
-    [{"model": _CAPABLE_MODEL}, {"model": _INCAPABLE_MODEL}, {"model": ""}, {}],
-    ids=["capable", "incapable", "blank", "absent"],
+    [{"model": _CAPABLE_MODEL}, {"model": _INCAPABLE_MODEL}, {}],
+    ids=["capable", "incapable", "absent"],
 )
 def test_query_judges_the_model_the_request_is_issued_against(
     model_kwargs: Dict[str, Any],

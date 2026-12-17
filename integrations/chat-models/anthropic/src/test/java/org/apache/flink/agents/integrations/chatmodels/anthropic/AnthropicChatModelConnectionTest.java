@@ -37,6 +37,7 @@ import com.fasterxml.jackson.annotation.JsonValue;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import org.apache.flink.agents.api.chat.messages.ChatMessage;
 import org.apache.flink.agents.api.chat.messages.ChatResult;
 import org.apache.flink.agents.api.chat.messages.MessageRole;
@@ -44,12 +45,15 @@ import org.apache.flink.agents.api.chat.messages.ReasoningBlock;
 import org.apache.flink.agents.api.chat.model.NativeStructuredOutputSupport;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
+import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.resource.TestResourceContexts;
 import org.apache.flink.agents.api.tools.Tool;
 import org.apache.flink.agents.api.tools.ToolMetadata;
 import org.apache.flink.agents.api.tools.ToolParameters;
 import org.apache.flink.agents.api.tools.ToolResponse;
 import org.apache.flink.agents.api.tools.ToolType;
+import org.apache.flink.agents.api.yaml.YamlLoader;
+import org.apache.flink.agents.api.yaml.spec.DescriptorSpec;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -175,15 +179,63 @@ class AnthropicChatModelConnectionTest {
         }
     }
 
-    private static ResourceDescriptor descriptor(String model) {
-        return ResourceDescriptor.Builder.newBuilder(AnthropicChatModelConnection.class.getName())
-                .addInitialArgument("api_key", "test-key")
-                .addInitialArgument("model", model)
-                .build();
+    private static ResourceDescriptor descriptor() {
+        return new ResourceDescriptor(
+                AnthropicChatModelConnection.class.getName(), Map.of("api_key", "test-key"));
     }
 
     private static AnthropicChatModelConnection connection() {
-        return new AnthropicChatModelConnection(descriptor("claude-sonnet-4-20250514"), NOOP);
+        return new AnthropicChatModelConnection(descriptor(), NOOP);
+    }
+
+    @Test
+    void rejectsInvalidConnectionOptions() {
+        for (Object retries : List.of(-1, 1.5, true, (long) Integer.MAX_VALUE + 1)) {
+            assertInvalidConnectionOption("max_retries", retries);
+        }
+        assertInvalidConnectionOption("api_key", " ");
+        assertInvalidConnectionOption("api_key", 42);
+        assertInvalidConnectionOption("model", CAPABLE_MODEL);
+        assertInvalidConnectionOption("max_retry", 2);
+    }
+
+    private static void assertInvalidConnectionOption(String key, Object value) {
+        Map<String, Object> args = new HashMap<>(descriptor().getInitialArguments());
+        args.put(key, value);
+        ResourceDescriptor input =
+                new ResourceDescriptor(AnthropicChatModelConnection.class.getName(), args);
+        assertThatThrownBy(() -> new AnthropicChatModelConnection(input, NOOP))
+                .as("%s = %s", key, value)
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining(key);
+    }
+
+    @Test
+    void sdkRetriesRespectZeroAndDefaultToTheSdkLimit() throws Exception {
+        for (Integer retries : Arrays.asList(null, 0, 1)) {
+            String yaml =
+                    "name: conn\nclazz: anthropic\ntype: java\napi_key: test-key\n"
+                            + (retries == null ? "" : "max_retries: " + retries);
+            DescriptorSpec spec =
+                    new ObjectMapper(new YAMLFactory()).readValue(yaml, DescriptorSpec.class);
+            ResourceDescriptor descriptor =
+                    YamlLoader.buildDescriptor(spec, ResourceType.CHAT_MODEL_CONNECTION);
+            assertThat(descriptor.getClazz())
+                    .isEqualTo(AnthropicChatModelConnection.class.getName());
+            AnthropicChatModelConnection connection =
+                    new AnthropicChatModelConnection(descriptor, NOOP);
+            try {
+                assertThat(connection)
+                        .extracting("client")
+                        .extracting("clientOptions")
+                        .satisfies(
+                                options ->
+                                        assertThat(((ClientOptions) options).maxRetries())
+                                                .isEqualTo(retries == null ? 2 : retries));
+            } finally {
+                connection.close();
+            }
+        }
     }
 
     private static Map<String, Object> params(Object jsonPrefill) {
@@ -560,14 +612,13 @@ class AnthropicChatModelConnectionTest {
     @Test
     @DisplayName("The query evaluates the request model")
     void queryEvaluatesRequestModel() {
-        AnthropicChatModelConnection configuredCapable =
-                new AnthropicChatModelConnection(descriptor(CAPABLE_MODEL), NOOP);
+        AnthropicChatModelConnection connection = connection();
 
-        assertThat(support(configuredCapable, paramsWithModel(null, null)))
+        assertThat(support(connection, paramsWithModel(null, null)))
                 .isEqualTo(NativeStructuredOutputSupport.FEASIBLE);
-        assertThat(support(configuredCapable, paramsWithModel("   ", null)))
+        assertThat(support(connection, paramsWithModel("   ", null)))
                 .isEqualTo(NativeStructuredOutputSupport.FEASIBLE);
-        assertThat(support(configuredCapable, paramsWithModel(INCAPABLE_MODEL, null)))
+        assertThat(support(connection, paramsWithModel(INCAPABLE_MODEL, null)))
                 .isEqualTo(NativeStructuredOutputSupport.FEASIBLE);
     }
 
@@ -661,20 +712,6 @@ class AnthropicChatModelConnectionTest {
         // answer for.
         assertThat(supportFor("claude-sonnet-4-50"))
                 .isEqualTo(NativeStructuredOutputSupport.FEASIBLE);
-    }
-
-    @Test
-    @DisplayName("the same request model receives the same capability recommendation")
-    void testRequestModelHasConsistentCapabilityRecommendation() {
-        AnthropicChatModelConnection configuredCapable =
-                new AnthropicChatModelConnection(descriptor(CAPABLE_MODEL), NOOP);
-
-        // Both connections must give the same recommendation for the request model.
-        for (String model : List.of(INCAPABLE_MODEL, CAPABLE_MODEL)) {
-            assertThat(support(configuredCapable, paramsWithModel(model, null)))
-                    .as(model)
-                    .isEqualTo(support(connection(), paramsWithModel(model, null)));
-        }
     }
 
     @Test
@@ -780,7 +817,7 @@ class AnthropicChatModelConnectionTest {
         AtomicReference<List<Tool>> forwardedTools = new AtomicReference<>();
         AtomicReference<Map<String, Object>> forwardedParams = new AtomicReference<>();
         AnthropicChatModelConnection connection =
-                new AnthropicChatModelConnection(descriptor(CAPABLE_MODEL), NOOP) {
+                new AnthropicChatModelConnection(descriptor(), NOOP) {
                     @Override
                     public ChatResult chat(
                             List<ChatMessage> messages,
@@ -1287,44 +1324,35 @@ class AnthropicChatModelConnectionTest {
         // Comparing the answer against what the request ends up carrying, rather than against a
         // literal, is what keeps the query and the branch from drifting in step. The schema form,
         // the caller's output_config, the tools and the request model all vary.
-        for (String configured : List.of(CAPABLE_MODEL, INCAPABLE_MODEL)) {
-            AnthropicChatModelConnection connection =
-                    new AnthropicChatModelConnection(descriptor(configured), NOOP);
+        AnthropicChatModelConnection connection = connection();
+        for (Object schema :
+                Arrays.asList(Answer.class, Tally.class, Note.class, "row<name STRING>", null)) {
+            for (boolean callerConfig : List.of(false, true)) {
+                for (List<Tool> tools :
+                        Arrays.asList(List.<Tool>of(), List.<Tool>of(new StubTool()), null)) {
+                    for (String model : Arrays.asList(CAPABLE_MODEL, INCAPABLE_MODEL)) {
+                        Map<String, Object> modelParams =
+                                paramsWithCallerOutputConfig(model, callerConfig);
+                        NativeStructuredOutputSupport answer =
+                                connection.supportsNativeStructuredOutput(
+                                        schema, tools, modelParams);
 
-            for (Object schema :
-                    Arrays.asList(
-                            Answer.class, Tally.class, Note.class, "row<name STRING>", null)) {
-                for (boolean callerConfig : List.of(false, true)) {
-                    for (List<Tool> tools :
-                            Arrays.asList(List.<Tool>of(), List.<Tool>of(new StubTool()), null)) {
-                        for (String model : Arrays.asList(CAPABLE_MODEL, INCAPABLE_MODEL)) {
-                            Map<String, Object> modelParams =
-                                    paramsWithCallerOutputConfig(model, callerConfig);
-                            NativeStructuredOutputSupport answer =
-                                    connection.supportsNativeStructuredOutput(
-                                            schema, tools, modelParams);
+                        AnthropicChatModelConnection.BuiltRequest built =
+                                connection.buildRequest(userMessage(), tools, modelParams, schema);
 
-                            AnthropicChatModelConnection.BuiltRequest built =
-                                    connection.buildRequest(
-                                            userMessage(), tools, modelParams, schema);
+                        NativeStructuredOutputSupport expected =
+                                expectedSupport(
+                                        schema == Answer.class && !callerConfig,
+                                        model.equals(CAPABLE_MODEL));
+                        String label =
+                                String.format(
+                                        "schema %s, callerConfig %s, tools %s," + " model %s",
+                                        schema, callerConfig, tools, model);
 
-                            String resolved = model == null || model.isBlank() ? configured : model;
-                            NativeStructuredOutputSupport expected =
-                                    expectedSupport(
-                                            schema == Answer.class && !callerConfig,
-                                            resolved.equals(CAPABLE_MODEL));
-                            String label =
-                                    String.format(
-                                            "configured %s, schema %s, callerConfig %s, tools %s,"
-                                                    + " model %s",
-                                            configured, schema, callerConfig, tools, model);
-
-                            assertThat(answer).as(label).isEqualTo(expected);
-                            assertThat(built.params.outputConfig().isPresent())
-                                    .as(label)
-                                    .isEqualTo(
-                                            expected != NativeStructuredOutputSupport.INFEASIBLE);
-                        }
+                        assertThat(answer).as(label).isEqualTo(expected);
+                        assertThat(built.params.outputConfig().isPresent())
+                                .as(label)
+                                .isEqualTo(expected != NativeStructuredOutputSupport.INFEASIBLE);
                     }
                 }
             }

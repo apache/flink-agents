@@ -430,9 +430,9 @@ Anthropic provides cloud-based chat models featuring the Claude family, known fo
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `api_key` | str | Required | Anthropic API key for authentication |
-| `max_retries` | int | `3` | Maximum number of API retry attempts |
-| `timeout` | float | `60.0` | API request timeout in seconds; `0` disables timeouts |
+| `api_key` | str | Required | Non-blank Anthropic API key |
+| `max_retries` | int | `3` | SDK retries after the first attempt. Set to `0` to disable SDK retries. |
+| `timeout` | float | `60.0` | Non-negative timeout in seconds. Set to `0` to disable timeouts. |
 
 {{< /tab >}}
 
@@ -440,13 +440,20 @@ Anthropic provides cloud-based chat models featuring the Claude family, known fo
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `api_key` | String | Required | Anthropic API key for authentication |
-| `timeout` | Duration / String / Number | None | API request timeout in [duration format]({{< ref "docs/operations/configuration#duration-values" >}}); `0` disables timeouts. Integers and unitless integer strings are interpreted as milliseconds. |
-| `max_retries` | int | `2` | Maximum number of API retry attempts |
+| `api_key` | String | Required | Non-blank Anthropic API key |
+| `timeout` | Duration / String / Number | SDK default | Request timeout in [duration format]({{< ref "docs/operations/configuration#duration-values" >}}). Unitless integers are milliseconds. Use `0` to disable timeouts. |
+| `max_retries` | int | `2` | SDK retries after the first attempt. Set to `0` to disable SDK retries. |
 
 {{< /tab >}}
 
 {{< /tabs >}}
+
+`max_retries` must be a non-negative integer. For example, `1` allows up to two HTTP attempts for a retryable error.
+Omitting it keeps the SDK default in Java (currently two retries) and the connector default in Python (three).
+The built-in Chat action can retry the entire call independently through
+[`model.max-retries`]({{< ref "docs/operations/configuration#model-calls-tools-and-retries" >}}).
+
+Java accepts timeouts up to `2147483647 ms` and rounds a positive fractional millisecond up to the next millisecond.
 
 #### AnthropicChatModelSetup Parameters
 
@@ -456,9 +463,10 @@ Anthropic provides cloud-based chat models featuring the Claude family, known fo
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `model` | str | `"claude-sonnet-4-6"` | Name of the chat model to use |
-| `max_tokens` | int | `1024` | Maximum number of tokens to generate |
-| `temperature` | float | `0.1` | Sampling temperature (0.0 to 1.0) (not sent on Claude 4.7 and later, which reject a non-default sampling parameter) |
+| `connection` | str | Required | Name of the Anthropic connection resource |
+| `model` | str | `"claude-sonnet-4-6"` | Non-blank model name. Omit or set to null to use the default. |
+| `max_tokens` | int | `1024` | Maximum output tokens. Use a positive 64-bit integer. |
+| `temperature` | float | `0.1` | Finite sampling temperature from 0.0 to 1.0 on supported models. |
 | `json_prefill` | bool | `False` | Prefill assistant response with "{" to enforce JSON output (applies only on models that accept assistant-message prefilling; disabled when tools are used, or when the request carries an `output_config`) |
 
 {{< /tab >}}
@@ -467,16 +475,29 @@ Anthropic provides cloud-based chat models featuring the Claude family, known fo
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `model` | String | `"claude-sonnet-4-6"` | Name of the chat model to use |
-| `max_tokens` | long | `1024` | Maximum number of tokens to generate |
-| `temperature` | double | `0.1` | Sampling temperature (0.0 to 1.0) (not sent on Claude 4.7 and later, which reject a non-default sampling parameter) |
+| `connection` | String | Required | Name of the Anthropic connection resource |
+| `model` | String | `"claude-sonnet-4-6"` | Non-blank model name. Omit or set to null to use the default. |
+| `max_tokens` | long | `1024` | Maximum output tokens. Use a positive 64-bit integer. |
+| `temperature` | double | `0.1` | Finite sampling temperature from 0.0 to 1.0 on supported models. |
 | `json_prefill` | boolean | `false` | Prefill assistant response with "{" to enforce JSON output (applies only on models that accept assistant-message prefilling; disabled when tools are used, or when the request carries an `output_config`) |
 | `strict_tools` | boolean | `false` | Enable strict mode for tool calling schemas |
-| `additional_kwargs` | Map<String, Object> | `{}` | Additional Anthropic API parameters (`temperature`, `top_k`, `top_p`, `stop_sequences`); none of the three sampling parameters is sent on Claude 4.7 and later. A `temperature` supplied here takes precedence over the top-level one, and an `output_config` supplied here takes precedence over one derived from an output schema |
+| `additional_kwargs` | Map<String, Object> | `{}` | Additional API parameters such as `top_k`, `top_p` and `stop_sequences`. A numeric `temperature` here overrides the top-level value. An explicit `output_config` takes precedence over one derived from an output schema. |
 
 {{< /tab >}}
 
 {{< /tabs >}}
+
+**Upgrading an existing descriptor.** Unknown initialization options now fail when the resource is created.
+Move `model` from the connection to the setup if you previously set it on the connection.
+Pass `model` and `max_tokens` at the top level of the setup or chat call. Supplying either in Java's
+`additional_kwargs` or Python's per-call `extra_body` raises an error.
+In Python, pass numbers and booleans as typed values when overriding setup options in `chat()`.
+A caller-supplied `output_config` in `extra_body` also suppresses JSON prefill and automatic schema generation.
+
+**Sampling.** Both clients omit `temperature`, `top_p` and `top_k` on Claude 4.7 and later.
+For models that support sampling, Python sends these fields using API version `2023-06-01`, matching the Java SDK.
+If you explicitly select the [`2026-10-21` API](https://platform.claude.com/docs/en/api/migration-2026-10-21#sampling-parameters-are-removed)
+in Python's `extra_headers`, the client keeps that version and omits all three fields even on older models.
 
 #### Usage Example
 
