@@ -32,9 +32,11 @@ from flink_agents.api.resource_context import ResourceContext
 from flink_agents.plan.configuration import AgentConfiguration
 from flink_agents.plan.resource_provider import (
     JavaResourceProvider,
+    JavaSerializableResourceProvider,
     PythonResourceProvider,
     PythonSerializableResourceProvider,
     ResourceProvider,
+    SerializableResourceProvider,
     is_python_owned,
 )
 
@@ -85,19 +87,38 @@ def test_serializable_provider_binds_context_before_open(deserialize: bool) -> N
     context.get_resource.assert_called_once_with("dependency", ResourceType.PROMPT)
 
 
-def test_serializable_provider_binds_current_context() -> None:
-    resource = LocalPrompt(template="Hello")
-    provider = PythonSerializableResourceProvider.from_resource("prompt", resource)
+@pytest.mark.parametrize(
+    "provider",
+    [
+        PythonSerializableResourceProvider.from_resource(
+            "prompt", LocalPrompt(template="Hello")
+        ),
+        JavaSerializableResourceProvider(
+            name="prompt",
+            type=ResourceType.PROMPT,
+            module="org.apache.flink.agents.api.prompt",
+            clazz="org.apache.flink.agents.api.prompt.Prompt$LocalPrompt",
+            serializedResource='{"template":{"content":"Hello"}}',
+        ),
+    ],
+    ids=["python", "java"],
+)
+def test_serializable_provider_reuses_resource_with_current_context(
+    provider: SerializableResourceProvider,
+) -> None:
     config = AgentConfiguration()
     previous_context = Mock(spec=ResourceContext)
     current_context = Mock(spec=ResourceContext)
-    provider.provide(previous_context, config)
+    serialized = provider.model_dump_json()
+    resource = provider.provide(previous_context, config)
     assert resource.resource_context is previous_context
 
     provided = provider.provide(current_context, config)
 
     assert provided is resource
     assert provided.resource_context is current_context
+    assert provider.model_dump_json() == serialized
+    assert "resource" not in provider.model_dump()
 
 
 class MockChatModelImpl(Resource):

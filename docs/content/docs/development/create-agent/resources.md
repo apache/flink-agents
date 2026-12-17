@@ -284,8 +284,9 @@ for these workflows.
 ## Cross-Language Resources
 
 An Agent can use supported Resource implementations from either Java or Python.
-Chat model connections and setups, embedding model connections and setups, and
-vector stores support cross-language use in both directions. Decision model
+Chat model connections and setups, embedding model connections and setups,
+vector stores, function tools, built-in tools, and local prompts support
+cross-language use in both directions. Decision model
 connections and setups, media model connections and setups, and rerank models
 support cross-language use only from Java to Python:
 Java Agents can use Python implementations, but Python Agents cannot use Java

@@ -354,8 +354,8 @@ public class JavaResourceAdapter {
                                 name, ToolParameterInjection.fromSensoryMemory(name));
                     }
                     try {
-                        return new FunctionTool(
-                                null,
+                        return FunctionTool.forResource(
+                                method.getName(),
                                 new org.apache.flink.agents.plan.JavaFunction(
                                         method.getDeclaringClass(),
                                         method.getName(),

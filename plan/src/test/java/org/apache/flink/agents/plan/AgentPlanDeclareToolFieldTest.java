@@ -39,7 +39,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
-import java.lang.reflect.Method;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -51,6 +50,8 @@ class AgentPlanDeclareToolFieldTest {
     private AgentPlan agentPlan;
 
     // Static methods to be wrapped by FunctionTool
+    @org.apache.flink.agents.api.annotation.Tool(
+            description = "Performs basic arithmetic operations")
     public static double calculate(
             @ToolParam(name = "a") double a,
             @ToolParam(name = "b") double b,
@@ -70,6 +71,8 @@ class AgentPlanDeclareToolFieldTest {
         }
     }
 
+    @org.apache.flink.agents.api.annotation.Tool(
+            description = "Get weather information for a location")
     public static String getWeather(
             @ToolParam(name = "location") String location,
             @ToolParam(name = "units") String units) {
@@ -93,10 +96,12 @@ class AgentPlanDeclareToolFieldTest {
 
         private static Tool createCalculatorTool() {
             try {
-                Method m =
-                        AgentPlanDeclareToolFieldTest.class.getMethod(
-                                "calculate", double.class, double.class, String.class);
-                return FunctionTool.fromStaticMethod("Performs basic arithmetic operations", m);
+                return ChatFixtures.functionTool(
+                        AgentPlanDeclareToolFieldTest.class,
+                        "calculate",
+                        double.class,
+                        double.class,
+                        String.class);
             } catch (Exception e) {
                 throw new RuntimeException(e);
             }
@@ -104,10 +109,11 @@ class AgentPlanDeclareToolFieldTest {
 
         private static Tool createWeatherTool() {
             try {
-                Method m =
-                        AgentPlanDeclareToolFieldTest.class.getMethod(
-                                "getWeather", String.class, String.class);
-                return FunctionTool.fromStaticMethod("Get weather information for a location", m);
+                return ChatFixtures.functionTool(
+                        AgentPlanDeclareToolFieldTest.class,
+                        "getWeather",
+                        String.class,
+                        String.class);
             } catch (Exception e) {
                 throw new RuntimeException(e);
             }
@@ -131,6 +137,19 @@ class AgentPlanDeclareToolFieldTest {
                                     throw new UnsupportedOperationException(
                                             "No dependencies expected");
                                 }));
+    }
+
+    @Test
+    void fieldAndProgrammaticRegistrationKeepIndependentNames() throws Exception {
+        TestAgent agent = new TestAgent();
+        agent.addResource("arithmetic", ResourceType.TOOL, agent.calculator);
+        agentPlan = new AgentPlan(agent);
+
+        assertEquals(
+                "calculator", ((Tool) resolveResource("calculator", ResourceType.TOOL)).getName());
+        assertEquals(
+                "arithmetic", ((Tool) resolveResource("arithmetic", ResourceType.TOOL)).getName());
+        assertEquals("calculate", agent.calculator.getName());
     }
 
     @Test
@@ -183,7 +202,7 @@ class AgentPlanDeclareToolFieldTest {
     void metadataSchema() throws Exception {
         FunctionTool tool = (FunctionTool) resolveResource("calculator", ResourceType.TOOL);
         ToolMetadata md = tool.getMetadata();
-        assertEquals("calculate", md.getName());
+        assertEquals("calculator", md.getName());
         assertEquals("Performs basic arithmetic operations", md.getDescription());
         assertNotNull(md.getInputSchema());
         String json = md.getInputSchema();

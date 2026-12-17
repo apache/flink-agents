@@ -43,84 +43,95 @@ import org.apache.flink.agents.plan.tools.serializer.FunctionToolJsonSerializer;
 import org.apache.flink.agents.plan.utils.CancellationUtils;
 import org.apache.flink.agents.plan.utils.ToolResultUtils;
 
+import javax.annotation.Nullable;
+
 import java.lang.reflect.Method;
 import java.lang.reflect.Parameter;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/**
- * Plan-level implementation of a tool that wraps a static Java method. This belongs in the plan
- * module as it handles the implementation logic for converting user-defined @Tool methods into
- * executable tools.
- */
+/** Executable tool backed by a Java method or a Python callable. */
 @JsonSerialize(using = FunctionToolJsonSerializer.class)
 @JsonDeserialize(using = FunctionToolJsonDeserializer.class)
 public class FunctionTool extends Tool {
 
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
     private final Function function;
-    @JsonIgnore private transient FunctionSchema schema;
+    @JsonIgnore @Nullable private final transient FunctionSchema schema;
     private Map<String, ToolParameterInjection> injectedArgs;
 
     @JsonIgnore private transient PythonResourceAdapter pythonResourceAdapter;
 
-    /** Create a FunctionTool from ToolMetadata and Function */
-    public FunctionTool(ToolMetadata metadata, Function function) {
-        this(metadata, function, Map.of());
+    private FunctionTool(
+            ToolMetadata metadata,
+            Function function,
+            Map<String, ToolParameterInjection> injectedArgs,
+            @Nullable FunctionSchema schema) {
+        super(metadata);
+        this.function = function;
+        this.injectedArgs = injectedArgs;
+        this.schema = schema;
     }
 
-    public FunctionTool(
+    /** Register a callable under the name exposed to the model. */
+    public static FunctionTool forResource(
+            String name, Function function, Map<String, ToolParameterInjection> injectedArgs) {
+        if (function instanceof JavaFunction) {
+            return createJavaTool(name, null, (JavaFunction) function, injectedArgs);
+        }
+        if (function instanceof PythonFunction) {
+            // The Python bridge supplies the signature when the resource is first resolved.
+            return new FunctionTool(
+                    new ToolMetadata(name, "", "{}"),
+                    function,
+                    normalizeInjectedArgs(injectedArgs),
+                    null);
+        }
+        throw new IllegalArgumentException("Unsupported tool function: " + function.getClass());
+    }
+
+    /** Bind a prebuilt tool without modifying the original registration. */
+    public static FunctionTool forResource(String name, FunctionTool source) {
+        ToolMetadata metadata = source.getMetadata();
+        return new FunctionTool(
+                new ToolMetadata(name, metadata.getDescription(), metadata.getInputSchema()),
+                source.function,
+                source.injectedArgs,
+                source.schema);
+    }
+
+    /** Restore the registered metadata and rebuild the argument binding for Java methods. */
+    public static FunctionTool fromSerialized(
             ToolMetadata metadata,
             Function function,
             Map<String, ToolParameterInjection> injectedArgs) {
-        super(
-                metadata == null && function instanceof JavaFunction
-                        ? new ToolMetadata("", "", "{}")
-                        : metadata);
-        this.function = function;
-        this.injectedArgs = normalizeInjectedArgs(injectedArgs);
         if (function instanceof JavaFunction) {
-            Method method;
-            try {
-                method = ((JavaFunction) function).getMethod();
-            } catch (ReflectiveOperationException error) {
-                throw new IllegalArgumentException("Cannot resolve function tool", error);
-            }
-            this.injectedArgs =
-                    mergeInjectedArgs(getInjectedArgs(method), this.injectedArgs, method.getName());
-            schema = new FunctionSchema(method, this.injectedArgs.keySet());
-            ToolMetadata derived = schema.getMetadata();
-            setMetadata(
-                    new ToolMetadata(
-                            metadata == null ? derived.getName() : metadata.getName(),
-                            metadata == null ? derived.getDescription() : metadata.getDescription(),
-                            derived.getInputSchema()));
+            return createJavaTool(
+                    metadata.getName(),
+                    metadata.getDescription(),
+                    (JavaFunction) function,
+                    injectedArgs);
         }
+        return new FunctionTool(metadata, function, normalizeInjectedArgs(injectedArgs), null);
     }
 
-    /** Create a FunctionTool from a static method annotated with @Tool */
-    public static FunctionTool fromStaticMethod(Method method) throws Exception {
-        return fromStaticMethod(null, method);
-    }
-
-    /** Create a function tool with an optional explicit description. */
-    public static FunctionTool fromStaticMethod(String description, Method method)
-            throws Exception {
-        FunctionTool tool =
-                new FunctionTool(
-                        null,
-                        new JavaFunction(
-                                method.getDeclaringClass(),
-                                method.getName(),
-                                method.getParameterTypes()),
-                        getInjectedArgs(method));
-        if (description != null) {
-            ToolMetadata metadata = tool.getMetadata();
-            tool.setMetadata(
-                    new ToolMetadata(metadata.getName(), description, metadata.getInputSchema()));
+    private static FunctionTool createJavaTool(
+            String name,
+            @Nullable String description,
+            JavaFunction function,
+            Map<String, ToolParameterInjection> injectedArgs) {
+        Method method;
+        try {
+            method = function.getMethod();
+        } catch (ReflectiveOperationException error) {
+            throw new IllegalArgumentException("Cannot resolve function tool", error);
         }
-        return tool;
+        Map<String, ToolParameterInjection> merged =
+                mergeInjectedArgs(
+                        getInjectedArgs(method), normalizeInjectedArgs(injectedArgs), name);
+        FunctionSchema schema = new FunctionSchema(method, merged.keySet(), name, description);
+        return new FunctionTool(schema.getMetadata(), function, merged, schema);
     }
 
     @Override
@@ -178,33 +189,31 @@ public class FunctionTool extends Tool {
     }
 
     /**
-     * Refresh this tool's metadata via the Python bridge when the underlying function is a {@link
-     * PythonFunction}. No-op for Java-backed tools.
+     * Bind the Python bridge and resolve the signature once per tool instance.
      *
-     * <p>Called by the runtime resource cache the first time the tool is resolved, so the
-     * placeholder metadata that {@code AgentPlan.registerApiFunctionTool} writes for Python tools
-     * gets replaced with real introspected values (name, description, inputSchema) sourced from the
-     * Python callable's signature and docstring. Callable-declared injected args returned by the
-     * bridge are merged into this tool so the Java-side ToolCallAction can inject them at execution
-     * time.
+     * <p>Keep the registered tool name when deriving the description, input schema and injected
+     * arguments from the Python callable.
      */
     public void setPythonResourceAdapter(PythonResourceAdapter adapter) {
         if (!(function instanceof PythonFunction)) {
             return;
         }
-        this.pythonResourceAdapter = adapter;
-        PythonFunction pf = (PythonFunction) function;
+        if (pythonResourceAdapter == null) {
+            resolvePythonMetadata(adapter, (PythonFunction) function);
+        }
+        pythonResourceAdapter = adapter;
+    }
+
+    private void resolvePythonMetadata(PythonResourceAdapter adapter, PythonFunction pf) {
         Map<String, String> flat =
                 adapter.getPythonToolMetadata(
                         pf.getModule(), pf.getQualName(), getInjectedArgNames());
         this.injectedArgs =
                 mergeInjectedArgs(
-                        parseInjectedArgs(flat.get("injectedArgs")),
-                        this.injectedArgs,
-                        flat.getOrDefault("name", pf.getQualName()));
+                        parseInjectedArgs(flat.get("injectedArgs")), this.injectedArgs, getName());
         setMetadata(
                 new ToolMetadata(
-                        flat.get("name"),
+                        getName(),
                         flat.getOrDefault("description", ""),
                         flat.getOrDefault("inputSchema", "{}")));
     }

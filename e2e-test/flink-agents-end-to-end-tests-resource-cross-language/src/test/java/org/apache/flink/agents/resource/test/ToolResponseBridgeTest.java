@@ -20,7 +20,6 @@ package org.apache.flink.agents.resource.test;
 
 import org.apache.flink.agents.api.chat.messages.ImageBlock;
 import org.apache.flink.agents.api.chat.messages.TextBlock;
-import org.apache.flink.agents.api.tools.ToolMetadata;
 import org.apache.flink.agents.api.tools.ToolParameters;
 import org.apache.flink.agents.api.tools.ToolResponse;
 import org.apache.flink.agents.plan.PythonFunction;
@@ -62,11 +61,12 @@ public class ToolResponseBridgeTest {
             interpreter.exec(
                     "from flink_agents.runtime.tests import tool_response_bridge as bridge");
             FunctionTool tool =
-                    new FunctionTool(
-                            new ToolMetadata("media_response", "Return media", "{}"),
+                    FunctionTool.forResource(
+                            "media_response",
                             new PythonFunction(
                                     "flink_agents.runtime.tests.tool_response_bridge",
-                                    "media_response"));
+                                    "media_response"),
+                            Map.of());
             tool.setPythonResourceAdapter(new PythonResourceAdapterImpl(null, manager, null));
             ToolResponse response = tool.call(new ToolParameters(Map.of()));
             assertThat(response.isSuccess()).as(response.getError()).isTrue();

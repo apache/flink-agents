@@ -419,6 +419,7 @@ def _get_resource_providers(
                     PythonSerializableResourceProvider.from_resource(
                         name=name,
                         resource=FunctionTool(
+                            resource_name=name,
                             func=_to_plan_function(tool.func),
                             injected_args=dict(tool.injected_args),
                         ),
@@ -460,18 +461,21 @@ def _get_resource_providers(
             )
             resource_providers.append(provider.get(name, tool, ResourceType.TOOL))
             continue
-        resource_providers.append(
-            PythonSerializableResourceProvider.from_resource(
-                name=name,
-                resource=(
-                    FunctionTool(
-                        func=_to_plan_function(tool.func),
-                        injected_args=dict(tool.injected_args),
-                    )
-                    if isinstance(tool, ApiFunctionTool)
-                    else tool
-                ),
+        if isinstance(tool, ApiFunctionTool):
+            tool = FunctionTool(
+                resource_name=name,
+                func=_to_plan_function(tool.func),
+                injected_args=dict(tool.injected_args),
             )
+        elif isinstance(tool, FunctionTool):
+            tool = FunctionTool(
+                resource_name=name,
+                func=tool.func,
+                metadata=tool.metadata,
+                injected_args=tool.injected_args,
+            )
+        resource_providers.append(
+            PythonSerializableResourceProvider.from_resource(name=name, resource=tool)
         )
 
     for name, descriptor in agent.resources[ResourceType.MCP_SERVER].items():

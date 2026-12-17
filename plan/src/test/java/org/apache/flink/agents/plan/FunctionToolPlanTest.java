@@ -22,13 +22,11 @@ package org.apache.flink.agents.plan;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.apache.flink.agents.api.agents.Agent;
 import org.apache.flink.agents.api.annotation.Tool;
 import org.apache.flink.agents.api.annotation.ToolParam;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.resource.TestResourceContexts;
-import org.apache.flink.agents.api.tools.ToolMetadata;
 import org.apache.flink.agents.api.tools.ToolParameterInjection;
 import org.apache.flink.agents.api.tools.ToolParameters;
 import org.apache.flink.agents.api.tools.ToolResponse;
@@ -36,7 +34,6 @@ import org.apache.flink.agents.plan.tools.FunctionTool;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
-import java.lang.reflect.Method;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -70,28 +67,19 @@ class FunctionToolPlanTest {
         return tenantId + ":" + orderId;
     }
 
+    private static FunctionTool calculator() throws Exception {
+        return ChatFixtures.functionTool(
+                FunctionToolPlanTest.class, "calc", double.class, double.class, String.class);
+    }
+
     static class TestAgent extends Agent {
-        @Tool private final FunctionTool javaTool;
+        @Tool private final FunctionTool javaTool = calculator();
 
-        @Tool private final FunctionTool pyTool;
+        @Tool
+        private final FunctionTool pyTool =
+                FunctionTool.forResource("py_tool", new PythonFunction("mod", "qual"), Map.of());
 
-        TestAgent() {
-            try {
-                Method m =
-                        FunctionToolPlanTest.class.getMethod(
-                                "calc", double.class, double.class, String.class);
-                this.javaTool = FunctionTool.fromStaticMethod("java calculator", m);
-            } catch (Exception e) {
-                throw new RuntimeException(e);
-            }
-            // Build a minimal metadata for a non-Java function tool using PythonFunction
-            ObjectMapper om = new ObjectMapper();
-            ObjectNode schema = om.createObjectNode();
-            schema.put("type", "object");
-            ToolMetadata md = new ToolMetadata("py_tool", "python tool", schema.asText());
-            PythonFunction pyFunc = new PythonFunction("mod", "qual");
-            this.pyTool = new FunctionTool(md, pyFunc);
-        }
+        TestAgent() throws Exception {}
     }
 
     @Test
@@ -137,12 +125,9 @@ class FunctionToolPlanTest {
     }
 
     @Test
-    @DisplayName("FunctionTool.fromStaticMethod maps @ToolParam by name")
+    @DisplayName("FunctionTool maps @ToolParam by name")
     void javaFunctionMapping() throws Exception {
-        Method m =
-                FunctionToolPlanTest.class.getMethod(
-                        "calc", double.class, double.class, String.class);
-        FunctionTool tool = FunctionTool.fromStaticMethod("desc", m);
+        FunctionTool tool = calculator();
         ToolResponse ok =
                 tool.call(
                         new ToolParameters(
@@ -154,10 +139,7 @@ class FunctionToolPlanTest {
     @Test
     @DisplayName("FunctionTool reports user exception message from Java function")
     void javaFunctionToolReportsUserExceptionMessage() throws Exception {
-        Method m =
-                FunctionToolPlanTest.class.getMethod(
-                        "calc", double.class, double.class, String.class);
-        FunctionTool tool = FunctionTool.fromStaticMethod("desc", m);
+        FunctionTool tool = calculator();
 
         ToolResponse error =
                 tool.call(
@@ -171,8 +153,9 @@ class FunctionToolPlanTest {
     @Test
     @DisplayName("Injected @ToolParam is hidden from metadata schema")
     void injectedToolParamHiddenFromMetadata() throws Exception {
-        Method m = FunctionToolPlanTest.class.getMethod("queryOrder", String.class, String.class);
-        FunctionTool tool = FunctionTool.fromStaticMethod("query order", m);
+        FunctionTool tool =
+                ChatFixtures.functionTool(
+                        FunctionToolPlanTest.class, "queryOrder", String.class, String.class);
 
         JsonNode schema = new ObjectMapper().readTree(tool.getMetadata().getInputSchema());
 
