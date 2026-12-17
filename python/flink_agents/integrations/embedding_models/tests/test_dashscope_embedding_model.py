@@ -56,6 +56,7 @@ def _make_ctx(get_resource) -> ResourceContext:
 def live_connection() -> Iterator[DashScopeEmbeddingModelConnection]:
     connection = DashScopeEmbeddingModelConnection(name="dashscope")
     try:
+        connection.open()
         yield connection
     finally:
         connection.close()
@@ -139,6 +140,7 @@ def test_dashscope_embedding_with_text_type(
 def connection() -> Iterator[DashScopeEmbeddingModelConnection]:
     conn = DashScopeEmbeddingModelConnection(api_key="fake-key")
     try:
+        conn.open()
         yield conn
     finally:
         conn.close()
@@ -508,6 +510,7 @@ def test_timeout_reaches_sdk_transport(
     requests, responses = http_calls
     responses.append(httpx.Response(200, json={"output": output}))
     try:
+        connection.open()
         result = connection.embed(
             "Hello", api_type=api_type, **call_options, model=test_model
         )

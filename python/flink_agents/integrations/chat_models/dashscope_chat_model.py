@@ -435,8 +435,8 @@ class DashScopeConnectionConfiguration(ResourceConfiguration):
 class DashScopeChatModelConnection(DashScopeClientMixin, BaseChatModelConnection):
     """Manage the connection to the DashScope API server.
 
-    Direct callers can issue requests immediately and should call ``close()``
-    after the last request. The FA runtime manages registered connections.
+    The runtime opens the connection when a setup first resolves it and
+    closes it during cleanup.
 
     Attributes:
     ----------
@@ -682,7 +682,7 @@ class DashScopeChatModelConnection(DashScopeClientMixin, BaseChatModelConnection
         kwargs: dict[str, Any],
     ) -> ChatCompletion:
         options = split_request_options(kwargs, default_timeout=self.timeout)
-        client = self._get_client()
+        client = self._sdk_client
         resource = (
             client.multimodal.chat
             if api_type == "multimodal"

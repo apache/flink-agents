@@ -36,7 +36,7 @@ import java.util.Map;
  *
  * <p>Responsible for managing model service connection configurations, such as Service address, API
  * key, connection timeout, and authentication information. Model selection and defaults belong to
- * the setup; direct calls must supply a model.
+ * the setup, which supplies the model with each request.
  */
 public abstract class BaseChatModelConnection extends Resource {
 

@@ -67,6 +67,11 @@ public class PythonEmbeddingModelConnection extends BaseEmbeddingModelConnection
     }
 
     @Override
+    public void open() {
+        adapter.callMethod(embeddingModel, "open", Map.of());
+    }
+
+    @Override
     public Object getPythonResource() {
         return embeddingModel;
     }

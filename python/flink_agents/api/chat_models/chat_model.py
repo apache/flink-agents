@@ -166,8 +166,8 @@ class BaseChatModelConnection(Resource, ABC):
 
     Provides the basic chat interface for direct communication with model services.
 
-    Model selection and defaults belong to the setup. Direct calls supply the model
-    with each request. One connection can be shared by multiple chat model setups.
+    Each setup selects the model and supplies it with each request.
+    Multiple chat model setups can share one connection.
     """
 
     DEFAULT_REASONING_PATTERNS: ClassVar[Tuple[re.Pattern[str], ...]] = (

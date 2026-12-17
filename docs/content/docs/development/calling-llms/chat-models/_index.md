@@ -67,9 +67,8 @@ vary by implementation; use the selected implementation's options listed in
 [Built-in Chat Model Providers]({{< ref "docs/development/calling-llms/chat-models/providers" >}}).
 
 Multiple setups can share a connection. Use separate connections when they need
-different endpoints, credentials, or request settings. Model selection and default
-models belong to the setup. A direct connection call must supply its model in the
-request parameters.
+different endpoints, credentials, or request settings. Each setup selects
+the model and passes it to the connection with each request.
 
 ### Setup
 

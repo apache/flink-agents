@@ -52,6 +52,26 @@ if TYPE_CHECKING:
     from dashscope import Client
 
 
+def test_connection_can_reopen_after_client_failures(monkeypatch) -> None:
+    broken, replacement = Mock(), Mock()
+    broken.close.side_effect = RuntimeError("close failed")
+    factory = Mock(side_effect=[RuntimeError("open failed"), broken, replacement])
+    monkeypatch.setattr(dashscope_utils, "create_client", factory)
+    connection = DashScopeChatModelConnection(api_key="test-key")
+
+    with pytest.raises(RuntimeError, match="open failed"):
+        connection.open()
+    connection.close()
+    connection.open()
+    with pytest.raises(RuntimeError, match="close failed"):
+        connection.close()
+    connection.close()
+    broken.close.assert_called_once()
+    connection.open()
+    connection.close()
+    replacement.close.assert_called_once()
+
+
 def test_usage_counters_keep_scalar_fields_and_drop_bools() -> None:
     usage = SimpleNamespace(
         model_dump=lambda exclude_unset, exclude_none: {
@@ -145,7 +165,7 @@ def _assert_successful_call(
 def test_dashscope_connection_lifetime(
     managed, connection_type, monkeypatch: pytest.MonkeyPatch, tmp_path, http_calls
 ) -> None:
-    """Exercise lazy acquisition, pooling and release through the public entry points."""
+    """Exercise client creation, pooling and release through the public entry points."""
     monkeypatch.setenv("DASHSCOPE_BASE_URL", "https://default.example/api/v1")
     monkeypatch.setenv("DASHSCOPE_REGION", "us-east-1")
     monkeypatch.setenv("DASHSCOPE_MAX_RETRIES", "5")
@@ -183,10 +203,14 @@ def test_dashscope_connection_lifetime(
         owner = cache
     else:
         connection = connection_type(**options)
+        with pytest.raises(AttributeError, match="_sdk_client"):
+            _assert_successful_call(connection, [])
+        assert clients == []
+        connection.open()
         owner = connection
     assert options["api_key"] not in repr(connection)
     requests_sent, responses = http_calls
-    assert clients == []
+    assert len(clients) == 1
     try:
         for _ in range(2):
             _assert_successful_call(connection, responses)
@@ -232,6 +256,7 @@ def test_dashscope_retries_throttled_request(
     )
     connection = connection_type(api_key="test-key", workspace="ws-FA", max_retries=1)
     try:
+        connection.open()
         _assert_successful_call(connection, responses)
         assert len(requests) == 2
     finally:
@@ -258,6 +283,7 @@ def test_dashscope_native_http_retry_limit(
     monkeypatch.setattr(httpx.HTTPTransport, "handle_request", send)
     connection = connection_type(api_key="test-key", workspace="ws-FA", **options)
     try:
+        connection.open()
         if isinstance(connection, DashScopeChatModelConnection):
             invoke = partial(connection.chat, model="qwen-plus")
             payload = [ChatMessage.user("hi")]
@@ -291,6 +317,7 @@ def test_dashscope_unknown_service_error_preserves_message_and_cause(
     )
     connection = connection_type(api_key="test-key")
     try:
+        connection.open()
         if isinstance(connection, DashScopeChatModelConnection):
             invoke = partial(connection.chat, model="qwen-plus")
             payload = [ChatMessage.user("Hello")]
@@ -330,12 +357,16 @@ def test_invalid_timeout_fails_before_request(
     with pytest.raises(ValueError, match="timeout"):
         connection_type("test-key", timeout)
     connection = connection_type("test-key")
+    connection.open()
     if isinstance(connection, DashScopeChatModelConnection):
         invoke = partial(connection.chat, model="qwen-plus")
         payload = [ChatMessage.user("Hello")]
     else:
         invoke = partial(connection.embed, model="text-embedding-v4")
         payload = "Hello"
-    with pytest.raises(ValueError, match="timeout"):
-        invoke(payload, timeout=timeout)
-    assert not http_calls[0]
+    try:
+        with pytest.raises(ValueError, match="timeout"):
+            invoke(payload, timeout=timeout)
+        assert not http_calls[0]
+    finally:
+        connection.close()

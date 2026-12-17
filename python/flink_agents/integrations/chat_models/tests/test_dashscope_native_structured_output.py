@@ -16,6 +16,7 @@
 # limitations under the License.
 #################################################################################
 import json
+from contextlib import closing
 from typing import Any, Callable, List, Mapping
 
 import httpx
@@ -96,7 +97,9 @@ def _chat(http_calls, **chat_kwargs: Any) -> tuple[ChatResult, dict[str, Any]]:
     """Issue a chat request and return the parameters received by the service."""
     requests, responses = http_calls
     responses.append(_mocked_response())
-    response = _connection().chat(_messages(), **chat_kwargs)
+    with closing(_connection()) as connection:
+        connection.open()
+        response = connection.chat(_messages(), **chat_kwargs)
     body = json.loads(requests[-1].content)
     return response, {"model": body["model"], **body["parameters"]}
 
@@ -230,8 +233,8 @@ def test_caller_supplied_response_format_conflicts(http_calls) -> None:
     """
     requests, _ = http_calls
     with pytest.raises(ValueError, match="response_format must not also be passed"):
-        _connection().chat(
-            _messages(),
+        _chat(
+            http_calls,
             model=_CAPABLE_MODEL,
             output_schema=OutputSchema(output_schema=Person),
             response_format={"type": "json_object"},
@@ -248,8 +251,8 @@ def test_unrenderable_schema_conflicts_before_it_is_rendered(http_calls) -> None
     """
     requests, _ = http_calls
     with pytest.raises(ValueError, match="response_format must not also be passed"):
-        _connection().chat(
-            _messages(),
+        _chat(
+            http_calls,
             model=_CAPABLE_MODEL,
             output_schema=OutputSchema(output_schema=Unrenderable),
             response_format={"type": "json_object"},
@@ -332,7 +335,9 @@ def test_query_judges_the_model_the_request_is_issued_against(
     assert judged == [(model, interface)]
 
     responses.append(_mocked_response())
-    conn.chat(_messages(), output_schema=schema, model=model)
+    with closing(conn):
+        conn.open()
+        conn.chat(_messages(), output_schema=schema, model=model)
 
     (request,) = requests
     assert json.loads(request.content)["model"] == model
@@ -357,7 +362,9 @@ def _add(a: int, b: int) -> int:
     return a + b
 
 
-def test_query_agrees_with_the_native_branch(http_calls) -> None:
+def test_query_agrees_with_the_native_branch(
+    http_calls, request: pytest.FixtureRequest
+) -> None:
     """The answer is INFEASIBLE exactly when the request carries no response_format.
 
     Comparing the answer against what the request carries, rather than only against a
@@ -366,6 +373,8 @@ def test_query_agrees_with_the_native_branch(http_calls) -> None:
     well, so capability can only separate FEASIBLE from NATIVE_RECOMMENDED.
     """
     conn = _connection()
+    conn.open()
+    request.addfinalizer(conn.close)
     requests, responses = http_calls
     tool = FunctionTool(func=PythonFunction.from_callable(_add))
     row_type = Types.ROW_NAMED(["name"], [Types.STRING()])
@@ -440,12 +449,14 @@ def test_feasibility_is_asked_with_the_unstripped_kwargs(http_calls) -> None:
             )
 
     http_calls[1].append(_mocked_response())
-    _CapturingConnection(api_key="fake-key").chat(
-        _messages(),
-        model=_CAPABLE_MODEL,
-        extract_reasoning=True,
-        output_schema=OutputSchema(output_schema=Person),
-    )
+    with closing(_CapturingConnection(api_key="fake-key")) as connection:
+        connection.open()
+        connection.chat(
+            _messages(),
+            model=_CAPABLE_MODEL,
+            extract_reasoning=True,
+            output_schema=OutputSchema(output_schema=Person),
+        )
 
     assert len(asked) == 1
     assert asked[0] is not None

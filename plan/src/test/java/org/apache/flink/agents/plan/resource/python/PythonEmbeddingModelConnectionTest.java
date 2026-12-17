@@ -70,6 +70,12 @@ public class PythonEmbeddingModelConnectionTest {
     }
 
     @Test
+    void testOpenForwardsToPythonConnection() {
+        pythonEmbeddingModelConnection.open();
+        verify(mockAdapter).callMethod(mockEmbeddingModel, "open", Map.of());
+    }
+
+    @Test
     void testConstructor() {
         assertThat(pythonEmbeddingModelConnection).isNotNull();
         assertThat(pythonEmbeddingModelConnection.getPythonResource())
