@@ -20,6 +20,9 @@ package org.apache.flink.agents.api.chat.messages;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
+import org.apache.flink.agents.api.annotation.Internal;
 
 import javax.annotation.Nullable;
 
@@ -42,6 +45,7 @@ import java.util.Objects;
  * which records media metadata instead of payload bytes — see {@link #sanitize()}.
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
+@Experimental(since = ApiVersions.V1_0_0)
 public abstract class MediaBlock extends DataContentBlock {
 
     @JsonProperty("media_type")
@@ -57,7 +61,8 @@ public abstract class MediaBlock extends DataContentBlock {
 
     @Nullable private final String sha256;
 
-    protected MediaBlock(
+    // Package-private: block types are the closed set registered in @JsonSubTypes.
+    MediaBlock(
             String mediaType,
             MediaSource source,
             @Nullable String name,
@@ -110,6 +115,7 @@ public abstract class MediaBlock extends DataContentBlock {
      * and the source's own log-safe projection — never payload bytes, never credentials.
      */
     @Override
+    @Internal
     public final Map<String, Object> sanitize() {
         Map<String, Object> safe = new LinkedHashMap<>();
         safe.put("type", getType());

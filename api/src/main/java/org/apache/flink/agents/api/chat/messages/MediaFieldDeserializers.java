@@ -22,10 +22,12 @@ import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonToken;
 import com.fasterxml.jackson.databind.DeserializationContext;
 import com.fasterxml.jackson.databind.JsonDeserializer;
+import org.apache.flink.agents.api.annotation.Internal;
 
 import java.io.IOException;
 
 /** Field-local wire validation; does not change unrelated ObjectMapper coercion rules. */
+@Internal
 final class MediaFieldDeserializers {
     private MediaFieldDeserializers() {}
 
