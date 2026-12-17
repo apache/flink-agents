@@ -18,7 +18,7 @@
 import json
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from threading import Thread
+from threading import Event, Thread
 from unittest.mock import Mock
 
 import pytest
@@ -32,15 +32,35 @@ from flink_agents.integrations.chat_models.litellm.litellm_chat_model import (
 )
 
 
+@pytest.fixture(autouse=True)
+def offline_sdk(monkeypatch):
+    monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "True")
+
+
 @pytest.fixture
 def endpoint():
     requests = []
+    done = Event()
 
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self) -> None:
             requests.append(
                 json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             )
+            if self.path.startswith("/timeout/"):
+                done.wait(timeout=5)
+                return
+            if self.path.startswith("/fail/") or (
+                self.path.startswith("/retry/") and len(requests) == 1
+            ):
+                self.send_response(429)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Retry-After", "0")
+                self.end_headers()
+                self.wfile.write(
+                    b'{"error":{"message":"busy","code":"rate_limit_exceeded"}}'
+                )
+                return
             payload = json.dumps(
                 {
                     "id": "chatcmpl-test",
@@ -73,12 +93,12 @@ def endpoint():
         try:
             yield f"http://127.0.0.1:{server.server_port}/v1", requests
         finally:
+            done.set()
             server.shutdown()
             thread.join()
 
 
-def test_text_chat_through_router(endpoint, monkeypatch):
-    monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "True")
+def test_text_chat_through_router(endpoint):
     url, requests = endpoint
     connection = LiteLLMRouterChatModelConnection(
         model_list=[
@@ -141,3 +161,121 @@ def test_setup_rejects_conflicting_model():
         LiteLLMRouterChatModelSetup(
             connection="pool", model="primary", additional_kwargs={"model": "other"}
         )
+
+
+def _deployment(url, group, model, route="ok") -> dict:
+    return {
+        "model_name": group,
+        "litellm_params": {
+            "model": f"openai/{model}",
+            "api_base": f"{url.removesuffix('/v1')}/{route}/v1",
+            "api_key": "fake",
+            "max_retries": 0,
+        },
+    }
+
+
+@pytest.mark.parametrize("route", ["fail", "retry", "exhaust"])
+def test_router_retries_and_fallbacks(endpoint, route):
+    from litellm import RateLimitError
+
+    url, requests = endpoint
+    retry = route == "retry"
+    connection = LiteLLMRouterChatModelConnection(
+        model_list=[
+            _deployment(url, "primary", "gpt-4o", "retry" if retry else "fail"),
+            _deployment(
+                url, "backup", "gpt-4o-mini", "fail" if route == "exhaust" else "ok"
+            ),
+        ],
+        router_kwargs={
+            "num_retries": int(retry),
+            "disable_cooldowns": True,
+            "fallbacks": [{"primary": ["backup"]}],
+        },
+    )
+    connection.open()
+    try:
+        if route == "exhaust":
+            with pytest.raises(RateLimitError):
+                connection.chat([ChatMessage.user("hello")], model="primary")
+        else:
+            assert (
+                connection.chat([ChatMessage.user("hello")], model="primary").text
+                == "Paris"
+            )
+        assert [r["model"] for r in requests] == [
+            "gpt-4o",
+            "gpt-4o" if retry else "gpt-4o-mini",
+        ]
+    finally:
+        connection.close()
+
+
+def test_custom_strategy_after_reconstruction(endpoint, monkeypatch):
+    from litellm.router import CustomRoutingStrategyBase
+
+    class PickDeployment(CustomRoutingStrategyBase):
+        def __init__(self, router, index) -> None:
+            self.router = router
+            self.index = index
+
+        def get_available_deployment(self, model, **kwargs: object) -> dict:
+            return self.router.registry().deployments(model)[self.index]
+
+    monkeypatch.setattr(
+        sys.modules[__name__], "PickDeployment", PickDeployment, raising=False
+    )
+    url, requests = endpoint
+    connection = LiteLLMRouterChatModelConnection(
+        model_list=[
+            _deployment(url, "primary", name) for name in ("gpt-4o", "gpt-4o-mini")
+        ],
+        custom_strategy_class=f"{__name__}.PickDeployment",
+        custom_strategy_args={"index": 1},
+    )
+    restored = LiteLLMRouterChatModelConnection.model_validate_json(
+        connection.model_dump_json()
+    )
+    restored.open()
+    try:
+        restored.chat([ChatMessage.user("hello")], model="primary")
+        assert [r["model"] for r in requests] == ["gpt-4o-mini"]
+    finally:
+        restored.close()
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"router_kwargs": {"model_list": []}},
+        {"router_kwargs": {"routing_strategy": "cost-based-routing"}},
+        {
+            "custom_strategy_class": "pkg.Strategy",
+            "router_kwargs": {"routing_strategy": "least-busy"},
+        },
+        {"custom_strategy_args": {"index": 1}},
+    ],
+)
+def test_invalid_options(options):
+    with pytest.raises(ValueError, match="model_list|strategy"):
+        LiteLLMRouterChatModelConnection(
+            model_list=[{"model_name": "primary"}], **options
+        )
+
+
+def test_timeout_falls_back(endpoint):
+    url, requests = endpoint
+    primary = _deployment(url, "primary", "gpt-4o", "timeout")
+    primary["litellm_params"]["timeout"] = 0.3
+    connection = LiteLLMRouterChatModelConnection(
+        model_list=[primary, _deployment(url, "backup", "gpt-4o-mini")],
+        router_kwargs={"fallbacks": [{"primary": ["backup"]}]},
+    )
+    connection.open()
+    try:
+        result = connection.chat([ChatMessage.user("hello")], model="primary")
+        assert result.text == "Paris"
+        assert [r["model"] for r in requests] == ["gpt-4o", "gpt-4o-mini"]
+    finally:
+        connection.close()

@@ -16,9 +16,11 @@
 # limitations under the License.
 #################################################################################
 from copy import deepcopy
+from importlib import import_module
+from inspect import iscoroutinefunction
 from typing import TYPE_CHECKING, Any, Sequence
 
-from pydantic import Field, JsonValue, PrivateAttr, field_validator
+from pydantic import Field, JsonValue, PrivateAttr, field_validator, model_validator
 from typing_extensions import override
 
 from flink_agents.api.agents.types import OutputSchema
@@ -38,16 +40,62 @@ if TYPE_CHECKING:
     from litellm import Router
 
 
+_SYNC_STRATEGIES = frozenset(
+    {
+        "simple-shuffle",
+        "least-busy",
+        "latency-based-routing",
+        "usage-based-routing",
+    }
+)
+
+
 @experimental(in_progress=True)
 class LiteLLMRouterChatModelConnection(BaseChatModelConnection):
     """Route text requests through a worker-local LiteLLM Router.
 
     Each model_list entry declares a deployment. Deployments with the same
-    model_name serve the same logical group.
+    model_name serve the same logical group. Supply Router constructor options
+    in router_kwargs. SDK retries default to zero. A custom strategy receives
+    the live router and custom_strategy_args as keyword arguments at open time.
     """
 
     model_list: list[dict[str, JsonValue]] = Field(min_length=1)
+    router_kwargs: dict[str, JsonValue] = Field(default_factory=dict)
+    custom_strategy_class: str | None = None
+    custom_strategy_args: dict[str, JsonValue] = Field(default_factory=dict)
     _router: "Router | None" = PrivateAttr(default=None)
+
+    @model_validator(mode="after")
+    def _validate_router(self) -> "LiteLLMRouterChatModelConnection":
+        if "model_list" in self.router_kwargs:
+            msg = "Declare model_list on the connection, outside router_kwargs."
+            raise ValueError(msg)
+        strategy = self.router_kwargs.get("routing_strategy", "simple-shuffle")
+        if not isinstance(strategy, str) or strategy not in _SYNC_STRATEGIES:
+            msg = f"Unsupported synchronous routing_strategy {strategy!r}. Expected one of {sorted(_SYNC_STRATEGIES)}."
+            raise ValueError(msg)
+        if self.custom_strategy_class is None:
+            if self.custom_strategy_args:
+                msg = "custom_strategy_args requires custom_strategy_class."
+                raise ValueError(msg)
+        else:
+            if (
+                not all(self.custom_strategy_class.split("."))
+                or "." not in self.custom_strategy_class
+            ):
+                msg = "custom_strategy_class must be a fully qualified class name."
+                raise ValueError(msg)
+            if {
+                "routing_strategy",
+                "routing_strategy_args",
+            } & self.router_kwargs.keys():
+                msg = "Choose either a built-in routing strategy or custom_strategy_class."
+                raise ValueError(msg)
+            if "router" in self.custom_strategy_args:
+                msg = "The connection supplies router to the custom strategy."
+                raise ValueError(msg)
+        return self
 
     @override
     def open(self) -> None:
@@ -63,7 +111,34 @@ class LiteLLMRouterChatModelConnection(BaseChatModelConnection):
             raise ImportError(msg) from exc
 
         # The SDK can normalize deployment settings in place.
-        self._router = Router(model_list=deepcopy(self.model_list), num_retries=0)
+        options = deepcopy(self.router_kwargs)
+        options.setdefault("num_retries", 0)
+        router = Router(model_list=deepcopy(self.model_list), **options)
+        if self.custom_strategy_class:
+            try:
+                self._register_strategy(router, self.custom_strategy_class)
+            except Exception:
+                router.retire()
+                raise
+        self._router = router
+
+    def _register_strategy(self, router: "Router", path: str) -> None:
+        from litellm.router import CustomRoutingStrategyBase
+
+        module, _, name = path.rpartition(".")
+        strategy = getattr(import_module(module), name)
+        if (
+            not isinstance(strategy, type)
+            or not issubclass(strategy, CustomRoutingStrategyBase)
+            or iscoroutinefunction(strategy.get_available_deployment)
+            or strategy.get_available_deployment
+            is CustomRoutingStrategyBase.get_available_deployment
+        ):
+            msg = f"{path} must implement CustomRoutingStrategyBase.get_available_deployment."
+            raise TypeError(msg)
+        router.register_plugin(
+            strategy(router=router, **deepcopy(self.custom_strategy_args))
+        )
 
     @override
     def close(self) -> None:
