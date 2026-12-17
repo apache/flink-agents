@@ -302,20 +302,18 @@ def _build_agent(agent_spec: AgentSpec) -> Agent:
             ResourceType.TOOL,
             _build_tool(tool_spec),
         )
-        if tool_spec.pre_hooks:
-            agent.add_hooks(
-                ResourceType.TOOL,
-                tool_spec.name,
-                hook_point=ToolHookPoint.PRE_CALL,
-                hooks=tool_spec.pre_hooks,
-            )
-        if tool_spec.post_hooks:
-            agent.add_hooks(
-                ResourceType.TOOL,
-                tool_spec.name,
-                hook_point=ToolHookPoint.POST_CALL,
-                hooks=tool_spec.post_hooks,
-            )
+        agent.add_hooks(
+            ResourceType.TOOL,
+            tool_spec.name,
+            hook_point=ToolHookPoint.PRE_CALL,
+            hooks=tool_spec.pre_hooks,
+        )
+        agent.add_hooks(
+            ResourceType.TOOL,
+            tool_spec.name,
+            hook_point=ToolHookPoint.POST_CALL,
+            hooks=tool_spec.post_hooks,
+        )
     for hook in agent_spec.hooks:
         agent.add_resource(hook.name, ResourceType.HOOK, _build_hook(hook))
     for prompt_spec in agent_spec.prompts:

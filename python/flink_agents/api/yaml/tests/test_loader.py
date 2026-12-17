@@ -336,6 +336,7 @@ def test_build_agents_resolves_event_alias_and_clazz_alias() -> None:
 def test_build_agents_loads_tools_and_prompts() -> None:
     agents, _, _ = build_agents(_FIXTURES / "with_tools_and_prompts.yaml")
     agent = agents["tool_agent"]
+    assert not agent.hook_bindings
 
     tool = agent.resources[ResourceType.TOOL]["notify"]
     assert isinstance(tool, FunctionTool)

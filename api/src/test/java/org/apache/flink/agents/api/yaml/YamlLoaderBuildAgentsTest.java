@@ -93,6 +93,7 @@ class YamlLoaderBuildAgentsTest {
     void toolsAndPrompts() {
         LoadedFile out = YamlLoader.buildAgents(FIXTURES.resolve("with_tools_and_prompts.yaml"));
         Agent agent = out.getAgents().get("tool_agent");
+        assertThat(agent.getHookBindings()).isEmpty();
 
         FunctionTool tool =
                 (FunctionTool) agent.getResources().get(ResourceType.TOOL).get("notify");

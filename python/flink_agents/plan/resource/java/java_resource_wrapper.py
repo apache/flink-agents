@@ -75,18 +75,22 @@ class CallableJavaTool(JavaTool):
 
     @override
     def call(self, *args: Any, **kwargs: Any) -> Any:
-        from flink_agents.plan.function import _decode_java_tool_result
-
         if args:
             msg = "Java tools require named arguments"
             raise TypeError(msg)
-        return _decode_java_tool_result(
-            self.adapter.invokeToolInstance(self.j_tool, kwargs)
-        )
-class JavaHookedMCPTool(JavaTool, ToolExecutionMetadataProvider):
-    """Python proxy for an MCP tool wrapped by Java's HookedTool."""
+        return self._invoke(kwargs)
 
-    handle: Any = Field(exclude=True)
+    def _invoke(self, arguments: dict[str, Any]) -> Any:
+        from flink_agents.plan.function import _decode_java_tool_result
+
+        return _decode_java_tool_result(
+            self.adapter.invokeToolInstance(self.j_tool, arguments)
+        )
+
+
+class CallableJavaMCPTool(CallableJavaTool, ToolExecutionMetadataProvider):
+    """Preserve MCP arguments and trace metadata when calling through Java."""
+
     execution_metadata: dict[str, Any] = Field(exclude=True)
 
     @classmethod
@@ -97,7 +101,7 @@ class JavaHookedMCPTool(JavaTool, ToolExecutionMetadataProvider):
     @override
     def call(self, *args: Any, **kwargs: Any) -> ToolResponse:
         arguments = kwargs if kwargs else (args[0] if args else {})
-        return ToolResponse.model_validate(self.handle.call(arguments))
+        return self._invoke(arguments)
 
     @override
     def get_tool_execution_metadata(

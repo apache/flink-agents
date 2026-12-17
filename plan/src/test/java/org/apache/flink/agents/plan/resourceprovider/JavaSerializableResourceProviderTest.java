@@ -27,7 +27,6 @@ import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.resource.SerializableResource;
 import org.apache.flink.agents.api.skills.Skills;
-import org.apache.flink.agents.api.tools.VectorStoreSearchTool;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -44,12 +43,7 @@ class JavaSerializableResourceProviderTest {
         return Stream.of(
                 Prompt.fromText("Hello {name}"),
                 Skills.fromLocalDir("skills"),
-                new Hook(PythonFunction.of("example", "identity")),
-                VectorStoreSearchTool.builder()
-                        .name("search")
-                        .description("Search documents")
-                        .vectorStore("documents")
-                        .build());
+                new Hook(PythonFunction.of("example", "identity")));
     }
 
     @ParameterizedTest

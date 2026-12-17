@@ -38,6 +38,7 @@ import org.apache.flink.agents.api.tools.ToolResponse;
 import org.apache.flink.agents.api.tools.ToolType;
 import org.apache.flink.agents.api.yaml.YamlLoader;
 import org.apache.flink.agents.plan.AgentPlan;
+import org.apache.flink.agents.plan.JavaFunction;
 import org.apache.flink.agents.plan.subagent.SubagentConstants;
 import org.apache.flink.agents.plan.tools.AsyncTool;
 import org.apache.flink.agents.plan.tools.FunctionTool;
@@ -110,6 +111,13 @@ public class ToolHooksTest {
                 ToolHooksTest.class.getClassLoader(),
                 parent,
                 null);
+    }
+
+    private static FunctionTool searchTool() throws Exception {
+        return FunctionTool.forResource(
+                "search",
+                new JavaFunction(SearchAgent.class, "search", new Class<?>[] {String.class}),
+                Map.of());
     }
 
     private static ToolParameters args(String query) {
@@ -304,9 +312,7 @@ public class ToolHooksTest {
                     .isInstanceOf(CallRejectedException.class)
                     .hasMessage("blocked");
 
-            Tool local =
-                    FunctionTool.fromStaticMethod(
-                            SearchAgent.class.getMethod("search", String.class));
+            Tool local = searchTool();
             nested.put("search", ResourceType.TOOL, local);
             HookedTool replacement = (HookedTool) nested.getResource("search", ResourceType.TOOL);
             assertThat(replacement.getDelegate()).isSameAs(local);
@@ -333,9 +339,7 @@ public class ToolHooksTest {
         agent.addHooks(ResourceType.TOOL, "remote", ToolHookPoint.POST_CALL, List.of("invalid"));
         try (ResourceCache cache = open(agent, null)) {
             assertThatThrownBy(cache::validateToolHookTargets).hasMessageContaining("remote");
-            Tool raw =
-                    FunctionTool.fromStaticMethod(
-                            SearchAgent.class.getMethod("search", String.class));
+            Tool raw = searchTool();
             cache.put("remote", ResourceType.TOOL, raw);
             cache.validateToolHookTargets();
             Tool view = (Tool) cache.getResource("remote", ResourceType.TOOL);
@@ -392,6 +396,7 @@ public class ToolHooksTest {
     void asyncToolKeepsItsOwnExecutionBoundary() throws Exception {
         class AsyncSearch extends Tool implements AsyncTool {
             int calls;
+            AsyncFuture<ToolResponse> lastFuture;
 
             AsyncSearch() {
                 super(new ToolMetadata("async", "Async search", "{}"));
@@ -411,13 +416,15 @@ public class ToolHooksTest {
             public AsyncFuture<ToolResponse> callAsync(
                     RunnerContext ctx, ToolParameters params, ToolCallContext callContext) {
                 calls++;
-                return () -> {
-                    if (params.hasParameter("steps")) {
-                        List<String> steps = params.getParameter("steps", List.class);
-                        steps.add("tool");
-                    }
-                    return ToolResponse.text((String) params.getParameter("query"));
-                };
+                lastFuture =
+                        () -> {
+                            if (params.hasParameter("steps")) {
+                                List<String> steps = params.getParameter("steps", List.class);
+                                steps.add("tool");
+                            }
+                            return ToolResponse.text((String) params.getParameter("query"));
+                        };
+                return lastFuture;
             }
         }
         AsyncSearch raw = new AsyncSearch();
@@ -455,6 +462,11 @@ public class ToolHooksTest {
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("async.query");
             assertThat(raw.calls).isOne();
+
+            AsyncTool preOnly = new AsyncHookedTool(raw, List.of(SearchAgent::prepare), List.of());
+            AsyncFuture<ToolResponse> original = preOnly.callAsync(ctx, args("q"), call);
+            assertThat(original).isSameAs(raw.lastFuture);
+            assertThat(original.await().getText()).isEqualTo("q!");
 
             List<String> steps = new ArrayList<>();
             AsyncTool snapshotTool =
