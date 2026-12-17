@@ -270,8 +270,12 @@ public class JavaResourceAdapter {
             Map<String, Object> arguments)
             throws Exception {
         Method method = resolveMethod(className, methodName, parameterTypes);
-        ToolResponse response = functionTool(method, List.of()).call(new ToolParameters(arguments));
-        return toolResponseToMap(response);
+        return invokeToolInstance(functionTool(method, List.of()), arguments);
+    }
+
+    /** Invoke an already resolved tool in its original scope without another resource lookup. */
+    public Map<String, Object> invokeToolInstance(Tool tool, Map<String, Object> arguments) {
+        return toolResponseToMap(tool.call(new ToolParameters(arguments)));
     }
 
     /**

@@ -31,6 +31,8 @@ import org.apache.flink.agents.api.vectorstores.VectorStoreQueryResult;
 import org.apache.flink.agents.plan.resource.python.PythonObjectScope;
 import org.apache.flink.agents.plan.resource.python.PythonResourceAdapter;
 import org.apache.flink.agents.plan.resource.python.PythonResourceWrapper;
+import org.apache.flink.agents.plan.resource.python.PythonTool;
+import org.apache.flink.agents.plan.tools.AsyncTool;
 import org.apache.flink.util.ExceptionUtils;
 import pemja.core.object.PyObject;
 
@@ -276,7 +278,10 @@ public class PythonResourceAdapterImpl implements PythonResourceAdapter, AutoClo
 
     @Override
     public Object convertToPythonTool(Tool tool) {
-        return interpreterManager.invoke(FROM_JAVA_TOOL, tool);
+        // Async tools require a RunnerContext. Custom Python tools only carry metadata here.
+        boolean metadataOnly = tool instanceof AsyncTool || tool instanceof PythonTool;
+        return interpreterManager.invoke(
+                FROM_JAVA_TOOL, tool, metadataOnly ? null : javaResourceAdapter);
     }
 
     /**
