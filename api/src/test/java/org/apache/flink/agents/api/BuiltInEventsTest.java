@@ -692,12 +692,19 @@ class BuiltInEventsTest {
     void aChatRequestCarriesItsContextManagementPolicy() throws Exception {
         ContextManagementPolicy limit =
                 ContextManagementPolicy.builder().toolResultMaxChars(2000).build();
+        ContextManagementPolicy masking =
+                ContextManagementPolicy.builder()
+                        .toolResultKeepLastRounds(3)
+                        .toolResultMaskStepRounds(5)
+                        .build();
         // A disabled policy is an empty object in JSON. That is not a request without a policy:
         // the restored request still switches the agent's default policy off.
         Map<ContextManagementPolicy, String> jsonForms =
                 Map.of(
                         limit,
                         "{\"tool_result_max_chars\":2000}",
+                        masking,
+                        "{\"tool_result_keep_last_rounds\":3,\"tool_result_mask_step_rounds\":5}",
                         ContextManagementPolicy.disabled(),
                         "{}");
         for (Map.Entry<ContextManagementPolicy, String> form : jsonForms.entrySet()) {
@@ -734,6 +741,7 @@ class BuiltInEventsTest {
         Map<String, String> reasons =
                 Map.of(
                         "{\"tool_result_max_chars\":50}", "must be at least 100, got 50",
+                        "{\"tool_result_keep_last_rounds\":0}", "must be at least 1, got 0",
                         "{\"max_chars\":2000}", "Unrecognized field \"max_chars\"",
                         // Not integers. Jackson reads the first two as 2000, and the next three as
                         // a field that is not set, unless it is told not to.

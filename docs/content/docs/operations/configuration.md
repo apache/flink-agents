@@ -252,6 +252,8 @@ See [Context Management]({{< ref "docs/development/calling-llms/context_manageme
 | Key | Default | Type | Description |
 | --- | --- | --- | --- |
 | `context-management.tool-results.max-chars` | none | int | Maximum characters sent to the model per tool result. Longer results are truncated in the middle. Must be at least `100`. |
+| `context-management.tool-results.keep-last-rounds` | none | int | Number of most recent tool-call rounds whose tool results are sent to the model. Results of older rounds are replaced by a placeholder. Must be at least `1`. |
+| `context-management.tool-results.mask-step-rounds` | none | int | Number of rounds that are masked at a time. Must be at least `1`. One round at a time when unset. Requires `context-management.tool-results.keep-last-rounds`. |
 
 ### Runtime and async execution
 

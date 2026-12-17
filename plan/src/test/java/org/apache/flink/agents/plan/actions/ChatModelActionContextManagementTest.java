@@ -67,7 +67,8 @@ import static org.mockito.Mockito.mock;
  * agent's default policy, or the one the request carries. And what it applies the policy to: the
  * conversation of the request, not the messages a chat model adds from its bound prompt. And when:
  * before the route of the request is resolved. How a result is cut is covered by {@code
- * ToolResultTruncationTest}.
+ * ToolResultTruncationTest}, how the results of older rounds are masked by {@code
+ * ToolResultMaskingTest}.
  */
 class ChatModelActionContextManagementTest {
 
@@ -79,6 +80,10 @@ class ChatModelActionContextManagementTest {
     /** {@link #RESULT} as a limit of 100 characters leaves it. */
     private static final String RESULT_CUT_TO_100 =
             "a".repeat(33) + "\n...[935 characters truncated]...\n" + "b".repeat(32);
+
+    /** What stands for {@link #RESULT} once it is the result of an older round. */
+    private static final String RESULT_MASKED =
+            "[Tool result omitted by context management: 1000 characters]";
 
     /** The messages of every model call, in the order of the calls. */
     private final List<List<ChatMessage>> modelInputs = new ArrayList<>();
@@ -174,6 +179,122 @@ class ChatModelActionContextManagementTest {
                 .isEqualTo(RESULT_CUT_TO_100);
         // The conversation, and the instruction to answer that the closing turn adds.
         assertThat(modelInputs.get(1)).hasSize(4);
+    }
+
+    @Test
+    void theAgentOptionMasksTheResultOfAnOlderRound() throws Exception {
+        keepTheResultsOfTheLastRound();
+        ChatRequestEvent request = request();
+
+        // The call after the first tool round is sent its result.
+        assertThat(resultSentAfterTheToolRound(request)).isEqualTo(RESULT);
+        // A second tool round: the result of the first is now the one of an older round.
+        respondToTheToolRequest(ctx.sentEvents.get(1));
+
+        assertThat(modelInputs).hasSize(3);
+        assertThat(result(modelInputs.get(2).get(2))).isEqualTo(RESULT_MASKED);
+        assertThat(result(modelInputs.get(2).get(4))).isEqualTo(RESULT);
+        assertThat(result(storedConversation(request.getId()).get(2))).isEqualTo(RESULT);
+    }
+
+    @Test
+    void theRoundsInTheMessagesOfARequestCount() throws Exception {
+        keepTheResultsOfTheLastRound();
+        // A request that continues a conversation in which tools were called twice.
+        ChatRequestEvent request =
+                new ChatRequestEvent(
+                        "test-model",
+                        List.of(
+                                ChatMessage.user("question"),
+                                calling("call-a", "search"),
+                                resultOf("call-a"),
+                                calling("call-b", "search"),
+                                resultOf("call-b"),
+                                ChatMessage.user("and now?")));
+
+        ChatModelAction.processChatRequestOrToolResponse(request, ctx);
+
+        assertThat(result(modelInputs.get(0).get(2))).isEqualTo(RESULT_MASKED);
+        assertThat(result(modelInputs.get(0).get(4))).isEqualTo(RESULT);
+    }
+
+    @Test
+    void theAgentOptionsMaskAStepAtATime() throws Exception {
+        keepTheResultsOfTheLastRound();
+        ((AgentConfiguration) ctx.getConfig())
+                .set(ContextManagementOptions.TOOL_RESULTS_MASK_STEP_ROUNDS, 2);
+        List<ChatMessage> twoRounds =
+                List.of(
+                        ChatMessage.user("question"),
+                        calling("call-a", "search"),
+                        resultOf("call-a"),
+                        calling("call-b", "search"),
+                        resultOf("call-b"));
+        List<ChatMessage> threeRounds = new ArrayList<>(twoRounds);
+        threeRounds.add(calling("call-c", "search"));
+        threeRounds.add(resultOf("call-c"));
+
+        ChatModelAction.processChatRequestOrToolResponse(
+                new ChatRequestEvent("test-model", twoRounds), ctx);
+        ChatModelAction.processChatRequestOrToolResponse(
+                new ChatRequestEvent("test-model", threeRounds), ctx);
+
+        // One round is older than the last one: the step of two is not reached.
+        assertThat(result(modelInputs.get(0).get(2))).isEqualTo(RESULT);
+        // Two rounds are older than the last one: both are masked.
+        assertThat(result(modelInputs.get(1).get(2))).isEqualTo(RESULT_MASKED);
+        assertThat(result(modelInputs.get(1).get(4))).isEqualTo(RESULT_MASKED);
+        assertThat(result(modelInputs.get(1).get(6))).isEqualTo(RESULT);
+    }
+
+    @Test
+    void aPolicyOnTheRequestMasksOlderRoundsAndCutsTheResultsItKeeps() throws Exception {
+        ChatRequestEvent request =
+                request()
+                        .withContextManagement(
+                                ContextManagementPolicy.builder()
+                                        .toolResultMaxChars(100)
+                                        .toolResultKeepLastRounds(1)
+                                        .build());
+
+        resultSentAfterTheToolRound(request);
+        respondToTheToolRequest(ctx.sentEvents.get(1));
+
+        // The policy is the request's own on the call that follows the second tool round as well.
+        assertThat(result(modelInputs.get(2).get(2))).isEqualTo(RESULT_MASKED);
+        assertThat(result(modelInputs.get(2).get(4))).isEqualTo(RESULT_CUT_TO_100);
+    }
+
+    @Test
+    void aPolicyOnTheRequestReplacesTheMaskingOfTheAgent() throws Exception {
+        keepTheResultsOfTheLastRound();
+        // A policy with a limit only: the masking of the Agent does not apply to the request.
+        ChatRequestEvent request =
+                request()
+                        .withContextManagement(
+                                ContextManagementPolicy.builder().toolResultMaxChars(1000).build());
+
+        resultSentAfterTheToolRound(request);
+        respondToTheToolRequest(ctx.sentEvents.get(1));
+
+        assertThat(result(modelInputs.get(2).get(2))).isEqualTo(RESULT);
+    }
+
+    @Test
+    void theClosingTurnOfALoopBudgetIsSentThePlaceholders() throws Exception {
+        keepTheResultsOfTheLastRound();
+        ChatRequestEvent request =
+                new ChatRequestEvent("test-model", List.of(ChatMessage.user("question")))
+                        .withBudget(ReActLoopBudget.builder().maxTurns(2).build());
+
+        resultSentAfterTheToolRound(request);
+        // Two turns: the call after the second tool round is the closing turn of the budget.
+        respondToTheToolRequest(ctx.sentEvents.get(1));
+
+        assertThat(result(modelInputs.get(2).get(2))).isEqualTo(RESULT_MASKED);
+        assertThat(result(modelInputs.get(2).get(4))).isEqualTo(RESULT);
+        // The conversation, and the instruction to answer that the closing turn adds.
+        assertThat(modelInputs.get(2)).hasSize(6);
     }
 
     @Test
@@ -336,6 +457,11 @@ class ChatModelActionContextManagementTest {
     private static void limitToolResults(FakeRunnerContext ctx, int maxChars) {
         ((AgentConfiguration) ctx.getConfig())
                 .set(ContextManagementOptions.TOOL_RESULTS_MAX_CHARS, maxChars);
+    }
+
+    private void keepTheResultsOfTheLastRound() {
+        ((AgentConfiguration) ctx.getConfig())
+                .set(ContextManagementOptions.TOOL_RESULTS_KEEP_LAST_ROUNDS, 1);
     }
 
     private static ChatRequestEvent request() {

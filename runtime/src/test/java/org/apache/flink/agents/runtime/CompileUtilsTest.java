@@ -289,6 +289,24 @@ public class CompileUtilsTest {
                 .hasMessageContaining("at least 100");
     }
 
+    @Test
+    void connectToAgentRejectsAMaskingStepWithoutMasking() throws Exception {
+        AgentConfiguration config = new AgentConfiguration();
+        config.set(ContextManagementOptions.TOOL_RESULTS_MASK_STEP_ROUNDS, 5);
+        String json =
+                new ObjectMapper()
+                        .writeValueAsString(
+                                new AgentPlan(new HashMap<>(), new HashMap<>(), config));
+        KeyedStream<Row, Row> input = pickledPythonInput();
+
+        assertThatThrownBy(() -> CompileUtils.connectToAgent(input, json, null, null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage(
+                        "context-management.tool-results.mask-step-rounds is set without"
+                                + " context-management.tool-results.keep-last-rounds,"
+                                + " which switches masking on");
+    }
+
     /**
      * A pickled key and value, with the key type declared. The shared helper leaves the key type
      * generic, which the JSON overload rejects only after the plan parses.
