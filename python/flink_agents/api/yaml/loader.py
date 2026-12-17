@@ -208,11 +208,8 @@ def _resolve_action_function(action: ActionSpec) -> Function:
 def _add_action_to_agent(agent: Agent, action: ActionSpec) -> None:
     func = _resolve_action_function(action)
     trigger_conditions = [resolve_event_type(e) for e in action.trigger_conditions]
-    agent.add_action(action.name, trigger_conditions, func)
-    if action.config:
-        # Set directly, not as keyword arguments: the keys are free-form and may
-        # match a parameter of add_action.
-        agent.actions[action.name] = (trigger_conditions, func, dict(action.config))
+    # Not add_action: the config keys are free-form and may match its parameters.
+    agent._add_action(action.name, trigger_conditions, func, action.config)
 
 
 def _build_tool(spec: ToolSpec) -> FunctionTool:
