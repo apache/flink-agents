@@ -15,14 +15,11 @@
 #  See the License for the specific language governing permissions and
 # limitations under the License.
 #################################################################################
-import json
 import sys
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from threading import Event, Thread
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import Mock
 
 import pytest
-from pydantic import BaseModel
 
 from flink_agents.api.agents.types import OutputSchema
 from flink_agents.api.chat_message import ChatMessage, TextBlock, ToolResultBlock
@@ -33,95 +30,18 @@ from flink_agents.integrations.chat_models.litellm.litellm_chat_model import (
     LiteLLMRouterChatModelConnection,
     LiteLLMRouterChatModelSetup,
 )
+from flink_agents.integrations.chat_models.litellm.tests.fake_provider import (
+    Capital,
+    deployment,
+    serve_endpoint,
+)
+
+endpoint = pytest.fixture(serve_endpoint)
 
 
 @pytest.fixture(autouse=True)
 def offline_sdk(monkeypatch):
     monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "True")
-
-
-@pytest.fixture
-def endpoint():
-    requests = []
-    done = Event()
-
-    class Handler(BaseHTTPRequestHandler):
-        def do_POST(self) -> None:
-            requests.append(
-                json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-            )
-            if self.path.startswith("/timeout/"):
-                done.wait(timeout=5)
-                return
-            if self.path.startswith("/fail/") or (
-                self.path.startswith("/retry/") and len(requests) == 1
-            ):
-                self.send_response(429)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Retry-After", "0")
-                self.end_headers()
-                self.wfile.write(
-                    b'{"error":{"message":"busy","code":"rate_limit_exceeded"}}'
-                )
-                return
-            message = {"role": "assistant", "content": "Paris"}
-            finish = "stop"
-            if (
-                requests[-1].get("tools")
-                and requests[-1]["messages"][-1]["role"] != "tool"
-            ):
-                message = {
-                    "role": "assistant",
-                    "content": None,
-                    "tool_calls": [
-                        {
-                            "id": "call-1",
-                            "type": "function",
-                            "function": {
-                                "name": "capital",
-                                "arguments": '{"country":"France"}',
-                            },
-                        }
-                    ],
-                }
-                finish = "tool_calls"
-            if requests[-1].get("response_format"):
-                message["content"] = '{"city":"Paris"}'
-            payload = json.dumps(
-                {
-                    "id": "chatcmpl-test",
-                    "object": "chat.completion",
-                    "created": 1,
-                    "model": "backend-model",
-                    "choices": [
-                        {
-                            "index": 0,
-                            "message": message,
-                            "finish_reason": finish,
-                        }
-                    ],
-                    "usage": {
-                        "prompt_tokens": 7,
-                        "completion_tokens": 1,
-                        "total_tokens": 8,
-                    },
-                }
-            ).encode()
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(payload)))
-            self.end_headers()
-            self.wfile.write(payload)
-
-    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
-        thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05})
-        thread.start()
-        try:
-            yield f"http://127.0.0.1:{server.server_port}/v1", requests
-        finally:
-            done.set()
-            server.shutdown()
-            thread.join()
 
 
 def test_text_chat_through_router(endpoint):
@@ -189,18 +109,6 @@ def test_setup_rejects_conflicting_model():
         )
 
 
-def _deployment(url, group, model, route="ok") -> dict:
-    return {
-        "model_name": group,
-        "litellm_params": {
-            "model": f"openai/{model}",
-            "api_base": f"{url.removesuffix('/v1')}/{route}/v1",
-            "api_key": "fake",
-            "max_retries": 0,
-        },
-    }
-
-
 @pytest.mark.parametrize("route", ["fail", "retry", "exhaust"])
 def test_router_retries_and_fallbacks(endpoint, route):
     from litellm import RateLimitError
@@ -209,8 +117,8 @@ def test_router_retries_and_fallbacks(endpoint, route):
     retry = route == "retry"
     connection = LiteLLMRouterChatModelConnection(
         model_list=[
-            _deployment(url, "primary", "gpt-4o", "retry" if retry else "fail"),
-            _deployment(
+            deployment(url, "primary", "gpt-4o", "retry" if retry else "fail"),
+            deployment(
                 url, "backup", "gpt-4o-mini", "fail" if route == "exhaust" else "ok"
             ),
         ],
@@ -255,7 +163,7 @@ def test_custom_strategy_after_reconstruction(endpoint, monkeypatch):
     url, requests = endpoint
     connection = LiteLLMRouterChatModelConnection(
         model_list=[
-            _deployment(url, "primary", name) for name in ("gpt-4o", "gpt-4o-mini")
+            deployment(url, "primary", name) for name in ("gpt-4o", "gpt-4o-mini")
         ],
         custom_strategy_class=f"{__name__}.PickDeployment",
         custom_strategy_args={"index": 1},
@@ -292,10 +200,10 @@ def test_invalid_options(options):
 
 def test_timeout_falls_back(endpoint):
     url, requests = endpoint
-    primary = _deployment(url, "primary", "gpt-4o", "timeout")
+    primary = deployment(url, "primary", "gpt-4o", "timeout")
     primary["litellm_params"]["timeout"] = 0.3
     connection = LiteLLMRouterChatModelConnection(
-        model_list=[primary, _deployment(url, "backup", "gpt-4o-mini")],
+        model_list=[primary, deployment(url, "backup", "gpt-4o-mini")],
         router_kwargs={"fallbacks": [{"primary": ["backup"]}]},
     )
     connection.open()
@@ -307,17 +215,13 @@ def test_timeout_falls_back(endpoint):
         connection.close()
 
 
-class Capital(BaseModel):
-    city: str
-
-
 @pytest.fixture
 def fallback_setup(endpoint):
     url, _ = endpoint
     conn = LiteLLMRouterChatModelConnection(
         model_list=[
-            _deployment(url, "primary", "gpt-4o", "fail"),
-            _deployment(url, "backup", "gpt-4o-mini"),
+            deployment(url, "primary", "gpt-4o", "fail"),
+            deployment(url, "backup", "gpt-4o-mini"),
         ],
         router_kwargs={
             "fallbacks": [{"primary": ["backup"]}],
@@ -387,3 +291,27 @@ def test_schema_through_backup(endpoint, fallback_setup):
     primary, backup = requests
     assert primary["response_format"] == backup["response_format"]
     assert backup["response_format"]["json_schema"]["schema"]["required"] == ["city"]
+
+
+def test_overlapping_calls_and_isolated_close(endpoint):
+    url, requests = endpoint
+    config = {
+        "model_list": [deployment(url, "primary", "gpt-4o", "parallel")],
+        "router_kwargs": {"routing_strategy": "least-busy"},
+    }
+    first = LiteLLMRouterChatModelConnection(**config)
+    second = LiteLLMRouterChatModelConnection(**config)
+    first.open()
+    try:
+        second.open()
+        first.close()
+        with ThreadPoolExecutor(2) as pool:
+            calls = [
+                pool.submit(second.chat, [ChatMessage.user(str(i))], model="primary")
+                for i in range(2)
+            ]
+            assert [call.result().text for call in calls] == ["Paris", "Paris"]
+        assert len(requests) == 2
+    finally:
+        first.close()
+        second.close()
