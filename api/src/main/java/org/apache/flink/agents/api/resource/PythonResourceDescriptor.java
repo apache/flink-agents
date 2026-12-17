@@ -22,7 +22,6 @@ import java.util.Map;
 
 /** Declares a Python implementation without exposing its Java runtime wrapper. */
 public final class PythonResourceDescriptor extends ResourceDescriptor {
-
     public PythonResourceDescriptor(String module, String clazz, Map<String, Object> arguments) {
         super(module, clazz, arguments);
         // Python plans omit the module for framework-provided tools.

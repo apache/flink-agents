@@ -835,4 +835,70 @@ public class AgentPlanTest {
         assertThat(((JavaResourceProvider) provider).getDescriptor().getClazz())
                 .isEqualTo("com.example.CustomMCPServer");
     }
+
+    /** Test agent declaring the built-in MCP server the way existing user code does. */
+    public static class TestAgentWithPlaceholderMCPServer extends Agent {
+        @MCPServer
+        public static ResourceDescriptor testMcpServer() {
+            return ResourceDescriptor.Builder.newBuilder(ResourceName.MCP_SERVER)
+                    .addInitialArgument("endpoint", "http://127.0.0.1:8000/mcp")
+                    .build();
+        }
+    }
+
+    @Test
+    public void testAnnotationPlaceholderResolvesToBuiltInJavaMCPServer() throws Exception {
+        assumeTrue(
+                Runtime.version().feature() >= 17, "the built-in Java MCP server requires JDK 17+");
+        AgentPlan plan = new AgentPlan(new TestAgentWithPlaceholderMCPServer());
+
+        // The annotation defaults to lang = "auto", so the placeholder the declaration named is
+        // resolved to the implementation the plan chose for this JDK.
+        ResourceProvider provider =
+                plan.getResourceProviders().get(ResourceType.MCP_SERVER).get("testMcpServer");
+        assertThat(provider).isInstanceOf(JavaResourceProvider.class);
+        assertThat(((JavaResourceProvider) provider).getDescriptor().getClazz())
+                .isEqualTo(ResourceName.McpServer.MCP_SERVER);
+    }
+
+    @Test
+    public void testAddResourcePlaceholderMCPServerIsCarried() throws Exception {
+        assumeTrue(
+                Runtime.version().feature() >= 17, "the built-in Java MCP server requires JDK 17+");
+        Agent agent = new Agent();
+        ResourceDescriptor descriptor =
+                ResourceDescriptor.Builder.newBuilder(ResourceName.MCP_SERVER)
+                        .addInitialArgument("endpoint", "http://127.0.0.1:8000/mcp")
+                        .build();
+        agent.addResource("addedMcpServer", ResourceType.MCP_SERVER, descriptor);
+
+        AgentPlan plan = new AgentPlan(agent);
+
+        // A provider loads the class the descriptor names, so the plan resolves the placeholder
+        // before it creates one.
+        ResourceProvider provider =
+                plan.getResourceProviders().get(ResourceType.MCP_SERVER).get("addedMcpServer");
+        assertThat(provider).isInstanceOf(JavaResourceProvider.class);
+        assertThat(((JavaResourceProvider) provider).getDescriptor().getClazz())
+                .isEqualTo(ResourceName.McpServer.MCP_SERVER);
+    }
+
+    @Test
+    public void testAddResourcePlaceholderMCPServerKeepsTheJdkGuard() {
+        assumeTrue(
+                Runtime.version().feature() < 17,
+                "the built-in Java MCP server guard only rejects below JDK 17");
+        Agent agent = new Agent();
+        ResourceDescriptor descriptor =
+                ResourceDescriptor.Builder.newBuilder(ResourceName.MCP_SERVER)
+                        .addInitialArgument("endpoint", "http://127.0.0.1:8000/mcp")
+                        .build();
+        agent.addResource("addedMcpServer", ResourceType.MCP_SERVER, descriptor);
+
+        // The placeholder names the built-in server, so it carries the same JDK requirement as
+        // a declaration that spelled the implementation out.
+        assertThatThrownBy(() -> new AgentPlan(agent))
+                .isInstanceOf(UnsupportedOperationException.class)
+                .hasMessageContaining("Java version is less than 17");
+    }
 }

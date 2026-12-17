@@ -477,6 +477,28 @@ public class AgentPlan implements Serializable {
         }
     }
 
+    /**
+     * Names the built-in Java implementation for a declaration that carried the {@link
+     * ResourceName#MCP_SERVER} placeholder instead of a class.
+     *
+     * <p>A {@code @MCPServer} method is resolved by {@link #extractJavaMCPServer(Method)}, but a
+     * resource added through {@code Agent.addResource} reaches the plan with the placeholder still
+     * in place, and a provider loads the class the descriptor names. Custom fully-qualified
+     * implementations pass through unchanged.
+     */
+    private static ResourceDescriptor resolveBuiltInJavaMCPServer(ResourceDescriptor descriptor) {
+        if (!ResourceName.MCP_SERVER.equals(descriptor.getClazz())) {
+            return descriptor;
+        }
+        Map<String, Object> arguments = descriptor.getInitialArguments();
+        return new ResourceDescriptor(
+                descriptor.getModule(),
+                ResourceName.McpServer.MCP_SERVER,
+                // Copied, so the plan does not share one mutable map with the declaration, and
+                // null stays null: a declaration that carries no argument map keeps carrying none.
+                arguments == null ? null : new HashMap<>(arguments));
+    }
+
     private void extractResourceProvidersFromAgent(Agent agent) throws Exception {
         Class<?> agentClass = agent.getClass();
 
@@ -629,6 +651,7 @@ public class AgentPlan implements Serializable {
                         addResourceProvider(
                                 new PythonResourceProvider(name, MCP_SERVER, descriptor));
                     } else {
+                        descriptor = resolveBuiltInJavaMCPServer(descriptor);
                         checkBuiltInJavaMCPServerJdk(descriptor);
                         addResourceProvider(new JavaResourceProvider(name, MCP_SERVER, descriptor));
                     }
