@@ -43,7 +43,6 @@ import org.apache.flink.agents.api.utils.StringValidationUtils;
 
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -184,7 +183,7 @@ public class OpenAICompletionsConnection extends BaseChatModelConnection {
 
     /** The request model, or null when the capability query does not name a valid model. */
     private String effectiveModelFor(Map<String, Object> modelParams) {
-        Object model = modelParams != null ? modelParams.get("model") : null;
+        Object model = OpenAICompatibleSetupConfiguration.requestModel(modelParams);
         return model instanceof String && !((String) model).isBlank() ? (String) model : null;
     }
 
@@ -266,6 +265,11 @@ public class OpenAICompletionsConnection extends BaseChatModelConnection {
                 null);
     }
 
+    Map<String, Object> requestParameters(Map<String, Object> arguments) {
+        return OpenAICompatibleSetupConfiguration.requestParameters(
+                arguments, OpenAICompletionsSetupConfiguration.MODEL_OPTIONS);
+    }
+
     // Package-private so the request body (including the native response_format) can be asserted
     // without issuing a live API call through the final OpenAI client.
     ChatCompletionCreateParams buildRequest(
@@ -273,8 +277,7 @@ public class OpenAICompletionsConnection extends BaseChatModelConnection {
             List<Tool> tools,
             Map<String, Object> rawModelParams,
             Object outputSchema) {
-        Map<String, Object> modelParams =
-                rawModelParams != null ? new HashMap<>(rawModelParams) : new HashMap<>();
+        Map<String, Object> modelParams = requestParameters(rawModelParams);
 
         boolean strictMode = Boolean.TRUE.equals(modelParams.remove("strict"));
         String modelName = StringValidationUtils.requireNonBlank(modelParams.get("model"), "model");
@@ -287,6 +290,9 @@ public class OpenAICompletionsConnection extends BaseChatModelConnection {
 
         if (tools != null && !tools.isEmpty()) {
             builder.tools(convertTools(tools, strictMode));
+            if (modelParams.get("parallel_tool_calls") != null) {
+                builder.parallelToolCalls((Boolean) modelParams.get("parallel_tool_calls"));
+            }
         }
 
         // Native structured output applies only for a POJO Class schema; a RowTypeInfo (wrapped in
@@ -304,8 +310,7 @@ public class OpenAICompletionsConnection extends BaseChatModelConnection {
         Map<String, Object> additionalKwargs =
                 (Map<String, Object>) modelParams.remove("additional_kwargs");
         Object temperature = modelParams.remove("temperature");
-        if (temperature instanceof Number
-                && (additionalKwargs == null || !additionalKwargs.containsKey("temperature"))) {
+        if (temperature != null) {
             builder.temperature(((Number) temperature).doubleValue());
         }
 
@@ -314,16 +319,11 @@ public class OpenAICompletionsConnection extends BaseChatModelConnection {
             builder.maxCompletionTokens(((Number) maxCompletionTokens).longValue());
         }
 
-        Object logprobs = modelParams.remove("logprobs");
-        boolean logprobsEnabled = Boolean.TRUE.equals(logprobs);
-        if (logprobsEnabled) {
-            builder.logprobs(true);
-            Object topLogprobs = modelParams.remove("top_logprobs");
-            if (topLogprobs instanceof Number) {
-                builder.topLogprobs(((Number) topLogprobs).longValue());
-            }
-        } else {
-            modelParams.remove("top_logprobs");
+        if (modelParams.get("top_p") != null) {
+            builder.topP((Double) modelParams.get("top_p"));
+        }
+        if (modelParams.get("store") != null) {
+            builder.store((Boolean) modelParams.get("store"));
         }
 
         Object reasoningEffort = modelParams.remove("reasoning_effort");

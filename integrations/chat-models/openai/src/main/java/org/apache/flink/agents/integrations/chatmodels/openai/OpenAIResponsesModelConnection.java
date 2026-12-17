@@ -18,9 +18,9 @@
 package org.apache.flink.agents.integrations.chatmodels.openai;
 
 import com.openai.client.OpenAIClient;
+import com.openai.core.ObjectMappers;
 import com.openai.models.ChatModel;
 import com.openai.models.Reasoning;
-import com.openai.models.ReasoningEffort;
 import com.openai.models.responses.Response;
 import com.openai.models.responses.ResponseCreateParams;
 import com.openai.models.responses.ResponseInputItem;
@@ -33,7 +33,6 @@ import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.utils.StringValidationUtils;
 
 import java.time.Duration;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -97,7 +96,8 @@ public class OpenAIResponsesModelConnection extends BaseChatModelConnection {
             List<org.apache.flink.agents.api.tools.Tool> tools,
             Map<String, Object> modelParams) {
         Map<String, Object> requestParams =
-                modelParams != null ? new HashMap<>(modelParams) : new HashMap<>();
+                OpenAISetupConfiguration.requestParameters(
+                        modelParams, OpenAIResponsesSetupConfiguration.MODEL_OPTIONS);
         String modelName =
                 StringValidationUtils.requireNonBlank(requestParams.remove("model"), "model");
         ResponseCreateParams params = buildRequest(messages, tools, requestParams, modelName);
@@ -142,35 +142,36 @@ public class OpenAIResponsesModelConnection extends BaseChatModelConnection {
 
         if (tools != null && !tools.isEmpty()) {
             builder.tools(OpenAIResponsesUtils.convertTools(tools, strictMode));
+            if (modelParams.get("parallel_tool_calls") != null) {
+                builder.parallelToolCalls((Boolean) modelParams.get("parallel_tool_calls"));
+            }
         }
 
         @SuppressWarnings("unchecked")
         Map<String, Object> additionalKwargs =
                 (Map<String, Object>) modelParams.remove("additional_kwargs");
         Object temperature = modelParams.remove("temperature");
-        if (temperature instanceof Number
-                && (additionalKwargs == null || !additionalKwargs.containsKey("temperature"))) {
+        if (temperature != null) {
             builder.temperature(((Number) temperature).doubleValue());
         }
 
+        if (modelParams.get("top_p") != null) {
+            builder.topP((Double) modelParams.get("top_p"));
+        }
+
         Object maxOutputTokens = modelParams.remove("max_output_tokens");
-        if (maxOutputTokens instanceof Number
-                && (additionalKwargs == null
-                        || !additionalKwargs.containsKey("max_output_tokens"))) {
+        if (maxOutputTokens != null) {
             builder.maxOutputTokens(((Number) maxOutputTokens).longValue());
         }
 
-        Object reasoningEffort = modelParams.remove("reasoning_effort");
-        if (reasoningEffort instanceof String) {
-            builder.reasoning(
-                    Reasoning.builder()
-                            .effort(ReasoningEffort.of((String) reasoningEffort))
-                            .build());
+        Map<?, ?> reasoning = (Map<?, ?>) modelParams.remove("reasoning");
+        if (reasoning != null) {
+            OpenAIResponsesSetupConfiguration.validateReasoning(reasoning);
+            builder.reasoning(ObjectMappers.jsonMapper().convertValue(reasoning, Reasoning.class));
         }
 
         Object store = modelParams.remove("store");
-        if (store instanceof Boolean
-                && (additionalKwargs == null || !additionalKwargs.containsKey("store"))) {
+        if (store != null) {
             builder.store((Boolean) store);
         }
 

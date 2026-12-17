@@ -1040,11 +1040,12 @@ OpenAI provides cloud-based chat models with state-of-the-art performance for a 
 |-----------|------|---------|-------------|
 | `model` | str | `"gpt-6-luna"` | Name of the chat model to use |
 | `temperature` | float | None | Sampling temperature (0.0 to 2.0) |
-| `max_completion_tokens` | int | None | Maximum number of tokens to generate |
-| `logprobs` | bool | None | Whether to return log probabilities per token |
-| `top_logprobs` | int | `0` | Number of top token log probabilities to return (0-20) |
-| `strict` | bool | `False` | Enable strict mode for tool calling and schemas |
-| `reasoning_effort` | str | None | Reasoning effort level for reasoning models ("none", "low", "medium", "high"). Unset by default |
+| `max_completion_tokens` | int | None | Maximum generated tokens, including reasoning tokens (`1` to `2147483647`). |
+| `top_p` | float | None | Nucleus sampling probability from 0 to 1. For `gpt-6-luna`, omit this option or set `reasoning_effort` to `"none"` and use a value greater than 0. |
+| `parallel_tool_calls` | bool | None | Allow the model to request multiple tools in one turn. Omitted when no tools are available. |
+| `store` | bool | `False` | Store the completion for later retrieval. |
+| `strict` | bool | `False` | Enable strict schemas for function tools |
+| `reasoning_effort` | str | None | Reasoning effort (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`). Supported values depend on the model. |
 | `additional_kwargs` | dict | `{}` | Additional OpenAI API parameters |
 
 {{< /tab >}}
@@ -1055,11 +1056,12 @@ OpenAI provides cloud-based chat models with state-of-the-art performance for a 
 |-----------|------|---------|-------------|
 | `model` | String | `"gpt-6-luna"` | Name of the chat model to use |
 | `temperature` | double | None | Sampling temperature (0.0 to 2.0) |
-| `max_completion_tokens` | int | None | Maximum number of tokens to generate |
-| `logprobs` | boolean | None | Whether to return log probabilities per token |
-| `top_logprobs` | int | `0` | Number of top token log probabilities to return (0-20) |
-| `strict` | boolean | `false` | Enable strict mode for tool calling and schemas |
-| `reasoning_effort` | String | None | Reasoning effort level for reasoning models ("none", "low", "medium", "high"). Unset by default |
+| `max_completion_tokens` | int | None | Maximum generated tokens, including reasoning tokens (`1` to `2147483647`). |
+| `top_p` | double | None | Nucleus sampling probability from 0 to 1. For `gpt-6-luna`, omit this option or set `reasoning_effort` to `"none"` and use a value greater than 0. |
+| `parallel_tool_calls` | boolean | None | Allow the model to request multiple tools in one turn. Omitted when no tools are available. |
+| `store` | boolean | `false` | Store the completion for later retrieval. |
+| `strict` | boolean | `false` | Enable strict schemas for function tools |
+| `reasoning_effort` | String | None | Reasoning effort (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`). Supported values depend on the model. |
 | `additional_kwargs` | Map<String, Object> | `{}` | Additional OpenAI API parameters |
 
 {{< /tab >}}
@@ -1196,9 +1198,11 @@ differ from the Chat Completions integration above, even when both connect to Op
 |-----------|------|---------|-------------|
 | `model` | String | `"gpt-6-luna"` | Name of the chat model to use |
 | `temperature` | double | None | Sampling temperature (0.0 to 2.0) |
-| `max_output_tokens` | int | None | Upper bound on generated tokens, including visible output and reasoning tokens. Omitted when unset; must be greater than 0 when set |
+| `top_p` | double | None | Nucleus sampling probability from 0 to 1. For `gpt-6-luna`, omit this option or set `reasoning.effort` to `"none"`. |
+| `parallel_tool_calls` | boolean | None | Allow the model to request multiple tools in one turn. Omitted when no tools are available. |
+| `max_output_tokens` | int | None | Maximum generated tokens, including reasoning tokens (`1` to `2147483647`). |
 | `strict` | boolean | `false` | Enable strict mode for tool calling schemas |
-| `reasoning_effort` | String | None | Reasoning effort level for reasoning models ("none", "low", "medium", "high"). Unset by default |
+| `reasoning` | Map<String, Object> | None | Set the reasoning effort and summary, e.g. `{"effort": "medium", "summary": "auto"}`. Supported values depend on the model. A per-call value replaces the entire map. |
 | `store` | boolean | `false` | Whether to store the response for later retrieval |
 | `instructions` | String | None | System-level instructions for the model |
 | `additional_kwargs` | Map<String, Object> | `{}` | Additional Responses API parameters |
@@ -1227,8 +1231,8 @@ public class MyAgent extends Agent {
     public static ResourceDescriptor openaiResponsesChatModel() {
         return ResourceDescriptor.Builder.newBuilder(ResourceName.ChatModel.OPENAI_RESPONSES_SETUP)
                 .addInitialArgument("connection", "openaiResponsesConnection")
-                .addInitialArgument("model", "gpt-4o")
-                .addInitialArgument("temperature", 0.3d)
+                .addInitialArgument("model", "gpt-5")
+                .addInitialArgument("reasoning", Map.of("effort", "medium", "summary", "auto"))
                 .addInitialArgument("max_output_tokens", 2048)
                 .addInitialArgument("store", true)
                 .build();
@@ -1314,7 +1318,12 @@ Model availability and specifications may change. Always check the official Open
 
 #### VLLMChatModelSetup Parameters
 
-Same as the [OpenAI Completions setup](#openaicompletionssetup-parameters), with one difference: `model` is **required** and has no default — it must match the model name served by the vLLM server (see `vllm serve <model>`, or query `GET /v1/models`).
+vLLM shares the [Chat Completions setup](#openaicompletionssetup-parameters) options with these differences.
+
+- `model` is required. Use a name served by the endpoint (see `GET /v1/models`).
+- `top_p` must be greater than 0 and at most 1.
+- The setup omits `store` and does not accept it as a named parameter.
+- The setup leaves `reasoning_effort` unset unless you specify it, even if a served model name matches an OpenAI model.
 
 #### Usage Example
 

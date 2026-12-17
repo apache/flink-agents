@@ -139,7 +139,9 @@ def test_strict_reaches_tool_definitions() -> None:
     assert "strict" not in request
 
 
-@pytest.mark.parametrize("effort", ["none", "low", "medium", "high"])
+@pytest.mark.parametrize(
+    "effort", ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
+)
 def test_reasoning_effort_reaches_request(effort: str) -> None:
     setup = OpenAIChatModelSetup(connection="conn", reasoning_effort=effort)
 
@@ -148,7 +150,7 @@ def test_reasoning_effort_reaches_request(effort: str) -> None:
     assert request["reasoning_effort"] == effort
 
 
-@pytest.mark.parametrize("effort", ["minimal", "xhigh", "None", ""])
+@pytest.mark.parametrize("effort", ["invalid", "None", ""])
 def test_unknown_reasoning_effort_rejected(effort: str) -> None:
     with pytest.raises(ValidationError, match="reasoning_effort"):
         OpenAIChatModelSetup(connection="conn", reasoning_effort=effort)
@@ -326,3 +328,95 @@ def test_explicit_temperature_reaches_request(kwargs: dict, expected: float) -> 
 def test_invalid_temperature_is_rejected(temperature: float) -> None:
     with pytest.raises(ValidationError, match="temperature"):
         OpenAIChatModelSetup(connection="conn", temperature=temperature)
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("temperature", float("nan")),
+        ("max_completion_tokens", 2**31),
+        ("max_completion_tokens", 1.5),
+        ("top_p", -0.1),
+        ("top_p", 1.1),
+        ("top_p", True),
+        ("top_p", float("nan")),
+        ("parallel_tool_calls", "maybe"),
+        ("store", "yes"),
+        ("strict", 1),
+        ("reasoning_effort", "invalid"),
+        ("model", 123),
+    ],
+)
+def test_invalid_named_and_nested_parameters(key, value) -> None:
+    for arguments in ({key: value}, {"additional_kwargs": {key: value}}):
+        with pytest.raises(ValueError, match=key):
+            OpenAIChatModelSetup(connection="conn", **arguments)
+
+
+def test_named_overrides_and_extra_parameters_reach_sdk() -> None:
+    extras = {
+        "model": "other",
+        "top_p": "0.7",
+        "store": "true",
+        "max_completion_tokens": "42",
+        "seed": 7,
+    }
+    arguments = {"model": "initial", "additional_kwargs": extras}
+    request = _call_request(arguments)
+    assert request["model"] == "other"
+    assert request["max_completion_tokens"] == 42
+    assert request["top_p"] == 0.7
+    assert request["store"] is True
+    assert request["seed"] == 7
+    assert "additional_kwargs" not in request
+    assert (
+        _call_request(arguments, max_completion_tokens=7)["max_completion_tokens"] == 7
+    )
+    assert _call_request(arguments, store=False)["store"] is False
+    assert extras["max_completion_tokens"] == "42"
+
+
+def test_call_overrides_use_the_same_constraints() -> None:
+    with pytest.raises(ValueError, match="max_completion_tokens"):
+        _call_request({}, max_completion_tokens=3.5)
+    assert _call_request({}, temperature="0")["temperature"] == 0.0
+
+
+def test_call_overrides_apply_before_reasoning_default() -> None:
+    request = _call_request(
+        {"model": "other", "tools": ["add"]},
+        additional_kwargs={"model": "gpt-6-luna", "max_completion_tokens": "12"},
+    )
+    assert request["model"] == "gpt-6-luna"
+    assert request["max_completion_tokens"] == 12
+    assert request["reasoning_effort"] == "none"
+    assert "additional_kwargs" not in request
+    with pytest.raises(ValueError, match="model"):
+        _call_request({}, model=None)
+
+
+def test_openai_request_defaults_and_call_overrides() -> None:
+    defaults = _opened_request()
+    assert defaults["store"] is False
+    assert "top_p" not in defaults
+    assert "parallel_tool_calls" not in defaults
+    arguments = {"tools": ["add"], "top_p": 0, "parallel_tool_calls": False}
+    sent = _call_request(arguments)
+    assert sent["top_p"] == 0.0
+    assert sent["parallel_tool_calls"] is False
+    sent = _call_request(arguments, top_p=1, parallel_tool_calls=True, store=True)
+    assert sent["top_p"] == 1.0
+    assert sent["parallel_tool_calls"] is True
+    assert sent["store"] is True
+    assert "parallel_tool_calls" not in _call_request(arguments, tools=[])
+    with pytest.raises(ValueError, match="top_p"):
+        _call_request(arguments, top_p=1.1)
+
+
+def test_logprobs_are_only_available_as_provider_extras() -> None:
+    for key in ("logprobs", "top_logprobs"):
+        with pytest.raises(ValueError, match=key):
+            OpenAIChatModelSetup(connection="conn", **{key: 1})
+    sent = _opened_request(additional_kwargs={"logprobs": True, "top_logprobs": 3})
+    assert sent["logprobs"] is True
+    assert sent["top_logprobs"] == 3

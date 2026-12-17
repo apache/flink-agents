@@ -89,6 +89,7 @@ public final class ResourceName {
         public static final String OPENAI_COMPLETIONS_CONNECTION =
                 "org.apache.flink.agents.integrations.chatmodels.openai.OpenAICompletionsConnection";
 
+        @Stable(since = ApiVersions.V1_0_0)
         public static final String OPENAI_COMPLETIONS_SETUP =
                 "org.apache.flink.agents.integrations.chatmodels.openai.OpenAICompletionsSetup";
 
@@ -97,6 +98,7 @@ public final class ResourceName {
         public static final String OPENAI_RESPONSES_CONNECTION =
                 "org.apache.flink.agents.integrations.chatmodels.openai.OpenAIResponsesModelConnection";
 
+        @Stable(since = ApiVersions.V1_0_0)
         public static final String OPENAI_RESPONSES_SETUP =
                 "org.apache.flink.agents.integrations.chatmodels.openai.OpenAIResponsesModelSetup";
 
@@ -111,6 +113,7 @@ public final class ResourceName {
         public static final String VLLM_CONNECTION =
                 "org.apache.flink.agents.integrations.chatmodels.openai.VLLMChatModelConnection";
 
+        @Stable(since = ApiVersions.V1_0_0)
         public static final String VLLM_SETUP =
                 "org.apache.flink.agents.integrations.chatmodels.openai.VLLMChatModelSetup";
 
@@ -149,6 +152,7 @@ public final class ResourceName {
             public static final String OPENAI_COMPLETIONS_CONNECTION =
                     "flink_agents.integrations.chat_models.openai.openai_chat_model.OpenAIChatModelConnection";
 
+            @Stable(since = ApiVersions.V1_0_0)
             public static final String OPENAI_COMPLETIONS_SETUP =
                     "flink_agents.integrations.chat_models.openai.openai_chat_model.OpenAIChatModelSetup";
 
@@ -166,6 +170,7 @@ public final class ResourceName {
             public static final String VLLM_CONNECTION =
                     "flink_agents.integrations.chat_models.vllm.vllm_chat_model.VLLMChatModelConnection";
 
+            @Stable(since = ApiVersions.V1_0_0)
             public static final String VLLM_SETUP =
                     "flink_agents.integrations.chat_models.vllm.vllm_chat_model.VLLMChatModelSetup";
 

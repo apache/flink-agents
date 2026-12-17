@@ -24,6 +24,7 @@ from typing import (
     Literal,
     Mapping,
     Sequence,
+    get_args,
 )
 
 import httpx
@@ -49,10 +50,11 @@ from flink_agents.api.chat_message import ChatMessage
 from flink_agents.api.chat_models.chat_model import (
     BaseChatModelConnection,
     BaseChatModelSetup,
+    BaseChatModelSetupConfiguration,
     NativeStructuredOutputSupport,
 )
 from flink_agents.api.chat_result import ChatResult, TokenUsage
-from flink_agents.api.configuration import NumericRange
+from flink_agents.api.configuration import AllowedValues, NumericRange
 from flink_agents.api.resource import ResourceName
 from flink_agents.api.resource_configuration import ResourceConfiguration
 from flink_agents.api.resource_option import ResourceOption
@@ -116,7 +118,7 @@ _NATIVE_STRUCTURED_OUTPUT_MODELS = frozenset(
 # possible.
 _MODELS_CALLING_TOOLS_ONLY_WITHOUT_REASONING = frozenset({"gpt-6-luna", "gpt-6-sol"})
 
-_ReasoningEffort = Literal["none", "low", "medium", "high"]
+_ReasoningEffort = Literal["none", "minimal", "low", "medium", "high", "xhigh", "max"]
 
 
 def _native_response_format(output_schema: Any) -> Dict[str, Any] | None:
@@ -454,6 +456,8 @@ class OpenAIChatModelConnection(BaseChatModelConnection):
 
         # A framework parameter for the tool definitions, not a request field.
         strict = kwargs.pop("strict", False)
+        if not tools:
+            kwargs.pop("parallel_tool_calls", None)
         tool_specs = None
         if tools is not None:
             tool_specs = [to_openai_tool(metadata=tool.metadata) for tool in tools]
@@ -501,98 +505,137 @@ class OpenAIChatModelConnection(BaseChatModelConnection):
                 self._client = None
 
 
-class OpenAIChatModelSetup(BaseChatModelSetup):
-    """The settings for the OpenAI LLM.
+@stable(since=V1_0_0)
+class OpenAICompatibleSetupConfiguration(BaseChatModelSetupConfiguration):
+    """Request parameters shared by OpenAI and compatible chat clients."""
 
-    Attributes:
-    ----------
-    connection : str
-        Name of the referenced connection. (Inherited from BaseChatModelSetup)
-    model : str
-        The OpenAI model to use. Defaults to ``DEFAULT_OPENAI_MODEL`` when omitted via
-        ``__init__``. (Inherited from BaseChatModelSetup)
-    prompt : Optional[Union[Prompt, str]
-        Prompt template or string for the model. (Inherited from BaseChatModelSetup)
-    tools : Optional[List[str]]
-        List of available tools to use in the chat. (Inherited from BaseChatModelSetup)
-    temperature : Optional[float]
-        The temperature to use during generation.
-    max_completion_tokens : Optional[int]
-        The maximum number of tokens to generate.
-    logprobs : Optional[bool]
-        Whether to return logprobs per token.
-    top_logprobs : int
-        The number of top token log probs to return.
-    additional_kwargs : Dict[str, Any]
-        Additional kwargs for the OpenAI API.
-    strict : bool
-        Whether to use strict mode for invoking tools/using schemas.
-    reasoning_effort : Optional[Literal["none", "low", "medium", "high"]]
-        The effort to use for reasoning models. Unset by default, with one
-        exception: OpenAI documents some models as calling functions through Chat
-        Completions only with ``reasoning_effort`` set to ``"none"`` (``gpt-6-luna``
-        and ``gpt-6-sol``). ``chat`` sends ``"none"`` on a request to one of these
-        models that carries at least one tool, counting the tools added for skills
-        and sub-agents, unless ``reasoning_effort`` is configured here, as an
-        ``additional_kwargs`` entry, or for the call. The model and the tools are the
-        request's own, so a per-call ``model`` or ``tools`` decides. A configured
-        value is always sent as given.
-    """
+    TEMPERATURE: ClassVar[ResourceOption[float]] = ResourceOption(
+        "temperature",
+        float,
+        constraint=NumericRange.closed(0.0, 2.0),
+        description="Sampling temperature. Omit to use the model default.",
+    )
+    MAX_COMPLETION_TOKENS: ClassVar[ResourceOption[int]] = ResourceOption(
+        "max_completion_tokens",
+        int,
+        constraint=NumericRange.closed(1, 2_147_483_647),
+        description="Maximum number of generated tokens, including reasoning tokens.",
+    )
+    PARALLEL_TOOL_CALLS: Annotated[ResourceOption[bool], Experimental(since=V1_0_0)] = (
+        ResourceOption(
+            "parallel_tool_calls",
+            bool,
+            description="Allow the model to request multiple tool calls in one turn.",
+        )
+    )
+    STRICT: ClassVar[ResourceOption[bool]] = ResourceOption(
+        "strict", bool, False, description="Enable strict schemas for function tools."
+    )
+    REASONING_EFFORT: Annotated[ResourceOption[str], Experimental(since=V1_0_0)] = (
+        ResourceOption(
+            "reasoning_effort",
+            str,
+            constraint=AllowedValues(get_args(_ReasoningEffort)),
+            description="Reasoning effort for models that support it.",
+        )
+    )
+    ADDITIONAL_KWARGS: ClassVar[ResourceOption[dict]] = ResourceOption(
+        "additional_kwargs",
+        dict,
+        {},
+        description="Additional OpenAI parameters overriding named setup parameters.",
+    )
+
+    _MODEL_KEYS = (
+        "model",
+        "temperature",
+        "max_completion_tokens",
+        "top_p",
+        "parallel_tool_calls",
+        "strict",
+        "reasoning_effort",
+    )
+
+    def __init__(self, arguments: Mapping[str, Any]) -> None:
+        """Validate the effective parameters after applying additional kwargs."""
+        merged = dict(arguments)
+        raw = merged.get("additional_kwargs")
+        if isinstance(raw, Mapping):
+            extras = dict(raw)
+            for key in self._MODEL_KEYS:
+                if key in extras:
+                    merged[key] = extras.pop(key)
+            if any(not isinstance(key, str) for key in extras):
+                msg = "additional_kwargs: expected string keys"
+                raise ValueError(msg)
+            merged["additional_kwargs"] = extras
+        model = merged.get("model")
+        if model is None:
+            merged.pop("model", None)
+        elif not isinstance(model, str):
+            msg = "model: expected a string"
+            raise ValueError(msg)
+        elif not model.strip():
+            msg = "Chat model setup model must not be blank."
+            raise ValueError(msg)
+        super().__init__(merged)
+
+
+@stable(since=V1_0_0)
+class OpenAISetupConfiguration(OpenAICompatibleSetupConfiguration):
+    """Initialization parameters for the OpenAI Chat Completions setup."""
+
+    RESOURCE_NAME: ClassVar[str] = ResourceName.ChatModel.OPENAI_COMPLETIONS_SETUP
+
+    MODEL: ClassVar[ResourceOption[str]] = ResourceOption(
+        "model", str, DEFAULT_OPENAI_MODEL, description="OpenAI model name."
+    )
+    TOP_P: Annotated[ResourceOption[float], Experimental(since=V1_0_0)] = (
+        ResourceOption(
+            "top_p",
+            float,
+            constraint=NumericRange.closed(0.0, 1.0),
+            description="Nucleus sampling probability. Omit to use the model default.",
+        )
+    )
+    STORE: Annotated[ResourceOption[bool], Experimental(since=V1_0_0)] = ResourceOption(
+        "store", bool, False, description="Store the completion for later retrieval."
+    )
+
+    _MODEL_KEYS = (*OpenAICompatibleSetupConfiguration._MODEL_KEYS, "store")
+
+
+class OpenAICompatibleChatModelSetup(BaseChatModelSetup):
+    """Common request handling for OpenAI-compatible Chat Completions clients."""
+
+    _setup_configuration: ClassVar[type[OpenAICompatibleSetupConfiguration]]
+    _no_reasoning_tool_models: ClassVar[frozenset[str]] = frozenset()
 
     temperature: float | None = Field(
         default=None,
-        description="The temperature to use during generation.",
-        ge=0.0,
-        le=2.0,
+        description=OpenAICompatibleSetupConfiguration.TEMPERATURE.get_description(),
     )
     max_completion_tokens: int | None = Field(
-        description="The maximum number of tokens to generate.",
-        gt=0,
-    )
-    logprobs: bool | None = Field(
-        description="Whether to return logprobs per token.",
         default=None,
+        description=OpenAICompatibleSetupConfiguration.MAX_COMPLETION_TOKENS.get_description(),
     )
-    top_logprobs: int = Field(
-        description="The number of top token log probs to return.",
-        default=0,
-        ge=0,
-        le=20,
+    top_p: float | None = None
+    parallel_tool_calls: bool | None = Field(
+        default=None,
+        description=OpenAICompatibleSetupConfiguration.PARALLEL_TOOL_CALLS.get_description(),
     )
     additional_kwargs: Dict[str, Any] = Field(
-        default_factory=dict, description="Additional kwargs for the OpenAI API."
+        default_factory=OpenAICompatibleSetupConfiguration.ADDITIONAL_KWARGS.get_default_value,
+        description=OpenAICompatibleSetupConfiguration.ADDITIONAL_KWARGS.get_description(),
     )
     strict: bool = Field(
-        default=False,
-        description="Whether to use strict mode for invoking tools/using schemas.",
+        default=OpenAICompatibleSetupConfiguration.STRICT.get_default_value(),
+        description=OpenAICompatibleSetupConfiguration.STRICT.get_description(),
     )
     reasoning_effort: _ReasoningEffort | None = Field(
         default=None,
-        description="The effort to use for reasoning models.",
+        description=OpenAICompatibleSetupConfiguration.REASONING_EFFORT.get_description(),
     )
-
-    def __init__(
-        self,
-        *,
-        model: str | None = DEFAULT_OPENAI_MODEL,
-        temperature: float | None = None,
-        max_completion_tokens: int | None = None,
-        additional_kwargs: Dict[str, Any] | None = None,
-        strict: bool = False,
-        reasoning_effort: _ReasoningEffort | None = None,
-        **kwargs: Any,
-    ) -> None:
-        """Init method."""
-        additional_kwargs = additional_kwargs or {}
-        super().__init__(
-            model=DEFAULT_OPENAI_MODEL if model is None else model,
-            temperature=temperature,
-            max_completion_tokens=max_completion_tokens,
-            additional_kwargs=additional_kwargs,
-            strict=strict,
-            reasoning_effort=reasoning_effort,
-            **kwargs,
-        )
 
     @override
     def chat(
@@ -604,19 +647,34 @@ class OpenAIChatModelSetup(BaseChatModelSetup):
         output_schema: OutputSchema | None = None,
         **kwargs: Any,
     ) -> ChatResult:
-        """Send a chat request, adding the default ``reasoning_effort`` described
-        on this class when the request needs it.
-
-        The default is chosen for each request from the model and the tools that
-        request carries, after the per-call ``model``, ``tools`` and keyword
-        arguments are applied.
-        """
+        """Apply overrides before choosing the model's tool-call reasoning default."""
+        if "additional_kwargs" in kwargs:
+            extras = kwargs.pop("additional_kwargs")
+            if not isinstance(extras, Mapping) or any(
+                not isinstance(key, str) for key in extras
+            ):
+                msg = "additional_kwargs: expected a mapping with string keys"
+                raise ValueError(msg)
+            kwargs.update(extras)
+        if "model" in kwargs and kwargs["model"] is None:
+            msg = "model: expected a non-blank string for the request"
+            raise ValueError(msg)
+        overrides = kwargs.keys() & self._setup_configuration._MODEL_KEYS
+        if overrides:
+            parsed = self._setup_configuration.from_arguments(
+                {
+                    "connection": self.connection,
+                    "model": self.model,
+                    **{key: kwargs[key] for key in overrides},
+                }
+            )._as_arguments()
+            kwargs.update({key: parsed[key] for key in overrides})
         request_tools = self.tools if tools is None else tools
         request = {**self.model_kwargs, **kwargs}
         if (
             request_tools
             and "reasoning_effort" not in request
-            and request.get("model") in _MODELS_CALLING_TOOLS_ONLY_WITHOUT_REASONING
+            and request.get("model") in self._no_reasoning_tool_models
         ):
             kwargs["reasoning_effort"] = "none"
         return super().chat(
@@ -626,18 +684,61 @@ class OpenAIChatModelSetup(BaseChatModelSetup):
     @property
     def model_kwargs(self) -> Dict[str, Any]:
         """Return chat model settings."""
-        base_kwargs = {"model": self.model}
-        if self.temperature is not None:
-            base_kwargs["temperature"] = self.temperature
-        if self.max_completion_tokens is not None:
-            base_kwargs["max_completion_tokens"] = self.max_completion_tokens
-        if self.logprobs is not None and self.logprobs is True:
-            base_kwargs["logprobs"] = self.logprobs
-            base_kwargs["top_logprobs"] = self.top_logprobs
-        if self.strict:
-            base_kwargs["strict"] = self.strict
-        if self.reasoning_effort is not None:
-            base_kwargs["reasoning_effort"] = self.reasoning_effort
+        parameters = self.additional_kwargs.copy()
+        for key in self._setup_configuration._MODEL_KEYS:
+            value = getattr(self, key)
+            if value is not None and (key != "strict" or value):
+                parameters[key] = value
+        return parameters
 
-        all_kwargs = {**base_kwargs, **self.additional_kwargs}
-        return all_kwargs
+
+class OpenAIChatModelSetup(OpenAICompatibleChatModelSetup):
+    """The settings for the OpenAI LLM.
+
+    Attributes:
+    ----------
+    connection : str
+        Name of the referenced connection. (Inherited from BaseChatModelSetup)
+    model : str
+        The OpenAI model to use. Defaults to ``DEFAULT_OPENAI_MODEL``.
+    prompt : Optional[Union[Prompt, str]]
+        Prompt template or string for the model. (Inherited from BaseChatModelSetup)
+    tools : Optional[List[str]]
+        List of available tools to use in the chat. (Inherited from BaseChatModelSetup)
+    temperature : Optional[float]
+        The temperature to use during generation.
+    max_completion_tokens : Optional[int]
+        The maximum number of tokens to generate.
+    top_p : Optional[float]
+        Nucleus sampling probability between 0 and 1.
+    parallel_tool_calls : Optional[bool]
+        Allow the model to request multiple tool calls in one turn.
+    store : bool
+        Store the completion for later retrieval. Defaults to False.
+    additional_kwargs : Dict[str, Any]
+        Additional kwargs for the OpenAI API.
+    strict : bool
+        Whether to enforce strict schemas for function tools.
+    reasoning_effort : Optional[str]
+        The effort to use for reasoning models. Unset by default, with one
+        exception: OpenAI documents some models as calling functions through Chat
+        Completions only with ``reasoning_effort`` set to ``"none"`` (``gpt-6-luna``
+        and ``gpt-6-sol``). ``chat`` sends ``"none"`` on a request to one of these
+        models that carries at least one tool, counting the tools added for skills
+        and sub-agents, unless ``reasoning_effort`` is configured here, as an
+        ``additional_kwargs`` entry, or for the call. The model and the tools are the
+        request's own, so a per-call ``model`` or ``tools`` decides. A configured
+        value is always sent as given.
+    """
+
+    _setup_configuration: ClassVar[type[OpenAISetupConfiguration]] = (
+        OpenAISetupConfiguration
+    )
+    _no_reasoning_tool_models: ClassVar[frozenset[str]] = (
+        _MODELS_CALLING_TOOLS_ONLY_WITHOUT_REASONING
+    )
+
+    store: bool = Field(
+        default=OpenAISetupConfiguration.STORE.get_default_value(),
+        description=OpenAISetupConfiguration.STORE.get_description(),
+    )

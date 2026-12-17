@@ -15,20 +15,22 @@
 #  See the License for the specific language governing permissions and
 # limitations under the License.
 #################################################################################
-from typing import Any, ClassVar, List, Mapping
+from typing import Annotated, Any, ClassVar, List, Mapping
 
 from typing_extensions import override
 
 from flink_agents.api.agents.types import OutputSchema, native_output_model
 from flink_agents.api.api_versions import V1_0_0
+from flink_agents.api.configuration import NumericRange
 from flink_agents.api.resource import ResourceName
 from flink_agents.api.resource_option import ResourceOption
-from flink_agents.api.stability import stable
+from flink_agents.api.stability import Experimental, stable
 from flink_agents.api.tools.tool import Tool
 from flink_agents.integrations.chat_models.openai.openai_chat_model import (
     OpenAIChatModelConnection,
-    OpenAIChatModelSetup,
+    OpenAICompatibleChatModelSetup,
     OpenAICompatibleConnectionConfiguration,
+    OpenAICompatibleSetupConfiguration,
 )
 
 DEFAULT_VLLM_API_BASE_URL = "http://localhost:8000/v1"
@@ -129,22 +131,28 @@ class VLLMChatModelConnection(OpenAIChatModelConnection):
         return native_output_model(output_schema) is not None
 
 
-class VLLMChatModelSetup(OpenAIChatModelSetup):
-    """Settings for a chat model served by vLLM.
+@stable(since=V1_0_0)
+class VLLMSetupConfiguration(OpenAICompatibleSetupConfiguration):
+    """Model selection and sampling options for vLLM."""
 
-    Behaves like :class:`OpenAIChatModelSetup` with one difference: ``model``
-    is required and has no default, because a vLLM server only serves the
-    model(s) it was started with — there is no meaningful universal default.
-    The value must match the model name announced by the server (see
-    ``vllm serve <model>``, or query ``GET /v1/models``).
-    """
+    RESOURCE_NAME: ClassVar[str] = ResourceName.ChatModel.VLLM_SETUP
 
-    def __init__(self, *, model: str | None = None, **kwargs: Any) -> None:
-        """Init method."""
-        if not model or not model.strip():
-            msg = (
-                "model is required for vLLM: it must match the model name served "
-                "by the vLLM server (see `vllm serve <model>` or GET /v1/models)."
-            )
-            raise ValueError(msg)
-        super().__init__(model=model, **kwargs)
+    MODEL: ClassVar[ResourceOption[str]] = ResourceOption(
+        "model", str, required=True, description="Model name served by the vLLM server."
+    )
+    TOP_P: Annotated[ResourceOption[float], Experimental(since=V1_0_0)] = (
+        ResourceOption(
+            "top_p",
+            float,
+            constraint=NumericRange.open_closed(0.0, 1.0),
+            description="Nucleus sampling probability. Omit to use the model default.",
+        )
+    )
+
+
+class VLLMChatModelSetup(OpenAICompatibleChatModelSetup):
+    """Settings for a vLLM server. The model must match a served model name."""
+
+    _setup_configuration: ClassVar[type[VLLMSetupConfiguration]] = (
+        VLLMSetupConfiguration
+    )

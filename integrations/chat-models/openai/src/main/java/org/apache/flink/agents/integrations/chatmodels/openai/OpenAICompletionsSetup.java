@@ -27,7 +27,6 @@ import org.apache.flink.agents.api.tools.Tool;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -37,21 +36,21 @@ import java.util.Set;
  * and additional OpenAI parameters. The setup delegates execution to {@link
  * OpenAICompletionsConnection}.
  *
- * <p>{@code reasoning_effort} accepts {@code none}, {@code low}, {@code medium} or {@code high} and
- * is unset by default. One exception: OpenAI documents some models as calling functions through
- * Chat Completions only with {@code reasoning_effort} set to {@code none} ({@code gpt-6-luna} and
- * {@code gpt-6-sol}). A request to one of these models that carries at least one tool, counting the
- * tools added for skills and sub-agents, is sent with {@code reasoning_effort} set to {@code none}
- * unless it is configured, directly, as an {@code additional_kwargs} entry, or in the call's
- * parameters. The model and the tools are the request's own, so a per-call {@code model} or tool
- * list decides. A configured value is always sent as given.
+ * <p>{@code reasoning_effort} is unset by default. One exception: OpenAI documents some models as
+ * calling functions through Chat Completions only with {@code reasoning_effort} set to {@code none}
+ * ({@code gpt-6-luna} and {@code gpt-6-sol}). A request to one of these models that carries at
+ * least one tool, counting the tools added for skills and sub-agents, is sent with {@code
+ * reasoning_effort} set to {@code none} unless it is configured, directly, as an {@code
+ * additional_kwargs} entry, or in the call's parameters. The model and the tools are the request's
+ * own, so a per-call {@code model} or tool list decides. A configured value is always sent as
+ * given.
  *
  * <p>Example usage:
  *
  * <pre>{@code
  * public class MyAgent extends Agent {
  *   @ChatModelSetup
- *   public static ResourceDesc openAI() {
+ *   public static ResourceDescriptor openAI() {
  *     return ResourceDescriptor.Builder.newBuilder(OpenAICompletionsSetup.class.getName())
  *             .addInitialArgument("connection", "myOpenAIConnection")
  *             .addInitialArgument("model", "gpt-4o-mini")
@@ -70,13 +69,9 @@ import java.util.Set;
  */
 public class OpenAICompletionsSetup extends BaseChatModelSetup {
 
-    private static final String DEFAULT_MODEL = "gpt-6-luna";
-    private static final int DEFAULT_TOP_LOGPROBS = 0;
-    private static final boolean DEFAULT_STRICT = false;
-    private static final String REASONING_EFFORT_KEY = "reasoning_effort";
+    private static final String REASONING_EFFORT_KEY =
+            OpenAICompletionsSetupConfiguration.REASONING_EFFORT.getKey();
     private static final String NO_REASONING_EFFORT = "none";
-    private static final Set<String> VALID_REASONING_EFFORTS =
-            Set.of(NO_REASONING_EFFORT, "low", "medium", "high");
 
     // Models whose OpenAI model page states: "Chat Completions supports function calling only with
     // `reasoning_effort` set to `none`." Source of truth:
@@ -89,63 +84,22 @@ public class OpenAICompletionsSetup extends BaseChatModelSetup {
     private static final Set<String> MODELS_CALLING_TOOLS_ONLY_WITHOUT_REASONING =
             Set.of("gpt-6-luna", "gpt-6-sol");
 
-    private final Double temperature;
-    private final Integer maxCompletionTokens;
-    private final Boolean logprobs;
-    private final Integer topLogprobs;
-    private final Boolean strict;
-    private final String reasoningEffort;
-    private final Map<String, Object> additionalArguments;
+    private final OpenAICompatibleSetupConfiguration configuration;
 
     public OpenAICompletionsSetup(ResourceDescriptor descriptor, ResourceContext resourceContext) {
-        super(descriptor, resourceContext);
-        this.temperature =
-                Optional.ofNullable(descriptor.<Number>getArgument("temperature"))
-                        .map(Number::doubleValue)
-                        .orElse(null);
-        if (this.temperature != null && (this.temperature < 0.0 || this.temperature > 2.0)) {
-            throw new IllegalArgumentException("temperature must be between 0.0 and 2.0");
-        }
+        this(
+                descriptor,
+                resourceContext,
+                new OpenAICompletionsSetupConfiguration(configurationArguments(descriptor)));
+    }
 
-        this.maxCompletionTokens =
-                Optional.ofNullable(descriptor.<Number>getArgument("max_completion_tokens"))
-                        .map(Number::intValue)
-                        .orElse(null);
-        if (this.maxCompletionTokens != null && this.maxCompletionTokens <= 0) {
-            throw new IllegalArgumentException("max_completion_tokens must be greater than 0");
-        }
-
-        this.logprobs = descriptor.getArgument("logprobs");
-
-        this.topLogprobs =
-                Optional.ofNullable(descriptor.<Number>getArgument("top_logprobs"))
-                        .map(Number::intValue)
-                        .orElse(DEFAULT_TOP_LOGPROBS);
-        if (this.topLogprobs < 0 || this.topLogprobs > 20) {
-            throw new IllegalArgumentException("top_logprobs must be between 0 and 20");
-        }
-
-        this.strict =
-                Optional.ofNullable(descriptor.<Boolean>getArgument("strict"))
-                        .orElse(DEFAULT_STRICT);
-
-        this.reasoningEffort = descriptor.getArgument(REASONING_EFFORT_KEY);
-        if (this.reasoningEffort != null
-                && !VALID_REASONING_EFFORTS.contains(this.reasoningEffort)) {
-            throw new IllegalArgumentException(
-                    "reasoning_effort must be one of: none, low, medium, high");
-        }
-
-        Map<String, Object> additional =
-                Optional.ofNullable(
-                                descriptor.<Map<String, Object>>getArgument("additional_kwargs"))
-                        .map(HashMap::new)
-                        .orElseGet(HashMap::new);
-        this.additionalArguments = additional;
-
-        if (this.model == null) {
-            this.model = DEFAULT_MODEL;
-        }
+    OpenAICompletionsSetup(
+            ResourceDescriptor descriptor,
+            ResourceContext resourceContext,
+            OpenAICompatibleSetupConfiguration configuration) {
+        super(descriptor, resourceContext, configuration);
+        this.configuration = configuration;
+        this.model = configuration.model();
     }
 
     /**
@@ -171,14 +125,14 @@ public class OpenAICompletionsSetup extends BaseChatModelSetup {
         if (modelParams != null) {
             request.putAll(modelParams);
         }
+        Object model = OpenAICompatibleSetupConfiguration.requestModel(request);
         Object additional = request.get("additional_kwargs");
-        boolean configured =
-                request.containsKey(REASONING_EFFORT_KEY)
-                        || (additional instanceof Map
-                                && ((Map<?, ?>) additional).containsKey(REASONING_EFFORT_KEY));
-        if (configured
+        if (request.containsKey(REASONING_EFFORT_KEY)
+                || (additional instanceof Map
+                        && ((Map<?, ?>) additional).containsKey(REASONING_EFFORT_KEY))
                 || tools.isEmpty()
-                || !MODELS_CALLING_TOOLS_ONLY_WITHOUT_REASONING.contains(request.get("model"))) {
+                || !(model instanceof String)
+                || !requiresNoReasoningForTools((String) model)) {
             return modelParams;
         }
         Map<String, Object> withDefault =
@@ -187,31 +141,12 @@ public class OpenAICompletionsSetup extends BaseChatModelSetup {
         return withDefault;
     }
 
+    boolean requiresNoReasoningForTools(String model) {
+        return MODELS_CALLING_TOOLS_ONLY_WITHOUT_REASONING.contains(model);
+    }
+
     @Override
     public Map<String, Object> getParameters() {
-        Map<String, Object> parameters = new HashMap<>();
-        if (model != null) {
-            parameters.put("model", model);
-        }
-        if (temperature != null) {
-            parameters.put("temperature", temperature);
-        }
-        if (maxCompletionTokens != null) {
-            parameters.put("max_completion_tokens", maxCompletionTokens);
-        }
-        if (Boolean.TRUE.equals(logprobs)) {
-            parameters.put("logprobs", logprobs);
-            parameters.put("top_logprobs", topLogprobs);
-        }
-        if (strict) {
-            parameters.put("strict", strict);
-        }
-        if (reasoningEffort != null) {
-            parameters.put(REASONING_EFFORT_KEY, reasoningEffort);
-        }
-        if (additionalArguments != null && !additionalArguments.isEmpty()) {
-            parameters.put("additional_kwargs", additionalArguments);
-        }
-        return parameters;
+        return configuration.modelParameters();
     }
 }
