@@ -1010,7 +1010,7 @@ Model availability and names may differ between the Gemini Developer API and Ver
 
 ### LiteLLM Router {#litellm-router}
 
-Install `flink-agents[litellm]` in the Python job environment. The [LiteLLM Router SDK](https://docs.litellm.ai/docs/routing) runs inside the worker. An agent can call a setup directly or use a Flink [model router]({{< ref "docs/development/calling-llms/model_routing" >}}) to select it. The setup keeps its prompt, tools and skills while LiteLLM chooses a backend.
+Install `flink-agents[litellm]` in the Python job environment to use this experimental integration. The [LiteLLM Router SDK](https://docs.litellm.ai/docs/routing) runs inside the worker. An agent can call a setup directly or use a Flink [model router]({{< ref "docs/development/calling-llms/model_routing" >}}) to select it. The setup keeps its prompt, tools and skills while LiteLLM chooses a backend.
 
 #### Bailian primary and backup
 
@@ -1018,6 +1018,7 @@ Set `DASHSCOPE_API_KEY` in the worker environment. Choose the [DashScope API bas
 
 ```python
 from flink_agents.api.resource import ResourceDescriptor, ResourceName, ResourceType
+
 
 def register_models(agent):
     base = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
@@ -1027,10 +1028,20 @@ def register_models(agent):
         ResourceDescriptor(
             clazz=ResourceName.ChatModel.LITELLM_ROUTER_CONNECTION,
             model_list=[
-                {"model_name": "primary", "litellm_params": {
-                    "model": "dashscope/qwen-plus", "api_base": base}},
-                {"model_name": "backup", "litellm_params": {
-                    "model": "dashscope/qwen-turbo", "api_base": base}},
+                {
+                    "model_name": "primary",
+                    "litellm_params": {
+                        "model": "dashscope/qwen-plus",
+                        "api_base": base,
+                    },
+                },
+                {
+                    "model_name": "backup",
+                    "litellm_params": {
+                        "model": "dashscope/qwen-turbo",
+                        "api_base": base,
+                    },
+                },
             ],
             router_kwargs={
                 "routing_strategy": "simple-shuffle",
@@ -1094,6 +1105,7 @@ For a custom strategy, omit `routing_strategy`, `routing_strategy_args` and `rou
 
 ```python
 from litellm.router import CustomRoutingStrategyBase
+
 
 class FixedDeployment(CustomRoutingStrategyBase):
     def __init__(self, router, index):

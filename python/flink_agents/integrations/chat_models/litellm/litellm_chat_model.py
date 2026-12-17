@@ -35,6 +35,7 @@ from flink_agents.api.agents.types import (
     native_output_model,
     render_output_schema,
 )
+from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.chat_message import ChatMessage, UnsupportedContentBlockError
 from flink_agents.api.chat_models.chat_model import (
     BaseChatModelConnection,
@@ -111,7 +112,7 @@ def _validate_strategy(options: Mapping[str, Any]) -> None:
         raise ValueError(msg)
 
 
-@experimental(in_progress=True)
+@experimental(since=V1_0_0)
 class LiteLLMRouterConnectionConfiguration(ResourceConfiguration):
     """Deployment and strategy options shared by all setups on this connection."""
 
@@ -138,7 +139,7 @@ class LiteLLMRouterConnectionConfiguration(ResourceConfiguration):
     )
 
 
-@experimental(in_progress=True)
+@experimental(since=V1_0_0)
 class LiteLLMRouterSetupConfiguration(BaseChatModelSetupConfiguration):
     """Parameters for an individual model group."""
 
@@ -151,7 +152,7 @@ class LiteLLMRouterSetupConfiguration(BaseChatModelSetupConfiguration):
     )
 
 
-@experimental(in_progress=True)
+@experimental(since=V1_0_0)
 class LiteLLMRouterChatModelConnection(BaseChatModelConnection):
     """Route text requests through a worker-local LiteLLM Router.
 
@@ -342,7 +343,7 @@ def _chat_result(response: "ModelResponse", group: str | None) -> ChatResult:
     )
 
 
-@experimental(in_progress=True)
+@experimental(since=V1_0_0)
 class LiteLLMRouterChatModelSetup(BaseChatModelSetup):
     """Select a LiteLLM model group and its generation parameters."""
 
