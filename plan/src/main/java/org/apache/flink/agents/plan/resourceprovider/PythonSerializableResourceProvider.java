@@ -24,6 +24,7 @@ import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.resource.SerializableResource;
 import org.apache.flink.agents.api.skills.Skills;
+import org.apache.flink.agents.plan.hooks.FunctionHook;
 import org.apache.flink.agents.plan.resource.python.PythonPrompt;
 import org.apache.flink.agents.plan.resource.python.PythonTool;
 import org.apache.flink.agents.plan.tools.FunctionTool;
@@ -41,6 +42,8 @@ public class PythonSerializableResourceProvider extends SerializableResourceProv
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final String PYTHON_FUNCTION_TOOL_CLASS =
             "flink_agents.plan.tools.function_tool.FunctionTool";
+    private static final String PYTHON_FUNCTION_HOOK_CLASS =
+            "flink_agents.plan.function_hook.FunctionHook";
     private static final String PYTHON_SKILLS_CLASS = "flink_agents.api.skills.Skills";
 
     private final Map<String, Object> serialized;
@@ -86,6 +89,9 @@ public class PythonSerializableResourceProvider extends SerializableResourceProv
                         PYTHON_FUNCTION_TOOL_CLASS.equals(pythonClass)
                                 ? MAPPER.convertValue(serialized, FunctionTool.class)
                                 : new PythonTool(MAPPER.valueToTree(serialized.get("metadata")));
+            } else if (getType() == ResourceType.HOOK
+                    && PYTHON_FUNCTION_HOOK_CLASS.equals(pythonClass)) {
+                resource = MAPPER.convertValue(serialized, FunctionHook.class);
             } else if (getType() == ResourceType.SKILLS
                     && PYTHON_SKILLS_CLASS.equals(pythonClass)) {
                 resource = MAPPER.convertValue(serialized, Skills.class);

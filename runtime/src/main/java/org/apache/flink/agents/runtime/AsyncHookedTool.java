@@ -54,6 +54,9 @@ final class AsyncHookedTool extends HookedTool implements AsyncTool {
         AsyncFuture<ToolResponse> source =
                 ((AsyncTool) delegate)
                         .callAsync(ctx, call.getRequest().getParameters(), callContext);
+        if (snapshot == null) {
+            return source;
+        }
         return AsyncFutureImpl.map(ctx, source, result -> after(snapshot, result));
     }
 }

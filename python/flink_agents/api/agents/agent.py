@@ -214,13 +214,13 @@ class Agent(ABC):
         hook_point: str,
         hooks: Sequence[str],
     ) -> "Agent":
-        """Append named hooks to a resource's hook point in this scope."""
-        self._hook_bindings.append(
-            HookBinding(
-                resource_type=resource_type,
-                target_name=target_name,
-                hook_point=hook_point,
-                hooks=hooks,
-            )
+        """Append named hooks in this scope, ignoring empty sequences."""
+        binding = HookBinding(
+            resource_type=resource_type,
+            target_name=target_name,
+            hook_point=hook_point,
+            hooks=hooks,
         )
+        if binding.hooks:
+            self._hook_bindings.append(binding)
         return self

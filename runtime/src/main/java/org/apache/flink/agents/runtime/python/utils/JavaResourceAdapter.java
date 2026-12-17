@@ -281,9 +281,7 @@ public class JavaResourceAdapter {
 
     /** Invoke an already resolved tool in its original scope without another resource lookup. */
     public Map<String, Object> invokeToolInstance(Tool tool, Map<String, Object> arguments) {
-        Map<String, Object> result = encodeToolResponse(tool.call(new ToolParameters(arguments)));
-        result.put(PythonToolResultConverter.RESULT_MARKER, "response");
-        return result;
+        return toolResponseToMap(tool.call(new ToolParameters(arguments)));
     }
 
     /**
@@ -317,8 +315,9 @@ public class JavaResourceAdapter {
     }
 
     /** Encode a tool response so pemja only receives strings, booleans, lists, and maps. */
-    static Map<String, Object> encodeToolResponse(ToolResponse response) {
+    static Map<String, Object> toolResponseToMap(ToolResponse response) {
         Map<String, Object> result = new HashMap<>();
+        result.put(PythonToolResultConverter.RESULT_MARKER, "response");
         result.put("metadata", response.getMetadata());
         result.put("success", response.isSuccess());
         result.put("error", response.getError());

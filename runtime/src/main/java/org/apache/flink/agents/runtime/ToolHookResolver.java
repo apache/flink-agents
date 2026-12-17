@@ -25,6 +25,7 @@ import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.tools.Tool;
 import org.apache.flink.agents.plan.hooks.FunctionHook;
+import org.apache.flink.agents.plan.resource.python.PythonTool;
 import org.apache.flink.agents.plan.subagent.SubagentConstants;
 import org.apache.flink.agents.plan.tools.AsyncTool;
 import org.apache.flink.agents.plan.tools.HookedTool;
@@ -74,6 +75,10 @@ final class ToolHookResolver {
             return view;
         }
         Resource resource = cache.resolveResource(name, ResourceType.TOOL);
+        if (resource instanceof PythonTool) {
+            // Custom Python tools expose only metadata here. Python runs their hooks.
+            return resource;
+        }
         Resource source = hookSource(name, resource);
         List<HookBinding> bindings = toolBindings.getOrDefault(name, List.of());
         if (bindings.isEmpty() && (source == resource || !(source instanceof HookedTool))) {

@@ -547,20 +547,13 @@ public final class YamlLoader {
 
         for (ToolSpec tool : spec.getTools()) {
             agent.addResource(tool.getName(), ResourceType.TOOL, buildTool(tool));
-            if (!tool.getPreHooks().isEmpty()) {
-                agent.addHooks(
-                        ResourceType.TOOL,
-                        tool.getName(),
-                        ToolHookPoint.PRE_CALL,
-                        tool.getPreHooks());
-            }
-            if (!tool.getPostHooks().isEmpty()) {
-                agent.addHooks(
-                        ResourceType.TOOL,
-                        tool.getName(),
-                        ToolHookPoint.POST_CALL,
-                        tool.getPostHooks());
-            }
+            agent.addHooks(
+                    ResourceType.TOOL, tool.getName(), ToolHookPoint.PRE_CALL, tool.getPreHooks());
+            agent.addHooks(
+                    ResourceType.TOOL,
+                    tool.getName(),
+                    ToolHookPoint.POST_CALL,
+                    tool.getPostHooks());
         }
         for (PromptSpec p : spec.getPrompts()) {
             agent.addResource(p.getName(), ResourceType.PROMPT, buildPrompt(p));

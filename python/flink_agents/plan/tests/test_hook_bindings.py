@@ -196,6 +196,24 @@ def test_local_registration_order_and_child_scope() -> None:
     assert resource.function.as_callable() is SearchAgent.check
 
 
+def test_empty_hook_list_is_ignored() -> None:
+    agent = Agent()
+    assert (
+        agent.add_hooks(ResourceType.TOOL, "search", hook_point="custom", hooks=[])
+        is agent
+    )
+    assert not agent.hook_bindings
+
+
+@pytest.mark.parametrize(
+    ("target", "hooks"),
+    [(" ", []), ("search", None), ("search", ""), ("search", [" "])],
+)
+def test_add_hooks_rejects_invalid_bindings(target: str, hooks) -> None:
+    with pytest.raises(ValueError):
+        Agent().add_hooks(ResourceType.TOOL, target, hook_point="custom", hooks=hooks)
+
+
 def test_repeated_add_appends_without_mutating_agent() -> None:
     agent = Agent()
     for name in ("second", "third", "fourth"):

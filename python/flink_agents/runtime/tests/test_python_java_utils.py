@@ -19,7 +19,7 @@ import json
 from asyncio import CancelledError as AsyncCancelledError
 from concurrent.futures import CancelledError
 from typing import Any
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
 import cloudpickle
 import pytest
@@ -38,6 +38,7 @@ from flink_agents.api.embedding_models.embedding_model import (
 )
 from flink_agents.api.events.event import Event
 from flink_agents.api.tools import InjectedArg, ToolResponse
+from flink_agents.api.tools.tool import Tool, ToolType
 from flink_agents.plan.resource.java.java_resource_wrapper import JavaPrompt
 from flink_agents.runtime.python_java_utils import (
     call_decision_model,
@@ -68,11 +69,6 @@ def failed_python_tool(value: str) -> ToolResponse:
 
 def successful_python_tool(value: str) -> ToolResponse:
     return ToolResponse.text(value, execution_time_ms=5, tool_name="successful")
-
-
-class _FailedTool:
-    def call(self, value: str) -> ToolResponse:
-        return failed_python_tool(value)
 
 
 class _PromptBridge:
@@ -113,7 +109,10 @@ def test_invoke_python_tool_wraps_raw_payload_without_inspecting_it() -> None:
 
 def test_invoke_python_tool_preserves_explicit_failure() -> None:
     result = invoke_python_tool(__name__, "failed_python_tool", {"value": "failed"})
+    _assert_failed_tool_result(result)
 
+
+def _assert_failed_tool_result(result: dict[str, Any]) -> None:
     assert result == {
         "__flink_agents_tool_result__": "response",
         "metadata": {},
@@ -139,18 +138,24 @@ def test_invoke_python_tool_preserves_explicit_success() -> None:
     }
 
 
-def test_invoke_python_tool_instance_preserves_explicit_failure() -> None:
-    result = invoke_python_tool_instance(_FailedTool(), {"value": "failed"})
+@pytest.mark.parametrize(
+    ("tool_type", "expected_call"),
+    [
+        (ToolType.FUNCTION, call(value="failed")),
+        (ToolType.MCP, call({"value": "failed"})),
+    ],
+)
+def test_invoke_python_tool_instance_passes_arguments_and_preserves_failure(
+    tool_type: ToolType, expected_call: Any
+) -> None:
+    instance = Mock(spec=Tool)
+    instance.tool_type.return_value = tool_type
+    instance.call.return_value = failed_python_tool("failed")
 
-    assert result == {
-        "__flink_agents_tool_result__": "response",
-        "metadata": {},
-        "success": False,
-        "error": "failed",
-        "execution_time_ms": 7,
-        "tool_name": "failed",
-        "blocks": [],
-    }
+    result = invoke_python_tool_instance(instance, {"value": "failed"})
+
+    assert instance.call.call_args_list == [expected_call]
+    _assert_failed_tool_result(result)
 
 
 class _UsageAwareEmbeddingModel:

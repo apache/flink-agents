@@ -23,11 +23,12 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import org.apache.flink.agents.api.annotation.Internal;
 import org.apache.flink.agents.api.resource.ResourceType;
 
+import java.io.Serializable;
 import java.util.List;
 
 /** One local binding declaration, in registration order. */
 @Internal
-public final class HookBinding implements java.io.Serializable {
+public final class HookBinding implements Serializable {
     @JsonProperty("resource_type")
     private final String resourceType;
 

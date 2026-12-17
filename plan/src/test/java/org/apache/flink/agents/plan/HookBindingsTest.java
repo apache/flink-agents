@@ -71,6 +71,21 @@ public class HookBindingsTest {
     }
 
     @Test
+    void emptyHookListIsIgnoredButInvalidBindingsStillFail() {
+        Agent agent = new Agent();
+        assertThat(agent.addHooks(ResourceType.TOOL, "search", "custom", List.of()))
+                .isSameAs(agent);
+        assertThat(agent.getHookBindings()).isEmpty();
+        assertThatThrownBy(() -> agent.addHooks(ResourceType.TOOL, " ", "custom", List.of()))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> agent.addHooks(ResourceType.TOOL, "search", "custom", null))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(
+                        () -> agent.addHooks(ResourceType.TOOL, "search", "custom", List.of(" ")))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
     void decoratedAndProgrammaticBindingsSurviveTransport() throws Exception {
         Agent agent =
                 new SearchAgent().addHooks(ResourceType.TOOL, "search", "custom", List.of("check"));

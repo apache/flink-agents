@@ -18,6 +18,7 @@
  */
 package org.apache.flink.agents.resource.test;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.AgentsExecutionEnvironment;
 import org.apache.flink.agents.api.Event;
 import org.apache.flink.agents.api.InputEvent;
@@ -187,12 +188,15 @@ public class ToolHookBridgeTest {
         agent.addHooks(ResourceType.TOOL, "echo", ToolHookPoint.PRE_CALL, List.of("prepare"));
         agent.addHooks(ResourceType.TOOL, "echo", ToolHookPoint.POST_CALL, List.of("suffix"));
         AgentPlan plan = new AgentPlan(agent);
+        JavaResourceAdapter javaAdapter =
+                new JavaResourceAdapter(null, getClass().getClassLoader());
         try (PythonInterpreterManager manager =
                         new PythonInterpreterManager(
                                 interpreter, () -> new PythonInterpreter(config));
                 ResourceCache cache = createCache(plan);
                 PythonResourceAdapterImpl adapter =
-                        new PythonResourceAdapterImpl(cache.getResourceContext(), manager, null)) {
+                        new PythonResourceAdapterImpl(
+                                cache.getResourceContext(), manager, javaAdapter)) {
             interpreter.exec("from flink_agents.runtime import python_java_utils");
             interpreter.exec("from flink_agents.runtime.tests import tool_hook_bridge as bridge");
             PythonMCPResourceDiscovery.discoverPythonMCPResources(
@@ -204,8 +208,6 @@ public class ToolHookBridgeTest {
                             adapter,
                             (PyObject) interpreter.invoke("bridge.make_mcp_tool"),
                             "local"));
-            JavaResourceAdapter javaAdapter =
-                    new JavaResourceAdapter(null, getClass().getClassLoader());
             for (boolean positional : List.of(false, true)) {
                 assertThat(
                                 interpreter.invoke(
@@ -258,6 +260,13 @@ public class ToolHookBridgeTest {
             interpreter.exec("from flink_agents.runtime import python_java_utils");
             PythonMCPResourceDiscovery.discoverPythonMCPResources(
                     plan.getResourceProviders(), adapter, cache);
+            interpreter.exec("from flink_agents.runtime.tests import tool_hook_bridge as bridge");
+            assertThat(
+                            interpreter.invoke(
+                                    "bridge.call_java_plan",
+                                    new ObjectMapper().writeValueAsString(plan),
+                                    new JavaResourceAdapter(null, getClass().getClassLoader())))
+                    .isEqualTo("updated-edited-updated-python");
             Tool tool = (Tool) cache.getResource("echo", ResourceType.TOOL);
             assertThat(tool.call(parameters("ok")).getText()).isEqualTo("updated");
             assertThat(tool.call(parameters("cached")).getText()).isEqualTo("cached");
