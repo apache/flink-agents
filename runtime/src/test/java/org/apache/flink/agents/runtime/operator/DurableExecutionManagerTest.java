@@ -26,6 +26,7 @@ import org.apache.flink.agents.plan.actions.Action;
 import org.apache.flink.agents.runtime.actionstate.ActionState;
 import org.apache.flink.agents.runtime.actionstate.ActionStateKeyEncoder;
 import org.apache.flink.agents.runtime.actionstate.ActionStateStore;
+import org.apache.flink.agents.runtime.actionstate.FlussActionStateStore;
 import org.apache.flink.agents.runtime.actionstate.InMemoryActionStateStore;
 import org.apache.flink.agents.runtime.actionstate.KafkaActionStateStore;
 import org.apache.flink.agents.runtime.context.RunnerContextImpl;
@@ -51,7 +52,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
-import static org.apache.flink.agents.api.configuration.AgentConfigOptions.ACTION_STATE_STORE_BACKEND;
+import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.BACKEND;
 import static org.apache.flink.agents.runtime.utils.TestEvents.occurrence;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -74,7 +75,7 @@ class DurableExecutionManagerTest {
     void defaultKafkaStoreUsesProvidedKeySerializerAndMaxParallelism() throws Exception {
         int maxParallelism = 128;
         AgentConfiguration config = new AgentConfiguration();
-        config.set(ACTION_STATE_STORE_BACKEND, "kafka");
+        config.set(BACKEND, "kafka");
         AtomicReference<ActionStateKeyEncoder> capturedEncoder = new AtomicReference<>();
 
         try (MockedConstruction<KafkaActionStateStore> stores =
@@ -102,9 +103,42 @@ class DurableExecutionManagerTest {
     }
 
     @Test
+    void selectsBackendIgnoringCase() throws Exception {
+        AgentConfiguration config = new AgentConfiguration();
+        try (MockedConstruction<KafkaActionStateStore> kafka =
+                        mockConstruction(KafkaActionStateStore.class);
+                MockedConstruction<FlussActionStateStore> fluss =
+                        mockConstruction(FlussActionStateStore.class);
+                DurableExecutionManager kafkaManager = new DurableExecutionManager(null);
+                DurableExecutionManager flussManager = new DurableExecutionManager(null)) {
+            config.set(BACKEND, "KaFkA");
+            kafkaManager.maybeInitActionStateStore(config, 128, LongSerializer.INSTANCE);
+            assertThat(kafkaManager.getActionStateStore()).isSameAs(kafka.constructed().get(0));
+
+            config.set(BACKEND, "FlUsS");
+            flussManager.maybeInitActionStateStore(config, 128, LongSerializer.INSTANCE);
+            assertThat(flussManager.getActionStateStore()).isSameAs(fluss.constructed().get(0));
+        }
+    }
+
+    @Test
+    void rejectsUnknownBackendInsteadOfDisablingDurableExecution() {
+        DurableExecutionManager manager = new DurableExecutionManager(null);
+        AgentConfiguration config = new AgentConfiguration();
+        config.set(BACKEND, "kafak");
+        assertThatThrownBy(
+                        () ->
+                                manager.maybeInitActionStateStore(
+                                        config, 128, LongSerializer.INSTANCE))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("action-state-store.backend")
+                .hasMessageContaining("kafak");
+    }
+
+    @Test
     void noStoreModeMakesAllMaybeOperationsNoOp() throws Exception {
         DurableExecutionManager dem = new DurableExecutionManager(null);
-        // No ACTION_STATE_STORE_BACKEND set → no default store should be created.
+        // No BACKEND set → no default store should be created.
         dem.maybeInitActionStateStore(new AgentConfiguration(), 128, mock(TypeSerializer.class));
 
         assertThat(dem.hasDurableStore()).isFalse();

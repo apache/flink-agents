@@ -63,11 +63,11 @@ import java.util.UUID;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 
-import static org.apache.flink.agents.api.configuration.AgentConfigOptions.KAFKA_ACTION_STATE_CLEANUP_CONTROL_TOPIC;
-import static org.apache.flink.agents.api.configuration.AgentConfigOptions.KAFKA_ACTION_STATE_TOMBSTONE_ENABLED;
-import static org.apache.flink.agents.api.configuration.AgentConfigOptions.KAFKA_ACTION_STATE_TOPIC;
-import static org.apache.flink.agents.api.configuration.AgentConfigOptions.KAFKA_ACTION_STATE_TOPIC_REPLICATION_FACTOR;
-import static org.apache.flink.agents.api.configuration.AgentConfigOptions.KAFKA_BOOTSTRAP_SERVERS;
+import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.KAFKA_BOOTSTRAP_SERVERS;
+import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.KAFKA_CLEANUP_CONTROL_TOPIC;
+import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.KAFKA_REPLICATION_FACTOR;
+import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.KAFKA_TOMBSTONE_ENABLED;
+import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.KAFKA_TOPIC;
 import static org.apache.kafka.clients.CommonClientConfigs.BOOTSTRAP_SERVERS_CONFIG;
 
 /**
@@ -112,20 +112,18 @@ public final class KafkaActionStateCleanupCoordinator implements AutoCloseable {
             boolean createControlTopic,
             boolean committedBoundaryRequired) {
         Preconditions.checkNotNull(configuration, "Agent configuration must not be null");
-        String dataTopic =
-                requireText(
-                        configuration.get(KAFKA_ACTION_STATE_TOPIC), "Kafka action-state topic");
+        String dataTopic = requireText(configuration.get(KAFKA_TOPIC), "Kafka action-state topic");
         String controlTopic =
                 requireText(
-                        configuration.get(KAFKA_ACTION_STATE_CLEANUP_CONTROL_TOPIC),
+                        configuration.get(KAFKA_CLEANUP_CONTROL_TOPIC),
                         "Kafka action-state cleanup control topic");
         Preconditions.checkArgument(
                 !dataTopic.equals(controlTopic),
                 "Kafka action-state cleanup control topic must differ from the data topic");
         Preconditions.checkArgument(
-                !configuration.get(KAFKA_ACTION_STATE_TOMBSTONE_ENABLED),
+                !configuration.get(KAFKA_TOMBSTONE_ENABLED),
                 "Per-key Kafka tombstones cannot be enabled with checkpoint-aligned cleanup");
-        int replicationFactor = configuration.get(KAFKA_ACTION_STATE_TOPIC_REPLICATION_FACTOR);
+        int replicationFactor = configuration.get(KAFKA_REPLICATION_FACTOR);
         if (createControlTopic) {
             Preconditions.checkArgument(
                     replicationFactor > 0 && replicationFactor <= Short.MAX_VALUE,

@@ -57,7 +57,7 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
 
-import static org.apache.flink.agents.api.configuration.AgentConfigOptions.*;
+import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.*;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -82,8 +82,8 @@ public class FlussActionStateRecoveryIntegrationTest {
         Action action = countingAction();
         AgentPlan plan = new AgentPlan(Map.of(action.getName(), action));
         AgentConfiguration config = configuration();
-        config.set(FLUSS_ACTION_STATE_TABLE, "pending_results");
-        config.set(FLUSS_ACTION_STATE_TABLE_BUCKETS, 2);
+        config.set(FLUSS_TABLE, "pending_results");
+        config.set(FLUSS_NUM_BUCKETS, 2);
         OperatorSubtaskState snapshot;
         Event pendingEvent;
         try (FlussActionStateStore store = store(config);
@@ -177,8 +177,8 @@ public class FlussActionStateRecoveryIntegrationTest {
         Action action = countingAction();
         AgentPlan plan = new AgentPlan(Map.of(action.getName(), action));
         AgentConfiguration config = configuration();
-        config.set(FLUSS_ACTION_STATE_TABLE, "partial_refresh_failure");
-        config.set(FLUSS_ACTION_STATE_TABLE_BUCKETS, 2);
+        config.set(FLUSS_TABLE, "partial_refresh_failure");
+        config.set(FLUSS_NUM_BUCKETS, 2);
         OperatorSubtaskState successfulCheckpoint;
         try (FlussActionStateStore store = store(config);
                 KeyedOneInputStreamOperatorTestHarness<Long, Long, Object> harness =
@@ -312,7 +312,7 @@ public class FlussActionStateRecoveryIntegrationTest {
     private static AgentConfiguration configuration() {
         AgentConfiguration config = new AgentConfiguration();
         config.set(FLUSS_BOOTSTRAP_SERVERS, FLUSS_CLUSTER.getBootstrapServers());
-        config.set(FLUSS_ACTION_STATE_DATABASE, "checkpoint_recovery");
+        config.set(FLUSS_DATABASE, "checkpoint_recovery");
         return config;
     }
 
@@ -320,10 +320,7 @@ public class FlussActionStateRecoveryIntegrationTest {
         try (Connection connection =
                         ConnectionFactory.createConnection(FLUSS_CLUSTER.getClientConfig());
                 Admin admin = connection.getAdmin()) {
-            TablePath path =
-                    TablePath.of(
-                            config.get(FLUSS_ACTION_STATE_DATABASE),
-                            config.get(FLUSS_ACTION_STATE_TABLE));
+            TablePath path = TablePath.of(config.get(FLUSS_DATABASE), config.get(FLUSS_TABLE));
             FLUSS_CLUSTER.waitUntilTableReady(admin.getTableInfo(path).get().getTableId());
         }
     }

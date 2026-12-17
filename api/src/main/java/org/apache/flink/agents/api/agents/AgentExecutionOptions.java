@@ -24,10 +24,48 @@ import org.apache.flink.agents.api.annotation.Stable;
 import org.apache.flink.agents.api.configuration.ConfigOption;
 
 import java.time.Duration;
+import java.util.List;
 
 /** Execution options for Flink Agents. */
 @Stable(since = ApiVersions.V1_0_0)
 public class AgentExecutionOptions {
+
+    /** Behavior when a trigger condition throws or returns a non-Boolean value. */
+    public enum ConditionEvaluationFailureStrategy {
+        WARN_AND_SKIP,
+        FAIL
+    }
+
+    public static final ConfigOption<ConditionEvaluationFailureStrategy>
+            CONDITION_EVALUATION_FAILURE_STRATEGY =
+                    ConfigOption.builder(
+                                    "action.trigger-condition.evaluate-failure-strategy",
+                                    ConditionEvaluationFailureStrategy.class)
+                            .defaultValue(ConditionEvaluationFailureStrategy.WARN_AND_SKIP)
+                            .description(
+                                    "Behavior when evaluating a trigger condition for an Event fails. "
+                                            + "WARN_AND_SKIP logs a warning and treats the condition as false. FAIL "
+                                            + "fails the Flink task. Initialization failures are not affected.")
+                            .build();
+
+    public static final ConfigOption<String> JOB_IDENTIFIER =
+            ConfigOption.builder("job-identifier", String.class)
+                    .description(
+                            "Stable job identifier used to scope Mem0 long-term memory. Keep an "
+                                    + "explicit value unchanged across restores. If unset, the initial "
+                                    + "Flink JobID is stored in operator state and reused when restoring a "
+                                    + "checkpoint or savepoint.")
+                    .build();
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    public static final ConfigOption<List<String>> EVENT_LISTENERS =
+            (ConfigOption)
+                    ConfigOption.builder("event-listeners", List.class)
+                            .description(
+                                    "Fully qualified Java EventListener class names. Each class must "
+                                            + "provide a public no-argument constructor. Python listener "
+                                            + "implementations are not supported.")
+                            .build();
 
     // Execution capacity.
 

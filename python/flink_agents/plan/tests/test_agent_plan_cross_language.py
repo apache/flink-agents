@@ -25,7 +25,7 @@ import pytest
 
 from flink_agents.api.agents.agent import Agent
 from flink_agents.api.core_options import (
-    AgentConfigOptions,
+    AgentExecutionOptions,
     ConditionEvaluationFailureStrategy,
 )
 from flink_agents.api.decorators import action
@@ -222,7 +222,7 @@ def _java_action_plan() -> AgentPlan:
     )
     config = AgentConfiguration()
     config.set(
-        AgentConfigOptions.CONDITION_EVALUATION_FAILURE_STRATEGY,
+        AgentExecutionOptions.CONDITION_EVALUATION_FAILURE_STRATEGY,
         ConditionEvaluationFailureStrategy.FAIL,
     )
     return AgentPlan.from_agent(agent, config)
@@ -268,7 +268,7 @@ def test_failure_strategy_round_trips_in_plan_json() -> None:
     )
     restored = AgentPlan.model_validate_json(serialized)
     assert (
-        restored.config.get(AgentConfigOptions.CONDITION_EVALUATION_FAILURE_STRATEGY)
+        restored.config.get(AgentExecutionOptions.CONDITION_EVALUATION_FAILURE_STRATEGY)
         is ConditionEvaluationFailureStrategy.FAIL
     )
 

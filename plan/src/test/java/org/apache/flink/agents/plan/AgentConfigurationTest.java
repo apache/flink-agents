@@ -20,14 +20,14 @@ package org.apache.flink.agents.plan;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.agents.AgentExecutionOptions;
-import org.apache.flink.agents.api.configuration.AgentConfigOptions;
-import org.apache.flink.agents.api.configuration.AgentConfigOptions.ConditionEvaluationFailureStrategy;
+import org.apache.flink.agents.api.agents.AgentExecutionOptions.ConditionEvaluationFailureStrategy;
 import org.apache.flink.agents.api.configuration.AllowedValues;
 import org.apache.flink.agents.api.configuration.ConfigOption;
 import org.apache.flink.agents.api.configuration.DurationUtils;
 import org.apache.flink.agents.api.configuration.NumericRange;
 import org.apache.flink.agents.api.logger.LoggerType;
 import org.apache.flink.agents.api.logger.TraceLogLevel;
+import org.apache.flink.agents.api.logger.TraceLogOptions;
 import org.apache.flink.agents.api.logger.TraceLogTarget;
 import org.apache.flink.agents.api.memory.ShortTermMemoryOptions;
 import org.junit.jupiter.api.Test;
@@ -294,7 +294,7 @@ public class AgentConfigurationTest {
     @Test
     void conditionFailureStrategyContract() {
         ConfigOption<ConditionEvaluationFailureStrategy> option =
-                AgentConfigOptions.CONDITION_EVALUATION_FAILURE_STRATEGY;
+                AgentExecutionOptions.CONDITION_EVALUATION_FAILURE_STRATEGY;
 
         assertEquals("action.trigger-condition.evaluate-failure-strategy", option.getKey());
         assertEquals(ConditionEvaluationFailureStrategy.class, option.getType());
@@ -335,20 +335,18 @@ public class AgentConfigurationTest {
         AgentConfiguration config = new AgentConfiguration();
         assertEquals(
                 List.of(TraceLogTarget.events(TraceLogLevel.STANDARD)),
-                config.get(AgentConfigOptions.TRACE_LOG_TARGETS));
-        assertEquals(LoggerType.SLF4J, config.get(AgentConfigOptions.TRACE_LOG_OUTPUT_TYPE));
+                config.get(TraceLogOptions.TARGETS));
+        assertEquals(LoggerType.SLF4J, config.get(TraceLogOptions.OUTPUT_TYPE));
 
-        config.set(AgentConfigOptions.TRACE_LOG_TARGETS, List.of());
-        config.set(AgentConfigOptions.TRACE_LOG_OUTPUT_TYPE, LoggerType.FILE);
+        config.set(TraceLogOptions.TARGETS, List.of());
+        config.set(TraceLogOptions.OUTPUT_TYPE, LoggerType.FILE);
         ObjectMapper mapper = new ObjectMapper();
         AgentPlan restored =
                 mapper.readValue(
                         mapper.writeValueAsString(new AgentPlan(Map.of(), Map.of(), config)),
                         AgentPlan.class);
-        assertTrue(restored.getConfig().get(AgentConfigOptions.TRACE_LOG_TARGETS).isEmpty());
-        assertEquals(
-                LoggerType.FILE,
-                restored.getConfig().get(AgentConfigOptions.TRACE_LOG_OUTPUT_TYPE));
+        assertTrue(restored.getConfig().get(TraceLogOptions.TARGETS).isEmpty());
+        assertEquals(LoggerType.FILE, restored.getConfig().get(TraceLogOptions.OUTPUT_TYPE));
     }
 
     @Test
@@ -372,13 +370,13 @@ public class AgentConfigurationTest {
                         TraceLogTarget.event("com.foo.*", TraceLogLevel.VERBOSE),
                         TraceLogTarget.action("process"),
                         TraceLogTarget.tools());
-        assertEquals(expected, config.get(AgentConfigOptions.TRACE_LOG_TARGETS));
+        assertEquals(expected, config.get(TraceLogOptions.TARGETS));
         ObjectMapper mapper = new ObjectMapper();
         AgentPlan restored =
                 mapper.readValue(
                         mapper.writeValueAsString(new AgentPlan(Map.of(), Map.of(), config)),
                         AgentPlan.class);
-        assertEquals(expected, restored.getConfig().get(AgentConfigOptions.TRACE_LOG_TARGETS));
+        assertEquals(expected, restored.getConfig().get(TraceLogOptions.TARGETS));
     }
 
     @Test
@@ -389,8 +387,8 @@ public class AgentConfigurationTest {
                         TraceLogTarget.tool("search"),
                         TraceLogTarget.entity("custom", "step", TraceLogLevel.OFF));
         AgentConfiguration config = new AgentConfiguration();
-        config.set(AgentConfigOptions.TRACE_LOG_TARGETS, targets);
-        assertEquals(targets, config.get(AgentConfigOptions.TRACE_LOG_TARGETS));
+        config.set(TraceLogOptions.TARGETS, targets);
+        assertEquals(targets, config.get(TraceLogOptions.TARGETS));
         assertEquals(
                 List.of(
                         Map.of("scope", Map.of("entityType", "tool"), "level", "VERBOSE"),
@@ -406,7 +404,7 @@ public class AgentConfigurationTest {
                 mapper.readValue(
                         mapper.writeValueAsString(new AgentPlan(Map.of(), Map.of(), config)),
                         AgentPlan.class);
-        assertEquals(targets, restored.getConfig().get(AgentConfigOptions.TRACE_LOG_TARGETS));
+        assertEquals(targets, restored.getConfig().get(TraceLogOptions.TARGETS));
         assertEquals(config.getConfData(), restored.getConfigData());
         assertEquals(
                 config.getConfData(),
@@ -417,8 +415,7 @@ public class AgentConfigurationTest {
     void explicitNullTraceLogTargetsAreRejectedAtTheConfigurationBoundary() {
         AgentConfiguration config = new AgentConfiguration();
         assertThrows(
-                IllegalArgumentException.class,
-                () -> config.set(AgentConfigOptions.TRACE_LOG_TARGETS, null));
+                IllegalArgumentException.class, () -> config.set(TraceLogOptions.TARGETS, null));
         assertThrows(
                 IllegalArgumentException.class,
                 () -> new AgentConfiguration(Collections.singletonMap("trace-log.targets", null)));

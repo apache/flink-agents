@@ -60,12 +60,12 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.function.IntPredicate;
 
-import static org.apache.flink.agents.api.configuration.AgentConfigOptions.KAFKA_ACTION_STATE_CLEANUP_CONTROL_TOPIC;
-import static org.apache.flink.agents.api.configuration.AgentConfigOptions.KAFKA_ACTION_STATE_TOMBSTONE_ENABLED;
-import static org.apache.flink.agents.api.configuration.AgentConfigOptions.KAFKA_ACTION_STATE_TOPIC;
-import static org.apache.flink.agents.api.configuration.AgentConfigOptions.KAFKA_ACTION_STATE_TOPIC_NUM_PARTITIONS;
-import static org.apache.flink.agents.api.configuration.AgentConfigOptions.KAFKA_ACTION_STATE_TOPIC_REPLICATION_FACTOR;
-import static org.apache.flink.agents.api.configuration.AgentConfigOptions.KAFKA_BOOTSTRAP_SERVERS;
+import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.KAFKA_BOOTSTRAP_SERVERS;
+import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.KAFKA_CLEANUP_CONTROL_TOPIC;
+import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.KAFKA_NUM_PARTITIONS;
+import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.KAFKA_REPLICATION_FACTOR;
+import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.KAFKA_TOMBSTONE_ENABLED;
+import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.KAFKA_TOPIC;
 import static org.apache.kafka.clients.CommonClientConfigs.BOOTSTRAP_SERVERS_CONFIG;
 import static org.apache.kafka.clients.consumer.ConsumerConfig.CLIENT_ID_CONFIG;
 import static org.apache.kafka.clients.consumer.ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG;
@@ -149,7 +149,7 @@ public class KafkaActionStateStore implements ActionStateStore {
         this.topicMetadata = testTopicMetadata(consumer, topic);
         this.latestStateOffsets = new HashMap<>();
         this.agentConfiguration = agentConfiguration;
-        this.tombstoneEnabled = agentConfiguration.get(KAFKA_ACTION_STATE_TOMBSTONE_ENABLED);
+        this.tombstoneEnabled = agentConfiguration.get(KAFKA_TOMBSTONE_ENABLED);
         this.keyEncoder = Preconditions.checkNotNull(keyEncoder, "keyEncoder cannot be null");
         Preconditions.checkArgument(
                 cleanupCoordinator == null || !this.tombstoneEnabled,
@@ -169,9 +169,8 @@ public class KafkaActionStateStore implements ActionStateStore {
         this.actionStates = new ActionStateCache();
         this.latestStateOffsets = new HashMap<>();
         this.agentConfiguration = agentConfiguration;
-        this.tombstoneEnabled = agentConfiguration.get(KAFKA_ACTION_STATE_TOMBSTONE_ENABLED);
-        String cleanupControlTopic =
-                agentConfiguration.get(KAFKA_ACTION_STATE_CLEANUP_CONTROL_TOPIC);
+        this.tombstoneEnabled = agentConfiguration.get(KAFKA_TOMBSTONE_ENABLED);
+        String cleanupControlTopic = agentConfiguration.get(KAFKA_CLEANUP_CONTROL_TOPIC);
         Preconditions.checkArgument(
                 cleanupControlTopic == null || !cleanupControlTopic.trim().isEmpty(),
                 "Kafka action-state cleanup control topic must not be blank");
@@ -180,7 +179,7 @@ public class KafkaActionStateStore implements ActionStateStore {
                 "Per-key Kafka tombstones cannot be enabled with checkpoint-aligned cleanup");
         this.topic =
                 Preconditions.checkNotNull(
-                        agentConfiguration.get(KAFKA_ACTION_STATE_TOPIC),
+                        agentConfiguration.get(KAFKA_TOPIC),
                         "Kafka action state topic must be configured");
         // create the topic if not exists
         maybeCreateTopic();
@@ -503,7 +502,7 @@ public class KafkaActionStateStore implements ActionStateStore {
 
         // Send tombstones to Kafka so log compaction can reclaim storage; opt-in because
         // tombstones break replay when restoring a checkpoint/savepoint older than the prune
-        // (see KAFKA_ACTION_STATE_TOMBSTONE_ENABLED). Send failures surface asynchronously,
+        // (see KAFKA_TOMBSTONE_ENABLED). Send failures surface asynchronously,
         // so report them via callback; the records then persist until manual cleanup.
         if (tombstoneEnabled && producer != null && !keysToPrune.isEmpty()) {
             try {
@@ -668,6 +667,16 @@ public class KafkaActionStateStore implements ActionStateStore {
         return new KafkaTopicMetadata("test-topic-id:" + topic, partitions);
     }
 
+    static short dataTopicReplicationFactor(int value) {
+        Preconditions.checkArgument(
+                value == -1 || (value > 0 && value <= Short.MAX_VALUE),
+                "%s must be -1 or between 1 and %s, but was %s",
+                KAFKA_REPLICATION_FACTOR.getKey(),
+                Short.MAX_VALUE,
+                value);
+        return (short) value;
+    }
+
     private void maybeCreateTopic() {
         try (AdminClient adminClient = AdminClient.create(createCommonKafkaConfig())) {
             ListTopicsResult topics = adminClient.listTopics();
@@ -677,10 +686,9 @@ public class KafkaActionStateStore implements ActionStateStore {
                 NewTopic newTopic =
                         new NewTopic(
                                 topic,
-                                agentConfiguration.get(KAFKA_ACTION_STATE_TOPIC_NUM_PARTITIONS),
-                                agentConfiguration
-                                        .get(KAFKA_ACTION_STATE_TOPIC_REPLICATION_FACTOR)
-                                        .shortValue());
+                                agentConfiguration.get(KAFKA_NUM_PARTITIONS),
+                                dataTopicReplicationFactor(
+                                        agentConfiguration.get(KAFKA_REPLICATION_FACTOR)));
                 // Keep compaction, enable explicit prefix deletion, and disable Kafka's independent
                 // time- and size-based deletion so retained recovery points remain available.
                 newTopic.configs(

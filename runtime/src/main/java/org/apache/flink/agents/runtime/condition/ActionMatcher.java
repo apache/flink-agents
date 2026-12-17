@@ -19,7 +19,7 @@
 package org.apache.flink.agents.runtime.condition;
 
 import org.apache.flink.agents.api.Event;
-import org.apache.flink.agents.api.configuration.AgentConfigOptions;
+import org.apache.flink.agents.api.agents.AgentExecutionOptions;
 import org.apache.flink.agents.plan.AgentPlan;
 import org.apache.flink.agents.plan.actions.Action;
 import org.apache.flink.agents.plan.condition.TriggerCondition;
@@ -79,7 +79,7 @@ public final class ActionMatcher {
                 new ConditionEvaluator(
                         agentPlan
                                 .getConfig()
-                                .get(AgentConfigOptions.CONDITION_EVALUATION_FAILURE_STRATEGY));
+                                .get(AgentExecutionOptions.CONDITION_EVALUATION_FAILURE_STRATEGY));
     }
 
     /**

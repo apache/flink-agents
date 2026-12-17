@@ -28,14 +28,14 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 
-import static org.apache.flink.agents.api.configuration.AgentConfigOptions.FLUSS_ACTION_STATE_DATABASE;
-import static org.apache.flink.agents.api.configuration.AgentConfigOptions.FLUSS_ACTION_STATE_TABLE;
-import static org.apache.flink.agents.api.configuration.AgentConfigOptions.FLUSS_ACTION_STATE_TABLE_BUCKETS;
-import static org.apache.flink.agents.api.configuration.AgentConfigOptions.FLUSS_BOOTSTRAP_SERVERS;
-import static org.apache.flink.agents.api.configuration.AgentConfigOptions.FLUSS_SASL_MECHANISM;
-import static org.apache.flink.agents.api.configuration.AgentConfigOptions.FLUSS_SASL_PASSWORD;
-import static org.apache.flink.agents.api.configuration.AgentConfigOptions.FLUSS_SASL_USERNAME;
-import static org.apache.flink.agents.api.configuration.AgentConfigOptions.FLUSS_SECURITY_PROTOCOL;
+import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.FLUSS_BOOTSTRAP_SERVERS;
+import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.FLUSS_DATABASE;
+import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.FLUSS_NUM_BUCKETS;
+import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.FLUSS_SASL_MECHANISM;
+import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.FLUSS_SASL_PASSWORD;
+import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.FLUSS_SASL_USERNAME;
+import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.FLUSS_SECURITY_PROTOCOL;
+import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.FLUSS_TABLE;
 import static org.apache.flink.agents.runtime.actionstate.ActionStateTestUtils.createKeyEncoder;
 import static org.apache.flink.agents.runtime.utils.TestEvents.occurrence;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -173,9 +173,9 @@ public class FlussActionStateStoreSaslIntegrationTest {
                                 .getClientConfig("CLIENT")
                                 .get(ConfigOptions.BOOTSTRAP_SERVERS));
         config.set(FLUSS_BOOTSTRAP_SERVERS, bootstrapServers);
-        config.set(FLUSS_ACTION_STATE_DATABASE, TEST_DATABASE);
-        config.set(FLUSS_ACTION_STATE_TABLE, TEST_TABLE);
-        config.set(FLUSS_ACTION_STATE_TABLE_BUCKETS, 1);
+        config.set(FLUSS_DATABASE, TEST_DATABASE);
+        config.set(FLUSS_TABLE, TEST_TABLE);
+        config.set(FLUSS_NUM_BUCKETS, 1);
         config.set(FLUSS_SECURITY_PROTOCOL, "SASL");
         config.set(FLUSS_SASL_MECHANISM, "PLAIN");
         config.set(FLUSS_SASL_USERNAME, SASL_USERNAME);

@@ -47,7 +47,7 @@ agents_env = AgentsExecutionEnvironment.get_execution_environment(env)
 config = agents_env.get_config()
 
 # Set an option using its string key
-config.set_int("kafkaActionStateTopicNumPartitions", 128)
+config.set_int("action-state-store.kafka.num-partitions", 128)
 
 # Set framework-level configuration using a predefined ConfigOption class
 # This ensures type safety and better integration with the framework.
@@ -66,10 +66,10 @@ AgentsExecutionEnvironment agentsEnv = AgentsExecutionEnvironment.getExecutionEn
 Configuration config = agentsEnv.getConfig();
 
 // Set an option using its string key
-config.setInt("kafkaActionStateTopicNumPartitions", 128);  // Kafka topic partitions count
+config.setInt("action-state-store.kafka.num-partitions", 128);  // Kafka topic partitions count
 
 // Set the list of event listeners
-config.set(AgentConfigOptions.EVENT_LISTENERS, List.of(MyCustomListener.class.getName()));
+config.set(AgentExecutionOptions.EVENT_LISTENERS, List.of(MyCustomListener.class.getName()));
 
 // Set framework configuration using ConfigOption (predefined option class)
 config.set(AgentExecutionOptions.MODEL_MAX_RETRIES, 3);
@@ -171,9 +171,9 @@ for the agent-run begin event and custom Event listeners.
 | `trace-log.base-dir` | (none) | String | Directory for Trace Log files. A nonblank value selects `FILE`, overriding `trace-log.output-type`. When unset or blank, file output uses `${java.io.tmpdir}/flink-agents`. |
 | `trace-log.output-type` | `SLF4J` | LoggerType | Trace Log destination: `SLF4J` uses the Trace Log logger; `FILE` writes one file per operator subtask. See [Output]({{< ref "docs/operations/monitoring#output" >}}) for logging configuration and file locations. |
 | `trace-log.pretty-print` | false | boolean | Write multiline JSON when `true`, or compact single-line JSON when `false`. Applies to both output types. |
-| `trace-log.standard.max-array-elements` | 20 | int | Maximum elements retained in each attribute array at `STANDARD` level. `0` disables this limit. No effect at `VERBOSE`. |
-| `trace-log.standard.max-depth` | 5 | int | Nesting depth at which attribute objects are summarized at `STANDARD` level. `0` disables this limit. No effect at `VERBOSE`. |
-| `trace-log.standard.max-string-length` | 2000 | int | Maximum characters retained in each attribute string at `STANDARD` level. `0` disables this limit. No effect at `VERBOSE`. |
+| `trace-log.standard.max-array-elements` | 20 | int | Maximum elements retained in each attribute array at `STANDARD` level. A non-positive value disables this limit. No effect at `VERBOSE`. |
+| `trace-log.standard.max-depth` | 5 | int | Nesting depth at which attribute objects are summarized at `STANDARD` level. A non-positive value disables this limit. No effect at `VERBOSE`. |
+| `trace-log.standard.max-string-length` | 2000 | int | Maximum characters retained in each attribute string at `STANDARD` level. A non-positive value disables this limit. No effect at `VERBOSE`. |
 | `trace-log.targets` | `[{scope: EVENT_ONLY, level: STANDARD}]` | List of objects | Select Trace Log entities and their recording levels. Each target requires `scope` and may specify `level`; see [Trace log targets](#trace-log-targets). |
 
 #### Trace log targets
@@ -329,7 +329,7 @@ For consistency modes, setup examples, and recovery behavior, see
 
 | Key                          | Default          | Type    | Description                                                                              |
 |------------------------------|------------------|---------|------------------------------------------------------------------------------------------|
-| `actionStateStoreBackend` | (none) | String | Action State Store backend: `"kafka"` or `"fluss"` (case-insensitive). When unset, no external Action State Store is enabled. |
+| `action-state-store.backend` | (none) | String | Action State Store backend: `"kafka"` or `"fluss"` (case-insensitive). When unset, no external Action State Store is enabled. An unknown backend fails initialization. |
 
 #### Kafka-based Action State Store
 
@@ -345,12 +345,12 @@ for passing Kafka client SASL/SSL settings.
 
 | Key                                 | Default                  | Type    | Description                                                                 |
 |-------------------------------------|--------------------------|---------|-----------------------------------------------------------------------------|
-| `kafkaActionStateCleanupControlTopic` | (none) | String | Separate topic containing committed checkpoint-aligned cleanup boundaries. When configured, recovery rejects points requiring data below the boundary. Mutually exclusive with `kafkaActionStateTombstoneEnabled=true`. See [Checkpoint-aligned Kafka cleanup]({{< ref "docs/operations/consistency#checkpoint-aligned-kafka-cleanup" >}}) for prerequisites and procedure. |
-| `kafkaActionStateTombstoneEnabled` | false | Boolean | Write deletion markers for execution records covered by completed checkpoints. Enabling this may cause completed Actions to run again when restoring older checkpoints or savepoints. Mutually exclusive with `kafkaActionStateCleanupControlTopic`. See [Kafka retention and cleanup]({{< ref "docs/operations/consistency#kafka-retention-and-cleanup" >}}) for the recovery trade-off. |
-| `kafkaActionStateTopic` | (none) | String | Topic storing Action state. Required when `actionStateStoreBackend` is `kafka`. |
-| `kafkaActionStateTopicNumPartitions` | 64 | Integer | Number of partitions when creating the topic. Does not change an existing topic. |
-| `kafkaActionStateTopicReplicationFactor` | 1 | Integer | Replication factor when creating the topic. Does not change an existing topic. |
-| `kafkaBootstrapServers` | "localhost:9092" | String | Bootstrap servers for the Kafka Action State Store. |
+| `action-state-store.kafka.cleanup-control-topic` | (none) | String | Separate topic containing committed checkpoint-aligned cleanup boundaries. When configured, recovery rejects points requiring data below the boundary. Mutually exclusive with `action-state-store.kafka.tombstone-enabled=true`. See [Checkpoint-aligned Kafka cleanup]({{< ref "docs/operations/consistency#checkpoint-aligned-kafka-cleanup" >}}) for prerequisites and procedure. |
+| `action-state-store.kafka.tombstone-enabled` | false | Boolean | Write deletion markers for execution records covered by completed checkpoints. Enabling this may cause completed Actions to run again when restoring older checkpoints or savepoints. Mutually exclusive with `action-state-store.kafka.cleanup-control-topic`. See [Kafka retention and cleanup]({{< ref "docs/operations/consistency#kafka-retention-and-cleanup" >}}) for the recovery trade-off. |
+| `action-state-store.kafka.topic` | (none) | String | Topic storing Action state. Required when `action-state-store.backend` is `kafka`. |
+| `action-state-store.kafka.num-partitions` | 64 | Integer | Partition count for a new Kafka data topic. Use `-1` for the broker default or a positive integer. Does not change an existing topic. |
+| `action-state-store.kafka.replication-factor` | 1 | Integer | Replication factor for a new data topic. Use `-1` for the broker default or `1` to `32767`. Creating a cleanup control topic requires a positive value. Does not change an existing topic. |
+| `action-state-store.kafka.bootstrap-servers` | "localhost:9092" | String | Bootstrap servers for the Kafka Action State Store. |
 
 ##### Changes to an existing Kafka store
 
@@ -371,20 +371,20 @@ subtasks. Separate operators in the same job need separate tables.
 
 The store creates the configured database and append-only log table if they do not
 exist, and reuses an existing table. The bucket-count option applies only when
-creating a table. SASL options apply when `flussSecurityProtocol` is `SASL`; they
+creating a table. SASL options apply when `action-state-store.fluss.security-protocol` is `SASL`; they
 are ignored for `PLAINTEXT`.
 
 | Key                          | Default          | Type    | Description                                                                              |
 |------------------------------|------------------|---------|------------------------------------------------------------------------------------------|
-| `flussActionStateDatabase` | "flink_agents" | String | Database containing the Action State Store table. |
-| `flussActionStateTable` | (none) | String | Append-only log table storing Action state. Required when `actionStateStoreBackend` is `fluss`. |
-| `flussActionStateTableBuckets` | 64 | Integer | Number of buckets when creating the table. Does not change an existing table. |
-| `flussBootstrapServers` | "localhost:9123" | String | Bootstrap servers for the Fluss Action State Store. |
-| `flussSaslJaasConfig` | (none) | String | JAAS configuration for Fluss SASL authentication. Takes precedence over `flussSaslUsername` and `flussSaslPassword`. |
-| `flussSaslMechanism` | "PLAIN" | String | SASL mechanism used when `flussSecurityProtocol` is `SASL`. Use `PLAIN` for SASL/PLAIN authentication. |
-| `flussSaslPassword` | (none) | String | Password for SASL/PLAIN authentication. Set together with `flussSaslUsername` when `flussSaslJaasConfig` is unset. |
-| `flussSaslUsername` | (none) | String | Username for SASL/PLAIN authentication. Set together with `flussSaslPassword` when `flussSaslJaasConfig` is unset. |
-| `flussSecurityProtocol` | "PLAINTEXT" | String | Fluss client authentication protocol: `PLAINTEXT` (no authentication) or `SASL` (SASL/PLAIN authentication), case-insensitive. |
+| `action-state-store.fluss.database` | "flink_agents" | String | Database containing the Action State Store table. |
+| `action-state-store.fluss.table` | (none) | String | Append-only log table storing Action state. Required when `action-state-store.backend` is `fluss`. |
+| `action-state-store.fluss.num-buckets` | 64 | Integer | Positive number of buckets when creating the table. Does not change an existing table. |
+| `action-state-store.fluss.bootstrap-servers` | "localhost:9123" | String | Bootstrap servers for the Fluss Action State Store. |
+| `action-state-store.fluss.sasl.jaas-config` | (none) | String | JAAS configuration for Fluss SASL authentication. Takes precedence over `action-state-store.fluss.sasl.username` and `action-state-store.fluss.sasl.password`. |
+| `action-state-store.fluss.sasl.mechanism` | "PLAIN" | String | SASL mechanism used when `action-state-store.fluss.security-protocol` is `SASL`. Use `PLAIN` for SASL/PLAIN authentication. |
+| `action-state-store.fluss.sasl.password` | (none) | String | Password for SASL/PLAIN authentication. Set together with `action-state-store.fluss.sasl.username` when `action-state-store.fluss.sasl.jaas-config` is unset. |
+| `action-state-store.fluss.sasl.username` | (none) | String | Username for SASL/PLAIN authentication. Set together with `action-state-store.fluss.sasl.password` when `action-state-store.fluss.sasl.jaas-config` is unset. |
+| `action-state-store.fluss.security-protocol` | "PLAINTEXT" | String | Fluss client authentication protocol: `PLAINTEXT` (no authentication) or `SASL` (SASL/PLAIN authentication), case-insensitive. |
 
 ##### Changes to an existing Fluss store
 

@@ -53,7 +53,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.IntPredicate;
 
-import static org.apache.flink.agents.api.configuration.AgentConfigOptions.ACTION_STATE_STORE_BACKEND;
+import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.BACKEND;
 import static org.apache.flink.agents.runtime.actionstate.ActionStateStore.BackendType.FLUSS;
 import static org.apache.flink.agents.runtime.actionstate.ActionStateStore.BackendType.KAFKA;
 
@@ -113,9 +113,8 @@ class DurableExecutionManager implements ActionStatePersister, AutoCloseable {
      * Lazily creates a default {@link ActionStateStore} from configuration if none was
      * pre-injected.
      *
-     * <p>Only creates a store when this manager was constructed without one and the configuration
-     * selects a recognized backend. Otherwise this is a no-op, which leaves durable execution
-     * disabled.
+     * <p>Without a pre-injected store, an unset backend disables durable execution and an unknown
+     * backend fails initialization.
      *
      * @param config the agent configuration carrying the backend selection.
      * @param maxParallelism the operator maximum parallelism used for key-group assignment.
@@ -124,7 +123,7 @@ class DurableExecutionManager implements ActionStatePersister, AutoCloseable {
     void maybeInitActionStateStore(
             AgentConfiguration config, int maxParallelism, TypeSerializer<?> keySerializer) {
         if (actionStateStore == null) {
-            String backend = config.get(ACTION_STATE_STORE_BACKEND);
+            String backend = config.get(BACKEND);
             if (KAFKA.getType().equalsIgnoreCase(backend)) {
                 LOG.info("Using Kafka as backend of action state store.");
                 actionStateStore =
@@ -135,6 +134,9 @@ class DurableExecutionManager implements ActionStatePersister, AutoCloseable {
                 actionStateStore =
                         new FlussActionStateStore(
                                 config, new ActionStateKeyEncoder(maxParallelism, keySerializer));
+            } else if (backend != null) {
+                throw new IllegalArgumentException(
+                        BACKEND.getKey() + ": expected kafka or fluss, got " + backend);
             }
         }
     }

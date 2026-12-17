@@ -19,8 +19,9 @@ package org.apache.flink.agents.runtime.env;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.agents.AgentExecutionOptions;
-import org.apache.flink.agents.api.configuration.AgentConfigOptions;
+import org.apache.flink.agents.api.configuration.ActionStateStoreOptions;
 import org.apache.flink.agents.api.logger.TraceLogLevel;
+import org.apache.flink.agents.api.logger.TraceLogOptions;
 import org.apache.flink.agents.api.logger.TraceLogTarget;
 import org.apache.flink.agents.api.memory.ShortTermMemoryOptions;
 import org.apache.flink.agents.plan.AgentConfiguration;
@@ -54,6 +55,27 @@ class AgentConfigLoaderTest {
     private static final String FLINK_2_3 = "2.3.0";
 
     @TempDir private File tmpDir;
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, 1})
+    void loadsNestedActionStateOptionsAndValidatesBucketCount(int buckets) throws Exception {
+        Files.writeString(
+                new File(tmpDir, FLINK_CONF_FILENAME).toPath(),
+                "agent:\n  action-state-store:\n    backend: fluss\n    fluss:\n      table: orders\n      num-buckets: "
+                        + buckets
+                        + "\n");
+        AgentConfiguration config =
+                AgentConfigLoader.loadAgentConfiguration(tmpDir.getAbsolutePath());
+        assertThat(config.get(ActionStateStoreOptions.BACKEND)).isEqualTo("fluss");
+        assertThat(config.get(ActionStateStoreOptions.FLUSS_TABLE)).isEqualTo("orders");
+        if (buckets == 1) {
+            assertThat(config.get(ActionStateStoreOptions.FLUSS_NUM_BUCKETS)).isEqualTo(1);
+            return;
+        }
+        assertThatThrownBy(() -> config.get(ActionStateStoreOptions.FLUSS_NUM_BUCKETS))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("action-state-store.fluss.num-buckets");
+    }
 
     @ParameterizedTest
     @CsvSource({"1000,1000", "\"1000\",1000", "0,0", "\"0\",0", "-1000,-1000", "\"-1000\",-1000"})
@@ -227,9 +249,8 @@ class AgentConfigLoaderTest {
         AgentConfiguration conf = load(FLINK_1_20);
 
         assertThat(conf.getConfData()).containsEntry("trace-log.pretty-print", "true");
-        assertThat(conf.get(AgentConfigOptions.TRACE_LOG_OUTPUT_BASE_DIR))
-                .isEqualTo("/tmp/agent-traces");
-        assertThat(conf.get(AgentConfigOptions.TRACE_LOG_OUTPUT_PRETTY_PRINT)).isTrue();
+        assertThat(conf.get(TraceLogOptions.BASE_DIR)).isEqualTo("/tmp/agent-traces");
+        assertThat(conf.get(TraceLogOptions.PRETTY_PRINT)).isTrue();
     }
 
     @Test
@@ -254,21 +275,20 @@ class AgentConfigLoaderTest {
         AgentConfiguration config = load(FLINK_2_3);
         List<TraceLogTarget> expected =
                 List.of(TraceLogTarget.event("com.foo.*", TraceLogLevel.VERBOSE));
-        assertThat(config.get(AgentConfigOptions.TRACE_LOG_TARGETS)).isEqualTo(expected);
+        assertThat(config.get(TraceLogOptions.TARGETS)).isEqualTo(expected);
         ObjectMapper mapper = new ObjectMapper();
         AgentPlan restored =
                 mapper.readValue(
                         mapper.writeValueAsString(new AgentPlan(Map.of(), Map.of(), config)),
                         AgentPlan.class);
-        assertThat(restored.getConfig().get(AgentConfigOptions.TRACE_LOG_TARGETS))
-                .isEqualTo(expected);
+        assertThat(restored.getConfig().get(TraceLogOptions.TARGETS)).isEqualTo(expected);
     }
 
     @Test
     void testTypedTargetsAndYamlMatchThroughPlanJson() throws Exception {
         AgentConfiguration typed = new AgentConfiguration();
         typed.set(
-                AgentConfigOptions.TRACE_LOG_TARGETS,
+                TraceLogOptions.TARGETS,
                 List.of(
                         TraceLogTarget.events(TraceLogLevel.OFF),
                         TraceLogTarget.tools(TraceLogLevel.VERBOSE),
@@ -299,16 +319,16 @@ class AgentConfigLoaderTest {
                 mapper.readValue(
                         mapper.writeValueAsString(new AgentPlan(Map.of(), Map.of(), fromYaml)),
                         AgentPlan.class);
-        assertThat(fromYaml.get(AgentConfigOptions.TRACE_LOG_TARGETS))
-                .isEqualTo(typed.get(AgentConfigOptions.TRACE_LOG_TARGETS));
-        assertThat(restored.getConfig().get(AgentConfigOptions.TRACE_LOG_TARGETS))
-                .isEqualTo(typed.get(AgentConfigOptions.TRACE_LOG_TARGETS));
+        assertThat(fromYaml.get(TraceLogOptions.TARGETS))
+                .isEqualTo(typed.get(TraceLogOptions.TARGETS));
+        assertThat(restored.getConfig().get(TraceLogOptions.TARGETS))
+                .isEqualTo(typed.get(TraceLogOptions.TARGETS));
     }
 
     @Test
     void testYamlEmptyTargetsOverrideDefaults() throws IOException {
         writeConfigYaml("agent:", "  trace-log:", "    targets: []");
-        assertThat(load(FLINK_2_3).get(AgentConfigOptions.TRACE_LOG_TARGETS)).isEmpty();
+        assertThat(load(FLINK_2_3).get(TraceLogOptions.TARGETS)).isEmpty();
     }
 
     @Test
@@ -336,8 +356,7 @@ class AgentConfigLoaderTest {
             writeConfigYaml(flatFirst ? flat + nested : nested + flat);
 
             AgentConfiguration conf = load(flinkVersion);
-            assertThat(conf.get(AgentConfigOptions.TRACE_LOG_OUTPUT_PRETTY_PRINT))
-                    .isEqualTo(flatFirst);
+            assertThat(conf.get(TraceLogOptions.PRETTY_PRINT)).isEqualTo(flatFirst);
             assertThat(conf.getConfData())
                     .containsEntry("job-identifier", "demo")
                     .containsEntry("model.max-retries", 3);
@@ -357,8 +376,7 @@ class AgentConfigLoaderTest {
         String nested = "  trace-log:\n    pretty-print: true\n";
         writeConfigYaml("agent:\n" + (flatFirst ? flat + nested : nested + flat));
 
-        assertThat(load(flinkVersion).get(AgentConfigOptions.TRACE_LOG_OUTPUT_PRETTY_PRINT))
-                .isEqualTo(flatFirst);
+        assertThat(load(flinkVersion).get(TraceLogOptions.PRETTY_PRINT)).isEqualTo(flatFirst);
         assertThat(
                         GlobalConfiguration.loadConfiguration(tmpDir.getAbsolutePath())
                                 .toMap()

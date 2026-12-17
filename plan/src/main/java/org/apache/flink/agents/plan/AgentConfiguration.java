@@ -17,11 +17,11 @@
  */
 package org.apache.flink.agents.plan;
 
-import org.apache.flink.agents.api.configuration.AgentConfigOptions;
 import org.apache.flink.agents.api.configuration.ConfigOption;
 import org.apache.flink.agents.api.configuration.Configuration;
 import org.apache.flink.agents.api.configuration.ConfigurationValueConverter;
 import org.apache.flink.agents.api.configuration.DurationUtils;
+import org.apache.flink.agents.api.logger.TraceLogOptions;
 import org.apache.flink.agents.api.logger.TraceLogTarget;
 import org.apache.flink.configuration.ConfigurationUtils;
 
@@ -52,7 +52,7 @@ public class AgentConfiguration implements Configuration {
         for (Map.Entry<String, Object> entry : confData.entrySet()) {
             this.confData.put(entry.getKey(), normalizeDurationValue(entry.getValue()));
         }
-        String targetsKey = AgentConfigOptions.TRACE_LOG_TARGETS.getKey();
+        String targetsKey = TraceLogOptions.TARGETS.getKey();
         if (this.confData.containsKey(targetsKey)) {
             this.confData.put(targetsKey, traceLogTargetConfig(this.confData.get(targetsKey)));
         }
@@ -94,7 +94,7 @@ public class AgentConfiguration implements Configuration {
 
     @Override
     public <T> void set(ConfigOption<T> option, T value) {
-        if (AgentConfigOptions.TRACE_LOG_TARGETS.equals(option)) {
+        if (TraceLogOptions.TARGETS.equals(option)) {
             confData.put(option.getKey(), traceLogTargetConfig(value));
             return;
         }
@@ -167,7 +167,7 @@ public class AgentConfiguration implements Configuration {
     @SuppressWarnings("unchecked")
     @Nullable
     private <T> T readValue(ConfigOption<T> option) {
-        if (AgentConfigOptions.TRACE_LOG_TARGETS.equals(option)) {
+        if (TraceLogOptions.TARGETS.equals(option)) {
             return (T)
                     TraceLogTarget.parseTargets(
                             confData.getOrDefault(option.getKey(), option.getDefaultValue()));

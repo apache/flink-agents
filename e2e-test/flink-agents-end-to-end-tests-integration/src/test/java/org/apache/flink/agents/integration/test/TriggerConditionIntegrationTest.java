@@ -19,8 +19,8 @@ package org.apache.flink.agents.integration.test;
 
 import org.apache.flink.agents.api.AgentsExecutionEnvironment;
 import org.apache.flink.agents.api.agents.Agent;
-import org.apache.flink.agents.api.configuration.AgentConfigOptions;
-import org.apache.flink.agents.api.configuration.AgentConfigOptions.ConditionEvaluationFailureStrategy;
+import org.apache.flink.agents.api.agents.AgentExecutionOptions;
+import org.apache.flink.agents.api.agents.AgentExecutionOptions.ConditionEvaluationFailureStrategy;
 import org.apache.flink.agents.integration.test.TriggerConditionIntegrationAgent.ConditionInput;
 import org.apache.flink.agents.integration.test.TriggerConditionIntegrationAgent.PojoMapParityAgent;
 import org.apache.flink.agents.integration.test.TriggerConditionIntegrationAgent.ScalarListPayloadAgent;
@@ -62,7 +62,7 @@ public class TriggerConditionIntegrationTest {
         agentsEnv
                 .getConfig()
                 .set(
-                        AgentConfigOptions.CONDITION_EVALUATION_FAILURE_STRATEGY,
+                        AgentExecutionOptions.CONDITION_EVALUATION_FAILURE_STRATEGY,
                         ConditionEvaluationFailureStrategy.FAIL);
 
         DataStream<Object> outputStream =
@@ -134,7 +134,7 @@ public class TriggerConditionIntegrationTest {
         agentsEnv
                 .getConfig()
                 .set(
-                        AgentConfigOptions.CONDITION_EVALUATION_FAILURE_STRATEGY,
+                        AgentExecutionOptions.CONDITION_EVALUATION_FAILURE_STRATEGY,
                         ConditionEvaluationFailureStrategy.FAIL);
         agentsEnv.loadYaml(yamlFixture("trigger_condition_agent.yaml"));
 
@@ -176,7 +176,7 @@ public class TriggerConditionIntegrationTest {
         agentsEnv
                 .getConfig()
                 .set(
-                        AgentConfigOptions.CONDITION_EVALUATION_FAILURE_STRATEGY,
+                        AgentExecutionOptions.CONDITION_EVALUATION_FAILURE_STRATEGY,
                         ConditionEvaluationFailureStrategy.FAIL);
 
         DataStream<Object> outputStream =

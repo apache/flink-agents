@@ -33,7 +33,6 @@ import org.apache.flink.agents.api.chat.messages.ToolCallBlock;
 import org.apache.flink.agents.api.chat.model.BaseChatModelSetup;
 import org.apache.flink.agents.api.chat.model.routing.ModelRouter;
 import org.apache.flink.agents.api.chat.model.routing.Strategies;
-import org.apache.flink.agents.api.configuration.AgentConfigOptions;
 import org.apache.flink.agents.api.context.DurableCallable;
 import org.apache.flink.agents.api.context.DurableFuture;
 import org.apache.flink.agents.api.context.RunnerContext;
@@ -42,6 +41,7 @@ import org.apache.flink.agents.api.event.ChatResponseEvent;
 import org.apache.flink.agents.api.event.ToolRequestEvent;
 import org.apache.flink.agents.api.event.ToolResponseEvent;
 import org.apache.flink.agents.api.logger.LoggerType;
+import org.apache.flink.agents.api.logger.TraceLogOptions;
 import org.apache.flink.agents.api.logger.TraceLogTarget;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
@@ -295,9 +295,9 @@ public class ChatCallTest {
     @Test
     void fullChatToolChatLoopWithAsyncModelAndToolExecution(@TempDir Path logDir) throws Exception {
         AgentPlan plan = plan();
-        plan.getConfig().set(AgentConfigOptions.TRACE_LOG_OUTPUT_TYPE, LoggerType.FILE);
-        plan.getConfig().set(AgentConfigOptions.TRACE_LOG_OUTPUT_BASE_DIR, logDir.toString());
-        plan.getConfig().set(AgentConfigOptions.TRACE_LOG_TARGETS, List.of(TraceLogTarget.all()));
+        plan.getConfig().set(TraceLogOptions.OUTPUT_TYPE, LoggerType.FILE);
+        plan.getConfig().set(TraceLogOptions.BASE_DIR, logDir.toString());
+        plan.getConfig().set(TraceLogOptions.TARGETS, List.of(TraceLogTarget.all()));
         assertThat(run(plan, "tool")).containsExactly("answer:tool");
         assertThat(MODEL_CALLS.get()).isEqualTo(2);
         assertThat(TOOL_CALLS.get()).isEqualTo(1);

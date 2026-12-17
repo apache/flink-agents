@@ -49,7 +49,7 @@ import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.List;
 
-import static org.apache.flink.agents.api.configuration.AgentConfigOptions.EVENT_LISTENERS;
+import static org.apache.flink.agents.api.agents.AgentExecutionOptions.EVENT_LISTENERS;
 import static org.apache.flink.util.Preconditions.checkState;
 
 /**

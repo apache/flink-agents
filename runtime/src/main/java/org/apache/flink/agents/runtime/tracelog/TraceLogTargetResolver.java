@@ -18,8 +18,8 @@
 
 package org.apache.flink.agents.runtime.tracelog;
 
-import org.apache.flink.agents.api.configuration.AgentConfigOptions;
 import org.apache.flink.agents.api.logger.TraceLogLevel;
+import org.apache.flink.agents.api.logger.TraceLogOptions;
 import org.apache.flink.agents.api.logger.TraceLogScope;
 import org.apache.flink.agents.api.logger.TraceLogTarget;
 import org.apache.flink.agents.api.trace.TraceContext;
@@ -50,13 +50,12 @@ final class TraceLogTargetResolver {
     TraceLogTargetResolver(@Nullable Map<String, Object> confData) {
         Map<String, Object> data = confData == null ? Collections.emptyMap() : confData;
         rejectLegacySettings(data);
-        String targetsKey = AgentConfigOptions.TRACE_LOG_TARGETS.getKey();
+        String targetsKey = TraceLogOptions.TARGETS.getKey();
         if (data.keySet().stream().anyMatch(key -> key.startsWith(targetsKey + "."))) {
             throw invalidTargets("must be a list of targets, not a nested object");
         }
         Object configuredTargets =
-                data.getOrDefault(
-                        targetsKey, AgentConfigOptions.TRACE_LOG_TARGETS.getDefaultValue());
+                data.getOrDefault(targetsKey, TraceLogOptions.TARGETS.getDefaultValue());
         Map<Object, Target> selectors = new LinkedHashMap<>();
         for (TraceLogTarget configuredTarget : TraceLogTarget.parseTargets(configuredTargets)) {
             Target target = fromConfiguredTarget(configuredTarget);

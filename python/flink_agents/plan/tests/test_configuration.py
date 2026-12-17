@@ -23,9 +23,9 @@ import pytest
 
 from flink_agents.api.configuration import AllowedValues, ConfigOption, NumericRange
 from flink_agents.api.core_options import (
-    AgentConfigOptions,
     AgentExecutionOptions,
     LoggerType,
+    TraceLogOptions,
 )
 from flink_agents.api.duration import is_positive
 from flink_agents.api.memory.short_term_memory import ShortTermMemoryOptions
@@ -245,28 +245,28 @@ def test_get_with_null_and_default() -> None:
 def test_trace_log_output_type_rejects_invalid_values(value: object) -> None:
     config = AgentConfiguration({"trace-log.output-type": value})
     with pytest.raises(ValueError, match="Invalid value for trace-log.output-type"):
-        config.get(AgentConfigOptions.TRACE_LOG_OUTPUT_TYPE)
+        config.get(TraceLogOptions.OUTPUT_TYPE)
 
 
 def test_trace_log_defaults_and_empty_targets_survive_json() -> None:
     config = AgentConfiguration()
-    assert config.get(AgentConfigOptions.TRACE_LOG_TARGETS) == [
+    assert config.get(TraceLogOptions.TARGETS) == [
         TraceLogTarget.events(TraceLogLevel.STANDARD)
     ]
-    assert config.get(AgentConfigOptions.TRACE_LOG_OUTPUT_TYPE) is LoggerType.SLF4J
+    assert config.get(TraceLogOptions.OUTPUT_TYPE) is LoggerType.SLF4J
 
-    config.set(AgentConfigOptions.TRACE_LOG_TARGETS, [])
-    config.set(AgentConfigOptions.TRACE_LOG_OUTPUT_TYPE, LoggerType.FILE)
+    config.set(TraceLogOptions.TARGETS, [])
+    config.set(TraceLogOptions.OUTPUT_TYPE, LoggerType.FILE)
     restored = AgentConfiguration.model_validate_json(config.model_dump_json())
-    assert restored.get(AgentConfigOptions.TRACE_LOG_TARGETS) == []
-    assert restored.get(AgentConfigOptions.TRACE_LOG_OUTPUT_TYPE) is LoggerType.FILE
+    assert restored.get(TraceLogOptions.TARGETS) == []
+    assert restored.get(TraceLogOptions.OUTPUT_TYPE) is LoggerType.FILE
 
 
 @pytest.mark.parametrize(
     "category", ["event", "action", "tool", "llm", "parser", "subagent"]
 )
 def test_shorthand_matches_generic_scope_and_wildcard(category: str) -> None:
-    option = AgentConfigOptions.TRACE_LOG_TARGETS
+    option = TraceLogOptions.TARGETS
     for name in ("named", "com.foo.*", "*"):
         config = AgentConfiguration({option.get_key(): [{"scope": {category: name}}]})
         expected = TraceLogTarget.entity(category, None if name == "*" else name)
@@ -277,7 +277,7 @@ def test_shorthand_matches_generic_scope_and_wildcard(category: str) -> None:
 
 
 def test_trace_log_targets_preserve_omitted_level_and_custom_categories() -> None:
-    option = AgentConfigOptions.TRACE_LOG_TARGETS
+    option = TraceLogOptions.TARGETS
     config = AgentConfiguration()
     config.set(
         option,
@@ -300,7 +300,7 @@ def test_trace_log_targets_preserve_omitted_level_and_custom_categories() -> Non
 
 
 def test_trace_log_maps_accept_enums_case_insensitive_presets_and_null_level() -> None:
-    option = AgentConfigOptions.TRACE_LOG_TARGETS
+    option = TraceLogOptions.TARGETS
     config = AgentConfiguration(
         {
             option.get_key(): [
@@ -323,7 +323,7 @@ def test_trace_log_maps_accept_enums_case_insensitive_presets_and_null_level() -
 
 
 def test_trace_log_duplicate_aliases_preserve_levels_for_runtime_resolution() -> None:
-    option = AgentConfigOptions.TRACE_LOG_TARGETS
+    option = TraceLogOptions.TARGETS
     config = AgentConfiguration()
     config.set(
         option,
@@ -361,7 +361,7 @@ def test_trace_log_duplicate_aliases_preserve_levels_for_runtime_resolution() ->
     ],
 )
 def test_trace_log_targets_reject_malformed_configuration(targets) -> None:
-    option = AgentConfigOptions.TRACE_LOG_TARGETS
+    option = TraceLogOptions.TARGETS
     with pytest.raises(ValueError, match="Invalid trace-log.targets"):
         AgentConfiguration().set(option, targets)
     with pytest.raises(ValueError, match="Invalid trace-log.targets"):
@@ -373,7 +373,7 @@ def test_trace_log_targets_reject_malformed_configuration(targets) -> None:
 
 
 def test_trace_log_typed_constructor_input_is_json_native() -> None:
-    option = AgentConfigOptions.TRACE_LOG_TARGETS
+    option = TraceLogOptions.TARGETS
     config = AgentConfiguration({option.get_key(): [TraceLogTarget.tool("search")]})
     restored = AgentConfiguration.model_validate_json(config.model_dump_json())
     assert restored.get(option) == [TraceLogTarget.tool("search")]
@@ -469,7 +469,7 @@ def test_duration_options_keep_microseconds_on_read_and_write() -> None:
 def test_trace_log_target_error_identifies_list_entry() -> None:
     with pytest.raises(ValueError, match="trace-log.targets: target 1: unknown field"):
         AgentConfiguration().set(
-            AgentConfigOptions.TRACE_LOG_TARGETS,
+            TraceLogOptions.TARGETS,
             [TraceLogTarget.all(), {"scope": {"unknown": "search"}}],
         )
 

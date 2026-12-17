@@ -41,11 +41,12 @@ from flink_agents.api.configuration import (
     NumericRange,
 )
 from flink_agents.api.core_options import (
-    AgentConfigOptions,
+    ActionStateStoreOptions,
     AgentExecutionOptions,
     MemoryEventOptions,
     ReActLoopBudgetOptions,
     TraceLogLevel,
+    TraceLogOptions,
     TraceLogScope,
 )
 from flink_agents.api.memory.long_term_memory import LongTermMemoryOptions
@@ -190,7 +191,7 @@ def assert_python_option_matches_java(
     )
 
     python_default = python_option.get_default_value()
-    if python_option.get_key() == AgentConfigOptions.TRACE_LOG_TARGETS.get_key():
+    if python_option.get_key() == TraceLogOptions.TARGETS.get_key():
         python_default = _serialize_targets(python_default)
     java_default = normalize_java_default(
         java_option.getDefaultValue(),
@@ -581,8 +582,13 @@ def main() -> None:
 
     jvm = get_gateway().jvm
     class_loader = jvm.java.lang.Thread.currentThread().getContextClassLoader()
-    java_agent_config_options = class_loader.loadClass(
-        "org.apache.flink.agents.api.configuration.AgentConfigOptions"
+    java_action_state_options = class_loader.loadClass(
+        "org.apache.flink.agents.api.configuration.ActionStateStoreOptions"
+    )
+    assert_options_class_matches_java(
+        TraceLogOptions,
+        class_loader.loadClass("org.apache.flink.agents.api.logger.TraceLogOptions"),
+        jvm,
     )
     java_agent_execution_options = class_loader.loadClass(
         "org.apache.flink.agents.api.agents.AgentExecutionOptions"
@@ -595,7 +601,7 @@ def main() -> None:
     )
 
     assert_options_class_matches_java(
-        AgentConfigOptions, java_agent_config_options, jvm
+        ActionStateStoreOptions, java_action_state_options, jvm
     )
     assert_options_class_matches_java(
         AgentExecutionOptions, java_agent_execution_options, jvm
