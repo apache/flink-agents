@@ -68,7 +68,7 @@ Two more when the change reaches further:
   the last installed jar.
 - A new or changed config option: `mvn --batch-mode package -pl api -DskipTests`,
   then from `python/`, `uv run --no-sync python
-  flink_agents/plan/tests/compatibility/check_java_python_config_options_parity.py`.
+  flink_agents/api/tests/compatibility/check_java_python_config_options_parity.py`.
   It loads the Java class out of `api/target/`, so an absent or stale jar is
   exactly what it reads.
 

@@ -254,7 +254,6 @@ jobs:
           name: python-jars-${{ matrix.java-version }}
           path: |
             api/target/flink-agents-api-*.jar
-            integrations/chat-models/ollama/target/flink-agents-*.jar
             dist/common/target/flink-agents-dist-common-*.jar
             dist/flink-*/target/*-thin.jar
             e2e-test/flink-agents-end-to-end-tests-agent-plan-compatibility/target/flink-agents-*.jar
