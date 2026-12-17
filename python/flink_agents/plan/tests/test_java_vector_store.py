@@ -45,6 +45,20 @@ def test_no_model_skips_lookup(arguments: dict) -> None:
     resource.open.assert_not_called()
 
 
+def test_default_collection_comes_from_the_java_store() -> None:
+    resource = Mock()
+    resource.getDefaultCollection.return_value = "articles"
+    store = _store_without_model(resource, index="backup")
+
+    assert store.default_collection == "articles"
+    with pytest.raises(AttributeError):
+        store.default_collection = "other"
+
+
+def test_store_without_collection_management_has_no_default() -> None:
+    assert _store_without_model(Mock(spec=[])).default_collection is None
+
+
 def test_ids_override_filters_and_limit() -> None:
     resource = Mock()
     resource.get.return_value = []

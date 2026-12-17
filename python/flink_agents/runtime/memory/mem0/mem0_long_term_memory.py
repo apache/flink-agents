@@ -319,7 +319,7 @@ class Mem0LongTermMemory(InternalBaseLongTermMemory):
             ),
             vector_store=VectorStoreConfig(
                 provider=_PROVIDER_NAME,
-                config={"vector_store": vector_store, "collection_name": collection},
+                config={"vector_store": vector_store, "memory_collection": collection},
             ),
         )
 

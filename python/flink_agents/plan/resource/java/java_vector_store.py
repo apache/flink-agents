@@ -57,6 +57,13 @@ class JavaVectorStore(CollectionManageableVectorStore):
 
     @property
     @override
+    def default_collection(self) -> str | None:
+        # Java stores without collection management have no such accessor.
+        getter = getattr(self._j_resource, "getDefaultCollection", None)
+        return getter() if getter is not None else None
+
+    @property
+    @override
     def store_kwargs(self) -> Dict[str, Any]:
         return {}
 

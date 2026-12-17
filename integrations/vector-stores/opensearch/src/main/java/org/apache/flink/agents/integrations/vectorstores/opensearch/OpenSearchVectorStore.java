@@ -262,6 +262,11 @@ public class OpenSearchVectorStore extends BaseVectorStore
     // ---- BaseVectorStore ----
 
     @Override
+    public @Nullable String getDefaultCollection() {
+        return index;
+    }
+
+    @Override
     public Map<String, Object> getStoreKwargs() {
         Map<String, Object> m = new HashMap<>();
         m.put("index", index);

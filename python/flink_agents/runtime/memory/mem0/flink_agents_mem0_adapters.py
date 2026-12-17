@@ -197,12 +197,12 @@ class FlinkAgentsMem0VectorStore(VectorStoreBase):
     def __init__(
         self,
         vector_store: CollectionManageableVectorStore,
-        collection_name: str,
+        memory_collection: str,
         **_: Any,
     ) -> None:
         """Use the collection assigned to long-term memory."""
         self._vs = vector_store
-        self._col = collection_name
+        self._col = memory_collection
         self._vs.create_collection_if_not_exists(self._col)
 
     def create_col(
@@ -366,13 +366,18 @@ class FlinkAgentsProviderConfig(BaseModel):
     """Pass the live store and the memory collection through Mem0's factory."""
 
     vector_store: Any
-    collection_name: str
+    memory_collection: str
+
+    @property
+    def collection_name(self) -> str:
+        """Keep the LTM target when Mem0 overrides collection_name for telemetry."""
+        return self.memory_collection
 
     def model_dump(self, **_: Any) -> Dict[str, Any]:
         """Keep the live vector store intact when Mem0 builds its adapter."""
         return {
             "vector_store": self.vector_store,
-            "collection_name": self.collection_name,
+            "memory_collection": self.memory_collection,
         }
 
 

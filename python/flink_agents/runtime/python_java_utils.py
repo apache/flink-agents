@@ -57,6 +57,8 @@ from flink_agents.api.rerank_models.rerank_model import (
 from flink_agents.api.resource import Resource, ResourceType, get_resource_class
 from flink_agents.api.tools.tool import Tool, ToolMetadata
 from flink_agents.api.vector_stores.vector_store import (
+    BaseVectorStore,
+    CollectionManageableVectorStore,
     Document,
     VectorStoreQuery,
     VectorStoreQueryMode,
@@ -178,6 +180,13 @@ def create_resource(
 def get_model_name(model_setup: Any) -> str:
     """Return the model name resolved by a Python setup."""
     return model_setup.model
+
+
+def get_default_collection(store: BaseVectorStore) -> str | None:
+    """Return the Python store's default collection to the Java bridge."""
+    if isinstance(store, CollectionManageableVectorStore):
+        return store.default_collection
+    return None
 
 
 def get_tool_names(model_setup: Any) -> list[str]:

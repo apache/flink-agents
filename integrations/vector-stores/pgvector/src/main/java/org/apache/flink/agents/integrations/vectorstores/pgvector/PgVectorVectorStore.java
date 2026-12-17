@@ -365,6 +365,11 @@ public class PgVectorVectorStore extends BaseVectorStore
         this.dataSource = null;
     }
 
+    @Override
+    public String getDefaultCollection() {
+        return defaultCollection;
+    }
+
     /**
      * Returns default store-level arguments collected from the descriptor. Credentials are not
      * included.

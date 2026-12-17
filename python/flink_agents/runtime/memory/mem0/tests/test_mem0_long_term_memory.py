@@ -220,6 +220,25 @@ def test_mem0_reset_preserves_retrieval_documents(
     assert driver.list_cols() == [collection or "flink_agents_mem0_ltm"]
 
 
+def test_telemetry_does_not_create_a_separate_collection(monkeypatch) -> None:
+    from mem0.memory import main
+
+    monkeypatch.setattr(main, "MEM0_TELEMETRY", True)
+    monkeypatch.setattr(main, "capture_event", MagicMock())
+    store = create_autospec(CollectionManageableVectorStore, instance=True)
+    ctx = _context_for_store(store)
+    ctx.config.set(LongTermMemoryOptions.Mem0.COLLECTION, "agent_memory")
+    memory = _init_long_term_memory(ctx, "job")
+    memory.switch_context("key", observation_id="test")
+
+    calls = store.create_collection_if_not_exists.call_args_list
+    assert {call.args[0] for call in calls} == {"agent_memory"}
+    config = memory._mem0_instance.config.vector_store.config
+    assert config.collection_name == "agent_memory"
+    with pytest.raises(AttributeError):
+        config.collection_name = "other"
+
+
 def test_mem0_rejects_blank_collection() -> None:
     store = create_autospec(CollectionManageableVectorStore, instance=True)
     ctx = _context_for_store(store)
