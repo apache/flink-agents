@@ -54,6 +54,7 @@ input and tool calling.
 | [OpenAI Chat Completions](#multimodal-input), [Azure OpenAI](#azure-openai), [vLLM](#vllm) | Java, Python | User messages: images by URL or Base64; WAV/MP3 audio and documents by Base64. See the conversion and model restrictions below. |
 | [OpenAI Responses](#responses-api) | Java | User messages: images by URL or Base64; documents by URL or Base64. No audio or video. |
 | [Anthropic](#anthropic) | Java, Python | User messages: JPEG/PNG/GIF/WebP images and PDF documents by URL or Base64; plain-text documents by Base64. |
+| [LiteLLM Router](#litellm-router) | Python | Text only. |
 | [Ollama](#ollama) | Java, Python | User messages: Base64 images, sent separately from text; requires a vision model. |
 | [Gemini](#gemini) | Java | User messages: images, audio, video and documents by URL or Base64. |
 | [Amazon Bedrock](#amazon-bedrock) | Java | User messages: images, documents, video and audio by Base64 or `s3://` URI, in the Converse formats listed below. |
@@ -79,6 +80,7 @@ request is sent.
 | [OpenAI Chat Completions](#multimodal-input), [Azure OpenAI](#azure-openai), [vLLM](#vllm) | Not supported |
 | [OpenAI Responses](#responses-api) | Images and documents by URL or Base64. No audio or video. |
 | [Anthropic](#anthropic) | JPEG/PNG/GIF/WebP images and PDF documents by URL or Base64; plain-text documents by Base64. |
+| [LiteLLM Router](#litellm-router) | Not supported |
 | [Ollama](#ollama) | Not supported |
 | [Gemini](#gemini) | PNG/JPEG/WebP images and PDF or plain-text documents by URL or Base64. No audio or video. |
 | [Amazon Bedrock](#amazon-bedrock) | Not supported |
@@ -810,6 +812,116 @@ Visit the [Gemini models documentation](https://ai.google.dev/gemini-api/docs/mo
 {{< hint warning >}}
 Model availability and names may differ between the Gemini Developer API and Vertex AI. Always check the official Gemini documentation before implementing in production.
 {{< /hint >}}
+
+### LiteLLM Router {#litellm-router}
+
+Install `flink-agents[litellm]` in the Python job environment. The [LiteLLM Router SDK](https://docs.litellm.ai/docs/routing) runs inside the worker. An agent can call a setup directly or use a Flink [model router]({{< ref "docs/development/calling-llms/model_routing" >}}) to select it. The setup keeps its prompt, tools and skills while LiteLLM chooses a backend.
+
+#### Bailian primary and backup
+
+Set `DASHSCOPE_API_KEY` in the worker environment. Choose the [DashScope API base](https://docs.litellm.ai/docs/providers/dashscope) for your region. This example uses the international endpoint. Register both descriptors on your agent and send chat requests to `assistant`.
+
+```python
+from flink_agents.api.resource import ResourceDescriptor, ResourceName, ResourceType
+
+def register_models(agent):
+    base = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
+    agent.add_resource(
+        "pool",
+        ResourceType.CHAT_MODEL_CONNECTION,
+        ResourceDescriptor(
+            clazz=ResourceName.ChatModel.LITELLM_ROUTER_CONNECTION,
+            model_list=[
+                {"model_name": "primary", "litellm_params": {
+                    "model": "dashscope/qwen-plus", "api_base": base}},
+                {"model_name": "backup", "litellm_params": {
+                    "model": "dashscope/qwen-turbo", "api_base": base}},
+            ],
+            router_kwargs={
+                "routing_strategy": "simple-shuffle",
+                "num_retries": 1,
+                "timeout": 30,
+                "fallbacks": [{"primary": ["backup"]}],
+            },
+        ),
+    )
+    agent.add_resource(
+        "assistant",
+        ResourceType.CHAT_MODEL,
+        ResourceDescriptor(
+            clazz=ResourceName.ChatModel.LITELLM_ROUTER_SETUP,
+            connection="pool",
+            model="primary",
+            additional_kwargs={"temperature": 0.2},
+        ),
+    )
+```
+
+The equivalent YAML uses the `litellm_router` alias for both resources.
+
+```yaml
+agents:
+  - name: support
+    chat_model_connections:
+      - name: pool
+        clazz: litellm_router
+        model_list:
+          - model_name: primary
+            litellm_params:
+              model: dashscope/qwen-plus
+              api_base: https://dashscope-intl.aliyuncs.com/compatible-mode/v1
+          - model_name: backup
+            litellm_params:
+              model: dashscope/qwen-turbo
+              api_base: https://dashscope-intl.aliyuncs.com/compatible-mode/v1
+        router_kwargs:
+          routing_strategy: simple-shuffle
+          num_retries: 1
+          timeout: 30
+          fallbacks:
+            - primary: [backup]
+    chat_model_setups:
+      - name: assistant
+        clazz: litellm_router
+        connection: pool
+        model: primary
+        additional_kwargs:
+          temperature: 0.2
+```
+
+#### Choosing deployments
+
+Give multiple entries in `model_list` the same `model_name` to balance requests within a group. Use distinct names for cross-model fallback. The setup's `model` selects the initial group. The result records the requested group in `metadata["model_group"]` and the model reported by LiteLLM in `model`.
+
+The connection accepts JSON-compatible Router constructor settings in `router_kwargs`. Keep `model_list` at the top level. Supported synchronous strategies are `simple-shuffle` (default), `least-busy`, `latency-based-routing` and `usage-based-routing`. Pass strategy options in `router_kwargs.routing_strategy_args`. Flink's asynchronous chat execution runs the same synchronous SDK call on a worker thread.
+
+For a custom strategy, omit both built-in strategy settings. Put this class in an importable module such as `my_app.routing` on each worker. This example always selects a fixed deployment within the requested group, so it is useful for testing but ignores deployment health.
+
+```python
+from litellm.router import CustomRoutingStrategyBase
+
+class FixedDeployment(CustomRoutingStrategyBase):
+    def __init__(self, router, index):
+        self.router = router
+        self.index = index
+
+    def get_available_deployment(self, model, **kwargs):
+        return self.router.registry().deployments(model)[self.index]
+```
+
+Set `custom_strategy_class="my_app.routing.FixedDeployment"` and `custom_strategy_args={"index": 0}` on the connection. The connection supplies the Router at runtime. Only the class path and arguments travel in the job plan.
+
+#### Execution and recovery
+
+Each resolved connection owns a Router shared by its setups. Calls can overlap, so custom strategies must tolerate concurrent requests. Closing the connection retires the Router. A restarted worker builds a fresh Router from the descriptor. For shared cooldowns and usage tracking, configure the SDK's Redis settings such as `redis_host` and `redis_port` in `router_kwargs` and use consistent deployment IDs across workers. Local routing counters are outside Flink checkpoints. Shared counters do not guarantee a strict global quota.
+
+LiteLLM handles timeouts, retries and fallback inside a durable call. The connection defaults `num_retries` to zero. Flink's `max-retries` can repeat the entire call after the Router exhausts its options. With one retry at each layer, one unavailable deployment can receive four requests. Flink retry metrics count the outer retries. A recorded result replays without another provider request. A failure before recording can repeat the request.
+
+Use `additional_kwargs` for generation settings. Per-call values take precedence. Text and function calls are supported. Streaming and media are unsupported. Flink executes tools and sends their results back to the same setup. Each backend in the pool must support the tools you bind.
+
+For structured output, `AUTO` and `PROMPT` use prompt instructions because backend capabilities may differ. In Python, `NATIVE` sends a Pydantic JSON schema to the selected backend and its fallbacks. Choose compatible backends and leave parameter dropping disabled. A rejected schema can trigger fallback. If all backends reject it, the model call fails.
+
+Java jobs can reference the Python implementations through `PythonResourceDescriptor` and `ResourceName.ChatModel.Python.LITELLM_ROUTER_CONNECTION` and `LITELLM_ROUTER_SETUP`. Install the Python extra on the TaskManagers and set `type: python` for these YAML resources. The Java-to-Python setup bridge supports prompt-based structured output. It cannot pass an explicit native schema or a nonempty per-call tool list. Bind tools on the setup.
 
 ### Ollama
 
