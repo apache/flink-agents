@@ -137,6 +137,33 @@ class BuiltInExecutionMetricsTest {
     }
 
     @Test
+    void countsConfirmedProviderFallbacksIncludingReplay() {
+        TraceContext fallback =
+                execution(
+                        "llm",
+                        "primary_model",
+                        Map.of("providerRouting", Map.of("fallback", true)));
+        observe(TraceRecord.Statuses.SUCCESS, fallback, 10);
+        observe(TraceRecord.Statuses.SUCCESS, fallback, 20);
+        observe(TraceRecord.Statuses.FAILED, fallback, 30);
+        for (Object value : List.of(false, "true", 1)) {
+            observe(
+                    TraceRecord.Statuses.SUCCESS,
+                    execution(
+                            "llm",
+                            "primary_model",
+                            Map.of("providerRouting", Map.of("fallback", value))),
+                    40);
+        }
+        observe(TraceRecord.Statuses.SUCCESS, execution("llm", "primary_model", Map.of()), 50);
+        FlinkAgentsMetricGroupImpl model =
+                actionMetricGroup().getSubGroup("model_resource", "primary_model");
+        assertThat(model.getCounter("numOfLlmCallsSucceededWithProviderFallback").getCount())
+                .isEqualTo(2);
+        assertThat(model.getCounter("numOfLlmCallsSucceeded").getCount()).isEqualTo(6);
+    }
+
+    @Test
     void recordsLlmOutcomeByModelResource() {
         TraceContext success =
                 execution(ExecutionReporter.EntityTypes.LLM, "primary_model", Map.of());

@@ -43,7 +43,7 @@ from flink_agents.api.chat_models.chat_model import (
     BaseChatModelSetupConfiguration,
     NativeStructuredOutputSupport,
 )
-from flink_agents.api.chat_result import ChatResult, TokenUsage
+from flink_agents.api.chat_result import ChatResult, ChatResultMetadataKeys, TokenUsage
 from flink_agents.api.resource import ResourceName
 from flink_agents.api.resource_configuration import ResourceConfiguration
 from flink_agents.api.resource_option import ResourceOption
@@ -330,6 +330,23 @@ class LiteLLMRouterChatModelConnection(BaseChatModelConnection):
         return _chat_result(response, kwargs.get("model"))
 
 
+def _routing_metadata(response: "ModelResponse", group: str | None) -> dict[str, Any]:
+    """Read only Router signals. The reported group may be an alias."""
+    metadata: dict[str, Any] = {ChatResultMetadataKeys.MODEL_GROUP: group}
+    hidden = getattr(response, "_hidden_params", None)
+    headers = hidden.get("additional_headers") if isinstance(hidden, Mapping) else None
+    if not isinstance(headers, Mapping):
+        return metadata
+
+    reported = headers.get("x-litellm-model-group")
+    if isinstance(reported, str) and reported.strip():
+        metadata[ChatResultMetadataKeys.REPORTED_MODEL_GROUP] = reported
+    attempts = headers.get("x-litellm-attempted-fallbacks")
+    if isinstance(attempts, int) and not isinstance(attempts, bool) and attempts >= 0:
+        metadata[ChatResultMetadataKeys.PROVIDER_FALLBACK] = attempts > 0
+    return metadata
+
+
 def _chat_result(response: "ModelResponse", group: str | None) -> ChatResult:
     """Keep backend attribution separate from the requested group."""
     if not response.choices:
@@ -347,7 +364,7 @@ def _chat_result(response: "ModelResponse", group: str | None) -> ChatResult:
         )
     return ChatResult(
         message=convert_from_openai_message(message),
-        metadata={"model_group": group},
+        metadata=_routing_metadata(response, group),
         model=response.model,
         response_id=response.id,
         finish_reason=choice.finish_reason,

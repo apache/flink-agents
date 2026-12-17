@@ -647,6 +647,59 @@ class ChatModelActionRetryTest {
     }
 
     @ParameterizedTest
+    @MethodSource("providerRoutingCases")
+    void reportsOnlyProviderRoutingFieldsOnSuccess(
+            Map<String, Object> fields, Map<String, Object> routing) throws Exception {
+        RunnerContext ctx = reportingRunnerContext();
+        BaseChatModelSetup chatModel = configureReportingChatContext(ctx);
+        when(chatModel.chat(any(), any(), any()))
+                .thenReturn(
+                        new ChatResult(
+                                ChatMessage.assistant("hello"),
+                                "backend",
+                                null,
+                                null,
+                                null,
+                                fields));
+        ChatModelAction.processChatRequestOrToolResponse(
+                new ChatRequestEvent("test-model", List.of()), ctx);
+        Map<String, Object> expected = new HashMap<>(LLM_METADATA);
+        if (!routing.isEmpty()) {
+            expected.put("providerRouting", routing);
+        }
+        verify((ExecutionReporter) ctx)
+                .reportExecutionSucceeded(
+                        anyString(),
+                        eq(ExecutionReporter.EntityTypes.LLM),
+                        eq("test-model"),
+                        eq(expected));
+    }
+
+    private static Stream<Arguments> providerRoutingCases() {
+        return Stream.of(
+                Arguments.of(
+                        Map.of(
+                                "model_group",
+                                "primary",
+                                "reported_model_group",
+                                "alias",
+                                "provider_fallback",
+                                true,
+                                "other",
+                                "private"),
+                        Map.of(
+                                "requestedGroup",
+                                "primary",
+                                "reportedGroup",
+                                "alias",
+                                "fallback",
+                                true)),
+                Arguments.of(Map.of("model_group", "primary"), Map.of("requestedGroup", "primary")),
+                Arguments.of(Map.of("provider_fallback", false), Map.of("fallback", false)),
+                Arguments.of(Map.of("model_group", " ", "provider_fallback", "true"), Map.of()));
+    }
+
+    @ParameterizedTest
     @MethodSource("responseUsageCases")
     void chatReportsUsageAndPreservesTokenMetricConditions(
             TokenUsage usage,

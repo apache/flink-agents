@@ -22,6 +22,7 @@ import com.fasterxml.jackson.databind.exc.InvalidDefinitionException;
 import org.apache.flink.agents.api.agents.AgentExecutionOptions;
 import org.apache.flink.agents.api.chat.messages.ChatMessage;
 import org.apache.flink.agents.api.chat.messages.ChatResult;
+import org.apache.flink.agents.api.chat.messages.ChatResultMetadataKeys;
 import org.apache.flink.agents.api.chat.messages.TokenUsage;
 import org.apache.flink.agents.api.chat.model.BaseChatModelSetup;
 import org.apache.flink.agents.api.context.DurableCallable;
@@ -735,6 +736,22 @@ public final class ChatModelInvoker {
         Map<String, Object> metadata = new HashMap<>(llmMetadata);
         if (!usage.isEmpty()) {
             metadata.put(LLMExecutionMetadataKeys.USAGE, usage);
+        }
+        Map<String, Object> routing = new HashMap<>();
+        Object requested = response.getMetadata().get(ChatResultMetadataKeys.MODEL_GROUP);
+        if (requested instanceof String && !((String) requested).isBlank()) {
+            routing.put(LLMExecutionMetadataKeys.REQUESTED_GROUP, requested);
+        }
+        Object reported = response.getMetadata().get(ChatResultMetadataKeys.REPORTED_MODEL_GROUP);
+        if (reported instanceof String && !((String) reported).isBlank()) {
+            routing.put(LLMExecutionMetadataKeys.REPORTED_GROUP, reported);
+        }
+        Object fallback = response.getMetadata().get(ChatResultMetadataKeys.PROVIDER_FALLBACK);
+        if (fallback instanceof Boolean) {
+            routing.put(LLMExecutionMetadataKeys.FALLBACK, fallback);
+        }
+        if (!routing.isEmpty()) {
+            metadata.put(LLMExecutionMetadataKeys.PROVIDER_ROUTING, routing);
         }
         ExecutionReporters.succeeded(
                 ctx, executionId, ExecutionReporter.EntityTypes.LLM, model, metadata);

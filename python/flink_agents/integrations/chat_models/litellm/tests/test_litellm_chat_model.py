@@ -29,6 +29,7 @@ from flink_agents.api.tools.tool import ToolMetadata
 from flink_agents.integrations.chat_models.litellm.litellm_chat_model import (
     LiteLLMRouterChatModelConnection,
     LiteLLMRouterChatModelSetup,
+    _routing_metadata,
 )
 from flink_agents.integrations.chat_models.litellm.tests.fake_provider import (
     Capital,
@@ -73,6 +74,11 @@ def test_text_chat_through_router(endpoint):
         setup.open()
         result = setup.chat(messages, temperature=0.2)
         assert result.text == "Paris"
+        assert result.metadata == {
+            "model_group": "primary",
+            "reported_model_group": "primary",
+            "provider_fallback": False,
+        }
         assert result.model == "backend-model"
         assert result.response_id == "chatcmpl-test"
         assert result.finish_reason == "stop"
@@ -134,10 +140,13 @@ def test_router_retries_and_fallbacks(endpoint, route):
             with pytest.raises(RateLimitError):
                 connection.chat([ChatMessage.user("hello")], model="primary")
         else:
-            assert (
-                connection.chat([ChatMessage.user("hello")], model="primary").text
-                == "Paris"
-            )
+            result = connection.chat([ChatMessage.user("hello")], model="primary")
+            assert result.text == "Paris"
+            assert result.metadata == {
+                "model_group": "primary",
+                "reported_model_group": "primary" if retry else "backup",
+                "provider_fallback": not retry,
+            }
         assert [r["model"] for r in requests] == [
             "gpt-4o",
             "gpt-4o" if retry else "gpt-4o-mini",
@@ -448,3 +457,65 @@ def test_invalid_router_option_shape_names_field(key, value):
             model_list=[deployment("http://localhost/v1", "primary", "gpt-4o")],
             router_kwargs={key: value},
         )
+
+
+@pytest.mark.parametrize("multiple_hops", [False, True])
+def test_fallback_via_alias_with_same_model(endpoint, multiple_hops):
+    url, requests = endpoint
+    deployments = [
+        deployment(url, "primary", "gpt-4o", "fail"),
+        deployment(url, "backup", "gpt-4o"),
+    ]
+    fallbacks = [{"primary": ["alias"]}]
+    if multiple_hops:
+        deployments.append(deployment(url, "middle", "gpt-4o", "fail"))
+        fallbacks = [{"primary": ["middle"]}, {"middle": ["alias"]}]
+    connection = LiteLLMRouterChatModelConnection(
+        model_list=deployments,
+        router_kwargs={
+            "model_group_alias": {"alias": "backup"},
+            "fallbacks": fallbacks,
+        },
+    )
+    connection.open()
+    try:
+        result = connection.chat([ChatMessage.user("hello")], model="primary")
+        assert [r["model"] for r in requests] == ["gpt-4o"] * len(deployments)
+        assert result.metadata == {
+            "model_group": "primary",
+            "reported_model_group": "alias",
+            "provider_fallback": True,
+        }
+    finally:
+        connection.close()
+
+
+@pytest.mark.parametrize("attempts", [None, True, -1, "1", 1.5])
+def test_unknown_fallback_does_not_hide_group(attempts):
+    response = Mock()
+    response._hidden_params = {
+        "additional_headers": {
+            "x-litellm-model-group": "primary",
+            "x-litellm-attempted-fallbacks": attempts,
+            "unrelated": "ignored",
+        }
+    }
+    assert _routing_metadata(response, "primary") == {
+        "model_group": "primary",
+        "reported_model_group": "primary",
+    }
+
+
+def test_missing_headers_and_multiple_fallbacks():
+    response = Mock(spec=[])
+    assert _routing_metadata(response, "primary") == {"model_group": "primary"}
+    response._hidden_params = {
+        "additional_headers": {
+            "x-litellm-model-group": " ",
+            "x-litellm-attempted-fallbacks": 2,
+        }
+    }
+    assert _routing_metadata(response, "primary") == {
+        "model_group": "primary",
+        "provider_fallback": True,
+    }

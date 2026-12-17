@@ -23,6 +23,7 @@ from flink_agents.api.agents.types import OutputSchema
 from flink_agents.api.chat_message import ChatMessage
 from flink_agents.api.events.chat_event import ChatResponseEvent
 from flink_agents.api.resource import ResourceDescriptor, ResourceName, ResourceType
+from flink_agents.api.trace import ExecutionEntityTypes
 from flink_agents.integrations.chat_models.litellm.tests.fake_provider import (
     Capital,
     deployment,
@@ -96,6 +97,19 @@ def test_litellm_replay(endpoint, monkeypatch, asynchronous, target):
             )
             assert events[-1].structured_output.city == "Paris"
             assert events[-1].response.model == "backend-model"
+            assert events[-1].response.metadata["provider_fallback"] is True
+            routes = [
+                call.args[3]["providerRouting"]
+                for call in ctx.report_execution_succeeded.call_args_list
+                if call.args[1] == ExecutionEntityTypes.LLM
+            ]
+            # Both the initial call and the structured output call used the backup.
+            expected_route = {
+                "requestedGroup": "primary",
+                "reportedGroup": "backup",
+                "fallback": True,
+            }
+            assert routes == [expected_route, expected_route]
             assert [req["model"] for req in requests] == ["gpt-4o", "gpt-4o-mini"] * 2
         finally:
             _close_runner_context(runner)
