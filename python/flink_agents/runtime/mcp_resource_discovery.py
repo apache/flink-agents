@@ -21,7 +21,6 @@ from flink_agents.api.resource import ResourceType
 from flink_agents.plan.subagent_constants import TOOL_NAME_PREFIX
 
 if TYPE_CHECKING:
-    from flink_agents.api.resource import Resource
     from flink_agents.runtime.resource_cache import ResourceCache
 
 
@@ -76,19 +75,9 @@ def discover_mcp_resources(cache: "ResourceCache") -> None:
                 )
                 raise ValueError(msg)
             _check_name_free(cache, ResourceType.TOOL, tool.name, server_name, owners)
-            _attach_mcp_server_name(tool, server_name)
+            tool.mcp_server_name = server_name
             cache.put(tool.name, ResourceType.TOOL, tool)
             owners[ResourceType.TOOL][tool.name] = server_name
-
-
-def _attach_mcp_server_name(tool: "Resource", server_name: str) -> None:
-    """Tag a discovered tool with the server it came from, when it carries the field.
-
-    A Java MCP tool already records its server on the Java instance that actually
-    runs the call, so its Python wrapper has no such field and needs none.
-    """
-    if "mcp_server_name" in type(tool).model_fields:
-        tool.mcp_server_name = server_name
 
 
 def _check_name_free(

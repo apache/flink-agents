@@ -63,7 +63,7 @@ class JavaMCPResourceDiscoveryJdkTest {
 
         // Below 17 the guard must fail before the built-in class is loaded, even when the
         // Python-built plan named the built-in implementation. No endpoint is contacted.
-        assertThatThrownBy(() -> cache.discoverMCPResources())
+        assertThatThrownBy(() -> cache.initializeResourceScope(null))
                 .isInstanceOf(UnsupportedOperationException.class)
                 .hasMessage(
                         "The built-in Java MCP server 'bundled' requires JDK 17+."
@@ -91,7 +91,7 @@ class JavaMCPResourceDiscoveryJdkTest {
                             }
                         });
 
-        cache.discoverMCPResources();
+        cache.initializeResourceScope(null);
 
         // The server passed the guard and is cached; no tool or prompt was advertised.
         assertThat(cache.hasResource("bundled", MCP_SERVER)).isTrue();
@@ -106,7 +106,7 @@ class JavaMCPResourceDiscoveryJdkTest {
         ResourceCache cache = cache(new JavaResourceProvider("custom", MCP_SERVER, descriptor));
 
         // The guard must not reject a custom implementation before its own class is loaded.
-        assertThatThrownBy(() -> cache.discoverMCPResources())
+        assertThatThrownBy(() -> cache.initializeResourceScope(null))
                 .isExactlyInstanceOf(ClassNotFoundException.class)
                 .hasMessageContaining("com.example.CustomMCPServer");
     }

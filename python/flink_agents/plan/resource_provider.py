@@ -227,6 +227,7 @@ JAVA_RESOURCE_MAPPING: dict[ResourceType, str] = {
     ResourceType.EMBEDDING_MODEL: "flink_agents.plan.resource.java.java_embedding_model.JavaEmbeddingModelSetup",
     ResourceType.EMBEDDING_MODEL_CONNECTION: "flink_agents.plan.resource.java.java_embedding_model.JavaEmbeddingModelConnection",
     ResourceType.VECTOR_STORE: "flink_agents.plan.resource.java.java_vector_store.JavaVectorStore",
+    ResourceType.MCP_SERVER: "flink_agents.plan.resource.java.java_mcp_server.JavaMCPServer",
 }
 
 
@@ -251,17 +252,15 @@ class JavaResourceProvider(ResourceProvider):
         if descriptor.language != "java":
             msg = "JavaResourceProvider requires a Java descriptor"
             raise ValueError(msg)
-        # AGENT descriptors are compiled into subagent plans. A Java MCP server
-        # declaration is carried as a JavaMCPServer wrapper, whose tools and
-        # prompts Python discovery registers after asking the bridge what the
-        # server advertises, so no JAVA_RESOURCE_MAPPING entry exists.
+        # AGENT descriptors are compiled into subagent plans, so the resource is
+        # built from the descriptor instead of wrapping a Java instance and has
+        # no JAVA_RESOURCE_MAPPING entry.
         if resource_type == ResourceType.TOOL:
             if descriptor.target_clazz not in _BUILT_IN_TOOLS:
                 raise ValueError(_unsupported_java_tool(name, descriptor.target_clazz))
-        elif (
-            resource_type not in JAVA_RESOURCE_MAPPING
-            and resource_type not in {ResourceType.AGENT, ResourceType.MCP_SERVER}
-        ):
+        elif resource_type not in JAVA_RESOURCE_MAPPING and resource_type not in {
+            ResourceType.AGENT
+        }:
             msg = f"Unsupported Java resource type: {resource_type}"
             raise ValueError(msg)
         return JavaResourceProvider(
@@ -282,16 +281,6 @@ class JavaResourceProvider(ResourceProvider):
         if self.type == ResourceType.AGENT:
             return self._j_resource_adapter.create_subagent_resource(
                 self.descriptor, resource_context
-            )
-        if self.type == ResourceType.MCP_SERVER:
-            # Java owns the server; the wrapper only lists what it advertises so
-            # Python discovery can register the tools and prompts itself.
-            from flink_agents.plan.resource.java.java_resource_wrapper import (
-                JavaMCPServer,
-            )
-
-            return JavaMCPServer(
-                name=self.name, j_resource_adapter=self._j_resource_adapter
             )
         j_resource = self._j_resource_adapter.getResource(self.name, self.type.value)
 

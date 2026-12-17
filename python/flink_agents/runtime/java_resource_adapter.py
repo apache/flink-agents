@@ -30,10 +30,24 @@ class JavaResourceAdapterImpl:
         self._bridge = bridge
 
     def __getattr__(self, name: str) -> Any:
+        if self._bridge is None:
+            msg = (
+                f"'{name}' needs the Java runtime: Java resources are reached"
+                " through the resource bridge, which a standalone Python runtime"
+                " does not have."
+            )
+            raise RuntimeError(msg)
         return getattr(self._bridge, name)
 
     def getResource(self, name: str, resource_type: str) -> Any:
         """Resolve a resource from the Java resource context."""
+        if self._bridge is None:
+            msg = (
+                f"Java resource '{name}' needs the Java runtime: it is resolved"
+                " through the resource bridge, which a standalone Python runtime"
+                " does not have."
+            )
+            raise RuntimeError(msg)
         return self._bridge.getResource(name, resource_type)
 
     def getVectorStoreEmbeddingModel(self, store: Any) -> Any:
@@ -48,9 +62,7 @@ class JavaResourceAdapterImpl:
             self._bridge.formatPromptMessages(prompt, role_value, variables) or []
         )
 
-    def invokeResourceTool(
-        self, name: str, resource_type: str, arguments: dict
-    ) -> Any:
+    def invokeResourceTool(self, name: str, resource_type: str, arguments: dict) -> Any:
         """Execute a Java-owned tool through the bridge and return its envelope."""
         return self._bridge.invokeResourceTool(name, resource_type, arguments)
 

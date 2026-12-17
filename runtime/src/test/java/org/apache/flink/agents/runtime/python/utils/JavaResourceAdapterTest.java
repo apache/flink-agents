@@ -435,126 +435,67 @@ public class JavaResourceAdapterTest {
     }
 
     @Test
-    void listMCPServerToolsReturnsFlattenedMetadata() throws Exception {
-        ResourceContext context = mock(ResourceContext.class);
+    void getToolMetadataFlattensTheInstanceTheCallerHolds() {
         FunctionTool tool = mock(FunctionTool.class);
         when(tool.getMetadata())
                 .thenReturn(new ToolMetadata("add", "Add two numbers", "{\"type\":\"object\"}"));
-        when(context.getResource("java_mcp", ResourceType.MCP_SERVER))
-                .thenReturn(new FakeMcpServer(List.of(tool)));
         JavaResourceAdapter adapter =
-                new JavaResourceAdapter(context, Thread.currentThread().getContextClassLoader());
+                new JavaResourceAdapter(
+                        mock(ResourceContext.class),
+                        Thread.currentThread().getContextClassLoader());
 
-        List<Map<String, Object>> listed = adapter.listMCPServerTools("java_mcp");
-
-        // Flattened for the bridge: the Python wrapper registers this metadata and
-        // executes the tool later through invokeResourceTool, by resource name.
-        assertThat(listed)
-                .containsExactly(
-                        Map.of(
-                                "name",
-                                "add",
-                                "description",
-                                "Add two numbers",
-                                "input_schema",
-                                "{\"type\":\"object\"}"));
+        // Flattened for the bridge: the Python wrapper rebuilds its ToolMetadata from these
+        // strings, because a call on a non-main interpreter thread must not hand back Java
+        // objects.
+        assertThat(adapter.getToolMetadata(tool))
+                .containsEntry("name", "add")
+                .containsEntry("description", "Add two numbers")
+                .containsEntry("inputSchema", "{\"type\":\"object\"}");
     }
 
     @Test
-    void listMCPServerPromptsReturnsFlattenedMetadata() throws Exception {
-        ResourceContext context = mock(ResourceContext.class);
-        when(context.getResource("java_mcp", ResourceType.MCP_SERVER))
-                .thenReturn(new FakeMcpServer(List.of()));
+    void invokeToolRunsTheInstanceTheCallerHolds() throws Exception {
+        org.apache.flink.agents.api.tools.Tool tool =
+                mock(org.apache.flink.agents.api.tools.Tool.class);
+        when(tool.call(org.mockito.ArgumentMatchers.any()))
+                .thenReturn(org.apache.flink.agents.api.tools.ToolResponse.text("3", 5, "add"));
         JavaResourceAdapter adapter =
-                new JavaResourceAdapter(context, Thread.currentThread().getContextClassLoader());
+                new JavaResourceAdapter(
+                        mock(ResourceContext.class),
+                        Thread.currentThread().getContextClassLoader());
 
-        assertThat(adapter.listMCPServerPrompts("java_mcp"))
-                .containsExactly(Map.of("name", "ask_sum", "description", "Ask for a sum"));
+        Map<String, Object> result = adapter.invokeTool(tool, Map.of("a", 1, "b", 2));
+
+        // The instance arrives with the call, so nothing is looked up by resource name here.
+        assertThat(result)
+                .containsEntry("__flink_agents_tool_result__", "response")
+                .containsEntry("success", true)
+                .containsEntry("tool_name", "add")
+                .containsEntry("execution_time_ms", 5L)
+                .containsEntry("blocks", List.of(Map.of("type", "text", "text", "3")));
+        ArgumentCaptor<org.apache.flink.agents.api.tools.ToolParameters> parameters =
+                ArgumentCaptor.forClass(org.apache.flink.agents.api.tools.ToolParameters.class);
+        verify(tool).call(parameters.capture());
+        assertThat(parameters.getValue().getParameter("a")).isEqualTo(1);
+        assertThat(parameters.getValue().getParameter("b")).isEqualTo(2);
     }
 
     @Test
-    void listMCPServerResourcesSurfacesTheServerFailure() throws Exception {
-        ResourceContext context = mock(ResourceContext.class);
-        when(context.getResource("java_mcp", ResourceType.MCP_SERVER))
-                .thenReturn(
-                        new FakeMcpServer(List.of()) {
-                            @Override
-                            public List<FunctionTool> listTools() {
-                                throw new IllegalStateException("server is unreachable");
-                            }
-                        });
+    void invokeToolSurfacesTheToolFailure() throws Exception {
+        org.apache.flink.agents.api.tools.Tool tool =
+                mock(org.apache.flink.agents.api.tools.Tool.class);
+        when(tool.call(org.mockito.ArgumentMatchers.any()))
+                .thenThrow(new IllegalStateException("server is unreachable"));
         JavaResourceAdapter adapter =
-                new JavaResourceAdapter(context, Thread.currentThread().getContextClassLoader());
+                new JavaResourceAdapter(
+                        mock(ResourceContext.class),
+                        Thread.currentThread().getContextClassLoader());
 
-        // The cause crosses instead of the reflection wrapper, so the Python
-        // startup error names the unreachable server rather than an invoke failure.
-        assertThatThrownBy(() -> adapter.listMCPServerTools("java_mcp"))
+        // The server-side failure reaches Python as itself, so discovery reports an unreachable
+        // server instead of a bridge problem.
+        assertThatThrownBy(() -> adapter.invokeTool(tool, Map.of()))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessage("server is unreachable");
-    }
-
-    @Test
-    void listMCPServerPromptsSurfacesThePromptFailure() throws Exception {
-        ResourceContext context = mock(ResourceContext.class);
-        when(context.getResource("java_mcp", ResourceType.MCP_SERVER))
-                .thenReturn(
-                        new FakeMcpServer(List.of()) {
-                            @Override
-                            public List<FakeMcpPrompt> listPrompts() {
-                                return List.of(
-                                        new FakeMcpPrompt() {
-                                            @Override
-                                            public String getName() {
-                                                throw new IllegalStateException(
-                                                        "prompt getter failed");
-                                            }
-                                        });
-                            }
-                        });
-        JavaResourceAdapter adapter =
-                new JavaResourceAdapter(context, Thread.currentThread().getContextClassLoader());
-
-        // The accessor failure crosses unwrapped too, so a prompt that cannot be
-        // read is not reported as a reflection problem.
-        assertThatThrownBy(() -> adapter.listMCPServerPrompts("java_mcp"))
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessage("prompt getter failed");
-    }
-
-    /**
-     * Stand-in for a Java MCP prompt. This module does not depend on the MCP classes, so the
-     * adapter reaches the prompt accessors reflectively.
-     */
-    public static class FakeMcpPrompt {
-        public String getName() {
-            return "ask_sum";
-        }
-
-        public String getDescription() {
-            return "Ask for a sum";
-        }
-    }
-
-    /** Stand-in for a Java MCP server, exposing only the entry points the bridge calls. */
-    public static class FakeMcpServer extends Resource {
-        private final List<FunctionTool> tools;
-
-        FakeMcpServer(List<FunctionTool> tools) {
-            this.tools = tools;
-        }
-
-        @Override
-        public ResourceType getResourceType() {
-            return ResourceType.MCP_SERVER;
-        }
-
-        public List<FunctionTool> listTools() {
-            return tools;
-        }
-
-        public List<FakeMcpPrompt> listPrompts() {
-            return List.of(new FakeMcpPrompt());
-        }
     }
 
     @Tool(description = "Return explicit media content.")

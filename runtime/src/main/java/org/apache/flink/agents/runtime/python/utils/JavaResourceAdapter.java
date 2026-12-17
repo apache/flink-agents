@@ -43,7 +43,6 @@ import org.apache.flink.agents.runtime.skill.repository.SkillMaterializer;
 
 import javax.annotation.Nullable;
 
-import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
@@ -323,85 +322,39 @@ public class JavaResourceAdapter {
     }
 
     /**
-     * List the tools a Java MCP server advertises, flattened for the Python bridge.
+     * Flatten the metadata of a Java tool instance the caller already holds.
      *
-     * <p>Backs {@code JavaMCPServer.list_tools} in Python. The Python runtime registers one wrapper
-     * per advertised tool, so a Python action or chat model resolves a Java MCP tool through the
-     * ordinary resource lookup instead of a Java-only fallback on every miss.
+     * <p>Backs {@code JavaMCPServer} in Python, which wraps the tool instances the Java server
+     * advertises. The fields cross as strings, because a call originating on a non-main interpreter
+     * thread must not hand back Java objects.
      *
-     * <p>Only metadata crosses, because a call originating on a non-main interpreter thread must
-     * not hand back Java objects. The wrapper needs nothing else: it executes through {@link
-     * #invokeResourceTool(String, String, Map)}, which resolves the tool by resource name.
-     *
-     * <p>The listing entry point is invoked reflectively: MCP classes are only built for Java 17+
-     * and live in a module this one must not depend on, so {@code JavaMCPResourceDiscovery} reaches
-     * them the same way.
-     *
-     * @param serverName the AgentPlan resource name of the MCP server
-     * @return one map per advertised tool, holding its name, description, and input schema
+     * @param tool the Java tool the caller holds
+     * @return the tool name, description, and input schema
      */
-    public List<Map<String, Object>> listMCPServerTools(String serverName) throws Exception {
-        List<Map<String, Object>> listed = new ArrayList<>();
-        for (Object advertised : listMCPServerResources(serverName, "listTools")) {
-            ToolMetadata metadata = ((Tool) advertised).getMetadata();
-            Map<String, Object> entry = new HashMap<>();
-            entry.put("name", metadata.getName());
-            entry.put("description", metadata.getDescription());
-            entry.put("input_schema", metadata.getInputSchema());
-            listed.add(entry);
-        }
-        return listed;
+    public Map<String, String> getToolMetadata(Tool tool) {
+        ToolMetadata metadata = tool.getMetadata();
+        Map<String, String> result = new HashMap<>();
+        result.put("name", metadata.getName());
+        result.put("description", metadata.getDescription());
+        result.put("inputSchema", metadata.getInputSchema());
+        return result;
     }
 
     /**
-     * List the prompts a Java MCP server advertises, flattened for the Python bridge.
+     * Invoke a Java tool instance the caller already holds and return the bridge envelope.
      *
-     * <p>Backs {@code JavaMCPServer.list_prompts} in Python, which pairs every entry with the
-     * prompt instance the Java resource context holds, so formatting stays in Java.
+     * <p>Backs {@code JavaMCPTool.call} in Python. The instance arrives with the call, so
+     * invocation neither looks the tool up by resource name nor needs the name it was registered
+     * under.
      *
-     * @param serverName the AgentPlan resource name of the MCP server
-     * @return one map per advertised prompt, holding its name and description
+     * @param tool the Java tool the caller holds
+     * @param arguments the tool arguments
+     * @return the tool response encoded for the Python bridge
      */
-    public List<Map<String, Object>> listMCPServerPrompts(String serverName) throws Exception {
-        List<Map<String, Object>> listed = new ArrayList<>();
-        for (Object advertised : listMCPServerResources(serverName, "listPrompts")) {
-            Map<String, Object> entry = new HashMap<>();
-            entry.put("name", readString(advertised, "getName"));
-            entry.put("description", readString(advertised, "getDescription"));
-            listed.add(entry);
-        }
-        return listed;
-    }
-
-    /** Invoke a listing entry point of a Java MCP server and return what it advertised. */
-    private Iterable<?> listMCPServerResources(String serverName, String methodName)
+    public Map<String, Object> invokeTool(Tool tool, Map<String, Object> arguments)
             throws Exception {
-        Resource server = resourceContext.getResource(serverName, ResourceType.MCP_SERVER);
-        return (Iterable<?>) invokeOn(server, methodName);
-    }
-
-    /** Read an accessor the MCP classes declare outside the api module. */
-    private static String readString(Object target, String methodName) throws Exception {
-        return (String) invokeOn(target, methodName);
-    }
-
-    /**
-     * Invoke a no-argument method on an MCP class and surface what the callee threw.
-     *
-     * <p>Unwrapping matters for both callers: a server-side failure must reach Python as its own
-     * exception, because discovery reports an unreachable server by wrapping whatever it caught.
-     */
-    private static Object invokeOn(Object target, String methodName) throws Exception {
-        Method method = target.getClass().getMethod(methodName);
-        try {
-            return method.invoke(target);
-        } catch (InvocationTargetException e) {
-            Throwable cause = e.getCause();
-            if (cause instanceof Exception) {
-                throw (Exception) cause;
-            }
-            throw e;
-        }
+        ToolParameters parameters = new ToolParameters(arguments == null ? Map.of() : arguments);
+        return toolResponseToMap(tool.call(parameters));
     }
 
     /**
