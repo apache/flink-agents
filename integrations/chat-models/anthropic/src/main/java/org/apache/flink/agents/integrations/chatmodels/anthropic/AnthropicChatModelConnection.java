@@ -365,9 +365,9 @@ public class AnthropicChatModelConnection extends BaseChatModelConnection {
         applyOutputConfig(builder, outputSchema, outputConfig, effort);
         extras.remove("output_config");
 
-        // Keep explicit sampling overrides available for older API versions.
+        // Legacy sampling arguments only fill fields absent from the explicit request body.
         for (String key : List.of("temperature", "top_p", "top_k")) {
-            if (modelParams.containsKey(key)) {
+            if (!extras.containsKey(key) && modelParams.containsKey(key)) {
                 extras.put(key, modelParams.get(key));
             }
         }

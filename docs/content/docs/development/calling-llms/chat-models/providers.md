@@ -506,7 +506,9 @@ with `additionalProperties: false` on each object. The connector preserves the t
   argument to `AnthropicChatModelSetup`. Use an [output schema]({{< ref "docs/development/calling-llms/structured-output" >}})
   for structured responses. The connector no longer adds an opening brace to requests or responses.
 - No sampling fields are sent by default. For a model and API version that still accept them, pass
-  `temperature`, `top_p` or `top_k` in `additional_kwargs`. The connector leaves version selection to the SDK.
+  `temperature`, `top_p` or `top_k` in `additional_kwargs`. These fields take precedence over legacy
+  top-level sampling arguments. Python's per-call `extra_body` takes precedence over both.
+  The connector leaves version selection to the SDK.
   The [2026-10-21 API](https://platform.claude.com/docs/en/api/migration-2026-10-21#sampling-parameters-are-removed)
   rejects these fields.
 - Unknown initialization options now fail when the resource is created. Move any connection-level `model`

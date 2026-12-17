@@ -371,3 +371,29 @@ def test_sdk_defaults_and_explicit_legacy_sampling(endpoint, monkeypatch):
     assert second["top_p"] == 0.8
     assert extras == {"temperature": 0.5, "top_k": 3}
     assert headers == {"Anthropic-Version": "2023-06-01"}
+
+
+def test_explicit_sampling_body_fields_win_over_legacy_call_arguments(endpoint):
+    url, sent = endpoint
+    connection = AnthropicChatModelConnection("test-key", base_url=url, max_retries=0)
+    body = {"temperature": 0.0}
+    try:
+        connection.chat(
+            [ChatMessage.user("hi")],
+            model="claude-sonnet-4-6",
+            max_tokens=32,
+            temperature=0.1,
+            top_p=None,
+            top_k=4,
+            additional_kwargs={"temperature": 0.5, "top_p": 0.8},
+            extra_body=body,
+            extra_headers={"anthropic-version": "2023-06-01"},
+        )
+    finally:
+        connection.close()
+
+    _, request = sent[0]
+    assert request["temperature"] == 0.0
+    assert request["top_p"] == 0.8
+    assert request["top_k"] == 4
+    assert body == {"temperature": 0.0}

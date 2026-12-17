@@ -789,6 +789,22 @@ class AnthropicChatModelConnectionTest {
     }
 
     @Test
+    void explicitSamplingBodyFieldsWinOverLegacyCallArguments() {
+        Map<String, Object> params = paramsWithModel(CAPABLE_MODEL);
+        params.put("temperature", 0.1);
+        params.put("top_p", null);
+        params.put("top_k", 4);
+        params.put("additional_kwargs", Map.of("temperature", 0.0, "top_p", 0.8));
+
+        MessageCreateParams request =
+                connection().buildRequest(userMessage(), List.of(), params, null);
+        JsonNode body = ObjectMappers.jsonMapper().valueToTree(request._additionalBodyProperties());
+        assertThat(body.get("temperature").doubleValue()).isZero();
+        assertThat(body.get("top_p").doubleValue()).isEqualTo(0.8);
+        assertThat(body.get("top_k").intValue()).isEqualTo(4);
+    }
+
+    @Test
     void dedicatedStopsOverrideLegacyPassThrough() {
         Map<String, Object> params = params();
         params.put("additional_kwargs", Map.of("stop_sequences", List.of("A")));

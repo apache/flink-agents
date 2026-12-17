@@ -468,12 +468,20 @@ def _request_options(options: Mapping[str, Any]) -> Dict[str, Any]:
     if body is not None:
         _validate_extra_body("extra_body", body)
 
-    # Direct SDK arguments override setup extras. The SDK merges extra_body last.
     effort = AnthropicSetupConfiguration.EFFORT.validate(kwargs.pop("effort", None))
     stops = kwargs.pop("stop_sequences", None)
     config = kwargs.pop("output_config", {})
     _require_string_keys("output_config", config)
-    extra_body = {key: value for key, value in extras.items() if key not in kwargs}
+
+    # SDK 2.x no longer accepts sampling keywords. Use them as fallbacks for
+    # older endpoints, preserving explicit body fields and the SDK's merge order.
+    extra_body = {}
+    for key in ("temperature", "top_p", "top_k"):
+        if key in kwargs:
+            extra_body[key] = kwargs.pop(key)
+    extra_body.update(
+        (key, value) for key, value in extras.items() if key not in kwargs
+    )
     if body:
         extra_body.update(body)
 
@@ -499,10 +507,6 @@ def _request_options(options: Mapping[str, Any]) -> Dict[str, Any]:
         _validate_stops(stops)
         kwargs["stop_sequences"] = list(stops)
 
-    # SDK 2.x no longer accepts these legacy fields as keyword arguments.
-    for key in ("temperature", "top_p", "top_k"):
-        if key in kwargs:
-            extra_body[key] = kwargs.pop(key)
     if extra_body:
         kwargs["extra_body"] = extra_body
     return kwargs
