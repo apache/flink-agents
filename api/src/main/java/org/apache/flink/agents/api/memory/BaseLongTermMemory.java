@@ -17,6 +17,9 @@
  */
 package org.apache.flink.agents.api.memory;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Stable;
+
 import javax.annotation.Nullable;
 
 import java.util.List;
@@ -26,6 +29,7 @@ import java.util.Map;
  * Base interface for long-term memory management. Provides operations to create, retrieve, delete,
  * and search memory sets, which are named collections of memory items.
  */
+@Stable(since = ApiVersions.V1_0_0)
 public interface BaseLongTermMemory extends AutoCloseable {
 
     /**

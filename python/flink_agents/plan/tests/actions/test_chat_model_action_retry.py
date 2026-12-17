@@ -173,8 +173,8 @@ def _create_mock_runner_context(
 
     config = MagicMock()
     option_values = {
-        id(AgentExecutionOptions.MAX_RETRIES): max_retries,
-        id(AgentExecutionOptions.RETRY_WAIT_INTERVAL): (
+        id(AgentExecutionOptions.MODEL_MAX_RETRIES): max_retries,
+        id(AgentExecutionOptions.MODEL_RETRY_WAIT_INTERVAL): (
             retry_wait
             if retry_wait is not None
             else timedelta(seconds=retry_wait_interval_sec)
@@ -837,14 +837,14 @@ class TestChatModelActionFinishReason:
         )
         ctx, sent_events, _, _ = _create_mock_runner_context(
             chat_model,
-            max_retries=AgentExecutionOptions.MAX_RETRIES.get_default_value(),
+            max_retries=AgentExecutionOptions.MODEL_MAX_RETRIES.get_default_value(),
             retry_wait_interval_sec=0,
         )
 
         self._run(ctx)
 
         chat_model.chat.assert_called_once()
-        assert AgentExecutionOptions.MAX_RETRIES.get_default_value() == 0
+        assert AgentExecutionOptions.MODEL_MAX_RETRIES.get_default_value() == 0
         assert len(sent_events) == 1
         assert sent_events[0].is_failed
 
@@ -917,12 +917,12 @@ class TestChatResponseEventRetryFields:
 
 
 class TestRetryWaitIntervalConfig:
-    """Tests for RETRY_WAIT_INTERVAL configuration."""
+    """Tests for MODEL_RETRY_WAIT_INTERVAL configuration."""
 
     def test_default_value(self) -> None:
         """Default value is 1 second."""
         assert (
-            AgentExecutionOptions.RETRY_WAIT_INTERVAL.get_default_value()
+            AgentExecutionOptions.MODEL_RETRY_WAIT_INTERVAL.get_default_value()
             == timedelta(seconds=1)
         )
 

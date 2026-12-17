@@ -72,7 +72,8 @@ class RequestContextTest {
     void emptyUserContextIsKeptAndNullClearsAResponse() {
         Map<String, Object> empty = new HashMap<>();
         ChatRequestEvent request =
-                new ChatRequestEvent("model", List.of(ChatMessage.user("hi")), null, null, empty);
+                new ChatRequestEvent("model", List.of(ChatMessage.user("hi")))
+                        .withUserContext(empty);
         assertThat(request.getAttributes()).containsKey("user_context");
         assertThat(request.getUserContext()).isEqualTo(empty);
 
@@ -103,43 +104,46 @@ class RequestContextTest {
 
         List<Event> events =
                 List.of(
-                        new ChatRequestEvent(
-                                "model",
-                                List.of(ChatMessage.user("hi")),
-                                Map.of("tone", "brief"),
-                                null,
-                                context),
-                        new ChatRequestEvent(
-                                "model",
-                                List.of(ChatMessage.user("hi")),
-                                null,
-                                null,
-                                Map.of("label", "summary-42")),
+                        new ChatRequestEvent("model", List.of(ChatMessage.user("hi")))
+                                .withPromptArgs(Map.of("tone", "brief"))
+                                .withUserContext(context),
+                        new ChatRequestEvent("model", List.of(ChatMessage.user("hi")))
+                                .withUserContext(Map.of("label", "summary-42")),
                         ChatResponseEvent.success(
                                         requestId, new ChatResult(ChatMessage.assistant("ok")))
                                 .withUserContext(context),
-                        ChatResponseEvent.failed(requestId, "TimeoutException: timed out", 1, 2)
+                        ChatResponseEvent.failed(requestId, "TimeoutException: timed out")
+                                .withRetryCount(1)
+                                .withTotalRetryWaitMs(2)
                                 .withUserContext(context),
                         new ToolRequestEvent(
-                                "model",
-                                List.of(new ToolCallBlock("call-1", "lookup", Map.of("x", 1))),
-                                context),
+                                        "model",
+                                        List.of(
+                                                new ToolCallBlock(
+                                                        "call-1", "lookup", Map.of("x", 1))))
+                                .withUserContext(context),
                         new ToolResponseEvent(
                                         requestId,
                                         Map.of("call-1", ToolResponse.text("ok")),
                                         Map.of("call-1", true),
                                         Map.of())
                                 .withUserContext(context),
-                        new ContextRetrievalRequestEvent("what is flink", "store", 2, context),
+                        new ContextRetrievalRequestEvent("what is flink", "store")
+                                .withMaxResults(2)
+                                .withUserContext(context),
                         new ContextRetrievalResponseEvent(
                                         requestId,
                                         "what is flink",
                                         List.of(new Document("body", Map.of(), "d1")))
                                 .withUserContext(context),
-                        new DecisionRequestEvent("decision", decisionRequest, Map.of(), context),
-                        DecisionResponseEvent.success(requestId, decisionResult, 0, 0)
+                        new DecisionRequestEvent("decision", decisionRequest)
+                                .withRequestParams(Map.of())
                                 .withUserContext(context),
-                        DecisionResponseEvent.failed(requestId, "provider down", 2, 3)
+                        DecisionResponseEvent.success(requestId, decisionResult)
+                                .withUserContext(context),
+                        DecisionResponseEvent.failed(requestId, "provider down")
+                                .withRetryCount(2)
+                                .withTotalRetryWaitMs(3)
                                 .withUserContext(context));
 
         for (Event event : events) {
@@ -218,12 +222,14 @@ class RequestContextTest {
         shared.put("meta", nested);
 
         ChatRequestEvent requestA =
-                new ChatRequestEvent("model", List.of(ChatMessage.user("a")), null, null, shared);
+                new ChatRequestEvent("model", List.of(ChatMessage.user("a")))
+                        .withUserContext(shared);
         shared.put("task", "risk");
         tags.add("changed");
         nested.put("label", "changed");
         ChatRequestEvent requestB =
-                new ChatRequestEvent("model", List.of(ChatMessage.user("b")), null, null, shared);
+                new ChatRequestEvent("model", List.of(ChatMessage.user("b")))
+                        .withUserContext(shared);
 
         assertThat(requestA.getUserContext())
                 .isEqualTo(
@@ -309,12 +315,14 @@ class RequestContextTest {
         shared.put("nested", nested);
 
         ChatRequestEvent requestA =
-                new ChatRequestEvent("model", List.of(ChatMessage.user("a")), null, null, shared);
+                new ChatRequestEvent("model", List.of(ChatMessage.user("a")))
+                        .withUserContext(shared);
         labels[0] = "risk";
         counts[0] = 9;
         inner[0] = "changed";
         ChatRequestEvent requestB =
-                new ChatRequestEvent("model", List.of(ChatMessage.user("b")), null, null, shared);
+                new ChatRequestEvent("model", List.of(ChatMessage.user("b")))
+                        .withUserContext(shared);
 
         Map<String, Object> storedA = requestA.getUserContext();
         assertThat((String[]) storedA.get("labels")).containsExactly("summary");

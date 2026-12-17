@@ -38,7 +38,7 @@ def test_preserves_sdk_token_usage(count: int | None, batch: bool) -> None:
         OllamaEmbeddingModelConnection, "client", new_callable=PropertyMock
     ) as client:
         client.return_value.embed.return_value = response
-        connection = OllamaEmbeddingModelConnection()
+        connection = OllamaEmbeddingModelConnection(host="http://localhost:11434")
         content = ["first", "second"] if batch else "first"
         result = connection.embed(content, model="fixture")
 

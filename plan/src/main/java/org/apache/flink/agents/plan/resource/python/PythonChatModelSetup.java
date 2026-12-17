@@ -45,8 +45,6 @@ import static org.apache.flink.util.Preconditions.checkState;
 public class PythonChatModelSetup extends BaseChatModelSetup implements PythonResourceWrapper {
     static final String FROM_JAVA_CHAT_MESSAGE = "python_java_utils.from_java_chat_message";
 
-    static final String TO_JAVA_CHAT_MESSAGE = "python_java_utils.to_java_chat_message";
-
     private final PyObject chatModelSetup;
     private final PythonResourceAdapter adapter;
     private boolean closed;
@@ -56,7 +54,7 @@ public class PythonChatModelSetup extends BaseChatModelSetup implements PythonRe
             PyObject chatModelSetup,
             ResourceDescriptor descriptor,
             ResourceContext resourceContext) {
-        super(descriptor, resourceContext);
+        super(descriptor, resourceContext, extractCommonConfiguration(descriptor));
         this.chatModelSetup = chatModelSetup;
         this.adapter = adapter;
     }
@@ -64,9 +62,7 @@ public class PythonChatModelSetup extends BaseChatModelSetup implements PythonRe
     @Override
     public void open() throws Exception {
         this.adapter.callMethod(chatModelSetup, "open", Collections.emptyMap());
-        if (model == null) {
-            model = (String) adapter.invoke("python_java_utils.get_model_name", chatModelSetup);
-        }
+        model = (String) adapter.invoke("python_java_utils.get_model_name", chatModelSetup);
         resolveSkillsFromSources();
     }
 

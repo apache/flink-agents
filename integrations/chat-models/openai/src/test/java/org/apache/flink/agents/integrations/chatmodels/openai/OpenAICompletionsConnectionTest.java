@@ -47,6 +47,8 @@ import org.apache.flink.agents.api.yaml.YamlLoader;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -390,43 +392,16 @@ class OpenAICompletionsConnectionTest {
         }
     }
 
-    @Test
-    @DisplayName("The finish reason reported by the provider reaches the response extra args")
-    void testResponseCarriesFinishReason() throws IOException {
+    @ParameterizedTest
+    @ValueSource(strings = {"length", "some_vendor_reason", ""})
+    void testResponseCarriesFinishReasonVerbatim(String reason) throws IOException {
         try (FakeOpenAICompletionsEndpoint endpoint =
-                FakeOpenAICompletionsEndpoint.servingFinishReason("length")) {
+                FakeOpenAICompletionsEndpoint.servingFinishReason(reason)) {
             ChatResult response =
                     connection(endpoint.baseUrl())
                             .chat(userMessage(), List.of(), params("gpt-4o"), null);
 
-            assertThat(response.getFinishReason()).isEqualTo("length");
-        }
-    }
-
-    @Test
-    @DisplayName("A finish reason outside the documented set is stored as received")
-    void testResponseCarriesUnknownFinishReasonVerbatim() throws IOException {
-        try (FakeOpenAICompletionsEndpoint endpoint =
-                FakeOpenAICompletionsEndpoint.servingFinishReason("some_vendor_reason")) {
-            ChatResult response =
-                    connection(endpoint.baseUrl())
-                            .chat(userMessage(), List.of(), params("gpt-4o"), null);
-
-            assertThat(response.getFinishReason()).isEqualTo("some_vendor_reason");
-        }
-    }
-
-    @Test
-    @DisplayName("An empty finish reason is recorded rather than discarded")
-    void testResponseCarriesEmptyFinishReason() throws IOException {
-        // The choice carries a value, so it is recorded; emptiness is not treated as absence.
-        try (FakeOpenAICompletionsEndpoint endpoint =
-                FakeOpenAICompletionsEndpoint.servingFinishReason("")) {
-            ChatResult response =
-                    connection(endpoint.baseUrl())
-                            .chat(userMessage(), List.of(), params("gpt-4o"), null);
-
-            assertThat(response.getFinishReason()).isEqualTo("");
+            assertThat(response.getFinishReason()).isEqualTo(reason);
         }
     }
 
@@ -572,15 +547,12 @@ class OpenAICompletionsConnectionTest {
     }
 
     @Test
-    @DisplayName("The query judges the connection default when the model parameter is unset")
-    void testQueryFallsBackToTheDefaultModel() {
-        // buildRequest applies the same fallback to pick the model the request is issued against,
-        // so an answer taken without it would judge a different model. The default gpt-4o is
-        // capable, whereas an unresolved model is not.
+    @DisplayName("The query evaluates the request model")
+    void queryEvaluatesRequestModel() {
         for (Map<String, Object> modelParams :
                 List.<Map<String, Object>>of(new HashMap<>(), params(null), params("   "))) {
             assertThat(support(connection(), modelParams))
-                    .isEqualTo(NativeStructuredOutputSupport.NATIVE_RECOMMENDED);
+                    .isEqualTo(NativeStructuredOutputSupport.FEASIBLE);
         }
     }
 
@@ -608,8 +580,7 @@ class OpenAICompletionsConnectionTest {
                 };
 
         for (Map<String, Object> modelParams :
-                List.<Map<String, Object>>of(
-                        params("gpt-4o-mini"), params("   "), new HashMap<>())) {
+                List.<Map<String, Object>>of(params("gpt-4o-mini"), params("gpt-4o"))) {
             judged.set(null);
             support(connection, modelParams);
             String queried = judged.get();
@@ -817,6 +788,21 @@ class OpenAICompletionsConnectionTest {
         @Override
         public ToolResponse call(ToolParameters parameters) {
             return ToolResponse.success(List.of());
+        }
+    }
+
+    @Test
+    void invalidRequestModelsAreRejected() {
+        for (Object model : Arrays.asList(null, "", "   ", 42)) {
+            Map<String, Object> parameters = new HashMap<>();
+            parameters.put("model", model);
+            assertThatThrownBy(
+                            () ->
+                                    connection()
+                                            .buildRequest(
+                                                    userMessage(), List.of(), parameters, null))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("model");
         }
     }
 }

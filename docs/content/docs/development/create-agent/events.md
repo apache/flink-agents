@@ -285,6 +285,28 @@ Event that your Actions can handle to continue the workflow:
 | Retrieve context | `ContextRetrievalRequestEvent`, `ContextRetrievalResponseEvent` | [Vector Stores]({{< ref "docs/development/vector-search/vector_stores#built-in-events-and-actions" >}}) |
 | Call a decision model | `DecisionRequestEvent`, `DecisionResponseEvent` | [Decision Models]({{< ref "docs/development/decision_models#event-driven-calls" >}}) |
 
+### Optional parameters
+
+Java built-in Events take their required arguments in a constructor or a factory
+method. Set optional parameters with the corresponding `withXXX(...)` methods:
+
+```java
+ChatRequestEvent request = new ChatRequestEvent("reviewModel", messages)
+        .withPromptArgs(Map.of("language", "English"))
+        .withUserContext(Map.of("task", "summary"));
+
+ContextRetrievalRequestEvent search = new ContextRetrievalRequestEvent("query", "store")
+        .withMaxResults(5);
+```
+
+These methods update the same Event and return it for chaining. Configure the Event
+before sending it or passing it to `ctx.chat`. Each option retains its documented
+default and validation rules.
+
+Python Events use constructor arguments with default values. Pass optional arguments
+by name, for example `ChatRequestEvent(model="review_model", messages=messages,
+user_context={"task": "summary"})`.
+
 ### User context
 
 Chat, tool, context-retrieval, and decision requests can carry an optional map of
@@ -294,12 +316,13 @@ built-in Action propagates that map onto the matching response and does not add 
 the prompt, tool arguments, or vector-store query. Omitting it leaves the response
 without a `user_context` attribute.
 
-Pass the map to the request constructor. The value is copied when the event is created,
+Use `withUserContext(...)` in Java or the `user_context` constructor argument in
+Python. The value is copied when attached to the event,
 including nested maps, lists, and arrays, so a later change to the object you passed in
 does not change the event. `user_context` follows the same rules as other Event
 attributes; see [Serialization and Typed Values](#json-serialization). JSON transfer or
 replay may change runtime types, and callers restore application types when needed.
-Copying the mutable input and restoring types are separate: construction copies the
+Copying the mutable input and restoring types are separate: attaching the context copies the
 structure and does not normalize values.
 
 A chat response keeps the user context from the original `ChatRequestEvent` after
@@ -325,12 +348,8 @@ task = response.user_context["task"]
 {{< /tab >}}
 {{< tab "Java" >}}
 ```java
-ctx.sendEvent(new ChatRequestEvent(
-        "reviewModel",
-        List.of(ChatMessage.user(text)),
-        null,
-        null,
-        Map.of("task", "summary", "item_id", "42")));
+ctx.sendEvent(new ChatRequestEvent("reviewModel", List.of(ChatMessage.user(text)))
+        .withUserContext(Map.of("task", "summary", "item_id", "42")));
 ```
 
 ```java

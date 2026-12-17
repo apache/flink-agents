@@ -45,7 +45,8 @@ the following type names:
 | `VECTOR_STORE` | Store and retrieve documents using vector search. | [Vector Stores]({{< ref "docs/development/vector-search/vector_stores" >}}) |
 | `MEDIA_MODEL_CONNECTION` | Configure a shared media model service connection and SDK client. | [Media Models]({{< ref "docs/development/media_models" >}}) |
 | `MEDIA_MODEL` | Declare a named, pre-configured media model bound to a registered `MEDIA_MODEL_CONNECTION` for YAML declaration and reuse across Actions. | [Media Models]({{< ref "docs/development/media_models" >}}) |
-| `RERANK_MODEL` | Synchronously rank candidate documents against a query. | [Rerank Models]({{< ref "docs/development/rerank_models" >}}) |
+| `RERANK_MODEL_CONNECTION` | Share a rerank service client and its credentials across setups. | [Rerank Models]({{< ref "docs/development/rerank_models" >}}) |
+| `RERANK_MODEL` | Rank documents with a named setup bound to a `RERANK_MODEL_CONNECTION`. | [Rerank Models]({{< ref "docs/development/rerank_models" >}}) |
 | `PROMPT` | Provide a reusable text or message template. | [Prompts]({{< ref "docs/development/calling-llms/prompts" >}}) |
 | `TOOL` | Expose a callable operation that a model or Action can invoke. | [Tool Use]({{< ref "docs/development/calling-llms/tool_use" >}}) |
 | `MCP_SERVER` | Connect to an MCP server to access its tools and prompts. | [MCP]({{< ref "docs/development/calling-llms/mcp" >}}) |
@@ -105,8 +106,9 @@ In Java, `@ChatModelSetup`, `@VectorStore`, and `@Prompt` apply only to public
 static, zero-argument methods. Chat model setups and vector stores return a
 `ResourceDescriptor`; prompts return a `Prompt` instance. To migrate a field
 declaration, move its annotation to a static method that returns the appropriate
-value, keeping the method name equal to the desired Resource name. `@Tool` also
-supports fields containing serializable tool instances.
+value, keeping the method name equal to the desired Resource name. A Java
+`@Tool` field can hold a serializable tool instance or a `ResourceDescriptor`,
+as in the [vector search example]({{< ref "docs/development/vector-search/vector_stores#use-as-a-tool" >}}).
 
 {{< tabs "Resource Declaration API" >}}
 {{< tab "Python" >}}
@@ -117,7 +119,7 @@ class ReviewAgent(Agent):
     def ollama_server() -> ResourceDescriptor:
         return ResourceDescriptor(
             clazz=ResourceName.ChatModel.OLLAMA_CONNECTION,
-            base_url="http://localhost:11434",
+            host="http://localhost:11434",
         )
 
     @chat_model_setup
@@ -136,7 +138,7 @@ public class ReviewAgent extends Agent {
     @ChatModelConnection
     public static ResourceDescriptor ollamaServer() {
         return ResourceDescriptor.Builder.newBuilder(ResourceName.ChatModel.OLLAMA_CONNECTION)
-                .addInitialArgument("endpoint", "http://localhost:11434")
+                .addInitialArgument("host", "http://localhost:11434")
                 .build();
     }
 
@@ -175,7 +177,7 @@ agents_env.add_resource(
     ResourceType.CHAT_MODEL_CONNECTION,
     ResourceDescriptor(
         clazz=ResourceName.ChatModel.OLLAMA_CONNECTION,
-        base_url="http://localhost:11434",
+        host="http://localhost:11434",
     ),
 )
 agent.add_resource(
@@ -199,7 +201,7 @@ agentsEnv.addResource(
         "ollama_server",
         ResourceType.CHAT_MODEL_CONNECTION,
         ResourceDescriptor.Builder.newBuilder(ResourceName.ChatModel.OLLAMA_CONNECTION)
-                .addInitialArgument("endpoint", "http://localhost:11434")
+                .addInitialArgument("host", "http://localhost:11434")
                 .build());
 agent.addResource(
         "review_model",
@@ -231,7 +233,7 @@ agents:
       - name: ollama_server
         clazz: ollama
         type: python
-        base_url: http://localhost:11434
+        host: http://localhost:11434
     chat_model_setups:
       - name: review_model
         clazz: ollama
@@ -240,8 +242,7 @@ agents:
         model: qwen3:8b
 ```
 
-For the Java Ollama implementation, set `type: java` on both entries and use
-`endpoint` instead of `base_url` on the connection. To share Resources across Agents,
+For the Java Ollama implementation, set `type: java` on both entries. To share Resources across Agents,
 declare their sections at the file's top level. See the
 [YAML Resource reference]({{< ref "docs/development/create-agent/yaml#resources" >}})
 for fields and constraints, and [Loading and Running]({{< ref "docs/development/create-agent/yaml#loading-and-running" >}})
@@ -274,6 +275,8 @@ BaseChatModelSetup model =
 {{< /tab >}}
 {{< /tabs >}}
 
+Retrieve resources on the action thread before using them in asynchronous calls.
+
 Built-in Actions perform some Resource operations for you. For example, a
 `ChatRequestEvent` names a model; the built-in chat Action gets that Resource,
 calls it, and sends a `ChatResponseEvent`. Your own Action does not need to get the
@@ -284,10 +287,10 @@ for these workflows.
 ## Cross-Language Resources
 
 An Agent can use supported Resource implementations from either Java or Python.
-Chat model connections and setups, embedding model connections and setups, and
-vector stores support cross-language use in both directions. Decision model
-connections and setups, media model connections and setups, and rerank models
-support cross-language use only from Java to Python:
+Chat model connections and setups, embedding model connections and setups,
+vector stores, function tools, built-in tools, and local prompts support
+cross-language use in both directions. Decision, media, and rerank model
+connections and setups support cross-language use only from Java to Python:
 Java Agents can use Python implementations, but Python Agents cannot use Java
 implementations. Within these limits, choose an implementation based on the
 provider capabilities you need.
@@ -299,8 +302,7 @@ provider capabilities you need.
 
 Register the descriptor using the same name, resource type, and scope rules as
 other Resources. Configuration keys follow the **implementation's** API, not the
-language making the declaration. For example, the Java Ollama chat connection
-uses `endpoint`, while its Python counterpart uses `base_url`.
+language making the declaration. The Java and Python Ollama chat connections both use `host`.
 
 In YAML, select the implementation with `type: java` or `type: python` and the
 appropriate `clazz`; see [Selecting the implementation language]({{< ref "docs/development/create-agent/yaml#selecting-the-implementation-language" >}}).
@@ -323,7 +325,7 @@ class ReviewAgent(Agent):
     def chat_connection() -> ResourceDescriptor:
         return JavaResourceDescriptor(
             clazz=ResourceName.ChatModel.Java.OLLAMA_CONNECTION,
-            endpoint="http://localhost:11434",
+            host="http://localhost:11434",
         )
 
     @chat_model_setup
@@ -354,7 +356,7 @@ public class ReviewAgent extends Agent {
     public static ResourceDescriptor chatConnection() {
         return PythonResourceDescriptor.Builder.newBuilder(
                         ResourceName.ChatModel.Python.OLLAMA_CONNECTION)
-                .addInitialArgument("base_url", "http://localhost:11434")
+                .addInitialArgument("host", "http://localhost:11434")
                 .build();
     }
 

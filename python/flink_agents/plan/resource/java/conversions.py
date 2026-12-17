@@ -33,11 +33,12 @@ def from_java_chat_result(j_response: Any) -> ChatResult:
 
 
 def from_java_document(j_document: Any) -> Document:
-    """Convert a Java documents to a Python document."""
+    """Convert a Java document to its Python representation."""
     document = Document(
         content=j_document.getContent(),
         id=j_document.getId(),
         metadata=j_document.getMetadata(),
+        score=j_document.getScore(),
     )
     if j_document.getEmbedding():
         document.embedding = list(j_document.getEmbedding())

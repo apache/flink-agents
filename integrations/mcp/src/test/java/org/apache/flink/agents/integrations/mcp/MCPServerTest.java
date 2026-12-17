@@ -101,10 +101,10 @@ class MCPServerTest {
             assertThatThrownBy(
                             () -> MCPServer.builder(DEFAULT_ENDPOINT).initialBackoff(value).build())
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessageContaining("initialBackoff");
+                    .hasMessageContaining("initial_backoff");
             assertThatThrownBy(() -> MCPServer.builder(DEFAULT_ENDPOINT).maxBackoff(value).build())
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessageContaining("maxBackoff");
+                    .hasMessageContaining("max_backoff");
         }
     }
 
@@ -206,8 +206,8 @@ class MCPServerTest {
 
         // Null endpoint
         assertThatThrownBy(() -> new MCPServer(null))
-                .isInstanceOf(NullPointerException.class)
-                .hasMessageContaining("endpoint cannot be null");
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("endpoint");
     }
 
     @Test

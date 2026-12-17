@@ -31,6 +31,8 @@ import org.apache.flink.agents.api.vectorstores.VectorStoreQueryResult;
 import org.apache.flink.agents.plan.resource.python.PythonObjectScope;
 import org.apache.flink.agents.plan.resource.python.PythonResourceAdapter;
 import org.apache.flink.agents.plan.resource.python.PythonResourceWrapper;
+import org.apache.flink.agents.plan.resource.python.PythonTool;
+import org.apache.flink.agents.plan.tools.AsyncTool;
 import org.apache.flink.util.ExceptionUtils;
 import pemja.core.object.PyObject;
 
@@ -246,12 +248,13 @@ public class PythonResourceAdapterImpl implements PythonResourceAdapter, AutoClo
     public List<Document> fromPythonDocuments(List<PyObject> pythonDocuments) {
         List<Document> documents = new ArrayList<>();
         for (PyObject pythonDocument : pythonDocuments) {
-            Document document =
+            documents.add(
                     new Document(
-                            pythonDocument.getAttr("content").toString(),
+                            pythonDocument.getAttr("content", String.class),
                             (Map<String, Object>) pythonDocument.getAttr("metadata", Map.class),
-                            pythonDocument.getAttr("id").toString());
-            documents.add(document);
+                            pythonDocument.getAttr("id", String.class),
+                            null,
+                            pythonDocument.getAttr("score", Float.class)));
         }
         return documents;
     }
@@ -275,11 +278,23 @@ public class PythonResourceAdapterImpl implements PythonResourceAdapter, AutoClo
 
     @Override
     public Object convertToPythonTool(Tool tool) {
-        return interpreterManager.invoke(FROM_JAVA_TOOL, tool);
+        // Async tools require a RunnerContext. Custom Python tools only carry metadata here.
+        boolean metadataOnly = tool instanceof AsyncTool || tool instanceof PythonTool;
+        return interpreterManager.invoke(
+                FROM_JAVA_TOOL, tool, metadataOnly ? null : javaResourceAdapter);
     }
 
+    /**
+     * Wrap a Java prompt for Python, carrying the bridge it formats through.
+     *
+     * <p>A Python caller cannot run {@code formatMessages} on the Java instance: building the
+     * argument needs a {@code MessageRole} handle, and {@code pemja.findClass} resolves class names
+     * through the JVM system class loader, which does not see a job's user-code class loader. The
+     * wrapper therefore holds this prompt and formats it through {@link
+     * JavaResourceAdapter#formatPromptMessages}, which receives that same instance.
+     */
     private Object convertToPythonPrompt(Prompt prompt) {
-        return interpreterManager.invoke(FROM_JAVA_PROMPT, prompt);
+        return interpreterManager.invoke(FROM_JAVA_PROMPT, prompt, javaResourceAdapter);
     }
 
     @Override

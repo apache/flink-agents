@@ -21,6 +21,9 @@ package org.apache.flink.agents.api.chat.messages;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
+import org.apache.flink.agents.api.annotation.Internal;
 
 import javax.annotation.Nullable;
 
@@ -43,7 +46,11 @@ import java.util.Map;
     @JsonSubTypes.Type(value = Base64Source.class, name = "base64"),
     @JsonSubTypes.Type(value = UrlSource.class, name = "url")
 })
+@Experimental(since = ApiVersions.V1_0_0)
 public abstract class MediaSource {
+
+    // Package-private: source types are the closed set registered in @JsonSubTypes.
+    MediaSource() {}
 
     /** The wire discriminator of this source: {@code base64} or {@code url}. */
     @JsonIgnore
@@ -60,5 +67,6 @@ public abstract class MediaSource {
      * The log-safe projection of this source, as a plain map in the wire's snake_case shape: never
      * payload bytes, never credentials — see {@link ContentBlock#sanitize()}.
      */
+    @Internal
     public abstract Map<String, Object> sanitize();
 }

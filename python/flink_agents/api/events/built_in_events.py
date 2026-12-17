@@ -42,7 +42,7 @@ The contract is:
   surfacing an opaque reconstruction error.
 """
 
-from typing import Dict
+from typing import Annotated, Dict
 
 from flink_agents.api.events.chat_event import ChatRequestEvent, ChatResponseEvent
 from flink_agents.api.events.context_retrieval_event import (
@@ -67,11 +67,12 @@ from flink_agents.api.events.memory_event import (
 from flink_agents.api.events.model_routing_event import ModelRoutingEvent
 from flink_agents.api.events.run_event import AgentRunBeginEvent
 from flink_agents.api.events.tool_event import ToolRequestEvent, ToolResponseEvent
+from flink_agents.api.stability import Internal, internal
 
 # Built-in event type -> concrete class whose ``from_event`` reconstructs it. The
 # memory observation types all dispatch through ``MemoryEvent.from_event``, which
 # selects the concrete subclass from the event type.
-REGISTRY: Dict[str, type[Event]] = {
+REGISTRY: Annotated[Dict[str, type[Event]], Internal()] = {
     ModelRoutingEvent.EVENT_TYPE: ModelRoutingEvent,
     InputEvent.EVENT_TYPE: InputEvent,
     OutputEvent.EVENT_TYPE: OutputEvent,
@@ -93,6 +94,8 @@ REGISTRY: Dict[str, type[Event]] = {
     LongTermSearchEvent.EVENT_TYPE: MemoryEvent,
 }
 
+
+@internal
 def restore(event: Event) -> Event:
     """Restore a registered built-in event; unknown types stay generic.
 

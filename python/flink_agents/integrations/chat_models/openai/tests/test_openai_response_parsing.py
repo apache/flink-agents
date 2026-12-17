@@ -64,6 +64,41 @@ def test_no_refusal_key_when_refusal_absent() -> None:
     assert "refusal" not in result.metadata
 
 
+def _tool_call_message(arguments: str) -> ChatCompletionMessage:
+    return ChatCompletionMessage.model_validate(
+        {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [
+                {
+                    "id": "call_1",
+                    "type": "function",
+                    "function": {"name": "get_time", "arguments": arguments},
+                }
+            ],
+        }
+    )
+
+
+@pytest.mark.parametrize("arguments", ["", "  "])
+def test_blank_tool_arguments_are_read_as_no_arguments(arguments: str) -> None:
+    """A tool call with blank arguments becomes a call with no arguments."""
+    # Some OpenAI-compatible servers send an empty string instead of "{}" for a
+    # tool that takes no arguments. The Java converter reads that as an empty map.
+    result = convert_from_openai_message(_tool_call_message(arguments))
+
+    assert list(result.tool_calls) == [
+        ToolCallBlock(call_id="call_1", name="get_time", input={})
+    ]
+
+
+def test_tool_arguments_are_parsed_from_json() -> None:
+    """Non-blank arguments are still parsed as the JSON object they carry."""
+    result = convert_from_openai_message(_tool_call_message('{"zone": "UTC"}'))
+
+    assert result.tool_calls[0].input == {"zone": "UTC"}
+
+
 @pytest.mark.parametrize(
     "role", [MessageRole.SYSTEM, MessageRole.USER, MessageRole.ASSISTANT]
 )

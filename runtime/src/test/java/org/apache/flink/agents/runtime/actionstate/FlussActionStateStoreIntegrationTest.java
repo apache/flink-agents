@@ -85,75 +85,29 @@ public class FlussActionStateStoreIntegrationTest {
         }
     }
 
-    // ==================== Basic CRUD ====================
-
     @Test
-    void testPutAndGet() throws Exception {
-        ActionState state = new ActionState(testEvent);
-
-        store.put(TEST_KEY, 1L, testAction, testEvent, state);
-        ActionState retrieved = store.get(TEST_KEY, 1L, testAction, testEvent);
-
-        assertThat(retrieved).isNotNull();
-        assertThat(retrieved.getTaskEvent()).isEqualTo(testEvent);
-        assertThat(retrieved.isCompleted()).isFalse();
-    }
-
-    @Test
-    void testGetNonExistent() throws Exception {
-        ActionState result = store.get(TEST_KEY, 999L, testAction, testEvent);
-
-        assertThat(result).isNull();
-    }
-
-    @Test
-    void testMultipleSeqNums() throws Exception {
-        InputEvent event1 = occurrence(new InputEvent("data-1"));
-        InputEvent event2 = occurrence(new InputEvent("data-2"));
-        InputEvent event3 = occurrence(new InputEvent("data-3"));
-        ActionState state1 = new ActionState(event1);
-        ActionState state2 = new ActionState(event2);
-        ActionState state3 = new ActionState(event3);
-
-        store.put(TEST_KEY, 1L, testAction, testEvent, state1);
-        store.put(TEST_KEY, 2L, testAction, testEvent, state2);
-        store.put(TEST_KEY, 3L, testAction, testEvent, state3);
-
-        assertThat(store.get(TEST_KEY, 1L, testAction, testEvent).getTaskEvent()).isEqualTo(event1);
-        assertThat(store.get(TEST_KEY, 2L, testAction, testEvent).getTaskEvent()).isEqualTo(event2);
-        assertThat(store.get(TEST_KEY, 3L, testAction, testEvent).getTaskEvent()).isEqualTo(event3);
-    }
-
-    @Test
-    void testUpsertOverwrite() throws Exception {
-        ActionState original = new ActionState(occurrence(new InputEvent("original")));
-        store.put(TEST_KEY, 1L, testAction, testEvent, original);
-
-        InputEvent updatedEvent = occurrence(new InputEvent("updated"));
-        ActionState updated = new ActionState(updatedEvent);
-        store.put(TEST_KEY, 1L, testAction, testEvent, updated);
-
-        ActionState retrieved = store.get(TEST_KEY, 1L, testAction, testEvent);
-        assertThat(retrieved).isNotNull();
-        assertThat(retrieved.getTaskEvent()).isEqualTo(updatedEvent);
-    }
-
-    // ==================== Pruning ====================
-
-    @Test
-    void testPruneSingleKey() throws Exception {
+    void testWritesAndPruningAcrossSequenceNumbers() throws Exception {
+        assertThat(store.get(TEST_KEY, 1L, testAction, testEvent)).isNull();
+        InputEvent second = occurrence(new InputEvent("second"));
         store.put(TEST_KEY, 1L, testAction, testEvent, new ActionState(testEvent));
-        store.put(TEST_KEY, 2L, testAction, testEvent, new ActionState(testEvent));
+        store.put(TEST_KEY, 2L, testAction, testEvent, new ActionState(second));
         store.put(TEST_KEY, 3L, testAction, testEvent, new ActionState(testEvent));
+        InputEvent updated = occurrence(new InputEvent("updated"));
+        store.put(TEST_KEY, 3L, testAction, testEvent, new ActionState(updated));
+        assertThat(store.get(TEST_KEY, 1L, testAction, testEvent).getTaskEvent())
+                .isEqualTo(testEvent);
+        ActionState secondState = store.get(TEST_KEY, 2L, testAction, testEvent);
+        assertThat(secondState.getTaskEvent()).isEqualTo(second);
+        assertThat(secondState.isCompleted()).isFalse();
+        assertThat(store.get(TEST_KEY, 3L, testAction, testEvent).getTaskEvent())
+                .isEqualTo(updated);
 
         store.pruneState(TEST_KEY, 2L);
-
-        // pruneState is synchronous (in-memory eviction)
-        // Check surviving entry first: get() with a missing key triggers divergence cleanup
-        // that removes entries with higher seqNums (same as Kafka backend behavior).
-        assertThat(store.get(TEST_KEY, 3L, testAction, testEvent)).isNotNull();
-        assertThat(store.get(TEST_KEY, 1L, testAction, testEvent)).isNull();
+        // Look up the survivor first. A miss also invalidates later sequences.
+        assertThat(store.get(TEST_KEY, 3L, testAction, testEvent).getTaskEvent())
+                .isEqualTo(updated);
         assertThat(store.get(TEST_KEY, 2L, testAction, testEvent)).isNull();
+        assertThat(store.get(TEST_KEY, 1L, testAction, testEvent)).isNull();
     }
 
     // ==================== Recovery ====================
@@ -194,6 +148,9 @@ public class FlussActionStateStoreIntegrationTest {
         // Write more data after the marker (simulates writes between checkpoint and crash)
         store.put(TEST_KEY, 2L, testAction, testEvent, new ActionState(testEvent));
 
+        InputEvent updated = occurrence(new InputEvent("updated"));
+        store.put(TEST_KEY, 2L, testAction, testEvent, new ActionState(updated));
+
         // Close to ensure all writes are fully committed before recovery
         store.close();
 
@@ -208,7 +165,8 @@ public class FlussActionStateStoreIntegrationTest {
             // Check surviving entry first: get() with a missing key triggers divergence cleanup
             // that removes entries with higher seqNums (same as Kafka backend behavior).
             // Data written after the marker should be recovered
-            assertThat(recoveredStore.get(TEST_KEY, 2L, testAction, testEvent)).isNotNull();
+            assertThat(recoveredStore.get(TEST_KEY, 2L, testAction, testEvent).getTaskEvent())
+                    .isEqualTo(updated);
             // A still-cached pending state is refreshed into the checkpoint's replay window.
             assertThat(recoveredStore.get(TEST_KEY, 1L, testAction, testEvent)).isNotNull();
         } finally {

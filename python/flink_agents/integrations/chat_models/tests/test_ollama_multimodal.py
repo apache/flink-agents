@@ -48,7 +48,7 @@ SECOND = "c2Vjb25k"  # "second"
 
 def _sent_messages(message: ChatMessage) -> List[Dict[str, Any]]:
     """Chat through a mocked client and return the messages as serialized."""
-    conn = OllamaChatModelConnection()
+    conn = OllamaChatModelConnection(host="http://localhost:11434")
     response = MagicMock()
     response.message.role = "assistant"
     response.message.content = "ok"

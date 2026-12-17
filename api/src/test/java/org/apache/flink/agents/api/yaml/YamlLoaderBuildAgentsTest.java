@@ -85,8 +85,8 @@ class YamlLoaderBuildAgentsTest {
                                 .get("ollama_conn");
         assertThat(d.getClazz()).contains("OllamaChatModelConnection");
         assertThat(d.getInitialArguments())
-                .containsEntry("base_url", "http://localhost:11434")
-                .containsEntry("request_timeout", 30);
+                .containsEntry("host", "http://localhost:11434")
+                .containsEntry("timeout", 30);
     }
 
     @Test
@@ -124,7 +124,7 @@ class YamlLoaderBuildAgentsTest {
                     .isEqualTo("flink_agents.integrations.media_models.dashscope_media_model");
             assertThat(descriptor.getClazz()).isEqualTo("DashScopeMediaModelConnection");
             assertThat(descriptor.getInitialArguments())
-                    .containsExactlyEntriesOf(Map.of("request_timeout", 12));
+                    .containsExactlyEntriesOf(Map.of("timeout", 12));
         }
     }
 
@@ -185,24 +185,27 @@ class YamlLoaderBuildAgentsTest {
     @Test
     void rerankModelsSupportAgentAndSharedPythonResources() {
         LoadedFile out = YamlLoader.buildAgents(FIXTURES.resolve("with_rerank_models.yaml"));
-        Object own =
-                out.getAgents()
-                        .get("rerank_agent")
-                        .getResources()
-                        .get(ResourceType.RERANK_MODEL)
-                        .get("own_ranker");
-        Object shared =
-                out.getSharedResources().get(ResourceType.RERANK_MODEL).get("shared_ranker");
-
-        for (Object resource : new Object[] {own, shared}) {
-            assertThat(resource).isInstanceOf(PythonResourceDescriptor.class);
-            ResourceDescriptor descriptor = (ResourceDescriptor) resource;
-            assertThat(descriptor.getModule())
+        for (String scope : new String[] {"own", "shared"}) {
+            var resources =
+                    scope.equals("own")
+                            ? out.getAgents().get("rerank_agent").getResources()
+                            : out.getSharedResources();
+            Object connection =
+                    resources.get(ResourceType.RERANK_MODEL_CONNECTION).get(scope + "_connection");
+            Object setup = resources.get(ResourceType.RERANK_MODEL).get(scope + "_ranker");
+            assertThat(connection).isInstanceOf(PythonResourceDescriptor.class);
+            assertThat(setup).isInstanceOf(PythonResourceDescriptor.class);
+            ResourceDescriptor client = (ResourceDescriptor) connection;
+            ResourceDescriptor ranker = (ResourceDescriptor) setup;
+            assertThat(client.getClazz()).isEqualTo("DashScopeRerankModelConnection");
+            assertThat(client.getInitialArguments())
+                    .containsExactlyEntriesOf(Map.of("timeout", 12));
+            assertThat(ranker.getModule())
                     .isEqualTo("flink_agents.integrations.rerank_models.dashscope_rerank_model");
-            assertThat(descriptor.getClazz()).isEqualTo("DashScopeRerankModel");
-            assertThat(descriptor.getInitialArguments())
+            assertThat(ranker.getClazz()).isEqualTo("DashScopeRerankModelSetup");
+            assertThat(ranker.getInitialArguments())
                     .containsExactlyInAnyOrderEntriesOf(
-                            Map.of("model", "qwen3-rerank", "request_timeout", 12));
+                            Map.of("connection", scope + "_connection", "model", "qwen3-rerank"));
         }
     }
 

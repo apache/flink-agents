@@ -19,15 +19,16 @@
 package org.apache.flink.agents.integrations.vectorstores.s3vectors;
 
 import org.apache.flink.agents.api.RetryExecutor;
-import org.apache.flink.agents.api.chat.messages.TextBlock;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.vectorstores.BaseVectorStore;
 import org.apache.flink.agents.api.vectorstores.Document;
+import org.apache.flink.agents.api.vectorstores.SearchScoreConversions;
 import software.amazon.awssdk.auth.credentials.DefaultCredentialsProvider;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3vectors.S3VectorsClient;
 import software.amazon.awssdk.services.s3vectors.model.DeleteVectorsRequest;
+import software.amazon.awssdk.services.s3vectors.model.DistanceMetric;
 import software.amazon.awssdk.services.s3vectors.model.GetOutputVector;
 import software.amazon.awssdk.services.s3vectors.model.GetVectorsRequest;
 import software.amazon.awssdk.services.s3vectors.model.GetVectorsResponse;
@@ -120,33 +121,6 @@ public class S3VectorsVectorStore extends BaseVectorStore {
         this.client.close();
     }
 
-    /**
-     * Batch-embeds all documents in a single call, then delegates to addEmbedding.
-     *
-     * <p>TODO: This batch embedding logic is duplicated in OpenSearchVectorStore. Consider
-     * extracting to BaseVectorStore in a follow-up.
-     */
-    @Override
-    public List<String> add(
-            List<Document> documents, @Nullable String collection, Map<String, Object> extraArgs)
-            throws IOException {
-        List<TextBlock> texts = new ArrayList<>();
-        List<Integer> needsEmbedding = new ArrayList<>();
-        for (int i = 0; i < documents.size(); i++) {
-            if (documents.get(i).getEmbedding() == null) {
-                texts.add(new TextBlock(documents.get(i).getContent()));
-                needsEmbedding.add(i);
-            }
-        }
-        if (!texts.isEmpty()) {
-            List<float[]> embeddings = this.embeddingModel.embed(texts).getEmbeddings();
-            for (int j = 0; j < needsEmbedding.size(); j++) {
-                documents.get(needsEmbedding.get(j)).setEmbedding(embeddings.get(j));
-            }
-        }
-        return this.addEmbedding(documents, collection, extraArgs);
-    }
-
     @Override
     public Map<String, Object> getStoreKwargs() {
         Map<String, Object> m = new HashMap<>();
@@ -163,9 +137,12 @@ public class S3VectorsVectorStore extends BaseVectorStore {
             @Nullable Integer limit,
             Map<String, Object> extraArgs)
             throws IOException {
-        if (ids == null || ids.isEmpty()) {
+        if (ids == null) {
             throw new UnsupportedOperationException(
                     "S3 Vectors get-all is not implemented; explicit ids are required.");
+        }
+        if (ids.isEmpty()) {
+            return List.of();
         }
         String idx = collection != null ? collection : vectorIndex;
 
@@ -193,9 +170,12 @@ public class S3VectorsVectorStore extends BaseVectorStore {
             @Nullable Map<String, Object> filters,
             Map<String, Object> extraArgs)
             throws IOException {
-        if (ids == null || ids.isEmpty()) {
+        if (ids == null) {
             throw new UnsupportedOperationException(
                     "S3 Vectors delete-all is not implemented; explicit ids are required.");
+        }
+        if (ids.isEmpty()) {
+            return;
         }
         String idx = collection != null ? collection : vectorIndex;
         client.deleteVectors(
@@ -235,16 +215,25 @@ public class S3VectorsVectorStore extends BaseVectorStore {
                 builder.filter(filterDoc);
             }
 
-            QueryVectorsResponse response = client.queryVectors(builder.build());
-
-            List<Document> docs = new ArrayList<>();
-            for (QueryOutputVector v : response.vectors()) {
-                docs.add(toDocument(v.key(), v.metadata(), v.distance()));
-            }
-            return docs;
+            return documentsFromQueryResponse(client.queryVectors(builder.build()));
         } catch (Exception e) {
             throw new RuntimeException("S3 Vectors query failed.", e);
         }
+    }
+
+    static List<Document> documentsFromQueryResponse(QueryVectorsResponse response) {
+        DistanceMetric metric = response.distanceMetric();
+        List<Document> docs = new ArrayList<>(response.vectors().size());
+        for (QueryOutputVector hit : response.vectors()) {
+            Float score = null;
+            if (metric == DistanceMetric.COSINE) {
+                score = SearchScoreConversions.oneMinus(hit.distance());
+            } else if (metric == DistanceMetric.EUCLIDEAN) {
+                score = SearchScoreConversions.reciprocalOfOnePlus(hit.distance());
+            }
+            docs.add(toDocument(hit.key(), hit.metadata(), score));
+        }
+        return docs;
     }
 
     @Override
@@ -320,7 +309,7 @@ public class S3VectorsVectorStore extends BaseVectorStore {
                 || msg.contains("503");
     }
 
-    private Document toDocument(
+    private static Document toDocument(
             String key,
             software.amazon.awssdk.core.document.Document metadata,
             @Nullable Float score) {

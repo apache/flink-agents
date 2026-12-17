@@ -26,6 +26,7 @@ from flink_agents.api.function import JavaFunction as ApiJavaFunction
 from flink_agents.api.function import PythonFunction as ApiPythonFunction
 from flink_agents.api.resource import (
     ResourceDescriptor,
+    ResourceName,
     ResourceType,
 )
 from flink_agents.api.skills import (
@@ -51,7 +52,6 @@ from flink_agents.plan.resource_provider import (
     ResourceProvider,
 )
 from flink_agents.plan.subagent_constants import TOOL_NAME_PREFIX
-from flink_agents.plan.tools.bash.bash_tool import BashTool
 from flink_agents.plan.tools.function_tool import FunctionTool
 
 BUILT_IN_ACTIONS = [
@@ -374,7 +374,8 @@ def _get_resource_providers(
             or hasattr(value, "_is_vector_store")
             or hasattr(value, "_is_media_model_connection")
             or hasattr(value, "_is_media_model_setup")
-            or hasattr(value, "_is_rerank_model")
+            or hasattr(value, "_is_rerank_model_connection")
+            or hasattr(value, "_is_rerank_model_setup")
         ):
             if isinstance(value, staticmethod):
                 value = value.__func__
@@ -393,7 +394,8 @@ def _get_resource_providers(
                         "_is_vector_store": ResourceType.VECTOR_STORE,
                         "_is_media_model_connection": ResourceType.MEDIA_MODEL_CONNECTION,
                         "_is_media_model_setup": ResourceType.MEDIA_MODEL,
-                        "_is_rerank_model": ResourceType.RERANK_MODEL,
+                        "_is_rerank_model_connection": ResourceType.RERANK_MODEL_CONNECTION,
+                        "_is_rerank_model_setup": ResourceType.RERANK_MODEL,
                     }.items()
                     if hasattr(value, marker)
                     or hasattr(agent.__class__.__dict__[name], marker)
@@ -419,6 +421,7 @@ def _get_resource_providers(
                     PythonSerializableResourceProvider.from_resource(
                         name=name,
                         resource=FunctionTool(
+                            resource_name=name,
                             func=_to_plan_function(tool.func),
                             injected_args=dict(tool.injected_args),
                         ),
@@ -452,18 +455,29 @@ def _get_resource_providers(
 
     for name, tool in agent.resources[ResourceType.TOOL].items():
         _check_tool_name_not_reserved(name)
-        resource_providers.append(
-            PythonSerializableResourceProvider.from_resource(
-                name=name,
-                resource=(
-                    FunctionTool(
-                        func=_to_plan_function(tool.func),
-                        injected_args=dict(tool.injected_args),
-                    )
-                    if isinstance(tool, ApiFunctionTool)
-                    else tool
-                ),
+        if isinstance(tool, ResourceDescriptor):
+            provider = (
+                JavaResourceProvider
+                if tool.language == "java"
+                else PythonResourceProvider
             )
+            resource_providers.append(provider.get(name, tool, ResourceType.TOOL))
+            continue
+        if isinstance(tool, ApiFunctionTool):
+            tool = FunctionTool(
+                resource_name=name,
+                func=_to_plan_function(tool.func),
+                injected_args=dict(tool.injected_args),
+            )
+        elif isinstance(tool, FunctionTool):
+            tool = FunctionTool(
+                resource_name=name,
+                func=tool.func,
+                metadata=tool.metadata,
+                injected_args=tool.injected_args,
+            )
+        resource_providers.append(
+            PythonSerializableResourceProvider.from_resource(name=name, resource=tool)
         )
 
     for name, descriptor in agent.resources[ResourceType.MCP_SERVER].items():
@@ -509,6 +523,7 @@ def _get_resource_providers(
         ResourceType.VECTOR_STORE,
         ResourceType.MEDIA_MODEL_CONNECTION,
         ResourceType.MEDIA_MODEL,
+        ResourceType.RERANK_MODEL_CONNECTION,
         ResourceType.RERANK_MODEL,
     ]:
         for name, descriptor in agent.resources[resource_type].items():
@@ -545,9 +560,7 @@ def _add_builtin_tools(resource_providers: List[ResourceProvider]) -> None:
             PythonResourceProvider.get(
                 name=BASH_TOOL,
                 resource_type=ResourceType.TOOL,
-                descriptor=ResourceDescriptor(
-                    clazz=f"{BashTool.__module__}.{BashTool.__name__}",
-                ),
+                descriptor=ResourceDescriptor(clazz=ResourceName.Tool.BASH),
             )
         )
 
@@ -578,22 +591,15 @@ def _add_skills(
 
     Merges all Skills objects into a single Skills config resource,
     and registers the built-in load_skill tool.
-
-
     """
-    if len(skills_objects) == 0:
+    if not skills_objects:
         return
-
-    # Register skill tools via descriptor (no runtime import needed).
-    # The tool classes live in flink_agents.runtime.skill_tools and will
-    # be instantiated at runtime by PythonResourceProvider.
 
     resource_providers.append(
         PythonResourceProvider.get(
             name=LOAD_SKILL_TOOL,
-            descriptor=ResourceDescriptor(
-                clazz="flink_agents.runtime.skill.skill_tools.LoadSkillTool",
-            ),
+            resource_type=ResourceType.TOOL,
+            descriptor=ResourceDescriptor(clazz=ResourceName.Tool.LOAD_SKILL),
         )
     )
 

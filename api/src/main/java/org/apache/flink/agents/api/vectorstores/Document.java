@@ -20,6 +20,8 @@ package org.apache.flink.agents.api.vectorstores;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Stable;
 
 import javax.annotation.Nullable;
 
@@ -34,6 +36,7 @@ import java.util.Objects;
  * support different content types while maintaining consistent metadata and identification
  * structure.
  */
+@Stable(since = ApiVersions.V1_0_0)
 public class Document {
 
     /** Unique identifier of the document (if available). */
@@ -48,10 +51,8 @@ public class Document {
     private @Nullable float[] embedding;
 
     /**
-     * Similarity / distance score for this document against a query. Populated by vector search
-     * results; {@code null} for documents returned from non-query operations (e.g. {@code get}) or
-     * from stores that do not surface scores. Semantics (distance vs. similarity, metric) are
-     * implementation-specific — each vector store documents its own.
+     * Relevance within this query. Higher scores indicate closer matches. The scale depends on the
+     * store and metric. Null for ordinary reads and hits without a usable score.
      */
     private @Nullable Float score;
 
@@ -75,7 +76,7 @@ public class Document {
         this.metadata = metadata;
         this.id = id;
         this.embedding = embedding;
-        this.score = score;
+        this.score = SearchScoreConversions.finiteScore(score);
     }
 
     public String getContent() {
@@ -105,7 +106,7 @@ public class Document {
     }
 
     public void setScore(@Nullable Float score) {
-        this.score = score;
+        this.score = SearchScoreConversions.finiteScore(score);
     }
 
     @Override

@@ -21,6 +21,9 @@ package org.apache.flink.agents.api.chat.messages;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
+import org.apache.flink.agents.api.annotation.Internal;
 
 import java.net.URI;
 import java.net.URISyntaxException;
@@ -34,6 +37,7 @@ import java.util.Objects;
  * <p>The location is externally managed: it may expire, may not be reachable by the model provider,
  * and may be invalid after recovery from a checkpoint.
  */
+@Experimental(since = ApiVersions.V1_0_0)
 public final class UrlSource extends MediaSource {
 
     private final String url;
@@ -69,6 +73,7 @@ public final class UrlSource extends MediaSource {
      * be parsed is replaced entirely rather than logged raw.
      */
     @Override
+    @Internal
     public Map<String, Object> sanitize() {
         Map<String, Object> safe = new LinkedHashMap<>();
         safe.put("type", getType());

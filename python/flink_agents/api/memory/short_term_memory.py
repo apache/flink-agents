@@ -1,0 +1,67 @@
+################################################################################
+#  Licensed to the Apache Software Foundation (ASF) under one
+#  or more contributor license agreements.  See the NOTICE file
+#  distributed with this work for additional information
+#  regarding copyright ownership.  The ASF licenses this file
+#  to you under the Apache License, Version 2.0 (the
+#  "License"); you may not use this file except in compliance
+#  with the License.  You may obtain a copy of the License at
+#
+#      http://www.apache.org/licenses/LICENSE-2.0
+#
+#  Unless required by applicable law or agreed to in writing, software
+#  distributed under the License is distributed on an "AS IS" BASIS,
+#  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+#  See the License for the specific language governing permissions and
+# limitations under the License.
+#################################################################################
+from datetime import timedelta
+from enum import Enum
+
+from flink_agents.api.api_versions import V1_0_0
+from flink_agents.api.configuration import ConfigOption
+from flink_agents.api.stability import stable
+
+
+@stable(since=V1_0_0)
+class ShortTermMemoryTtlUpdate(Enum):
+    """Update policy for short-term memory TTL."""
+
+    ON_CREATE_AND_WRITE = "ON_CREATE_AND_WRITE"
+    ON_READ_AND_WRITE = "ON_READ_AND_WRITE"
+
+
+@stable(since=V1_0_0)
+class ShortTermMemoryTtlVisibility(Enum):
+    """Visibility policy for expired short-term memory state."""
+
+    NEVER_RETURN_EXPIRED = "NEVER_RETURN_EXPIRED"
+    RETURN_EXPIRED_IF_NOT_CLEANED_UP = "RETURN_EXPIRED_IF_NOT_CLEANED_UP"
+
+
+@stable(since=V1_0_0)
+class ShortTermMemoryOptions:
+    """Configuration options for short-term memory."""
+
+    # Short-term memory time-to-live. Non-positive values disable expiration.
+    # Positive values must be at least 1 ms and are truncated to milliseconds.
+    SHORT_TERM_MEMORY_STATE_TTL = ConfigOption(
+        key="short-term-memory.state-ttl",
+        config_type=timedelta,
+        default=timedelta(0),
+    )
+
+    # Update policy for short-term memory TTL, consulted only when TTL is enabled.
+    SHORT_TERM_MEMORY_STATE_TTL_UPDATE_TYPE = ConfigOption(
+        key="short-term-memory.state-ttl.update-type",
+        config_type=ShortTermMemoryTtlUpdate,
+        default=ShortTermMemoryTtlUpdate.ON_READ_AND_WRITE,
+    )
+
+    # Visibility policy for expired short-term memory state, consulted only when TTL
+    # is enabled.
+    SHORT_TERM_MEMORY_STATE_TTL_VISIBILITY = ConfigOption(
+        key="short-term-memory.state-ttl.visibility",
+        config_type=ShortTermMemoryTtlVisibility,
+        default=ShortTermMemoryTtlVisibility.NEVER_RETURN_EXPIRED,
+    )

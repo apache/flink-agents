@@ -27,9 +27,12 @@ from pydantic import (
     field_validator,
 )
 
+from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.duration import parse_duration
+from flink_agents.api.stability import experimental
 
 
+@experimental(since=V1_0_0)
 class BudgetMode(str, Enum):
     """How to end a loop that needs more work after reaching a limit."""
 
@@ -61,6 +64,7 @@ def _parse_budget_duration(value: object) -> timedelta:
     return value
 
 
+@experimental(since=V1_0_0)
 class ReActLoopBudget(BaseModel):
     """Configuration for one loop. Omitted limits are unlimited."""
 

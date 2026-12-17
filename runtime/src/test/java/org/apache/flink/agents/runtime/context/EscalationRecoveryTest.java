@@ -430,7 +430,8 @@ class EscalationRecoveryTest {
             long promptTokens,
             long completionTokens,
             AtomicInteger renders) {
-        return new BaseChatModelSetup(new ResourceDescriptor("fake", Map.of()), null) {
+        return new BaseChatModelSetup(
+                new ResourceDescriptor("fake", Map.of("connection", "test")), null) {
             @Override
             public List<ChatMessage> prepareRequestMessages(
                     List<ChatMessage> messages, Map<String, Object> promptArgs) {
@@ -482,8 +483,8 @@ class EscalationRecoveryTest {
         AgentPlan plan = new AgentPlan(Map.of());
         plan.getConfig().set(AgentExecutionOptions.DECISION_ASYNC, async);
         plan.getConfig().set(AgentExecutionOptions.CHAT_ASYNC, async);
-        plan.getConfig().set(AgentExecutionOptions.MAX_RETRIES, 1);
-        plan.getConfig().set(AgentExecutionOptions.RETRY_WAIT_INTERVAL, Duration.ZERO);
+        plan.getConfig().set(AgentExecutionOptions.MODEL_MAX_RETRIES, 1);
+        plan.getConfig().set(AgentExecutionOptions.MODEL_RETRY_WAIT_INTERVAL, Duration.ZERO);
         ModelRouter router =
                 new ModelRouter(
                         of("small", "big")

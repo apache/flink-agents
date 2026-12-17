@@ -23,7 +23,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.apache.flink.agents.api.RetryExecutor;
-import org.apache.flink.agents.api.chat.messages.TextBlock;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.vectorstores.BaseVectorStore;
@@ -187,33 +186,6 @@ public class OpenSearchVectorStore extends BaseVectorStore
         this.credentialsProvider.close();
     }
 
-    /**
-     * Batch-embeds all documents in a single call, then delegates to addEmbedding.
-     *
-     * <p>TODO: This batch embedding logic is duplicated in S3VectorsVectorStore. Consider
-     * extracting to BaseVectorStore in a follow-up (would also benefit ElasticsearchVectorStore).
-     */
-    @Override
-    public List<String> add(
-            List<Document> documents, @Nullable String collection, Map<String, Object> extraArgs)
-            throws IOException {
-        List<TextBlock> texts = new ArrayList<>();
-        List<Integer> needsEmbedding = new ArrayList<>();
-        for (int i = 0; i < documents.size(); i++) {
-            if (documents.get(i).getEmbedding() == null) {
-                texts.add(new TextBlock(documents.get(i).getContent()));
-                needsEmbedding.add(i);
-            }
-        }
-        if (!texts.isEmpty()) {
-            List<float[]> embeddings = this.embeddingModel.embed(texts).getEmbeddings();
-            for (int j = 0; j < needsEmbedding.size(); j++) {
-                documents.get(needsEmbedding.get(j)).setEmbedding(embeddings.get(j));
-            }
-        }
-        return this.addEmbedding(documents, collection, extraArgs);
-    }
-
     // ---- CollectionManageableVectorStore ----
 
     /**
@@ -305,9 +277,12 @@ public class OpenSearchVectorStore extends BaseVectorStore
             @Nullable Integer limit,
             Map<String, Object> extraArgs)
             throws IOException {
+        if (ids != null && ids.isEmpty()) {
+            return List.of();
+        }
         String idx = collection != null ? sanitizeIndexName(collection) : this.index;
         ObjectNode body = MAPPER.createObjectNode();
-        if (ids != null && !ids.isEmpty()) {
+        if (ids != null) {
             ArrayNode idsArray = body.putObject("query").putObject("ids").putArray("values");
             ids.forEach(idsArray::add);
             body.put("size", ids.size());
@@ -321,7 +296,12 @@ public class OpenSearchVectorStore extends BaseVectorStore
                 body.putObject("query").putObject("match_all");
             }
         }
-        return parseHits(executeRequest("POST", "/" + idx + "/_search", body.toString()));
+        JsonNode response = executeRequest("POST", "/" + idx + "/_search", body.toString());
+        List<Document> docs = new ArrayList<>();
+        for (JsonNode hit : response.path("hits").path("hits")) {
+            docs.add(documentFromHit(hit, null));
+        }
+        return docs;
     }
 
     @Override
@@ -331,9 +311,12 @@ public class OpenSearchVectorStore extends BaseVectorStore
             @Nullable Map<String, Object> filters,
             Map<String, Object> extraArgs)
             throws IOException {
+        if (ids != null && ids.isEmpty()) {
+            return;
+        }
         String idx = collection != null ? sanitizeIndexName(collection) : this.index;
         ObjectNode body = MAPPER.createObjectNode();
-        if (ids != null && !ids.isEmpty()) {
+        if (ids != null) {
             ArrayNode idsArray = body.putObject("query").putObject("ids").putArray("values");
             ids.forEach(idsArray::add);
         } else {
@@ -386,7 +369,13 @@ public class OpenSearchVectorStore extends BaseVectorStore
                 fieldQuery.set("filter", combined);
             }
 
-            return parseHits(executeRequest("POST", "/" + idx + "/_search", body.toString()));
+            JsonNode response = executeRequest("POST", "/" + idx + "/_search", body.toString());
+            List<Document> docs = new ArrayList<>();
+            for (JsonNode hit : response.path("hits").path("hits")) {
+                JsonNode score = hit.path("_score");
+                docs.add(documentFromHit(hit, score.isNumber() ? score.floatValue() : null));
+            }
+            return docs;
         } catch (Exception e) {
             throw new RuntimeException("OpenSearch KNN search failed.", e);
         }
@@ -485,23 +474,15 @@ public class OpenSearchVectorStore extends BaseVectorStore
     }
 
     @SuppressWarnings("unchecked")
-    private List<Document> parseHits(JsonNode response) {
-        List<Document> docs = new ArrayList<>();
-        JsonNode hits = response.path("hits").path("hits");
-        for (JsonNode hit : hits) {
-            String id = hit.get("_id").asText();
-            JsonNode source = hit.get("_source");
-            String content = source.has(contentField) ? source.get(contentField).asText() : "";
-            Map<String, Object> metadata = new HashMap<>();
-            if (source.has("metadata")) {
-                metadata = MAPPER.convertValue(source.get("metadata"), Map.class);
-            }
-            JsonNode scoreNode = hit.get("_score");
-            Float score =
-                    (scoreNode == null || scoreNode.isNull()) ? null : (float) scoreNode.asDouble();
-            docs.add(new Document(content, metadata, id, null, score));
+    private Document documentFromHit(JsonNode hit, @Nullable Float score) {
+        String id = hit.get("_id").asText();
+        JsonNode source = hit.get("_source");
+        String content = source.has(contentField) ? source.get(contentField).asText() : "";
+        Map<String, Object> metadata = new HashMap<>();
+        if (source.has("metadata")) {
+            metadata = MAPPER.convertValue(source.get("metadata"), Map.class);
         }
-        return docs;
+        return new Document(content, metadata, id, null, score);
     }
 
     /**

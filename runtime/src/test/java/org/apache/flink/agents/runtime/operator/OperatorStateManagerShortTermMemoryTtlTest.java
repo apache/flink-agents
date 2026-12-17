@@ -18,10 +18,10 @@
 
 package org.apache.flink.agents.runtime.operator;
 
-import org.apache.flink.agents.api.agents.AgentExecutionOptions;
-import org.apache.flink.agents.api.agents.ShortTermMemoryTtlUpdate;
 import org.apache.flink.agents.api.configuration.DurationUtils;
 import org.apache.flink.agents.api.context.MemoryObject;
+import org.apache.flink.agents.api.memory.ShortTermMemoryOptions;
+import org.apache.flink.agents.api.memory.ShortTermMemoryOptions.TtlUpdate;
 import org.apache.flink.agents.plan.AgentConfiguration;
 import org.apache.flink.agents.plan.AgentPlan;
 import org.apache.flink.agents.runtime.memory.CachedMemoryStore;
@@ -58,7 +58,7 @@ import static org.mockito.Mockito.mock;
 class OperatorStateManagerShortTermMemoryTtlTest {
 
     private static final String OPTION_KEY =
-            AgentExecutionOptions.SHORT_TERM_MEMORY_STATE_TTL.getKey();
+            ShortTermMemoryOptions.SHORT_TERM_MEMORY_STATE_TTL.getKey();
 
     @ParameterizedTest
     @ValueSource(strings = {"0 ms", "0 s", "-1 ms", "-1 us"})
@@ -89,6 +89,52 @@ class OperatorStateManagerShortTermMemoryTtlTest {
                 .isEqualTo(java.time.Duration.ofMillis(parsed.toMillis()));
     }
 
+    @ParameterizedTest
+    @CsvSource({"100 ms,,true", "100 ms,ON_CREATE_AND_WRITE,false", "0 ms,,true", ",,true"})
+    void readsAcrossInputsRespectTtl(String ttl, TtlUpdate update, boolean visible)
+            throws Exception {
+        AgentConfiguration config = ttl == null ? new AgentConfiguration() : configuration(ttl);
+        if (update != null) {
+            config.set(ShortTermMemoryOptions.SHORT_TERM_MEMORY_STATE_TTL_UPDATE_TYPE, update);
+        }
+        try (var harness = openHarness(config, false)) {
+            var operator = (ActionExecutionOperator<?, ?>) harness.getOperator();
+            operator.setCurrentKey("key");
+            var state = operator.getOperatorStateManager().getShortTermMemState();
+            harness.setStateTtlProcessingTime(0);
+            CachedMemoryStore store = new CachedMemoryStore(state);
+            memory(store).set("value", 1);
+            store.persistCache();
+
+            // Simulate separate inputs. A read at 60 ms only extends the default TTL.
+            harness.setStateTtlProcessingTime(60);
+            assertThat(memory(new CachedMemoryStore(state)).get("value").getValue()).isEqualTo(1);
+            harness.setStateTtlProcessingTime(120);
+            assertThat(memory(new CachedMemoryStore(state)).get("value") != null)
+                    .isEqualTo(visible);
+        }
+    }
+
+    private static MemoryObject memory(CachedMemoryStore store) throws Exception {
+        return new MemoryObjectImpl(
+                MemoryObject.MemoryType.SHORT_TERM,
+                store,
+                MemoryObjectImpl.ROOT_KEY,
+                new ArrayList<>());
+    }
+
+    private static KeyedOneInputStreamOperatorTestHarness<String, String, Object> openHarness(
+            AgentConfiguration config, boolean rocksDb) throws Exception {
+        AgentPlan plan = new AgentPlan(Map.of(), Map.of(), config);
+        var harness =
+                new KeyedOneInputStreamOperatorTestHarness<String, String, Object>(
+                        new ActionExecutionOperatorFactory<>(plan, true), key -> key, Types.STRING);
+        harness.setStateBackend(
+                rocksDb ? new EmbeddedRocksDBStateBackend() : new HashMapStateBackend());
+        harness.open();
+        return harness;
+    }
+
     @ParameterizedTest(name = "field enumeration with {1} (RocksDB = {0})")
     @CsvSource({
         "false, ON_READ_AND_WRITE",
@@ -96,19 +142,10 @@ class OperatorStateManagerShortTermMemoryTtlTest {
         "false, ON_CREATE_AND_WRITE",
         "true, ON_CREATE_AND_WRITE"
     })
-    void fieldEnumerationRespectsTtl(boolean rocksDb, ShortTermMemoryTtlUpdate updateType)
-            throws Exception {
+    void fieldEnumerationRespectsTtl(boolean rocksDb, TtlUpdate updateType) throws Exception {
         AgentConfiguration config = configuration("100 ms");
-        config.set(AgentExecutionOptions.SHORT_TERM_MEMORY_STATE_TTL_UPDATE_TYPE, updateType);
-        AgentPlan plan = new AgentPlan(Map.of(), Map.of(), config);
-        try (KeyedOneInputStreamOperatorTestHarness<String, String, Object> harness =
-                new KeyedOneInputStreamOperatorTestHarness<>(
-                        new ActionExecutionOperatorFactory<>(plan, true),
-                        key -> key,
-                        Types.STRING)) {
-            harness.setStateBackend(
-                    rocksDb ? new EmbeddedRocksDBStateBackend() : new HashMapStateBackend());
-            harness.open();
+        config.set(ShortTermMemoryOptions.SHORT_TERM_MEMORY_STATE_TTL_UPDATE_TYPE, updateType);
+        try (var harness = openHarness(config, rocksDb)) {
             ActionExecutionOperator<?, ?> operator =
                     (ActionExecutionOperator<?, ?>) harness.getOperator();
             operator.setCurrentKey("key");
@@ -116,12 +153,7 @@ class OperatorStateManagerShortTermMemoryTtlTest {
             CachedMemoryStore store =
                     new CachedMemoryStore(
                             operator.getOperatorStateManager().getShortTermMemState());
-            MemoryObject memory =
-                    new MemoryObjectImpl(
-                            MemoryObject.MemoryType.SHORT_TERM,
-                            store,
-                            MemoryObjectImpl.ROOT_KEY,
-                            new ArrayList<>());
+            MemoryObject memory = memory(store);
             memory.set("old", 1);
             store.persistCache();
 
@@ -139,7 +171,7 @@ class OperatorStateManagerShortTermMemoryTtlTest {
             // Only the read at 150 ms can keep "fresh" visible at 230 ms.
             harness.setStateTtlProcessingTime(230);
             assertThat(memory.isExist("fresh"))
-                    .isEqualTo(updateType == ShortTermMemoryTtlUpdate.ON_READ_AND_WRITE);
+                    .isEqualTo(updateType == TtlUpdate.ON_READ_AND_WRITE);
         }
     }
 

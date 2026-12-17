@@ -25,7 +25,11 @@ from unittest.mock import MagicMock
 import pytest
 from chromadb.errors import NotFoundError
 
-from flink_agents.api.embedding_models.embedding_model import EmbeddingResult
+from flink_agents.api.embedding_models.embedding_model import (
+    EmbeddingContent,
+    EmbeddingResult,
+    _text_embedding_input,
+)
 from flink_agents.api.resource_context import ResourceContext
 
 try:
@@ -66,12 +70,17 @@ class MockEmbeddingModel(BaseEmbeddingModelSetup):
         return {}
 
     def embed(
-        self, text: str, **kwargs: Any
+        self, content: EmbeddingContent, **kwargs: Any
     ) -> EmbeddingResult[list[float] | list[list[float]]]:
+        texts = _text_embedding_input(content, "mock")
+        if isinstance(texts, str):
+            return EmbeddingResult(self._vector(texts))
+        return EmbeddingResult([self._vector(text) for text in texts])
+
+    def _vector(self, text: str) -> list[float]:
         if "ChromaDB" in text:
-            return EmbeddingResult([0.2, 0.3, 0.4, 0.5, 0.6])
-        else:
-            return EmbeddingResult([0.1, 0.2, 0.3, 0.4, 0.5])
+            return [0.2, 0.3, 0.4, 0.5, 0.6]
+        return [0.1, 0.2, 0.3, 0.4, 0.5]
 
 
 def _populate_test_data(
@@ -201,6 +210,21 @@ def test_collection_management() -> None:
 
 
 @pytest.mark.skipif(not chromadb_available, reason="ChromaDB is not available")
+@pytest.mark.parametrize("filters", [None, {"category": "b"}])
+def test_empty_ids_match_nothing(tmp_path, filters: Dict[str, Any] | None) -> None:
+    vs = ChromaVectorStore(embedding_model="unused", persist_directory=str(tmp_path))
+    vs.add(
+        Document(
+            id="doc1", content="alpha", metadata={"category": "b"}, embedding=[1.0]
+        )
+    )
+
+    assert vs.get(ids=[], filters=filters, limit=1) == []
+    vs.delete(ids=[], filters=filters)
+    assert [doc.id for doc in vs.get()] == ["doc1"]
+
+
+@pytest.mark.skipif(not chromadb_available, reason="ChromaDB is not available")
 def test_document_management() -> None:
     """Test ChromaDB vector store with embedding model integration."""
     embedding_model = MockEmbeddingModel(name="mock_embeddings")
@@ -301,13 +325,17 @@ class _FixedVecEmbeddingModel(MockEmbeddingModel):
     without having to pass vectors manually.
     """
 
-    def embed(
-        self, text: str, **kwargs: Any
-    ) -> EmbeddingResult[list[float] | list[list[float]]]:
-        return EmbeddingResult([1.0, 0.0, 0.0, 0.0, 0.0])
+    def _vector(self, text: str) -> list[float]:
+        return [1.0, 0.0, 0.0, 0.0, 0.0]
 
 
-def _filter_test_store() -> ChromaVectorStore:
+@pytest.fixture(scope="module")
+def filter_store() -> ChromaVectorStore:
+    """Reuse the same collection for read-only operations."""
+    return _filter_test_store("filter_tests")
+
+
+def _filter_test_store(collection: str) -> ChromaVectorStore:
     """Build a small ChromaVectorStore populated with three documents
     spanning enough metadata to exercise each filter shape.
     """
@@ -325,11 +353,11 @@ def _filter_test_store() -> ChromaVectorStore:
     vector_store = ChromaVectorStore(
         name="chroma_vector_store",
         embedding_model="mock_embeddings",
-        collection="filter_tests",
+        collection=collection,
         resource_context=mock_ctx,
     )
     vector_store.open()
-    vector_store.create_collection_if_not_exists(name="filter_tests")
+    vector_store.create_collection_if_not_exists(name=collection)
     vector_store.add(
         documents=[
             Document(
@@ -351,14 +379,14 @@ def _filter_test_store() -> ChromaVectorStore:
                 embedding=[0.0, 0.0, 1.0, 0.0, 0.0],
             ),
         ],
-        collection_name="filter_tests",
+        collection_name=collection,
     )
     return vector_store
 
 
 @pytest.mark.skipif(not chromadb_available, reason="ChromaDB is not available")
-def test_query_with_shorthand_equality_filter() -> None:
-    vs = _filter_test_store()
+def test_query_with_shorthand_equality_filter(filter_store: ChromaVectorStore) -> None:
+    vs = filter_store
     result = vs.query(
         VectorStoreQuery(
             query_text="x",
@@ -371,9 +399,11 @@ def test_query_with_shorthand_equality_filter() -> None:
 
 
 @pytest.mark.skipif(not chromadb_available, reason="ChromaDB is not available")
-def test_query_with_multi_key_implicit_and_filter() -> None:
+def test_query_with_multi_key_implicit_and_filter(
+    filter_store: ChromaVectorStore,
+) -> None:
     # Translator must wrap this into $and; raw ChromaDB would reject it.
-    vs = _filter_test_store()
+    vs = filter_store
     result = vs.query(
         VectorStoreQuery(
             query_text="x",
@@ -386,10 +416,10 @@ def test_query_with_multi_key_implicit_and_filter() -> None:
 
 
 @pytest.mark.skipif(not chromadb_available, reason="ChromaDB is not available")
-def test_query_with_native_where_kwarg() -> None:
+def test_query_with_native_where_kwarg(filter_store: ChromaVectorStore) -> None:
     # Callers needing ChromaDB-native operators bypass the unified DSL by
     # passing `where=` through extra_args; the translator leaves it alone.
-    vs = _filter_test_store()
+    vs = filter_store
     result = vs.query(
         VectorStoreQuery(
             query_text="x",
@@ -402,8 +432,8 @@ def test_query_with_native_where_kwarg() -> None:
 
 
 @pytest.mark.skipif(not chromadb_available, reason="ChromaDB is not available")
-def test_query_scores_populated() -> None:
-    vs = _filter_test_store()
+def test_query_scores_populated(filter_store: ChromaVectorStore) -> None:
+    vs = filter_store
     result = vs.query(
         VectorStoreQuery(
             query_text="x",
@@ -411,32 +441,20 @@ def test_query_scores_populated() -> None:
             collection_name="filter_tests",
         )
     )
-    # doc1's embedding matches the query exactly → distance 0; the other two
-    # are orthogonal → strictly positive. All three scores must be populated.
-    scores = {d.id: d.score for d in result.documents}
-    assert scores["doc1"] == pytest.approx(0.0, abs=1e-6)
-    assert scores["doc2"] is not None
-    assert scores["doc2"] > 0
-    assert scores["doc3"] is not None
-    assert scores["doc3"] > 0
+    scores = {doc.id: doc.score for doc in result.documents}
+    # The squared L2 distances are 0, 2 and 2.
+    assert scores == pytest.approx({"doc1": 1.0, "doc2": 1 / 3, "doc3": 1 / 3})
 
 
 @pytest.mark.skipif(not chromadb_available, reason="ChromaDB is not available")
-def test_get_with_filter() -> None:
-    vs = _filter_test_store()
+def test_get_with_filter(filter_store: ChromaVectorStore) -> None:
+    vs = filter_store
     got = vs.get(collection_name="filter_tests", filters={"category": "b"})
     assert [d.id for d in got] == ["doc3"]
 
 
 @pytest.mark.skipif(not chromadb_available, reason="ChromaDB is not available")
-def test_get_ids_ignores_explicit_limit() -> None:
-    vs = _filter_test_store()
-    got = vs.get(ids=["doc1", "doc2"], limit=1)
-    assert {d.id for d in got} == {"doc1", "doc2"}
-
-
-@pytest.mark.skipif(not chromadb_available, reason="ChromaDB is not available")
-def test_get_ids_exceeds_default_limit(tmp_path) -> None:
+def test_get_limits_and_explicit_ids(tmp_path) -> None:
     vs = ChromaVectorStore(
         name="chroma_vector_store",
         embedding_model="unused",
@@ -456,46 +474,43 @@ def test_get_ids_exceeds_default_limit(tmp_path) -> None:
         ]
     )
     assert {d.id for d in vs.get(ids=ids)} == set(ids)
+    assert {d.id for d in vs.get(ids=ids[:2], limit=1)} == set(ids[:2])
     assert len(vs.get()) == 100
+    assert len(vs.get(limit=2)) == 2
+    assert {d.id for d in vs.get(limit=None)} == set(ids)
 
 
 @pytest.mark.skipif(not chromadb_available, reason="ChromaDB is not available")
-def test_get_ids_preserves_filter_and_missing_id_behavior() -> None:
-    vs = _filter_test_store()
+def test_get_by_ids_ignores_filters_and_limit_and_skips_missing_ids(
+    filter_store: ChromaVectorStore,
+) -> None:
+    vs = filter_store
     got = vs.get(
-        ids=["doc1", "doc2", "doc3", "missing"],
+        ids=["doc1", "doc3", "missing"],
         filters={"category": "a"},
         limit=1,
     )
-    assert {d.id for d in got} == {"doc1", "doc2"}
+    assert {d.id for d in got} == {"doc1", "doc3"}
 
 
 @pytest.mark.skipif(not chromadb_available, reason="ChromaDB is not available")
-def test_get_respects_explicit_limit() -> None:
-    vs = _filter_test_store()
-    got = vs.get(collection_name="filter_tests", limit=2)
-    assert len(got) == 2
-
-
-@pytest.mark.skipif(not chromadb_available, reason="ChromaDB is not available")
-def test_get_unbounded_when_limit_is_none() -> None:
-    vs = _filter_test_store()
-    got = vs.get(collection_name="filter_tests", limit=None)
-    # All three test docs come back when the caller opts out of the default.
-    assert len(got) == 3
+def test_delete_by_id_ignores_filters() -> None:
+    vs = _filter_test_store("delete_by_id")
+    vs.delete(ids="doc3", filters={"category": "a"})
+    assert {doc.id for doc in vs.get()} == {"doc1", "doc2"}
 
 
 @pytest.mark.skipif(not chromadb_available, reason="ChromaDB is not available")
 def test_delete_with_filter() -> None:
-    vs = _filter_test_store()
-    vs.delete(collection_name="filter_tests", filters={"category": "a"})
-    remaining = vs.get(collection_name="filter_tests")
+    vs = _filter_test_store("delete_filter")
+    vs.delete(collection_name="delete_filter", filters={"category": "a"})
+    remaining = vs.get(collection_name="delete_filter")
     assert [d.id for d in remaining] == ["doc3"]
 
 
 @pytest.mark.skipif(not chromadb_available, reason="ChromaDB is not available")
-def test_query_raises_on_operator_filter() -> None:
-    vs = _filter_test_store()
+def test_query_raises_on_operator_filter(filter_store: ChromaVectorStore) -> None:
+    vs = filter_store
     with pytest.raises(NotImplementedError, match=r"equality shorthand"):
         vs.query(
             VectorStoreQuery(
@@ -512,16 +527,16 @@ def test_query_raises_on_operator_filter() -> None:
 # ---------------------------------------------------------------------------
 @pytest.mark.skipif(not chromadb_available, reason="ChromaDB is not available")
 def test_update_document() -> None:
-    vs = _filter_test_store()
+    vs = _filter_test_store("update_document")
     updated = Document(
         id="doc1",
         content="alpha-v2",
         metadata={"category": "a", "score": 99},
         embedding=[0.5, 0.5, 0.0, 0.0, 0.0],
     )
-    vs.update(documents=updated, collection_name="filter_tests")
+    vs.update(documents=updated, collection_name="update_document")
 
-    got = vs.get(ids="doc1", collection_name="filter_tests")
+    got = vs.get(ids="doc1", collection_name="update_document")
     assert len(got) == 1
     assert got[0].content == "alpha-v2"
     assert got[0].metadata["score"] == 99

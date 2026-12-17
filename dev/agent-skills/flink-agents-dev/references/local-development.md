@@ -319,6 +319,14 @@ and local job command. If an existing interpreter rejects installation because i
 is externally managed or read-only, report that result and return to the environment
 choice instead of bypassing its protection or silently creating a venv.
 
+If an isolated `apache-beam` source build fails to import `pkg_resources`, set
+both `PIP_CONSTRAINT` and `PIP_BUILD_CONSTRAINT` to a file containing
+`setuptools<82` when retrying the install.
+
+If a `flink-agents` source build fails to download or verify a JAR, use
+`FLINK_AGENTS_MAVEN_MIRROR` to override the Maven repository base URL for the
+retry, if supported by the selected release.
+
 The `flink-agents` Python package carries the common and Flink-version-specific
 Flink Agents JARs. Constructing `AgentsExecutionEnvironment` registers those JARs
 with the Flink pipeline, so a Python application must not copy another Flink Agents
@@ -428,7 +436,6 @@ Python shape:
 ```python
 from pathlib import Path
 
-from pyflink.common import Types
 from pyflink.datastream import StreamExecutionEnvironment
 
 from flink_agents.api.execution_environment import AgentsExecutionEnvironment
@@ -439,9 +446,7 @@ env.set_parallelism(1)
 agents_env = AgentsExecutionEnvironment.get_execution_environment(env)
 agents_env.load_yaml(Path(__file__).with_name("agent.yaml"))
 
-input_stream = env.from_collection(
-    ["local smoke test"], type_info=Types.STRING()
-)
+input_stream = env.from_collection(["local smoke test"])
 output_stream = (
     agents_env.from_datastream(input_stream, key_selector=lambda value: value)
     .apply("agent_name")
@@ -450,6 +455,9 @@ output_stream = (
 output_stream.print()
 agents_env.execute("Flink Agent MiniCluster Validation")
 ```
+
+Use PyFlink's default pickle serialization for values passed to the Agent.
+`from_collection` uses `PickledByteArrayTypeInfo` when `type_info` is omitted.
 
 Java shape:
 
@@ -480,20 +488,30 @@ the terminating smoke-test path.
 The non-empty examples above are behavior smoke tests and require implemented
 business functions. When custom Action or Tool bodies are intentionally still
 scaffolds, do not invoke them with fabricated behavior. A deployment-only check may
-use a typed empty bounded source, such as Python
-`env.from_collection([], type_info=Types.STRING())` or Java
+use an empty bounded source, such as Python `env.from_collection([])` or Java
 `env.fromCollection(Collections.emptyList(), Types.STRING)`, while preserving the
 Agent operator and sink. Report that this validates job construction, submission,
 and deployment only; it does not validate Action, Tool, model, or output behavior.
 
 ## Submit to a Local MiniCluster
 
-Python, using the environment selected earlier:
+For Python, run from the project root. PyFlink starts a local Flink JVM, so set
+`JAVA_HOME` for the run if the default JDK is incompatible with the selected
+Flink release. For a virtual environment, put its executable directory on `PATH`
+for local workers and include the project directory and the environment's
+site-packages on `PYTHONPATH`.
 
 ```bash
-<selected-python> -c "import flink_agents; import pyflink"
-<selected-python> main.py
+job_python='/path/to/venv/bin/python'
+"$job_python" -c 'import flink_agents; import pyflink'
+job_site_packages=$("$job_python" -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')
+PATH="$(dirname "$job_python"):$PATH" \
+  PYTHONPATH="$PWD:$job_site_packages${PYTHONPATH:+:$PYTHONPATH}" \
+  "$job_python" main.py
 ```
+
+Adjust the paths for a different application import root or package installation
+directory, using the platform's path separator.
 
 Java:
 

@@ -15,8 +15,7 @@
 #  See the License for the specific language governing permissions and
 # limitations under the License.
 #################################################################################
-"""Output schema and recording Ollama connection for the ReAct native
-structured-output e2e test.
+"""Output schema and recording Ollama connection for the ReAct e2e tests.
 
 Both live outside the test module because the agent runs in an interpreter inside
 the Flink job: it restores the output schema and instantiates the connection by
@@ -26,20 +25,22 @@ module path, so this module must import without side effects.
 import json
 import threading
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 from ollama import ChatResponse, Client
 from pydantic import BaseModel, Field
 
+from flink_agents.api.resource_option import ResourceOption
 from flink_agents.integrations.chat_models.ollama_chat_model import (
     OllamaChatModelConnection,
+    OllamaConnectionConfiguration,
 )
 
 _RECORD_LOCK = threading.Lock()
 
 
-class CalcResult(BaseModel):
-    """The value of the calculation."""
+class StockResult(BaseModel):
+    """The available quantity for a product SKU."""
 
     result: int
 
@@ -47,9 +48,8 @@ class CalcResult(BaseModel):
 class _RecordingClient:
     """Forwards ``chat`` to the Ollama client and appends one JSON line per request.
 
-    Each line holds the names of the tools sent (``None`` when none were passed),
-    the ``format`` sent (``None`` when absent) and the names of the tools the model
-    called. The record goes to a file because the test reads it from another process.
+    The test reads the tool calls, returned observations and schema from a
+    file because the client runs in the Flink worker process.
     """
 
     def __init__(self, delegate: Client, record_file: Path) -> None:
@@ -63,6 +63,11 @@ class _RecordingClient:
         record = {
             "tools": tool_names,
             "format": kwargs.get("format"),
+            "tool_results": [
+                message.content
+                for message in kwargs["messages"]
+                if message.role == "tool"
+            ],
             "tool_calls": [
                 call.function.name for call in response.message.tool_calls or []
             ],
@@ -72,11 +77,25 @@ class _RecordingClient:
         return response
 
 
+class RecordingOllamaConnectionConfiguration(OllamaConnectionConfiguration):
+    """Add a request log to the standard Ollama connection options."""
+
+    RESOURCE_NAME: ClassVar[str] = f"{__name__}.RecordingOllamaChatModelConnection"
+    RECORD_FILE: ClassVar[ResourceOption[str]] = ResourceOption(
+        "record_file",
+        str,
+        required=True,
+        description="JSONL file each Ollama chat request is appended to.",
+    )
+
+
 class RecordingOllamaChatModelConnection(OllamaChatModelConnection):
     """Ollama connection that records every request it sends to the server."""
 
+    _configuration = RecordingOllamaConnectionConfiguration
+
     record_file: str = Field(
-        description="JSONL file each Ollama chat request is appended to."
+        description=RecordingOllamaConnectionConfiguration.RECORD_FILE.get_description()
     )
 
     @property

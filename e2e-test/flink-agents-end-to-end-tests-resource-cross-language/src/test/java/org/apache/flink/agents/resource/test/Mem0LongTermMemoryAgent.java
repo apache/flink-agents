@@ -126,7 +126,6 @@ public class Mem0LongTermMemoryAgent extends Agent {
     public static ResourceDescriptor ollamaEmbeddingConnection() {
         return ResourceDescriptor.Builder.newBuilder(ResourceName.EmbeddingModel.OLLAMA_CONNECTION)
                 .addInitialArgument("host", "http://localhost:11434")
-                .addInitialArgument("timeout", 240)
                 .build();
     }
 

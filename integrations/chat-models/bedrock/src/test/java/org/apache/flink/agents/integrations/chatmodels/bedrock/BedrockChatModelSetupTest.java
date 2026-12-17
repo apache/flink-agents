@@ -18,19 +18,38 @@
 
 package org.apache.flink.agents.integrations.chatmodels.bedrock;
 
-import org.apache.flink.agents.api.chat.model.BaseChatModelSetup;
+import org.apache.flink.agents.api.chat.messages.ChatMessage;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
+import org.apache.flink.agents.api.resource.ResourceName;
+import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.resource.TestResourceContexts;
+import org.apache.flink.agents.api.yaml.YamlLoader;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
+import software.amazon.awssdk.services.bedrockruntime.BedrockRuntimeClient;
+import software.amazon.awssdk.services.bedrockruntime.model.ConverseRequest;
+import software.amazon.awssdk.services.bedrockruntime.model.ThrottlingException;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /** Tests for {@link BedrockChatModelSetup}. */
 class BedrockChatModelSetupTest {
@@ -38,44 +57,159 @@ class BedrockChatModelSetupTest {
     private static final ResourceContext NOOP =
             TestResourceContexts.fromGetResource((a, b) -> null);
 
-    @Test
-    @DisplayName("getParameters includes model and default temperature")
-    void testGetParametersDefaults() {
-        ResourceDescriptor desc =
-                ResourceDescriptor.Builder.newBuilder(BedrockChatModelSetup.class.getName())
-                        .addInitialArgument("connection", "conn")
-                        .addInitialArgument("model", "us.anthropic.claude-sonnet-4-20250514-v1:0")
-                        .build();
-        BedrockChatModelSetup setup = new BedrockChatModelSetup(desc, NOOP);
-
-        Map<String, Object> params = setup.getParameters();
-        assertThat(params).containsEntry("model", "us.anthropic.claude-sonnet-4-20250514-v1:0");
-        assertThat(params).containsEntry("temperature", 0.1);
+    private static BedrockChatModelSetup setup(Map<String, Object> options) {
+        Map<String, Object> arguments = new HashMap<>();
+        arguments.put("connection", "conn");
+        arguments.put("model", "test-model");
+        arguments.putAll(options);
+        return new BedrockChatModelSetup(
+                new ResourceDescriptor(ResourceName.ChatModel.BEDROCK_SETUP, arguments), NOOP);
     }
 
     @Test
-    @DisplayName("getParameters uses custom temperature")
-    void testGetParametersCustomTemperature() {
-        ResourceDescriptor desc =
-                ResourceDescriptor.Builder.newBuilder(BedrockChatModelSetup.class.getName())
-                        .addInitialArgument("connection", "conn")
-                        .addInitialArgument("model", "test-model")
-                        .addInitialArgument("temperature", 0.7)
-                        .build();
-        BedrockChatModelSetup setup = new BedrockChatModelSetup(desc, NOOP);
+    void omittedTemperatureStaysOffTheRequestEvenWithTokenLimit() throws Exception {
+        BedrockChatModelConnection connection =
+                new BedrockChatModelConnection(
+                        new ResourceDescriptor(
+                                ResourceName.ChatModel.BEDROCK_CONNECTION,
+                                Map.of("region", "us-west-2")),
+                        NOOP);
+        try {
+            List<ChatMessage> messages = List.of(ChatMessage.user("hello"));
+            ConverseRequest defaults =
+                    connection.buildRequest(messages, null, setup(Map.of()).getParameters(), null);
+            assertThat(defaults.inferenceConfig()).isNull();
 
-        assertThat(setup.getParameters()).containsEntry("temperature", 0.7);
+            ConverseRequest limited =
+                    connection.buildRequest(
+                            messages, null, setup(Map.of("max_tokens", 42L)).getParameters(), null);
+            assertThat(limited.inferenceConfig().maxTokens()).isEqualTo(42);
+            assertThat(limited.inferenceConfig().temperature()).isNull();
+        } finally {
+            connection.close();
+        }
     }
 
     @Test
-    @DisplayName("Extends BaseChatModelSetup")
-    void testInheritance() {
-        ResourceDescriptor desc =
-                ResourceDescriptor.Builder.newBuilder(BedrockChatModelSetup.class.getName())
-                        .addInitialArgument("connection", "conn")
-                        .addInitialArgument("model", "m")
-                        .build();
-        assertThat(new BedrockChatModelSetup(desc, NOOP)).isInstanceOf(BaseChatModelSetup.class);
+    void explicitNullOmitsOptionalInferenceParameters() {
+        Map<String, Object> options = new HashMap<>();
+        options.put("temperature", null);
+        options.put("max_tokens", null);
+        assertThat(setup(options).getParameters()).isEqualTo(Map.of("model", "test-model"));
+    }
+
+    static Stream<Arguments> invalidSetupArguments() {
+        return Stream.of(
+                Arguments.of("connection", " "),
+                Arguments.of("model", 123),
+                Arguments.of("temperature", -0.01),
+                Arguments.of("temperature", 1.01),
+                Arguments.of("temperature", Double.NaN),
+                Arguments.of("max_tokens", 0),
+                Arguments.of("max_tokens", 1.5),
+                Arguments.of("max_tokens", (long) Integer.MAX_VALUE + 1),
+                Arguments.of("max_token", 20),
+                Arguments.of("region", "us-east-1"));
+    }
+
+    @ParameterizedTest
+    @MethodSource("invalidSetupArguments")
+    void rejectsInvalidSetupArguments(String key, Object value) {
+        assertThatThrownBy(() -> setup(Map.of(key, value)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining(key);
+    }
+
+    @Test
+    void yamlOptionsReachConverse(@TempDir Path dir) throws Exception {
+        Path yaml = dir.resolve("bedrock.yaml");
+        Files.writeString(
+                yaml,
+                String.join(
+                        "\n",
+                        "chat_model_connections:",
+                        "  - name: aws",
+                        "    clazz: bedrock",
+                        "    type: java",
+                        "    region: us-west-2",
+                        "    retry_mode: standard",
+                        "    max_retries: '0'",
+                        "chat_model_setups:",
+                        "  - name: chat",
+                        "    clazz: bedrock",
+                        "    type: java",
+                        "    connection: aws",
+                        "    model: test-model",
+                        "    temperature: 0",
+                        "    max_tokens: '128'"));
+        Map<ResourceType, Map<String, Object>> resources =
+                YamlLoader.buildAgents(yaml).getSharedResources();
+        ResourceDescriptor connectionDescriptor =
+                (ResourceDescriptor) resources.get(ResourceType.CHAT_MODEL_CONNECTION).get("aws");
+        ResourceDescriptor setupDescriptor =
+                (ResourceDescriptor) resources.get(ResourceType.CHAT_MODEL).get("chat");
+        assertThat(connectionDescriptor.getClazz())
+                .isEqualTo(BedrockConnectionConfiguration.RESOURCE_NAME);
+        assertThat(setupDescriptor.getClazz()).isEqualTo(BedrockSetupConfiguration.RESOURCE_NAME);
+
+        BedrockChatModelConnection connection =
+                new BedrockChatModelConnection(connectionDescriptor, NOOP);
+        try {
+            BedrockChatModelSetup setup = new BedrockChatModelSetup(setupDescriptor, NOOP);
+            assertThat(setup.getConnectionName()).isEqualTo("aws");
+            ConverseRequest request =
+                    connection.buildRequest(
+                            List.of(ChatMessage.user("hello")), null, setup.getParameters(), null);
+            assertThat(request.modelId()).isEqualTo(setup.getModel()).isEqualTo("test-model");
+            assertThat(request.inferenceConfig().temperature()).isZero();
+            assertThat(request.inferenceConfig().maxTokens()).isEqualTo(128);
+        } finally {
+            connection.close();
+        }
+    }
+
+    @Test
+    void overridesApplyToOneCallAndSdkFailurePropagatesOnce() throws Exception {
+        BedrockRuntimeClient client = mock(BedrockRuntimeClient.class);
+        ThrottlingException throttled = ThrottlingException.builder().message("throttled").build();
+        when(client.converse(any(ConverseRequest.class))).thenThrow(throttled);
+        BedrockChatModelConnection connection =
+                new BedrockChatModelConnection(
+                        new ResourceDescriptor(ResourceName.ChatModel.BEDROCK_CONNECTION, Map.of()),
+                        NOOP,
+                        client);
+        ResourceContext context = TestResourceContexts.fromGetResource((name, type) -> connection);
+        BedrockChatModelSetup setup =
+                new BedrockChatModelSetup(
+                        new ResourceDescriptor(
+                                ResourceName.ChatModel.BEDROCK_SETUP,
+                                Map.of(
+                                        "connection",
+                                        "conn",
+                                        "model",
+                                        "original",
+                                        "temperature",
+                                        1.0,
+                                        "max_tokens",
+                                        16,
+                                        "skills_sources",
+                                        List.of())),
+                        context);
+        setup.open();
+        Map<String, Object> overrides = new HashMap<>();
+        overrides.put("model", "override");
+        overrides.put("max_tokens", 32L);
+        overrides.put("temperature", null);
+        assertThatThrownBy(
+                        () -> setup.chat(List.of(ChatMessage.user("hello")), Map.of(), overrides))
+                .isSameAs(throttled);
+        ArgumentCaptor<ConverseRequest> request = ArgumentCaptor.forClass(ConverseRequest.class);
+        verify(client).converse(request.capture());
+        assertThat(request.getValue().modelId()).isEqualTo("override");
+        assertThat(request.getValue().inferenceConfig().temperature()).isNull();
+        assertThat(request.getValue().inferenceConfig().maxTokens()).isEqualTo(32);
+        assertThat(setup.getParameters())
+                .isEqualTo(Map.of("model", "original", "temperature", 1.0, "max_tokens", 16));
     }
 
     @ParameterizedTest
@@ -90,6 +224,24 @@ class BedrockChatModelSetupTest {
 
         assertThatThrownBy(() -> new BedrockChatModelSetup(desc, NOOP))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("Chat model setup model must not be blank.");
+                .hasMessageContaining("model")
+                .hasMessageContaining("non-blank");
+    }
+
+    @Test
+    void missingModelIsRejectedAtConstruction() {
+        assertThat(BedrockSetupConfiguration.MODEL.isRequired()).isTrue();
+        for (boolean explicitNull : new boolean[] {false, true}) {
+            ResourceDescriptor.Builder builder =
+                    ResourceDescriptor.Builder.newBuilder(BedrockChatModelSetup.class.getName())
+                            .addInitialArgument("connection", "connection");
+            if (explicitNull) {
+                builder.addInitialArgument("model", null);
+            }
+            ResourceDescriptor descriptor = builder.build();
+            assertThatThrownBy(() -> new BedrockChatModelSetup(descriptor, NOOP))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("model");
+        }
     }
 }

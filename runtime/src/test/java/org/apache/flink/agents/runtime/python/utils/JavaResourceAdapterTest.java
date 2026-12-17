@@ -28,7 +28,10 @@ import org.apache.flink.agents.api.chat.messages.DataContentBlock;
 import org.apache.flink.agents.api.chat.messages.ImageBlock;
 import org.apache.flink.agents.api.chat.messages.MessageRole;
 import org.apache.flink.agents.api.chat.messages.TextBlock;
+import org.apache.flink.agents.api.prompt.Prompt;
+import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceContext;
+import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.skills.SkillSourceSpec;
 import org.apache.flink.agents.api.tools.ToolMetadata;
 import org.apache.flink.agents.api.tools.ToolParameterSource;
@@ -46,6 +49,36 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 public class JavaResourceAdapterTest {
+
+    @Test
+    void withResourceContextRebindsChildContextAndReusesMatchingOrNullContext() throws Exception {
+        ResourceContext rootContext = mock(ResourceContext.class);
+        ResourceContext childContext = mock(ResourceContext.class);
+        Resource rootResource = mock(Resource.class);
+        Resource childResource = mock(Resource.class);
+        when(rootContext.getResource("conn", ResourceType.EMBEDDING_MODEL_CONNECTION))
+                .thenReturn(rootResource);
+        when(childContext.getResource("conn", ResourceType.EMBEDDING_MODEL_CONNECTION))
+                .thenReturn(childResource);
+
+        JavaResourceAdapter rootAdapter =
+                new JavaResourceAdapter(
+                        rootContext, Thread.currentThread().getContextClassLoader());
+
+        assertThat(rootAdapter.withResourceContext(null)).isSameAs(rootAdapter);
+        assertThat(rootAdapter.withResourceContext(rootContext)).isSameAs(rootAdapter);
+
+        JavaResourceAdapter childAdapter = rootAdapter.withResourceContext(childContext);
+        assertThat(childAdapter).isNotSameAs(rootAdapter);
+        assertThat(
+                        childAdapter.getResource(
+                                "conn", ResourceType.EMBEDDING_MODEL_CONNECTION.getValue()))
+                .isSameAs(childResource);
+        assertThat(
+                        rootAdapter.getResource(
+                                "conn", ResourceType.EMBEDDING_MODEL_CONNECTION.getValue()))
+                .isSameAs(rootResource);
+    }
 
     @Test
     void exposesSubagentToolMetadataWithoutPassingTheExecutableAcrossTheBridge() throws Exception {
@@ -312,6 +345,51 @@ public class JavaResourceAdapterTest {
         assertThat(restored.toResultBlock("id").getMetadata()).isEmpty();
         assertThat(restored.getBlocks().get(1)).isInstanceOf(ImageBlock.class);
         assertThat(restored.toResultBlock("id").getText()).isEqualTo("visible");
+    }
+
+    @Test
+    void formatPromptMessagesResolvesTheRoleInJava() {
+        // The context stays unstubbed on purpose: formatting must use the prompt
+        // the caller passes, not look it up again by name.
+        JavaResourceAdapter adapter =
+                new JavaResourceAdapter(
+                        mock(ResourceContext.class),
+                        Thread.currentThread().getContextClassLoader());
+
+        List<Map<String, Object>> messages =
+                adapter.formatPromptMessages(
+                        Prompt.fromText("Can you please calculate the sum of {a} and {b}?"),
+                        "user",
+                        Map.of("a", "3", "b", "4"));
+
+        // Flattened for the bridge: the Python side validates these maps into
+        // ChatMessage without resolving a Java class by name.
+        assertThat(messages).hasSize(1);
+        assertThat(messages.get(0)).containsEntry("role", "user");
+        assertThat(messages.get(0).get("blocks").toString()).contains("sum of 3 and 4");
+    }
+
+    @Test
+    void formatPromptMessagesKeepsTheRolesOfAMessageTemplate() {
+        JavaResourceAdapter adapter =
+                new JavaResourceAdapter(
+                        mock(ResourceContext.class),
+                        Thread.currentThread().getContextClassLoader());
+        Prompt prompt =
+                Prompt.fromMessages(
+                        List.of(
+                                new ChatMessage(MessageRole.SYSTEM, "You are {role}"),
+                                new ChatMessage(MessageRole.USER, "Sum {a} and {b}")));
+
+        List<Map<String, Object>> messages =
+                adapter.formatPromptMessages(
+                        prompt, "user", Map.of("role", "a tutor", "a", "3", "b", "4"));
+
+        // A message template keeps its own roles; the argument role only applies
+        // to text templates.
+        assertThat(messages)
+                .extracting(message -> message.get("role"))
+                .containsExactly("system", "user");
     }
 
     @Tool(description = "Return explicit media content.")

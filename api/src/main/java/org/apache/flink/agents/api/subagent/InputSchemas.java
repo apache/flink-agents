@@ -27,6 +27,7 @@ import com.fasterxml.jackson.databind.introspect.AnnotatedMember;
 import com.fasterxml.jackson.databind.introspect.BeanPropertyDefinition;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.apache.flink.agents.api.annotation.Internal;
 
 import javax.annotation.Nullable;
 
@@ -44,6 +45,7 @@ import java.util.Map;
  * schema with, which keeps the two type-to-schema paths in this module on one implementation and
  * adds no dependency.
  */
+@Internal
 final class InputSchemas {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();

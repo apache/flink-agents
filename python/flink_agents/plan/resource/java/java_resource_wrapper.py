@@ -32,8 +32,17 @@ if TYPE_CHECKING:
     from flink_agents.api.skills import SkillSourceSpec
 
 
+def read_java_tool_metadata(data: Mapping[str, Any]) -> ToolMetadata:
+    """Read a Java tool schema from a plan or resource context."""
+    return ToolMetadata(
+        name=data["name"],
+        description=data["description"],
+        args_schema=json.loads(data["inputSchema"]),
+    )
+
+
 class JavaTool(Tool):
-    """Java Tool that carries tool metadata and can be recognized by PythonChatModel."""
+    """Model-facing metadata for a Java tool."""
 
     model_config = ConfigDict(populate_by_name=True)
 
@@ -53,14 +62,42 @@ class JavaTool(Tool):
 
     @override
     def call(self, *args: Any, **kwargs: Any) -> Any:
-        err_msg = "Java tool is defined in Java and needs to be executed through the Java runtime."
+        err_msg = f"Java tool '{self.name}' does not support a synchronous Python call."
         raise NotImplementedError(err_msg)
 
 
+class CallableJavaTool(JavaTool):
+    """Forward synchronous calls to the original Java tool without taking ownership."""
+
+    j_tool: Any = Field(exclude=True)
+    adapter: Any = Field(exclude=True)
+
+    @override
+    def call(self, *args: Any, **kwargs: Any) -> Any:
+        from flink_agents.plan.function import _decode_java_tool_result
+
+        if args:
+            msg = "Java tools require named arguments"
+            raise TypeError(msg)
+        return _decode_java_tool_result(
+            self.adapter.invokeToolInstance(self.j_tool, kwargs)
+        )
+
+
 class JavaPrompt(Prompt):
-    """Python wrapper for Java's Prompt."""
+    """Python wrapper for Java's Prompt.
+
+    Both formatting methods act on the same Java instance. ``format_messages``
+    crosses to the Java bridge instead of calling the Java instance directly,
+    because building that call needs a ``MessageRole`` handle and
+    ``pemja.findClass`` resolves class names through the JVM system class
+    loader, which cannot see the classes on a job's user-code class loader. The
+    role therefore crosses as its wire value, and Java resolves it and maps the
+    messages.
+    """
 
     j_prompt: Any = Field(exclude=True)
+    j_resource_adapter: Any = Field(exclude=True)
 
     @override
     def format_string(self, **kwargs: str) -> str:
@@ -72,19 +109,12 @@ class JavaPrompt(Prompt):
         role: MessageRole = MessageRole.SYSTEM,
         variables: Mapping[str, str] | None = None,
     ) -> List[ChatMessage]:
-        from pemja import findClass
-
-        j_MessageRole = findClass(
-            "org.apache.flink.agents.api.chat.messages.MessageRole"
-        )
-        j_chat_messages = self.j_prompt.formatMessages(
-            j_MessageRole.fromValue(role.value), dict(variables or {})
-        )
-        chatMessages = [
-            ChatMessage.model_validate(j_chat_message.toMap())
-            for j_chat_message in j_chat_messages
+        return [
+            ChatMessage.model_validate(message)
+            for message in self.j_resource_adapter.formatPromptMessages(
+                self.j_prompt, role.value, dict(variables or {})
+            )
         ]
-        return chatMessages
 
     @override
     def close(self) -> None:
@@ -107,13 +137,7 @@ class JavaResourceContextWrapper(ResourceContext):
     def get_subagent_tool(self, name: str) -> Tool:
         """Expose Java-owned metadata; Java ToolCallAction executes the call."""
         metadata = json.loads(self._j_resource_adapter.getSubagentToolMetadata(name))
-        return JavaTool(
-            metadata=ToolMetadata(
-                name=metadata["name"],
-                description=metadata["description"],
-                args_schema=json.loads(metadata["inputSchema"]),
-            )
-        )
+        return JavaTool(metadata=read_java_tool_metadata(metadata))
 
     @override
     def generate_available_skills_prompt(self, *skill_names: str) -> str:

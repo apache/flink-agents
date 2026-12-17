@@ -33,12 +33,16 @@ def test_constructor_checks_defaults_without_dispatching_to_subclass(
     # Python permits runtime overrides even for methods marked @final.
     monkeypatch.setattr(DerivedOption, "validate", lambda self, value: value)
     with pytest.raises(ValueError, match="below minimum"):
-        DerivedOption("count", int, 0, constraint=NumericRange(minimum=1))
+        DerivedOption("count", int, 0, constraint=NumericRange.at_least(1))
 
 
 def test_structured_bounds_and_defaults() -> None:
     option = ConfigOption(
-        "limit", int, 5, description="Maximum requests.", constraint=NumericRange(1, 10)
+        "limit",
+        int,
+        5,
+        description="Maximum requests.",
+        constraint=NumericRange.closed(1, 10),
     )
     assert option.get_description() == "Maximum requests."
     rule = option.get_constraint()
@@ -53,18 +57,18 @@ def test_structured_bounds_and_defaults() -> None:
         with pytest.raises(ValueError):
             option.validate(value)
     with pytest.raises(ValueError, match="below minimum"):
-        ConfigOption("limit", int, 0, constraint=NumericRange(minimum=1))
+        ConfigOption("limit", int, 0, constraint=NumericRange.at_least(1))
 
 
 @pytest.mark.parametrize("bound", [1.5, True, Decimal("1")])
 def test_integer_bounds_require_integers(bound: object) -> None:
     with pytest.raises(ValueError, match="bound"):
-        ConfigOption("count", int, constraint=NumericRange(minimum=bound))
+        ConfigOption("count", int, constraint=NumericRange.at_least(bound))
 
 
 def test_large_integer_bounds_preserve_precision() -> None:
     lower = 2**100 + 1
-    count = ConfigOption("count", int, constraint=NumericRange(minimum=lower))
+    count = ConfigOption("count", int, constraint=NumericRange.at_least(lower))
     assert count.validate(lower) == lower
     with pytest.raises(ValueError, match="below minimum"):
         count.validate(lower - 1)
@@ -74,7 +78,7 @@ def test_decimal_option_only_rejects_range_constraint() -> None:
     value = Decimal("1.0000000000000000001")
     assert ConfigOption("ratio", Decimal, value).validate(value) == value
     with pytest.raises(ValueError, match="int or float bound"):
-        NumericRange(maximum=value)
+        NumericRange.at_most(value)
 
 
 def test_required_and_optional() -> None:
@@ -99,24 +103,38 @@ def test_allowed_values_are_copied_and_checked() -> None:
 
 
 @pytest.mark.parametrize(
-    "bounds",
+    ("factory", "bounds"),
     [
-        {},
-        {"minimum": 10, "maximum": 1},
-        {"minimum": float("nan")},
-        {"maximum": float("inf")},
+        (NumericRange.closed, (10, 1)),
+        (NumericRange.closed, (1, 2.0)),
+        (NumericRange.at_least, (float("nan"),)),
+        (NumericRange.at_most, (float("inf"),)),
+        (NumericRange.closed, (None, 3)),
+        (NumericRange.open_closed, (1, None)),
+        (NumericRange.at_most, (None,)),
+        (NumericRange.closed_open, (3, 3)),
     ],
 )
-def test_invalid_numeric_range(bounds: dict) -> None:
+def test_invalid_numeric_range(factory, bounds: tuple) -> None:
     with pytest.raises(ValueError):
-        NumericRange(**bounds)
+        factory(*bounds)
+
+
+def test_closed_range_with_equal_bounds() -> None:
+    option = ConfigOption("count", int, constraint=NumericRange.closed(3, 3))
+    assert option.validate(3) == 3
+    for value in (2, 4):
+        with pytest.raises(ValueError):
+            option.validate(value)
 
 
 def test_allowed_values_declarations() -> None:
     with pytest.raises(ValueError, match="nonempty"):
         AllowedValues([])
     with pytest.raises(TypeError, match="expected AllowedValues or NumericRange"):
-        ConfigOption("mode", int, constraint=[AllowedValues([1]), NumericRange(1, 2)])
+        ConfigOption(
+            "mode", int, constraint=[AllowedValues([1]), NumericRange.closed(1, 2)]
+        )
 
 
 @pytest.mark.parametrize("value", [None, True, 1.0, Decimal("1"), [1], {"a": 1}])
@@ -153,8 +171,8 @@ def test_enum_choices_require_exact_types() -> None:
 
 def test_constraints_require_numeric_types_and_finite_values() -> None:
     with pytest.raises(ValueError, match="expected str bound"):
-        ConfigOption("mode", str, constraint=NumericRange(minimum=1))
-    bounded = ConfigOption("ratio", float, constraint=NumericRange(0.0, 1.0))
+        ConfigOption("mode", str, constraint=NumericRange.at_least(1))
+    bounded = ConfigOption("ratio", float, constraint=NumericRange.closed(0.0, 1.0))
     for value in (float("nan"), float("inf"), True):
         with pytest.raises(ValueError):
             bounded.validate(value)
@@ -166,3 +184,27 @@ def test_legacy_defaults_are_not_shared() -> None:
     first.append("a")
     assert option.get_default_value() == []
     assert option.get_constraint() is None
+
+
+def test_exclusive_float_bounds() -> None:
+    option = ConfigOption(
+        "ratio",
+        float,
+        constraint=NumericRange.open(0.0, 1.0),
+    )
+    assert option.validate(0.5) == 0.5
+    for endpoint in (-0.0, 0.0, 1.0):
+        with pytest.raises(ValueError, match="excluded"):
+            option.validate(endpoint)
+
+
+def test_direct_numeric_range_construction() -> None:
+    assert NumericRange(1, 3) == NumericRange.closed(1, 3)
+    assert NumericRange(minimum=1) == NumericRange.at_least(1)
+    assert NumericRange(maximum=3) == NumericRange.at_most(3)
+    with pytest.raises(ValueError, match="at least one"):
+        NumericRange()
+    with pytest.raises(TypeError, match="boolean"):
+        NumericRange(1, minimum_inclusive="false")
+    with pytest.raises(ValueError, match="absent bound"):
+        NumericRange(maximum=3, minimum_inclusive=False)

@@ -32,11 +32,14 @@ from flink_agents.api.chat_message import (
 from flink_agents.api.chat_models.chat_model import (
     BaseChatModelConnection,
     BaseChatModelSetup,
+    BaseChatModelSetupConfiguration,
     NativeStructuredOutputSupport,
     StructuredOutputStrategy,
 )
 from flink_agents.api.chat_result import ChatResult
 from flink_agents.api.prompts.prompt import Prompt
+from flink_agents.api.resource_context import ResourceContext
+from flink_agents.api.skills import SkillSourceSpec
 from flink_agents.api.tools.tool import Tool, ToolType
 
 
@@ -50,6 +53,140 @@ class _MinimalChatModelSetup(BaseChatModelSetup):
     def model_kwargs(self) -> Dict[str, Any]:
         """Return chat model settings derived from the inherited `model` field."""
         return {"model": self.model}
+
+
+@pytest.mark.parametrize(
+    ("overrides", "expected_model", "expected_tools"),
+    [
+        ({}, "provider-model", ["provider-tool"]),
+        ({"model": "other"}, "other", ["provider-tool"]),
+        ({"tools": []}, "provider-model", []),
+    ],
+)
+def test_shared_parser_respects_provider_defaults_and_explicit_arguments(
+    overrides, expected_model, expected_tools
+):
+    class ProviderSetup(_MinimalChatModelSetup):
+        model: str = "provider-model"
+        tools: List[str] = Field(default_factory=lambda: ["provider-tool"])
+        temperature: float = 0.5
+
+    arguments = {
+        "connection": "server",
+        "structured_output_strategy": "auto",
+        "temperature": 0.7,
+        **overrides,
+    }
+    setup = ProviderSetup(**arguments)
+    assert setup.model == expected_model
+    assert setup.tools == expected_tools
+    assert setup.temperature == 0.7
+    assert setup.structured_output_strategy == StructuredOutputStrategy.AUTO
+    assert arguments["structured_output_strategy"] == "auto"
+
+
+def test_setup_instances_do_not_share_default_tools():
+    first = _MinimalChatModelSetup(connection="server", model="llm")
+    second = _MinimalChatModelSetup(connection="server", model="llm")
+    first.tools.append("one")
+    assert second.tools == []
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "connection",
+        "prompt",
+        "tools",
+        "subagents",
+        "skills",
+        "allowed_commands",
+        "allowed_script_dirs",
+    ],
+)
+def test_shared_configuration_rejects_invalid_types(key):
+    arguments = {"connection": "server", key: 42}
+    for construct in (
+        BaseChatModelSetupConfiguration.from_arguments,
+        lambda values: _MinimalChatModelSetup(model="llm", **values),
+    ):
+        with pytest.raises(ValidationError) as error:
+            construct(arguments)
+        assert all(detail["loc"][0] == key for detail in error.value.errors())
+        assert all(detail["input"] == 42 for detail in error.value.errors())
+
+
+@pytest.mark.parametrize(
+    "key", ["tools", "subagents", "skills", "allowed_commands", "allowed_script_dirs"]
+)
+def test_shared_configuration_and_setup_check_list_elements(key):
+    arguments = {"connection": "server", key: [42]}
+    for construct in (
+        BaseChatModelSetupConfiguration.from_arguments,
+        lambda values: _MinimalChatModelSetup(model="llm", **values),
+    ):
+        with pytest.raises(ValidationError) as error:
+            construct(arguments)
+        details = error.value.errors()
+        assert all(detail["loc"][0] == key for detail in details)
+        assert all(detail["loc"][-1] == 0 for detail in details)
+        assert all(detail["input"] == 42 for detail in details)
+        assert any(detail["type"] == "string_type" for detail in details)
+
+
+def test_open_merges_resolved_skills_after_explicit_names():
+    context = MagicMock(spec=ResourceContext)
+    context.resolve_skill_names_for_sources.return_value = ["discovered", "explicit"]
+    source = SkillSourceSpec(scheme="local", params={"path": "/skills"})
+    setup = _MinimalChatModelSetup(
+        connection="server",
+        model="llm",
+        skills=["explicit"],
+        skills_sources=[source.model_dump()],
+        resource_context=context,
+    )
+    setup.open()
+
+    context.resolve_skill_names_for_sources.assert_called_once_with([source])
+    assert setup.skills == ["explicit", "discovered"]
+
+
+def test_skills_sources_preserves_nested_error_location():
+    with pytest.raises(ValidationError) as error:
+        _MinimalChatModelSetup(
+            connection="server", model="llm", skills_sources=[{"scheme": 42}]
+        )
+    details = error.value.errors()
+    assert len(details) == 1
+    assert details[0]["loc"] == ("skills_sources", 0, "scheme")
+    assert details[0]["type"] == "string_type"
+    assert details[0]["input"] == 42
+
+
+@pytest.mark.parametrize("arguments", [{}, {"connection": None}])
+def test_shared_configuration_and_setup_require_connection(arguments):
+    with pytest.raises(ValueError, match="connection"):
+        BaseChatModelSetupConfiguration.from_arguments(arguments)
+    with pytest.raises(ValidationError, match="connection"):
+        _MinimalChatModelSetup(model="llm", **arguments)
+
+
+@pytest.mark.parametrize("blank", ["", " ", "\t"])
+def test_shared_configuration_and_setup_reject_blank_connection(blank):
+    with pytest.raises(ValueError, match="connection must not be blank"):
+        BaseChatModelSetupConfiguration.from_arguments({"connection": blank})
+    with pytest.raises(ValueError, match="connection must not be blank"):
+        _MinimalChatModelSetup(connection=blank, model="llm")
+
+
+def test_model_is_a_provider_option():
+    with pytest.raises(ValidationError, match="model"):
+        BaseChatModelSetupConfiguration.from_arguments(
+            {"connection": "c", "model": "m"}
+        )
+    for model in ("", " ", 42):
+        with pytest.raises(ValidationError, match="model"):
+            _MinimalChatModelSetup(connection="c", model=model)
 
 
 class _Answer(BaseModel):
@@ -118,13 +255,6 @@ def test_missing_model_raises_validation_error() -> None:
     """Constructing without `model` must raise a Pydantic ValidationError."""
     with pytest.raises(ValidationError):
         _MinimalChatModelSetup(connection="c")
-
-
-@pytest.mark.parametrize("model", ["", "   "])
-def test_blank_model_raises_value_error(model: str) -> None:
-    """A blank `model` is rejected when the setup is created."""
-    with pytest.raises(ValueError, match="Chat model setup model must not be blank."):
-        _MinimalChatModelSetup(connection="c", model=model)
 
 
 def test_chat_fills_template_from_prompt_args_parameter() -> None:
@@ -245,29 +375,39 @@ def test_structured_output_strategy_coerces_name_and_value_case_insensitively(
     assert setup.structured_output_strategy is StructuredOutputStrategy.NATIVE
 
 
-def test_structured_output_strategy_normalizes_explicit_none_to_auto() -> None:
-    """An explicitly null policy resolves to AUTO instead of being rejected.
+@pytest.mark.parametrize(
+    "key",
+    [
+        "tools",
+        "subagents",
+        "allowed_commands",
+        "allowed_script_dirs",
+        "structured_output_strategy",
+    ],
+)
+def test_shared_options_with_defaults_reject_explicit_none(key) -> None:
+    """Explicit None must not bypass the common configuration contract."""
+    arguments = {"connection": "c", key: None}
+    with pytest.raises(ValueError, match=key):
+        BaseChatModelSetupConfiguration.from_arguments(arguments)
+    with pytest.raises(ValidationError, match=key):
+        _RecordingChatModelSetup(model="m", **arguments)
+    assert arguments[key] is None
 
-    Java cannot distinguish a configuration that carries the key as null from one
-    that omits it, and resolves both to AUTO, so a null arriving on Python must not
-    fail validation or leave the attribute None.
-    """
-    setup = _RecordingChatModelSetup(
-        connection="c", model="m", structured_output_strategy=None
-    )
 
-    assert setup.structured_output_strategy is StructuredOutputStrategy.AUTO
+@pytest.mark.parametrize("key", ["prompt", "skills", "skills_sources"])
+def test_nullable_shared_options_accept_explicit_none(key) -> None:
+    arguments = {"connection": "c", "model": "m", key: None}
+    setup = _RecordingChatModelSetup(**arguments)
+    assert getattr(setup, key) is None
 
 
 @pytest.mark.parametrize("raw", ["bogus", ""])
 def test_structured_output_strategy_rejects_unrecognized_value(raw: str) -> None:
-    """Only null normalizes to AUTO; every other unrecognized value still raises.
+    """Unrecognized values must not be mistaken for omitted arguments.
 
-    An empty string reaches this field in practice from an empty YAML scalar or an
-    unset environment substitution, and it must not be mistaken for an omitted value:
-    normalizing on falsiness rather than on null would accept it as AUTO. A non-empty
-    unrecognized name survives that same falsiness check, so it takes `"bogus"` to
-    catch a resolver that coerces any unknown string to AUTO.
+    Empty strings and unknown names are invalid, just like explicit None.
+    Only an omitted argument uses AUTO.
     """
     with pytest.raises(ValidationError):
         _RecordingChatModelSetup(

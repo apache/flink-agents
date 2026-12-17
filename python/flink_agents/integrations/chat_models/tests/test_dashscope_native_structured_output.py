@@ -16,6 +16,7 @@
 # limitations under the License.
 #################################################################################
 import json
+from contextlib import closing
 from typing import Any, Callable, List, Mapping
 
 import httpx
@@ -31,26 +32,25 @@ from flink_agents.api.tools.tool import Tool
 from flink_agents.integrations.chat_models.dashscope_chat_model import (
     DashScopeChatModelConnection,
 )
-from flink_agents.integrations.tests.dashscope_http import (
+from flink_agents.integrations.common.dashscope.tests.http_fixture import (
     record_dashscope_requests as record_dashscope_requests,
 )
 from flink_agents.plan.function import PythonFunction
 from flink_agents.plan.tools.function_tool import FunctionTool
 
-# The models DashScope documents native structured output for on the
-# text-generation endpoint this connection calls. The names are written out here
-# rather than read from the connection, so that a name mistyped there is a
-# disagreement between two lists rather than a value both sides share.
+# Keep the expected names independent of the connection's capability table.
 _CAPABLE_MODEL = "qwen3.7-max"
 _CAPABLE_MODELS = [
     "qwen3.7-max",
     "qwen3.7-max-preview",
     "qwen3.7-max-2026-05-17",
     "qwen3.7-max-2026-05-20",
+    "qwen3.7-max-2026-06-08",
+    "qwen3.8-max",
 ]
 
-# Names that must not be treated as capable. qwen-plus is the connection's default
-# model, qwen3.7-max-2026-06-08 is the member of the capable family served only on
+# Names that must not be treated as capable on the text interface.
+# qwen3.7-max-2026-06-08 is the member of the capable family served only on
 # the multimodal interface, and qwen3.8-max is a schema-capable family reachable
 # only through that interface.
 _INCAPABLE_MODELS = [
@@ -97,7 +97,9 @@ def _chat(http_calls, **chat_kwargs: Any) -> tuple[ChatResult, dict[str, Any]]:
     """Issue a chat request and return the parameters received by the service."""
     requests, responses = http_calls
     responses.append(_mocked_response())
-    response = _connection().chat(_messages(), **chat_kwargs)
+    with closing(_connection()) as connection:
+        connection.open()
+        response = connection.chat(_messages(), **chat_kwargs)
     body = json.loads(requests[-1].content)
     return response, {"model": body["model"], **body["parameters"]}
 
@@ -128,11 +130,8 @@ def test_unlisted_model_answers_feasible_and_still_carries_the_schema(
 ) -> None:
     """An unlisted model is merely feasible, yet its request carries the full schema.
 
-    The default model is unlisted, and omitting ``model`` is the path every existing
-    caller is on. Folding capability into feasibility would report INFEASIBLE, which a
-    NATIVE policy cannot overrule; folding it into the request would drop a schema that
-    policy chose to send. The request carries what a listed model's request carries,
-    not a weaker form.
+    An unspecified model is feasible. An explicitly selected unlisted model still
+    sends the same response format as a listed model.
     """
     schema = OutputSchema(output_schema=Person)
 
@@ -142,32 +141,24 @@ def test_unlisted_model_answers_feasible_and_still_carries_the_schema(
     )
 
     _, listed = _chat(http_calls, model=_CAPABLE_MODEL, output_schema=schema)
-    response, kwargs = _chat(http_calls, output_schema=schema)
+    response, kwargs = _chat(http_calls, model="qwen-turbo", output_schema=schema)
     assert response.text == "ok"
     assert kwargs["response_format"] == listed["response_format"]
 
 
-def test_non_string_model_answers_feasible_and_still_carries_the_schema(
+def test_non_string_model_answers_feasible_but_request_rejects_it(
     http_calls,
 ) -> None:
-    """A model that is not a string is answered ``FEASIBLE`` rather than with an error.
-
-    This connection's capability predicate tests membership of a frozenset allowlist,
-    which answers for any hashable value without raising. Sibling connections classify
-    by other means and several raise on this input, so the tolerance is local to this
-    connection rather than a contract every connection keeps. The request still
-    carries the schema, and the value reaches the provider as the model unchanged.
-    """
+    """An advisory capability result does not bypass request model validation."""
     schema = OutputSchema(output_schema=Person)
     assert (
         _connection().supports_native_structured_output(schema, [], {"model": 123})
         is NativeStructuredOutputSupport.FEASIBLE
     )
 
-    response, kwargs = _chat(http_calls, model=123, output_schema=schema)
-    assert response.text == "ok"
-    assert kwargs["model"] == 123
-    assert kwargs["response_format"]["type"] == "json_schema"
+    with pytest.raises(ValueError, match="model.*non-blank string"):
+        _chat(http_calls, model=123, output_schema=schema)
+    assert not http_calls[0]
 
 
 def test_native_not_applied_when_schema_none(http_calls) -> None:
@@ -208,7 +199,7 @@ def test_unrenderable_schema_raises_naming_the_model(http_calls) -> None:
 
 @pytest.mark.parametrize("model", _CAPABLE_MODELS)
 def test_query_recommends_native_for_capable_models(model: str) -> None:
-    """Every model documented as schema-capable on the text interface is recommended."""
+    """Default routing recommends native output on the matching interface."""
     assert (
         _connection().supports_native_structured_output(
             OutputSchema(output_schema=Person), [], {"model": model}
@@ -218,7 +209,7 @@ def test_query_recommends_native_for_capable_models(model: str) -> None:
 
 
 @pytest.mark.parametrize("model", _INCAPABLE_MODELS)
-def test_query_reports_incapable_models_feasible(model: str | None) -> None:
+def test_query_reports_incapable_text_models_feasible(model: str | None) -> None:
     """Other families, a multimodal-only snapshot, and no model stay merely feasible.
 
     The schema is translatable, so the request is not infeasible: capability is
@@ -226,7 +217,7 @@ def test_query_reports_incapable_models_feasible(model: str | None) -> None:
     """
     assert (
         _connection().supports_native_structured_output(
-            OutputSchema(output_schema=Person), [], {"model": model}
+            OutputSchema(output_schema=Person), [], {"model": model, "api_type": "text"}
         )
         is NativeStructuredOutputSupport.FEASIBLE
     )
@@ -242,8 +233,8 @@ def test_caller_supplied_response_format_conflicts(http_calls) -> None:
     """
     requests, _ = http_calls
     with pytest.raises(ValueError, match="response_format must not also be passed"):
-        _connection().chat(
-            _messages(),
+        _chat(
+            http_calls,
             model=_CAPABLE_MODEL,
             output_schema=OutputSchema(output_schema=Person),
             response_format={"type": "json_object"},
@@ -260,8 +251,8 @@ def test_unrenderable_schema_conflicts_before_it_is_rendered(http_calls) -> None
     """
     requests, _ = http_calls
     with pytest.raises(ValueError, match="response_format must not also be passed"):
-        _connection().chat(
-            _messages(),
+        _chat(
+            http_calls,
             model=_CAPABLE_MODEL,
             output_schema=OutputSchema(output_schema=Unrenderable),
             response_format={"type": "json_object"},
@@ -288,25 +279,17 @@ def test_row_type_info_leaves_a_caller_response_format_alone(http_calls) -> None
     assert kwargs["response_format"] == caller_format
 
 
-# The connection's default model, written out here rather than imported for the same
-# reason as the lists above: a changed default is then a disagreement between two
-# values rather than one value both sides read.
-_DEFAULT_MODEL = "qwen-plus"
-
-
-def _judging_connection() -> tuple[DashScopeChatModelConnection, list[str | None]]:
-    """A connection recording every model it judges for capability.
-
-    Subclassing keeps the predicate itself under test rather than standing a stub in
-    for it: the override notes what it was asked about and delegates to the real one.
-    """
-    judged: list[str | None] = []
+def _judging_connection() -> tuple[
+    DashScopeChatModelConnection, list[tuple[str | None, str]]
+]:
+    """Record the model and interface passed to the real capability check."""
+    judged: list[tuple[str | None, str]] = []
 
     class _JudgingConnection(DashScopeChatModelConnection):
         def _model_supports_native_structured_output(
             self, effective_model: str | None, api_type: str
         ) -> bool:
-            judged.append(effective_model)
+            judged.append((effective_model, api_type))
             return super()._model_supports_native_structured_output(
                 effective_model, api_type
             )
@@ -314,21 +297,15 @@ def _judging_connection() -> tuple[DashScopeChatModelConnection, list[str | None
     return _JudgingConnection(api_key="fake-key"), judged
 
 
-def test_query_judges_the_default_model_for_an_absent_model() -> None:
-    """A call naming no model is judged as the model the request would be issued to.
-
-    Reading the parameter alone would judge ``None`` for every such call and report the
-    default model incapable without ever asking about it. The default stands in for an
-    absent model only, matching the request builder's ``pop`` default, so a present but
-    empty model is judged as given.
-    """
+def test_query_does_not_select_a_default_model() -> None:
+    """The capability query uses only the model in the request parameters."""
     conn, judged = _judging_connection()
     schema = OutputSchema(output_schema=Person)
 
     for model_kwargs in ({}, None, {"model": ""}):
         conn.supports_native_structured_output(schema, [], model_kwargs)
 
-    assert judged == [_DEFAULT_MODEL, _DEFAULT_MODEL, ""]
+    assert [model for model, _ in judged] == [None, None, ""]
 
 
 def test_query_does_not_consume_the_model() -> None:
@@ -343,28 +320,28 @@ def test_query_does_not_consume_the_model() -> None:
 
 
 @pytest.mark.parametrize(
-    "model_kwargs",
-    [{"model": _CAPABLE_MODEL}, {"model": "qwen-turbo"}, {"model": ""}, {}],
-    ids=["capable", "incapable", "blank", "absent"],
+    ("model", "interface"),
+    [(_CAPABLE_MODEL, "text"), ("qwen-turbo", "text"), ("qwen3.8-max", "multimodal")],
 )
 def test_query_judges_the_model_the_request_is_issued_against(
-    http_calls, model_kwargs: dict[str, Any]
+    http_calls, model: str, interface: str
 ) -> None:
-    """The query asks about exactly the model the request is issued against.
-
-    The query resolves the effective model separately from the builder, so only
-    comparing the model it judges with the model the request names keeps the two from
-    drifting apart.
-    """
+    """The capability check and the SDK request use the same model and interface."""
     conn, judged = _judging_connection()
     requests, responses = http_calls
     schema = OutputSchema(output_schema=Person)
 
-    conn.supports_native_structured_output(schema, [], model_kwargs)
-    responses.append(_mocked_response())
-    conn.chat(_messages(), output_schema=schema, **model_kwargs)
+    conn.supports_native_structured_output(schema, [], {"model": model})
+    assert judged == [(model, interface)]
 
-    assert judged[0] == json.loads(requests[-1].content)["model"]
+    responses.append(_mocked_response())
+    with closing(conn):
+        conn.open()
+        conn.chat(_messages(), output_schema=schema, model=model)
+
+    (request,) = requests
+    assert json.loads(request.content)["model"] == model
+    assert request.url.path.endswith(f"/{interface}-generation/generation")
 
 
 def _add(a: int, b: int) -> int:
@@ -385,7 +362,9 @@ def _add(a: int, b: int) -> int:
     return a + b
 
 
-def test_query_agrees_with_the_native_branch(http_calls) -> None:
+def test_query_agrees_with_the_native_branch(
+    http_calls, request: pytest.FixtureRequest
+) -> None:
     """The answer is INFEASIBLE exactly when the request carries no response_format.
 
     Comparing the answer against what the request carries, rather than only against a
@@ -394,6 +373,8 @@ def test_query_agrees_with_the_native_branch(http_calls) -> None:
     well, so capability can only separate FEASIBLE from NATIVE_RECOMMENDED.
     """
     conn = _connection()
+    conn.open()
+    request.addfinalizer(conn.close)
     requests, responses = http_calls
     tool = FunctionTool(func=PythonFunction.from_callable(_add))
     row_type = Types.ROW_NAMED(["name"], [Types.STRING()])
@@ -468,12 +449,14 @@ def test_feasibility_is_asked_with_the_unstripped_kwargs(http_calls) -> None:
             )
 
     http_calls[1].append(_mocked_response())
-    _CapturingConnection(api_key="fake-key").chat(
-        _messages(),
-        model=_CAPABLE_MODEL,
-        extract_reasoning=True,
-        output_schema=OutputSchema(output_schema=Person),
-    )
+    with closing(_CapturingConnection(api_key="fake-key")) as connection:
+        connection.open()
+        connection.chat(
+            _messages(),
+            model=_CAPABLE_MODEL,
+            extract_reasoning=True,
+            output_schema=OutputSchema(output_schema=Person),
+        )
 
     assert len(asked) == 1
     assert asked[0] is not None

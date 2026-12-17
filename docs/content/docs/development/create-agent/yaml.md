@@ -84,7 +84,7 @@ agents:
       - name: ollama_server
         clazz: ollama
         type: python
-        base_url: http://localhost:11434
+        host: http://localhost:11434
 
     chat_model_setups:
       - name: review_analysis_model
@@ -277,7 +277,7 @@ cross-language runtime requirements.
 **Resources configured by implementation class** — `chat_model_connections`,
 `chat_model_setups`, `decision_model_connections`, `decision_model_setups`,
 `embedding_model_connections`, `embedding_model_setups`, `vector_stores`,
-`media_model_connections`, `media_model_setups`, `rerank_models`, `mcp_servers`, and `model_routers`, plus `subagents` for external sub-agents.
+`media_model_connections`, `media_model_setups`, `rerank_model_connections`, `rerank_model_setups`, `mcp_servers`, and `model_routers`, plus `subagents` for external sub-agents.
 Declare the implementation and its configuration using the fields below.
 This corresponds to a `ResourceDescriptor` in Java or Python; the framework creates the
 Resource instance at runtime.
@@ -287,14 +287,14 @@ Resource instance at runtime.
 | `name` | Required | Resource name (referenced by other resources or actions). |
 | `clazz` | Required | Either a built-in [alias](#class-aliases) (e.g. `ollama`, `openai`) or a fully-qualified class path. |
 | `type` | Optional | Implementation language: `python` or `java`. Defaults to `python` (see [Selecting the implementation language](#selecting-the-implementation-language)). |
-| *extras* | Depends on the selected implementation | Additional configuration for the selected implementation (e.g. `base_url`, `endpoint`, `model`, `request_timeout`). See its provider documentation for required fields and defaults. |
+| *extras* | Depends on the selected implementation | Additional configuration for the selected implementation (e.g. `host`, `endpoint`, `model`, `timeout`). See its provider documentation for required fields and defaults. |
 
 ```yaml
 chat_model_connections:
   - name: my_connection
     clazz: ollama
     type: python
-    base_url: http://localhost:11434
+    host: http://localhost:11434
 
 mcp_servers:
   - name: my_mcp
@@ -327,6 +327,7 @@ shared Resources from the execution environment. In the [single-agent example](#
 | `chat_model_setups[].subagents` | a list of `subagents[]` resource names | `subagents: [reviewer]` |
 | `decision_model_setups[].connection` | a `decision_model_connections[]` name | `connection: decision_connection` |
 | `embedding_model_setups[].connection` | an `embedding_model_connections[]` name | `connection: my_embedding_server` |
+| `rerank_model_setups[].connection` | a `rerank_model_connections[]` name | `connection: rerank_connection` |
 | `media_model_setups[].connection` | a `media_model_connections[]` name | `connection: dashscope` |
 
 The referenced Resource must be registered on the Agent or its execution environment.
@@ -438,7 +439,7 @@ agents:
 chat_model_connections:
   - name: my_connection
     clazz: ollama
-    base_url: http://localhost:11434
+    host: http://localhost:11434
 ```
 
 **Shared actions** are referenced inside an agent's `actions:` list by writing the action's name as a bare string:
@@ -787,11 +788,12 @@ Media-model-setup aliases (apply to `media_model_setups`):
 | `dashscope_image` | `DashScopeImageGenerationModelSetup` | — |
 | `dashscope_video` | `DashScopeVideoGenerationModelSetup` | — |
 
-Rerank-model aliases (apply to `rerank_models`):
+Rerank-model aliases:
 
-| Alias | `type: python` | `type: java` |
-| ----- | -------------- | ------------ |
-| `dashscope` | Alibaba Cloud Model Studio (DashScope) | — |
+| Section | Alias | `type: python` | `type: java` |
+| ------- | ----- | -------------- | ------------ |
+| `rerank_model_connections` | `dashscope` | `DashScopeRerankModelConnection` | — |
+| `rerank_model_setups` | `dashscope` | `DashScopeRerankModelSetup` | — |
 
 Vector-store aliases:
 
@@ -840,13 +842,14 @@ agents:
       # Python Ollama connection used by the math chat model
       - name: ollama_connection
         clazz: ollama
-        request_timeout: 240.0
+        host: http://localhost:11434
+        timeout: 240.0
       # Java Ollama connection used by the creative chat model
       - name: ollama_connection_java
         clazz: ollama
         type: java
-        endpoint: http://localhost:11434
-        requestTimeout: 240
+        host: http://localhost:11434
+        timeout: 240
 
     chat_model_setups:
       - name: math_chat_model
@@ -882,7 +885,7 @@ Application payloads must use the supported
 Cross-language support varies by component:
 
 - `actions`, `tools`, `chat_model_connections`, `chat_model_setups`, `embedding_model_connections`, `embedding_model_setups`, and `vector_stores` support both directions: `type: python` when loaded from Java, and `type: java` when loaded from Python.
-- `decision_model_connections`, `decision_model_setups`, `media_model_connections`, `media_model_setups`, `rerank_models`, and `mcp_servers` support only Java-to-Python cross-language use: Java-loaded YAML can use Python implementations, but Python-loaded YAML cannot use Java implementations.
+- `decision_model_connections`, `decision_model_setups`, `media_model_connections`, `media_model_setups`, `rerank_model_connections`, `rerank_model_setups`, and `mcp_servers` support only Java-to-Python cross-language use: Java-loaded YAML can use Python implementations, but Python-loaded YAML cannot use Java implementations.
 - `model_routers` do not support cross-language use. Java YAML sets `type: java`. Python YAML uses the default Python implementation. Declaring the other language fails when the file is loaded.
 - Other components, including external `subagents`, do not support cross-language use.
 

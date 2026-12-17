@@ -19,20 +19,24 @@
 package org.apache.flink.agents.integrations.chatmodels.bedrock;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import org.apache.flink.agents.api.RetryExecutor;
 import org.apache.flink.agents.api.chat.messages.ChatMessage;
 import org.apache.flink.agents.api.chat.messages.ChatResult;
 import org.apache.flink.agents.api.chat.messages.MessageRole;
 import org.apache.flink.agents.api.chat.messages.TokenUsage;
 import org.apache.flink.agents.api.chat.model.BaseChatModelConnection;
 import org.apache.flink.agents.api.chat.model.NativeStructuredOutputSupport;
+import org.apache.flink.agents.api.configuration.ResourceConfiguration;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.tools.Tool;
+import org.apache.flink.agents.api.utils.StringValidationUtils;
 import org.apache.flink.agents.integrations.chatmodels.common.PojoJsonSchemaGenerator;
-import software.amazon.awssdk.auth.credentials.DefaultCredentialsProvider;
+import software.amazon.awssdk.core.client.config.ClientOverrideConfiguration;
+import software.amazon.awssdk.core.retry.RetryMode;
 import software.amazon.awssdk.regions.Region;
+import software.amazon.awssdk.retries.api.RetryStrategy;
 import software.amazon.awssdk.services.bedrockruntime.BedrockRuntimeClient;
+import software.amazon.awssdk.services.bedrockruntime.BedrockRuntimeClientBuilder;
 import software.amazon.awssdk.services.bedrockruntime.model.ConverseRequest;
 import software.amazon.awssdk.services.bedrockruntime.model.ConverseResponse;
 import software.amazon.awssdk.services.bedrockruntime.model.InferenceConfiguration;
@@ -51,6 +55,12 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
+import static org.apache.flink.agents.integrations.chatmodels.bedrock.BedrockConnectionConfiguration.MAX_RETRIES;
+import static org.apache.flink.agents.integrations.chatmodels.bedrock.BedrockConnectionConfiguration.REGION;
+import static org.apache.flink.agents.integrations.chatmodels.bedrock.BedrockSetupConfiguration.MAX_TOKENS;
+import static org.apache.flink.agents.integrations.chatmodels.bedrock.BedrockSetupConfiguration.MODEL;
+import static org.apache.flink.agents.integrations.chatmodels.bedrock.BedrockSetupConfiguration.TEMPERATURE;
+
 /**
  * Bedrock Converse API chat model connection for flink-agents.
  *
@@ -58,15 +68,11 @@ import java.util.stream.Collectors;
  * tool calling support. Authentication is handled via SigV4 using the default AWS credentials
  * chain.
  *
- * <p>Reasoning content preserves signed text and redacted data for history replay. Citation and
- * image/document content blocks are not yet supported.
+ * <p>Reasoning content preserves signed text and redacted data for history replay.
  *
- * <p>Supported connection parameters:
- *
- * <ul>
- *   <li><b>region</b> (optional): AWS region (defaults to us-east-1)
- *   <li><b>model</b> (optional): Default model ID (e.g. us.anthropic.claude-sonnet-4-20250514-v1:0)
- * </ul>
+ * <p>See {@link BedrockConnectionConfiguration} for the AWS region and retry settings. The AWS SDK
+ * resolves omitted settings. Supply the model on {@link BedrockChatModelSetup} or in the parameters
+ * of a direct chat call.
  *
  * <p>Example usage:
  *
@@ -75,7 +81,6 @@ import java.util.stream.Collectors;
  * public static ResourceDescriptor bedrockConnection() {
  *     return ResourceDescriptor.Builder.newBuilder(BedrockChatModelConnection.class.getName())
  *             .addInitialArgument("region", "us-east-1")
- *             .addInitialArgument("model", "us.anthropic.claude-sonnet-4-20250514-v1:0")
  *             .build();
  * }
  * }</pre>
@@ -156,32 +161,49 @@ public class BedrockChatModelConnection extends BaseChatModelConnection {
     private static final Pattern INFERENCE_PROFILE_PREFIX = Pattern.compile("^[a-z0-9-]+\\.(.+)$");
 
     private final BedrockRuntimeClient client;
-    private final String defaultModel;
-    private final RetryExecutor retryExecutor;
 
     public BedrockChatModelConnection(
             ResourceDescriptor descriptor, ResourceContext resourceContext) {
+        this(descriptor, resourceContext, createClient(descriptor));
+    }
+
+    BedrockChatModelConnection(
+            ResourceDescriptor descriptor,
+            ResourceContext resourceContext,
+            BedrockRuntimeClient client) {
         super(descriptor, resourceContext);
+        this.client = client;
+    }
 
-        String region = descriptor.getArgument("region");
-        if (region == null || region.isBlank()) {
-            region = "us-east-1";
+    static BedrockRuntimeClient createClient(ResourceDescriptor descriptor) {
+        BedrockConnectionConfiguration config =
+                BedrockConnectionConfiguration.fromArguments(descriptor.getInitialArguments());
+        BedrockRuntimeClientBuilder builder = BedrockRuntimeClient.builder();
+        String region = config.get(REGION);
+        if (region != null) {
+            builder.region(Region.of(region));
         }
-
-        this.client =
-                BedrockRuntimeClient.builder()
-                        .region(Region.of(region))
-                        .credentialsProvider(DefaultCredentialsProvider.create())
-                        .build();
-
-        this.defaultModel = descriptor.getArgument("model");
-        Integer retries = descriptor.getArgument("max_retries");
-        this.retryExecutor =
-                RetryExecutor.builder()
-                        .maxRetries(retries != null ? retries : 5)
-                        .initialBackoffMs(200)
-                        .retryablePredicate(BedrockChatModelConnection::isRetryable)
-                        .build();
+        RetryMode mode = config.retryMode();
+        if (mode != null) {
+            builder.overrideConfiguration(override -> override.retryStrategy(mode));
+        }
+        Integer retries = config.get(MAX_RETRIES);
+        if (retries != null) {
+            int attempts = (int) Math.min((long) retries + 1, Integer.MAX_VALUE);
+            // A builder-level retry override can reset the mode selected by AWS_DEFAULTS_MODE.
+            // A plugin sees the resolved strategy and changes only its attempt limit.
+            builder.addPlugin(
+                    clientConfig -> {
+                        ClientOverrideConfiguration override = clientConfig.overrideConfiguration();
+                        RetryStrategy strategy = override.retryStrategy().orElseThrow();
+                        clientConfig.overrideConfiguration(
+                                override.toBuilder()
+                                        .retryStrategy(
+                                                strategy.toBuilder().maxAttempts(attempts).build())
+                                        .build());
+                    });
+        }
+        return builder.build();
     }
 
     @Override
@@ -229,19 +251,10 @@ public class BedrockChatModelConnection extends BaseChatModelConnection {
         return profile.matches() && NATIVE_STRUCTURED_OUTPUT_MODELS.contains(profile.group(1));
     }
 
-    /**
-     * The {@code model} parameter, falling back to the model configured on the connection when the
-     * call names none, which is how the request itself resolves the model it is issued against.
-     *
-     * <p>Resolving to nothing comes back null rather than raising the way {@code resolveModel}
-     * does, because the capability check reports a null model not capable.
-     */
+    /** The request model, or null when the capability query does not name a valid model. */
     private String effectiveModelFor(Map<String, Object> modelParams) {
-        String model = modelParams != null ? (String) modelParams.get("model") : null;
-        if (model == null || model.isBlank()) {
-            return this.defaultModel;
-        }
-        return model;
+        Object model = modelParams != null ? modelParams.get(MODEL.getKey()) : null;
+        return model instanceof String && !((String) model).isBlank() ? (String) model : null;
     }
 
     /**
@@ -284,8 +297,7 @@ public class BedrockChatModelConnection extends BaseChatModelConnection {
         ConverseRequest request = buildRequest(messages, tools, modelParams, outputSchema);
         String modelId = request.modelId();
 
-        ConverseResponse response =
-                retryExecutor.execute(() -> client.converse(request), "BedrockConverse");
+        ConverseResponse response = client.converse(request);
 
         return new ChatResult(
                 BedrockChatUtils.convertResponse(response),
@@ -318,12 +330,12 @@ public class BedrockChatModelConnection extends BaseChatModelConnection {
      * @param messages the conversation, SYSTEM messages included; must not be null
      * @param tools the tools to advertise, or {@code null} / empty for none
      * @param modelParams per-call parameters; {@code model}, {@code temperature} and {@code
-     *     max_tokens} are read, and {@code null} is accepted
+     *     max_tokens} are read. A non-blank model is required.
      * @param outputSchema the schema the response should conform to, or {@code null} for an
      *     unconstrained response; applied natively for a POJO {@link Class} on any model, and
      *     otherwise left off the request
      * @return the request to send to Converse
-     * @throws IllegalArgumentException if neither the call nor the connection supplies a model id
+     * @throws IllegalArgumentException if the model or an inference parameter is invalid
      */
     ConverseRequest buildRequest(
             List<ChatMessage> messages,
@@ -363,24 +375,19 @@ public class BedrockChatModelConnection extends BaseChatModelConnection {
                             .build());
         }
 
-        // Inference config: temperature and max_tokens
-        if (modelParams != null) {
-            InferenceConfiguration.Builder inferenceBuilder = null;
-            Object temp = modelParams.get("temperature");
-            if (temp instanceof Number) {
-                inferenceBuilder = InferenceConfiguration.builder();
-                inferenceBuilder.temperature(((Number) temp).floatValue());
+        Double temperature =
+                ResourceConfiguration.parse(TEMPERATURE, modelParams.get(TEMPERATURE.getKey()));
+        Integer maxTokens =
+                ResourceConfiguration.parse(MAX_TOKENS, modelParams.get(MAX_TOKENS.getKey()));
+        if (temperature != null || maxTokens != null) {
+            InferenceConfiguration.Builder inference = InferenceConfiguration.builder();
+            if (temperature != null) {
+                inference.temperature(temperature.floatValue());
             }
-            Object maxTokens = modelParams.get("max_tokens");
-            if (maxTokens instanceof Number) {
-                if (inferenceBuilder == null) {
-                    inferenceBuilder = InferenceConfiguration.builder();
-                }
-                inferenceBuilder.maxTokens(((Number) maxTokens).intValue());
+            if (maxTokens != null) {
+                inference.maxTokens(maxTokens);
             }
-            if (inferenceBuilder != null) {
-                requestBuilder.inferenceConfig(inferenceBuilder.build());
-            }
+            requestBuilder.inferenceConfig(inference.build());
         }
 
         // The feasibility check is shared with the structured-output query rather than restated, so
@@ -434,28 +441,13 @@ public class BedrockChatModelConnection extends BaseChatModelConnection {
         return PojoJsonSchemaGenerator.generate(schemaClass);
     }
 
-    private static boolean isRetryable(Exception e) {
-        String msg = e.toString();
-        return msg.contains("ThrottlingException")
-                || msg.contains("ServiceUnavailableException")
-                || msg.contains("ModelErrorException")
-                || msg.contains("429")
-                || msg.contains("503");
-    }
-
     @Override
     public void close() throws Exception {
         this.client.close();
     }
 
     private String resolveModel(Map<String, Object> modelParams) {
-        String model = modelParams != null ? (String) modelParams.get("model") : null;
-        if (model == null || model.isBlank()) {
-            model = this.defaultModel;
-        }
-        if (model == null || model.isBlank()) {
-            throw new IllegalArgumentException("No model specified for Bedrock.");
-        }
-        return model;
+        return StringValidationUtils.requireNonBlank(
+                modelParams != null ? modelParams.get(MODEL.getKey()) : null, MODEL.getKey());
     }
 }

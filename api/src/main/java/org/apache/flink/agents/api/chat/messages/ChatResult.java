@@ -24,6 +24,9 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Internal;
+import org.apache.flink.agents.api.annotation.Stable;
 
 import java.util.HashMap;
 import java.util.List;
@@ -36,6 +39,7 @@ import java.util.Objects;
  * <p>Contains the generated assistant message, along with optional model information, a response
  * ID, token usage, a finish reason, and metadata about the invocation.
  */
+@Stable(since = ApiVersions.V1_0_0)
 public final class ChatResult {
     private static final String MESSAGE_FIELD = "message";
     private static final String MODEL_FIELD = "model";
@@ -127,10 +131,12 @@ public final class ChatResult {
     }
 
     @JsonIgnore
+    @Internal
     public Map<String, Object> toMap() {
         return new ObjectMapper().convertValue(this, new TypeReference<Map<String, Object>>() {});
     }
 
+    @Internal
     public static ChatResult fromMap(Map<String, Object> map) {
         return new ObjectMapper().convertValue(map, ChatResult.class);
     }

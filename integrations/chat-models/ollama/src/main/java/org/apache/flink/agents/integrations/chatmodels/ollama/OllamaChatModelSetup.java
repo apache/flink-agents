@@ -22,8 +22,6 @@ import org.apache.flink.agents.api.chat.model.BaseChatModelSetup;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 
-import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 
 /**
@@ -53,39 +51,26 @@ import java.util.Map;
  */
 public class OllamaChatModelSetup extends BaseChatModelSetup {
 
-    private final Object think;
-    private final boolean extractReasoning;
+    private final OllamaSetupConfiguration configuration;
 
     public OllamaChatModelSetup(ResourceDescriptor descriptor, ResourceContext resourceContext) {
-        super(descriptor, resourceContext);
-        this.think = descriptor.getArgument("think", true);
-        this.extractReasoning = descriptor.getArgument("extract_reasoning", true);
+        this(
+                descriptor,
+                resourceContext,
+                OllamaSetupConfiguration.fromArguments(configurationArguments(descriptor)));
     }
 
-    /**
-     * Creates a new OllamaChatModel.
-     *
-     * @param model the Ollama model name to use for chat completions
-     * @param prompt optional prompt resource name to be used by higher-level orchestration
-     * @param tools optional list of tool resource names to register as callable functions
-     * @param getResource a function to resolve resources (e.g., tools) by name and type
-     * @throws IllegalArgumentException if endpoint is null or empty
-     */
-    public OllamaChatModelSetup(
-            String model, String prompt, List<String> tools, ResourceContext resourceContext) {
-        this(
-                new ResourceDescriptor(
-                        OllamaChatModelSetup.class.getName(),
-                        Map.of("model", model, "prompt", prompt, "tools", tools)),
-                resourceContext);
+    private OllamaChatModelSetup(
+            ResourceDescriptor descriptor,
+            ResourceContext resourceContext,
+            OllamaSetupConfiguration configuration) {
+        super(descriptor, resourceContext, configuration);
+        this.configuration = configuration;
+        this.model = configuration.get(OllamaSetupConfiguration.MODEL);
     }
 
     @Override
     public Map<String, Object> getParameters() {
-        Map<String, Object> params = new HashMap<>();
-        params.put("model", model);
-        params.put("think", think);
-        params.put("extract_reasoning", extractReasoning);
-        return params;
+        return configuration.modelParameters();
     }
 }

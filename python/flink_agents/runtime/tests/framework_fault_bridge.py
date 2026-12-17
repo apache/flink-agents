@@ -19,7 +19,8 @@
 
 from typing import Any
 
-from flink_agents.api.events.event import InputEvent
+from flink_agents.api.events.event import Event, InputEvent
+from flink_agents.api.runner_context import RunnerContext
 from flink_agents.plan.exceptions import UncapturableException
 
 
@@ -49,7 +50,7 @@ async def async_java_fault(source):
     source.fail()
 
 
-def child_action(event, ctx):
+def child_action(event: Event, ctx: RunnerContext) -> None:
     if InputEvent.from_event(event).input["framework"]:
         message = "Python child framework fault"
         raise UncapturableException(message) from OSError(

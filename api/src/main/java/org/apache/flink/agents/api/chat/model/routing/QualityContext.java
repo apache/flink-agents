@@ -17,6 +17,8 @@
  */
 package org.apache.flink.agents.api.chat.model.routing;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
 import org.apache.flink.agents.api.chat.messages.ChatMessage;
 import org.apache.flink.agents.api.chat.messages.ChatResult;
 import org.apache.flink.agents.api.tools.Tool;
@@ -32,6 +34,7 @@ import java.util.UUID;
  * (the original request plus every completed round, tool results included), the candidate's
  * response, the tools the candidate had, and where the request stands in the escalation tiers.
  */
+@Experimental(since = ApiVersions.V1_0_0)
 public final class QualityContext {
     private final UUID requestId;
     private final String router;

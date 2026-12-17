@@ -106,12 +106,59 @@ def test_react_consumer_propagates_unhandled_failure() -> None:
 
 def test_restored_response_retains_structured_output_and_routing() -> None:
     event = ChatResponseEvent.success(
-        uuid4(), ChatResult(message=ChatMessage.assistant("ok"))
+        uuid4(),
+        ChatResult(message=ChatMessage.assistant("ok")),
+        structured_output={"answer": 42},
+        routing_metadata={"final_model": "selected"},
     )
-    event.attributes["structured_output"] = {"answer": 42}
-    event.attributes["model_routing"] = {"final_model": "selected"}
+    payload = event.model_dump()
+    assert payload["attributes"]["structured_output"] == {"answer": 42}
+    assert payload["attributes"]["model_routing"] == {"final_model": "selected"}
+    assert "structured_output" not in payload
+    assert "routing_metadata" not in payload
     restored = Event.from_json(event.model_dump_json())
     assert isinstance(restored, ChatResponseEvent)
     assert restored.response.text == "ok"
     assert restored.structured_output == {"answer": 42}
-    assert restored.attributes["model_routing"] == {"final_model": "selected"}
+    assert restored.routing_metadata == {"final_model": "selected"}
+
+
+@pytest.mark.parametrize("structured_output", [False, 0, "", {}, []])
+def test_constructor_preserves_empty_output_and_routing(structured_output) -> None:
+    event = ChatResponseEvent(
+        uuid4(),
+        ChatResponseEvent.SUCCESS,
+        response=ChatResult(message=ChatMessage.assistant("ok")),
+        structured_output=structured_output,
+        routing_metadata={},
+    )
+    restored = Event.from_json(event.model_dump_json())
+    assert restored.structured_output == structured_output
+    assert type(restored.structured_output) is type(structured_output)
+    assert restored.routing_metadata == {}
+
+
+def test_failed_response_preserves_routing_metadata() -> None:
+    event = ChatResponseEvent.failed(
+        uuid4(), "provider failed", routing_metadata={"final_model": "selected"}
+    )
+    restored = Event.from_json(event.model_dump_json())
+    assert restored.is_failed
+    assert restored.routing_metadata == {"final_model": "selected"}
+    assert restored.structured_output is None
+
+
+def test_unset_optional_output_and_routing_remain_absent() -> None:
+    event = ChatResponseEvent.success(
+        uuid4(), ChatResult(message=ChatMessage.assistant("ok"))
+    )
+    restored = Event.from_json(event.model_dump_json())
+    assert restored.structured_output is None
+    assert restored.routing_metadata is None
+    assert "structured_output" not in restored.attributes
+    assert "model_routing" not in restored.attributes
+
+
+def test_constructor_rejects_invalid_routing_metadata() -> None:
+    with pytest.raises(TypeError, match="routing_metadata must be a dict"):
+        ChatResponseEvent.failed(uuid4(), "provider failed", routing_metadata=[])

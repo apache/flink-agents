@@ -18,6 +18,8 @@
 
 package org.apache.flink.agents.api;
 
+import org.apache.flink.agents.api.annotation.Internal;
+
 import java.net.ConnectException;
 import java.net.SocketTimeoutException;
 import java.util.Random;
@@ -25,7 +27,8 @@ import java.util.concurrent.Callable;
 import java.util.function.Predicate;
 
 /**
- * A reusable utility for executing operations with retry logic and binary exponential backoff.
+ * Internal integration utility for executing operations with retry logic and binary exponential
+ * backoff.
  *
  * <p>By default, the following exceptions are considered retryable:
  *
@@ -51,6 +54,7 @@ import java.util.function.Predicate;
  * String result = executor.execute(() -> callRemoteService(), "callRemoteService");
  * }</pre>
  */
+@Internal
 public class RetryExecutor {
 
     private static final Random RANDOM = new Random();

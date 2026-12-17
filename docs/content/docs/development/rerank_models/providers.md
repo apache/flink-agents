@@ -31,8 +31,8 @@ methods and scopes, see
 
 ### Alibaba Cloud Model Studio (DashScope) {#alibaba-cloud-model-studio-dashscope}
 
-Connects to Alibaba Cloud Model Studio (Bailian) through `DashScopeRerankModel`
-for text and multimodal reranking.
+Use `DashScopeRerankModelConnection` to share a Bailian client across
+`DashScopeRerankModelSetup` instances for text or multimodal reranking.
 
 {{< hint info >}}
 The DashScope rerank model currently has a Python implementation only. To use
@@ -43,7 +43,7 @@ it from Java Agents, see
 #### Prerequisites
 
 1. Get an API key from [Alibaba Cloud Model Studio](https://help.aliyun.com/en/model-studio/get-api-key).
-2. Set `DASHSCOPE_API_KEY`, or pass `api_key` in the resource descriptor.
+2. Set `DASHSCOPE_API_KEY`, or pass `api_key` on the connection.
 
 #### Supported Inputs
 
@@ -55,26 +55,45 @@ it from Java Agents, see
 Use a text model such as `qwen3-rerank` for text-only ranking, or a multimodal
 model such as `qwen3-vl-rerank` when ranking images or videos. Configure common
 options (`top_n`, `return_documents`, `instruct`, `fps`) directly on the
-descriptor (with `additional_kwargs` for extra provider options) or override them
+setup (with `additional_kwargs` for extra provider options) or override them
 per call with `model_parameters`. See the
 [DashScope Rerank API](https://help.aliyun.com/en/model-studio/text-rerank-api)
 for available models and limits.
 
-#### Parameters
+#### Connection Parameters
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
-| `model` | str | Required | Rerank model name (e.g. `qwen3-rerank` or `qwen3-vl-rerank`). |
 | `api_key` | str | `$DASHSCOPE_API_KEY` | DashScope API key. |
 | `workspace` | str | `None` | Model Studio workspace ID (with `region`, uses `https://{workspace}.{region}.maas.aliyuncs.com`). |
-| `region` | str | `"cn-beijing"` | DashScope gateway region. |
+| `region` | str | `None` | Omit to use the SDK settings, including `DASHSCOPE_REGION`. The SDK default is `cn-beijing`. |
 | `base_url` | str | `None` | Custom full API root (including path; `/api/v1` is not appended automatically) overriding the default endpoint. |
-| `request_timeout` | float | `60.0` | HTTP request timeout in seconds. |
-| `top_n` | int | `None` | Maximum number of ranked hits to return. |
+| `timeout` | float | `60.0` | Positive, finite timeout in seconds for each HTTP request. |
+| `max_retries` | int | `0` | Maximum SDK retries per request. Zero disables SDK retries. |
+
+#### Setup Parameters
+
+| Parameter | Type | Default | Description |
+|---|---|---|---|
+| `connection` | str | Required | Name of the registered rerank connection. |
+| `model` | str | Required | Rerank model name (e.g. `qwen3-rerank` or `qwen3-vl-rerank`). |
+| `top_n` | int | `None` | Positive maximum number of ranked hits to return. |
 | `return_documents` | bool | `None` | Whether hits include the original document. |
 | `instruct` | str | `None` | Task instruction guiding rerank relevance. |
-| `fps` | float | `None` | Sampling frame rate for video documents. |
+| `fps` | float | `None` | Positive, finite sampling frame rate for video documents. |
 | `additional_kwargs` | dict | `{}` | Extra DashScope parameters merged over explicit setup fields and overridden by per-call `model_parameters`. |
+
+If your YAML uses `rerank_models`, move client settings to
+`rerank_model_connections` and reference the connection by name from
+`rerank_model_setups`. Rename `request_timeout` to `timeout` on the connection.
+To keep using the Beijing gateway regardless of `DASHSCOPE_REGION`, set
+`region` to `cn-beijing` explicitly.
+
+At initialization, `additional_kwargs` overrides matching setup options, including
+`model`, before validation. The resulting model stays fixed. Passing `model` in
+`model_parameters` raises an error. For other options, explicit `top_n` and
+`return_documents` arguments take precedence over `model_parameters`, followed
+by the setup defaults.
 
 #### Run the Example
 

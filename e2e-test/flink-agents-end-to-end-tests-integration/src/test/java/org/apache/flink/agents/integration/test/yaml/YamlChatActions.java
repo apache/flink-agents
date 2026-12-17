@@ -31,7 +31,9 @@ import org.apache.flink.agents.api.event.ChatRequestEvent;
 import org.apache.flink.agents.api.event.ChatResponseEvent;
 
 import java.io.Serializable;
-import java.util.Collections;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Functions and POJOs referenced by the e2e YAML fixtures under {@code src/test/resources/yaml/}.
@@ -68,15 +70,12 @@ public final class YamlChatActions {
         }
     }
 
-    /**
-     * Sum two integers. Referenced by the single-agent fixture as the {@code add} tool — the math
-     * chat model is wired to call this when the user asks for a calculation.
-     */
-    @Tool(description = "Calculate the sum of two integers")
-    public static int add(
-            @ToolParam(name = "a", description = "The first operand") Integer a,
-            @ToolParam(name = "b", description = "The second operand") Integer b) {
-        return a + b;
+    static final Set<String> STOCK_LOOKUPS = ConcurrentHashMap.newKeySet();
+
+    @Tool(description = "Look up the current stock quantity for a product SKU.")
+    public static int getStock(@ToolParam(name = "sku") String sku) {
+        STOCK_LOOKUPS.add(sku);
+        return "AX-104".equals(sku) ? 137 : 0;
     }
 
     /**
@@ -90,40 +89,33 @@ public final class YamlChatActions {
         return "yaml-checked:" + tenantId + ":" + orderId;
     }
 
-    /**
-     * Route the incoming text to the math or creative chat model. The math model has access to the
-     * {@code add} tool; the creative model does not. Routing is a simple keyword check on the
-     * input. Stash the record's {@code id} in short-term memory so {@code processChatResponse} can
-     * re-attach it to the output.
-     */
     public static void processInput(Event event, RunnerContext ctx) throws Exception {
         YamlChatInput data = (YamlChatInput) InputEvent.fromEvent(event).getInput();
-        ctx.getShortTermMemory().set("input_id", data.id);
-        String lower = data.text.toLowerCase();
-        String modelName =
-                (lower.contains("calculate") || lower.contains("sum"))
-                        ? "math_chat_model"
-                        : "creative_chat_model";
-        ctx.sendEvent(
-                new ChatRequestEvent(
-                        modelName,
-                        Collections.singletonList(new ChatMessage(MessageRole.USER, data.text)),
-                        null));
+        String model = data.text.contains("SKU") ? "inventory_chat_model" : "plain_chat_model";
+        request(ctx, data.id, model, data.text);
     }
 
-    /**
-     * Forward the input text to the agent-local {@code chat_model}. Used by the multi-agent fixture
-     * where each agent declares its own {@code chat_model} and the action simply pushes the user
-     * message through.
-     */
     public static void chatRequest(Event event, RunnerContext ctx) throws Exception {
         YamlChatInput data = (YamlChatInput) InputEvent.fromEvent(event).getInput();
-        ctx.getShortTermMemory().set("input_id", data.id);
+        request(ctx, data.id, "chat_model", data.text);
+    }
+
+    public static void formatRequest(Event event, RunnerContext ctx) throws Exception {
+        YamlChatOutput data = (YamlChatOutput) InputEvent.fromEvent(event).getInput();
+        request(
+                ctx,
+                data.id,
+                "chat_model",
+                "Prefix the order number "
+                        + data.answer
+                        + " with ORD-. Reply with the prefixed number only.");
+    }
+
+    private static void request(RunnerContext ctx, int id, String model, String text)
+            throws Exception {
+        ctx.getShortTermMemory().set("input_id", id);
         ctx.sendEvent(
-                new ChatRequestEvent(
-                        "chat_model",
-                        Collections.singletonList(new ChatMessage(MessageRole.USER, data.text)),
-                        null));
+                new ChatRequestEvent(model, List.of(new ChatMessage(MessageRole.USER, text))));
     }
 
     /** Emit the model's text response, tagged with the original input id. */
@@ -135,27 +127,5 @@ public final class YamlChatActions {
         }
         Integer inputId = (Integer) ctx.getShortTermMemory().get("input_id").getValue();
         ctx.sendEvent(new OutputEvent(new YamlChatOutput(inputId, response.getText())));
-    }
-
-    /**
-     * Stage-2 action for the chained fixture: feed the upstream answer to a second chat model.
-     *
-     * <p>The upstream record is a {@link YamlChatOutput} produced by the math agent. Prompt the
-     * model to restate the same numeric answer — the test only needs the chain to actually pass
-     * through stage 2 (verifiable by the math digit surviving the second LLM hop). Stash the id in
-     * short-term memory so the shared {@code processChatResponse} action can re-attach it.
-     */
-    public static void commentaryRequest(Event event, RunnerContext ctx) throws Exception {
-        YamlChatOutput data = (YamlChatOutput) InputEvent.fromEvent(event).getInput();
-        ctx.getShortTermMemory().set("input_id", data.id);
-        String prompt =
-                "Here is a math answer from another assistant: '"
-                        + data.answer
-                        + "'. Reply with the numeric result only.";
-        ctx.sendEvent(
-                new ChatRequestEvent(
-                        "chat_model",
-                        Collections.singletonList(new ChatMessage(MessageRole.USER, prompt)),
-                        null));
     }
 }

@@ -45,6 +45,8 @@ import org.apache.flink.agents.plan.resource.python.PythonResourceAdapter;
 import org.apache.flink.agents.plan.resource.python.PythonResourceWrapper;
 import org.apache.flink.agents.plan.resourceprovider.PythonResourceProvider;
 import org.apache.flink.agents.plan.resourceprovider.ResourceProvider;
+import org.apache.flink.agents.runtime.context.RunnerContextImpl;
+import org.apache.flink.agents.runtime.metrics.FlinkAgentsMetricGroupImpl;
 import org.apache.flink.agents.runtime.python.utils.PythonActionExecutor;
 import org.apache.flink.agents.runtime.resource.ResourceContextImpl;
 import org.apache.flink.agents.runtime.skill.AgentSkill;
@@ -52,6 +54,9 @@ import org.apache.flink.agents.runtime.skill.SkillManager;
 import org.apache.flink.agents.runtime.skill.SkillRepository;
 import org.apache.flink.agents.runtime.skill.repository.FileSystemSkillRepository;
 import org.apache.flink.agents.runtime.subagent.InternalSubagentSetup;
+import org.apache.flink.api.common.serialization.SerializerConfigImpl;
+import org.apache.flink.runtime.metrics.groups.UnregisteredMetricGroups;
+import org.apache.flink.util.TemporaryClassLoaderContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -68,6 +73,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockConstruction;
@@ -98,13 +104,15 @@ public class ResourceCacheTest {
 
     /** Test chat model instantiated from a descriptor. */
     public static class TestChatModel extends BaseChatModelSetup {
+        private ClassLoader openClassLoader;
+
         public TestChatModel(ResourceDescriptor descriptor, ResourceContext resourceContext) {
             super(descriptor, resourceContext);
         }
 
         @Override
         public void open() {
-            // No external connection is needed for resource-cache tests.
+            openClassLoader = Thread.currentThread().getContextClassLoader();
         }
 
         @Override
@@ -142,6 +150,7 @@ public class ResourceCacheTest {
         @ChatModelSetup
         public static ResourceDescriptor chatModel() {
             return ResourceDescriptor.Builder.newBuilder(TestChatModel.class.getName())
+                    .addInitialArgument("connection", "test")
                     .addInitialArgument("model", "test-model")
                     .build();
         }
@@ -150,7 +159,9 @@ public class ResourceCacheTest {
 
         @ChatModelSetup
         public static ResourceDescriptor pythonChatModel() {
-            return PythonResourceDescriptor.Builder.newBuilder("test.module.TestClazz").build();
+            return PythonResourceDescriptor.Builder.newBuilder("test.module.TestClazz")
+                    .addInitialArgument("connection", "test")
+                    .build();
         }
 
         @org.apache.flink.agents.api.annotation.Action(EventType.InputEvent)
@@ -296,8 +307,8 @@ public class ResourceCacheTest {
     /**
      * An internal child that registers a Python-owned external sub-agent must materialize it even
      * though the operator never wires the child cache with the Python bridge: the cache inherits
-     * the root's executor and hands it the child plan JSON, so the runtime builds the resource
-     * against the child plan rather than the root plan, where it does not exist.
+     * the root's executor, initializes its Python resource scope once under a unique scope key, and
+     * asks Python for that scope's resources rather than the root plan's.
      */
     @Test
     public void testInternalChildCacheMaterializesPythonOwnedResourcesThroughTheRootBridge()
@@ -329,19 +340,114 @@ public class ResourceCacheTest {
         ResourceCache rootCache = new ResourceCache(new HashMap<>(), classLoader);
         PythonActionExecutor executor = mock(PythonActionExecutor.class);
         TestPythonHandle handle = new TestPythonHandle();
-        when(executor.eagerMaterialize(ResourceType.AGENT, setup.getPlanJson()))
-                .thenReturn(Collections.singletonMap("external", handle));
         rootCache.setPythonActionExecutor(executor);
 
         // The operator builds the child cache from the root cache as parent, never wiring the
         // Python bridge onto the child itself.
         ResourceCache childCache = setup.getOrCreateChildCache(classLoader, rootCache);
+        verify(executor)
+                .initializeResourceScope(
+                        childCache.getScope(),
+                        setup.getPlanJson(),
+                        childCache.getResourceContext());
+        when(executor.eagerMaterialize(ResourceType.AGENT, childCache.getScope()))
+                .thenReturn(Collections.singletonMap("external", handle));
         List<Resource> materialized = childCache.eagerMaterialize(ResourceType.AGENT);
 
         assertThat(materialized).containsExactly(handle);
         assertThat(childCache.getResource("external", ResourceType.AGENT)).isSameAs(handle);
-        // The runtime is asked for the child plan's resources, keyed by the child plan JSON.
-        verify(executor).eagerMaterialize(ResourceType.AGENT, setup.getPlanJson());
+        // The runtime is asked for the child plan's resources, keyed by the child scope name.
+        verify(executor).eagerMaterialize(ResourceType.AGENT, childCache.getScope());
+    }
+
+    @Test
+    public void testDistinctSubagentSetupsWithIdenticalPlansOrNamesGetUniqueScopeKeys()
+            throws Exception {
+        AgentPlan emptyPlan = new AgentPlan(Map.of(), Map.of());
+        Map<?, ?> rawPlan =
+                new com.fasterxml.jackson.databind.ObjectMapper()
+                        .convertValue(emptyPlan, Map.class);
+        String setupClass =
+                org.apache.flink.agents.api.subagent.InternalSubagentResourceDescriptorBuilder
+                        .SETUP_CLASS;
+        InternalSubagentSetup first =
+                new InternalSubagentSetup(
+                        org.apache.flink.agents.api.resource.ResourceDescriptor.Builder.newBuilder(
+                                        setupClass)
+                                .addInitialArgument("scope", "reviewer")
+                                .addInitialArgument("plan", rawPlan)
+                                .build(),
+                        null);
+        InternalSubagentSetup second =
+                new InternalSubagentSetup(
+                        org.apache.flink.agents.api.resource.ResourceDescriptor.Builder.newBuilder(
+                                        setupClass)
+                                .addInitialArgument("scope", "other")
+                                .addInitialArgument("plan", rawPlan)
+                                .build(),
+                        null);
+        InternalSubagentSetup nestedSameName =
+                new InternalSubagentSetup(
+                        org.apache.flink.agents.api.resource.ResourceDescriptor.Builder.newBuilder(
+                                        setupClass)
+                                .addInitialArgument("scope", "reviewer")
+                                .addInitialArgument("plan", rawPlan)
+                                .build(),
+                        null);
+
+        ClassLoader classLoader = Thread.currentThread().getContextClassLoader();
+        ResourceCache rootCache = new ResourceCache(new HashMap<>(), classLoader);
+        PythonActionExecutor executor = mock(PythonActionExecutor.class);
+        rootCache.setPythonActionExecutor(executor);
+
+        ResourceCache firstCache = first.getOrCreateChildCache(classLoader, rootCache);
+        ResourceCache secondCache = second.getOrCreateChildCache(classLoader, rootCache);
+        ResourceCache nestedCache = nestedSameName.getOrCreateChildCache(classLoader, rootCache);
+
+        assertThat(firstCache.getScope()).startsWith("reviewer#");
+        assertThat(secondCache.getScope()).startsWith("other#");
+        assertThat(nestedCache.getScope()).startsWith("reviewer#");
+        assertThat(firstCache.getScope())
+                .isNotEqualTo(secondCache.getScope())
+                .isNotEqualTo(nestedCache.getScope());
+        assertThat(secondCache.getScope()).isNotEqualTo(nestedCache.getScope());
+
+        // Even without Python MCP servers, child scope creation initializes Python scope state
+        // with each cache's own Java ResourceContext.
+        verify(executor)
+                .initializeResourceScope(
+                        firstCache.getScope(),
+                        first.getPlanJson(),
+                        firstCache.getResourceContext());
+        verify(executor)
+                .initializeResourceScope(
+                        secondCache.getScope(),
+                        second.getPlanJson(),
+                        secondCache.getResourceContext());
+        verify(executor)
+                .initializeResourceScope(
+                        nestedCache.getScope(),
+                        nestedSameName.getPlanJson(),
+                        nestedCache.getResourceContext());
+
+        RunnerContextImpl runner =
+                new RunnerContextImpl(
+                        new FlinkAgentsMetricGroupImpl(
+                                UnregisteredMetricGroups.createUnregisteredOperatorMetricGroup()),
+                        () -> {},
+                        emptyPlan,
+                        rootCache,
+                        "job-1",
+                        org.apache.flink.api.common.typeinfo.TypeInformation.of(
+                                        org.apache.flink.agents.api.Event.class)
+                                .createSerializer(new SerializerConfigImpl()));
+        assertThat(runner.getActiveScopeName()).isNull();
+        runner.setResourceScope(first.childScope(runner));
+        assertThat(runner.getActiveScopeName()).isEqualTo(firstCache.getScope());
+        runner.setResourceScope(nestedSameName.childScope(runner));
+        assertThat(runner.getActiveScopeName()).isEqualTo(nestedCache.getScope());
+        runner.setResourceScope(null);
+        assertThat(runner.getActiveScopeName()).isNull();
     }
 
     @Test
@@ -356,21 +462,50 @@ public class ResourceCacheTest {
     }
 
     @Test
+    void opensResourceWithUserClassLoaderAndRestoresWorkerClassLoader() throws Exception {
+        AgentPlan plan = new AgentPlan(new TestAgentWithResources());
+        ClassLoader userLoader = getClass().getClassLoader();
+        ClassLoader workerLoader = ClassLoader.getPlatformClassLoader();
+        try (ResourceCache cache = new ResourceCache(plan.getResourceProviders(), userLoader);
+                TemporaryClassLoaderContext ignored =
+                        TemporaryClassLoaderContext.of(workerLoader)) {
+            TestChatModel model =
+                    (TestChatModel) cache.getResource("chatModel", ResourceType.CHAT_MODEL);
+            assertThat(model.openClassLoader).isSameAs(userLoader);
+            assertThat(Thread.currentThread().getContextClassLoader()).isSameAs(workerLoader);
+        }
+    }
+
+    @Test
     public void getResourceClosesUncachedResourceWhenOpenFails() throws Exception {
+        ClassLoader userLoader = getClass().getClassLoader();
+        ClassLoader workerLoader = ClassLoader.getPlatformClassLoader();
         RuntimeException openFailure = new RuntimeException("open failed");
         RuntimeException closeFailure = new RuntimeException("close failed");
         Resource resource = mock(Resource.class);
         ResourceProvider provider = mock(ResourceProvider.class);
         when(provider.provide(org.mockito.ArgumentMatchers.any())).thenReturn(resource);
         doThrow(openFailure).when(resource).open();
-        doThrow(closeFailure).when(resource).close();
+        doAnswer(
+                        invocation -> {
+                            assertThat(Thread.currentThread().getContextClassLoader())
+                                    .isSameAs(userLoader);
+                            throw closeFailure;
+                        })
+                .when(resource)
+                .close();
         ResourceCache cache =
-                new ResourceCache(Map.of(ResourceType.TOOL, Map.of("tool", provider)));
+                new ResourceCache(Map.of(ResourceType.TOOL, Map.of("tool", provider)), userLoader);
 
-        assertThatThrownBy(() -> cache.getResource("tool", ResourceType.TOOL))
-                .isSameAs(openFailure)
-                .satisfies(
-                        thrown -> assertThat(thrown.getSuppressed()).containsExactly(closeFailure));
+        try (TemporaryClassLoaderContext ignored = TemporaryClassLoaderContext.of(workerLoader)) {
+            assertThatThrownBy(() -> cache.getResource("tool", ResourceType.TOOL))
+                    .isSameAs(openFailure)
+                    .satisfies(
+                            thrown ->
+                                    assertThat(thrown.getSuppressed())
+                                            .containsExactly(closeFailure));
+            assertThat(Thread.currentThread().getContextClassLoader()).isSameAs(workerLoader);
+        }
 
         verify(resource).close();
         assertThat(cachedResources(cache)).isEmpty();

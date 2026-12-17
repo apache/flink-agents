@@ -29,7 +29,6 @@ from pydantic import JsonValue, TypeAdapter
 
 from flink_agents.api.chat_message import (
     AudioBlock,
-    ChatMessage,
     DataContentBlock,
     DocumentBlock,
     ImageBlock,
@@ -50,7 +49,11 @@ from flink_agents.api.media import (
 )
 from flink_agents.api.media.media_model_setup import _MediaTask
 from flink_agents.api.memory.long_term_memory import MemorySet, MemorySetItem
-from flink_agents.api.rerank_models.rerank_model import RerankDocument, RerankQuery
+from flink_agents.api.rerank_models.rerank_model import (
+    BaseRerankModelSetup,
+    RerankDocument,
+    RerankQuery,
+)
 from flink_agents.api.resource import Resource, ResourceType, get_resource_class
 from flink_agents.api.tools.tool import Tool, ToolMetadata
 from flink_agents.api.vector_stores.vector_store import (
@@ -68,6 +71,7 @@ from flink_agents.plan.resource.java.conversions import (
     from_java_document as from_java_document,
 )
 from flink_agents.plan.resource.java.java_resource_wrapper import (
+    CallableJavaTool,
     JavaPrompt,
     JavaResourceContextWrapper,
     JavaTool,
@@ -196,21 +200,16 @@ def get_resource_context(j_resource_adapter: Any) -> JavaResourceContextWrapper:
     return JavaResourceContextWrapper(JavaResourceAdapterImpl(j_resource_adapter))
 
 
-def from_java_tool(j_tool: Any) -> JavaTool:
-    """Convert a Java tool object to a Python JavaTool instance.
-
-    Args:
-        j_tool: Java tool object
-
-    Returns:
-        JavaTool: Python wrapper for the Java tool with extracted metadata
-    """
+def from_java_tool(j_tool: Any, adapter: Any = None) -> JavaTool:
+    """Expose Java tool metadata and forward calls when a sync adapter is available."""
     name = j_tool.getName()
     metadata = ToolMetadata(
         name=name,
         description=j_tool.getDescription(),
         args_schema=json.loads(j_tool.getMetadata().getInputSchema()),
     )
+    if adapter is not None:
+        return CallableJavaTool(metadata=metadata, j_tool=j_tool, adapter=adapter)
     return JavaTool(metadata=metadata)
 
 
@@ -312,16 +311,27 @@ def _encode_python_tool_result(result: Any) -> Dict[str, Any]:
     }
 
 
-def from_java_prompt(j_prompt: Any) -> JavaPrompt:
+def from_java_prompt(j_prompt: Any, j_resource_adapter: Any) -> JavaPrompt:
     """Convert a Java prompt object to a Python JavaPrompt instance.
+
+    The wrapper formats messages through the Java bridge rather than on the Java
+    instance, because building that call needs a ``MessageRole`` handle and Pemja
+    resolves class names through the JVM system class loader. Both formatting
+    methods therefore act on the same Java prompt, through the bridge.
 
     Args:
         j_prompt: Java prompt object to be wrapped
+        j_resource_adapter: Java resource bridge, wrapped for Python
 
     Returns:
         JavaPrompt: Python wrapper for the Java prompt
     """
-    return JavaPrompt(j_prompt=j_prompt)
+    from flink_agents.runtime.java_resource_adapter import JavaResourceAdapterImpl
+
+    return JavaPrompt(
+        j_prompt=j_prompt,
+        j_resource_adapter=JavaResourceAdapterImpl(j_resource_adapter),
+    )
 
 
 def from_java_resource(type_name: str, kwargs: Dict[str, Any]) -> Resource:
@@ -381,14 +391,6 @@ def call_embedding(
     elif isinstance(content, list) and content and isinstance(content[0], dict):
         content = _EMBEDDING_BLOCKS_ADAPTER.validate_python(content)
     return embedding_result_to_java(embedding_model.embed(content, **kwargs))
-
-
-def to_java_chat_message(chat_message: ChatMessage) -> Any:
-    """Construct a Java message from its canonical map."""
-    from pemja import findClass
-
-    clazz = findClass("org.apache.flink.agents.api.chat.messages.ChatMessage")
-    return clazz.fromMap(chat_message.model_dump(mode="json"))
 
 
 def update_java_chat_message(value: Any) -> dict:
@@ -708,12 +710,18 @@ def call_media_model_cancel(resource: Any, job_json: str) -> dict[str, Any]:
     return _media_outcome(resource.cancel, job)
 
 
+def inspect_rerank_model(resource: BaseRerankModelSetup) -> dict[str, str]:
+    """Return the connection name and model resolved by the Python setup."""
+    return {"connection": resource.connection, "model": resource.model}
+
+
 def call_rerank_model(
     resource: Any,
     query_json: str,
     documents_json: str,
     model_parameters_json: str | None,
     timeout: float | None,
+    model: str | None = None,
 ) -> dict[str, Any]:
     """Rerank documents and return a tagged JSON result for the Java bridge."""
     query = _QUERY.validate_json(query_json)
@@ -725,4 +733,5 @@ def call_rerank_model(
         documents,
         model_parameters=params,
         timeout=timeout,
+        **({"model": model} if model is not None else {}),
     )

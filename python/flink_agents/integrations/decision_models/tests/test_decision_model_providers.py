@@ -157,6 +157,8 @@ def test_same_request_runs_on_both_providers_with_the_same_score_meaning(monkeyp
         api_key="test-key", base_url="https://typesafe.example"
     )
     try:
+        openai_connection.open()
+        typesafe_connection.open()
         openai_result = openai_connection.decide(request, model="gpt-6-luna")
         typesafe_result = typesafe_connection.decide(request, model="jev-latest")
     finally:

@@ -17,7 +17,11 @@
  */
 package org.apache.flink.agents.api.context;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Stable;
+
 /** Result of a durable batch execution slot. */
+@Stable(since = ApiVersions.V1_0_0)
 public class Outcome<T> {
     private final T value;
     private final Exception error;

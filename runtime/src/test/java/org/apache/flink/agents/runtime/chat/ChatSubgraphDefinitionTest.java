@@ -19,8 +19,10 @@
 package org.apache.flink.agents.runtime.chat;
 
 import org.apache.flink.agents.api.Event;
+import org.apache.flink.agents.api.chat.contextmanagement.ContextManagementPolicy;
 import org.apache.flink.agents.api.chat.messages.ChatMessage;
 import org.apache.flink.agents.api.chat.messages.ChatResult;
+import org.apache.flink.agents.api.event.ChatRequestEvent;
 import org.apache.flink.agents.api.event.ChatResponseEvent;
 import org.apache.flink.agents.plan.AgentPlan;
 import org.junit.jupiter.api.Test;
@@ -47,6 +49,20 @@ class ChatSubgraphDefinitionTest {
                 .hasMessageContaining("exactly one response");
         assertThatThrownBy(() -> definition.finish(List.of(response, response)))
                 .hasMessageContaining("exactly one response");
+    }
+
+    @Test
+    void theRequestOfAChatCallKeepsItsContextManagementPolicy() {
+        ContextManagementPolicy policy =
+                ContextManagementPolicy.builder().toolResultMaxChars(2000).build();
+        ChatRequestEvent request =
+                new ChatRequestEvent("model", List.of(ChatMessage.user("hi")))
+                        .withContextManagement(policy);
+
+        ChatRequestEvent delegate = (ChatRequestEvent) definition.inputEvent(request);
+
+        assertThat(delegate.getId()).isEqualTo(request.getId());
+        assertThat(delegate.getContextManagement()).isEqualTo(policy);
     }
 
     @Test

@@ -18,6 +18,9 @@
 
 package org.apache.flink.agents.api.vectorstores;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Stable;
+import org.apache.flink.agents.api.chat.messages.TextBlock;
 import org.apache.flink.agents.api.embedding.model.BaseEmbeddingModelSetup;
 import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceContext;
@@ -27,8 +30,11 @@ import org.apache.flink.agents.api.resource.ResourceType;
 import javax.annotation.Nullable;
 
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * Base abstract class for vector store. Provides vector store functionality that integrates
@@ -58,30 +64,24 @@ import java.util.Map;
  * ChromaDB's {@code where} dict); implementations that receive an unsupported operator via {@code
  * filters} should throw {@link UnsupportedOperationException}.
  */
+@Stable(since = ApiVersions.V1_0_0)
 public abstract class BaseVectorStore extends Resource {
 
     /**
      * Name of the embedding model resource to use. May be {@code null} when callers always provide
      * pre-computed vectors.
      */
-    protected final @Nullable String embeddingModelName;
+    private final @Nullable String embeddingModelName;
 
     /**
      * The embedding model resolved from {@link #embeddingModelName} during {@link #open()}, or
      * {@code null} when no embedding model is configured.
      */
-    protected @Nullable BaseEmbeddingModelSetup embeddingModel;
-
-    /**
-     * Default collection this store operates on when a caller does not specify one. {@code null}
-     * means the backend's own fallback applies.
-     */
-    protected final @Nullable String collection;
+    private @Nullable BaseEmbeddingModelSetup embeddingModel;
 
     public BaseVectorStore(ResourceDescriptor descriptor, ResourceContext resourceContext) {
         super(descriptor, resourceContext);
         this.embeddingModelName = descriptor.getArgument("embedding_model");
-        this.collection = descriptor.getArgument("collection");
     }
 
     /**
@@ -107,18 +107,22 @@ public abstract class BaseVectorStore extends Resource {
     }
 
     /**
-     * Returns vector store setup settings passed to connection. These parameters are merged with
-     * query-specific parameters when performing vector search operations.
-     *
-     * @return A map containing the store configuration parameters
+     * Returns the store defaults. The map may be shared or immutable. Each add, update, or query
+     * applies its overrides to a copy.
      */
     public abstract Map<String, Object> getStoreKwargs();
+
+    private Map<String, Object> mergeStoreKwargs(Map<String, Object> overrides) {
+        Map<String, Object> merged = new HashMap<>(getStoreKwargs());
+        merged.putAll(overrides);
+        return merged;
+    }
 
     /**
      * Add documents to vector store.
      *
-     * <p>Auto-embeds any document whose {@code embedding} field is {@code null} via the configured
-     * embedding model. Implementations may generate IDs for documents that don't have one.
+     * <p>Generates missing embeddings in one batch. Implementations may generate IDs for documents
+     * that don't have one.
      *
      * @param documents The documents to be added.
      * @param collection The name of the collection to add to. If is null, will add documents to the
@@ -131,18 +135,13 @@ public abstract class BaseVectorStore extends Resource {
             throws IOException {
         ensureEmbeddings(documents);
 
-        final Map<String, Object> storeKwargs = this.getStoreKwargs();
-        storeKwargs.putAll(extraArgs);
-
-        return this.addEmbedding(documents, collection, storeKwargs);
+        return addEmbedding(documents, collection, mergeStoreKwargs(extraArgs));
     }
 
     /**
      * Update existing documents in the vector store.
      *
-     * <p>Mirrors {@link #add}'s shape — identity lives on the document itself ({@link
-     * Document#getId()}). Each document must already have its {@code id} set; unlike {@link #add},
-     * update does not generate ids.
+     * <p>Each document must have an ID. Generates missing embeddings in one batch.
      *
      * @param documents Document(s) carrying {@code id} + the new content / metadata / embedding.
      * @param collection Target collection. If null, use the default collection.
@@ -162,10 +161,7 @@ public abstract class BaseVectorStore extends Resource {
         }
         ensureEmbeddings(documents);
 
-        final Map<String, Object> storeKwargs = this.getStoreKwargs();
-        storeKwargs.putAll(extraArgs);
-
-        this.updateEmbedding(documents, collection, storeKwargs);
+        updateEmbedding(documents, collection, mergeStoreKwargs(extraArgs));
     }
 
     /**
@@ -179,16 +175,13 @@ public abstract class BaseVectorStore extends Resource {
         final float[] queryEmbedding =
                 getEmbeddingModel().embed(query.getQueryText()).getEmbeddings();
 
-        final Map<String, Object> storeKwargs = this.getStoreKwargs();
-        storeKwargs.putAll(query.getExtraArgs());
-
         final List<Document> documents =
                 this.queryEmbedding(
                         queryEmbedding,
                         query.getLimit(),
                         query.getCollection(),
                         query.getFilters(),
-                        storeKwargs);
+                        mergeStoreKwargs(query.getExtraArgs()));
 
         return new VectorStoreQueryResult(documents);
     }
@@ -196,19 +189,16 @@ public abstract class BaseVectorStore extends Resource {
     /**
      * Retrieve documents from the vector store.
      *
-     * <p>When {@code ids} is provided, the {@code ids} list itself bounds the result size and
-     * {@code limit} is effectively ignored. Without {@code ids}, up to {@code limit} documents
-     * matching {@code filters} (or all, when no filter is set) are returned — callers who genuinely
-     * need the full collection should pass {@code limit=null} explicitly; the bounded default
-     * exists to avoid silently loading a whole collection into memory.
+     * <p>When {@code ids} is non-null, ignore {@code filters} and {@code limit}.
      *
-     * @param ids The ids of the documents. If is null, retrieve documents matching {@code filters}.
+     * @param ids Document IDs to retrieve. An empty list returns no documents. Pass {@code null} to
+     *     apply {@code filters} and {@code limit}.
      * @param collection The name of the collection to be retrieved. If is null, retrieve the
      *     default collection.
      * @param filters Metadata filter in the unified DSL (see class Javadoc); {@code null} = no
      *     filter.
-     * @param limit Maximum number of documents to return. Defaults to 100; pass {@code null} for
-     *     unbounded.
+     * @param limit Maximum number of documents to return. A {@code null} limit leaves the choice of
+     *     limit to the provider, which may return all matches.
      * @param extraArgs Additional arguments.
      * @return List of documents retrieved.
      */
@@ -237,11 +227,11 @@ public abstract class BaseVectorStore extends Resource {
     }
 
     /**
-     * Convenience overload: get by filters from the default collection. Pass {@code limit=null} for
-     * unbounded; otherwise the backend default (100) applies.
+     * Retrieve up to 100 matching documents from the default collection. Use {@link
+     * #getByFilters(Map, int)} to specify a different limit.
      */
     public final List<Document> getByFilters(Map<String, Object> filters) throws IOException {
-        return get(null, null, filters, null, Map.of());
+        return getByFilters(filters, 100);
     }
 
     /** Convenience overload: get by filters with an explicit row limit. */
@@ -253,7 +243,10 @@ public abstract class BaseVectorStore extends Resource {
     /**
      * Delete documents in the vector store.
      *
-     * @param ids The ids of the documents. If is null, delete documents matching {@code filters}.
+     * <p>When {@code ids} is non-null, ignore {@code filters}.
+     *
+     * @param ids Document IDs to delete. An empty list deletes nothing. Pass {@code null} to apply
+     *     {@code filters}.
      * @param collection The name of the collection the documents belong to. If is null, use the
      *     default collection.
      * @param filters Metadata filter in the unified DSL (see class Javadoc); {@code null} = no
@@ -331,16 +324,38 @@ public abstract class BaseVectorStore extends Resource {
             List<Document> documents, @Nullable String collection, Map<String, Object> extraArgs)
             throws IOException;
 
-    /** Auto-embed any documents whose {@code embedding} field is {@code null}. */
-    protected void ensureEmbeddings(List<Document> documents) {
+    /** Generates missing embeddings in document order, preserving precomputed vectors. */
+    private void ensureEmbeddings(List<Document> documents) {
+        List<Document> pending = new ArrayList<>();
+        List<TextBlock> texts = new ArrayList<>();
         for (Document doc : documents) {
             if (doc.getEmbedding() == null) {
-                doc.setEmbedding(getEmbeddingModel().embed(doc.getContent()).getEmbeddings());
+                pending.add(doc);
+                texts.add(new TextBlock(doc.getContent()));
             }
+        }
+        if (pending.isEmpty()) {
+            return;
+        }
+
+        List<float[]> embeddings = getEmbeddingModel().embed(texts).getEmbeddings();
+        if (embeddings.size() != pending.size()) {
+            throw new IllegalStateException(
+                    "Expected "
+                            + pending.size()
+                            + " embedding vectors, got "
+                            + embeddings.size()
+                            + ".");
+        }
+        if (embeddings.stream().anyMatch(Objects::isNull)) {
+            throw new IllegalStateException("Embedding model returned a null vector.");
+        }
+        for (int i = 0; i < pending.size(); i++) {
+            pending.get(i).setEmbedding(embeddings.get(i));
         }
     }
 
-    protected BaseEmbeddingModelSetup getEmbeddingModel() {
+    private BaseEmbeddingModelSetup getEmbeddingModel() {
         if (embeddingModel == null) {
             throw new IllegalStateException(
                     "No embedding model configured on this vector store. "

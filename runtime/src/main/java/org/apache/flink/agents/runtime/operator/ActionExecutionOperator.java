@@ -181,7 +181,7 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
                 && agentPlan.getConfig().get(AgentExecutionOptions.PARALLEL_EXECUTION_ENABLED)
                 && agentPlan.getActions().values().stream()
                         .allMatch(action -> action.getExec() instanceof JavaFunction)
-                && (pythonOwnedResourceNames(agentPlan).isEmpty() || supportAsync());
+                && (resourcesRequiringPython(agentPlan).isEmpty() || supportAsync());
     }
 
     /**
@@ -207,7 +207,7 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
                             action.getName(),
                             provider.getName());
                 }
-                List<String> pythonResources = pythonOwnedResourceNames(child.get());
+                List<String> pythonResources = resourcesRequiringPython(child.get());
                 checkState(
                         pythonResources.isEmpty() || supportAsync(),
                         "The parallel execution engine calls an internal sub-agent's Python-owned"
@@ -223,11 +223,11 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
         }
     }
 
-    /** Names of the resources this plan declares that the Python runtime constructs. */
-    private static List<String> pythonOwnedResourceNames(AgentPlan agentPlan) {
+    /** Resources that may enter the Python interpreter during parallel execution. */
+    private static List<String> resourcesRequiringPython(AgentPlan agentPlan) {
         return agentPlan.getResourceProviders().values().stream()
                 .flatMap(providersByName -> providersByName.values().stream())
-                .filter(ResourceProvider::isPythonOwned)
+                .filter(PythonBridgeManager::resourceRequiresPython)
                 .map(ResourceProvider::getName)
                 .collect(Collectors.toList());
     }
@@ -336,6 +336,12 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
     private transient List<ComponentExecutionListener> componentExecutionListeners =
             new ArrayList<>();
 
+    /**
+     * Creates an agent operator.
+     *
+     * @param declaredOutputType the output type declared on this operator, or {@code null} if none
+     *     was declared. See {@link EventRouter} for how it applies to Java and Python pipelines.
+     */
     public ActionExecutionOperator(
             AgentPlan agentPlan,
             Boolean inputIsJava,
@@ -343,7 +349,7 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
             ProcessingTimeService processingTimeService,
             MailboxExecutor mailboxExecutor,
             ActionStateStore actionStateStore,
-            @Nullable TypeInformation<?> pythonOutputType) {
+            @Nullable TypeInformation<?> declaredOutputType) {
         this.agentPlan = agentPlan;
         this.processingTimeService =
                 new GuardedProcessingTimeService(
@@ -361,7 +367,7 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
         this.pythonKeyIsPickled = pythonKeyIsPickled;
         this.traceLogWriter = TraceLogWriter.create(agentPlan);
         this.eventRouter =
-                new EventRouter<>(agentPlan, inputIsJava, traceLogWriter, pythonOutputType);
+                new EventRouter<>(agentPlan, inputIsJava, traceLogWriter, declaredOutputType);
         this.durableExecManager = new DurableExecutionManager(actionStateStore);
         this.agentRunBeginEventEnabled =
                 Boolean.TRUE.equals(

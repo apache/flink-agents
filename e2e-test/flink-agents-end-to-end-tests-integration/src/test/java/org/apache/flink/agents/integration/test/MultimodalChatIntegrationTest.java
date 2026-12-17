@@ -24,7 +24,6 @@ import org.apache.flink.streaming.api.datastream.DataStream;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
 import org.apache.flink.util.CloseableIterator;
 import org.junit.jupiter.api.Assertions;
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 
 import javax.imageio.ImageIO;
@@ -42,15 +41,9 @@ import static org.apache.flink.agents.integration.test.MultimodalChatAgent.VISIO
 /** Runs {@link MultimodalChatAgent} on Flink with a real image and an Ollama vision model. */
 public class MultimodalChatIntegrationTest extends OllamaPreparationUtils {
 
-    private final boolean ollamaReady;
-
-    public MultimodalChatIntegrationTest() throws IOException {
-        ollamaReady = pullModel(VISION_MODEL);
-    }
-
     @Test
     public void testImageReachesTheModelThroughTheAgent() throws Exception {
-        Assumptions.assumeTrue(ollamaReady, String.format("%s is not ready", VISION_MODEL));
+        pullModel(VISION_MODEL);
 
         StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
         env.setParallelism(1);

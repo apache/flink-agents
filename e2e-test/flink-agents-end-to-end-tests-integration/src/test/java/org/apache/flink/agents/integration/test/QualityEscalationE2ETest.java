@@ -119,10 +119,12 @@ public class QualityEscalationE2ETest {
         List<String> outputs =
                 runJob(
                         agentsEnv -> {
-                            agentsEnv.getConfig().set(AgentExecutionOptions.MAX_RETRIES, 1);
+                            agentsEnv.getConfig().set(AgentExecutionOptions.MODEL_MAX_RETRIES, 1);
                             agentsEnv
                                     .getConfig()
-                                    .set(AgentExecutionOptions.RETRY_WAIT_INTERVAL, Duration.ZERO);
+                                    .set(
+                                            AgentExecutionOptions.MODEL_RETRY_WAIT_INTERVAL,
+                                            Duration.ZERO);
                             agentsEnv
                                     .getConfig()
                                     .set(AgentConfigOptions.TRACE_LOG_OUTPUT_TYPE, LoggerType.FILE);

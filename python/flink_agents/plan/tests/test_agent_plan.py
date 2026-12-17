@@ -546,8 +546,10 @@ def test_agent_plan_merges_decorated_python_tool_injected_args() -> None:
 
     agent_plan = AgentPlan.from_agent(agent, AgentConfiguration())
     provider = agent_plan.resource_providers[ResourceType.TOOL]["query_order"]
+    assert provider.serialized["metadata"]["name"] == "query_order"
     tool_resource = provider.provide(None, AgentConfiguration())
     assert isinstance(tool_resource, FunctionTool)
+    assert tool_resource.name == "query_order"
     assert tool_resource.injected_args == {
         "tenant_id": InjectedArg.from_config("tenant.id")
     }

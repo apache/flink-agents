@@ -27,7 +27,7 @@ from flink_agents.api.agents.types import OutputSchema
 from flink_agents.api.chat_message import ChatMessage, MessageRole, ReasoningBlock
 from flink_agents.api.resource import Resource, ResourceType
 from flink_agents.api.resource_context import ResourceContext
-from flink_agents.e2e_tests.test_utils import pull_model
+from flink_agents.e2e_tests.test_utils import require_ollama_model
 from flink_agents.integrations.chat_models.ollama_chat_model import (
     OllamaChatModelConnection,
     OllamaChatModelSetup,
@@ -35,18 +35,13 @@ from flink_agents.integrations.chat_models.ollama_chat_model import (
 from flink_agents.plan.function import PythonFunction
 from flink_agents.plan.tools.function_tool import FunctionTool
 
-pytestmark = pytest.mark.integration
-
 test_model = os.environ.get("OLLAMA_CHAT_MODEL", "qwen3:1.7b")
 
-client = pull_model(test_model)
 
-
-@pytest.mark.skipif(
-    client is None, reason="Ollama client is not available or test model is missing"
-)
+@pytest.mark.integration
 def test_ollama_chat() -> None:
-    server = OllamaChatModelConnection(request_timeout=120.0)
+    require_ollama_model(test_model)
+    server = OllamaChatModelConnection(host="http://localhost:11434", timeout=120.0)
     response = server.chat(
         [ChatMessage.of(MessageRole.USER, "Hello!")], model=test_model
     )
@@ -76,11 +71,10 @@ def get_tool(name: str, type: ResourceType) -> FunctionTool:
     return FunctionTool(func=PythonFunction.from_callable(add))
 
 
-@pytest.mark.skipif(
-    client is None, reason="Ollama client is not available or test model is missing"
-)
+@pytest.mark.integration
 def test_ollama_chat_with_tools() -> None:
-    connection = OllamaChatModelConnection(request_timeout=120.0)
+    require_ollama_model(test_model)
+    connection = OllamaChatModelConnection(host="http://localhost:11434", timeout=120.0)
 
     def get_resource(name: str, type: ResourceType) -> Resource:
         if type == ResourceType.TOOL:
@@ -122,9 +116,7 @@ class Person(BaseModel):
     age: int
 
 
-@pytest.mark.skipif(
-    client is None, reason="Ollama client is not available or test model is missing"
-)
+@pytest.mark.integration
 def test_ollama_chat_with_output_schema() -> None:
     """Verify a BaseModel schema constrains the server response to that schema.
 
@@ -132,7 +124,8 @@ def test_ollama_chat_with_output_schema() -> None:
     the server side, so the shape of the response is guaranteed while its values
     are not; asserting the values would depend on the model's accuracy.
     """
-    server = OllamaChatModelConnection(request_timeout=120.0)
+    require_ollama_model(test_model)
+    server = OllamaChatModelConnection(host="http://localhost:11434", timeout=120.0)
 
     response = server.chat(
         [
@@ -156,9 +149,16 @@ def test_ollama_chat_with_output_schema() -> None:
 
 def test_model_field_roundtrip() -> None:
     """Verify `model` is preserved through pydantic dump/validate round-trip."""
-    setup = OllamaChatModelSetup(connection="conn", model="test-model")
+    setup = OllamaChatModelSetup(
+        connection="conn",
+        model="original",
+        think=True,
+        additional_kwargs={"model": "effective", "think": None, "seed": 42},
+    )
     restored = OllamaChatModelSetup.model_validate(setup.model_dump())
-    assert restored.model == "test-model"
+    assert restored.model == "effective"
+    assert restored.additional_kwargs == {"seed": 42}
+    assert restored.model_kwargs == setup.model_kwargs
 
 
 def test_extract_think_tags() -> None:
@@ -200,7 +200,7 @@ def test_ollama_chat_with_extract_reasoning() -> None:
     # Configure mock client to return our mock response
     mock_client.chat.return_value = mock_response
     # Create model with mocked client
-    connection = OllamaChatModelConnection()
+    connection = OllamaChatModelConnection(host="http://localhost:11434")
 
     def get_resource(name: str, type: ResourceType) -> Resource:
         return connection

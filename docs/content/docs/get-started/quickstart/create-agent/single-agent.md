@@ -272,8 +272,8 @@ public static void processInput(Event event, RunnerContext ctx) throws Exception
     ChatMessage msg = new ChatMessage(MessageRole.USER, "");
 
     ctx.sendEvent(
-            new ChatRequestEvent(
-                    "reviewAnalysisModel", List.of(msg), Map.of("input", content), null));
+            new ChatRequestEvent("reviewAnalysisModel", List.of(msg))
+                    .withPromptArgs(Map.of("input", content)));
 }
 
 @Action(EventType.ChatResponseEvent)

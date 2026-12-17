@@ -18,8 +18,7 @@
 
 package org.apache.flink.agents.integrations.vectorstores.elasticsearch;
 
-import org.apache.flink.agents.api.embedding.model.BaseEmbeddingModelSetup;
-import org.apache.flink.agents.api.embedding.model.EmbeddingResult;
+import org.apache.flink.agents.api.embedding.model.TestingEmbeddingModelSetup;
 import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceType;
@@ -33,7 +32,6 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
-import org.mockito.Mockito;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -55,16 +53,12 @@ public class ElasticsearchVectorStoreTest {
     public static BaseVectorStore store;
 
     public static Resource getResource(String name, ResourceType type) {
-        BaseEmbeddingModelSetup embeddingModel = Mockito.mock(BaseEmbeddingModelSetup.class);
-        Mockito.when(embeddingModel.embed("Elasticsearch is a search engine"))
-                .thenReturn(
-                        new EmbeddingResult<>(new float[] {0.2f, 0.3f, 0.4f, 0.5f, 0.6f}, null));
-        Mockito.when(
-                        embeddingModel.embed(
-                                "Apache Flink Agents is an Agentic AI framework based on Apache Flink."))
-                .thenReturn(
-                        new EmbeddingResult<>(new float[] {0.1f, 0.2f, 0.3f, 0.4f, 0.5f}, null));
-        return embeddingModel;
+        return new TestingEmbeddingModelSetup(
+                Map.of(
+                        "Elasticsearch is a search engine",
+                                new float[] {0.2f, 0.3f, 0.4f, 0.5f, 0.6f},
+                        "Apache Flink Agents is an Agentic AI framework based on Apache Flink.",
+                                new float[] {0.1f, 0.2f, 0.3f, 0.4f, 0.5f}));
     }
 
     @BeforeAll
@@ -137,6 +131,13 @@ public class ElasticsearchVectorStoreTest {
         List<Document> all = store.get(null, name, null, null, Collections.emptyMap());
         all.forEach(document -> document.setScore(null));
         Assertions.assertEquals(documents, all);
+
+        Map<String, Object> filters = Map.of("category", "database");
+        Assertions.assertTrue(store.getByIds(List.of(), name).isEmpty());
+        Assertions.assertTrue(store.get(List.of(), name, filters, 1, Map.of()).isEmpty());
+        store.deleteByIds(List.of(), name);
+        store.delete(List.of(), name, filters, Map.of());
+        Assertions.assertEquals(documents, store.getByIds(List.of("doc1", "doc2"), name));
 
         // test get specific document
         List<Document> specific =
@@ -311,6 +312,11 @@ public class ElasticsearchVectorStoreTest {
         List<Document> byId = store.get(List.of("doc1"), name, null, null, Collections.emptyMap());
         Assertions.assertEquals(1, byId.size());
         Assertions.assertNull(byId.get(0).getScore());
+
+        // An unfiltered get uses _search, whose match-all hits can have an Elasticsearch score.
+        List<Document> listed = store.get(null, name, null, 2, Map.of());
+        Assertions.assertEquals(2, listed.size());
+        listed.forEach(document -> Assertions.assertNull(document.getScore()));
 
         ((CollectionManageableVectorStore) store).deleteCollection(name);
     }

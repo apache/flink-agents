@@ -19,16 +19,21 @@
 
 import json
 from collections.abc import Mapping
+from typing import get_args
 from unittest.mock import Mock
 
 import pytest
-from pydantic import JsonValue, ValidationError
+from pydantic import JsonValue, TypeAdapter, ValidationError
 
+from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.decision_models import (
     BaseDecisionModelConnection,
     BaseDecisionModelSetup,
+    BaseDecisionModelSetupConfiguration,
     ChoiceAnswer,
     ChoiceQuestion,
+    DecisionAnswer,
+    DecisionQuestion,
     DecisionRequest,
     DecisionResult,
     PredicateAnswer,
@@ -41,6 +46,7 @@ from flink_agents.api.decision_models import (
 )
 from flink_agents.api.resource import ResourceType
 from flink_agents.api.resource_context import ResourceContext
+from flink_agents.api.stability import Experimental
 
 
 def _questions() -> dict[str, PredicateQuestion | ChoiceQuestion | ScoreQuestion]:
@@ -58,6 +64,12 @@ def _questions() -> dict[str, PredicateQuestion | ChoiceQuestion | ScoreQuestion
             ],
         ),
     }
+
+
+@pytest.mark.parametrize("alias", [DecisionQuestion, DecisionAnswer])
+def test_experimental_decision_unions_preserve_type_discriminator(alias):
+    assert Experimental(since=V1_0_0) in get_args(alias)
+    assert TypeAdapter(alias).json_schema()["discriminator"]["propertyName"] == "type"
 
 
 def test_questions_round_trip_with_case_sensitive_ids_and_json_criteria():
@@ -479,3 +491,24 @@ def test_setup_lifecycle_does_not_manage_shared_connection(monkeypatch):
 def test_blank_setup_configuration_is_rejected(kwargs):
     with pytest.raises(ValidationError):
         BaseDecisionModelSetup(**kwargs)
+
+
+def test_decision_setup_options() -> None:
+    arguments = {"connection": "server", "model": "example"}
+    configuration = BaseDecisionModelSetupConfiguration.from_arguments(arguments)
+    assert configuration.get(BaseDecisionModelSetupConfiguration.CONNECTION) == "server"
+    assert configuration.get(BaseDecisionModelSetupConfiguration.MODEL) == "example"
+    for key in arguments:
+        with pytest.raises(ValidationError, match=key):
+            BaseDecisionModelSetupConfiguration.from_arguments(
+                {k: v for k, v in arguments.items() if k != key}
+            )
+        for invalid in (None, 42, " "):
+            with pytest.raises(ValueError, match=key):
+                BaseDecisionModelSetupConfiguration.from_arguments(
+                    {**arguments, key: invalid}
+                )
+    with pytest.raises(ValidationError, match="api_key"):
+        BaseDecisionModelSetupConfiguration.from_arguments(
+            {**arguments, "api_key": "other"}
+        )

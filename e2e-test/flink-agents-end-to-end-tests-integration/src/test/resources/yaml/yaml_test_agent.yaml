@@ -6,29 +6,29 @@ agents:
       - name: ollama_connection
         clazz: ollama
         type: java
-        endpoint: http://localhost:11434
-        requestTimeout: 240
+        host: http://localhost:11434
+        timeout: 240
 
     chat_model_setups:
-      - name: math_chat_model
+      - name: inventory_chat_model
         clazz: ollama
         type: java
         connection: ollama_connection
-        model: qwen3:1.7b
-        tools: [add]
-        extract_reasoning: true
-      - name: creative_chat_model
+        model: qwen3.5:2b
+        tools: [getStock]
+        think: false
+      - name: plain_chat_model
         clazz: ollama
         type: java
         connection: ollama_connection
-        model: qwen3:1.7b
-        extract_reasoning: true
+        model: qwen3.5:2b
+        think: false
 
     tools:
-      - name: add
+      - name: getStock
         type: java
-        function: org.apache.flink.agents.integration.test.yaml.YamlChatActions:add
-        parameter_types: [java.lang.Integer, java.lang.Integer]
+        function: org.apache.flink.agents.integration.test.yaml.YamlChatActions:getStock
+        parameter_types: [java.lang.String]
 
     actions:
       - name: process_input

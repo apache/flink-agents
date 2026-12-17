@@ -21,6 +21,9 @@ package org.apache.flink.agents.api.chat.messages;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Internal;
+import org.apache.flink.agents.api.annotation.Stable;
 
 import java.util.Map;
 
@@ -51,7 +54,11 @@ import java.util.Map;
     @JsonSubTypes.Type(value = ToolCallBlock.class, name = "tool_call"),
     @JsonSubTypes.Type(value = ToolResultBlock.class, name = "tool_result")
 })
+@Stable(since = ApiVersions.V1_0_0)
 public abstract class ContentBlock {
+
+    // Package-private: block types are the closed set registered in @JsonSubTypes.
+    ContentBlock() {}
 
     /** The wire discriminator of this block: {@code text}, {@code image}, {@code audio}, ... */
     @JsonProperty("type")
@@ -68,5 +75,6 @@ public abstract class ContentBlock {
      * <p>The result is intentionally not a valid wire block (media payloads are gone for good), so
      * it must never be deserialized back into a {@link ContentBlock}.
      */
+    @Internal
     public abstract Map<String, Object> sanitize();
 }

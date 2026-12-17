@@ -40,6 +40,10 @@ import org.apache.flink.agents.api.resource.ResourceType;
 
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ThreadLocalRandom;
 
 /**
  * Agent example that integrates an external Ollama chat model into Flink Agents.
@@ -63,13 +67,13 @@ import java.util.List;
  * the model is allowed to call.
  */
 public class ChatModelCrossLanguageAgent extends Agent {
-    public static final String OLLAMA_MODEL = "qwen3:1.7b";
+    public static final String OLLAMA_MODEL = "qwen3.5:2b";
 
     @ChatModelConnection
     public static ResourceDescriptor javaChatModelConnection() {
         return ResourceDescriptor.Builder.newBuilder(ResourceName.ChatModel.OLLAMA_CONNECTION)
-                .addInitialArgument("endpoint", "http://localhost:11434")
-                .addInitialArgument("requestTimeout", 240)
+                .addInitialArgument("host", "http://localhost:11434")
+                .addInitialArgument("timeout", 240)
                 .build();
     }
 
@@ -77,7 +81,8 @@ public class ChatModelCrossLanguageAgent extends Agent {
     public static ResourceDescriptor pythonChatModelConnection() {
         return PythonResourceDescriptor.Builder.newBuilder(
                         ResourceName.ChatModel.Python.OLLAMA_CONNECTION)
-                .addInitialArgument("request_timeout", 240)
+                .addInitialArgument("host", "http://localhost:11434")
+                .addInitialArgument("timeout", 240)
                 .build();
     }
 
@@ -88,7 +93,7 @@ public class ChatModelCrossLanguageAgent extends Agent {
                 .addInitialArgument("connection", "javaChatModelConnection")
                 .addInitialArgument("model", OLLAMA_MODEL)
                 .addInitialArgument("tools", List.of("convertTemperature"))
-                .addInitialArgument("extract_reasoning", "true")
+                .addInitialArgument("think", false)
                 .build();
     }
 
@@ -99,7 +104,7 @@ public class ChatModelCrossLanguageAgent extends Agent {
                 .addInitialArgument("connection", "pythonChatModelConnection")
                 .addInitialArgument("model", OLLAMA_MODEL)
                 .addInitialArgument("tools", List.of("calculateBMI", "createRandomNumber"))
-                .addInitialArgument("extract_reasoning", "true")
+                .addInitialArgument("think", false)
                 .build();
     }
 
@@ -142,9 +147,13 @@ public class ChatModelCrossLanguageAgent extends Agent {
         return weightKg / (heightM * heightM);
     }
 
+    static final Set<String> randomNumbers = ConcurrentHashMap.newKeySet();
+
     @Tool(description = "Create a random number")
-    public static double createRandomNumber() {
-        return Math.random();
+    public static int createRandomNumber() {
+        int number = ThreadLocalRandom.current().nextInt(1000, 10000);
+        randomNumbers.add(Integer.toString(number));
+        return number;
     }
 
     @Action(EventType.InputEvent)
@@ -159,15 +168,20 @@ public class ChatModelCrossLanguageAgent extends Agent {
         }
         ctx.sendEvent(
                 new ChatRequestEvent(
-                        model,
-                        Collections.singletonList(
-                                new ChatMessage(
-                                        MessageRole.USER, (String) inputEvent.getInput()))));
+                                model,
+                                Collections.singletonList(
+                                        new ChatMessage(
+                                                MessageRole.USER, (String) inputEvent.getInput())))
+                        .withUserContext(Map.of("prompt", inputEvent.getInput())));
     }
 
     @Action(EventType.ChatResponseEvent)
     public static void processChatResponse(Event event, RunnerContext ctx) {
         ChatResponseEvent chatResponse = ChatResponseEvent.fromEvent(event);
-        ctx.sendEvent(new OutputEvent(chatResponse.getResponse().getText()));
+        ctx.sendEvent(
+                new OutputEvent(
+                        Map.of(
+                                "prompt", chatResponse.getUserContext().get("prompt"),
+                                "answer", chatResponse.getResponse().getText())));
     }
 }

@@ -64,7 +64,6 @@ class AnthropicMultimodalTest {
         ResourceDescriptor descriptor =
                 ResourceDescriptor.Builder.newBuilder(AnthropicChatModelConnection.class.getName())
                         .addInitialArgument("api_key", "test-key")
-                        .addInitialArgument("model", "claude-sonnet-4-20250514")
                         .build();
         return new AnthropicChatModelConnection(
                 descriptor, TestResourceContexts.fromGetResource((a, b) -> null));
@@ -72,6 +71,7 @@ class AnthropicMultimodalTest {
 
     private static Map<String, Object> params() {
         Map<String, Object> params = new HashMap<>();
+        params.put("model", "claude-sonnet-4-20250514");
         params.put("max_tokens", 256);
         return params;
     }

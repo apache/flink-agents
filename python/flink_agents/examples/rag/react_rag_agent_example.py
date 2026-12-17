@@ -24,7 +24,6 @@ from flink_agents.api.resource import (
     ResourceName,
     ResourceType,
 )
-from flink_agents.api.tools.vector_store_search_tool import VectorStoreSearchTool
 from flink_agents.examples.rag.agents.rag_agent import (
     CHROMA_PERSIST_DIRECTORY,
     OLLAMA_CHAT_MODEL,
@@ -48,7 +47,10 @@ def main() -> None:
     agents_env.add_resource(
         "ollama_embedding_connection",
         ResourceType.EMBEDDING_MODEL_CONNECTION,
-        ResourceDescriptor(clazz=ResourceName.EmbeddingModel.OLLAMA_CONNECTION),
+        ResourceDescriptor(
+            clazz=ResourceName.EmbeddingModel.OLLAMA_CONNECTION,
+            host="http://localhost:11434",
+        ),
     ).add_resource(
         "text_embedder",
         ResourceType.EMBEDDING_MODEL,
@@ -70,7 +72,8 @@ def main() -> None:
         # Register the tool under the same name as its ``name`` argument.
         "search_knowledge_base",
         ResourceType.TOOL,
-        VectorStoreSearchTool(
+        ResourceDescriptor(
+            clazz=ResourceName.Tool.VECTOR_STORE_SEARCH,
             name="search_knowledge_base",
             description=(
                 "Search a knowledge base about Apache Flink, Apache Flink Agents, "
@@ -83,7 +86,9 @@ def main() -> None:
         "ollama_chat_connection",
         ResourceType.CHAT_MODEL_CONNECTION,
         ResourceDescriptor(
-            clazz=ResourceName.ChatModel.OLLAMA_CONNECTION, request_timeout=240.0
+            clazz=ResourceName.ChatModel.OLLAMA_CONNECTION,
+            host="http://localhost:11434",
+            timeout=240.0,
         ),
     )
 

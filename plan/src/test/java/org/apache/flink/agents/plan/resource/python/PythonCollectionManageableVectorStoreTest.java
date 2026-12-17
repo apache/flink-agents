@@ -234,12 +234,50 @@ public class PythonCollectionManageableVectorStoreTest {
     }
 
     @Test
-    void testGetDocuments() throws Exception {
+    void testEmptyIdsSkipPythonStore() throws Exception {
+        Map<String, Object> filters = Map.of("user_id", "u1");
+
+        assertThat(vectorStore.getByIds(List.of())).isEmpty();
+        assertThat(vectorStore.get(List.of(), "docs", filters, 1, Map.of())).isEmpty();
+        vectorStore.deleteByIds(List.of());
+        vectorStore.delete(List.of(), "docs", filters, Map.of());
+
+        verifyNoInteractions(mockAdapter);
+    }
+
+    @Test
+    void testGetByFiltersForwardsDefaultAndExplicitLimits() throws Exception {
+        Map<String, Object> filters = Map.of("user_id", "u1");
+        when(mockAdapter.callMethod(eq(mockVectorStore), eq("get"), any())).thenReturn(List.of());
+
+        vectorStore.getByFilters(filters);
+        vectorStore.getByFilters(filters, 20);
+
+        verify(mockAdapter)
+                .callMethod(mockVectorStore, "get", Map.of("filters", filters, "limit", 100));
+        verify(mockAdapter)
+                .callMethod(mockVectorStore, "get", Map.of("filters", filters, "limit", 20));
+    }
+
+    @Test
+    void testNullIdsForwardFilters() throws Exception {
+        Map<String, Object> filters = Map.of("user_id", "u1");
+        Map<String, Object> kwargs = Map.of("filters", filters);
+        when(mockAdapter.callMethod(mockVectorStore, "get", kwargs)).thenReturn(List.of());
+
+        vectorStore.get(null, null, filters, null, Map.of());
+        vectorStore.deleteByFilters(filters);
+
+        verify(mockAdapter).callMethod(mockVectorStore, "get", kwargs);
+        verify(mockAdapter).callMethod(mockVectorStore, "delete", kwargs);
+    }
+
+    @Test
+    void testGetByIdsIgnoresFiltersAndLimit() throws Exception {
         List<String> ids = Arrays.asList("doc1", "doc2");
         String collection = "test_collection";
         Map<String, Object> filters = Map.of("user_id", "u1");
-        Integer limit = 50;
-        Map<String, Object> extraArgs = new HashMap<>();
+        Map<String, Object> extraArgs = Map.of("filters", filters, "limit", 1, "offset", 0);
 
         List<Document> expectedDocuments =
                 Arrays.asList(
@@ -250,7 +288,7 @@ public class PythonCollectionManageableVectorStoreTest {
                 .thenReturn(Arrays.asList(mockPythonDocument, mockPythonDocument));
         when(mockAdapter.fromPythonDocuments(any())).thenReturn(expectedDocuments);
 
-        List<Document> result = vectorStore.get(ids, collection, filters, limit, extraArgs);
+        List<Document> result = vectorStore.get(ids, collection, filters, 1, extraArgs);
 
         assertThat(result).isNotNull();
         assertThat(result).hasSize(2);
@@ -258,44 +296,23 @@ public class PythonCollectionManageableVectorStoreTest {
 
         verify(mockAdapter)
                 .callMethod(
-                        eq(mockVectorStore),
-                        eq("get"),
-                        argThat(
-                                kwargs -> {
-                                    assertThat(kwargs).containsKey("ids");
-                                    assertThat(kwargs).containsKey("collection_name");
-                                    assertThat(kwargs).containsKey("filters");
-                                    assertThat(kwargs).containsKey("limit");
-                                    assertThat(kwargs.get("filters")).isEqualTo(filters);
-                                    assertThat(kwargs.get("limit")).isEqualTo(limit);
-                                    return true;
-                                }));
+                        mockVectorStore,
+                        "get",
+                        Map.of("ids", ids, "collection_name", collection, "offset", 0));
     }
 
     @Test
-    void testDeleteDocuments() throws Exception {
+    void testDeleteByIdsIgnoresFilters() throws Exception {
         List<String> ids = Arrays.asList("doc1", "doc2");
         String collection = "test_collection";
         Map<String, Object> filters = Map.of("category", "stale");
-        Map<String, Object> extraArgs = new HashMap<>();
-
-        when(mockAdapter.callMethod(eq(mockVectorStore), eq("delete"), any(Map.class)))
-                .thenReturn(null);
-
-        vectorStore.delete(ids, collection, filters, extraArgs);
+        vectorStore.delete(ids, collection, filters, Map.of());
 
         verify(mockAdapter)
                 .callMethod(
-                        eq(mockVectorStore),
-                        eq("delete"),
-                        argThat(
-                                kwargs -> {
-                                    assertThat(kwargs).containsKey("ids");
-                                    assertThat(kwargs).containsKey("collection_name");
-                                    assertThat(kwargs).containsKey("filters");
-                                    assertThat(kwargs.get("filters")).isEqualTo(filters);
-                                    return true;
-                                }));
+                        mockVectorStore,
+                        "delete",
+                        Map.of("ids", ids, "collection_name", collection));
     }
 
     @Test

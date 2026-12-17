@@ -148,7 +148,7 @@ The `VectorStoreQueryResult` contains:
   - **metadata**: Associated metadata (source, category, timestamp, etc.)
   - **id**: Unique identifier of the document (if available)
   - **embedding**: The pre-computed embedding vector (if available)
-  - **score**: Similarity / distance score against the query (only populated by query results; `null` for non-query operations such as `get`). Semantics — distance vs. similarity, metric — are implementation-specific; consult each store's documentation.
+  - **score**: Relevance within this query. Higher is better. Zero and negative scores are valid. The scale depends on the backend and metric. The score is `null` (`None` in Python) for ordinary reads and unscored hits.
 
 {{< tabs "Query Results" >}}
 
@@ -226,13 +226,23 @@ vectorStore.deleteCollection("my_collection");
 
 ### Manage documents
 You can add, update, get, or delete documents during agent execution:
-* `add`: Add documents to a collection. If a document has no `id`, the implementation generates one. Documents whose `embedding` field is `None` are auto-embedded by the configured embedding model.
+* `add`: Add documents to a collection. If a document has no `id`, the implementation generates one.
 * `update`: Update existing documents in place. Identity is read from `Document.id` — every document must have its `id` set; unlike `add`, `update` does not generate ids.
-* `get`: Retrieve documents from a collection. When `ids` is provided, only those documents are returned. Otherwise up to `limit` documents matching `filters` are returned (default `limit=100`; pass `None` / `null` for unbounded).
+* `get`: Retrieve documents by ID or filter. For reads without IDs, set `limit` to cap the number of matching documents.
 * `delete`: Delete documents from a collection by `ids` or `filters`. When neither is provided, all documents in the collection are deleted.
+
+When you provide `ids`, both `get` and `delete` ignore `filters`, and `get` also ignores `limit`.
+An empty ID list returns no documents and deletes nothing.
+To select documents by filter, omit `ids` in Python or pass `null` in Java.
 
 {{< hint info >}}
 If `collection_name` / `collection` is not specified, document-level operations apply to the default collection configured at vector-store initialization.
+
+Each `add` or `update` call sends only documents with missing embeddings to the configured embedding model in one batch.
+Split large writes into smaller calls to stay within the model's batch limits.
+
+For reads without IDs, Java's `getByFilters(filters)` and Python's `get()` default to 100 documents.
+Passing `null` (Java) or `None` (Python) as the `limit` argument to `get()` lets the provider decide whether to cap the results. See [provider limits]({{< ref "docs/development/vector-search/vector_stores/providers#get-limits" >}}).
 {{< /hint >}}
 
 {{< tabs "Document level operations" >}}
@@ -259,10 +269,10 @@ vector_store.update(
 
 # get documents by IDs
 docs: List[Document] = vector_store.get(ids="doc2", collection_name="my_collection")
-# get documents matching a metadata filter (limit defaults to 100; pass None for unbounded)
+# get up to 100 documents matching a metadata filter
 docs = vector_store.get(filters={"key": "value1"}, collection_name="my_collection")
-# get all documents (bounded by `limit`, defaults to 100)
-docs = vector_store.get(collection_name="my_collection")
+# get up to 20 documents
+docs = vector_store.get(collection_name="my_collection", limit=20)
 
 # delete documents by IDs
 vector_store.delete(ids=["doc1", "doc2"], collection_name="my_collection")
@@ -299,10 +309,12 @@ vectorStore.update(
 
 // get documents by IDs (convenience overloads avoid passing nulls)
 List<Document> docs = vectorStore.getByIds(List.of("doc1"), "my_collection");
-// get documents matching a metadata filter
+// get up to 100 matching documents from the default collection
 docs = vectorStore.getByFilters(Map.of("key", "value1"));
-// full signature — pass `limit=null` for unbounded
-docs = vectorStore.get(null, "my_collection", Map.of("key", "value1"), 100, Map.of());
+// get up to 20 matching documents
+docs = vectorStore.getByFilters(Map.of("key", "value1"), 20);
+// let the provider decide the limit
+docs = vectorStore.get(null, "my_collection", Map.of("key", "value1"), null, Map.of());
 
 // delete documents by IDs
 vectorStore.deleteByIds(List.of("doc1", "doc2"), "my_collection");
@@ -451,19 +463,21 @@ public class MyAgent extends Agent {
 
 ### Use as a Tool
 
-`VectorStoreSearchTool` exposes a vector store as a tool, so the model decides when to search and what to search for. The model passes only a `query`.
+Register a vector search tool with a `ResourceDescriptor` that names an existing vector store.
+The model decides when to search and supplies only the `query`.
 
 {{< tabs "Vector Store Search Tool" >}}
 
 {{< tab "Python" >}}
 
 ```python
-from flink_agents.api.tools.vector_store_search_tool import VectorStoreSearchTool
+from flink_agents.api.resource import ResourceDescriptor, ResourceName, ResourceType
 
 agents_env.add_resource(
     "search_knowledge_base",
     ResourceType.TOOL,
-    VectorStoreSearchTool(
+    ResourceDescriptor(
+        clazz=ResourceName.Tool.VECTOR_STORE_SEARCH,
         name="search_knowledge_base",  # must match the resource name
         description="Search a knowledge base about Apache Flink.",
         vector_store="knowledge_base",  # name of a declared vector store
@@ -477,6 +491,7 @@ agents_env.add_resource(
 {{< tab "Java" >}}
 
 ```java
+import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.tools.VectorStoreSearchTool;
 
 agentsEnv.addResource(
@@ -490,7 +505,18 @@ agentsEnv.addResource(
                 .build());
 ```
 
-In an Agent class, you can also declare the tool as a field annotated with `@Tool`. The field name becomes the resource name, so it must match `.name(...)`.
+`VectorStoreSearchTool.builder().build()` returns a `ResourceDescriptor`.
+You can also declare it on an Agent using an `@Tool` field. The field name must match `.name(...)`.
+
+```java
+@Tool
+private final ResourceDescriptor searchDocs =
+        VectorStoreSearchTool.builder()
+                .name("searchDocs")
+                .description("Search the Flink documentation.")
+                .vectorStore("knowledge_base")
+                .build();
+```
 
 {{< /tab >}}
 
@@ -511,15 +537,16 @@ For descriptor selection, registration, and runtime requirements, see
 
 ## Custom Providers
 
-{{< hint warning >}}
-The custom provider APIs are experimental and unstable, subject to incompatible changes in future releases.
-{{< /hint >}}
-
-If you want to use vector stores not offered by the built-in providers, you can extend the base vector store class and implement your own! The vector store system is built around the `BaseVectorStore` abstract class and `CollectionManageableVectorStore` interface.
+To add a vector store, extend `BaseVectorStore`. For collection management,
+implement `CollectionManageableVectorStore` in Java or extend it in Python.
+Both APIs are stable.
 
 ### BaseVectorStore
 
-The base class handles text-to-vector conversion and provides the high-level `add`, `update`, and `query` interfaces. You only need to implement the public document-level reads (`get` / `delete`) and the protected pre-computed-embedding hooks (`_query_embedding` / `_add_embedding` / `_update_embedding` in Python; `queryEmbedding` / `addEmbedding` / `updateEmbedding` in Java).
+The base class handles text-to-vector conversion for `add`, `update`, and `query`.
+Implement `get`, `delete`, and the methods that work with precomputed embeddings.
+In Python, these are `_query_embedding`, `_add_embedding`, and `_update_embedding`.
+In Java, they are `queryEmbedding`, `addEmbedding`, and `updateEmbedding`.
 
 {{< tabs "Custom Vector Store" >}}
 
@@ -546,16 +573,15 @@ class MyVectorStore(BaseVectorStore):
     ) -> List[Document]:
         """Retrieve documents from the vector store.
 
-        When ``ids`` is provided, the ``ids`` list itself bounds the result size
-        and ``limit`` is effectively ignored. Without ``ids``, up to ``limit``
-        documents matching ``filters`` (or all, when no filter is set) are
-        returned. ``limit=None`` means unbounded.
+        When ``ids`` is provided, ignore ``filters`` and ``limit``.
+        An empty ID list returns no documents.
 
         Args:
             ids: Unique identifier(s) of the documents to retrieve.
             collection_name: Target collection. If not provided, use the default collection.
             filters: Metadata filter in the unified DSL (equality only); ``None`` = no filter.
-            limit: Maximum number of documents to return. Defaults to 100; pass ``None`` for unbounded.
+            limit: Maximum number of documents to return. Defaults to 100.
+                Document how this provider handles ``None``.
             **kwargs: Vector store-specific parameters (offset, etc.).
         """
         documents: List[Document] = ...
@@ -570,6 +596,8 @@ class MyVectorStore(BaseVectorStore):
         **kwargs: Any,
     ) -> None:
         """Delete documents in the vector store.
+
+        When ``ids`` is provided, ignore ``filters``. An empty ID list deletes nothing.
 
         Args:
             ids: Unique identifier(s) of the documents to delete. If neither ``ids``
@@ -668,14 +696,13 @@ public class MyVectorStore extends BaseVectorStore {
     /**
      * Retrieve documents from the vector store.
      *
-     * <p>When {@code ids} is provided, the {@code ids} list itself bounds the result size
-     * and {@code limit} is effectively ignored. Without {@code ids}, up to {@code limit}
-     * documents matching {@code filters} (or all, when no filter is set) are returned.
+     * <p>When {@code ids} is non-null, ignore {@code filters} and {@code limit}.
+     * An empty ID list returns no documents.
      *
      * @param ids        The ids of the documents. If null, retrieve documents matching {@code filters}.
      * @param collection Target collection. If null, retrieve from the default collection.
      * @param filters    Metadata filter in the unified DSL (equality only); {@code null} = no filter.
-     * @param limit      Maximum number of documents to return. Defaults to 100; pass {@code null} for unbounded.
+     * @param limit      Maximum number of documents to return. Document how this provider handles {@code null}.
      * @param extraArgs  Additional arguments.
      */
     @Override
@@ -692,6 +719,8 @@ public class MyVectorStore extends BaseVectorStore {
 
     /**
      * Delete documents in the vector store.
+     *
+     * <p>When {@code ids} is non-null, ignore {@code filters}. An empty ID list deletes nothing.
      *
      * @param ids        The ids of the documents. If null, delete documents matching {@code filters}.
      * @param collection Target collection. If null, use the default collection.

@@ -189,6 +189,7 @@ class AnthropicChatModelConnectionTest {
     private static Map<String, Object> params(Object jsonPrefill) {
         Map<String, Object> params = new HashMap<>();
         params.put("max_tokens", 256);
+        params.put("model", "claude-sonnet-4-20250514");
         if (jsonPrefill != null) {
             params.put("json_prefill", jsonPrefill);
         }
@@ -318,20 +319,24 @@ class AnthropicChatModelConnectionTest {
     }
 
     @Test
-    @DisplayName("null model params are copied rather than dereferenced")
-    void testNullModelParamsAreCopied() {
-        // With no params there is no max_tokens either, so the SDK's own required-field check is
-        // the first thing that can fail. Reaching it at all is the assertion: a regression in the
-        // null handling would surface earlier, as a NullPointerException.
+    @DisplayName("null model parameters fail before the provider is invoked")
+    void testNullModelParamsAreRejected() {
         assertThatThrownBy(() -> connection().buildRequest(userMessage(), List.of(), null, null))
-                .isInstanceOf(IllegalStateException.class);
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("model");
     }
 
     @Test
     @DisplayName("request build failures surface as a wrapped RuntimeException")
     void testBuildFailureIsWrapped() {
         // Missing max_tokens fails the SDK builder before any client call.
-        assertThatThrownBy(() -> connection().chat(userMessage(), List.of(), new HashMap<>()))
+        assertThatThrownBy(
+                        () ->
+                                connection()
+                                        .chat(
+                                                userMessage(),
+                                                List.of(),
+                                                Map.of("model", "claude-sonnet-4-20250514")))
                 .isInstanceOf(RuntimeException.class)
                 .hasMessageContaining("Failed to call Anthropic messages API.")
                 .hasRootCauseInstanceOf(IllegalStateException.class);
@@ -553,19 +558,15 @@ class AnthropicChatModelConnectionTest {
     }
 
     @Test
-    @DisplayName("the query judges the configured default when the model parameter is unset")
-    void testQueryFallsBackToTheConfiguredDefault() {
-        // buildRequest resolves the model the same way before judging capability. The configured
-        // default is capable, so an unresolved model would answer differently.
+    @DisplayName("The query evaluates the request model")
+    void queryEvaluatesRequestModel() {
         AnthropicChatModelConnection configuredCapable =
                 new AnthropicChatModelConnection(descriptor(CAPABLE_MODEL), NOOP);
 
-        assertThat(support(configuredCapable, params(null)))
-                .isEqualTo(NativeStructuredOutputSupport.NATIVE_RECOMMENDED);
-        // A blank model is not a model. The builder substitutes the default for it, so the query
-        // has to as well or the two disagree on exactly this input.
+        assertThat(support(configuredCapable, paramsWithModel(null, null)))
+                .isEqualTo(NativeStructuredOutputSupport.FEASIBLE);
         assertThat(support(configuredCapable, paramsWithModel("   ", null)))
-                .isEqualTo(NativeStructuredOutputSupport.NATIVE_RECOMMENDED);
+                .isEqualTo(NativeStructuredOutputSupport.FEASIBLE);
         assertThat(support(configuredCapable, paramsWithModel(INCAPABLE_MODEL, null)))
                 .isEqualTo(NativeStructuredOutputSupport.FEASIBLE);
     }
@@ -576,7 +577,7 @@ class AnthropicChatModelConnectionTest {
     }
 
     private static NativeStructuredOutputSupport supportFor(String model) {
-        // No configured default, so a null model reaches the capability check unresolved.
+        // A null request model reaches the capability check unresolved.
         AnthropicChatModelConnection connection =
                 new AnthropicChatModelConnection(
                         ResourceDescriptor.Builder.newBuilder(
@@ -663,14 +664,12 @@ class AnthropicChatModelConnectionTest {
     }
 
     @Test
-    @DisplayName(
-            "a named model is judged on its own, whatever model the connection is configured with")
-    void testNamedModelIgnoresTheConfiguredModel() {
+    @DisplayName("the same request model receives the same capability recommendation")
+    void testRequestModelHasConsistentCapabilityRecommendation() {
         AnthropicChatModelConnection configuredCapable =
                 new AnthropicChatModelConnection(descriptor(CAPABLE_MODEL), NOOP);
 
-        // connection() is configured with an incapable default. Both must answer for the named
-        // model alone, so a query that consulted the configured model would disagree with itself.
+        // Both connections must give the same recommendation for the request model.
         for (String model : List.of(INCAPABLE_MODEL, CAPABLE_MODEL)) {
             assertThat(support(configuredCapable, paramsWithModel(model, null)))
                     .as(model)
@@ -1287,8 +1286,7 @@ class AnthropicChatModelConnectionTest {
     void testQueryAgreesWithTheNativeBranch() {
         // Comparing the answer against what the request ends up carrying, rather than against a
         // literal, is what keeps the query and the branch from drifting in step. The schema form,
-        // the caller's output_config, the tools and the effective model all move, including a
-        // blank or absent model that resolves to a capable or an incapable configured default.
+        // the caller's output_config, the tools and the request model all vary.
         for (String configured : List.of(CAPABLE_MODEL, INCAPABLE_MODEL)) {
             AnthropicChatModelConnection connection =
                     new AnthropicChatModelConnection(descriptor(configured), NOOP);
@@ -1299,8 +1297,7 @@ class AnthropicChatModelConnectionTest {
                 for (boolean callerConfig : List.of(false, true)) {
                     for (List<Tool> tools :
                             Arrays.asList(List.<Tool>of(), List.<Tool>of(new StubTool()), null)) {
-                        for (String model :
-                                Arrays.asList(CAPABLE_MODEL, INCAPABLE_MODEL, "   ", null)) {
+                        for (String model : Arrays.asList(CAPABLE_MODEL, INCAPABLE_MODEL)) {
                             Map<String, Object> modelParams =
                                     paramsWithCallerOutputConfig(model, callerConfig);
                             NativeStructuredOutputSupport answer =
@@ -1433,5 +1430,20 @@ class AnthropicChatModelConnectionTest {
         assertThat(blocks.get(0).asThinking().signature()).isEqualTo("signed");
         assertThat(blocks.get(1).asRedactedThinking().data()).isEqualTo("opaque");
         assertThat(blocks.get(2).asText().text()).isEqualTo("answer");
+    }
+
+    @Test
+    void invalidRequestModelsAreRejected() {
+        for (Object model : Arrays.asList(null, "", "   ", 42)) {
+            Map<String, Object> parameters = new HashMap<>();
+            parameters.put("model", model);
+            assertThatThrownBy(
+                            () ->
+                                    connection()
+                                            .buildRequest(
+                                                    userMessage(), List.of(), parameters, null))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("model");
+        }
     }
 }

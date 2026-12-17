@@ -41,7 +41,7 @@ from flink_agents.plan.agent_plan import AgentPlan
 from flink_agents.plan.configuration import AgentConfiguration
 from flink_agents.runtime.flink_runner_context import (
     FlinkRunnerContext,
-    initialize_mcp_scope,
+    initialize_resource_scope,
 )
 from flink_agents.runtime.mcp_resource_discovery import discover_mcp_resources
 from flink_agents.runtime.resource_cache import ResourceCache
@@ -266,7 +266,8 @@ def test_runner_context_creation_fails_when_the_server_is_unreachable(
 
 
 def test_yaml_shared_and_local_servers_are_discovered_only_at_startup(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """YAML aliases reach discovery with both shared and local declarations."""
     fake = _FakeServers(monkeypatch, tools={"local": [_tool("lookup")]})
@@ -347,7 +348,7 @@ def test_failed_child_scope_discovery_closes_the_new_cache(
     j_context = Mock()
     ctx = FlinkRunnerContext(j_context, root_plan.model_dump_json(), Mock(), Mock())
     with pytest.raises(RuntimeError, match="MCP server 'child'"):
-        initialize_mcp_scope(ctx, child_plan.model_dump_json())
+        initialize_resource_scope(ctx, "child#1", child_plan.model_dump_json(), Mock())
     assert fake.closed == ["child"]
     ctx.close()
 
@@ -362,11 +363,11 @@ def test_child_mcp_is_discovered_before_the_first_action(
     ctx = FlinkRunnerContext(j_context, root_plan.model_dump_json(), Mock(), Mock())
     assert fake.listed == []
     child_json = child_plan.model_dump_json()
-    initialize_mcp_scope(ctx, child_json)
+    initialize_resource_scope(ctx, "child#1", child_json, Mock())
     assert fake.listed == ["child"]
-    j_context.getActiveScopePlanJson.return_value = child_json
+    j_context.getActiveScopeName.return_value = "child#1"
     assert ctx.get_resource("lookup", ResourceType.TOOL).name == "lookup"
-    initialize_mcp_scope(ctx, child_json)
+    initialize_resource_scope(ctx, "child#1", child_json, Mock())
     assert fake.listed == ["child"]
     ctx.close()
     assert fake.closed == ["child"]

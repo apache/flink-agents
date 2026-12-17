@@ -17,6 +17,9 @@
  */
 package org.apache.flink.agents.api.context;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Stable;
+
 /**
  * A handle for obtaining the result of a runtime-managed call.
  *
@@ -30,6 +33,7 @@ package org.apache.flink.agents.api.context;
  *
  * @param <T> the result type
  */
+@Stable(since = ApiVersions.V1_0_0)
 public interface AsyncFuture<T> {
     /**
      * Waits for the result, starting execution if necessary.

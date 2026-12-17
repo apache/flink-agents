@@ -15,7 +15,7 @@
 #  See the License for the specific language governing permissions and
 # limitations under the License.
 #################################################################################
-from typing import Any, ClassVar, Dict, List, Tuple
+from typing import Annotated, Any, ClassVar, Dict, List, Tuple
 
 try:
     from typing import override
@@ -24,12 +24,15 @@ except ImportError:
 from uuid import UUID
 
 from flink_agents.api.agents.types import OutputSchema
+from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.chat_message import ChatMessage
 from flink_agents.api.chat_result import ChatResult
 from flink_agents.api.events.event import BuiltInAttribute, Event, copy_user_context
 from flink_agents.api.react_loop_budget import ReActLoopBudget
+from flink_agents.api.stability import Experimental, experimental, stable
 
 
+@stable(since=V1_0_0)
 class ChatRequestEvent(Event):
     """Event representing a request to chat model.
 
@@ -60,6 +63,9 @@ class ChatRequestEvent(Event):
         BuiltInAttribute.optional_untyped("output_schema"),
         BuiltInAttribute.optional("user_context", dict),
         BuiltInAttribute.optional_untyped("budget"),
+        # Set by Java agents. Known here so that a Python action of a Java agent
+        # can receive the request. The Python chat action does not apply it yet.
+        BuiltInAttribute.optional("context_management", dict),
     )
 
     def __init__(
@@ -67,9 +73,13 @@ class ChatRequestEvent(Event):
         model: str,
         messages: List[ChatMessage],
         prompt_args: Dict[str, Any] | None = None,
-        output_schema: OutputSchema | None = None,
-        user_context: dict[str, Any] | None = None,
-        budget: ReActLoopBudget | None = None,
+        output_schema: Annotated[
+            OutputSchema | None, Experimental(since=V1_0_0)
+        ] = None,
+        user_context: Annotated[
+            dict[str, Any] | None, Experimental(since=V1_0_0)
+        ] = None,
+        budget: Annotated[ReActLoopBudget | None, Experimental(since=V1_0_0)] = None,
     ) -> None:
         """Create a ChatRequestEvent."""
         attributes: Dict[str, Any] = {
@@ -111,9 +121,12 @@ class ChatRequestEvent(Event):
             if attributes.get("budget") is not None
             else None,
         )
+        if attributes.get("context_management") is not None:
+            result.set_attr("context_management", attributes["context_management"])
         return result.reconstruct_from(event)
 
     @property
+    @experimental(since=V1_0_0)
     def budget(self) -> ReActLoopBudget | None:
         """Return this request's complete override of loop limits."""
         return self.get_attr("budget")
@@ -135,16 +148,19 @@ class ChatRequestEvent(Event):
         return args if args is not None else {}
 
     @property
+    @experimental(since=V1_0_0)
     def output_schema(self) -> OutputSchema | None:
         """Return the expected output schema, if any."""
         return self.get_attr("output_schema")
 
     @property
+    @experimental(since=V1_0_0)
     def user_context(self) -> dict[str, Any] | None:
         """Return application-defined data to propagate to the response, if set."""
         return self.get_attr("user_context")
 
 
+@stable(since=V1_0_0)
 class ChatResponseError(RuntimeError):
     """A failed chat result, retaining the request ID and textual error."""
 
@@ -154,6 +170,7 @@ class ChatResponseError(RuntimeError):
         self.request_id = request_id
 
 
+@stable(since=V1_0_0)
 class ChatResponseEvent(Event):
     """Event representing a response from chat model.
 
@@ -167,6 +184,10 @@ class ChatResponseEvent(Event):
         The total number of retries across all tool call rounds.
     total_retry_wait_ms : int
         The total time spent waiting during retries, in whole milliseconds.
+    structured_output : Any
+        Parsed final output, separate from the provider response. Omitted when None.
+    routing_metadata : dict[str, Any] | None
+        Routing details stored under ``model_routing``. Omitted when None.
     user_context : dict[str, Any] | None
         Application-defined data from the originating request. Omitted when unset.
     """
@@ -204,7 +225,14 @@ class ChatResponseEvent(Event):
         error: str | None = None,
         retry_count: int = 0,
         total_retry_wait_ms: int = 0,
-        user_context: dict[str, Any] | None = None,
+        user_context: Annotated[
+            dict[str, Any] | None, Experimental(since=V1_0_0)
+        ] = None,
+        *,
+        structured_output: Any = None,
+        routing_metadata: Annotated[
+            dict[str, Any] | None, Experimental(since=V1_0_0)
+        ] = None,
     ) -> None:
         """Create a ChatResponseEvent."""
         if not (
@@ -234,6 +262,13 @@ class ChatResponseEvent(Event):
             self._RETRY_COUNT: retry_count,
             self._TOTAL_RETRY_WAIT_MS: total_retry_wait_ms,
         }
+        if structured_output is not None:
+            attributes[self._STRUCTURED_OUTPUT] = structured_output
+        if routing_metadata is not None:
+            if not isinstance(routing_metadata, dict):
+                msg = "routing_metadata must be a dict"
+                raise TypeError(msg)
+            attributes[self._MODEL_ROUTING] = routing_metadata
         if user_context is not None:
             attributes["user_context"] = copy_user_context(user_context)
         super().__init__(
@@ -248,7 +283,14 @@ class ChatResponseEvent(Event):
         response: ChatResult,
         retry_count: int = 0,
         total_retry_wait_ms: int = 0,
-        user_context: dict[str, Any] | None = None,
+        user_context: Annotated[
+            dict[str, Any] | None, Experimental(since=V1_0_0)
+        ] = None,
+        *,
+        structured_output: Any = None,
+        routing_metadata: Annotated[
+            dict[str, Any] | None, Experimental(since=V1_0_0)
+        ] = None,
     ) -> "ChatResponseEvent":
         """Create a successful terminal response."""
         return cls(
@@ -258,6 +300,8 @@ class ChatResponseEvent(Event):
             retry_count=retry_count,
             total_retry_wait_ms=total_retry_wait_ms,
             user_context=user_context,
+            structured_output=structured_output,
+            routing_metadata=routing_metadata,
         )
 
     @classmethod
@@ -267,7 +311,14 @@ class ChatResponseEvent(Event):
         error: str,
         retry_count: int = 0,
         total_retry_wait_ms: int = 0,
-        user_context: dict[str, Any] | None = None,
+        user_context: Annotated[
+            dict[str, Any] | None, Experimental(since=V1_0_0)
+        ] = None,
+        *,
+        structured_output: Any = None,
+        routing_metadata: Annotated[
+            dict[str, Any] | None, Experimental(since=V1_0_0)
+        ] = None,
     ) -> "ChatResponseEvent":
         """Create a failed terminal response."""
         return cls(
@@ -277,6 +328,8 @@ class ChatResponseEvent(Event):
             retry_count=retry_count,
             total_retry_wait_ms=total_retry_wait_ms,
             user_context=user_context,
+            structured_output=structured_output,
+            routing_metadata=routing_metadata,
         )
 
     @classmethod
@@ -300,12 +353,9 @@ class ChatResponseEvent(Event):
             retry_count=attributes.get(cls._RETRY_COUNT, 0),
             total_retry_wait_ms=attributes.get(cls._TOTAL_RETRY_WAIT_MS, 0),
             user_context=attributes.get("user_context"),
+            structured_output=attributes.get(cls._STRUCTURED_OUTPUT),
+            routing_metadata=attributes.get(cls._MODEL_ROUTING),
         )
-        result.attributes[cls._STRUCTURED_OUTPUT] = event.attributes.get(
-            cls._STRUCTURED_OUTPUT
-        )
-        if cls._MODEL_ROUTING in event.attributes:
-            result.attributes[cls._MODEL_ROUTING] = event.attributes[cls._MODEL_ROUTING]
         return result.reconstruct_from(event)
 
     @property
@@ -325,6 +375,12 @@ class ChatResponseEvent(Event):
     def structured_output(self) -> Any:
         """Parsed final output, separate from the provider response."""
         return self.attributes.get(self._STRUCTURED_OUTPUT)
+
+    @property
+    @experimental(since=V1_0_0)
+    def routing_metadata(self) -> dict[str, Any] | None:
+        """Return routing details, or None when the response carries none."""
+        return self.get_attr(self._MODEL_ROUTING)
 
     @property
     def status(self) -> str:
@@ -360,6 +416,7 @@ class ChatResponseEvent(Event):
         return self.get_attr(self._TOTAL_RETRY_WAIT_MS)
 
     @property
+    @experimental(since=V1_0_0)
     def user_context(self) -> dict[str, Any] | None:
         """Return the originating request's application-defined data, if set."""
         return self.get_attr("user_context")

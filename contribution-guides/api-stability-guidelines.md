@@ -44,20 +44,32 @@ Import `Stable`, `Experimental`, and `Internal` from
 `org.apache.flink.agents.api.annotation`. They support types, methods,
 constructors, and fields. Use Java's standard `Deprecated` separately.
 
+Use fixed release constants from `ApiVersions` for lifecycle versions, for example
+`@Stable(since = ApiVersions.V1_0_0)`. Add constants as new releases are needed;
+never change an existing constant's value or use a moving current-version alias,
+because these versions record API history.
+
+The Java examples below assume the referenced release constants have been added
+to `ApiVersions`.
+
 ```java
-@Stable(since = "1.0.0")
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
+import org.apache.flink.agents.api.annotation.Stable;
+
+@Stable(since = ApiVersions.V1_0_0)
 public interface Example {
     void existingMethod();
 
-    @Experimental(since = "1.1.0")
+    @Experimental(since = ApiVersions.V1_1_0)
     default void newMethod() {}
 
     @Experimental(inProgress = true)
     default void incompleteMethod() {}
 
     /** @deprecated Since 1.2.0. Use existingMethod() instead. */
-    @Stable(since = "1.0.0")
-    @Deprecated(since = "1.2.0")
+    @Stable(since = ApiVersions.V1_0_0)
+    @Deprecated(since = ApiVersions.V1_2_0)
     void oldMethod();
 }
 ```
@@ -70,15 +82,20 @@ Import `stable`, `experimental`, `internal`, and `deprecated` from
 `flink_agents.api.stability`. Use them on classes, functions, and methods.
 For fields, use `typing.Annotated` as described below.
 
+Import fixed version constants from `flink_agents.api.api_versions`. Add constants
+as releases are needed and never change an existing value. The Python examples
+below assume the referenced release constants have been defined.
+
 ```python
+from flink_agents.api.api_versions import V1_0_0, V1_1_0, V1_2_0
 from flink_agents.api.stability import deprecated, experimental, stable
 
-@stable(since="1.0.0")
+@stable(since=V1_0_0)
 class Example:
     def existing_method(self):
         ...
 
-    @experimental(since="1.1.0")
+    @experimental(since=V1_1_0)
     def new_method(self):
         ...
 
@@ -86,8 +103,8 @@ class Example:
     def incomplete_method(self):
         ...
 
-    @deprecated(since="1.2.0")
-    @stable(since="1.0.0")
+    @deprecated(since=V1_2_0)
+    @stable(since=V1_0_0)
     def old_method(self):
         """Use existing_method instead."""
         ...
@@ -99,7 +116,7 @@ For abstract methods, keep `abstractmethod` directly on the function:
 
 ```python
 @classmethod
-@experimental(since="1.1.0")
+@experimental(since=V1_1_0)
 @abstractmethod
 def create(cls):
     ...
@@ -112,19 +129,58 @@ the decorators. The field's value and runtime type remain unchanged.
 
 ```python
 from typing import Annotated
+from flink_agents.api.api_versions import V1_0_0, V1_1_0, V1_2_0
 from flink_agents.api.stability import Deprecated, Experimental, Stable, stable
 
-@stable(since="1.0.0")
+@stable(since=V1_0_0)
 class Names:
     EXISTING: str = "existing"
-    NEW: Annotated[str, Experimental(since="1.1.0")] = "new"
+    NEW: Annotated[str, Experimental(since=V1_1_0)] = "new"
     OLD: Annotated[
-        str, Stable(since="1.0.0"),
-        Deprecated(since="1.2.0"),
+        str, Stable(since=V1_0_0),
+        Deprecated(since=V1_2_0),
     ] = "old"
 ```
 
 `Internal()` and `Experimental(in_progress=True)` work in `Annotated` as well.
+
+Mark a public type alias the same way, next to any existing metadata:
+
+```python
+MediaSource = Annotated[
+    Base64Source | UrlSource,
+    Field(discriminator="type"),
+    Experimental(since=V1_0_0),
+]
+```
+
+The marker classifies the alias itself. The types in a union and the fields that
+use the alias keep their own classifications. Give an alias used only within its
+module a leading underscore instead of a marker.
+
+The [Python typing specification](https://typing.python.org/en/latest/spec/enums.html#defining-members)
+does not allow annotations on enum member assignments. Mark individual enum
+members in a separate block that type checkers skip:
+
+```python
+from typing import TYPE_CHECKING, Annotated
+
+@stable(since=V1_0_0)
+class Color(str, Enum):
+    RED = "red"
+    BLUE = "blue"
+
+    # Keep enum assignments unannotated so type checkers infer their literal values.
+    if not TYPE_CHECKING:
+        BLUE: Annotated[str, Experimental(since=V1_1_0)]
+```
+
+Declare only names that the enum assigns, and give them no value in the block.
+
+Use the same metadata on parameter types when a `Stable` constructor or factory
+accepts an experimental option, for example
+`budget: Annotated[ReActLoopBudget | None, Experimental(since=V1_0_0)] = None`.
+The parameter's explicit classification takes precedence over the callable's.
 
 ## YAML declarations
 
@@ -138,7 +194,7 @@ the field. In Python, use `typing.Annotated` on the field type. When adding an
 option to a published configuration class, explicitly mark it `Experimental`.
 
 ```java
-@Experimental(since = "1.1.0")
+@Experimental(since = ApiVersions.V1_1_0)
 public static final ConfigOption<Integer> MAX_ATTEMPTS =
         ConfigOption.builder("request.max-attempts", Integer.class)
                 .defaultValue(3)
@@ -147,17 +203,21 @@ public static final ConfigOption<Integer> MAX_ATTEMPTS =
 ```
 
 ```python
-MAX_ATTEMPTS: Annotated[ConfigOption[int], Experimental(since="1.1.0")] = ConfigOption(
+MAX_ATTEMPTS: Annotated[ConfigOption[int], Experimental(since=V1_1_0)] = ConfigOption(
     "request.max-attempts",
     int,
     default=3,
-    constraint=NumericRange(minimum=1),
+    constraint=NumericRange.at_least(1),
 )
 ```
 
-Numeric bounds are inclusive. To allow 1 through 5 attempts, use
-`NumericRange.closed(1, 5)` in Java or `NumericRange(minimum=1, maximum=5)`
-in Python. Use `AllowedValues` for a fixed set of choices.
+The factory method determines which bounds are inclusive. To allow 1 through 5
+attempts, use `NumericRange.closed(1, 5)` in either language. For a strictly
+positive floating-point value, use `NumericRange.greaterThan(0.0)` in Java or
+`NumericRange.greater_than(0.0)` in Python. Python also supports direct
+construction, for example `NumericRange(minimum=1)` for an inclusive lower bound.
+
+Use `AllowedValues` for a fixed set of choices.
 
 For a required option, omit the default and use `required()` on the Java
 builder or `required=True` in Python.
@@ -165,13 +225,20 @@ Making an existing option required or narrowing its accepted values can break
 previously valid configurations.
 
 To deprecate a configuration option, record its first deprecated release
-on the field with `@Deprecated(since = "...")` in Java or
-`Deprecated(since="...")` in Python's `Annotated` metadata. Describe the
+on the field with `@Deprecated(since = ApiVersions.V1_2_0)` in Java or
+`Deprecated(since=V1_2_0)` in Python's `Annotated` metadata. Describe the
 migration in the Java field's Javadoc or in a Python attribute docstring
 immediately after the option assignment.
 
-TODO: Add declaration rules and examples for `ResourceOption` once its API is
-finalized.
+Declare built-in Resource initialization parameters with `ResourceOption` on a
+`ResourceConfiguration` subclass. Set its `RESOURCE_NAME` class constant to the
+owning implementation's `ResourceName` constant in that language. Use public
+static final option fields in Java and class attributes in Python. The same
+classification and inheritance rules apply as for framework configuration options.
+
+Construct the configuration from descriptor arguments in Java or constructor
+arguments in Python. Read validated values with `get(option)` when initializing
+the SDK. Keep provider-specific conversions and defaults in the integration.
 
 ## Classification inheritance
 
@@ -188,17 +255,17 @@ For example, suppose `Example` and `existing_method` were published in 1.0.0,
 and `new_method` is added in 1.1.0:
 
 ```python
-@stable(since="1.0.0")
+@stable(since=V1_0_0)
 class Example:
     def existing_method(self):
         ...
 
-    @experimental(since="1.1.0")
+    @experimental(since=V1_1_0)
     def new_method(self):
         ...
 ```
 
-`existing_method` uses the class's `Stable` classification and `since="1.0.0"`.
+`existing_method` uses the class's `Stable` classification and `since=V1_0_0`.
 `new_method` is `Experimental` since 1.1.0; the class's `Stable` marker does not
 make it stable.
 

@@ -17,6 +17,7 @@
 #################################################################################
 import json
 import subprocess
+from functools import cache
 from pathlib import Path
 
 from ollama import Client
@@ -111,30 +112,18 @@ def assert_tool_invoked(invocations: list[dict], name: str, arguments: dict) -> 
     raise AssertionError(message)
 
 
-def pull_model(ollama_model: str) -> Client:
-    """Run ollama pull ollama_model."""
-    try:
-        # prepare ollama server
-        subprocess.run(
-            ["bash", f"{current_dir}/scripts/ollama_pull_model.sh", ollama_model],
-            timeout=120,
-            check=True,
-        )
-        client = Client()
-        models = client.list()
-
-        model_found = False
-        for model in models["models"]:
-            if model.model == ollama_model:
-                model_found = True
-                break
-
-        if not model_found:
-            client = None  # type: ignore
-    except Exception:
-        client = None  # type: ignore
-
-    return client
+@cache
+def require_ollama_model(model: str) -> None:
+    """Prepare the requested model on first use and fail if it is unavailable."""
+    name = model if ":" in model.rsplit("/", 1)[-1] else f"{model}:latest"
+    subprocess.run(
+        ["bash", str(current_dir / "scripts/ollama_pull_model.sh"), name],
+        timeout=120,
+        check=True,
+    )
+    if not any(installed.model == name for installed in Client().list().models):
+        msg = f"Model {name} is missing after pull"
+        raise RuntimeError(msg)
 
 
 def check_result(*, result_dir: Path, ground_truth_dir: Path) -> None:

@@ -21,6 +21,8 @@ package org.apache.flink.agents.api.event;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
 
 import java.util.List;
 import java.util.Map;
@@ -31,6 +33,7 @@ import java.util.UUID;
  * events, {@code value} maps each memory set to a map from query string to ordered hit list; {@link
  * #getResults()} exposes that shape.
  */
+@Experimental(since = ApiVersions.V1_0_0)
 public class LongTermSearchEvent extends MemoryEvent {
 
     public static final String EVENT_TYPE = "_long_term_search_event";

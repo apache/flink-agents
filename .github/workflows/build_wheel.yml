@@ -117,7 +117,7 @@ jobs:
       - name: Build flink-agents
         run: bash tools/build.sh
       - name: Run e2e tests
-        run: bash tools/e2e.sh
+        run: bash tools/e2e.sh --skip-build
 
   build_python_wheels:
     name: "Build Python Wheels"

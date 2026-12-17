@@ -20,6 +20,7 @@ from unittest.mock import Mock
 
 from flink_agents.api.events.event import Event
 from flink_agents.api.memory_reference import MemoryRef
+from flink_agents.api.runner_context import RunnerContext
 from flink_agents.runtime.flink_runner_context import FlinkRunnerContext
 
 
@@ -35,12 +36,10 @@ def test_action_config_follows_resource_scope_across_task_switches() -> None:
     child_plan.get_action_config.return_value = {"model": "child"}
     child_plan.get_action_config_value.return_value = "child"
     ctx._FlinkRunnerContext__agent_plan = root_plan
-    ctx._FlinkRunnerContext__scoped_resource_caches = {
-        "child-json": (child_plan, Mock())
-    }
+    ctx._FlinkRunnerContext__scoped_resource_caches = {"child#1": (child_plan, Mock())}
 
-    for scope, expected in [(None, "root"), ("child-json", "child"), (None, "root")]:
-        java_context.getActiveScopePlanJson.return_value = scope
+    for scope, expected in [(None, "root"), ("child#1", "child"), (None, "root")]:
+        java_context.getActiveScopeName.return_value = scope
         assert ctx.action_config == {"model": expected}
         assert ctx.get_action_config_value("model") == expected
 
@@ -145,3 +144,210 @@ def test_subgraph_future_decodes_internal_payload():
     finally:
         _close_runner_context(ctx)
         RuntimeContext.instances.remove(ctx)
+
+
+class _FakeEmbeddingResult:
+    def __init__(self, embeddings: list[list[float]]) -> None:
+        self._embeddings = embeddings
+
+    def getEmbeddings(self) -> list[list[float]]:
+        return self._embeddings
+
+    def getTokenUsage(self) -> None:
+        return None
+
+
+class _FakeJavaEmbeddingConnection:
+    def __init__(self, vector: list[float]) -> None:
+        self._vector = vector
+        self.metric_group: Any = None
+
+    def setMetricGroup(self, metric_group: Any) -> None:
+        self.metric_group = metric_group
+
+    def embed(self, text: str, kwargs: dict[str, Any]) -> _FakeEmbeddingResult:
+        return _FakeEmbeddingResult([self._vector])
+
+
+class _ScopedJavaAdapter:
+    def __init__(self, resources: dict[tuple[str, str], Any]) -> None:
+        self._resources = resources
+
+    def getResource(self, name: str, type_value: str) -> Any:
+        key = (name, type_value)
+        if key not in self._resources:
+            msg = f"Resource not found: {name} of type {type_value}"
+            raise KeyError(msg)
+        return self._resources[key]
+
+
+class _ScopedJavaRunnerContext:
+    def __init__(self) -> None:
+        self.active_scope: str | None = None
+
+    def checkMailboxThread(self) -> None:
+        pass
+
+    def getActionMetricGroup(self) -> None:
+        return None
+
+    def getActionName(self) -> str:
+        return "child_action"
+
+    def getActiveScopeName(self) -> str | None:
+        return self.active_scope
+
+
+def _java_embedding_conn_provider(name: str) -> Any:
+    from flink_agents.api.resource import JavaResourceDescriptor, ResourceType
+    from flink_agents.plan.resource_provider import JavaResourceProvider
+
+    return JavaResourceProvider.get(
+        name,
+        JavaResourceDescriptor(clazz="org.apache.flink.agents.TestConn"),
+        ResourceType.EMBEDDING_MODEL_CONNECTION,
+    )
+
+
+def test_subagent_java_resource_resolution_overrides_and_inherits() -> None:
+    """Child actions resolve child-only and overridden Java resources, plus root ones."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from flink_agents.api.resource import ResourceType
+    from flink_agents.plan.actions.action import Action
+    from flink_agents.plan.agent_plan import AgentPlan
+    from flink_agents.plan.configuration import AgentConfiguration
+    from flink_agents.plan.function import PythonFunction
+    from flink_agents.runtime.flink_runner_context import (
+        eager_materialize,
+        initialize_resource_scope,
+    )
+
+    root_conn = _FakeJavaEmbeddingConnection([1.0])
+    root_shared = _FakeJavaEmbeddingConnection([3.0])
+    child_conn = _FakeJavaEmbeddingConnection([2.0])
+    child_only = _FakeJavaEmbeddingConnection([4.0])
+    kind = ResourceType.EMBEDDING_MODEL_CONNECTION
+
+    root_plan = AgentPlan(
+        actions={},
+        resource_providers={
+            kind: {
+                "conn": _java_embedding_conn_provider("conn"),
+                "shared": _java_embedding_conn_provider("shared"),
+            }
+        },
+        agent_name="root",
+        config=AgentConfiguration(),
+    )
+    child_plan = AgentPlan(
+        actions={
+            "child_action": Action(
+                name="child_action",
+                exec=PythonFunction(module=__name__, qualname="_noop_child_action"),
+                trigger_conditions=["flink_agents.api.events.event.InputEvent"],
+                config={"scope": "child"},
+            )
+        },
+        resource_providers={
+            kind: {
+                "conn": _java_embedding_conn_provider("conn"),
+                "child_only": _java_embedding_conn_provider("child_only"),
+            }
+        },
+        agent_name="child",
+        config=AgentConfiguration(),
+    )
+    child_json = child_plan.model_dump_json()
+
+    root_adapter = _ScopedJavaAdapter(
+        {("conn", kind.value): root_conn, ("shared", kind.value): root_shared}
+    )
+    child_adapter = _ScopedJavaAdapter(
+        {
+            ("conn", kind.value): child_conn,
+            ("child_only", kind.value): child_only,
+            ("shared", kind.value): root_shared,
+        }
+    )
+    j_ctx = _ScopedJavaRunnerContext()
+    executor = ThreadPoolExecutor(max_workers=1)
+    ctx = FlinkRunnerContext(j_ctx, root_plan.model_dump_json(), executor, root_adapter)
+    try:
+        initialize_resource_scope(ctx, "child#1", child_json, child_adapter)
+        assert eager_materialize(ctx, kind.value, "child#1") == {}
+
+        j_ctx.active_scope = "child#1"
+        assert ctx.action_config == {"scope": "child"}
+        assert ctx.has_resource("child_only", kind) is True
+        assert ctx.get_resource("child_only", kind).embed("hello").embeddings == [[4.0]]
+        assert ctx.get_resource("conn", kind).embed("hello").embeddings == [[2.0]]
+        assert ctx.get_resource("shared", kind).embed("hello").embeddings == [[3.0]]
+
+        j_ctx.active_scope = None
+        assert ctx.get_resource("conn", kind).embed("hello").embeddings == [[1.0]]
+        assert ctx.has_resource("child_only", kind) is False
+    finally:
+        ctx.close()
+        executor.shutdown(wait=True)
+
+
+def _noop_child_action(event: Event, ctx: RunnerContext) -> None:
+    pass
+
+
+def test_identical_child_plans_in_distinct_scopes_keep_separate_java_adapters() -> None:
+    """Two scopes sharing one serialized plan bind independent Java adapters by scope key."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    import pytest
+
+    from flink_agents.api.resource import ResourceType
+    from flink_agents.plan.agent_plan import AgentPlan
+    from flink_agents.plan.configuration import AgentConfiguration
+    from flink_agents.runtime.flink_runner_context import initialize_resource_scope
+
+    kind = ResourceType.EMBEDDING_MODEL_CONNECTION
+    root_plan = AgentPlan(
+        actions={}, resource_providers={}, config=AgentConfiguration()
+    )
+    child_plan = AgentPlan(
+        actions={},
+        resource_providers={kind: {"conn": _java_embedding_conn_provider("conn")}},
+        agent_name="shared_child",
+        config=AgentConfiguration(),
+    )
+    child_json = child_plan.model_dump_json()
+
+    root_adapter = _ScopedJavaAdapter(
+        {("conn", kind.value): _FakeJavaEmbeddingConnection([1.0])}
+    )
+    first_adapter = _ScopedJavaAdapter(
+        {("conn", kind.value): _FakeJavaEmbeddingConnection([10.0])}
+    )
+    second_adapter = _ScopedJavaAdapter(
+        {("conn", kind.value): _FakeJavaEmbeddingConnection([20.0])}
+    )
+    j_ctx = _ScopedJavaRunnerContext()
+    executor = ThreadPoolExecutor(max_workers=1)
+    ctx = FlinkRunnerContext(j_ctx, root_plan.model_dump_json(), executor, root_adapter)
+    try:
+        initialize_resource_scope(ctx, "first#1", child_json, first_adapter)
+        initialize_resource_scope(ctx, "second#2", child_json, second_adapter)
+
+        j_ctx.active_scope = "first#1"
+        assert ctx.get_resource("conn", kind).embed("hello").embeddings == [[10.0]]
+
+        j_ctx.active_scope = "second#2"
+        assert ctx.get_resource("conn", kind).embed("hello").embeddings == [[20.0]]
+
+        j_ctx.active_scope = None
+        with pytest.raises(KeyError):
+            ctx.get_resource("conn", kind)
+
+        j_ctx.active_scope = "missing#99"
+        with pytest.raises(KeyError, match="missing#99"):
+            ctx.has_resource("conn", kind)
+    finally:
+        ctx.close()
+        executor.shutdown(wait=True)

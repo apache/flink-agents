@@ -61,14 +61,13 @@ class PythonMCPResourceDiscoveryTest {
         try (ResourceCache parent = new ResourceCache(Map.of());
                 ResourceCache child =
                         new ResourceCache(
-                                providers,
-                                getClass().getClassLoader(),
-                                parent,
-                                "child-plan-json")) {
+                                providers, getClass().getClassLoader(), parent, "child-scope")) {
             parent.setPythonActionExecutor(executor);
             parent.setPythonResourceAdapter(adapter);
-            child.discoverMCPResources();
-            verify(executor).initializeMCPScope("child-plan-json");
+            child.initializeResourceScope("child-plan-json");
+            verify(executor)
+                    .initializeResourceScope(
+                            "child-scope", "child-plan-json", child.getResourceContext());
             assertThat(child.getResource("lookup", TOOL)).isSameAs(tool);
             assertThat(child.getResource("ask", PROMPT)).isSameAs(prompt);
         }

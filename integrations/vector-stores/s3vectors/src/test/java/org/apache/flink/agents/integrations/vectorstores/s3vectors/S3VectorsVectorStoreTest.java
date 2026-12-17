@@ -18,9 +18,7 @@
 
 package org.apache.flink.agents.integrations.vectorstores.s3vectors;
 
-import org.apache.flink.agents.api.chat.messages.TextBlock;
-import org.apache.flink.agents.api.embedding.model.BaseEmbeddingModelSetup;
-import org.apache.flink.agents.api.embedding.model.EmbeddingResult;
+import org.apache.flink.agents.api.embedding.model.TestingEmbeddingModelSetup;
 import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
@@ -33,7 +31,13 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.Mockito;
+import software.amazon.awssdk.services.s3vectors.S3VectorsClient;
+import software.amazon.awssdk.services.s3vectors.S3VectorsClientBuilder;
+import software.amazon.awssdk.services.s3vectors.model.QueryOutputVector;
+import software.amazon.awssdk.services.s3vectors.model.QueryVectorsResponse;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -41,6 +45,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.within;
 
 /**
  * Tests for {@link S3VectorsVectorStore}.
@@ -66,19 +71,62 @@ public class S3VectorsVectorStoreTest {
         assertThat(store).isInstanceOf(BaseVectorStore.class);
     }
 
-    @Test
-    @DisplayName("getStoreKwargs returns bucket and index")
-    void testStoreKwargs() {
+    private static S3VectorsVectorStore createStore() {
         ResourceDescriptor desc =
                 ResourceDescriptor.Builder.newBuilder(S3VectorsVectorStore.class.getName())
                         .addInitialArgument("embedding_model", "emb")
                         .addInitialArgument("vector_bucket", "test-bucket")
                         .addInitialArgument("vector_index", "test-index")
                         .build();
-        S3VectorsVectorStore store = new S3VectorsVectorStore(desc, NOOP);
-        Map<String, Object> kwargs = store.getStoreKwargs();
+        return new S3VectorsVectorStore(desc, NOOP);
+    }
+
+    @Test
+    @DisplayName("getStoreKwargs returns bucket and index")
+    void testStoreKwargs() {
+        Map<String, Object> kwargs = createStore().getStoreKwargs();
         assertThat(kwargs).containsEntry("vector_bucket", "test-bucket");
         assertThat(kwargs).containsEntry("vector_index", "test-index");
+    }
+
+    @Test
+    void testEmptyAndNullIds() throws Exception {
+        S3VectorsClient client = Mockito.mock(S3VectorsClient.class);
+        S3VectorsClientBuilder builder =
+                Mockito.mock(S3VectorsClientBuilder.class, Mockito.RETURNS_SELF);
+        Mockito.when(builder.build()).thenReturn(client);
+        try (var factory = Mockito.mockStatic(S3VectorsClient.class)) {
+            factory.when(S3VectorsClient::builder).thenReturn(builder);
+            S3VectorsVectorStore store = createStore();
+            Map<String, Object> filters = Map.of("src", "web");
+
+            assertThat(store.getByIds(List.of())).isEmpty();
+            assertThat(store.get(List.of(), "docs", filters, 1, Map.of())).isEmpty();
+            store.deleteByIds(List.of());
+            store.delete(List.of(), "docs", filters, Map.of());
+
+            Assertions.assertThrows(
+                    UnsupportedOperationException.class, () -> store.getByFilters(filters));
+            Assertions.assertThrows(
+                    UnsupportedOperationException.class, () -> store.deleteByFilters(filters));
+            Mockito.verifyNoInteractions(client);
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"cosine, 0.5", "euclidean, 0.6666667", "unknown,", ","})
+    void testScoresUseQueryResponseMetric(String metric, Float expectedScore) {
+        QueryVectorsResponse response =
+                QueryVectorsResponse.builder()
+                        .distanceMetric(metric)
+                        .vectors(
+                                QueryOutputVector.builder().key("scored").distance(0.5f).build(),
+                                QueryOutputVector.builder().key("unscored").build())
+                        .build();
+
+        assertThat(S3VectorsVectorStore.documentsFromQueryResponse(response))
+                .extracting(Document::getScore)
+                .containsExactly(expectedScore, null);
     }
 
     // --- Integration tests (require real S3 Vectors bucket) ---
@@ -86,24 +134,10 @@ public class S3VectorsVectorStoreTest {
     private static BaseVectorStore store;
 
     private static Resource getResource(String name, ResourceType type) {
-        BaseEmbeddingModelSetup emb = Mockito.mock(BaseEmbeddingModelSetup.class);
-        Mockito.when(emb.embed("Test document one"))
-                .thenReturn(
-                        new EmbeddingResult<>(new float[] {0.1f, 0.2f, 0.3f, 0.4f, 0.5f}, null));
-        Mockito.when(emb.embed("Test document two"))
-                .thenReturn(
-                        new EmbeddingResult<>(new float[] {0.5f, 0.4f, 0.3f, 0.2f, 0.1f}, null));
-        Mockito.when(emb.embed(Mockito.anyList()))
-                .thenAnswer(
-                        inv -> {
-                            List<TextBlock> texts = inv.getArgument(0);
-                            List<float[]> result = new ArrayList<>();
-                            for (TextBlock t : texts) {
-                                result.add(emb.embed(t.getText()).getEmbeddings());
-                            }
-                            return new EmbeddingResult<>(result, null);
-                        });
-        return emb;
+        return new TestingEmbeddingModelSetup(
+                Map.of(
+                        "Test document one", new float[] {0.1f, 0.2f, 0.3f, 0.4f, 0.5f},
+                        "Test document two", new float[] {0.5f, 0.4f, 0.3f, 0.2f, 0.1f}));
     }
 
     @BeforeAll
@@ -199,22 +233,22 @@ public class S3VectorsVectorStoreTest {
     @EnabledIfEnvironmentVariable(named = "S3V_BUCKET", matches = ".+")
     @DisplayName("queryEmbedding populates Document.score; get leaves it null")
     void testQueryEmbeddingPopulatesScore() throws Exception {
-        store.add(
-                List.of(new Document("Test document one", Map.of("src", "test"), "s3v-score")),
+        float[] query = {0.1f, 0.2f, 0.3f, 0.4f, 0.5f};
+        store.addEmbedding(
+                List.of(
+                        new Document(
+                                "Test document one",
+                                Map.of("src", "score-test"),
+                                "s3v-score",
+                                query)),
                 null,
                 Collections.emptyMap());
 
         List<Document> hits =
                 store.queryEmbedding(
-                        new float[] {0.1f, 0.2f, 0.3f, 0.4f, 0.5f},
-                        5,
-                        null,
-                        null,
-                        Collections.emptyMap());
-        Assertions.assertFalse(hits.isEmpty());
-        Assertions.assertTrue(
-                hits.stream().allMatch(d -> d.getScore() != null),
-                "Every KNN hit should carry the S3 Vectors distance as Document.score");
+                        query, 5, null, Map.of("src", "score-test"), Collections.emptyMap());
+        assertThat(hits).extracting(Document::getId).containsExactly("s3v-score");
+        assertThat(hits.get(0).getScore()).isCloseTo(1.0f, within(1e-5f));
 
         // GetVectors carries no relevance score.
         List<Document> byId =

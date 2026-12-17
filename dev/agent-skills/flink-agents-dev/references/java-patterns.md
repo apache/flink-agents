@@ -149,10 +149,10 @@ pseudocode; resolve each value after the Resource interview:
 
 ```java
 ReActAgent agent =
-        new ReActAgent(
-                configuredChatModelDescriptor,
-                confirmedPromptOrNull,
-                confirmedOutputClassOrNull);
+        ReActAgent.builder(configuredChatModelDescriptor)
+                .prompt(confirmedPromptOrNull)
+                .outputSchema(confirmedOutputClassOrNull)
+                .build();
 ```
 
 Build `configuredChatModelDescriptor` after the user selects its implementation.

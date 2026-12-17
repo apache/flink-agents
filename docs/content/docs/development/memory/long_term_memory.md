@@ -321,6 +321,8 @@ for (MemorySetItem item : items) {
 
 ### Semantic Search
 
+With `threshold`, search keeps hits with `score >= threshold` and fails if any hit lacks a score.
+
 {{< tabs "Semantic Search" >}}
 
 {{< tab "Python" >}}

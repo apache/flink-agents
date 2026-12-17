@@ -123,6 +123,7 @@ def get_python_resource_name_map(python_path: Path) -> dict:
             "ChatModel",
             "DecisionModel",
             "EmbeddingModel",
+            "Tool",
             "VectorStore",
             "ModelRouter",
             "MediaModel",
@@ -235,6 +236,14 @@ def check_consistency(java_map: dict, python_map: dict) -> tuple[list[str], list
         python_java_impls = python_map.get((resource_type, "Java"), {})
         java_python_impls = java_map.get((resource_type, "Python"), {})
         python_impls = python_map.get((resource_type, "Python"), {})
+
+        if resource_type == "Tool":
+            # Built-in tool placeholders are shared by both languages.
+            if java_impls != python_impls:
+                errors.append(
+                    f"Tool placeholders differ: Java={java_impls!r}, Python={python_impls!r}"
+                )
+            continue
 
         for name, value in java_impls.items():
             if name in python_java_impls:

@@ -5,24 +5,25 @@ agents:
     chat_model_connections:
       - name: ollama_connection
         clazz: ollama
-        request_timeout: 240.0
+        host: http://localhost:11434
+        timeout: 240.0
 
     chat_model_setups:
-      - name: math_chat_model
+      - name: inventory_chat_model
         clazz: ollama
         connection: ollama_connection
-        model: qwen3:1.7b
-        tools: [add]
-        extract_reasoning: true
-      - name: creative_chat_model
+        model: qwen3.5:2b
+        tools: [get_stock]
+        think: false
+      - name: plain_chat_model
         clazz: ollama
         connection: ollama_connection
-        model: qwen3:1.7b
-        extract_reasoning: true
+        model: qwen3.5:2b
+        think: false
 
     tools:
-      - name: add
-        function: flink_agents.e2e_tests.e2e_tests_integration.yaml_test_actions:add
+      - name: get_stock
+        function: flink_agents.e2e_tests.e2e_tests_integration.react_agent_tools:get_stock
     actions:
       - name: process_input
         function: flink_agents.e2e_tests.e2e_tests_integration.yaml_test_actions:process_input

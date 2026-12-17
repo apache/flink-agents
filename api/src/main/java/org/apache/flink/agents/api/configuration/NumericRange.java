@@ -22,16 +22,27 @@ import javax.annotation.Nullable;
 import java.util.Objects;
 import java.util.Set;
 
-/** Inclusive bounds for Integer, Long, Float, or Double options. Either endpoint may be omitted. */
+/**
+ * Bounds for Integer, Long, Float, or Double options. The factory method determines which bounds
+ * are inclusive.
+ */
 public final class NumericRange<T extends Number> extends ValueConstraint<T> {
     private static final Set<Class<? extends Number>> SUPPORTED_BOUND_TYPES =
             Set.of(Integer.class, Long.class, Float.class, Double.class);
 
     @Nullable private final T minimum;
     @Nullable private final T maximum;
+    private final boolean minimumInclusive;
+    private final boolean maximumInclusive;
     private final Class<?> boundType;
 
-    private NumericRange(@Nullable T minimum, @Nullable T maximum) {
+    private NumericRange(
+            @Nullable T minimum,
+            @Nullable T maximum,
+            boolean minimumInclusive,
+            boolean maximumInclusive) {
+        this.minimumInclusive = minimumInclusive;
+        this.maximumInclusive = maximumInclusive;
         this.minimum = minimum;
         this.maximum = maximum;
         boundType = (minimum != null ? minimum : Objects.requireNonNull(maximum)).getClass();
@@ -47,21 +58,59 @@ public final class NumericRange<T extends Number> extends ValueConstraint<T> {
         if (maximum != null) {
             checkFinite("maximum", maximum);
         }
-        if (minimum != null && maximum != null && lessThan(maximum, minimum)) {
-            throw new IllegalArgumentException("minimum exceeds maximum");
+        if (minimum != null && maximum != null) {
+            int order = compare(minimum, maximum);
+            if (order > 0) {
+                throw new IllegalArgumentException("minimum exceeds maximum");
+            }
+            if (order == 0 && (!minimumInclusive || !maximumInclusive)) {
+                throw new IllegalArgumentException("Equal bounds must both be inclusive");
+            }
         }
     }
 
+    /** Returns the range {@code x >= minimum}. */
     public static <T extends Number> NumericRange<T> atLeast(T minimum) {
-        return new NumericRange<>(Objects.requireNonNull(minimum), null);
+        return new NumericRange<>(Objects.requireNonNull(minimum), null, true, true);
     }
 
+    /** Returns the range {@code x > minimum}. */
+    public static <T extends Number> NumericRange<T> greaterThan(T minimum) {
+        return new NumericRange<>(Objects.requireNonNull(minimum), null, false, true);
+    }
+
+    /** Returns the range {@code x <= maximum}. */
     public static <T extends Number> NumericRange<T> atMost(T maximum) {
-        return new NumericRange<>(null, Objects.requireNonNull(maximum));
+        return new NumericRange<>(null, Objects.requireNonNull(maximum), true, true);
     }
 
+    /** Returns the range {@code x < maximum}. */
+    public static <T extends Number> NumericRange<T> lessThan(T maximum) {
+        return new NumericRange<>(null, Objects.requireNonNull(maximum), true, false);
+    }
+
+    /** Returns the range {@code minimum <= x <= maximum}. */
     public static <T extends Number> NumericRange<T> closed(T minimum, T maximum) {
-        return new NumericRange<>(Objects.requireNonNull(minimum), Objects.requireNonNull(maximum));
+        return new NumericRange<>(
+                Objects.requireNonNull(minimum), Objects.requireNonNull(maximum), true, true);
+    }
+
+    /** Returns the range {@code minimum < x < maximum}. */
+    public static <T extends Number> NumericRange<T> open(T minimum, T maximum) {
+        return new NumericRange<>(
+                Objects.requireNonNull(minimum), Objects.requireNonNull(maximum), false, false);
+    }
+
+    /** Returns the range {@code minimum <= x < maximum}. */
+    public static <T extends Number> NumericRange<T> closedOpen(T minimum, T maximum) {
+        return new NumericRange<>(
+                Objects.requireNonNull(minimum), Objects.requireNonNull(maximum), true, false);
+    }
+
+    /** Returns the range {@code minimum < x <= maximum}. */
+    public static <T extends Number> NumericRange<T> openClosed(T minimum, T maximum) {
+        return new NumericRange<>(
+                Objects.requireNonNull(minimum), Objects.requireNonNull(maximum), false, true);
     }
 
     @Nullable
@@ -69,9 +118,17 @@ public final class NumericRange<T extends Number> extends ValueConstraint<T> {
         return minimum;
     }
 
+    public boolean isMinimumInclusive() {
+        return minimumInclusive;
+    }
+
     @Nullable
     public T getMaximum() {
         return maximum;
+    }
+
+    public boolean isMaximumInclusive() {
+        return maximumInclusive;
     }
 
     @Override
@@ -84,19 +141,36 @@ public final class NumericRange<T extends Number> extends ValueConstraint<T> {
     @Override
     void validate(String key, T value) {
         checkFinite(key, value);
-        if (minimum != null && lessThan(value, minimum)) {
-            throw new IllegalArgumentException(key + ": value is below minimum " + minimum);
+        if (minimum != null) {
+            int order = compare(value, minimum);
+            if (order < 0) {
+                throw new IllegalArgumentException(key + ": value is below minimum " + minimum);
+            }
+            if (order == 0 && !minimumInclusive) {
+                throw new IllegalArgumentException(
+                        key + ": value equals excluded minimum " + minimum);
+            }
         }
-        if (maximum != null && lessThan(maximum, value)) {
-            throw new IllegalArgumentException(key + ": value is above maximum " + maximum);
+        if (maximum != null) {
+            int order = compare(value, maximum);
+            if (order > 0) {
+                throw new IllegalArgumentException(key + ": value is above maximum " + maximum);
+            }
+            if (order == 0 && !maximumInclusive) {
+                throw new IllegalArgumentException(
+                        key + ": value equals excluded maximum " + maximum);
+            }
         }
     }
 
-    private boolean lessThan(T left, T right) {
+    private int compare(T left, T right) {
         if (boundType == Integer.class || boundType == Long.class) {
-            return left.longValue() < right.longValue();
+            return Long.compare(left.longValue(), right.longValue());
         }
-        return left.doubleValue() < right.doubleValue();
+        double leftValue = left.doubleValue();
+        double rightValue = right.doubleValue();
+        // Both signed zeros denote the same interval endpoint.
+        return leftValue == rightValue ? 0 : Double.compare(leftValue, rightValue);
     }
 
     private static void checkFinite(String label, Number value) {

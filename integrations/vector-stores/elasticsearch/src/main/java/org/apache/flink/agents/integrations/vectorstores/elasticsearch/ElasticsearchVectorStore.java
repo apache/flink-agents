@@ -336,8 +336,9 @@ public class ElasticsearchVectorStore extends BaseVectorStore
     /**
      * Retrieve documents from the vector store.
      *
-     * <p>When {@code ids} is non-empty, documents are retrieved directly by ID and the filter,
-     * limit, offset, and {@code filter_query} arguments are not applied.
+     * <p>When {@code ids} is non-null, documents are retrieved directly by ID and the filter,
+     * limit, offset, and {@code filter_query} arguments are not applied. An empty ID list returns
+     * no documents.
      *
      * <p>Otherwise, {@code filters} provides equality-only matching against document metadata. Each
      * entry is translated to an Elasticsearch {@code term} query on {@code
@@ -371,9 +372,12 @@ public class ElasticsearchVectorStore extends BaseVectorStore
             @Nullable Integer limit,
             Map<String, Object> extraArgs)
             throws IOException {
+        if (ids != null && ids.isEmpty()) {
+            return List.of();
+        }
         String index = collection == null ? this.index : collection;
 
-        if (ids != null && !ids.isEmpty()) {
+        if (ids != null) {
             // Get specific documents by IDs
             return getDocumentsByIds(index, ids);
         } else {
@@ -389,8 +393,8 @@ public class ElasticsearchVectorStore extends BaseVectorStore
     /**
      * Delete documents from the vector store.
      *
-     * <p>When {@code ids} is non-empty, documents are deleted directly by ID and {@code filters}
-     * and {@code filter_query} are not applied.
+     * <p>When {@code ids} is non-null, documents are deleted directly by ID and {@code filters} and
+     * {@code filter_query} are not applied. An empty ID list deletes nothing.
      *
      * <p>Otherwise, {@code filters} provides equality-only matching against document metadata. Each
      * entry is translated to an Elasticsearch {@code term} query on {@code
@@ -413,9 +417,12 @@ public class ElasticsearchVectorStore extends BaseVectorStore
             @Nullable Map<String, Object> filters,
             Map<String, Object> extraArgs)
             throws IOException {
+        if (ids != null && ids.isEmpty()) {
+            return;
+        }
         String index = collection == null ? this.index : collection;
 
-        if (ids != null && !ids.isEmpty()) {
+        if (ids != null) {
             // Delete specific documents by IDs
             deleteDocumentsByIds(index, ids);
         } else {
@@ -492,12 +499,11 @@ public class ElasticsearchVectorStore extends BaseVectorStore
         SearchResponse<Map<String, Object>> searchResponse =
                 (SearchResponse) this.client.search(builder.build(), Map.class);
 
-        final long total = searchResponse.hits().total().value();
-        if (total == 0) {
-            return Collections.emptyList();
+        List<Document> documents = new ArrayList<>();
+        for (Hit<Map<String, Object>> hit : searchResponse.hits().hits()) {
+            documents.add(getDocument(hit.id(), hit.source(), null));
         }
-
-        return getDocuments((int) total, searchResponse);
+        return documents;
     }
 
     /**
@@ -653,12 +659,11 @@ public class ElasticsearchVectorStore extends BaseVectorStore
             final SearchResponse<Map<String, Object>> searchResponse =
                     (SearchResponse) this.client.search(builder.build(), Map.class);
 
-            final long total = searchResponse.hits().total().value();
-            if (0 == total) {
-                return Collections.emptyList();
+            List<Document> documents = new ArrayList<>();
+            for (Hit<Map<String, Object>> hit : searchResponse.hits().hits()) {
+                documents.add(getDocument(hit.id(), hit.source(), hit.score()));
             }
-
-            return getDocuments((int) total, searchResponse);
+            return documents;
         } catch (IOException e) {
             throw new RuntimeException("Error performing KNN search", e);
         }
@@ -739,29 +744,8 @@ public class ElasticsearchVectorStore extends BaseVectorStore
         return documentIds;
     }
 
-    /**
-     * Converts Elasticsearch hits into {@link Document} instances with metadata.
-     *
-     * @param total total number of hits reported by Elasticsearch
-     * @param searchResponse the search response containing hits
-     * @return list of {@code Document} objects constructed from hits
-     */
-    private List<Document> getDocuments(
-            int total, SearchResponse<Map<String, Object>> searchResponse)
-            throws JsonProcessingException {
-        final List<Document> documents = new ArrayList<>(total);
-        for (Hit<Map<String, Object>> hit : searchResponse.hits().hits()) {
-            // hit.score() is a Double — null for plain get-all responses, populated for
-            // KNN / scored search; mirror that null-ness on Document.score.
-            Double score = hit.score();
-            documents.add(
-                    getDocument(hit.id(), hit.source(), score == null ? null : score.floatValue()));
-        }
-        return documents;
-    }
-
     @SuppressWarnings("unchecked")
-    private Document getDocument(String id, Map<String, Object> source, @Nullable Float score)
+    private Document getDocument(String id, Map<String, Object> source, @Nullable Double score)
             throws JsonProcessingException {
         Map<String, Object> metadata = new HashMap<>();
         String content = "";
@@ -783,7 +767,7 @@ public class ElasticsearchVectorStore extends BaseVectorStore
                 content = mapper.writeValueAsString(source);
             }
         }
-        return new Document(content, metadata, id, null, score);
+        return new Document(content, metadata, id, null, score == null ? null : score.floatValue());
     }
 
     @Override

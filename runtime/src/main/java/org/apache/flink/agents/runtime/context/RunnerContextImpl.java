@@ -25,6 +25,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.Event;
 import org.apache.flink.agents.api.OutputEvent;
 import org.apache.flink.agents.api.agents.AgentExecutionOptions;
+import org.apache.flink.agents.api.chat.messages.ChatResult;
 import org.apache.flink.agents.api.configuration.DurationUtils;
 import org.apache.flink.agents.api.configuration.ReadableConfiguration;
 import org.apache.flink.agents.api.context.AsyncFuture;
@@ -488,6 +489,12 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
         if (ltm != null) {
             ltm.switchContext(contextKey, observationId, observationSuppressed);
         }
+    }
+
+    /** Direct Java chat calls require the Java-specific runner context. */
+    @Override
+    public DurableFuture<ChatResult> chat(ChatRequestEvent request) {
+        throw new UnsupportedOperationException("Chat calls require an event-backed runtime");
     }
 
     @Override
@@ -1054,21 +1061,17 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
     }
 
     /**
-     * JSON of the child plan in effect while inside a sub-agent call, or {@code null} for a
-     * top-level action. Cross-language (Python) entry point invoked over pemja: the Python side
-     * resolves resources against this plan so a child agent sees its own resources (including any
-     * nested sub-agents) rather than the root plan's.
-     *
-     * <p>Returns the setup's cached child plan JSON — the same string the operator handed the child
-     * resource cache for eager materialization — so the eager and lazy paths key one Python scope
-     * cache and a Python-owned resource of the scope is built exactly once.
+     * Unique name of the sub-agent resource scope in effect while inside a sub-agent call, or
+     * {@code null} for a top-level action. Cross-language (Python) entry point invoked over pemja:
+     * the Python side resolves resources and action config from the scope initialized when the
+     * child cache was created.
      */
     @Nullable
-    public String getActiveScopePlanJson() {
+    public String getActiveScopeName() {
         if (resourceScope == null) {
             return null;
         }
-        return resourceScope.getPlanJson();
+        return resourceScope.getScopeName();
     }
 
     @Override
@@ -2054,17 +2057,14 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
 
         private final AgentPlan childPlan;
         private final ResourceCache childResourceCache;
-        private final String planJson;
         private final BuiltInMetrics builtInMetrics;
 
         public ResourceScope(
                 FlinkAgentsMetricGroupImpl agentMetricGroup,
                 AgentPlan childPlan,
-                ResourceCache childResourceCache,
-                String planJson) {
+                ResourceCache childResourceCache) {
             this.childPlan = childPlan;
             this.childResourceCache = childResourceCache;
-            this.planJson = planJson;
             this.builtInMetrics =
                     new BuiltInMetrics(
                             agentMetricGroup,
@@ -2081,8 +2081,9 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
             return childResourceCache;
         }
 
-        public String getPlanJson() {
-            return planJson;
+        @Nullable
+        public String getScopeName() {
+            return childResourceCache.getScope();
         }
 
         public BuiltInMetrics getBuiltInMetrics() {

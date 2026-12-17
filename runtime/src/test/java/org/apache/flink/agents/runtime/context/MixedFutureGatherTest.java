@@ -824,7 +824,7 @@ class MixedFutureGatherTest {
             return new SubgraphFuture<>(
                     runner,
                     () -> ChatSubgraphDefinition.invocationFor(runner),
-                    new ChatRequestEvent("model", List.of(), null),
+                    new ChatRequestEvent("model", List.of()),
                     value -> value);
         }
 
@@ -886,7 +886,9 @@ class MixedFutureGatherTest {
                     invocation.dispatch(
                             failedChat
                                     ? ChatResponseEvent.failed(
-                                            UUID.randomUUID(), "provider unavailable", 1, 1)
+                                                    UUID.randomUUID(), "provider unavailable")
+                                            .withRetryCount(1)
+                                            .withTotalRetryWaitMs(1)
                                     : ChatResponseEvent.success(
                                             UUID.randomUUID(),
                                             new ChatResult(ChatMessage.assistant("chat-answer"))));

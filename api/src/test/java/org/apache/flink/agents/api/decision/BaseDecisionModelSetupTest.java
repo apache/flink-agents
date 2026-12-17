@@ -18,6 +18,9 @@
 
 package org.apache.flink.agents.api.decision;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
+import org.apache.flink.agents.api.annotation.Internal;
 import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
@@ -25,6 +28,7 @@ import org.apache.flink.agents.api.resource.ResourceType;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.Map;
 import java.util.stream.Stream;
@@ -47,6 +51,19 @@ class BaseDecisionModelSetupTest {
                     null,
                     null,
                     Map.of());
+
+    @ParameterizedTest
+    @ValueSource(classes = {BaseDecisionModelConnection.class, BaseDecisionModelSetup.class})
+    void asyncExecutionHintRemainsInternalOnExperimentalDecisionResources(Class<?> resource)
+            throws NoSuchMethodException {
+        Experimental marker = resource.getDeclaredAnnotation(Experimental.class);
+        assertThat(marker).isNotNull();
+        assertThat(marker.since()).isEqualTo(ApiVersions.V1_0_0);
+        assertThat(
+                        resource.getDeclaredMethod("supportsAsyncExecution")
+                                .isAnnotationPresent(Internal.class))
+                .isTrue();
+    }
 
     @Test
     void namedSetupResolvesConnectionAndDelegatesEachRequestWithoutRetainingParameters()

@@ -260,16 +260,15 @@ public final class ModelRoutingExecutor {
                     eventMetadata.put("discarded_tokens", discarded);
                     ctx.sendEvent(
                             new ModelRoutingEvent(
-                                    requestId,
-                                    route.getRequestedModel(),
-                                    route.getCandidates(),
-                                    decision.toTier,
-                                    ModelRoutingEvent.SOURCE_ESCALATION,
-                                    route.isFallbackEnabled(),
-                                    decision.reason,
-                                    decision.score,
-                                    eventMetadata,
-                                    null));
+                                            requestId,
+                                            route.getRequestedModel(),
+                                            route.getCandidates(),
+                                            decision.toTier,
+                                            ModelRoutingEvent.SOURCE_ESCALATION,
+                                            route.isFallbackEnabled())
+                                    .withReason(decision.reason)
+                                    .withScore(decision.score)
+                                    .withMetadata(eventMetadata));
                     LOG.info(
                             "Chat request {} escalated from '{}' to '{}' on router '{}' ({}: {})",
                             requestId,
@@ -289,17 +288,17 @@ public final class ModelRoutingExecutor {
                     // routing Event to report the fallback outcome.
                     ctx.sendEvent(
                             new ModelRoutingEvent(
-                                    requestId,
-                                    route.getRequestedModel(),
-                                    route.getCandidates(),
-                                    result.model,
-                                    ModelRoutingEvent.SOURCE_FALLBACK,
-                                    route.isFallbackEnabled(),
-                                    String.format(
-                                            "fallback after model '%s' failed", lastFailedModel),
-                                    null,
-                                    route.getMetadata(),
-                                    null));
+                                            requestId,
+                                            route.getRequestedModel(),
+                                            route.getCandidates(),
+                                            result.model,
+                                            ModelRoutingEvent.SOURCE_FALLBACK,
+                                            route.isFallbackEnabled())
+                                    .withReason(
+                                            String.format(
+                                                    "fallback after model '%s' failed",
+                                                    lastFailedModel))
+                                    .withMetadata(route.getMetadata()));
                 }
 
                 // The block of a routed initial round is built here; a tool round of a tiered

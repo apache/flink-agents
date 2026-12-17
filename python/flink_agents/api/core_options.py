@@ -18,26 +18,15 @@
 import os
 from datetime import timedelta
 from enum import Enum
+from typing import Annotated
 
+from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.configuration import ConfigOption
 from flink_agents.api.react_loop_budget import BudgetMode
+from flink_agents.api.stability import Experimental, experimental, stable
 from flink_agents.api.trace_log import TraceLogLevel as TraceLogLevel
 from flink_agents.api.trace_log import TraceLogScope as TraceLogScope
 from flink_agents.api.trace_log import TraceLogTarget
-
-
-class ShortTermMemoryTtlUpdate(Enum):
-    """Update policy for short-term memory TTL."""
-
-    ON_CREATE_AND_WRITE = "ON_CREATE_AND_WRITE"
-    ON_READ_AND_WRITE = "ON_READ_AND_WRITE"
-
-
-class ShortTermMemoryTtlVisibility(Enum):
-    """Visibility policy for expired short-term memory state."""
-
-    NEVER_RETURN_EXPIRED = "NEVER_RETURN_EXPIRED"
-    RETURN_EXPIRED_IF_NOT_CLEANED_UP = "RETURN_EXPIRED_IF_NOT_CLEANED_UP"
 
 
 class LoggerType(Enum):
@@ -284,22 +273,11 @@ class MemoryEventOptions:
     )
 
 
+@stable(since=V1_0_0)
 class AgentExecutionOptions:
     """Execution options for Flink Agents."""
 
-    MAX_RETRIES = ConfigOption(
-        key="max-retries",
-        config_type=int,
-        default=0,
-    )
-
-    # Initial retry wait, doubled for each subsequent retry. Truncated to
-    # milliseconds; non-positive values and values below 1 ms do not wait.
-    RETRY_WAIT_INTERVAL = ConfigOption(
-        key="retry-wait-interval",
-        config_type=timedelta,
-        default=timedelta(seconds=1),
-    )
+    # Execution capacity.
 
     NUM_ASYNC_THREADS = ConfigOption(
         key="num-async-threads",
@@ -307,24 +285,29 @@ class AgentExecutionOptions:
         default=os.cpu_count() * 2,
     )
 
-    # Experimental fallback switch for the Java JDK<21 parallel execution engine.
-    # Only consulted for pure-Java agents without coroutine support; plans
-    # containing Python actions never use the parallel engine regardless of
-    # this value.
-    PARALLEL_EXECUTION_ENABLED = ConfigOption(
-        key="parallel-execution.enabled",
-        config_type=bool,
-        default=True,
-    )
-
     # Maximum number of input records that may be in flight concurrently on
     # each operator subtask, including records queued behind another record
-    # for the same key. At the cap, admission waits until an in-flight record retires.
+    # for the same key. Must be positive. At the cap, admission waits until an
+    # in-flight record retires.
     MAX_IN_FLIGHT_INPUT_RECORDS = ConfigOption(
         key="max-in-flight-input-records",
         config_type=int,
         default=100,
     )
+
+    # Experimental fallback switch for the Java JDK<21 parallel execution engine.
+    # Only consulted for pure-Java agents without coroutine support; plans
+    # containing Python actions never use the parallel engine regardless of
+    # this value.
+    PARALLEL_EXECUTION_ENABLED: Annotated[
+        ConfigOption[bool], Experimental(since=V1_0_0)
+    ] = ConfigOption(
+        key="parallel-execution.enabled",
+        config_type=bool,
+        default=True,
+    )
+
+    # Built-in call execution.
 
     CHAT_ASYNC = ConfigOption(
         key="chat.async",
@@ -338,19 +321,43 @@ class AgentExecutionOptions:
         default=True,
     )
 
-    AGENT_RUN_BEGIN_EVENT = ConfigOption(
-        key="agent-run.begin-event", config_type=bool, default=False
-    )
-
     TOOL_CALL_ASYNC = ConfigOption(
         key="tool-call.async",
         config_type=bool,
         default=True,
     )
 
+    RAG_ASYNC = ConfigOption(
+        key="rag.async",
+        config_type=bool,
+        default=True,
+    )
+
+    # Model retries.
+
+    # Maximum framework retries after the initial Chat or Decision Model call,
+    # including routing judge calls. Non-positive values disable retries.
+    # Model SDK retries are configured separately.
+    MODEL_MAX_RETRIES = ConfigOption(
+        key="model.max-retries",
+        config_type=int,
+        default=0,
+    )
+
+    # Initial retry wait, doubled for each subsequent retry. Truncated to
+    # milliseconds; non-positive values and values below 1 ms do not wait.
+    MODEL_RETRY_WAIT_INTERVAL = ConfigOption(
+        key="model.retry-wait-interval",
+        config_type=timedelta,
+        default=timedelta(seconds=1),
+    )
+
+    # Async batches.
+
     # Maximum in-flight calls per ctx.gather batch, including ordinary, durable,
     # and built-in tool calls. The shared num-async-threads pool also limits actual
-    # concurrency. Lower this limit to leave capacity for other calls on the subtask.
+    # concurrency. Values of 1 or less run calls serially. Lower this limit to
+    # leave capacity for other calls on the subtask.
     ASYNC_BATCH_PARALLELISM = ConfigOption(
         key="async.batch.parallelism",
         config_type=int,
@@ -367,36 +374,16 @@ class AgentExecutionOptions:
         default=timedelta(milliseconds=-1),
     )
 
-    RAG_ASYNC = ConfigOption(
-        key="rag.async",
-        config_type=bool,
-        default=True,
-    )
+    # Lifecycle events.
 
-    # Short-term memory time-to-live. Non-positive values disable expiration.
-    # Positive values must be at least 1 ms and are truncated to milliseconds.
-    SHORT_TERM_MEMORY_STATE_TTL = ConfigOption(
-        key="short-term-memory.state-ttl",
-        config_type=timedelta,
-        default=timedelta(0),
-    )
-
-    # Update policy for short-term memory TTL, consulted only when TTL is enabled.
-    SHORT_TERM_MEMORY_STATE_TTL_UPDATE_TYPE = ConfigOption(
-        key="short-term-memory.state-ttl.update-type",
-        config_type=ShortTermMemoryTtlUpdate,
-        default=ShortTermMemoryTtlUpdate.ON_READ_AND_WRITE,
-    )
-
-    # Visibility policy for expired short-term memory state, consulted only when TTL
-    # is enabled.
-    SHORT_TERM_MEMORY_STATE_TTL_VISIBILITY = ConfigOption(
-        key="short-term-memory.state-ttl.visibility",
-        config_type=ShortTermMemoryTtlVisibility,
-        default=ShortTermMemoryTtlVisibility.NEVER_RETURN_EXPIRED,
+    AGENT_RUN_BEGIN_EVENT: Annotated[
+        ConfigOption[bool], Experimental(since=V1_0_0)
+    ] = ConfigOption(
+        key="agent-run.begin-event", config_type=bool, default=False
     )
 
 
+@experimental(since=V1_0_0)
 class ReActLoopBudgetOptions:
     """Job-level defaults for per-chat loop budgets."""
 

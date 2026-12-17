@@ -39,6 +39,7 @@ import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -80,7 +81,7 @@ class OpenAIResponsesModelConnectionTest {
         return new OpenAIResponsesModelConnection(desc, NOOP);
     }
 
-    private static Map<String, Object> params(String model) {
+    private static Map<String, Object> params(Object model) {
         Map<String, Object> params = new HashMap<>();
         params.put("model", model);
         return params;
@@ -88,6 +89,30 @@ class OpenAIResponsesModelConnectionTest {
 
     private static List<ChatMessage> userMessage() {
         return List.of(new ChatMessage(MessageRole.USER, "hi"));
+    }
+
+    @Test
+    void testInvalidRequestModelIsRejected() throws IOException {
+        try (FakeOpenAICompletionsEndpoint endpoint =
+                FakeOpenAICompletionsEndpoint.servingFinishReason("stop")) {
+            OpenAIResponsesModelConnection connection = connection(endpoint.baseUrl());
+            for (Map<String, Object> parameters :
+                    Arrays.asList(
+                            null,
+                            Map.<String, Object>of(),
+                            params(null),
+                            params(""),
+                            params(" \t\n"),
+                            params(42))) {
+                Map<String, Object> original =
+                        parameters == null ? null : new HashMap<>(parameters);
+                assertThatThrownBy(() -> connection.chat(userMessage(), List.of(), parameters))
+                        .isInstanceOf(IllegalArgumentException.class)
+                        .hasMessageContaining("'model' must be a non-blank string");
+                assertThat(parameters).isEqualTo(original);
+            }
+            assertThat(endpoint.lastRequestBody()).isNull();
+        }
     }
 
     @Test

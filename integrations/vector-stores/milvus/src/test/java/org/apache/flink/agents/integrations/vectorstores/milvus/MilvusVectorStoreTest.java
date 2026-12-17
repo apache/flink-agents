@@ -28,8 +28,7 @@ import io.milvus.v2.service.collection.response.DescribeCollectionResp;
 import io.milvus.v2.service.index.request.DescribeIndexReq;
 import io.milvus.v2.service.index.request.ListIndexesReq;
 import io.milvus.v2.service.index.response.DescribeIndexResp;
-import org.apache.flink.agents.api.embedding.model.BaseEmbeddingModelSetup;
-import org.apache.flink.agents.api.embedding.model.EmbeddingResult;
+import org.apache.flink.agents.api.embedding.model.TestingEmbeddingModelSetup;
 import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
@@ -38,11 +37,11 @@ import org.apache.flink.agents.api.resource.TestResourceContexts;
 import org.apache.flink.agents.api.vectorstores.BaseVectorStore;
 import org.apache.flink.agents.api.vectorstores.CollectionManageableVectorStore;
 import org.apache.flink.agents.api.vectorstores.Document;
-import org.apache.flink.agents.api.vectorstores.VectorStoreQuery;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
-import org.mockito.Mockito;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.util.Collections;
 import java.util.List;
@@ -311,6 +310,15 @@ public class MilvusVectorStoreTest {
                     "Milvus is a vector database",
                     Map.of("category", "database", "source", "test"));
 
+            Map<String, Object> filters = Map.of("category", "database");
+            assertThat(store.getByIds(List.of())).isEmpty();
+            assertThat(store.get(List.of(), collection, filters, 1, Map.of())).isEmpty();
+            store.deleteByIds(List.of());
+            store.delete(List.of(), collection, filters, Map.of());
+            assertThat(store.get(null, collection, null, 10, Map.of()))
+                    .extracting(Document::getId)
+                    .containsExactlyInAnyOrder("doc1", "doc2");
+
             store.delete(List.of("doc1"), collection, null, Collections.emptyMap());
             List<Document> remaining =
                     store.get(null, collection, null, 10, Collections.emptyMap());
@@ -510,34 +518,30 @@ public class MilvusVectorStoreTest {
         }
     }
 
-    @Test
+    @ParameterizedTest
+    @CsvSource({"L2, 0.2", "COSINE, -1.0", "IP, -1.0"})
     @EnabledIfEnvironmentVariable(named = "MILVUS_URI", matches = ".+")
-    void testQueryEmbeddingPopulatesScore() throws Exception {
-        String collection = collectionName("score_populated");
+    void testQueryEmbeddingPopulatesScore(String metric, float oppositeScore) throws Exception {
+        String collection = collectionName("score");
         MilvusVectorStore store = openStore(collection);
-
+        Map<String, Object> args = Map.of("metric_type", metric);
+        float[] query = {1, 0, 0, 0, 0};
         try {
-            createCollection(store, collection);
-
-            store.add(
+            store.createCollectionIfNotExists(collection, args);
+            store.addEmbedding(
                     List.of(
+                            new Document("same", Map.of(), "doc1", query),
                             new Document(
-                                    "Milvus is a vector database", Map.of("src", "test"), "doc1"),
-                            new Document(
-                                    "Apache Flink Agents is an AI framework",
-                                    Map.of("src", "test"),
-                                    "doc2")),
+                                    "opposite", Map.of(), "doc2", new float[] {-1, 0, 0, 0, 0})),
                     collection,
-                    Collections.emptyMap());
+                    Map.of());
 
-            VectorStoreQuery q =
-                    new VectorStoreQuery(
-                            "Milvus is a vector database", 5, collection, Collections.emptyMap());
-            List<Document> hits = store.query(q).getDocuments();
-            Assertions.assertFalse(hits.isEmpty());
-            Assertions.assertTrue(
-                    hits.stream().allMatch(d -> d.getScore() != null),
-                    "Every Milvus search hit should carry a score");
+            List<Document> hits = store.queryEmbedding(query, 2, collection, null, args);
+            assertThat(hits).extracting(Document::getId).containsExactly("doc1", "doc2");
+            assertThat(hits).extracting(Document::getScore).containsExactly(1.0f, oppositeScore);
+
+            Map<String, Object> override = Map.of("metric_type", "COSINE", "search_params", args);
+            assertThat(store.queryEmbedding(query, 2, collection, null, override)).isEqualTo(hits);
 
             List<Document> byId =
                     store.get(List.of("doc1"), collection, null, null, Collections.emptyMap());
@@ -634,16 +638,11 @@ public class MilvusVectorStoreTest {
     }
 
     private static Resource getResource(String name, ResourceType type) {
-        BaseEmbeddingModelSetup embeddingModel = Mockito.mock(BaseEmbeddingModelSetup.class);
-        Mockito.when(embeddingModel.embed("Milvus is a vector database"))
-                .thenReturn(
-                        new EmbeddingResult<>(new float[] {1.0f, 0.0f, 0.0f, 0.0f, 0.0f}, null));
-        Mockito.when(embeddingModel.embed("Milvus stores dense vectors"))
-                .thenReturn(
-                        new EmbeddingResult<>(new float[] {1.0f, 0.0f, 0.0f, 0.0f, 0.0f}, null));
-        Mockito.when(embeddingModel.embed("Apache Flink Agents is an AI framework"))
-                .thenReturn(
-                        new EmbeddingResult<>(new float[] {0.0f, 1.0f, 0.0f, 0.0f, 0.0f}, null));
-        return embeddingModel;
+        return new TestingEmbeddingModelSetup(
+                Map.of(
+                        "Milvus is a vector database", new float[] {1.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+                        "Milvus stores dense vectors", new float[] {1.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+                        "Apache Flink Agents is an AI framework",
+                                new float[] {0.0f, 1.0f, 0.0f, 0.0f, 0.0f}));
     }
 }

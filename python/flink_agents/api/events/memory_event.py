@@ -23,7 +23,9 @@ from typing import Any, ClassVar, Dict, List, Tuple
 
 from typing_extensions import override
 
+from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.events.event import BuiltInAttribute, Event
+from flink_agents.api.stability import experimental
 
 
 def _observation_attributes(key: Any, value: Any) -> Dict[str, Any]:
@@ -57,6 +59,7 @@ def _encode_json_value(value: Any) -> Any:
     raise TypeError(msg)
 
 
+@experimental(since=V1_0_0)
 class MemoryEvent(Event):
     """Base class of the memory observation events, emitted at the action
     finish boundary. Each concrete subclass pins one of the operation kinds
@@ -128,30 +131,35 @@ class MemoryEvent(Event):
         return self.get_attr("value")
 
 
+@experimental(since=V1_0_0)
 class ShortTermWriteEvent(MemoryEvent):
     """Memory observation event: a write to short-term memory."""
 
     EVENT_TYPE: ClassVar[str] = "_short_term_write_event"
 
 
+@experimental(since=V1_0_0)
 class ShortTermReadEvent(MemoryEvent):
     """Memory observation event: a read from short-term memory."""
 
     EVENT_TYPE: ClassVar[str] = "_short_term_read_event"
 
 
+@experimental(since=V1_0_0)
 class SensoryWriteEvent(MemoryEvent):
     """Memory observation event: a write to sensory memory."""
 
     EVENT_TYPE: ClassVar[str] = "_sensory_write_event"
 
 
+@experimental(since=V1_0_0)
 class SensoryReadEvent(MemoryEvent):
     """Memory observation event: a read from sensory memory."""
 
     EVENT_TYPE: ClassVar[str] = "_sensory_read_event"
 
 
+@experimental(since=V1_0_0)
 class LongTermUpdateEvent(MemoryEvent):
     """Long-term memory adds, updates, item deletes, and set clears."""
 
@@ -185,12 +193,14 @@ class LongTermUpdateEvent(MemoryEvent):
         return self.get_attr("cleared_sets")
 
 
+@experimental(since=V1_0_0)
 class LongTermGetEvent(MemoryEvent):
     """Memory observation event: a long-term memory read by id."""
 
     EVENT_TYPE: ClassVar[str] = "_long_term_get_event"
 
 
+@experimental(since=V1_0_0)
 class LongTermSearchEvent(MemoryEvent):
     """Memory observation event: a semantic search over long-term memory.
 

@@ -19,6 +19,7 @@
 
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
+from typing import Any, ClassVar
 
 from pydantic import (
     ConfigDict,
@@ -28,12 +29,17 @@ from pydantic import (
     StrictStr,
     TypeAdapter,
     field_validator,
+    model_validator,
 )
 from typing_extensions import override
 
+from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.decision_models.decision_request import DecisionRequest
 from flink_agents.api.decision_models.decision_result import DecisionResult
 from flink_agents.api.resource import Resource, ResourceType
+from flink_agents.api.resource_configuration import ResourceConfiguration
+from flink_agents.api.resource_option import ResourceOption
+from flink_agents.api.stability import experimental
 
 _REQUEST_PARAMS = TypeAdapter(
     dict[StrictStr, JsonValue], config=ConfigDict(allow_inf_nan=False)
@@ -59,6 +65,7 @@ def _validate_model_name(model: str) -> str:
     return model
 
 
+@experimental(since=V1_0_0)
 class BaseDecisionModelConnection(Resource, ABC):
     """Connection shared by decision model setups.
 
@@ -93,6 +100,32 @@ class BaseDecisionModelConnection(Resource, ABC):
         """
 
 
+@experimental(since=V1_0_0)
+class BaseDecisionModelSetupConfiguration(ResourceConfiguration):
+    """Common decision setup options inherited by provider configurations."""
+
+    CONNECTION: ResourceOption[str] = ResourceOption(
+        "connection",
+        str,
+        required=True,
+        description="Registered decision model connection name.",
+    )
+    MODEL: ResourceOption[str] = ResourceOption(
+        "model", str, required=True, description="Decision model identifier."
+    )
+
+    def __init__(self, arguments: Mapping[str, Any]) -> None:
+        """Require explicit names without coercing other types to strings."""
+        for option in (self.CONNECTION, self.MODEL):
+            key = option.get_key()
+            value = arguments.get(key)
+            if value is not None and (not isinstance(value, str) or not value.strip()):
+                msg = f"{key} must be a non-blank string."
+                raise ValueError(msg)
+        super().__init__(arguments)
+
+
+@experimental(since=V1_0_0)
 class BaseDecisionModelSetup(Resource):
     """A decision model configured with a connection and a model name.
 
@@ -103,9 +136,24 @@ class BaseDecisionModelSetup(Resource):
 
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
-    connection: str = Field(description="The referenced connection name.")
-    model: str = Field(description="Provider model name.")
+    _setup_configuration: ClassVar[type[BaseDecisionModelSetupConfiguration] | None] = (
+        None
+    )
+
+    connection: str = Field(
+        description=BaseDecisionModelSetupConfiguration.CONNECTION.get_description()
+    )
+    model: str = Field(
+        description=BaseDecisionModelSetupConfiguration.MODEL.get_description()
+    )
     _resolved_connection: BaseDecisionModelConnection | None = PrivateAttr(default=None)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _parse_setup_options(cls, values: Any) -> Any:
+        if cls._setup_configuration is None:
+            return values
+        return cls._setup_configuration._parse_resource_arguments(values)
 
     @field_validator("model")
     @classmethod

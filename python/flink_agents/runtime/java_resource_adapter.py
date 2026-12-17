@@ -36,6 +36,14 @@ class JavaResourceAdapterImpl:
         """Resolve a resource from the Java resource context."""
         return self._bridge.getResource(name, resource_type)
 
+    def formatPromptMessages(
+        self, prompt: Any, role_value: str, variables: dict[str, str]
+    ) -> list[dict]:
+        """Format a Java-owned prompt and return its messages as flat maps."""
+        return list(
+            self._bridge.formatPromptMessages(prompt, role_value, variables) or []
+        )
+
     def chatWithExplicitTools(
         self, model: Any, messages: list[Any], tools: list[Any], model_params: dict
     ) -> Any:

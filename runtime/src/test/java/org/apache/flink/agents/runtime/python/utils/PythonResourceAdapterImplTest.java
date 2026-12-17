@@ -27,6 +27,8 @@ import org.apache.flink.agents.api.tools.Tool;
 import org.apache.flink.agents.api.vectorstores.VectorStoreQueryResult;
 import org.apache.flink.agents.plan.resource.python.PythonChatModelSetup;
 import org.apache.flink.agents.plan.resource.python.PythonResourceWrapper;
+import org.apache.flink.agents.plan.resource.python.PythonTool;
+import org.apache.flink.agents.plan.tools.AsyncTool;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -228,21 +230,36 @@ public class PythonResourceAdapterImplTest {
     }
 
     @Test
-    void testGetResourceWithTool() throws Exception {
+    void getResourcePassesTheOriginalToolAndAdapterToPython() throws Exception {
         String resourceName = "test_tool";
         String resourceType = "tool";
         Tool mockTool = mock(Tool.class);
         Object expectedPythonTool = new Object();
+        JavaResourceAdapter javaAdapter = new JavaResourceAdapter(resourceContext, null);
+        PythonResourceAdapterImpl adapter =
+                new PythonResourceAdapterImpl(resourceContext, interpreterManager, javaAdapter);
 
         when(resourceContext.getResource(resourceName, ResourceType.TOOL)).thenReturn(mockTool);
-        when(mockInterpreter.invoke(PythonResourceAdapterImpl.FROM_JAVA_TOOL, mockTool))
+        when(mockInterpreter.invoke(
+                        PythonResourceAdapterImpl.FROM_JAVA_TOOL, mockTool, javaAdapter))
                 .thenReturn(expectedPythonTool);
 
-        Object result = pythonResourceAdapter.getResource(resourceName, resourceType);
+        Object result = adapter.getResource(resourceName, resourceType);
 
         assertThat(result).isEqualTo(expectedPythonTool);
         verify(resourceContext).getResource(resourceName, ResourceType.TOOL);
-        verify(mockInterpreter).invoke(PythonResourceAdapterImpl.FROM_JAVA_TOOL, mockTool);
+        verify(mockInterpreter)
+                .invoke(PythonResourceAdapterImpl.FROM_JAVA_TOOL, mockTool, javaAdapter);
+    }
+
+    @Test
+    void toolsWithoutSynchronousJavaExecutionExposeOnlyMetadata() {
+        Tool asyncTool = mock(Tool.class, withSettings().extraInterfaces(AsyncTool.class));
+        PythonResourceAdapterImpl adapter = adapterWithJavaResourceAdapter();
+        for (Tool tool : List.of(asyncTool, mock(PythonTool.class))) {
+            adapter.convertToPythonTool(tool);
+            verify(mockInterpreter).invoke(PythonResourceAdapterImpl.FROM_JAVA_TOOL, tool, null);
+        }
     }
 
     @Test
@@ -251,16 +268,31 @@ public class PythonResourceAdapterImplTest {
         String resourceType = "prompt";
         Prompt mockPrompt = mock(Prompt.class);
         Object expectedPythonPrompt = new Object();
+        JavaResourceAdapter javaResourceAdapter =
+                new JavaResourceAdapter(resourceContext, getClass().getClassLoader());
+        PythonResourceAdapterImpl promptAdapter =
+                new PythonResourceAdapterImpl(
+                        resourceContext, interpreterManager, javaResourceAdapter);
 
         when(resourceContext.getResource(resourceName, ResourceType.PROMPT)).thenReturn(mockPrompt);
-        when(mockInterpreter.invoke(PythonResourceAdapterImpl.FROM_JAVA_PROMPT, mockPrompt))
+        when(mockInterpreter.invoke(
+                        PythonResourceAdapterImpl.FROM_JAVA_PROMPT,
+                        mockPrompt,
+                        javaResourceAdapter))
                 .thenReturn(expectedPythonPrompt);
 
-        Object result = pythonResourceAdapter.getResource(resourceName, resourceType);
+        Object result = promptAdapter.getResource(resourceName, resourceType);
 
         assertThat(result).isEqualTo(expectedPythonPrompt);
         verify(resourceContext).getResource(resourceName, ResourceType.PROMPT);
-        verify(mockInterpreter).invoke(PythonResourceAdapterImpl.FROM_JAVA_PROMPT, mockPrompt);
+        // The prompt instance and the bridge cross together: the wrapper formats
+        // messages by handing that instance back to the bridge, so formatting never
+        // resolves the prompt by name.
+        verify(mockInterpreter)
+                .invoke(
+                        PythonResourceAdapterImpl.FROM_JAVA_PROMPT,
+                        mockPrompt,
+                        javaResourceAdapter);
     }
 
     @Test
@@ -304,9 +336,9 @@ public class PythonResourceAdapterImplTest {
         PyObject pythonResult = mock(PyObject.class);
         PyObject pythonDocument = mock(PyObject.class);
         when(pythonResult.getAttr("documents", List.class)).thenReturn(List.of(pythonDocument));
-        when(pythonDocument.getAttr("content")).thenReturn("content");
+        when(pythonDocument.getAttr("content", String.class)).thenReturn("content");
         when(pythonDocument.getAttr("metadata", Map.class)).thenReturn(Map.of("source", "test"));
-        when(pythonDocument.getAttr("id")).thenReturn("doc-1");
+        when(pythonDocument.getAttr("id", String.class)).thenReturn("doc-1");
 
         VectorStoreQueryResult result =
                 pythonResourceAdapter.fromPythonVectorStoreQueryResult(pythonResult);

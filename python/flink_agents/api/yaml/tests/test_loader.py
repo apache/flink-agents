@@ -250,6 +250,67 @@ def test_loader_resolves_exact_event_aliases(tmp_path: Path) -> None:
     ]
 
 
+def test_action_config_keeps_keys_named_like_add_action_parameters(
+    tmp_path: Path,
+) -> None:
+    action = (
+        f"function: {_TARGETS_MODULE}:increment, trigger_conditions: [input], "
+        "config: {self: s, name: n, trigger_conditions: t, func: f, other: o}"
+    )
+    path = tmp_path / "config_keys.yaml"
+    path.write_text(
+        "agents:\n"
+        "  - name: a\n"
+        "    actions:\n"
+        f"      - {{name: inline, {action}}}\n"
+        "      - shared\n"
+        "actions:\n"
+        f"  - {{name: shared, {action}}}\n"
+    )
+    env = _registration_env()
+
+    load_yaml(env, path)
+
+    actions = env._agents["a"].actions
+    expected = {
+        "self": "s",
+        "name": "n",
+        "trigger_conditions": "t",
+        "func": "f",
+        "other": "o",
+    }
+    assert actions["inline"][2] == expected
+    assert actions["shared"][2] == expected
+
+
+@pytest.mark.parametrize("language", ["python", "java"])
+def test_descriptor_keeps_keys_named_like_constructor_parameters(
+    tmp_path: Path, language: str
+) -> None:
+    path = tmp_path / "descriptor_keys.yaml"
+    path.write_text(
+        "chat_model_setups:\n"
+        "  - name: custom\n"
+        "    clazz: example.Custom\n"
+        f"    type: {language}\n"
+        "    language: en\n"
+        "    arguments: {a: b}\n"
+        "    target_module: m\n"
+        "    target_clazz: c\n"
+    )
+
+    _, shared_resources, _ = build_agents(path)
+
+    descriptor = shared_resources[ResourceType.CHAT_MODEL]["custom"]
+    assert descriptor.language == language
+    assert descriptor.arguments == {
+        "language": "en",
+        "arguments": {"a": "b"},
+        "target_module": "m",
+        "target_clazz": "c",
+    }
+
+
 def test_build_agents_resolves_event_alias_and_clazz_alias() -> None:
     agents, _, _ = build_agents(_FIXTURES / "with_descriptors.yaml")
     agent = agents["chat_agent"]
@@ -267,8 +328,8 @@ def test_build_agents_resolves_event_alias_and_clazz_alias() -> None:
     assert conn.target_module == expected_module
     assert conn.target_clazz == expected_class
     assert conn.arguments == {
-        "base_url": "http://localhost:11434",
-        "request_timeout": 30,
+        "host": "http://localhost:11434",
+        "timeout": 30,
     }
 
 
@@ -705,8 +766,8 @@ def test_build_agents_supports_type_java(tmp_path: Path) -> None:
         "      - name: java_conn\n"
         "        type: java\n"
         "        clazz: ollama\n"
-        "        endpoint: http://localhost:11434\n"
-        "        requestTimeout: 120\n"
+        "        host: http://localhost:11434\n"
+        "        timeout: 120\n"
     )
     p = tmp_path / "java_resource.yaml"
     p.write_text(yaml_text)
@@ -722,8 +783,8 @@ def test_build_agents_supports_type_java(tmp_path: Path) -> None:
     )
     assert "java_clazz" not in conn.arguments
     # other kwargs flow through
-    assert conn.arguments["endpoint"] == "http://localhost:11434"
-    assert conn.arguments["requestTimeout"] == 120
+    assert conn.arguments["host"] == "http://localhost:11434"
+    assert conn.arguments["timeout"] == 120
 
 
 def test_build_agents_resolves_mcp_alias_at_both_scopes(tmp_path: Path) -> None:
@@ -855,7 +916,7 @@ def test_clazz_alias_resolves_per_section(tmp_path: Path) -> None:
         "    chat_model_connections:\n"
         "      - name: conn\n"
         "        clazz: ollama\n"
-        "        base_url: http://x\n"
+        "        host: http://x\n"
         "    chat_model_setups:\n"
         "      - name: setup\n"
         "        clazz: ollama\n"
@@ -863,7 +924,7 @@ def test_clazz_alias_resolves_per_section(tmp_path: Path) -> None:
         "    embedding_model_connections:\n"
         "      - name: e_conn\n"
         "        clazz: ollama\n"
-        "        base_url: http://y\n"
+        "        host: http://y\n"
     )
     p = tmp_path / "per_section.yaml"
     p.write_text(yaml_text)
@@ -1223,7 +1284,7 @@ def test_media_model_connections_support_agent_and_shared_resources() -> None:
             "flink_agents.integrations.media_models.dashscope_media_model"
         )
         assert descriptor.clazz.__name__ == "DashScopeMediaModelConnection"
-        assert descriptor.arguments == {"request_timeout": 12}
+        assert descriptor.arguments == {"timeout": 12}
 
 
 def test_media_model_setups_support_agent_and_shared_resources(
@@ -1271,7 +1332,8 @@ def test_media_model_setups_support_agent_and_shared_resources(
     [
         ("media_model_connections", "media_model_connection"),
         ("media_model_setups", "media_model"),
-        ("rerank_models", "rerank_model"),
+        ("rerank_model_connections", "rerank_model_connection"),
+        ("rerank_model_setups", "rerank_model"),
     ],
 )
 def test_media_and_rerank_yaml_reject_java_implementations(
@@ -1293,17 +1355,20 @@ def test_media_and_rerank_yaml_reject_java_implementations(
 
 def test_rerank_models_support_agent_and_shared_resources() -> None:
     agents, shared, _ = build_agents(_FIXTURES / "with_rerank_models.yaml")
-    own = agents["rerank_agent"].resources[ResourceType.RERANK_MODEL]["own_ranker"]
-    shared_ranker = shared[ResourceType.RERANK_MODEL]["shared_ranker"]
-    for descriptor in (own, shared_ranker):
-        assert isinstance(descriptor, ResourceDescriptor)
-        assert descriptor.clazz.__module__ == (
-            "flink_agents.integrations.rerank_models.dashscope_rerank_model"
-        )
-        assert descriptor.clazz.__name__ == "DashScopeRerankModel"
-        assert descriptor.arguments == {
+    for resources, scope in [
+        (agents["rerank_agent"].resources, "own"),
+        (shared, "shared"),
+    ]:
+        connection = resources[ResourceType.RERANK_MODEL_CONNECTION][
+            f"{scope}_connection"
+        ]
+        setup = resources[ResourceType.RERANK_MODEL][f"{scope}_ranker"]
+        assert connection.clazz.__name__ == "DashScopeRerankModelConnection"
+        assert connection.arguments == {"timeout": 12}
+        assert setup.clazz.__name__ == "DashScopeRerankModelSetup"
+        assert setup.arguments == {
+            "connection": f"{scope}_connection",
             "model": "qwen3-rerank",
-            "request_timeout": 12,
         }
 
 

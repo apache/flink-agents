@@ -25,6 +25,8 @@ import org.apache.flink.agents.api.chat.messages.TokenUsage;
 import org.apache.flink.agents.api.chat.messages.ToolCallBlock;
 import org.apache.flink.agents.api.chat.model.BaseChatModelSetup;
 import org.apache.flink.agents.api.event.ToolRequestEvent;
+import org.apache.flink.agents.api.resource.ResourceDescriptor;
+import org.apache.flink.agents.plan.tools.FunctionTool;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -35,10 +37,15 @@ import java.util.stream.Collectors;
 public final class ChatFixtures {
     private ChatFixtures() {}
 
+    public static FunctionTool functionTool(Class<?> owner, String methodName, Class<?>... types)
+            throws Exception {
+        return FunctionTool.forResource(
+                methodName, new JavaFunction(owner, methodName, types), Map.of());
+    }
+
     public static BaseChatModelSetup modelWithCallables(String... names) {
         return new BaseChatModelSetup(
-                new org.apache.flink.agents.api.resource.ResourceDescriptor("test", Map.of()),
-                null) {
+                new ResourceDescriptor("test", Map.of("connection", "test")), null) {
             @Override
             public List<String> getToolNames() {
                 return List.of(names);

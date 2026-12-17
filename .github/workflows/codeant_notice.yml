@@ -1,0 +1,79 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+name: CodeAnt Evaluation Notice
+
+on:
+  workflow_run:
+    workflows: [PR-Open-Trigger]
+    types: [requested]
+
+permissions:
+  pull-requests: write
+
+concurrency:
+  group: codeant-notice-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
+
+jobs:
+  comment:
+    if: github.repository == 'apache/flink-agents' && github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      # Do not check out or execute PR code in this privileged workflow.
+      - name: Post evaluation notice once
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const marker = '<!-- flink-agents-codeant-evaluation-notice -->';
+            const run = context.payload.workflow_run;
+            let prNumber = run.pull_requests?.[0]?.number;
+            // Fork runs can have an empty pull_requests array.
+            if (!prNumber) {
+              const { data: pullRequests } = await github.rest.pulls.list({
+                ...context.repo,
+                state: 'all',
+                head: `${run.head_repository.owner.login}:${run.head_branch}`,
+              });
+              prNumber = pullRequests[0]?.number;
+            }
+            if (!prNumber) {
+              core.info('No PR found; skipping the notice.');
+              return;
+            }
+            const { data: pr } = await github.rest.pulls.get({
+              ...context.repo,
+              pull_number: prNumber,
+            });
+            if (pr.state !== 'open') {
+              core.info('PR is no longer open; skipping the notice.');
+              return;
+            }
+            const issue = { ...context.repo, issue_number: prNumber };
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              ...issue,
+              per_page: 100,
+            });
+            if (comments.some(comment =>
+              comment.user?.login === 'github-actions[bot]' &&
+              comment.body?.includes(marker))) {
+              return;
+            }
+            await github.rest.issues.createComment({
+              ...issue,
+              body: `${marker}\nCodeAnt is currently being evaluated. Its review comments are suggestions; contributors are not required to address them. Feedback on their quality and usefulness is welcome.`,
+            });

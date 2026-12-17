@@ -26,6 +26,8 @@ import org.apache.flink.agents.api.embedding.model.BaseEmbeddingModelSetup;
 import org.apache.flink.agents.api.embedding.model.EmbeddingResult;
 import org.apache.flink.agents.api.embedding.model.EmbeddingTokenUsage;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
+import org.apache.flink.agents.api.resource.TestResourceContexts;
+import org.apache.flink.agents.integrations.embeddingmodels.ollama.OllamaEmbeddingModelSetup;
 import org.apache.flink.agents.plan.resource.python.PythonEmbeddingModelConnection;
 import org.apache.flink.agents.plan.resource.python.PythonEmbeddingModelSetup;
 import org.apache.flink.agents.runtime.python.utils.JavaResourceAdapter;
@@ -38,6 +40,7 @@ import pemja.core.object.PyObject;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -112,6 +115,56 @@ public class EmbeddingResultBridgeTest {
 
             JavaResourceAdapter javaAdapter =
                     new JavaResourceAdapter(null, getClass().getClassLoader());
+            for (String provider : List.of("ollama", "text", "multimodal")) {
+                String expectedModel =
+                        provider.equals("ollama")
+                                ? "nomic-embed-text"
+                                : provider.equals("text")
+                                        ? "text-embedding-v4"
+                                        : "qwen3-vl-embedding";
+                for (boolean explicitNull : new boolean[] {false, true}) {
+                    Map<String, Object> arguments = new HashMap<>();
+                    arguments.put("connection", "conn");
+                    if (explicitNull) {
+                        arguments.put("model", null);
+                    }
+                    PythonEmbeddingModelSetup defaultSetup =
+                            new PythonEmbeddingModelSetup(
+                                    adapter,
+                                    (PyObject)
+                                            interpreter.invoke(
+                                                    "bridge.create_default_setup",
+                                                    provider,
+                                                    explicitNull),
+                                    new ResourceDescriptor("fixture", arguments),
+                                    null);
+                    try {
+                        defaultSetup.open();
+                        assertThat(defaultSetup.getModel()).isEqualTo(expectedModel);
+                        assertThat(defaultSetup.embed("text").getEmbeddings())
+                                .containsExactly((float) expectedModel.length());
+                        assertThat(
+                                        defaultSetup
+                                                .embed("text", Map.of("model", "override"))
+                                                .getEmbeddings())
+                                .containsExactly(8.0f);
+                    } finally {
+                        defaultSetup.close();
+                    }
+                }
+            }
+            OllamaEmbeddingModelSetup ollamaSetup =
+                    new OllamaEmbeddingModelSetup(
+                            new ResourceDescriptor(
+                                    OllamaEmbeddingModelSetup.class.getName(),
+                                    Map.of("connection", "conn")),
+                            TestResourceContexts.fromGetResource(
+                                    (name, type) -> new ModelNameConnection()));
+            ollamaSetup.open();
+            assertThat(
+                            interpreter.invoke(
+                                    "bridge.check_java_setup_default", ollamaSetup, javaAdapter))
+                    .isEqualTo(true);
             assertThat(
                             interpreter.invoke(
                                     "bridge.check_java_model",
@@ -119,12 +172,11 @@ public class EmbeddingResultBridgeTest {
                                     javaAdapter,
                                     false))
                     .isEqualTo(true);
+            FixtureSetup fixtureSetup = new FixtureSetup();
+            fixtureSetup.open();
             assertThat(
                             interpreter.invoke(
-                                    "bridge.check_java_model",
-                                    new FixtureSetup(),
-                                    javaAdapter,
-                                    true))
+                                    "bridge.check_java_model", fixtureSetup, javaAdapter, true))
                     .isEqualTo(true);
         }
     }
@@ -150,6 +202,20 @@ public class EmbeddingResultBridgeTest {
             assertThat(result.getTokenUsage().getTotalTokens()).isEqualTo(9);
         } else {
             assertThat(result.getTokenUsage()).isNull();
+        }
+    }
+
+    /** Public so Pemja can invoke it through the Java wrappers. */
+    public static class ModelNameConnection extends BaseEmbeddingModelConnection {
+        public ModelNameConnection() {
+            super(DESCRIPTOR, null);
+        }
+
+        @Override
+        public EmbeddingResult<List<float[]>> embed(
+                List<? extends DataContentBlock> blocks, Map<String, Object> parameters) {
+            String model = (String) parameters.get("model");
+            return new EmbeddingResult<>(List.of(new float[] {model.length()}), null);
         }
     }
 
@@ -186,8 +252,9 @@ public class EmbeddingResultBridgeTest {
     /** Uses the production setup forwarding and parameter merge implementation. */
     public static class FixtureSetup extends BaseEmbeddingModelSetup {
         public FixtureSetup() {
-            super(DESCRIPTOR, null);
-            connection = new FixtureConnection();
+            super(
+                    DESCRIPTOR,
+                    TestResourceContexts.fromGetResource((name, type) -> new FixtureConnection()));
         }
 
         @Override

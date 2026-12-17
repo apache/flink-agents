@@ -21,6 +21,9 @@ from typing import TYPE_CHECKING, Any, Dict, List, Union
 
 from pydantic import BaseModel
 
+from flink_agents.api.api_versions import V1_0_0
+from flink_agents.api.stability import internal, stable
+
 if TYPE_CHECKING:
     from flink_agents.api.memory_reference import MemoryRef
 
@@ -33,6 +36,7 @@ if TYPE_CHECKING:
 _CHECKPOINT_STABLE_SCALARS = (bool, int, float, str, bytes)
 
 
+@internal
 def validate_memory_value(path: str, value: Any) -> None:
     """Reject memory values that are not recursively checkpoint-stable.
 
@@ -88,6 +92,7 @@ def _validate(value: Any, where: str) -> None:
     raise TypeError(msg)
 
 
+@stable(since=V1_0_0)
 class MemoryType(Enum):
     """Memory types based on MemoryObject."""
 
@@ -95,6 +100,7 @@ class MemoryType(Enum):
     SHORT_TERM = "short_term"
 
 
+@stable(since=V1_0_0)
 class MemoryObject(BaseModel, ABC):
     """Representation of an object in the short-term memory.
 
@@ -111,7 +117,7 @@ class MemoryObject(BaseModel, ABC):
         ----------
         path_or_ref: Union[str,MemoryRef]
           Relative path from the current object to the target field or
-          a MemoryRef instance.
+          a MemoryRef instance of the same memory type as the current object.
 
         Returns:
         -------
@@ -141,18 +147,21 @@ class MemoryObject(BaseModel, ABC):
         """
 
     @abstractmethod
-    def new_object(self, path: str) -> "MemoryObject":
-        """Create a new object as the value of an indirect field in the object.
+    def new_object(self, path: str, *, overwrite: bool = False) -> "MemoryObject":
+        """Create a nested object, or return an existing one without clearing it.
 
         Parameters
         ----------
         path: str
           Relative path from the current object to the target field.
+        overwrite: bool
+          Whether to replace an existing non-object value with an empty object.
+          Defaults to False, which raises an error if the target is a non-object value.
 
         Returns:
         -------
         MemoryObject
-          The created object.
+          The created or existing object.
         """
 
     @abstractmethod

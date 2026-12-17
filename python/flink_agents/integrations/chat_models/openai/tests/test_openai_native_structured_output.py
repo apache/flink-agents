@@ -361,9 +361,7 @@ def test_query_judges_the_model_the_request_is_issued_against(
 ) -> None:
     """The query asks about exactly the model the request names.
 
-    This connection reads the parameter without a fallback. Comparing the model the
-    query judges with the model the request names is what would catch a fallback being
-    added to one of the two without the other.
+    The capability query and the request must use the same model parameter.
     """
     conn, judged = _judging_connection()
     schema = OutputSchema(output_schema=Person)

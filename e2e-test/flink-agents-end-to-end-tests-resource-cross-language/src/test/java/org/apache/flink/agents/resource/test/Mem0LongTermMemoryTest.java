@@ -30,7 +30,6 @@ import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
-import java.io.IOException;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.HashMap;
@@ -49,10 +48,9 @@ import static org.apache.flink.agents.resource.test.Mem0LongTermMemoryAgent.OLLA
  * Mem0LongTermMemory wrapper → Python mem0 instance → mem0 adapter calling back into Java for chat
  * / embedding / vector store work.
  *
- * <p>Skipped when any prerequisite is missing:
+ * <p>Requires Ollama for embeddings. Skipped when any of these prerequisites is missing:
  *
  * <ul>
- *   <li>Ollama daemon serving {@code nomic-embed-text} (the embedding model)
  *   <li>{@code ACTION_API_KEY} env var (and optionally {@code ACTION_BASE_URL}) for the
  *       OpenAI-compatible chat model — mirrors the Python e2e test's setup
  *   <li>{@code python} on PATH with {@code mem0ai} and {@code flink_agents} installed
@@ -62,14 +60,12 @@ import static org.apache.flink.agents.resource.test.Mem0LongTermMemoryAgent.OLLA
  */
 public class Mem0LongTermMemoryTest {
 
-    private final boolean embeddingReady;
     private final boolean pythonReady;
     private final boolean esConfigured;
     private final boolean milvusConfigured;
     private final boolean apiKeySet;
 
-    public Mem0LongTermMemoryTest() throws IOException {
-        embeddingReady = pullModel(OLLAMA_EMBEDDING_MODEL);
+    public Mem0LongTermMemoryTest() {
         pythonReady = isPythonAvailable();
         esConfigured = System.getenv("ES_HOST") != null;
         milvusConfigured = System.getenv("MILVUS_URI") != null;
@@ -83,9 +79,6 @@ public class Mem0LongTermMemoryTest {
     @ValueSource(strings = {ES_LTM_STORE, MILVUS_LTM_STORE})
     public void testMem0LongTermMemory(String vectorStore) throws Exception {
         Assumptions.assumeTrue(
-                embeddingReady,
-                "Ollama is not reachable or the embedding model could not be pulled");
-        Assumptions.assumeTrue(
                 pythonReady,
                 "`python` executable not found on PATH; this test requires Python with mem0ai installed");
         Assumptions.assumeTrue(
@@ -93,6 +86,8 @@ public class Mem0LongTermMemoryTest {
         Assumptions.assumeTrue(
                 apiKeySet,
                 "ACTION_API_KEY env var is not set; required for the OpenAI-compatible chat model");
+
+        pullModel(OLLAMA_EMBEDDING_MODEL);
 
         StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
         env.setParallelism(1);

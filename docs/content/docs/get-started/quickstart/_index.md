@@ -75,8 +75,7 @@ the Quickstarts use:
 ollama pull qwen3:8b
 ```
 
-Leave the server running. The examples connect to `http://localhost:11434`, which is the
-default endpoint of the Ollama chat model connection.
+Leave the server running. The examples set the Ollama chat connection’s `host` to `http://localhost:11434`.
 
 ### Start a Local Flink Cluster
 

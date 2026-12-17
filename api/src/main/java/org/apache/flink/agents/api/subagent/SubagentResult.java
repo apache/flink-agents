@@ -22,6 +22,8 @@ import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -36,6 +38,7 @@ import java.io.Serializable;
  * carried as a message rather than a live exception, the whole result can be persisted through
  * durable execution and survive a failover.
  */
+@Experimental(since = ApiVersions.V1_0_0)
 public class SubagentResult implements Serializable {
 
     private static final Logger LOG = LoggerFactory.getLogger(SubagentResult.class);

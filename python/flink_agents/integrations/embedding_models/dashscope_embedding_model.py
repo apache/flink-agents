@@ -39,15 +39,16 @@ from flink_agents.api.embedding_models.embedding_model import (
     EmbeddingTokenUsage,
     _text_embedding_input,
 )
-from flink_agents.integrations.dashscope_utils import (
+from flink_agents.integrations.common.dashscope.configuration import DEFAULT_MAX_RETRIES
+from flink_agents.integrations.common.dashscope.utils import (
     DashScopeClientMixin,
-    DashScopeRequestTimeout,
+    DashScopeTimeout,
     dashscope_request_errors,
     split_request_options,
     usage_counters,
 )
 
-DEFAULT_REQUEST_TIMEOUT = 30.0
+DEFAULT_TIMEOUT = 30.0
 DEFAULT_MODEL = "text-embedding-v4"
 DEFAULT_MULTIMODAL_MODEL = "qwen3-vl-embedding"
 _DashScopeApiType = Literal["text", "multimodal"]
@@ -140,25 +141,34 @@ class DashScopeEmbeddingModelConnection(
     ----------
     api_key : str
         DashScope API key for authentication.
-    request_timeout : float
+    timeout : float
         The timeout for making http request to DashScope API server.
+    max_retries : int
+        Maximum SDK retries per request. Defaults to zero.
     """
 
-    request_timeout: DashScopeRequestTimeout = DEFAULT_REQUEST_TIMEOUT
+    timeout: DashScopeTimeout = DEFAULT_TIMEOUT
 
     def __init__(
         self,
         api_key: str | None = None,
-        request_timeout: float = DEFAULT_REQUEST_TIMEOUT,
+        timeout: float = DEFAULT_TIMEOUT,
+        max_retries: int = DEFAULT_MAX_RETRIES,
         **kwargs: Any,
     ) -> None:
-        """Create a connection with the configured per-request timeout."""
-        super().__init__(api_key=api_key, request_timeout=request_timeout, **kwargs)
+        """Create a connection with the configured timeout and SDK retry limit."""
+        super().__init__(
+            api_key=api_key, timeout=timeout, max_retries=max_retries, **kwargs
+        )
 
     def embed(
         self, content: EmbeddingContent, **kwargs: Any
     ) -> EmbeddingResult[list[float] | list[list[float]]]:
-        """Generate embeddings and return DashScope token usage when available."""
+        """Generate embeddings and return DashScope token usage when available.
+
+        The ``model`` keyword argument must be a non-blank string.
+        Default models are supplied by the setup.
+        """
         api_type = kwargs.pop("api_type", "text")
         if api_type not in get_args(_DashScopeApiType):
             msg = "DashScope embedding api_type must be 'text' or 'multimodal'"
@@ -166,7 +176,7 @@ class DashScopeEmbeddingModelConnection(
         if "input" in kwargs:
             msg = "Pass the embedding input as content"
             raise ValueError(msg)
-        options = split_request_options(kwargs, default_timeout=self.request_timeout)
+        options = split_request_options(kwargs, default_timeout=self.timeout)
         single = isinstance(content, str | TextBlock | MediaBlock)
         if not single and not isinstance(content, Sequence):
             msg = (
@@ -179,8 +189,10 @@ class DashScopeEmbeddingModelConnection(
         provider = (
             "DashScope MultiModalEmbedding" if multimodal else "DashScope TextEmbedding"
         )
-        default_model = DEFAULT_MULTIMODAL_MODEL if multimodal else DEFAULT_MODEL
-        model = kwargs.pop("model", default_model)
+        model = kwargs.pop("model", None)
+        if not isinstance(model, str) or not model.strip():
+            msg = "DashScope embedding requires a non-empty 'model' in the call parameters."
+            raise ValueError(msg)
         named = _MULTIMODAL_PARAMETERS if multimodal else _TEXT_PARAMETERS
         sdk_parameters = {name: kwargs.pop(name) for name in named if name in kwargs}
         sdk_input: str | Sequence[str] | list[dict[str, str]]
@@ -203,7 +215,7 @@ class DashScopeEmbeddingModelConnection(
         expected = 1 if single else len(sdk_input)
         if expected == 0:
             return EmbeddingResult(embeddings=[])
-        client = self._get_client()
+        client = self._sdk_client
         api = client.multimodal.embeddings if multimodal else client.embeddings
         with dashscope_request_errors(f"{provider} call failed"):
             response = api.create(
@@ -290,8 +302,6 @@ class DashScopeEmbeddingModelSetup(BaseEmbeddingModelSetup):
         **kwargs: Any,
     ) -> None:
         """Init method."""
-        if additional_kwargs is None:
-            additional_kwargs = {}
         if model is None:
             model = (
                 DEFAULT_MULTIMODAL_MODEL if api_type == "multimodal" else DEFAULT_MODEL
@@ -302,7 +312,7 @@ class DashScopeEmbeddingModelSetup(BaseEmbeddingModelSetup):
             api_type=api_type,
             text_type=text_type,
             dimension=dimension,
-            additional_kwargs=additional_kwargs,
+            additional_kwargs=additional_kwargs or {},
             **kwargs,
         )
 

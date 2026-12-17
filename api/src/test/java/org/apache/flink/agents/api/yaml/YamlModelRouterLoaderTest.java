@@ -178,15 +178,10 @@ class YamlModelRouterLoaderTest {
                 + "        fallback: true\n";
     }
 
-    /** Minimal env stub — LocalExecutionEnvironment is not visible from the api module. */
+    /** Minimal environment stub for testing YAML registration without the runtime module. */
     private static final class TestEnv extends AgentsExecutionEnvironment {
         @Override
         public Configuration getConfig() {
-            return null;
-        }
-
-        @Override
-        public AgentBuilder fromList(List<Object> input) {
             return null;
         }
 

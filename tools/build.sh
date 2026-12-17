@@ -123,7 +123,9 @@ if $build_python; then
   python3 -m uv sync --extra dev
   python3 -m uv run python -m ensurepip --default-pip
   python3 -m uv run python -m build
-  python3 -m uv pip install --python .venv dist/*.whl
+  # sync already installed this project's dependencies. Replace only the
+  # editable project with the wheel containing the distribution JARs.
+  python3 -m uv pip install --python .venv --no-deps dist/*.whl
 
   rm -rf ${PYTHON_LIB_DIR}
 fi

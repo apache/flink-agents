@@ -81,7 +81,8 @@ agents:
     chat_model_connections:
       - name: ollama_server
         clazz: ollama
-        request_timeout: 120
+        host: http://localhost:11434
+        timeout: 120
 
     prompts:
       - name: review_analysis_prompt
@@ -154,8 +155,8 @@ agents:
       - name: ollama_server
         clazz: ollama
         type: java
-        endpoint: http://localhost:11434
-        requestTimeout: 120
+        host: http://localhost:11434
+        timeout: 120
 
     prompts:
       - name: review_analysis_prompt

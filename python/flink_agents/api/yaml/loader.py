@@ -72,7 +72,8 @@ _DESCRIPTOR_TYPES: Dict[str, ResourceType] = {
     "vector_stores": ResourceType.VECTOR_STORE,
     "media_model_connections": ResourceType.MEDIA_MODEL_CONNECTION,
     "media_model_setups": ResourceType.MEDIA_MODEL,
-    "rerank_models": ResourceType.RERANK_MODEL,
+    "rerank_model_connections": ResourceType.RERANK_MODEL_CONNECTION,
+    "rerank_model_setups": ResourceType.RERANK_MODEL,
     "mcp_servers": ResourceType.MCP_SERVER,
     "model_routers": ResourceType.MODEL_ROUTER,
 }
@@ -144,7 +145,9 @@ def _load_document(path: Path | str) -> YamlAgentsDocument:
 def _build_descriptor(
     spec: DescriptorSpec, resource_type: ResourceType
 ) -> ResourceDescriptor:
-    kwargs = dict(spec.model_extra or {})
+    # Passed as a mapping, not as keyword arguments: the keys are free-form and may
+    # match a parameter of the descriptor's constructor.
+    arguments = dict(spec.model_extra or {})
     language = spec.type or "python"
     if language == "java":
         if resource_type not in {
@@ -157,9 +160,9 @@ def _build_descriptor(
             msg = f"type='java' is not supported for {resource_type.value}"
             raise ValueError(msg)
         java_fqn = resolve_clazz(spec.clazz, resource_type, "java")
-        return JavaResourceDescriptor(clazz=java_fqn, **kwargs)
+        return JavaResourceDescriptor(clazz=java_fqn, arguments=arguments)
     python_fqn = resolve_clazz(spec.clazz, resource_type, "python")
-    return ResourceDescriptor(clazz=python_fqn, **kwargs)
+    return ResourceDescriptor(clazz=python_fqn, arguments=arguments)
 
 
 def _build_subagent(spec: SubagentSpec, agents: Dict[str, Agent]) -> ResourceDescriptor:
@@ -206,8 +209,8 @@ def _resolve_action_function(action: ActionSpec) -> Function:
 def _add_action_to_agent(agent: Agent, action: ActionSpec) -> None:
     func = _resolve_action_function(action)
     trigger_conditions = [resolve_event_type(e) for e in action.trigger_conditions]
-    config = action.config or {}
-    agent.add_action(action.name, trigger_conditions, func, **config)
+    # Not add_action: the config keys are free-form and may match its parameters.
+    agent._add_action(action.name, trigger_conditions, func, action.config)
 
 
 def _build_tool(spec: ToolSpec) -> FunctionTool:

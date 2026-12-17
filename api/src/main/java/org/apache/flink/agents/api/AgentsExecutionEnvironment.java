@@ -19,6 +19,9 @@
 package org.apache.flink.agents.api;
 
 import org.apache.flink.agents.api.agents.Agent;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Internal;
+import org.apache.flink.agents.api.annotation.Stable;
 import org.apache.flink.agents.api.configuration.Configuration;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceType;
@@ -33,19 +36,24 @@ import org.apache.flink.util.Preconditions;
 import javax.annotation.Nullable;
 
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 
 /**
  * Base class for agent execution environment.
  *
  * <p>This class provides the main entry point for integrating Flink Agents with different types of
- * Flink data sources (DataStream, Table, or simple lists).
+ * Flink data sources (DataStream or Table).
+ *
+ * <p>Applications obtain an instance through {@link
+ * #getExecutionEnvironment(StreamExecutionEnvironment)}. Implementations are provided by the
+ * framework; this class is not a user extension point.
  */
+@Stable(since = ApiVersions.V1_0_0)
 public abstract class AgentsExecutionEnvironment {
-    protected final Map<ResourceType, Map<String, Object>> resources;
-    protected final Map<String, Agent> agents = new HashMap<>();
+    @Internal protected final Map<ResourceType, Map<String, Object>> resources;
+    @Internal protected final Map<String, Agent> agents = new HashMap<>();
 
+    @Internal
     protected AgentsExecutionEnvironment() {
         this.resources = new HashMap<>();
         for (ResourceType type : ResourceType.values()) {
@@ -56,8 +64,10 @@ public abstract class AgentsExecutionEnvironment {
     /**
      * Returns the agents registered on this environment, keyed by name.
      *
-     * <p>Populated by {@link #loadYaml(java.nio.file.Path...)} and friends.
+     * <p>Populated by {@link #loadYaml(java.nio.file.Path...)} and friends. This mutable registry
+     * is used internally by YAML loading and named-agent lookup.
      */
+    @Internal
     public Map<String, Agent> getAgents() {
         return agents;
     }
@@ -68,6 +78,7 @@ public abstract class AgentsExecutionEnvironment {
      * <p>Exposed primarily so YAML loading code (in a sibling package) and tests can inspect
      * registered shared resources without subclassing.
      */
+    @Internal
     public Map<ResourceType, Map<String, Object>> getResources() {
         return resources;
     }
@@ -119,17 +130,6 @@ public abstract class AgentsExecutionEnvironment {
     public abstract Configuration getConfig();
 
     /**
-     * Set input for agents from a list. Used for local execution.
-     *
-     * <p>The input list elements should be objects that will be wrapped in InputEvent instances and
-     * processed by the agent.
-     *
-     * @param input List of input objects for agent processing.
-     * @return AgentBuilder for configuring the agent pipeline.
-     */
-    public abstract AgentBuilder fromList(List<Object> input);
-
-    /**
      * Set input for agents from a DataStream. Used for remote execution.
      *
      * <p>This method integrates agents with Flink DataStream API, allowing agents to process
@@ -177,25 +177,10 @@ public abstract class AgentsExecutionEnvironment {
     public abstract <K> AgentBuilder fromTable(Table input, KeySelector<Object, K> keySelector);
 
     /**
-     * Table input requires an explicit key selector.
-     *
-     * <p>Remote execution rejects this overload. Use {@link #fromTable(Table, KeySelector)} to
-     * choose the key used for the agent's short-term memory.
-     *
-     * @param input Table to be processed by agents.
-     * @return AgentBuilder for configuring the agent pipeline.
-     * @throws IllegalArgumentException in remote execution because a key selector is required.
-     */
-    public AgentBuilder fromTable(Table input) {
-        return fromTable(input, null);
-    }
-
-    /**
      * Execute agent pipeline.
      *
-     * <p>This method triggers the execution of the configured agent pipeline. For local
-     * environments, this runs the agent locally. For remote environments, this delegates to the
-     * underlying Flink execution environment.
+     * <p>This method triggers the execution of the configured agent pipeline through the underlying
+     * Flink execution environment.
      */
     public abstract void execute() throws Exception;
 
@@ -237,13 +222,16 @@ public abstract class AgentsExecutionEnvironment {
      * Load one or more YAML files and register their agents and shared resources on this
      * environment. Duplicate names — both within a single file and across the current environment —
      * raise {@link IllegalArgumentException}.
+     *
+     * <p>Files are loaded in order. If a file fails, earlier successful registrations remain.
      */
     public void loadYaml(java.nio.file.Path... paths) {
         org.apache.flink.agents.api.yaml.YamlLoader.loadYaml(this, java.util.Arrays.asList(paths));
     }
 
     /**
-     * Load multiple YAML files and register their agents and shared resources on this environment.
+     * Loads YAML files in order, with the same behavior as {@link
+     * #loadYaml(java.nio.file.Path...)}.
      */
     public void loadYaml(java.util.List<java.nio.file.Path> paths) {
         org.apache.flink.agents.api.yaml.YamlLoader.loadYaml(this, paths);

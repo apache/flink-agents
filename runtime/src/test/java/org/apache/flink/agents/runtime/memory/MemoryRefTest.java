@@ -18,6 +18,7 @@
 package org.apache.flink.agents.runtime.memory;
 
 import org.apache.flink.agents.api.Event;
+import org.apache.flink.agents.api.chat.messages.ChatResult;
 import org.apache.flink.agents.api.configuration.ReadableConfiguration;
 import org.apache.flink.agents.api.context.AsyncFuture;
 import org.apache.flink.agents.api.context.DurableCallable;
@@ -27,10 +28,13 @@ import org.apache.flink.agents.api.context.MemoryRef;
 import org.apache.flink.agents.api.context.Outcome;
 import org.apache.flink.agents.api.context.RunnerContext;
 import org.apache.flink.agents.api.context.TimerMode;
+import org.apache.flink.agents.api.event.ChatRequestEvent;
 import org.apache.flink.agents.api.memory.BaseLongTermMemory;
 import org.apache.flink.agents.api.metrics.FlinkAgentsMetricGroup;
 import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceType;
+import org.apache.flink.agents.api.subagent.SubagentFuture;
+import org.apache.flink.agents.api.subagent.SubagentSetup;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -94,6 +98,23 @@ public class MemoryRefTest {
 
         MockRunnerContext(MemoryObject memoryObject) {
             this.memoryObject = memoryObject;
+        }
+
+        @Override
+        public DurableFuture<ChatResult> chat(ChatRequestEvent request) {
+            throw new UnsupportedOperationException("Chat is not supported by this test context.");
+        }
+
+        @Override
+        public SubagentFuture submitSubagent(
+                SubagentSetup setup, Object prompt, String sessionId, String callId) {
+            throw new UnsupportedOperationException(
+                    "Sub-agents are not supported by this test context.");
+        }
+
+        @Override
+        public boolean hasResource(String name, ResourceType type) {
+            return false;
         }
 
         @Override
@@ -258,6 +279,38 @@ public class MemoryRefTest {
         MemoryRef personRef = memory.set("pojo", alice);
         assertEquals("pojo", personRef.getPath());
         assertEquals(alice, memory.get(personRef).getValue());
+    }
+
+    @Test
+    void testGetRefFromNestedObject() throws Exception {
+        MemoryObject order = memory.newObject("order");
+        MemoryRef ref = order.set("id", 17);
+
+        assertEquals("order.id", ref.getPath());
+        assertEquals(17, order.get("id").getValue());
+        MemoryObject resolved = order.get(ref);
+        assertNotNull(resolved);
+        assertEquals(17, resolved.getValue());
+    }
+
+    @Test
+    void testGetRejectsReferenceFromDifferentMemoryType() throws Exception {
+        MemoryObject sensory =
+                new MemoryObjectImpl(
+                        MemoryObject.MemoryType.SENSORY,
+                        new IsolatedCachedMemoryStore(),
+                        MemoryObjectImpl.ROOT_KEY,
+                        new LinkedList<>());
+        MemoryRef ref = sensory.set("order.id", 17);
+        MemoryObject order = memory.newObject("order");
+        order.set("id", 99);
+
+        assertEquals(17, sensory.get(ref).getValue());
+        assertThrows(IllegalArgumentException.class, () -> memory.get(ref));
+        IllegalArgumentException failure =
+                assertThrows(IllegalArgumentException.class, () -> order.get(ref));
+        assertEquals(
+                "Cannot read a SENSORY MemoryRef from SHORT_TERM memory.", failure.getMessage());
     }
 
     @Test

@@ -162,7 +162,7 @@ def _run_decision_action(
         else _FakeJavaRunnerContext()
     )
     store.current_call_index = 0
-    config = AgentConfiguration({"decision.async": asynchronous, "max-retries": 0})
+    config = AgentConfiguration({"decision.async": asynchronous, "model.max-retries": 0})
     ctx = _create_runner_context(store, config)
     ctx.get_resource = MagicMock(return_value=Model())
     ctx.send_event = MagicMock()

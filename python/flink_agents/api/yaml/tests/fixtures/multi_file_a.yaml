@@ -7,4 +7,4 @@ agents:
 chat_model_connections:
   - name: conn_from_a
     clazz: ollama
-    base_url: http://a
+    host: http://a

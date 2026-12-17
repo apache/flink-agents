@@ -150,11 +150,7 @@ public class MemoryObjectAgent extends Agent {
             assertEquals(person, stm.get("person").getValue());
         }
 
-        String result =
-                String.format("All assertions passed for key: %d (visit #%d)", key, visitCount);
-        String output = result + " [Agent Complete]";
-
-        ctx.sendEvent(new OutputEvent(output));
+        ctx.sendEvent(new OutputEvent(key + ":" + visitCount));
     }
 
     /**

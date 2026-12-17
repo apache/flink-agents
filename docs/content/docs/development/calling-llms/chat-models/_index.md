@@ -67,7 +67,8 @@ vary by implementation; use the selected implementation's options listed in
 [Built-in Chat Model Providers]({{< ref "docs/development/calling-llms/chat-models/providers" >}}).
 
 Multiple setups can share a connection. Use separate connections when they need
-different endpoints, credentials, or request settings.
+different endpoints, credentials, or request settings. Each setup selects
+the model and passes it to the connection with each request.
 
 ### Setup
 
@@ -75,7 +76,9 @@ A setup selects a model and the capabilities available to it. The table below
 lists the common setup settings. Each provider implementation also supports its
 own configuration options, such as `temperature` and token limits; see
 [Built-in Chat Model Providers]({{< ref "docs/development/calling-llms/chat-models/providers" >}})
-for provider-specific settings and defaults.
+for provider-specific settings and defaults. Setups with a default resolve both an
+omitted and a null model to that default. Setups without a default require a model.
+Per-call model overrides affect only that request.
 
 | Setting | Required | Meaning |
 |---|---|---|

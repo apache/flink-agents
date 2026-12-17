@@ -191,18 +191,14 @@ public class ChatCallTest {
         if (String.valueOf(InputEvent.fromEvent(event).getInput()).startsWith("budget")) {
             boolean tokens = "budget-tokens".equals(InputEvent.fromEvent(event).getInput());
             var request =
-                    new ChatRequestEvent(
-                            "model",
-                            List.of(ChatMessage.user("tool")),
-                            null,
-                            null,
-                            null,
-                            ReActLoopBudget.builder()
-                                    .maxTurns(tokens ? 2 : 1)
-                                    .maxTokens(tokens ? 2L : null)
-                                    .maxTime(Duration.ofMinutes(1))
-                                    .mode(ReActLoopBudget.BudgetMode.HARD)
-                                    .build());
+                    new ChatRequestEvent("model", List.of(ChatMessage.user("tool")))
+                            .withBudget(
+                                    ReActLoopBudget.builder()
+                                            .maxTurns(tokens ? 2 : 1)
+                                            .maxTokens(tokens ? 2L : null)
+                                            .maxTime(Duration.ofMinutes(1))
+                                            .mode(ReActLoopBudget.BudgetMode.HARD)
+                                            .build());
             try {
                 ctx.chat(request).await();
                 throw new AssertionError("The restored loop must not start its second turn");
@@ -255,6 +251,7 @@ public class ChatCallTest {
                 "model",
                 ResourceType.CHAT_MODEL,
                 ResourceDescriptor.Builder.newBuilder(Model.class.getName())
+                        .addInitialArgument("connection", "test")
                         .addInitialArgument("tools", List.of("echo"))
                         .build());
         agent.addResource(
@@ -370,7 +367,9 @@ public class ChatCallTest {
         child.addResource(
                 "model",
                 ResourceType.CHAT_MODEL,
-                ResourceDescriptor.Builder.newBuilder(Model.class.getName()).build());
+                ResourceDescriptor.Builder.newBuilder(Model.class.getName())
+                        .addInitialArgument("connection", "test")
+                        .build());
         child.addAction(
                 new String[] {InputEvent.EVENT_TYPE},
                 ChatCallTest.class.getMethod("caller", Event.class, RunnerContext.class));
@@ -388,7 +387,9 @@ public class ChatCallTest {
     void chatInsideSubagentUsesLocalModelsOrRoutersBeforeInheritedResources(String scenario)
             throws Exception {
         ResourceDescriptor model =
-                ResourceDescriptor.Builder.newBuilder(Model.class.getName()).build();
+                ResourceDescriptor.Builder.newBuilder(Model.class.getName())
+                        .addInitialArgument("connection", "test")
+                        .build();
         ResourceDescriptor router =
                 ModelRouter.of("candidate").strategy(Strategies.rules(Map.of())).build();
         Agent child = new Agent();
@@ -403,7 +404,9 @@ public class ChatCallTest {
             parent.addResource(
                     "model",
                     ResourceType.CHAT_MODEL,
-                    ResourceDescriptor.Builder.newBuilder(UnusableModel.class.getName()).build());
+                    ResourceDescriptor.Builder.newBuilder(UnusableModel.class.getName())
+                            .addInitialArgument("connection", "test")
+                            .build());
             child.addResource("model", ResourceType.MODEL_ROUTER, router);
             child.addResource("candidate", ResourceType.CHAT_MODEL, model);
         } else {
@@ -551,6 +554,7 @@ public class ChatCallTest {
                 "model",
                 ResourceType.CHAT_MODEL,
                 ResourceDescriptor.Builder.newBuilder(Model.class.getName())
+                        .addInitialArgument("connection", "test")
                         .addInitialArgument("tools", List.of("echo"))
                         .build());
         child.addResource(

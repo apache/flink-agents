@@ -33,13 +33,18 @@ For registration, question types, and result handling, see
 | Alibaba Cloud Model Studio (Bailian) | `TYPESAFE_CONNECTION` / `TYPESAFE_SETUP` | `typesafe` |
 | OpenAI Decisions | `OPENAI_CONNECTION` / `OPENAI_SETUP` | `openai` |
 
-All built-in providers are implemented in Python. For Java configuration, use
-the connection constant under `ResourceName.DecisionModel.Python` and follow
-[Cross-Language Resources]({{< ref "docs/development/create-agent/resources#cross-language-resources" >}}).
-Both YAML loaders accept these providers with `type: python`.
+The built-in decision models currently have Python implementations only.
+To use them from Java, reference the connection and setup constants under
+`ResourceName.DecisionModel.Python`. See
+[Cross-Language Resources]({{< ref "docs/development/create-agent/resources#cross-language-resources" >}})
+for details.
 
-Every setup requires `connection` (the registered connection name) and `model`
-(a model available to the account). Supply input and questions on each call.
+Both YAML loaders support these models with `type: python`.
+
+Every setup requires non-blank strings for `connection` (the registered connection
+name) and `model` (a model available to the account). Configure credentials,
+the API root and HTTP defaults on the connection. Supply input and questions
+on each call.
 
 ### TypeSafe Jev
 
@@ -132,8 +137,8 @@ Use `OPENAI_CONNECTION` / `OPENAI_SETUP` in Python or `clazz: openai` in YAML.
 |---|---|---|
 | `api_key` | `OPENAI_API_KEY` | OpenAI API key. |
 | `base_url` | `OPENAI_BASE_URL` or the OpenAI endpoint | API base URL. |
-| `timeout` | Default client timeout | Timeout in seconds; `0` disables it. |
-| `max_retries` | Default client retry policy | Maximum retries for a request. |
+| `timeout` | Default client timeout | Non-negative timeout in seconds. Set `0` to disable it. |
+| `max_retries` | Default client retry policy | Non-negative integer. Set `0` to disable SDK retries. |
 
 Input must be non-null JSON. Text is preserved; structured content is sent as
 JSON text. Choice and Score require `instructions`; Predicate can instead
@@ -159,5 +164,5 @@ they cannot replace its model, input, or questions.
 | `retry` | Retry settings, e.g. `{"max_retries": 0}` | Configure `max_retries` on the connection |
 
 Provider request failures raise errors. With event-driven calls, the built-in
-Action can also retry the entire call according to `max-retries`; account for
+Action can also retry the entire call according to `model.max-retries`; account for
 both retry settings when choosing latency and request budgets.

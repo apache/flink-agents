@@ -18,12 +18,21 @@
 import re
 from abc import ABC, abstractmethod
 from enum import Enum
-from typing import Any, ClassVar, Dict, List, Mapping, Sequence, Tuple, cast
+from typing import Annotated, Any, ClassVar, Dict, List, Mapping, Sequence, Tuple, cast
 
-from pydantic import ConfigDict, Field, PrivateAttr, field_validator
+from pydantic import (
+    ConfigDict,
+    Field,
+    PrivateAttr,
+    TypeAdapter,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 from typing_extensions import override
 
 from flink_agents.api.agents.types import OutputSchema
+from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.chat_message import (
     ChatMessage,
     MessageRole,
@@ -33,7 +42,10 @@ from flink_agents.api.chat_result import ChatResult
 from flink_agents.api.metric_group import MetricGroup
 from flink_agents.api.prompts.prompt import Prompt
 from flink_agents.api.resource import Resource, ResourceType
+from flink_agents.api.resource_configuration import ResourceConfiguration
+from flink_agents.api.resource_option import ResourceOption
 from flink_agents.api.skills import LOAD_SKILL_TOOL, SkillSourceSpec
+from flink_agents.api.stability import Experimental, stable
 from flink_agents.api.tools.tool import Tool
 
 
@@ -150,12 +162,12 @@ class BaseChatModelConnection(Resource, ABC):
     - Service address (base_url)
     - API key (api_key)
     - Connection timeout (timeout)
-    - Model name (model_name)
     - Authentication information, etc.
 
     Provides the basic chat interface for direct communication with model services.
 
-    One connection can be shared in multiple chat model setup.
+    Each setup selects the model and supplies it with each request.
+    Multiple chat model setups can share one connection.
     """
 
     DEFAULT_REASONING_PATTERNS: ClassVar[Tuple[re.Pattern[str], ...]] = (
@@ -202,9 +214,9 @@ class BaseChatModelConnection(Resource, ABC):
         answers ``FEASIBLE`` for a name it does not recognize.
 
         The effective model is the one the request would actually run on, which need
-        not be the ``model`` parameter verbatim: a connection with a configured default
-        model applies that fallback, and a deployment-based provider judges the model
-        backing the deployment rather than the deployment name the request targets.
+        not be the ``model`` parameter verbatim: a deployment-based provider judges
+        the model backing the deployment rather than the deployment name.
+        The setup resolves model defaults before querying the connection.
 
         An override must answer from the same logic its own request path uses to decide
         the native branch, so that the answer cannot drift from what the request ends up
@@ -400,6 +412,118 @@ def _describe_output_schema(output_schema: OutputSchema) -> str:
     return str(inner)
 
 
+@stable(since=V1_0_0)
+class BaseChatModelSetupConfiguration(ResourceConfiguration):
+    """Common chat setup options, inherited by provider configurations.
+
+    Providers declare their model option and resolve the model used by the setup.
+    """
+
+    CONNECTION: ResourceOption[str] = ResourceOption(
+        "connection",
+        str,
+        required=True,
+        description="Referenced connection resource name.",
+    )
+
+    PROMPT: ResourceOption[object] = ResourceOption(
+        "prompt",
+        object,
+        description="Prompt object or referenced prompt resource name.",
+    )
+
+    TOOLS: ResourceOption[list] = ResourceOption(
+        "tools", list, default=[], description="Tool resource names."
+    )
+
+    SUBAGENTS: Annotated[ResourceOption[list], Experimental(since=V1_0_0)] = (
+        ResourceOption(
+            "subagents",
+            list,
+            default=[],
+            description="Agent resource names available for delegation.",
+        )
+    )
+
+    SKILLS: ResourceOption[list] = ResourceOption(
+        "skills",
+        list,
+        description="Explicit skill names from loaded skill metadata.",
+    )
+
+    ALLOWED_COMMANDS: ResourceOption[list] = ResourceOption(
+        "allowed_commands",
+        list,
+        default=[],
+        description="Commands permitted by the skill execution policy.",
+    )
+
+    ALLOWED_SCRIPT_DIRS: ResourceOption[list] = ResourceOption(
+        "allowed_script_dirs",
+        list,
+        default=[],
+        description="Script directories permitted by the skill execution policy.",
+    )
+
+    STRUCTURED_OUTPUT_STRATEGY: Annotated[
+        ResourceOption[StructuredOutputStrategy], Experimental(since=V1_0_0)
+    ] = ResourceOption(
+        "structured_output_strategy",
+        StructuredOutputStrategy,
+        default=StructuredOutputStrategy.AUTO,
+        description="Policy for applying an output schema.",
+    )
+
+    def __init__(self, arguments: Mapping[str, Any]) -> None:
+        """Parse shared and inherited options without coercing resource names."""
+        normalized = dict(arguments)
+        value_types = {
+            "connection": str,
+            "prompt": Prompt | str,
+            "tools": List[str] | List[Tool],
+            "subagents": List[str],
+            "skills": List[str],
+            "allowed_commands": List[str],
+            "allowed_script_dirs": List[str],
+        }
+        for key, value_type in value_types.items():
+            if key in normalized and normalized[key] is not None:
+                try:
+                    normalized[key] = TypeAdapter(
+                        value_type, config=ConfigDict(arbitrary_types_allowed=True)
+                    ).validate_python(normalized[key])
+                except ValidationError as error:
+                    raise ValidationError.from_exception_data(
+                        type(self).__name__,
+                        [
+                            {**detail, "loc": (key, *detail["loc"])}
+                            for detail in error.errors(include_url=False)
+                        ],
+                    ) from error
+        super().__init__(normalized)
+        if not self.get(self.CONNECTION).strip():
+            msg = "Chat model setup connection must not be blank."
+            raise ValueError(msg)
+
+    @staticmethod
+    def _common_arguments(arguments: Mapping[str, Any]) -> Dict[str, Any]:
+        # Parse only the base-owned slice while providers migrate independently.
+        # Full concrete configurations still reject unknown keys.
+        options = [
+            value
+            for value in vars(BaseChatModelSetupConfiguration).values()
+            if isinstance(value, ResourceOption)
+        ]
+        common = {
+            option.get_key(): arguments[option.get_key()]
+            for option in options
+            if option.get_key() in arguments
+        }
+        parsed = BaseChatModelSetupConfiguration.from_arguments(common)._as_arguments()
+        # Leave omitted fields to provider defaults and Pydantic.
+        return {key: parsed[key] for key in common}
+
+
 class BaseChatModelSetup(Resource):
     """Base abstract class for chat model setup.
 
@@ -424,51 +548,60 @@ class BaseChatModelSetup(Resource):
     model: str = Field(description="Name of the chat model to use.")
     _resolved_connection: BaseChatModelConnection | None = PrivateAttr(default=None)
     _subagent_tools: list[Tool] = PrivateAttr(default_factory=list)
-    prompt: Prompt | str | None = None
-    tools: List[str] | List[Tool] = Field(default_factory=list)
+    prompt: Prompt | str | None = Field(
+        default_factory=BaseChatModelSetupConfiguration.PROMPT.get_default_value
+    )
+    tools: List[str] | List[Tool] = Field(
+        default_factory=BaseChatModelSetupConfiguration.TOOLS.get_default_value
+    )
     subagents: List[str] = Field(
-        default_factory=list,
+        default_factory=BaseChatModelSetupConfiguration.SUBAGENTS.get_default_value,
         description="Names of the AGENT resources this setup may delegate to.",
     )
-    skills: List[str] | None = None
+    skills: List[str] | None = Field(
+        default_factory=BaseChatModelSetupConfiguration.SKILLS.get_default_value
+    )
     skills_sources: List[SkillSourceSpec] | None = None
     skill_discovery_prompt: str | None = None
-    allowed_commands: List[str] = Field(default_factory=list)
-    allowed_script_dirs: List[str] = Field(default_factory=list)
+    allowed_commands: List[str] = Field(
+        default_factory=BaseChatModelSetupConfiguration.ALLOWED_COMMANDS.get_default_value
+    )
+    allowed_script_dirs: List[str] = Field(
+        default_factory=BaseChatModelSetupConfiguration.ALLOWED_SCRIPT_DIRS.get_default_value
+    )
     structured_output_strategy: StructuredOutputStrategy = Field(
-        default=StructuredOutputStrategy.AUTO,
+        default_factory=BaseChatModelSetupConfiguration.STRUCTURED_OUTPUT_STRATEGY.get_default_value,
         description=(
             "Intent about how an output schema should be applied. "
             "``resolves_to_native`` combines this policy with the "
-            "connection's NativeStructuredOutputSupport answer. An explicitly null "
-            "value is normalized to AUTO, so a validated setup always carries a real "
-            "strategy."
+            "connection's NativeStructuredOutputSupport answer. Omitting the option "
+            "uses AUTO; an explicitly null value is rejected."
         ),
     )
 
+    _setup_configuration: ClassVar[type[BaseChatModelSetupConfiguration] | None] = None
+
     @field_validator("model")
     @classmethod
-    def _reject_blank_model(cls, value: str) -> str:
-        """Reject a model name that is empty or whitespace only."""
-        if not value.strip():
+    def _validate_model(cls, model: str) -> str:
+        if not model.strip():
             msg = "Chat model setup model must not be blank."
             raise ValueError(msg)
-        return value
+        return model
 
-    @field_validator("structured_output_strategy", mode="before")
+    @model_validator(mode="before")
     @classmethod
-    def _normalize_null_strategy(cls, value: Any) -> Any:
-        """Normalize an explicitly null strategy to the ``AUTO`` default.
-
-        A configuration source can carry the key with a null value instead of
-        omitting it. Java cannot tell those two apart — its descriptor argument
-        lookup returns null in both cases and resolves them to ``AUTO`` — so an
-        explicit null resolves to ``AUTO`` here too rather than being rejected.
-        Unknown non-null values still fail validation.
-        """
-        if value is None:
-            return StructuredOutputStrategy.AUTO
-        return value
+    def _parse_setup_options(cls, values: Any) -> Any:
+        if cls._setup_configuration is not None:
+            return cls._setup_configuration._parse_resource_arguments(
+                values, passthrough_fields=("skill_discovery_prompt", "skills_sources")
+            )
+        if not isinstance(values, Mapping):
+            return values
+        return {
+            **values,
+            **BaseChatModelSetupConfiguration._common_arguments(values),
+        }
 
     @property
     @abstractmethod

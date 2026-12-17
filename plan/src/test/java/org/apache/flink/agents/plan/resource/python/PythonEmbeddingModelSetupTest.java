@@ -58,6 +58,7 @@ public class PythonEmbeddingModelSetupTest {
     @BeforeEach
     void setUp() throws Exception {
         mocks = MockitoAnnotations.openMocks(this);
+        when(mockDescriptor.getInitialArguments()).thenReturn(Map.of("connection", "test"));
         pythonEmbeddingModelSetup =
                 new PythonEmbeddingModelSetup(
                         mockAdapter, mockEmbeddingModelSetup, mockDescriptor, mockGetResource);
@@ -93,6 +94,28 @@ public class PythonEmbeddingModelSetupTest {
 
         assertThat(result).isNotNull();
         assertThat(result).isEmpty();
+    }
+
+    @Test
+    void testOpenUsesModelResolvedByPython() {
+        when(mockDescriptor.getInitialArguments())
+                .thenReturn(
+                        Map.of(
+                                "connection",
+                                "test",
+                                "model",
+                                "model-a",
+                                "additional_kwargs",
+                                Map.of("model", "model-b")));
+        when(mockAdapter.invoke("python_java_utils.get_model_name", mockEmbeddingModelSetup))
+                .thenReturn("model-b");
+        PythonEmbeddingModelSetup setup =
+                new PythonEmbeddingModelSetup(
+                        mockAdapter, mockEmbeddingModelSetup, mockDescriptor, mockGetResource);
+
+        setup.open();
+
+        assertThat(setup.getModel()).isEqualTo("model-b");
     }
 
     @Test

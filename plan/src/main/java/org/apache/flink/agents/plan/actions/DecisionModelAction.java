@@ -65,17 +65,13 @@ public final class DecisionModelAction {
                         true);
         DecisionResponseEvent terminal =
                 result.isSuccess()
-                        ? DecisionResponseEvent.success(
-                                        request.getId(),
-                                        result.response,
-                                        result.retryCount,
-                                        result.totalWaitMs)
+                        ? DecisionResponseEvent.success(request.getId(), result.response)
+                                .withRetryCount(result.retryCount)
+                                .withTotalRetryWaitMs(result.totalWaitMs)
                                 .withUserContext(request.getUserContext())
-                        : DecisionResponseEvent.failed(
-                                        request.getId(),
-                                        result.error,
-                                        result.retryCount,
-                                        result.totalWaitMs)
+                        : DecisionResponseEvent.failed(request.getId(), result.error)
+                                .withRetryCount(result.retryCount)
+                                .withTotalRetryWaitMs(result.totalWaitMs)
                                 .withUserContext(request.getUserContext());
         ctx.sendEvent(terminal);
     }

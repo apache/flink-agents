@@ -18,11 +18,14 @@
 
 package org.apache.flink.agents.api.resource;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
+
 /**
  * Type enum of resource.
  *
  * <p>Currently, support chat models, decision models, embedding models, media models, media model
- * connections, rerank models, vector stores, tools, and prompts.
+ * connections, rerank models and connections, vector stores, tools, and prompts.
  */
 public enum ResourceType {
     CHAT_MODEL("chat_model"),
@@ -33,7 +36,10 @@ public enum ResourceType {
     EMBEDDING_MODEL_CONNECTION("embedding_model_connection"),
     MEDIA_MODEL("media_model"),
     MEDIA_MODEL_CONNECTION("media_model_connection"),
+    @Experimental(since = ApiVersions.V1_0_0)
     RERANK_MODEL("rerank_model"),
+    @Experimental(since = ApiVersions.V1_0_0)
+    RERANK_MODEL_CONNECTION("rerank_model_connection"),
     VECTOR_STORE("vector_store"),
     PROMPT("prompt"),
     TOOL("tool"),

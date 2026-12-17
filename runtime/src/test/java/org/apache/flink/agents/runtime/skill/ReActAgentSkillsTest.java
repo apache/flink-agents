@@ -44,10 +44,10 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Skills passed to the {@link ReActAgent} constructor must reach its chat model along the path a
- * job takes: {@link AgentPlan} registers the providers and {@link ResourceCache} builds and opens
- * the setup. Checking the agent's descriptor alone would not show that the setup discovers the
- * skills and exposes {@code load_skill} without enabling {@code bash}.
+ * Skills passed to the {@link ReActAgent} builder must reach its chat model along the path a job
+ * takes: {@link AgentPlan} registers the providers and {@link ResourceCache} builds and opens the
+ * setup. Checking the agent's descriptor alone would not show that the setup discovers the skills
+ * and exposes {@code load_skill} without enabling {@code bash}.
  */
 class ReActAgentSkillsTest {
 
@@ -82,8 +82,9 @@ class ReActAgentSkillsTest {
     }
 
     @Test
-    void constructorSkillsAloneAreLoadableByTheChatModel() throws Exception {
-        ReActAgent agent = new ReActAgent(chatModel().build(), null, null, List.of("github"));
+    void builderSkillsAloneAreLoadableByTheChatModel() throws Exception {
+        ReActAgent agent =
+                ReActAgent.builder(chatModel().build()).skillNames(List.of("github")).build();
 
         try (ResourceCache cache = cacheFor(agent)) {
             BaseChatModelSetup setup = openChatModel(cache);
@@ -107,14 +108,13 @@ class ReActAgentSkillsTest {
     void descriptorAndConstructorSkillsAreBothAvailableUnderTheDescriptorCommandPolicy()
             throws Exception {
         ReActAgent agent =
-                new ReActAgent(
-                        chatModel()
-                                .addInitialArgument("skills", List.of("github"))
-                                .addInitialArgument("allowed_commands", List.of("gh"))
-                                .build(),
-                        null,
-                        null,
-                        List.of("nano-banana-pro", "github"));
+                ReActAgent.builder(
+                                chatModel()
+                                        .addInitialArgument("skills", List.of("github"))
+                                        .addInitialArgument("allowed_commands", List.of("gh"))
+                                        .build())
+                        .skillNames(List.of("nano-banana-pro", "github"))
+                        .build();
 
         try (ResourceCache cache = cacheFor(agent)) {
             BaseChatModelSetup setup = openChatModel(cache);
@@ -124,7 +124,7 @@ class ReActAgentSkillsTest {
                     .contains("<name>github</name>", "<name>nano-banana-pro</name>");
             assertThat(setup.getAllowedCommands()).containsExactly("gh");
             // ChatModelAction grants bash these directories as allowed script dirs, so a skill
-            // added only through the constructor can still run its own scripts.
+            // added only through the builder can still run its own scripts.
             assertThat(setup.getResourceContext().getSkillDirs(setup.getSkills()))
                     .hasSize(2)
                     .anySatisfy(dir -> assertThat(dir).endsWith("nano-banana-pro"));
@@ -135,7 +135,7 @@ class ReActAgentSkillsTest {
     void emptyConstructorSkillsLeaveTheChatModelWithoutSkills() throws Exception {
         // Skill sources are registered, so load_skill exists in the plan; the chat model
         // must still not pick them up when no skill is named.
-        ReActAgent agent = new ReActAgent(chatModel().build(), null, null, List.of());
+        ReActAgent agent = ReActAgent.builder(chatModel().build()).skillNames(List.of()).build();
 
         try (ResourceCache cache = cacheFor(agent)) {
             BaseChatModelSetup setup = openChatModel(cache);
@@ -156,7 +156,9 @@ class ReActAgentSkillsTest {
                                 "tools", enabled ? List.of(Skills.BASH_TOOL) : List.of())
                         .build();
         ReActAgent agent =
-                new ReActAgent(descriptor, null, null, withSkills ? List.of("github") : List.of());
+                ReActAgent.builder(descriptor)
+                        .skillNames(withSkills ? List.of("github") : List.of())
+                        .build();
 
         try (ResourceCache cache =
                 withSkills ? cacheFor(agent) : cacheForSkillsObjectAgent(agent)) {
@@ -208,7 +210,7 @@ class ReActAgentSkillsTest {
     @Test
     void skillsObjectConstructorResolvesSourcesToSkillNames() throws Exception {
         Skills skills = Skills.fromLocalDir(SKILLS_DIR);
-        ReActAgent agent = new ReActAgent(chatModel().build(), null, null, skills);
+        ReActAgent agent = ReActAgent.builder(chatModel().build()).skills(skills).build();
 
         try (ResourceCache cache = cacheForSkillsObjectAgent(agent)) {
             BaseChatModelSetup setup = openChatModel(cache);
@@ -227,7 +229,7 @@ class ReActAgentSkillsTest {
         Skills skills = Skills.fromLocalDir(SKILLS_DIR);
         ResourceDescriptor chatModelDesc =
                 chatModel().addInitialArgument("skills", List.of("github")).build();
-        ReActAgent agent = new ReActAgent(chatModelDesc, null, null, skills);
+        ReActAgent agent = ReActAgent.builder(chatModelDesc).skills(skills).build();
 
         try (ResourceCache cache = cacheForSkillsObjectAgent(agent)) {
             BaseChatModelSetup setup = openChatModel(cache);
@@ -240,7 +242,7 @@ class ReActAgentSkillsTest {
 
     @Test
     void nullSkillsObjectProducesNoSkills() throws Exception {
-        ReActAgent agent = new ReActAgent(chatModel().build(), null, null, (Skills) null);
+        ReActAgent agent = ReActAgent.builder(chatModel().build()).skills(null).build();
 
         try (ResourceCache cache = cacheForSkillsObjectAgent(agent)) {
             BaseChatModelSetup setup = openChatModel(cache);

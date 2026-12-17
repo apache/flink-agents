@@ -31,6 +31,12 @@ it against an ordered scale. Use them for tasks such as ticket routing, content
 review, and quality checks. Your application supplies the questions and decides
 how to act on the answers.
 
+{{< hint info >}}
+The Java and Python decision model APIs are
+[experimental]({{< ref "docs/development/api-stability" >}}) as of 1.0.0.
+They can change in a minor or major release.
+{{< /hint >}}
+
 Configure a model through two named Resources:
 
 | Resource | Purpose | Settings |
@@ -138,7 +144,7 @@ separate response handler and correlation with the original request.
 | Behavior | Direct calls | Event-driven calls |
 |---|---|---|
 | Result handling | The Action waits for `decide()` and uses its return value. | Emit `DecisionRequestEvent`; handle `DecisionResponseEvent` in another Action. |
-| Retries | Provider retry settings apply; additional retry logic belongs to the application. | The built-in Action also applies [`max-retries` and `retry-wait-interval`]({{< ref "docs/operations/configuration" >}}). |
+| Retries | Provider retry settings apply; additional retry logic belongs to the application. | The built-in Action also applies [`model.max-retries` and `model.retry-wait-interval`]({{< ref "docs/operations/configuration" >}}). |
 | Recovery | Calling `decide()` alone does not persist the result for replay. | With an Action State Store, persisted outcomes can be replayed. Calls whose outcomes were not persisted may run again. |
 | Provider failure | Raises an exception in the calling Action. | Produces a failed response event after configured retries are exhausted. |
 

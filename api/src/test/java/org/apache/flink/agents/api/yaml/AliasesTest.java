@@ -72,8 +72,12 @@ class AliasesTest {
                         Aliases.resolveClazz(
                                 "dashscope", ResourceType.MEDIA_MODEL_CONNECTION, Language.PYTHON))
                 .isEqualTo(ResourceName.MediaModel.Python.DASHSCOPE_CONNECTION);
+        assertThat(
+                        Aliases.resolveClazz(
+                                "dashscope", ResourceType.RERANK_MODEL_CONNECTION, Language.PYTHON))
+                .isEqualTo(ResourceName.RerankModel.Python.DASHSCOPE_CONNECTION);
         assertThat(Aliases.resolveClazz("dashscope", ResourceType.RERANK_MODEL, Language.PYTHON))
-                .isEqualTo(ResourceName.RerankModel.Python.DASHSCOPE);
+                .isEqualTo(ResourceName.RerankModel.Python.DASHSCOPE_SETUP);
 
         for (String alias :
                 new String[] {

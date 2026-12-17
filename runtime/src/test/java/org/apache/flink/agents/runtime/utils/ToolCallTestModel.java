@@ -32,6 +32,7 @@ public class ToolCallTestModel extends BaseChatModelSetup {
 
     public static ResourceDescriptor withTools(String... names) {
         return ResourceDescriptor.Builder.newBuilder(ToolCallTestModel.class.getName())
+                .addInitialArgument("connection", "test")
                 .addInitialArgument("tools", List.of(names))
                 .build();
     }

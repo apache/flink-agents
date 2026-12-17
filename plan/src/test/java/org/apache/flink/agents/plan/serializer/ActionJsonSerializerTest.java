@@ -68,8 +68,7 @@ public class ActionJsonSerializerTest {
                         List.of(InputEvent.EVENT_TYPE),
                         Map.of("budget", budget));
         JsonUtils.checkSerializable(
-                new ChatRequestEvent(
-                        "model", List.of(ChatMessage.user("hi")), null, null, null, budget));
+                new ChatRequestEvent("model", List.of(ChatMessage.user("hi"))).withBudget(budget));
         var restored = MAPPER.readValue(MAPPER.writeValueAsString(action), Action.class);
         var actual = assertInstanceOf(ReActLoopBudget.class, restored.getConfig().get("budget"));
         assertEquals(

@@ -49,7 +49,8 @@ class AzureOpenAIChatModelSetupTest {
             new ObjectMapper().enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION);
 
     private static ResourceDescriptor.Builder descriptorBuilder() {
-        return ResourceDescriptor.Builder.newBuilder(AzureOpenAIChatModelSetup.class.getName());
+        return ResourceDescriptor.Builder.newBuilder(AzureOpenAIChatModelSetup.class.getName())
+                .addInitialArgument("connection", "test");
     }
 
     private static ResourceDescriptor.Builder chatDescriptor() {
@@ -271,5 +272,21 @@ class AzureOpenAIChatModelSetupTest {
         assertThatThrownBy(() -> new AzureOpenAIChatModelSetup(desc, NOOP))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("Chat model setup model must not be blank.");
+    }
+
+    @Test
+    void missingModelIsRejectedAtConstruction() {
+        for (boolean explicitNull : new boolean[] {false, true}) {
+            ResourceDescriptor.Builder builder =
+                    ResourceDescriptor.Builder.newBuilder(AzureOpenAIChatModelSetup.class.getName())
+                            .addInitialArgument("connection", "connection");
+            if (explicitNull) {
+                builder.addInitialArgument("model", null);
+            }
+            ResourceDescriptor descriptor = builder.build();
+            assertThatThrownBy(() -> new AzureOpenAIChatModelSetup(descriptor, NOOP))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("model");
+        }
     }
 }

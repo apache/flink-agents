@@ -17,38 +17,42 @@
 #################################################################################
 from abc import ABC, abstractmethod
 from datetime import datetime
-from typing import Any, Dict, List
+from typing import Annotated, Any, Dict, List
 
 from pydantic import BaseModel, Field
 
+from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.configuration import ConfigOption
+from flink_agents.api.stability import Internal, stable
 
 
+@stable(since=V1_0_0)
 class LongTermMemoryOptions:
     """Config options for Long-Term Memory."""
 
     class Mem0:
-        """Config options for the Mem0-based Long-Term Memory backend."""
+        """Configure all three options to enable Mem0-based long-term memory."""
 
-        CHAT_MODEL_SETUP = ConfigOption(
+        CHAT_MODEL_SETUP: ConfigOption[str] = ConfigOption(
             key="long-term-memory.mem0.chat-model-setup",
             config_type=str,
-            default=None,
+            description="Name of the chat model setup used by Mem0 long-term memory.",
         )
 
-        EMBEDDING_MODEL_SETUP = ConfigOption(
+        EMBEDDING_MODEL_SETUP: ConfigOption[str] = ConfigOption(
             key="long-term-memory.mem0.embedding-model-setup",
             config_type=str,
-            default=None,
+            description="Name of the embedding model setup used by Mem0 long-term memory.",
         )
 
-        VECTOR_STORE = ConfigOption(
+        VECTOR_STORE: ConfigOption[str] = ConfigOption(
             key="long-term-memory.mem0.vector-store",
             config_type=str,
-            default=None,
+            description="Name of the vector store used by Mem0 long-term memory.",
         )
 
 
+@stable(since=V1_0_0)
 class MemorySetItem(BaseModel):
     """Represents a long term memory item.
 
@@ -69,6 +73,7 @@ class MemorySetItem(BaseModel):
     additional_metadata: Dict[str, Any] | None = None
 
 
+@stable(since=V1_0_0)
 class MemorySet(BaseModel):
     """Represents a long term memory set contains memory items.
 
@@ -87,10 +92,12 @@ class MemorySet(BaseModel):
     """
 
     name: str
-    ltm: "BaseLongTermMemory" = Field(default=None, exclude=True)
-    partition_key: str | None = Field(default=None, exclude=True)
-    observation_id: str = Field(default="", exclude=True)
-    observation_suppressed: bool = Field(default=False, exclude=True)
+    ltm: Annotated["BaseLongTermMemory", Internal()] = Field(default=None, exclude=True)
+    partition_key: Annotated[str | None, Internal()] = Field(default=None, exclude=True)
+    observation_id: Annotated[str, Internal()] = Field(default="", exclude=True)
+    observation_suppressed: Annotated[bool, Internal()] = Field(
+        default=False, exclude=True
+    )
 
     def add(
         self,
@@ -165,6 +172,7 @@ class MemorySet(BaseModel):
         self.ltm.delete(memory_set=self, ids=ids)
 
 
+@stable(since=V1_0_0)
 class BaseLongTermMemory(ABC, BaseModel):
     """Base Abstract class for long term memory."""
 

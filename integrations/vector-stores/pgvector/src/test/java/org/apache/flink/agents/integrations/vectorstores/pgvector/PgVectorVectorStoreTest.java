@@ -17,8 +17,7 @@
  */
 package org.apache.flink.agents.integrations.vectorstores.pgvector;
 
-import org.apache.flink.agents.api.embedding.model.BaseEmbeddingModelSetup;
-import org.apache.flink.agents.api.embedding.model.EmbeddingResult;
+import org.apache.flink.agents.api.embedding.model.TestingEmbeddingModelSetup;
 import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
@@ -31,7 +30,6 @@ import org.apache.flink.agents.api.vectorstores.VectorStoreQuery;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
-import org.mockito.Mockito;
 
 import java.io.IOException;
 import java.sql.Connection;
@@ -326,10 +324,11 @@ public class PgVectorVectorStoreTest {
         assertThatThrownBy(() -> PgVectorVectorStore.vectorLiteral(new float[] {Float.NaN}))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("finite");
-        // Cosine distance 0.25 -> similarity 0.75; L2 keeps the distance; IP negates <#>.
         assertThat(PgVectorVectorStore.MetricType.COSINE.toScore(0.25))
                 .isCloseTo(0.75f, within(1e-6f));
-        assertThat(PgVectorVectorStore.MetricType.L2.toScore(2.5)).isCloseTo(2.5f, within(1e-6f));
+        assertThat(PgVectorVectorStore.MetricType.L2.toScore(3.0)).isEqualTo(0.25f);
+        assertThat(PgVectorVectorStore.MetricType.L2.toScore(-1.0)).isNull();
+        assertThat(PgVectorVectorStore.MetricType.IP.toScore(Double.MAX_VALUE)).isNull();
         assertThat(PgVectorVectorStore.MetricType.IP.toScore(-3.0)).isCloseTo(3.0f, within(1e-6f));
         assertThat(PgVectorVectorStore.MetricType.COSINE.getOperator()).isEqualTo("<=>");
         assertThat(PgVectorVectorStore.MetricType.L2.getOperatorClass()).isEqualTo("vector_l2_ops");
@@ -802,8 +801,9 @@ public class PgVectorVectorStoreTest {
             List<Document> l2 =
                     store.queryEmbedding(q, 2, collection, null, Map.of("metric_type", "L2"));
             Assertions.assertEquals(List.of("x", "y"), ids(l2));
-            assertThat(l2.get(0).getScore()).isCloseTo(0.0f, within(1e-4f));
-            assertThat(l2.get(1).getScore()).isCloseTo((float) Math.sqrt(2.0), within(1e-4f));
+            assertThat(l2.get(0).getScore()).isEqualTo(1.0f);
+            assertThat(l2.get(1).getScore())
+                    .isCloseTo((float) (1.0 / (1.0 + Math.sqrt(2.0))), within(1e-4f));
 
             List<Document> ip =
                     store.queryEmbedding(q, 2, collection, null, Map.of("metric_type", "IP"));
@@ -1253,16 +1253,12 @@ public class PgVectorVectorStoreTest {
     }
 
     private static Resource getResource(String name, ResourceType type) {
-        BaseEmbeddingModelSetup embeddingModel = Mockito.mock(BaseEmbeddingModelSetup.class);
-        Mockito.when(embeddingModel.embed("pgvector is a PostgreSQL extension"))
-                .thenReturn(
-                        new EmbeddingResult<>(new float[] {1.0f, 0.0f, 0.0f, 0.0f, 0.0f}, null));
-        Mockito.when(embeddingModel.embed("pgvector stores dense vectors"))
-                .thenReturn(
-                        new EmbeddingResult<>(new float[] {0.0f, 1.0f, 0.0f, 0.0f, 0.0f}, null));
-        Mockito.when(embeddingModel.embed("Apache Flink Agents is an AI framework"))
-                .thenReturn(
-                        new EmbeddingResult<>(new float[] {0.0f, 1.0f, 0.0f, 0.0f, 0.0f}, null));
-        return embeddingModel;
+        return new TestingEmbeddingModelSetup(
+                Map.of(
+                        "pgvector is a PostgreSQL extension",
+                                new float[] {1.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+                        "pgvector stores dense vectors", new float[] {0.0f, 1.0f, 0.0f, 0.0f, 0.0f},
+                        "Apache Flink Agents is an AI framework",
+                                new float[] {0.0f, 1.0f, 0.0f, 0.0f, 0.0f}));
     }
 }

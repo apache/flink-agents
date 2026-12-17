@@ -108,14 +108,14 @@ class LifecycleAnnotationTest {
                 .isEqualTo("1.0.0");
     }
 
-    @Stable(since = "1.0.0")
+    @Stable(since = ApiVersions.V1_0_0)
     private static class Example {
         @Experimental(since = "1.1.0")
         public static final String ADDED = "added";
 
         @Internal public static final String HELPER = "helper";
 
-        @Stable(since = "1.0.0")
+        @Stable(since = ApiVersions.V1_0_0)
         public Example() {}
 
         public void existing() {}
@@ -123,7 +123,7 @@ class LifecycleAnnotationTest {
         @Experimental(inProgress = true)
         public void incomplete() {}
 
-        @Stable(since = "1.0.0")
+        @Stable(since = ApiVersions.V1_0_0)
         @Deprecated(since = "1.2.0")
         public String old() {
             return "still supported";

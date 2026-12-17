@@ -36,6 +36,9 @@ from flink_agents.api.resource import (
     ResourceName,
 )
 from flink_agents.api.runner_context import RunnerContext
+from flink_agents.e2e_tests.e2e_tests_resource_cross_language import (
+    DEFAULT_OLLAMA_CHAT_MODEL,
+)
 
 
 class ChatModelCrossLanguageAgent(Agent):
@@ -71,7 +74,9 @@ class ChatModelCrossLanguageAgent(Agent):
     def ollama_connection_python() -> ResourceDescriptor:
         """ChatModelConnection responsible for ollama model service connection."""
         return ResourceDescriptor(
-            clazz=ResourceName.ChatModel.OLLAMA_CONNECTION, request_timeout=240.0
+            clazz=ResourceName.ChatModel.OLLAMA_CONNECTION,
+            host="http://localhost:11434",
+            timeout=240.0,
         )
 
     @chat_model_connection
@@ -80,8 +85,8 @@ class ChatModelCrossLanguageAgent(Agent):
         """ChatModelConnection responsible for ollama model service connection."""
         return JavaResourceDescriptor(
             clazz=ResourceName.ChatModel.Java.OLLAMA_CONNECTION,
-            endpoint="http://localhost:11434",
-            requestTimeout=120,
+            host="http://localhost:11434",
+            timeout=120,
         )
 
     @chat_model_setup
@@ -91,10 +96,10 @@ class ChatModelCrossLanguageAgent(Agent):
         return JavaResourceDescriptor(
             clazz=ResourceName.ChatModel.Java.OLLAMA_SETUP,
             connection="ollama_connection_python",
-            model=os.environ.get("OLLAMA_CHAT_MODEL", "qwen3:1.7b"),
+            model=os.environ.get("OLLAMA_CHAT_MODEL", DEFAULT_OLLAMA_CHAT_MODEL),
             prompt="from_messages_prompt",
             tools=["add"],
-            extract_reasoning=True,
+            think=False,
         )
 
     @chat_model_setup
@@ -104,9 +109,9 @@ class ChatModelCrossLanguageAgent(Agent):
         return JavaResourceDescriptor(
             clazz=ResourceName.ChatModel.Java.OLLAMA_SETUP,
             connection="ollama_connection_java",
-            model=os.environ.get("OLLAMA_CHAT_MODEL", "qwen3:1.7b"),
+            model=os.environ.get("OLLAMA_CHAT_MODEL", DEFAULT_OLLAMA_CHAT_MODEL),
             prompt="from_text_prompt",
-            extract_reasoning=True,
+            think=False,
         )
 
     @tool

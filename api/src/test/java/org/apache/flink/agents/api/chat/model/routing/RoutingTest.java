@@ -97,16 +97,11 @@ class RoutingTest {
         UUID id = UUID.fromString("00000000-0000-0000-0000-0000000000cd");
         ModelRoutingEvent event =
                 new ModelRoutingEvent(
-                        id,
-                        "router",
-                        List.of("small", "big"),
-                        "big",
-                        "strategy",
-                        true,
-                        "matched sql",
-                        0.9,
-                        Map.of("signals", List.of("sql")),
-                        1.5);
+                                id, "router", List.of("small", "big"), "big", "strategy", true)
+                        .withReason("matched sql")
+                        .withScore(0.9)
+                        .withMetadata(Map.of("signals", List.of("sql")))
+                        .withDecisionMs(1.5);
         assertTrue(event.isFallbackEnabled());
         // metadata survives a JSON-shaped round-trip and is deeply mutable (serialization-safe).
         ModelRoutingEvent restored =

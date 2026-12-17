@@ -63,7 +63,7 @@ from flink_agents.api.resource import (
     ResourceName,
 )
 from flink_agents.api.runner_context import RunnerContext
-from flink_agents.e2e_tests.test_utils import pull_model
+from flink_agents.e2e_tests.test_utils import require_ollama_model
 
 os.environ["PYTHONPATH"] = sysconfig.get_paths()["purelib"]
 
@@ -98,7 +98,9 @@ class MyMCPAgent(Agent):
     def ollama_connection() -> ResourceDescriptor:
         """ChatModelConnection for Ollama."""
         return ResourceDescriptor(
-            clazz=ResourceName.ChatModel.OLLAMA_CONNECTION, request_timeout=240.0
+            clazz=ResourceName.ChatModel.OLLAMA_CONNECTION,
+            host="http://localhost:11434",
+            timeout=240.0,
         )
 
     @chat_model_setup
@@ -160,8 +162,6 @@ class MyMCPAgent(Agent):
 
 current_dir = Path(__file__).parent
 
-client = pull_model(OLLAMA_MODEL)
-
 
 @pytest.mark.parametrize(
     ("mcp_server_mode", "server_file", "server_endpoint"),
@@ -173,9 +173,6 @@ client = pull_model(OLLAMA_MODEL)
             MCP_SERVER_ENDPOINT_WITHOUT_PROMPTS,
         ),
     ],
-)
-@pytest.mark.skipif(
-    client is None, reason="Ollama client is not available or test model is missing"
 )
 def test_mcp(
     mcp_server_mode: str,
@@ -197,6 +194,7 @@ def test_mcp(
         server_endpoint: Endpoint URL of the MCP server
         tmp_path: pytest fixture providing the sink output directory
     """
+    require_ollama_model(OLLAMA_MODEL)
     # Start MCP server in background
     print(f"Starting MCP server: {server_file}...")
     server_process = subprocess.Popen([sys.executable, str(current_dir / server_file)])

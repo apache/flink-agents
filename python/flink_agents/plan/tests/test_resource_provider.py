@@ -22,18 +22,43 @@ from unittest.mock import Mock
 import pytest
 
 from flink_agents.api.prompts.prompt import LocalPrompt
-from flink_agents.api.resource import Resource, ResourceDescriptor, ResourceType
+from flink_agents.api.resource import (
+    JavaResourceDescriptor,
+    Resource,
+    ResourceDescriptor,
+    ResourceType,
+)
 from flink_agents.api.resource_context import ResourceContext
 from flink_agents.plan.configuration import AgentConfiguration
 from flink_agents.plan.resource_provider import (
     JavaResourceProvider,
+    JavaSerializableResourceProvider,
     PythonResourceProvider,
     PythonSerializableResourceProvider,
     ResourceProvider,
+    SerializableResourceProvider,
     is_python_owned,
 )
 
 current_dir = Path(__file__).parent
+
+
+def test_unsupported_java_tool_identifies_registration_and_missing_mapping() -> None:
+    descriptor = JavaResourceDescriptor(clazz="example.SearchTool")
+    with pytest.raises(ValueError) as declared:
+        JavaResourceProvider.get("lookup", descriptor, ResourceType.TOOL)
+
+    provider = JavaResourceProvider(
+        name="lookup", type=ResourceType.TOOL, descriptor=descriptor
+    )
+    with pytest.raises(NotImplementedError) as restored:
+        provider.provide(Mock(spec=ResourceContext), AgentConfiguration())
+
+    message = str(restored.value)
+    assert str(declared.value) == message
+    assert "Cannot load Java tool 'lookup' in Python" in message
+    assert "No built-in Python tool matches 'example.SearchTool'" in message
+    assert "FunctionTool" in message
 
 
 class ContextDependentPrompt(LocalPrompt):
@@ -62,19 +87,38 @@ def test_serializable_provider_binds_context_before_open(deserialize: bool) -> N
     context.get_resource.assert_called_once_with("dependency", ResourceType.PROMPT)
 
 
-def test_serializable_provider_binds_current_context() -> None:
-    resource = LocalPrompt(template="Hello")
-    provider = PythonSerializableResourceProvider.from_resource("prompt", resource)
+@pytest.mark.parametrize(
+    "provider",
+    [
+        PythonSerializableResourceProvider.from_resource(
+            "prompt", LocalPrompt(template="Hello")
+        ),
+        JavaSerializableResourceProvider(
+            name="prompt",
+            type=ResourceType.PROMPT,
+            module="org.apache.flink.agents.api.prompt",
+            clazz="org.apache.flink.agents.api.prompt.Prompt$LocalPrompt",
+            serializedResource='{"template":{"content":"Hello"}}',
+        ),
+    ],
+    ids=["python", "java"],
+)
+def test_serializable_provider_reuses_resource_with_current_context(
+    provider: SerializableResourceProvider,
+) -> None:
     config = AgentConfiguration()
     previous_context = Mock(spec=ResourceContext)
     current_context = Mock(spec=ResourceContext)
-    provider.provide(previous_context, config)
+    serialized = provider.model_dump_json()
+    resource = provider.provide(previous_context, config)
     assert resource.resource_context is previous_context
 
     provided = provider.provide(current_context, config)
 
     assert provided is resource
     assert provided.resource_context is current_context
+    assert provider.model_dump_json() == serialized
+    assert "resource" not in provider.model_dump()
 
 
 class MockChatModelImpl(Resource):
@@ -179,7 +223,7 @@ def test_internal_descriptor_is_java_owned(
             "chat_model_connections",
             ResourceType.CHAT_MODEL_CONNECTION,
             "ollama",
-            "",
+            "        host: http://localhost:11434\n",
             "flink_agents.integrations.chat_models.ollama_chat_model",
         ),
         (
@@ -223,6 +267,8 @@ def test_yaml_request_timeout_contract(
     from flink_agents.api.yaml.loader import build_agents
 
     path = tmp_path / "agent.yaml"
+    timeout_key = "timeout" if clazz == "ollama" else "request_timeout"
+    timeout_line = timeout_line.replace("request_timeout", timeout_key)
     path.write_text(
         "agents:\n"
         "  - name: test_agent\n"
@@ -237,13 +283,16 @@ def test_yaml_request_timeout_contract(
     provider = PythonResourceProvider.get("conn", descriptor, resource_type)
 
     if expected is None:
-        with pytest.raises(ValidationError, match="request_timeout"):
+        with pytest.raises(ValidationError, match=timeout_key):
             provider.provide(Mock(spec=ResourceContext), AgentConfiguration())
         return
     connection = provider.provide(Mock(spec=ResourceContext), AgentConfiguration())
     if expected == "default":
-        expected = importlib.import_module(default_module).DEFAULT_REQUEST_TIMEOUT
-    assert connection.request_timeout == expected
+        default_name = (
+            "DEFAULT_TIMEOUT" if clazz == "ollama" else "DEFAULT_REQUEST_TIMEOUT"
+        )
+        expected = getattr(importlib.import_module(default_module), default_name)
+    assert getattr(connection, timeout_key) == expected
 
 
 _UNSET = object()
@@ -268,7 +317,7 @@ _UNSET = object()
         "null-descriptor-overrides-config",
     ],
 )
-def test_request_timeout_from_config_and_descriptor(
+def test_timeout_from_config_and_descriptor(
     config_value: object, descriptor_value: object, expected: object
 ) -> None:
     """Class-level config and descriptor arguments compose as the runtime does.
@@ -283,10 +332,10 @@ def test_request_timeout_from_config_and_descriptor(
 
     conf = {}
     if config_value is not _UNSET:
-        conf["OllamaChatModelConnection.request_timeout"] = config_value
-    arguments = {}
+        conf["OllamaChatModelConnection.timeout"] = config_value
+    arguments = {"host": "http://localhost:11434"}
     if descriptor_value is not _UNSET:
-        arguments["request_timeout"] = descriptor_value
+        arguments["timeout"] = descriptor_value
     provider = PythonResourceProvider.get(
         "conn",
         ResourceDescriptor(clazz=ResourceName.ChatModel.OLLAMA_CONNECTION, **arguments),
@@ -294,10 +343,10 @@ def test_request_timeout_from_config_and_descriptor(
     )
 
     if expected is None:
-        with pytest.raises(ValidationError, match="request_timeout"):
+        with pytest.raises(ValidationError, match="timeout"):
             provider.provide(Mock(spec=ResourceContext), AgentConfiguration(conf))
         return
     connection = provider.provide(Mock(spec=ResourceContext), AgentConfiguration(conf))
     if expected == "default":
-        expected = ollama_chat_model.DEFAULT_REQUEST_TIMEOUT
-    assert connection.request_timeout == expected
+        expected = ollama_chat_model.DEFAULT_TIMEOUT
+    assert connection.timeout == expected

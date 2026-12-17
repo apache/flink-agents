@@ -17,7 +17,17 @@
 #################################################################################
 import json
 import uuid
-from typing import Any, Dict, List, Literal, Mapping, Sequence, get_args
+from typing import (
+    Annotated,
+    Any,
+    ClassVar,
+    Dict,
+    List,
+    Literal,
+    Mapping,
+    Sequence,
+    get_args,
+)
 from urllib.parse import urlsplit
 
 from dashscope.types.completions import ChatCompletion, ChatCompletionMessage
@@ -29,6 +39,7 @@ from flink_agents.api.agents.types import (
     native_output_model,
     render_output_schema,
 )
+from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.chat_message import (
     AudioBlock,
     Base64Source,
@@ -45,21 +56,38 @@ from flink_agents.api.chat_message import (
 from flink_agents.api.chat_models.chat_model import (
     BaseChatModelConnection,
     BaseChatModelSetup,
+    BaseChatModelSetupConfiguration,
     NativeStructuredOutputSupport,
 )
 from flink_agents.api.chat_result import ChatResult, TokenUsage
+from flink_agents.api.configuration import AllowedValues, NumericRange
+from flink_agents.api.resource import ResourceName
+from flink_agents.api.resource_configuration import ResourceConfiguration
+from flink_agents.api.resource_option import ResourceOption
+from flink_agents.api.stability import Experimental, stable
 from flink_agents.api.tools.tool import Tool, ToolMetadata
-from flink_agents.integrations.dashscope_utils import (
+from flink_agents.integrations.common.dashscope.configuration import (
+    API_KEY_OPTION,
+    BASE_URL_OPTION,
+    DEFAULT_MAX_RETRIES,
+    DEFAULT_TIMEOUT,
+    MAX_RETRIES_OPTION,
+    REGION_OPTION,
+    TIMEOUT_OPTION,
+    WORKSPACE_OPTION,
+    validate_connection_strings,
+)
+from flink_agents.integrations.common.dashscope.utils import (
     DashScopeClientMixin,
-    DashScopeRequestTimeout,
     dashscope_request_errors,
     split_request_options,
     usage_counters,
 )
 
-DEFAULT_REQUEST_TIMEOUT = 60.0
 DEFAULT_MODEL = "qwen-plus"
+_UNSET = object()
 _DashScopeApiType = Literal["auto", "text", "multimodal"]
+_DEFAULT_API_TYPE: _DashScopeApiType = "auto"
 _DashScopeTask = Literal["asr", "image_generation"]
 
 # JSON Schema capability is checked against the selected interface. Snapshots in
@@ -368,30 +396,55 @@ def to_dashscope_tool(
     }
 
 
+@stable(since=V1_0_0)
+class DashScopeConnectionConfiguration(ResourceConfiguration):
+    """Initialization parameters for the DashScope chat connection."""
+
+    RESOURCE_NAME: ClassVar[str] = ResourceName.ChatModel.DASHSCOPE_CONNECTION
+
+    API_KEY: ClassVar[ResourceOption[str]] = API_KEY_OPTION
+    TIMEOUT: ClassVar[ResourceOption[float]] = TIMEOUT_OPTION
+    MAX_RETRIES: ClassVar[ResourceOption[int]] = MAX_RETRIES_OPTION
+    REGION: ClassVar[ResourceOption[str]] = REGION_OPTION
+    WORKSPACE: ClassVar[ResourceOption[str]] = WORKSPACE_OPTION
+    BASE_URL: ClassVar[ResourceOption[str]] = BASE_URL_OPTION
+
+    def __init__(self, arguments: Mapping[str, Any]) -> None:
+        """Validate credentials and gateway settings before conversion."""
+        validate_connection_strings(arguments)
+        super().__init__(arguments)
+
+
 class DashScopeChatModelConnection(DashScopeClientMixin, BaseChatModelConnection):
     """Manage the connection to the DashScope API server.
 
-    Direct callers can issue requests immediately and should call ``close()``
-    after the last request. The FA runtime manages registered connections.
+    The runtime opens the connection when a setup first resolves it and
+    closes it during cleanup.
 
     Attributes:
     ----------
     api_key : str
         Your DashScope API key.
-    request_timeout : float
+    timeout : float
         The timeout for making http request to DashScope API server.
+    max_retries : int
+        Maximum SDK retries per request. Defaults to zero.
     """
 
-    request_timeout: DashScopeRequestTimeout = DEFAULT_REQUEST_TIMEOUT
+    _configuration: ClassVar[type[DashScopeConnectionConfiguration]] = (
+        DashScopeConnectionConfiguration
+    )
 
     def __init__(
         self,
         api_key: str | None = None,
-        request_timeout: float = DEFAULT_REQUEST_TIMEOUT,
+        timeout: float = DEFAULT_TIMEOUT,
+        max_retries: int = DEFAULT_MAX_RETRIES,
         **kwargs: Any,
     ) -> None:
-        """Create a connection with the configured per-request timeout."""
-        super().__init__(api_key=api_key, request_timeout=request_timeout, **kwargs)
+        """Create a connection with the configured timeout and SDK retry limit."""
+        kwargs.update(api_key=api_key, timeout=timeout, max_retries=max_retries)
+        super().__init__(**self._configuration._parse_resource_arguments(kwargs))
 
     @override
     def supports_native_structured_output(
@@ -404,7 +457,7 @@ class DashScopeChatModelConnection(DashScopeClientMixin, BaseChatModelConnection
 
         Feasibility is the helper the native branch asks; capability only separates
         ``FEASIBLE`` from ``NATIVE_RECOMMENDED``, judged on the effective model and
-        the selected interface. An omitted interface uses text generation.
+        the selected interface.
         """
         if not self._can_apply_native_structured_output(
             output_schema, tools, model_kwargs
@@ -412,7 +465,7 @@ class DashScopeChatModelConnection(DashScopeClientMixin, BaseChatModelConnection
             return NativeStructuredOutputSupport.INFEASIBLE
         model = self._effective_model_for(model_kwargs)
         api_type = _resolve_api_type(
-            (model_kwargs or {}).get("api_type", "text"), model
+            (model_kwargs or {}).get("api_type", _DEFAULT_API_TYPE), model
         )
         if self._model_supports_native_structured_output(model, api_type):
             return NativeStructuredOutputSupport.NATIVE_RECOMMENDED
@@ -439,19 +492,8 @@ class DashScopeChatModelConnection(DashScopeClientMixin, BaseChatModelConnection
     def _effective_model_for(
         self, model_kwargs: Mapping[str, Any] | None
     ) -> str | None:
-        """The ``model`` parameter, falling back to ``DEFAULT_MODEL`` when absent.
-
-        ``chat`` resolves the model it calls the same way, so reading the parameter
-        alone would answer ``None`` for every call that names no model, and report the
-        default model incapable without ever asking about it.
-
-        The fallback stands in for an absent parameter only, matching the request: a
-        parameter that is present but empty is passed through, so the helper and the
-        request agree on that input too.
-        """
-        if model_kwargs is None:
-            return DEFAULT_MODEL
-        return model_kwargs.get("model", DEFAULT_MODEL)
+        """Return the model specified in the request parameters."""
+        return None if model_kwargs is None else model_kwargs.get("model")
 
     def _can_apply_native_structured_output(
         self,
@@ -518,10 +560,10 @@ class DashScopeChatModelConnection(DashScopeClientMixin, BaseChatModelConnection
             schema is refused rather than resolved. ASR, image generation and image
             editing requests reject output schemas.
         **kwargs : Any
-            ``api_type`` selects ``text`` (default), ``multimodal``, or ``auto``.
-            Auto uses the multimodal interface for documented model names and text
-            otherwise. Both interfaces accept text messages and tool calls. The
-            multimodal interface accepts user images and video files from HTTP(S)
+            ``api_type`` defaults to ``auto``, which selects ``multimodal`` for
+            recognized multimodal model names and ``text`` otherwise.
+            Both interfaces accept text messages and tool calls. The multimodal
+            interface accepts user images and video files from HTTP(S)
             URLs or Base64 sources. Set ``task="asr"`` with a Qwen-Audio-ASR model
             to transcribe one user AudioBlock. The audio format is inferred from the
             media type unless ``format`` is supplied. ASR does not accept tools or
@@ -550,9 +592,12 @@ class DashScopeChatModelConnection(DashScopeClientMixin, BaseChatModelConnection
                 "expected 'asr', 'image_generation', or None."
             )
             raise ValueError(msg)
-        model_name = kwargs.pop("model", DEFAULT_MODEL)
+        model_name = kwargs.pop("model", None)
+        if not isinstance(model_name, str) or not model_name.strip():
+            msg = "'model' must be a non-blank string."
+            raise ValueError(msg)
         api_type = _resolve_api_type(
-            kwargs.pop("api_type", "text"), model_name, task=task
+            kwargs.pop("api_type", _DEFAULT_API_TYPE), model_name, task=task
         )
         if task == "asr":
             audio = _validate_asr_request(
@@ -618,8 +663,8 @@ class DashScopeChatModelConnection(DashScopeClientMixin, BaseChatModelConnection
         tools: list[dict[str, Any]] | None,
         kwargs: dict[str, Any],
     ) -> ChatCompletion:
-        options = split_request_options(kwargs, default_timeout=self.request_timeout)
-        client = self._get_client()
+        options = split_request_options(kwargs, default_timeout=self.timeout)
+        client = self._sdk_client
         resource = (
             client.multimodal.chat
             if api_type == "multimodal"
@@ -720,6 +765,82 @@ class DashScopeChatModelConnection(DashScopeClientMixin, BaseChatModelConnection
         return result
 
 
+@stable(since=V1_0_0)
+class DashScopeSetupConfiguration(BaseChatModelSetupConfiguration):
+    """Initialization parameters for the DashScope chat setup."""
+
+    RESOURCE_NAME: ClassVar[str] = ResourceName.ChatModel.DASHSCOPE_SETUP
+
+    MODEL: ClassVar[ResourceOption[str]] = ResourceOption(
+        "model", str, DEFAULT_MODEL, description="Name of the DashScope model to use."
+    )
+    TEMPERATURE: ClassVar[ResourceOption[float]] = ResourceOption(
+        "temperature",
+        float,
+        constraint=NumericRange.closed_open(0.0, 2.0),
+        description="The temperature to use for sampling.",
+    )
+    ADDITIONAL_KWARGS: ClassVar[ResourceOption[dict]] = ResourceOption(
+        "additional_kwargs",
+        dict,
+        {},
+        description="Additional DashScope parameters overriding named model parameters.",
+    )
+    EXTRACT_REASONING: Annotated[ResourceOption[bool], Experimental(since=V1_0_0)] = (
+        ResourceOption(
+            "extract_reasoning",
+            bool,
+            False,
+            description="Extract reasoning from the response into reasoning blocks.",
+        )
+    )
+    API_TYPE: Annotated[ResourceOption[str], Experimental(since=V1_0_0)] = (
+        ResourceOption(
+            "api_type",
+            str,
+            _DEFAULT_API_TYPE,
+            constraint=AllowedValues(get_args(_DashScopeApiType)),
+            description="Select the text or multimodal interface, or route by model name.",
+        )
+    )
+    TASK: Annotated[ResourceOption[str], Experimental(since=V1_0_0)] = ResourceOption(
+        "task",
+        str,
+        constraint=AllowedValues(get_args(_DashScopeTask)),
+        description="Select transcription or image generation instead of chat.",
+    )
+
+    _MODEL_KEYS = ("model", "temperature", "extract_reasoning", "api_type", "task")
+
+    def __init__(self, arguments: Mapping[str, Any]) -> None:
+        """Apply model overrides before validating the effective setup."""
+        merged = dict(arguments)
+        raw = merged.get("additional_kwargs")
+        if isinstance(raw, Mapping):
+            extras = dict(raw)
+            for key in self._MODEL_KEYS:
+                if key in extras:
+                    merged[key] = extras.pop(key)
+            merged["additional_kwargs"] = extras
+        model = merged.get("model")
+        if model is None:
+            task = merged.get("task")
+            if task in get_args(_DashScopeTask):
+                msg = f"Specify a compatible model for task={task!r}."
+                raise ValueError(msg)
+            merged.pop("model", None)
+        elif not isinstance(model, str):
+            msg = "model: expected a string"
+            raise ValueError(msg)
+        elif not model.strip():
+            msg = "Chat model setup model must not be blank."
+            raise ValueError(msg)
+        super().__init__(merged)
+        if any(not isinstance(key, str) for key in self.get(self.ADDITIONAL_KWARGS)):
+            msg = "additional_kwargs: expected string keys"
+            raise ValueError(msg)
+
+
 class DashScopeChatModelSetup(BaseChatModelSetup):
     """DashScope chat model setup which manages chat configuration and will internally
     call DashScope chat model connection to do chat.
@@ -729,68 +850,69 @@ class DashScopeChatModelSetup(BaseChatModelSetup):
     connection : str
         Name of the referenced connection. (Inherited from BaseChatModelSetup)
     model : str
-        Model name to use. Defaults to ``DEFAULT_MODEL`` when omitted via
-        ``__init__``. (Inherited from BaseChatModelSetup)
+        Defaults to ``qwen-plus`` for chat. Specify a compatible model for
+        transcription or image generation.
     prompt : Optional[Union[Prompt, str]
         Prompt template or string for the model. (Inherited from BaseChatModelSetup)
     tools : Optional[List[str]]
         List of available tools to use in the chat. (Inherited from BaseChatModelSetup)
-    temperature : float
+    temperature : float | None
         The temperature to use for sampling.
     additional_kwargs : Dict[str, Any]
         Additional model parameters for the DashScope API.
     extract_reasoning : bool
-        If True, extracts reasoning content from the response and stores it
-        in additional_kwargs.
+        If True, extracts reasoning content into reasoning blocks.
     api_type : Literal["auto", "text", "multimodal"]
-        Interface selection. Defaults to text generation. Auto selects the
-        multimodal interface only for documented model names.
+        Defaults to ``auto``, which selects the interface by model name and
+        falls back to ``text`` for unrecognized models.
     task : Literal["asr", "image_generation"] | None
         Select synchronous transcription or image generation and editing.
     """
 
-    temperature: float = Field(
-        default=0.7,
-        description="The temperature to use for sampling.",
-        ge=0.0,
-        le=2.0,
+    _setup_configuration: ClassVar[type[DashScopeSetupConfiguration]] = (
+        DashScopeSetupConfiguration
+    )
+
+    temperature: float | None = Field(
+        default=DashScopeSetupConfiguration.TEMPERATURE.get_default_value(),
+        description=DashScopeSetupConfiguration.TEMPERATURE.get_description(),
     )
     additional_kwargs: Dict[str, Any] = Field(
-        default_factory=dict,
-        description="Additional model parameters for the DashScope API.",
+        default_factory=DashScopeSetupConfiguration.ADDITIONAL_KWARGS.get_default_value,
+        description=DashScopeSetupConfiguration.ADDITIONAL_KWARGS.get_description(),
     )
     extract_reasoning: bool = Field(
-        default=False,
-        description="If True, extracts reasoning content from the response and stores it.",
+        default=DashScopeSetupConfiguration.EXTRACT_REASONING.get_default_value(),
+        description=DashScopeSetupConfiguration.EXTRACT_REASONING.get_description(),
     )
     api_type: _DashScopeApiType = Field(
-        default="text",
-        description="DashScope interface: text (default), multimodal, or auto.",
+        default=DashScopeSetupConfiguration.API_TYPE.get_default_value(),
+        description=DashScopeSetupConfiguration.API_TYPE.get_description(),
     )
     task: _DashScopeTask | None = Field(
-        default=None,
-        description="Select 'asr' for transcription or 'image_generation' for images.",
+        default=DashScopeSetupConfiguration.TASK.get_default_value(),
+        description=DashScopeSetupConfiguration.TASK.get_description(),
     )
 
     def __init__(
         self,
         connection: str,
-        model: str = DEFAULT_MODEL,
-        temperature: float = 0.7,
-        additional_kwargs: Dict[str, Any] | None = None,
-        extract_reasoning: bool | None = False,
-        api_type: _DashScopeApiType = "text",
+        model: str | None = None,
+        temperature: float
+        | None = DashScopeSetupConfiguration.TEMPERATURE.get_default_value(),
+        additional_kwargs: Dict[str, Any] | object = _UNSET,
+        extract_reasoning: bool = DashScopeSetupConfiguration.EXTRACT_REASONING.get_default_value(),  # noqa: FBT001 - retain the existing positional constructor
+        api_type: _DashScopeApiType = _DEFAULT_API_TYPE,
         task: _DashScopeTask | None = None,
         **kwargs: Any,
     ) -> None:
-        """Init method."""
-        if additional_kwargs is None:
-            additional_kwargs = {}
+        """Initialize the setup from the declared model and common options."""
+        if additional_kwargs is not _UNSET:
+            kwargs["additional_kwargs"] = additional_kwargs
         super().__init__(
             connection=connection,
             model=model,
             temperature=temperature,
-            additional_kwargs=additional_kwargs,
             extract_reasoning=extract_reasoning,
             api_type=api_type,
             task=task,
@@ -799,23 +921,19 @@ class DashScopeChatModelSetup(BaseChatModelSetup):
 
     @property
     def model_kwargs(self) -> Dict[str, Any]:
-        """Return DashScope model configuration."""
-        base_kwargs = {
-            "model": self.model,
-            "temperature": self.temperature,
-            "extract_reasoning": self.extract_reasoning,
-            "api_type": self.api_type,
-        }
-        if self.task is not None:
-            base_kwargs["task"] = self.task
-        return {
-            **base_kwargs,
-            **self.additional_kwargs,
-        }
+        """Return the effective model fields and extra SDK options."""
+        parameters = self.additional_kwargs.copy()
+        for key in DashScopeSetupConfiguration._MODEL_KEYS:
+            value = getattr(self, key)
+            if value is None:
+                parameters.pop(key, None)
+            else:
+                parameters[key] = value
+        return parameters
 
     @override
     def _validate_structured_output_request(self) -> None:
-        task = self.model_kwargs.get("task")
+        task = self.task
         if task in get_args(_DashScopeTask):
             msg = f"DashScope task {task!r} does not support output_schema."
             raise ValueError(msg)

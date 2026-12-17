@@ -5178,9 +5178,11 @@ public class ActionExecutionOperatorTest {
                 actions.put(toolCallAction.getName(), toolCallAction);
 
                 FunctionTool tool =
-                        FunctionTool.fromStaticMethod(
-                                "Throws a linkage error.",
-                                TestAgent.class.getMethod("linkageErrorTool"));
+                        FunctionTool.forResource(
+                                "linkageErrorTool",
+                                new JavaFunction(
+                                        TestAgent.class, "linkageErrorTool", new Class<?>[0]),
+                                Map.of());
                 Map<String, ResourceProvider> tools = new HashMap<>();
                 tools.put(
                         "linkageErrorTool",

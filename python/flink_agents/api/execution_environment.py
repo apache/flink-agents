@@ -27,6 +27,7 @@ from pyflink.datastream import DataStream, KeySelector, StreamExecutionEnvironme
 from pyflink.table import Schema, StreamTableEnvironment, Table
 
 from flink_agents.api.agents.agent import Agent
+from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.configuration import Configuration
 from flink_agents.api.resource import (
     ResourceDescriptor,
@@ -34,11 +35,16 @@ from flink_agents.api.resource import (
     SerializableResource,
     check_model_name_collision,
 )
+from flink_agents.api.stability import internal, stable
 from flink_agents.api.version_compatibility import flink_version_manager
 
 
+@stable(since=V1_0_0)
 class AgentBuilder(ABC):
-    """Builder for integrating agent with input and output."""
+    """Builder for integrating agent with input and output.
+
+    Implementations are provided by the framework, not by applications.
+    """
 
     @abstractmethod
     def apply(self, agent: "Agent | str", uid: str | None = None) -> "AgentBuilder":
@@ -112,12 +118,18 @@ class AgentBuilder(ABC):
         """
 
 
+@stable(since=V1_0_0)
 class AgentsExecutionEnvironment(ABC):
-    """Base class for agent execution environment."""
+    """Base class for agent execution environment.
+
+    Obtain instances through ``get_execution_environment``; implementations are
+    provided by the framework, not by applications.
+    """
 
     _resources: Dict[ResourceType, Dict[str, Any]]
     _agents: Dict[str, Agent]
 
+    @internal
     def __init__(self) -> None:
         """Init method."""
         self._actions = {}
@@ -127,6 +139,7 @@ class AgentsExecutionEnvironment(ABC):
         self._agents: Dict[str, Agent] = {}
 
     @property
+    @internal
     def resources(self) -> Dict[ResourceType, Dict[str, Any]]:
         """Get registered resources."""
         return self._resources

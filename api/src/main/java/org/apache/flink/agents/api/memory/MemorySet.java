@@ -20,6 +20,9 @@ package org.apache.flink.agents.api.memory;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Internal;
+import org.apache.flink.agents.api.annotation.Stable;
 
 import javax.annotation.Nullable;
 
@@ -36,6 +39,7 @@ import java.util.Objects;
  * already have switched to another partition key, so they take the context from the set rather than
  * from it. A set must therefore be obtained per action and not reused across actions.
  */
+@Stable(since = ApiVersions.V1_0_0)
 public class MemorySet {
     private final String name;
     private @JsonIgnore BaseLongTermMemory ltm;
@@ -44,6 +48,7 @@ public class MemorySet {
     private @JsonIgnore boolean observationSuppressed;
 
     @JsonCreator
+    @Internal
     public MemorySet(@JsonProperty("name") String name) {
         this.name = name;
     }
@@ -111,6 +116,7 @@ public class MemorySet {
         this.ltm.delete(this, ids);
     }
 
+    @Internal
     public void setLtm(BaseLongTermMemory ltm) {
         this.ltm = ltm;
     }
@@ -123,6 +129,7 @@ public class MemorySet {
      * @param observationId identifier for the owning action's observations
      * @param observationSuppressed whether observation is suppressed for the owning action
      */
+    @Internal
     public void setActionContext(
             String partitionKey, String observationId, boolean observationSuppressed) {
         this.partitionKey = partitionKey;
@@ -134,14 +141,17 @@ public class MemorySet {
         return name;
     }
 
+    @Internal
     public String getPartitionKey() {
         return partitionKey;
     }
 
+    @Internal
     public String getObservationId() {
         return observationId;
     }
 
+    @Internal
     public boolean isObservationSuppressed() {
         return observationSuppressed;
     }

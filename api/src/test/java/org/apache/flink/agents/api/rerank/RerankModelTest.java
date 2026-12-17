@@ -19,13 +19,11 @@
 package org.apache.flink.agents.api.rerank;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.apache.flink.agents.api.chat.messages.DataContentBlock;
 import org.apache.flink.agents.api.chat.messages.TextBlock;
+import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.junit.jupiter.api.Test;
-
-import javax.annotation.Nullable;
 
 import java.time.Duration;
 import java.util.Collections;
@@ -34,8 +32,12 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
+import static org.mockito.Mockito.when;
 
-/** Unit tests for {@link RerankHit}, {@link RerankResult}, and {@link BaseRerankModel}. */
+/** Unit tests for {@link RerankHit}, {@link RerankResult}, and {@link BaseRerankModelSetup}. */
 class RerankModelTest {
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
@@ -73,37 +75,64 @@ class RerankModelTest {
     }
 
     @Test
-    void baseRerankModelOverloadsDelegateWithDefaults() {
-        final Object[] lastCall = new Object[4];
-        RerankResult expected = new RerankResult(List.of(), Map.of(), "req-delegated");
-        BaseRerankModel model =
-                new BaseRerankModel(new ResourceDescriptor("dummy", Map.of()), null) {
+    void setupBorrowsTheNamedConnectionUntilClose() throws Exception {
+        ResourceContext context = mock(ResourceContext.class);
+        BaseRerankModelConnection connection = mock(BaseRerankModelConnection.class);
+        when(context.getResource("server", ResourceType.RERANK_MODEL_CONNECTION))
+                .thenReturn(connection);
+        BaseRerankModelSetup setup =
+                new BaseRerankModelSetup(
+                        new ResourceDescriptor(
+                                "dummy", Map.of("connection", "server", "model", "ranker")),
+                        context) {
                     @Override
-                    public RerankResult rerank(
-                            DataContentBlock query,
-                            List<? extends DataContentBlock> documents,
-                            @Nullable Map<String, Object> modelParameters,
-                            @Nullable Duration timeout) {
-                        lastCall[0] = query;
-                        lastCall[1] = documents;
-                        lastCall[2] = modelParameters;
-                        lastCall[3] = timeout;
-                        return expected;
+                    protected Map<String, Object> getModelParameters() {
+                        return Map.of("top_n", 3, "instruct", "rank");
                     }
                 };
+        assertThatThrownBy(setup::getConnection).isInstanceOf(IllegalStateException.class);
+        setup.open();
+        setup.open();
+        assertThat(setup.getConnection()).isSameAs(connection);
+        assertThat(setup.getModel()).isEqualTo("ranker");
+        verify(context).getResource("server", ResourceType.RERANK_MODEL_CONNECTION);
+        TextBlock query = TextBlock.of("query");
+        List<TextBlock> documents = List.of(TextBlock.of("candidate"));
+        Duration timeout = Duration.ofSeconds(3);
+        assertThatThrownBy(() -> setup.rerank(query, documents, Map.of("model", "other")))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("model");
+        setup.rerank(query, documents, Map.of("top_n", 1), timeout);
+        verify(connection)
+                .rerank(
+                        "ranker",
+                        query,
+                        documents,
+                        Map.of("top_n", 1, "instruct", "rank"),
+                        timeout);
+        setup.close();
+        assertThatThrownBy(setup::getConnection).isInstanceOf(IllegalStateException.class);
+        verifyNoMoreInteractions(connection);
+    }
 
-        assertThat(model.getResourceType()).isEqualTo(ResourceType.RERANK_MODEL);
-
+    @Test
+    void baseRerankModelOverloadsDelegateWithDefaults() throws Exception {
+        ResourceContext context = mock(ResourceContext.class);
+        BaseRerankModelConnection connection = mock(BaseRerankModelConnection.class);
+        when(context.getResource("server", ResourceType.RERANK_MODEL_CONNECTION))
+                .thenReturn(connection);
+        BaseRerankModelSetup setup =
+                new BaseRerankModelSetup(
+                        new ResourceDescriptor(
+                                "dummy", Map.of("connection", "server", "model", "ranker")),
+                        context) {};
+        setup.open();
+        assertThat(setup.getResourceType()).isEqualTo(ResourceType.RERANK_MODEL);
         TextBlock query = TextBlock.of("q");
         List<TextBlock> docs = List.of(TextBlock.of("d1"));
-        assertThat(model.rerank(query, docs)).isSameAs(expected);
-        assertThat(lastCall[0]).isEqualTo(query);
-        assertThat(lastCall[1]).isEqualTo(docs);
-        assertThat(lastCall[2]).isEqualTo(Map.of());
-        assertThat(lastCall[3]).isNull();
-
-        assertThat(model.rerank(query, docs, (Map<String, Object>) null)).isSameAs(expected);
-        assertThat(lastCall[2]).isNull();
-        assertThat(lastCall[3]).isNull();
+        RerankResult expected = new RerankResult(List.of(), Map.of(), "req-delegated");
+        when(connection.rerank("ranker", query, docs, Map.of(), null)).thenReturn(expected);
+        assertThat(setup.rerank(query, docs)).isSameAs(expected);
+        assertThat(setup.rerank(query, docs, null)).isSameAs(expected);
     }
 }

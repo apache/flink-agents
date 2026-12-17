@@ -392,6 +392,24 @@ def test_python_can_deserialize_chat_request_event_with_context_from_java_snapsh
     assert typed.user_context == _SNAPSHOT_CONTEXT
 
 
+_SNAPSHOT_POLICY = {"tool_result_max_chars": 2000}
+
+
+def test_python_accepts_a_chat_request_with_context_management_from_java() -> None:
+    # A Java agent can run a Python action on its chat requests. The request is
+    # restored from JSON on the way, so its attribute has to be known here.
+    event = _read_java_snapshot("chat_request_event_with_context_management.json")
+
+    typed = ChatRequestEvent.from_event(event)
+
+    assert typed.id == _FIXED_EVENT_ID
+    assert typed.get_attr("context_management") == _SNAPSHOT_POLICY
+
+    # A request that switches context management off carries an empty map.
+    event.set_attr("context_management", {})
+    assert ChatRequestEvent.from_event(event).get_attr("context_management") == {}
+
+
 def _build_chat_response_event_with_context() -> ChatResponseEvent:
     event = ChatResponseEvent.success(
         request_id=_FIXED_REQUEST_ID,

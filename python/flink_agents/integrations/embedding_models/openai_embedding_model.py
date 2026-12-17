@@ -312,6 +312,8 @@ class OpenAIEmbeddingModelConnection(BaseEmbeddingModelConnection):
     ) -> EmbeddingResult[list[float] | list[list[float]]]:
         """Generate embeddings and return OpenAI token usage when available.
 
+        The ``model`` keyword argument must be a non-blank string.
+
         ``additional_kwargs`` (from the setup) are sent as extra request body
         properties; they may not repeat the typed fields, and ``None`` values are
         omitted. Per-call keyword arguments override the setup's entry by entry, so

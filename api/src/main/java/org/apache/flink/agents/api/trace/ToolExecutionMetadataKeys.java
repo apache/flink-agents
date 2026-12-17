@@ -17,7 +17,11 @@
  */
 package org.apache.flink.agents.api.trace;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
+
 /** Shared field names for metadata reported with a Tool or Subagent call. */
+@Experimental(since = ApiVersions.V1_0_0)
 public final class ToolExecutionMetadataKeys {
 
     public static final String TOOL_REQUEST_EVENT_ID = "toolRequestEventId";

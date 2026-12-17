@@ -40,6 +40,7 @@ import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.tools.Tool;
 import org.apache.flink.agents.api.tools.ToolMetadata;
+import org.apache.flink.agents.api.utils.StringValidationUtils;
 
 import java.time.Duration;
 import java.util.ArrayList;
@@ -61,7 +62,6 @@ import java.util.Set;
  *       timeouts. See {@link ResourceDescriptor#getDurationArgument(String, Duration)} for inputs.
  *   <li><b>max_retries</b> (optional): Maximum number of retry attempts (default: 2)
  *   <li><b>default_headers</b> (optional): Map of default headers to include in all requests
- *   <li><b>model</b> (optional): Default model to use if not specified in setup
  * </ul>
  *
  * <p>Example usage:
@@ -85,7 +85,6 @@ public class OpenAICompletionsConnection extends BaseChatModelConnection {
 
     private static final ObjectMapper mapper = new ObjectMapper();
     private final OpenAIClient client;
-    private final String defaultModel;
     private final Duration timeout;
     private final int maxRetries;
 
@@ -118,7 +117,6 @@ public class OpenAICompletionsConnection extends BaseChatModelConnection {
             }
         }
 
-        this.defaultModel = descriptor.getArgument("model");
         this.client = builder.build();
     }
 
@@ -199,16 +197,10 @@ public class OpenAICompletionsConnection extends BaseChatModelConnection {
                 || NATIVE_STRUCTURED_OUTPUT_MODELS.contains(effectiveModel);
     }
 
-    /**
-     * The {@code model} parameter, falling back to the model configured on the connection when the
-     * call names none, which is how the request itself resolves the model it is issued against.
-     */
+    /** The request model, or null when the capability query does not name a valid model. */
     private String effectiveModelFor(Map<String, Object> modelParams) {
-        String modelName = modelParams != null ? (String) modelParams.get("model") : null;
-        if (modelName == null || modelName.isBlank()) {
-            return this.defaultModel;
-        }
-        return modelName;
+        Object model = modelParams != null ? modelParams.get("model") : null;
+        return model instanceof String && !((String) model).isBlank() ? (String) model : null;
     }
 
     /**
@@ -299,7 +291,7 @@ public class OpenAICompletionsConnection extends BaseChatModelConnection {
                 rawModelParams != null ? new HashMap<>(rawModelParams) : new HashMap<>();
 
         boolean strictMode = Boolean.TRUE.equals(modelParams.remove("strict"));
-        String modelName = effectiveModelFor(modelParams);
+        String modelName = StringValidationUtils.requireNonBlank(modelParams.get("model"), "model");
         modelParams.remove("model");
 
         ChatCompletionCreateParams.Builder builder =

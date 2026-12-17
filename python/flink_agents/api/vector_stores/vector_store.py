@@ -15,17 +15,21 @@
 #  See the License for the specific language governing permissions and
 # limitations under the License.
 ################################################################################
+import math
 from abc import ABC, abstractmethod
 from enum import Enum
 from typing import Any, Dict, List, TypeVar, cast
 
-from pydantic import BaseModel, Field
-from typing_extensions import override
+from pydantic import BaseModel, Field, model_validator
+from typing_extensions import Self, override
 
+from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.embedding_models.embedding_model import BaseEmbeddingModelSetup
 from flink_agents.api.resource import Resource, ResourceType
+from flink_agents.api.stability import internal, stable
 
 
+@stable(since=V1_0_0)
 class VectorStoreQueryMode(str, Enum):
     """Vector store query mode.
 
@@ -41,6 +45,7 @@ class VectorStoreQueryMode(str, Enum):
     # HYBRID = "hybrid"  # TODO: semantic + keyword retrieval
 
 
+@stable(since=V1_0_0)
 class VectorStoreQuery(BaseModel):
     """Structured query object for vector store operations.
 
@@ -91,6 +96,7 @@ class VectorStoreQuery(BaseModel):
         return f"{self.mode.value} query: '{self.query_text}' (limit={self.limit})"
 
 
+@stable(since=V1_0_0)
 class Document(BaseModel):
     """A document retrieved from vector store search.
 
@@ -120,13 +126,18 @@ class Document(BaseModel):
     score: float | None = Field(
         default=None,
         description=(
-            "Similarity / distance score for this document against a query. "
-            "Populated by vector search results; ``None`` for documents returned "
-            "from non-query operations (e.g. ``get``) or from stores that do "
-            "not surface scores. Semantics (distance vs. similarity, metric) "
-            "are implementation-specific — each vector store documents its own."
+            "Relevance within this query. Higher scores indicate closer matches. "
+            "The scale depends on the store and metric. None on ordinary reads "
+            "or when the hit has no usable score."
         ),
     )
+
+    @model_validator(mode="after")
+    def _check_relevance(self) -> Self:
+        # Also runs when a connector's existing Document is added to a query result.
+        if self.score is not None and not math.isfinite(self.score):
+            self.score = None
+        return self
 
     def __str__(self) -> str:
         content_preview = (
@@ -135,6 +146,7 @@ class Document(BaseModel):
         return f"Document: {content_preview}"
 
 
+@stable(since=V1_0_0)
 class VectorStoreQueryResult(BaseModel):
     """Result from a vector store query operation.
 
@@ -154,6 +166,7 @@ class VectorStoreQueryResult(BaseModel):
         return f"QueryResult: {len(self.documents)} documents"
 
 
+@stable(since=V1_0_0)
 class BaseVectorStore(Resource, ABC):
     """Base abstract class for vector store.
 
@@ -231,6 +244,7 @@ class BaseVectorStore(Resource, ABC):
                 ),
             )
 
+    @internal
     def _get_embedding_model(self) -> BaseEmbeddingModelSetup:
         if not isinstance(self.embedding_model, BaseEmbeddingModelSetup):
             if self.embedding_model is None:
@@ -256,7 +270,7 @@ class BaseVectorStore(Resource, ABC):
     ) -> List[str]:
         """Add documents to the vector store.
 
-        Converts document content to embeddings and stores them in the vector store.
+        Generates missing embeddings in one batch.
         The implementation may generate IDs for documents that don't have one.
 
         Args:
@@ -315,9 +329,7 @@ class BaseVectorStore(Resource, ABC):
     ) -> None:
         """Update existing documents in the vector store.
 
-        Mirrors :meth:`add`'s shape — identity lives on the document itself
-        (``Document.id``). Each document must already have its ``id`` set;
-        unlike :meth:`add`, update does not generate ids.
+        Each document must have an ID. Generates missing embeddings in one batch.
 
         Args:
             documents: Document(s) carrying ``id`` + the new content /
@@ -344,11 +356,23 @@ class BaseVectorStore(Resource, ABC):
             **merged_kwargs,
         )
 
+    @internal
     def _ensure_embeddings(self, documents: List[Document]) -> None:
-        """Auto-embed any documents whose ``embedding`` field is ``None``."""
-        for doc in documents:
-            if doc.embedding is None:
-                doc.embedding = self._get_embedding_model().embed(doc.content).embeddings
+        """Generate only the missing embeddings in document order."""
+        pending = [doc for doc in documents if doc.embedding is None]
+        if not pending:
+            return
+
+        texts = [doc.content for doc in pending]
+        embeddings = self._get_embedding_model().embed(texts).embeddings
+        if len(embeddings) != len(pending):
+            msg = f"Expected {len(pending)} embedding vectors, got {len(embeddings)}."
+            raise ValueError(msg)
+        if any(not isinstance(vector, list) or not vector for vector in embeddings):
+            msg = "Expected a non-empty embedding vector for each document."
+            raise ValueError(msg)
+        for doc, vector in zip(pending, embeddings, strict=True):
+            doc.embedding = cast("list[float]", vector)
 
     @abstractmethod
     def get(
@@ -361,20 +385,16 @@ class BaseVectorStore(Resource, ABC):
     ) -> List[Document]:
         """Retrieve documents from the vector store.
 
-        When ``ids`` is provided, the ``ids`` list itself bounds the result
-        size and ``limit`` is effectively ignored. Without ``ids``, up to
-        ``limit`` documents matching ``filters`` (or all, when no filter is
-        set) are returned — callers who genuinely need the full collection
-        should pass ``limit=None`` explicitly; the bounded default exists to
-        avoid silently loading a whole collection into memory.
+        When ``ids`` is provided, ignore ``filters`` and ``limit``.
 
         Args:
-            ids: Unique identifier(s) of documents to retrieve.
+            ids: Document IDs to retrieve. An empty list returns no documents.
+                Pass ``None`` to apply ``filters`` and ``limit``.
             collection_name: The collection to retrieve from. Optional.
             filters: Metadata filter in the unified DSL (see
                 :class:`BaseVectorStore`). ``None`` = no filter.
-            limit: Maximum number of documents to return. Defaults to 100;
-                pass ``None`` for unbounded.
+            limit: Maximum number of documents to return. Defaults to 100.
+                With ``None``, the provider decides whether to apply a limit.
             **kwargs: Vector store specific parameters (offset, etc.)
 
         Returns:
@@ -389,10 +409,13 @@ class BaseVectorStore(Resource, ABC):
         filters: Dict[str, Any] | None = None,
         **kwargs: Any,
     ) -> None:
-        """Delete documents in the vector store by its IDs.
+        """Delete documents from the vector store.
+
+        When ``ids`` is provided, ignore ``filters``.
 
         Args:
-            ids: Unique identifier of the documents to delete
+            ids: Document IDs to delete. An empty list deletes nothing.
+                Pass ``None`` to apply ``filters``.
             collection_name: The collection name of the documents belong to. Optional.
             filters: Metadata filter in the unified DSL (see
                 :class:`BaseVectorStore`). ``None`` = no filter.
@@ -459,6 +482,7 @@ class BaseVectorStore(Resource, ABC):
         """
 
 
+@stable(since=V1_0_0)
 class CollectionManageableVectorStore(BaseVectorStore, ABC):
     """Base abstract class for vector store which support collection management."""
 
@@ -487,8 +511,43 @@ class CollectionManageableVectorStore(BaseVectorStore, ABC):
 _T = TypeVar("_T")
 
 
+@internal
 def _maybe_cast_to_list(value: _T | List[_T] | None) -> List[_T] | None:
     """Wrap a scalar into a single-element list; pass list / None through."""
     if value is None:
         return None
     return [value] if not isinstance(value, list) else value
+
+
+@internal
+def _finite_score(value: Any) -> float | None:
+    """Read a finite native score, preserving signed and zero scores."""
+    if value is None:
+        return None
+    try:
+        score = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return score if math.isfinite(score) else None
+
+
+@internal
+def _reciprocal_of_one_plus(value: Any) -> float | None:
+    """Apply 1 / (1 + d) to a finite, nonnegative distance (including squared L2)."""
+    distance = _finite_score(value)
+    if distance is None or distance < 0:
+        return None
+    return 1.0 / (1.0 + distance)
+
+
+@internal
+def _one_minus(value: Any) -> float | None:
+    """Recover the signed similarity from a distance defined as 1 - similarity."""
+    distance = _finite_score(value)
+    return None if distance is None else 1.0 - distance
+
+
+@internal
+def _no_score(value: Any) -> None:
+    """The driver did not establish the meaning of its numeric value."""
+    return None

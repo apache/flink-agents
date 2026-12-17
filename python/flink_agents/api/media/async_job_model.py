@@ -19,8 +19,9 @@
 
 import time
 from abc import ABC, abstractmethod
-from typing import Any, Generic, TypeVar
+from typing import Annotated, Any, Generic, TypeVar
 
+from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.media.media_job import (
     MediaJob,
     MediaJobError,
@@ -30,13 +31,15 @@ from flink_agents.api.media.media_job import (
     validate_positive_seconds,
 )
 from flink_agents.api.media.media_result import MediaResult
+from flink_agents.api.stability import Experimental, experimental
 
-DEFAULT_WAIT_TIMEOUT = 1800.0
-DEFAULT_POLL_INTERVAL = 5.0
+DEFAULT_WAIT_TIMEOUT: Annotated[float, Experimental(since=V1_0_0)] = 1800.0
+DEFAULT_POLL_INTERVAL: Annotated[float, Experimental(since=V1_0_0)] = 5.0
 
 ResultT = TypeVar("ResultT", bound=MediaResult)
 
 
+@experimental(since=V1_0_0)
 class AsyncJobModel(ABC, Generic[ResultT]):
     """Asynchronous media capability exposing resumable job operations."""
 

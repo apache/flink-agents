@@ -18,6 +18,8 @@
 
 package org.apache.flink.agents.api.media;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
 import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
@@ -30,6 +32,7 @@ import org.apache.flink.agents.api.resource.ResourceType;
  * resolve it on {@code open()}. The setup shares this connection's lifetime and must not be used
  * after the connection closes.
  */
+@Experimental(since = ApiVersions.V1_0_0)
 public abstract class BaseMediaModelConnection extends Resource {
     protected BaseMediaModelConnection(
             ResourceDescriptor descriptor, ResourceContext resourceContext) {

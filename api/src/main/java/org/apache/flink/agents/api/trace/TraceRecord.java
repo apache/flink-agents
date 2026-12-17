@@ -20,7 +20,9 @@ package org.apache.flink.agents.api.trace;
 
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import com.fasterxml.jackson.databind.annotation.JsonSerialize;
-import org.apache.flink.annotation.Internal;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
+import org.apache.flink.agents.api.annotation.Internal;
 
 import javax.annotation.Nullable;
 
@@ -59,6 +61,7 @@ import java.util.Objects;
  */
 @JsonSerialize(using = TraceRecordJsonSerializer.class)
 @JsonDeserialize(using = TraceRecordJsonDeserializer.class)
+@Experimental(since = ApiVersions.V1_0_0)
 public final class TraceRecord {
 
     /** Progress and outcome values for {@link TraceRecord#getStatus()}. */

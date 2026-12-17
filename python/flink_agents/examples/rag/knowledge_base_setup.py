@@ -40,7 +40,7 @@ def populate_knowledge_base() -> None:
     print("Populating ChromaDB with sample knowledge documents...")
 
     # Create connections directly
-    embedding_connection = OllamaEmbeddingModelConnection()
+    embedding_connection = OllamaEmbeddingModelConnection(host="http://localhost:11434")
     # The Flink client and TaskManager run in separate processes, so an
     # in-memory Chroma client cannot share the populated collection with the
     # agent. Persist it on the local filesystem used by the standalone cluster.

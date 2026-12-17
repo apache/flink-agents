@@ -63,11 +63,8 @@ public class PythonEmbeddingModelSetup extends BaseEmbeddingModelSetup
     @Override
     public void open() {
         this.adapter.callMethod(embeddingModelSetup, "open", Collections.emptyMap());
-        if (model == null) {
-            model =
-                    (String)
-                            adapter.invoke("python_java_utils.get_model_name", embeddingModelSetup);
-        }
+        // Provider options such as additional_kwargs can override the declared model name.
+        model = (String) adapter.invoke("python_java_utils.get_model_name", embeddingModelSetup);
     }
 
     @Override

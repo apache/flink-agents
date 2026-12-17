@@ -21,7 +21,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.chat.messages.ChatMessage;
 import org.apache.flink.agents.api.chat.messages.ChatResult;
 import org.apache.flink.agents.api.chat.messages.DataContentBlock;
+import org.apache.flink.agents.api.chat.messages.MessageRole;
 import org.apache.flink.agents.api.chat.model.BaseChatModelSetup;
+import org.apache.flink.agents.api.prompt.Prompt;
 import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceType;
@@ -42,6 +44,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 /** Adapter for managing Java resources and facilitating Python-Java interoperability. */
 public class JavaResourceAdapter {
@@ -67,6 +70,9 @@ public class JavaResourceAdapter {
     }
 
     JavaResourceAdapter withResourceContext(ResourceContext resourceContext) {
+        if (resourceContext == null || resourceContext == this.resourceContext) {
+            return this;
+        }
         return new JavaResourceAdapter(resourceContext, userCodeClassLoader);
     }
 
@@ -264,7 +270,46 @@ public class JavaResourceAdapter {
             Map<String, Object> arguments)
             throws Exception {
         Method method = resolveMethod(className, methodName, parameterTypes);
-        ToolResponse response = functionTool(method, List.of()).call(new ToolParameters(arguments));
+        return invokeToolInstance(functionTool(method, List.of()), arguments);
+    }
+
+    /** Invoke an already resolved tool in its original scope without another resource lookup. */
+    public Map<String, Object> invokeToolInstance(Tool tool, Map<String, Object> arguments) {
+        return toolResponseToMap(tool.call(new ToolParameters(arguments)));
+    }
+
+    /**
+     * Format a prompt the caller already holds and return flat message maps.
+     *
+     * <p>Backs {@code JavaPrompt.format_messages} in Python. The Python side cannot run {@code
+     * formatMessages} itself: building the argument needs a {@code MessageRole} handle, and {@code
+     * pemja.findClass} resolves class names through the JVM system class loader, which does not see
+     * the classes on the job's user-code class loader. The role therefore crosses as its wire value
+     * and is resolved here.
+     *
+     * <p>The prompt arrives as the instance the wrapper was built around, so formatting neither
+     * looks the prompt up again nor needs the name it was registered under.
+     *
+     * <p>Results are flattened to maps because a call originating on a non-main interpreter thread
+     * must not hand back Java objects.
+     *
+     * @param prompt the Java prompt the caller holds
+     * @param roleValue the wire value of the role applied to text templates, such as {@code user}
+     * @param variables the template variables
+     * @return the formatted messages encoded for the Python bridge
+     */
+    public List<Map<String, Object>> formatPromptMessages(
+            Prompt prompt, String roleValue, Map<String, String> variables) {
+        return prompt
+                .formatMessages(
+                        MessageRole.fromValue(roleValue), variables == null ? Map.of() : variables)
+                .stream()
+                .map(ChatMessage::toMap)
+                .collect(Collectors.toList());
+    }
+
+    /** Encode a tool response so pemja only receives strings, booleans, lists, and maps. */
+    private Map<String, Object> toolResponseToMap(ToolResponse response) {
         Map<String, Object> result = new HashMap<>();
         result.put(TOOL_RESULT_MARKER, "response");
         result.put("metadata", response.getMetadata());
@@ -309,8 +354,8 @@ public class JavaResourceAdapter {
                                 name, ToolParameterInjection.fromSensoryMemory(name));
                     }
                     try {
-                        return new FunctionTool(
-                                null,
+                        return FunctionTool.forResource(
+                                method.getName(),
                                 new org.apache.flink.agents.plan.JavaFunction(
                                         method.getDeclaringClass(),
                                         method.getName(),

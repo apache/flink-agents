@@ -18,7 +18,9 @@
 from dataclasses import dataclass
 from typing import Callable
 
+from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.function import Function
+from flink_agents.api.stability import experimental
 from flink_agents.api.tools.tool_parameter_injection import (
     InjectedArg,
     normalize_injected_args,
@@ -330,20 +332,17 @@ def media_model_setup(func: Callable) -> Callable:
     return func
 
 
-def rerank_model(func: Callable) -> Callable:
-    """Decorator for marking a function declaring a rerank model.
+@experimental(since=V1_0_0)
+def rerank_model_connection(func: Callable) -> Callable:
+    """Declare a shared rerank model connection."""
+    func._is_rerank_model_connection = True
+    return func
 
-    Parameters
-    ----------
-    func : Callable
-        Function to be decorated.
 
-    Returns:
-    -------
-    Callable
-        Decorator function that marks the target function declare a rerank model.
-    """
-    func._is_rerank_model = True
+@experimental(since=V1_0_0)
+def rerank_model_setup(func: Callable) -> Callable:
+    """Declare a named rerank setup that references a connection."""
+    func._is_rerank_model_setup = True
     return func
 
 

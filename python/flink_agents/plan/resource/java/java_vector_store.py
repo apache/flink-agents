@@ -93,6 +93,11 @@ class JavaVectorStore(CollectionManageableVectorStore):
         **kwargs: Any,
     ) -> List[Document]:
         ids = _maybe_cast_to_list(ids)
+        if ids is not None:
+            if not ids:
+                return []
+            filters = None
+            limit = None
         j_documents = self._j_resource.get(ids, collection_name, filters, limit, kwargs)
         return [from_java_document(j_document) for j_document in j_documents]
 
@@ -103,9 +108,13 @@ class JavaVectorStore(CollectionManageableVectorStore):
         collection_name: str | None = None,
         filters: Dict[str, Any] | None = None,
         **kwargs: Any,
-    ) -> List[str]:
+    ) -> None:
         ids = _maybe_cast_to_list(ids)
-        return self._j_resource.delete(ids, collection_name, filters, kwargs)
+        if ids is not None:
+            if not ids:
+                return
+            filters = None
+        self._j_resource.delete(ids, collection_name, filters, kwargs)
 
     @override
     def create_collection_if_not_exists(self, name: str, **kwargs: Any) -> None:

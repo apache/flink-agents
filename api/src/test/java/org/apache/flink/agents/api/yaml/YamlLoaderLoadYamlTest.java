@@ -264,15 +264,10 @@ class YamlLoaderLoadYamlTest {
                 .allSatisfy(resources -> assertThat(resources).isEmpty());
     }
 
-    /** Minimal env stub — we can't instantiate LocalExecutionEnvironment from the api module. */
+    /** Minimal environment stub for testing YAML registration without the runtime module. */
     private static final class TestEnv extends AgentsExecutionEnvironment {
         @Override
         public Configuration getConfig() {
-            return null;
-        }
-
-        @Override
-        public AgentBuilder fromList(List<Object> input) {
             return null;
         }
 

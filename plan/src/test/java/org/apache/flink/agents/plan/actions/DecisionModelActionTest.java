@@ -171,8 +171,8 @@ class DecisionModelActionTest {
         Harness h = new Harness(false, 0);
         when(h.model.decide(any(), anyMap())).thenReturn(result(null, null));
         DecisionRequestEvent second =
-                new DecisionRequestEvent(
-                        MODEL, h.request.getRequest(), Map.of("safety_identifier", "other-user"));
+                new DecisionRequestEvent(MODEL, h.request.getRequest())
+                        .withRequestParams(Map.of("safety_identifier", "other-user"));
 
         h.run();
         DecisionModelAction.processDecisionRequest(second, h.ctx);
@@ -384,7 +384,7 @@ class DecisionModelActionTest {
     @ValueSource(ints = {1, 2})
     void interruptedBackoffPreservesAccumulatedRetryMetrics(int failedAttempt) throws Exception {
         Harness h = new Harness(false, 3);
-        when(h.ctx.getConfig().get(AgentExecutionOptions.RETRY_WAIT_INTERVAL))
+        when(h.ctx.getConfig().get(AgentExecutionOptions.MODEL_RETRY_WAIT_INTERVAL))
                 .thenReturn(Duration.ofSeconds(1));
         when(h.model.decide(any(), anyMap()))
                 .thenThrow(new IllegalStateException("provider unavailable"));
@@ -531,7 +531,7 @@ class DecisionModelActionTest {
     @CsvSource({"1500,3", "500,0", "-1500,0", "0,0"})
     void retriesTruncateBeforeExponentialBackoff(long micros, long totalMillis) throws Exception {
         Harness h = new Harness(false, 2);
-        when(h.ctx.getConfig().get(AgentExecutionOptions.RETRY_WAIT_INTERVAL))
+        when(h.ctx.getConfig().get(AgentExecutionOptions.MODEL_RETRY_WAIT_INTERVAL))
                 .thenReturn(Duration.ofNanos(micros * 1000));
         when(h.model.decide(any(), anyMap())).thenThrow(new IllegalStateException("transient"));
         DecisionModelAction.processDecisionRequest(h.request, h.ctx);
@@ -545,7 +545,7 @@ class DecisionModelActionTest {
     void subSecondRetryWaitsAccumulateAcrossRequests() throws Exception {
         int requests = 2;
         Harness h = new Harness(false, 1);
-        when(h.ctx.getConfig().get(AgentExecutionOptions.RETRY_WAIT_INTERVAL))
+        when(h.ctx.getConfig().get(AgentExecutionOptions.MODEL_RETRY_WAIT_INTERVAL))
                 .thenReturn(Duration.ofMillis(100));
         int[] calls = {0};
         when(h.model.decide(any(), anyMap()))
@@ -599,18 +599,21 @@ class DecisionModelActionTest {
                 throws Exception {
             request =
                     new DecisionRequestEvent(
-                            MODEL,
-                            new DecisionRequest(
-                                    "The delivery arrived damaged",
-                                    Map.of(
-                                            "damaged",
-                                            DecisionRequest.Question.predicate("Is it damaged?"))),
-                            Map.of("safety_identifier", "review-user", "timeout", 4.0),
-                            userContext);
+                                    MODEL,
+                                    new DecisionRequest(
+                                            "The delivery arrived damaged",
+                                            Map.of(
+                                                    "damaged",
+                                                    DecisionRequest.Question.predicate(
+                                                            "Is it damaged?"))))
+                            .withRequestParams(
+                                    Map.of("safety_identifier", "review-user", "timeout", 4.0))
+                            .withUserContext(userContext);
             ReadableConfiguration config = mock(ReadableConfiguration.class);
             when(config.get(AgentExecutionOptions.DECISION_ASYNC)).thenReturn(async);
-            when(config.get(AgentExecutionOptions.MAX_RETRIES)).thenReturn(retries);
-            when(config.get(AgentExecutionOptions.RETRY_WAIT_INTERVAL)).thenReturn(Duration.ZERO);
+            when(config.get(AgentExecutionOptions.MODEL_MAX_RETRIES)).thenReturn(retries);
+            when(config.get(AgentExecutionOptions.MODEL_RETRY_WAIT_INTERVAL))
+                    .thenReturn(Duration.ZERO);
             when(ctx.getConfig()).thenReturn(config);
             when(ctx.getResource(MODEL, ResourceType.DECISION_MODEL)).thenReturn(model);
             when(model.supportsAsyncExecution()).thenReturn(true);

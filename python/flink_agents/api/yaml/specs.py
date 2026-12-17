@@ -52,9 +52,10 @@ class DescriptorSpec(BaseModel):
 
     Required: ``name`` and ``clazz``. ``type`` selects the implementation
     language (``"python"`` or ``"java"``; ``None`` means Python). All
-    remaining fields are forwarded verbatim to ``ResourceDescriptor`` as
-    kwargs (or as the Java wrapper's kwargs when ``type: java``); the
-    forwarding and language-aware wrapping is done by ``loader._build_descriptor``.
+    remaining fields are passed verbatim through the ``arguments`` mapping of
+    ``ResourceDescriptor`` (or of the Java wrapper when ``type: java``), so they
+    may match its constructor parameters; the forwarding and language-aware
+    wrapping is done by ``loader._build_descriptor``.
     """
 
     model_config = ConfigDict(extra="allow")
@@ -292,7 +293,8 @@ class AgentSpec(BaseModel):
     vector_stores: List[DescriptorSpec] = Field(default_factory=list)
     media_model_connections: List[DescriptorSpec] = Field(default_factory=list)
     media_model_setups: List[DescriptorSpec] = Field(default_factory=list)
-    rerank_models: List[DescriptorSpec] = Field(default_factory=list)
+    rerank_model_connections: List[DescriptorSpec] = Field(default_factory=list)
+    rerank_model_setups: List[DescriptorSpec] = Field(default_factory=list)
     mcp_servers: List[DescriptorSpec] = Field(default_factory=list)
     model_routers: List[DescriptorSpec] = Field(default_factory=list)
     subagents: List[SubagentSpec] = Field(default_factory=list)
@@ -328,7 +330,8 @@ class YamlAgentsDocument(BaseModel):
     vector_stores: List[DescriptorSpec] = Field(default_factory=list)
     media_model_connections: List[DescriptorSpec] = Field(default_factory=list)
     media_model_setups: List[DescriptorSpec] = Field(default_factory=list)
-    rerank_models: List[DescriptorSpec] = Field(default_factory=list)
+    rerank_model_connections: List[DescriptorSpec] = Field(default_factory=list)
+    rerank_model_setups: List[DescriptorSpec] = Field(default_factory=list)
     mcp_servers: List[DescriptorSpec] = Field(default_factory=list)
     model_routers: List[DescriptorSpec] = Field(default_factory=list)
     subagents: List[DescriptorSpec] = Field(default_factory=list)

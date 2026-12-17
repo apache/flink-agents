@@ -147,14 +147,15 @@ public class ReActAgentExample {
 
     // Create ReAct agent.
     private static ReActAgent getReActAgent() {
-        return new ReActAgent(
-                ResourceDescriptor.Builder.newBuilder(ResourceName.ChatModel.OLLAMA_SETUP)
-                        .addInitialArgument("connection", "ollamaChatModelConnection")
-                        .addInitialArgument("model", "qwen3:8b")
-                        .addInitialArgument(
-                                "tools", Collections.singletonList("notifyShippingManager"))
-                        .build(),
-                reviewAnalysisReactPrompt(),
-                CustomTypesAndResources.ProductReviewAnalysisRes.class);
+        return ReActAgent.builder(
+                        ResourceDescriptor.Builder.newBuilder(ResourceName.ChatModel.OLLAMA_SETUP)
+                                .addInitialArgument("connection", "ollamaChatModelConnection")
+                                .addInitialArgument("model", "qwen3:8b")
+                                .addInitialArgument(
+                                        "tools", Collections.singletonList("notifyShippingManager"))
+                                .build())
+                .prompt(reviewAnalysisReactPrompt())
+                .outputSchema(CustomTypesAndResources.ProductReviewAnalysisRes.class)
+                .build();
     }
 }

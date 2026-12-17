@@ -42,14 +42,18 @@ if __name__ == "__main__":
     agents_env.add_resource(
         "ollama_embedding_connection",
         ResourceType.EMBEDDING_MODEL_CONNECTION,
-        ResourceDescriptor(clazz=ResourceName.EmbeddingModel.OLLAMA_CONNECTION),
+        ResourceDescriptor(
+            clazz=ResourceName.EmbeddingModel.OLLAMA_CONNECTION,
+            host="http://localhost:11434",
+        ),
     )
     agents_env.add_resource(
         "ollama_chat_connection",
         ResourceType.CHAT_MODEL_CONNECTION,
         ResourceDescriptor(
             clazz=ResourceName.ChatModel.OLLAMA_CONNECTION,
-            request_timeout=240.0,
+            host="http://localhost:11434",
+            timeout=240.0,
         ),
     )
 

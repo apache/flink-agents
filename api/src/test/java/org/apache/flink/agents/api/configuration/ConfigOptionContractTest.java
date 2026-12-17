@@ -138,4 +138,22 @@ class ConfigOptionContractTest {
                 .hasMessageContaining("allowed values");
         assertThatThrownBy(() -> new AllowedValues<>(Set.of())).hasMessageContaining("nonempty");
     }
+
+    @Test
+    void excludesFloatEndpointsIncludingSignedZero() {
+        ConfigOption<Double> option =
+                ConfigOption.builder("ratio", Double.class)
+                        .constraint(NumericRange.open(0.0, 1.0))
+                        .build();
+        assertThat(option.validate(0.5)).isEqualTo(0.5);
+        for (double endpoint : new double[] {-0.0, 0.0, 1.0}) {
+            assertThatThrownBy(() -> option.validate(endpoint)).hasMessageContaining("excluded");
+        }
+    }
+
+    @Test
+    void rejectsInvalidExclusiveBounds() {
+        assertThatThrownBy(() -> NumericRange.closedOpen(Long.MAX_VALUE, Long.MAX_VALUE))
+                .hasMessageContaining("Equal bounds");
+    }
 }

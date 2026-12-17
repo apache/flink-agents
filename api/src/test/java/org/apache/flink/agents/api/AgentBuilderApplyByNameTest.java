@@ -25,9 +25,6 @@ import org.apache.flink.table.api.Schema;
 import org.apache.flink.table.api.Table;
 import org.junit.jupiter.api.Test;
 
-import java.util.List;
-import java.util.Map;
-
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class AgentBuilderApplyByNameTest {
@@ -60,11 +57,6 @@ class AgentBuilderApplyByNameTest {
         @Override
         public AgentBuilder apply(Agent agent) {
             return this;
-        }
-
-        @Override
-        public List<Map<String, Object>> toList() {
-            return List.of();
         }
 
         @Override
@@ -112,11 +104,6 @@ class AgentBuilderApplyByNameTest {
                         "Unknown agent '" + name + "'; no agent with that name is registered.");
             }
             return apply(registeredAgent);
-        }
-
-        @Override
-        public List<Map<String, Object>> toList() {
-            return List.of();
         }
 
         @Override

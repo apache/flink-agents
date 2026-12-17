@@ -56,6 +56,7 @@ public class EmbeddingCrossLanguageAgent extends Agent {
     public static ResourceDescriptor embeddingConnection() {
         return PythonResourceDescriptor.Builder.newBuilder(
                         ResourceName.EmbeddingModel.Python.OLLAMA_CONNECTION)
+                .addInitialArgument("host", "http://localhost:11434")
                 .build();
     }
 

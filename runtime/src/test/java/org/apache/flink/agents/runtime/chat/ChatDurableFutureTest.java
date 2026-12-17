@@ -91,7 +91,9 @@ class ChatDurableFutureTest {
             assertThat(context.getPendingEvents()).containsExactly(ordinary);
             call.dispatch(
                     failed
-                            ? ChatResponseEvent.failed(UUID.randomUUID(), "provider refused", 1, 1)
+                            ? ChatResponseEvent.failed(UUID.randomUUID(), "provider refused")
+                                    .withRetryCount(1)
+                                    .withTotalRetryWaitMs(1)
                             : ChatResponseEvent.success(UUID.randomUUID(), resultWithMetadata()));
             finish(executor, context, action);
 

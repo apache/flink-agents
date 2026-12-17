@@ -36,23 +36,20 @@ from flink_agents.api.execution_environment import AgentsExecutionEnvironment
 from flink_agents.e2e_tests.e2e_tests_resource_cross_language.embedding_model_cross_language_agent import (
     EmbeddingModelCrossLanguageAgent,
 )
-from flink_agents.e2e_tests.test_utils import pull_model
+from flink_agents.e2e_tests.test_utils import require_ollama_model
 
 current_dir = Path(__file__).parent
 
 OLLAMA_MODEL = os.environ.get("OLLAMA_EMBEDDING_MODEL", "nomic-embed-text:latest")
 
-client = pull_model(OLLAMA_MODEL)
 
 os.environ["PYTHONPATH"] = sysconfig.get_paths()["purelib"]
 
 
-@pytest.mark.skipif(
-    client is None, reason="Ollama client is not available or test model is missing."
-)
 def test_java_embedding_model_integration(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    require_ollama_model(OLLAMA_MODEL)
     monkeypatch.setenv("OLLAMA_EMBEDDING_MODEL", OLLAMA_MODEL)
     env = StreamExecutionEnvironment.get_execution_environment()
     env.set_runtime_mode(RuntimeExecutionMode.STREAMING)

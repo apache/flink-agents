@@ -29,11 +29,16 @@ from pydantic import (
 )
 from typing_extensions import Self
 
+from flink_agents.api.api_versions import V1_0_0
+from flink_agents.api.stability import Experimental, experimental, internal
 
+
+@internal
 class _DecisionData(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
 
 
+@experimental(since=V1_0_0)
 class PredicateCriteria(_DecisionData):
     """Descriptions of what makes a predicate true or false.
 
@@ -44,6 +49,7 @@ class PredicateCriteria(_DecisionData):
     false: JsonValue = None
 
 
+@experimental(since=V1_0_0)
 class PredicateQuestion(_DecisionData):
     """Ask for the probability that the supplied condition is true.
 
@@ -68,6 +74,7 @@ class PredicateQuestion(_DecisionData):
         return self
 
 
+@experimental(since=V1_0_0)
 class ChoiceQuestion(_DecisionData):
     """Choose among named, unordered alternatives.
 
@@ -83,6 +90,7 @@ class ChoiceQuestion(_DecisionData):
     criteria: dict[StrictStr, JsonValue] = Field(min_length=1)
 
 
+@experimental(since=V1_0_0)
 class ScoreQuestion(_DecisionData):
     """Evaluate evidence against levels ordered from lowest to highest.
 
@@ -103,9 +111,11 @@ class ScoreQuestion(_DecisionData):
 DecisionQuestion = Annotated[
     PredicateQuestion | ChoiceQuestion | ScoreQuestion,
     Field(discriminator="type"),
+    Experimental(since=V1_0_0),
 ]
 
 
+@experimental(since=V1_0_0)
 class DecisionRequest(_DecisionData):
     """Evaluate named independent questions against shared evidence.
 

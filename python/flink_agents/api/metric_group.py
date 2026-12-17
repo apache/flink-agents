@@ -17,7 +17,11 @@
 #################################################################################
 from abc import ABC, abstractmethod
 
+from flink_agents.api.api_versions import V1_0_0
+from flink_agents.api.stability import stable
 
+
+@stable(since=V1_0_0)
 class MetricGroup(ABC):
     """Abstract base class providing metric group for action execution.
 
@@ -83,6 +87,7 @@ class MetricGroup(ABC):
         """
 
 
+@stable(since=V1_0_0)
 class Counter(ABC):
     """A Counter that measures a count."""
 
@@ -99,6 +104,7 @@ class Counter(ABC):
         """Return the current count."""
 
 
+@stable(since=V1_0_0)
 class Meter(ABC):
     """Metric for measuring throughput."""
 
@@ -111,6 +117,7 @@ class Meter(ABC):
         """Return the current event rate per second."""
 
 
+@stable(since=V1_0_0)
 class Histogram(ABC):
     """The histogram allows to record values and create histogram statistics
     for the currently seen elements.
@@ -133,6 +140,7 @@ class Histogram(ABC):
         """Return the minimum recorded value."""
 
 
+@stable(since=V1_0_0)
 class Gauge(ABC):
     """A gauge metric that returns a value by invoking a function."""
 

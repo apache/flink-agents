@@ -27,6 +27,7 @@ import org.apache.flink.agents.api.resource.TestResourceContexts;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.util.HashMap;
@@ -35,38 +36,35 @@ import java.util.Map;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /** The returned model attribution must match the effective model sent over HTTP. */
 class OpenAIModelAttributionTest {
 
-    private static final String DEFAULT_MODEL = "configured-model";
-
-    static Stream<Arguments> modelParameters() {
+    static Stream<Arguments> invalidModelParameters() {
         return Stream.of(false, true)
                 .flatMap(
                         vllm ->
                                 Stream.of(
-                                        Arguments.of(vllm, null, DEFAULT_MODEL),
-                                        Arguments.of(vllm, Map.of(), DEFAULT_MODEL),
-                                        Arguments.of(vllm, parameters(null), DEFAULT_MODEL),
-                                        Arguments.of(vllm, parameters(""), DEFAULT_MODEL),
-                                        Arguments.of(vllm, parameters(" \t\n"), DEFAULT_MODEL),
-                                        Arguments.of(
-                                                vllm,
-                                                parameters("override-model"),
-                                                "override-model")));
+                                        Arguments.of(vllm, null),
+                                        Arguments.of(vllm, Map.of()),
+                                        Arguments.of(vllm, parameters(null)),
+                                        Arguments.of(vllm, parameters("")),
+                                        Arguments.of(vllm, parameters(" \t\n")),
+                                        Arguments.of(vllm, parameters(42))));
     }
 
-    private static Map<String, Object> parameters(String model) {
+    private static Map<String, Object> parameters(Object model) {
         Map<String, Object> parameters = new HashMap<>();
         parameters.put("model", model);
         return parameters;
     }
 
     @ParameterizedTest
-    @MethodSource("modelParameters")
-    void attributesUsageToTheRequestedModel(
-            boolean vllm, Map<String, Object> parameters, String expectedModel) throws IOException {
+    @ValueSource(booleans = {false, true})
+    void attributesUsageToTheRequestedModel(boolean vllm) throws IOException {
+        String expectedModel = "request-model";
+        Map<String, Object> parameters = parameters(expectedModel);
         try (FakeOpenAICompletionsEndpoint endpoint =
                 FakeOpenAICompletionsEndpoint.servingFinishReason("stop")) {
             ResourceDescriptor descriptor =
@@ -76,14 +74,13 @@ class OpenAIModelAttributionTest {
                                             : OpenAICompletionsConnection.class.getName())
                             .addInitialArgument("api_key", "test-key")
                             .addInitialArgument("api_base_url", endpoint.baseUrl())
-                            .addInitialArgument("model", DEFAULT_MODEL)
                             .build();
             ResourceContext context = TestResourceContexts.fromGetResource((a, b) -> null);
             OpenAICompletionsConnection connection =
                     vllm
                             ? new VLLMChatModelConnection(descriptor, context)
                             : new OpenAICompletionsConnection(descriptor, context);
-            Map<String, Object> original = parameters == null ? null : new HashMap<>(parameters);
+            Map<String, Object> original = new HashMap<>(parameters);
             ChatResult result =
                     connection.chat(List.of(ChatMessage.user("hi")), List.of(), parameters);
 
@@ -96,6 +93,39 @@ class OpenAIModelAttributionTest {
             assertThat(result.getModel()).isEqualTo(expectedModel);
             assertThat(result.getUsage().getPromptTokens()).isEqualTo(11);
             assertThat(result.getUsage().getCompletionTokens()).isEqualTo(7);
+            assertThat(parameters).isEqualTo(original);
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource("invalidModelParameters")
+    void rejectsInvalidRequestModel(boolean vllm, Map<String, Object> parameters)
+            throws IOException {
+        try (FakeOpenAICompletionsEndpoint endpoint =
+                FakeOpenAICompletionsEndpoint.servingFinishReason("stop")) {
+            ResourceDescriptor descriptor =
+                    ResourceDescriptor.Builder.newBuilder(
+                                    vllm
+                                            ? VLLMChatModelConnection.class.getName()
+                                            : OpenAICompletionsConnection.class.getName())
+                            .addInitialArgument("api_key", "test-key")
+                            .addInitialArgument("api_base_url", endpoint.baseUrl())
+                            .addInitialArgument("model", "ignored-connection-model")
+                            .build();
+            ResourceContext context = TestResourceContexts.fromGetResource((a, b) -> null);
+            OpenAICompletionsConnection connection =
+                    vllm
+                            ? new VLLMChatModelConnection(descriptor, context)
+                            : new OpenAICompletionsConnection(descriptor, context);
+            Map<String, Object> original = parameters == null ? null : new HashMap<>(parameters);
+
+            assertThatThrownBy(
+                            () ->
+                                    connection.chat(
+                                            List.of(ChatMessage.user("hi")), List.of(), parameters))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("'model' must be a non-blank string");
+            assertThat(endpoint.lastRequestBody()).isNull();
             assertThat(parameters).isEqualTo(original);
         }
     }

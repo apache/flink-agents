@@ -56,14 +56,18 @@ def _sample_function(
 
 
 def test_schema_from_function_required_param() -> None:
-    field = FunctionSchema(_sample_function).model.model_fields["a"]
+    field = FunctionSchema(
+        _sample_function, tool_name=_sample_function.__name__
+    ).model.model_fields["a"]
     assert field.annotation is int
     assert field.is_required()
     assert field.description == "the a param"
 
 
 def test_schema_from_function_default_makes_param_optional() -> None:
-    field = FunctionSchema(_sample_function).model.model_fields["b"]
+    field = FunctionSchema(
+        _sample_function, tool_name=_sample_function.__name__
+    ).model.model_fields["b"]
     assert field.annotation is str
     assert not field.is_required()
     assert field.default == "x"
@@ -71,7 +75,9 @@ def test_schema_from_function_default_makes_param_optional() -> None:
 
 
 def test_schema_from_function_unannotated_param_is_any() -> None:
-    field = FunctionSchema(_sample_function).model.model_fields["c"]
+    field = FunctionSchema(
+        _sample_function, tool_name=_sample_function.__name__
+    ).model.model_fields["c"]
     # No annotation falls back to Any, and the missing docstring entry to a
     # placeholder description.
     assert field.annotation is Any
@@ -80,7 +86,9 @@ def test_schema_from_function_unannotated_param_is_any() -> None:
 
 
 def test_schema_from_function_annotated_metadata_is_description() -> None:
-    field = FunctionSchema(_sample_function).model.model_fields["d"]
+    field = FunctionSchema(
+        _sample_function, tool_name=_sample_function.__name__
+    ).model.model_fields["d"]
     # Annotated[int, "annotated desc"] keeps the int type and uses the metadata
     # string as the field description.
     assert field.annotation is int
@@ -125,7 +133,10 @@ def test_function_contract(case: dict, bridge: bool) -> None:
 
 
 def test_metadata_generation_and_roundtrip_are_lossless() -> None:
-    schema = FunctionSchema(contract_tool, ["tenant_id"]).metadata
+    schema = FunctionSchema(
+        contract_tool, ["tenant_id"], tool_name="registered_contract"
+    ).metadata
+    assert schema.name == "registered_contract"
     bridge = get_python_tool_metadata(
         contract_tool.__module__, "contract_tool", ["tenant_id"]
     )
@@ -143,7 +154,7 @@ def invalid_default(value: Annotated[int, Field(gt=0)] = -1) -> int:
 
 def test_invalid_default_fails_at_compilation() -> None:
     with pytest.raises(ValueError, match="Invalid default"):
-        FunctionSchema(invalid_default)
+        FunctionSchema(invalid_default, tool_name=invalid_default.__name__)
 
 
 def constrained(value: Annotated[int, Field(gt=0)]) -> int:
@@ -160,7 +171,7 @@ def test_direct_call_uses_the_same_validation() -> None:
 @pytest.mark.parametrize("arguments", [None, [], "{}"])
 def test_rejects_non_object_arguments(arguments: Any) -> None:
     with pytest.raises(ValueError, match="INVALID_ARGUMENT /: type"):
-        FunctionSchema(constrained).bind(arguments)
+        FunctionSchema(constrained, tool_name=constrained.__name__).bind(arguments)
 
 
 def json_object(value: dict[str, Any]) -> dict:
@@ -168,7 +179,7 @@ def json_object(value: dict[str, Any]) -> dict:
 
 
 def test_rejects_non_json_keys_and_non_finite_numbers() -> None:
-    schema = FunctionSchema(json_object)
+    schema = FunctionSchema(json_object, tool_name=json_object.__name__)
     for value in [{1: "value"}, {"value": float("nan")}, {"value": float("inf")}]:
         with pytest.raises(ValueError, match="non-JSON"):
             schema.bind({"value": value})
@@ -179,7 +190,7 @@ def default_object(value: dict[str, Any] = {"properties": {}}) -> dict:  # noqa:
 
 
 def test_schema_annotations_do_not_mutate_default_payloads() -> None:
-    schema = FunctionSchema(default_object)
+    schema = FunctionSchema(default_object, tool_name=default_object.__name__)
     assert schema.bind({}) == {"value": {"properties": {}}}
     assert schema.metadata.args_schema["properties"]["value"]["default"] == {
         "properties": {}
@@ -203,8 +214,12 @@ def constrained_argument(value: Annotated[int, Field(ge=1)] = 2) -> int:
 
 
 def test_hidden_parameters_keep_the_complete_argument_contract() -> None:
-    visible = FunctionSchema(constrained_argument)
-    hidden = FunctionSchema(constrained_argument, ["value"])
+    visible = FunctionSchema(
+        constrained_argument, tool_name=constrained_argument.__name__
+    )
+    hidden = FunctionSchema(
+        constrained_argument, ["value"], tool_name=constrained_argument.__name__
+    )
     assert "value" in visible.metadata.args_schema["properties"]
     assert "value" not in hidden.metadata.args_schema["properties"]
     for schema in (visible, hidden):

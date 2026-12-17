@@ -41,7 +41,12 @@ import org.apache.flink.agents.api.resource.ResourceType;
 
 import java.time.Duration;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ThreadLocalRandom;
 
 /**
  * Agent example that integrates an external Ollama chat model into Flink Agents.
@@ -65,15 +70,15 @@ import java.util.List;
  * the model is allowed to call.
  */
 public class ChatModelIntegrationAgent extends Agent {
-    public static final String OLLAMA_MODEL = "qwen3:0.6b";
+    public static final String OLLAMA_MODEL = "qwen3.5:2b";
 
     @ChatModelConnection
     public static ResourceDescriptor chatModelConnection() {
         String provider = System.getProperty("MODEL_PROVIDER", "OLLAMA");
         if (provider.equals("OLLAMA")) {
             return ResourceDescriptor.Builder.newBuilder(ResourceName.ChatModel.OLLAMA_CONNECTION)
-                    .addInitialArgument("endpoint", "http://localhost:11434")
-                    .addInitialArgument("requestTimeout", 240)
+                    .addInitialArgument("host", "http://localhost:11434")
+                    .addInitialArgument("timeout", 240)
                     .build();
         } else if (provider.equals("OPENAI")) {
             String apiKey = System.getenv().get("OPENAI_API_KEY");
@@ -117,6 +122,8 @@ public class ChatModelIntegrationAgent extends Agent {
                     .addInitialArgument("connection", "chatModelConnection")
                     .addInitialArgument("model", OLLAMA_MODEL)
                     .addInitialArgument("think", false)
+                    .addInitialArgument("keep_alive", "5m")
+                    .addInitialArgument("additional_kwargs", Map.of("seed", 42))
                     .addInitialArgument(
                             "tools",
                             List.of("calculateBMI", "convertTemperature", "createRandomNumber"))
@@ -199,9 +206,13 @@ public class ChatModelIntegrationAgent extends Agent {
         return weightKg / (heightM * heightM);
     }
 
+    static final Set<String> randomNumbers = ConcurrentHashMap.newKeySet();
+
     @Tool(description = "Create a random number")
-    public static double createRandomNumber() {
-        return Math.random();
+    public static int createRandomNumber() {
+        int number = ThreadLocalRandom.current().nextInt(1000, 10000);
+        randomNumbers.add(Integer.toString(number));
+        return number;
     }
 
     @Action(EventType.InputEvent)
@@ -209,15 +220,20 @@ public class ChatModelIntegrationAgent extends Agent {
         InputEvent inputEvent = InputEvent.fromEvent(event);
         ctx.sendEvent(
                 new ChatRequestEvent(
-                        "chatModel",
-                        Collections.singletonList(
-                                new ChatMessage(
-                                        MessageRole.USER, (String) inputEvent.getInput()))));
+                                "chatModel",
+                                Collections.singletonList(
+                                        new ChatMessage(
+                                                MessageRole.USER, (String) inputEvent.getInput())))
+                        .withUserContext(Map.of("prompt", inputEvent.getInput())));
     }
 
     @Action(EventType.ChatResponseEvent)
     public static void processChatResponse(Event event, RunnerContext ctx) {
         ChatResponseEvent chatResponse = ChatResponseEvent.fromEvent(event);
-        ctx.sendEvent(new OutputEvent(chatResponse.getResponse().getText()));
+        // Flink 1.20's Kryo serializer copies map outputs using put().
+        Map<String, Object> output = new HashMap<>();
+        output.put("prompt", chatResponse.getUserContext().get("prompt"));
+        output.put("answer", chatResponse.getResponse().getText());
+        ctx.sendEvent(new OutputEvent(output));
     }
 }

@@ -55,7 +55,7 @@ class MyAgent(Agent):
         return ResourceDescriptor(
             clazz=ResourceName.EmbeddingModel.DASHSCOPE_CONNECTION,
             api_key="your-api-key-here",  # Or set DASHSCOPE_API_KEY env var
-            request_timeout=30.0
+            timeout=30.0
         )
 
     @embedding_model_setup
@@ -99,10 +99,11 @@ for accepted inputs and return values.
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `api_key` | str | `$DASHSCOPE_API_KEY` | DashScope API key for authentication |
-| `region` | str | `"cn-beijing"` | Region used to select the gateway. Set this field for a different region. |
+| `region` | str | `None` | Gateway region. If unset, the SDK resolves it. |
 | `workspace` | str | `None` | Selects the workspace's gateway in `region` when `base_url` is unset. |
 | `base_url` | str | `None` | Custom HTTP API root, including the native API path (usually `/api/v1`). Overrides the gateway URL. |
-| `request_timeout` | float | `30.0` | HTTP request timeout in seconds |
+| `timeout` | float | `30.0` | Positive HTTP request timeout in seconds. |
+| `max_retries` | int | `0` | Maximum SDK retries per request. Must be non-negative. |
 
 #### DashScopeEmbeddingModelSetup Parameters
 
@@ -152,10 +153,13 @@ The Amazon Bedrock embedding integration currently has a Java implementation onl
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `region` | String | `"us-east-1"` | AWS region for the Bedrock service |
-| `model` | String | `"amazon.titan-embed-text-v2:0"` | Default embedding model ID |
-| `embed_concurrency` | int | `4` | Thread pool size for parallel batch embedding |
-| `max_retries` | int | `5` | Maximum number of API retry attempts (retries on throttling, 429, 503) |
+| `region` | String | AWS SDK default | AWS region for the Bedrock service. When omitted, the AWS SDK resolves it from the `aws.region` system property, `AWS_REGION`, the AWS profile or instance metadata. Must not be blank |
+| `embed_concurrency` | int | `4` | Thread pool size for parallel batch embedding. Must be greater than 0 |
+| `max_retries` | int | AWS SDK default | Number of retries the AWS SDK makes after the first attempt, so a request is attempted at most `max_retries + 1` times. Which errors are retried is decided by the retry mode. When omitted, the retry mode's default attempt count applies. Must be at least 0 |
+| `retry_mode` | String | AWS SDK default | AWS SDK retry mode: `standard`, `adaptive` or `legacy`. When omitted, the AWS SDK resolves it from the `aws.retryMode` system property, `AWS_RETRY_MODE`, the AWS profile or `AWS_DEFAULTS_MODE` |
+
+Unknown parameters are rejected when the connection is created. The connection does not take
+`model`; set the model on `BedrockEmbeddingModelSetup`.
 
 {{< /tab >}}
 
@@ -169,9 +173,11 @@ The Amazon Bedrock embedding integration currently has a Java implementation onl
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `connection` | String | Required | Registered connection Resource name |
-| `model` | String | None | Override the default embedding model from the connection |
-| `dimensions` | int | None | Output embedding dimensions: 256, 512, or 1024 |
+| `connection` | String | Required | Registered connection Resource name; must not be blank |
+| `model` | String | `"amazon.titan-embed-text-v2:0"` | Embedding model ID; omitted or null uses this setup default. Requests use the Titan Text Embeddings V2 format, so other model families are not supported |
+| `dimensions` | int | None | Output embedding dimensions: 256, 512, or 1024. Other values are rejected |
+
+Unknown parameters are rejected when the setup is created.
 
 {{< /tab >}}
 
@@ -232,7 +238,7 @@ Ollama provides local embedding models that run on your machine, offering privac
 
 1. Install Ollama from [https://ollama.com/](https://ollama.com/)
 2. Start the Ollama server: `ollama serve`
-3. Download an embedding model: `ollama pull nomic-embed-text`
+3. Download each embedding model you use beforehand: `ollama pull <model>`, for example `ollama pull nomic-embed-text`. Neither the Python nor the Java connection pulls models; a request for a model that is not available on the server fails.
 
 #### OllamaEmbeddingModelConnection Parameters
 
@@ -240,23 +246,26 @@ Ollama provides local embedding models that run on your machine, offering privac
 
 {{< tab "Python" >}}
 
-| Parameter         | Type  | Default                    | Description                     |
-|-------------------|-------|----------------------------|---------------------------------|
-| `base_url`        | str   | `"http://localhost:11434"` | Ollama server URL               |
-| `request_timeout` | float | `30.0`                     | HTTP request timeout in seconds |
+| Parameter         | Type  | Default  | Description                                                                         |
+|-------------------|-------|----------|-------------------------------------------------------------------------------------|
+| `host`            | str   | Required | URL of the Ollama server, such as `http://localhost:11434`. Passed to the `ollama` client without validation; an invalid URL fails, or may be normalized by the client, when the first request is made. Must not contain credentials or other sensitive information, because it may appear in logs and error messages |
+| `timeout`         | float | `60.0`   | Request timeout in seconds; must be greater than 0                                 |
 
 {{< /tab >}}
 
 {{< tab "Java" >}}
 
-| Parameter | Type   | Default                    | Description                         |
-|-----------|--------|----------------------------|-------------------------------------|
-| `host`    | String | `"http://localhost:11434"` | Ollama server URL                   |
-| `model`   | String | `nomic-embed-text`         | Name of the default embedding model |
+| Parameter         | Type   | Default  | Description                                                                         |
+|-------------------|--------|----------|-------------------------------------------------------------------------------------|
+| `host`            | String | Required | URL of the Ollama server, such as `http://localhost:11434`. Passed to the ollama4j client without validation; an invalid URL fails, or may be normalized by the client, when the first request is made. Must not contain credentials or other sensitive information, because it may appear in logs and error messages |
+
+The Java connection has no `timeout` parameter: Java embedding requests have no client-side time limit, because ollama4j does not apply a timeout to them. Passing `timeout` is rejected as an unknown parameter.
 
 {{< /tab >}}
 
 {{< /tabs >}}
+
+Unknown parameters are rejected when the connection is created.
 
 #### OllamaEmbeddingModelSetup Parameters
 
@@ -264,26 +273,31 @@ Ollama provides local embedding models that run on your machine, offering privac
 
 {{< tab "Python" >}}
 
-| Parameter           | Type      | Default  | Description                                     |
-|---------------------|-----------|----------|-------------------------------------------------|
-| `connection`        | str       | Required | Registered connection Resource name             |
-| `model`             | str       | Required | Name of the embedding model to use              |
-| `truncate`          | bool      | `True`   | Whether to truncate text exceeding model limits |
-| `keep_alive`        | str/float | `"5m"`   | How long to keep model loaded in memory         |
-| `additional_kwargs` | dict      | `{}`     | Additional Ollama API parameters                |
+| Parameter           | Type | Default              | Description |
+|---------------------|------|----------------------|-------------|
+| `connection`        | str  | Required             | Registered connection Resource name; must not be blank |
+| `model`             | str  | `"nomic-embed-text"` | Embedding model name; omitted or `None` uses this setup default |
+| `truncate`          | bool | `True`               | Whether Ollama truncates inputs that exceed the model's context length; if `False`, such inputs fail |
+| `keep_alive`        | str / float | None          | How long the model stays loaded after a request: an Ollama duration such as `"5m"` or `"-1m"`, or a number of seconds; omitted or `None` uses the Ollama server's default (5 minutes unless `OLLAMA_KEEP_ALIVE` is set). Ollama validates the duration when a request is made |
+| `additional_kwargs` | dict | `{}`                 | Additional Ollama parameters sent with each request, such as `num_ctx`; entries named `model`, `truncate`, or `keep_alive` override the named parameters. Keys must be strings; `None` is rejected |
 
 {{< /tab >}}
 
 {{< tab "Java" >}}
 
-| Parameter           | Type   | Default  | Description                                                 |
-|---------------------|--------|----------|-------------------------------------------------------------|
-| `connection`        | String | Required | Registered connection Resource name                         |
-| `model`             | String | None     | Overrides the default embedding model from the connection   |
+| Parameter           | Type    | Default              | Description |
+|---------------------|---------|----------------------|-------------|
+| `connection`        | String  | Required             | Registered connection Resource name; must not be blank |
+| `model`             | String  | `"nomic-embed-text"` | Embedding model name; omitted or null uses this setup default |
+| `truncate`          | boolean | `true`               | Whether Ollama truncates inputs that exceed the model's context length; if `false`, such inputs fail |
+| `keep_alive`        | String / Number | None         | How long the model stays loaded after a request: an Ollama duration such as `"5m"` or `"-1m"`, or a number of seconds, sent as a duration such as `"300s"`; omitted or null uses the Ollama server's default (5 minutes unless `OLLAMA_KEEP_ALIVE` is set). Ollama validates the duration when a request is made |
+| `additional_kwargs` | Map     | `{}`                 | Additional Ollama parameters sent with each request, such as `num_ctx`; entries named `model`, `truncate`, or `keep_alive` override the named parameters. Keys must be strings; null is rejected |
 
 {{< /tab >}}
 
 {{< /tabs >}}
+
+Unknown parameters are rejected when the setup is created.
 
 #### Usage Example
 {{< tabs "Ollama Usage Example" >}}
@@ -298,8 +312,8 @@ class MyAgent(Agent):
     def ollama_connection() -> ResourceDescriptor:
         return ResourceDescriptor(
             clazz=ResourceName.EmbeddingModel.OLLAMA_CONNECTION,
-            base_url="http://localhost:11434",
-            request_timeout=30.0
+            host="http://localhost:11434",
+            timeout=60.0
         )
 
     @embedding_model_setup
@@ -334,6 +348,8 @@ public class MyAgent extends Agent {
         return ResourceDescriptor.Builder.newBuilder(ResourceName.EmbeddingModel.OLLAMA_SETUP)
                 .addInitialArgument("connection", "ollamaConnection")
                 .addInitialArgument("model", "nomic-embed-text")
+                .addInitialArgument("truncate", true)
+                .addInitialArgument("keep_alive", "5m")
                 .build();
     }
     

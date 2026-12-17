@@ -56,7 +56,9 @@ class ContextRetrievalActionTest {
                         new VectorStoreQueryResult(List.of(new Document("body", Map.of(), "d1"))));
         Map<String, Object> context = Map.of("task", "retrieve", "item_id", "42");
         ContextRetrievalRequestEvent request =
-                new ContextRetrievalRequestEvent("what is flink", "store", 2, context);
+                new ContextRetrievalRequestEvent("what is flink", "store")
+                        .withMaxResults(2)
+                        .withUserContext(context);
         request.setAttachment("trace", "keep-on-request");
 
         ContextRetrievalAction.processContextRetrievalRequest(request, harness.ctx);
@@ -96,7 +98,9 @@ class ContextRetrievalActionTest {
         when(harness.store.query(any())).thenThrow(new IllegalStateException("store down"));
         Map<String, Object> context = Map.of("task", "retrieve");
         ContextRetrievalRequestEvent request =
-                new ContextRetrievalRequestEvent("q", "store", 3, context);
+                new ContextRetrievalRequestEvent("q", "store")
+                        .withMaxResults(3)
+                        .withUserContext(context);
 
         assertThatThrownBy(
                         () ->

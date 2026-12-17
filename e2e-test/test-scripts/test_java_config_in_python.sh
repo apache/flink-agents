@@ -26,7 +26,7 @@ fi
 
 echo $root_dir
 
-python_script_path=$root_dir/python/flink_agents/plan/tests/compatibility
+python_script_path=$root_dir/python/flink_agents/api/tests/compatibility
 
 function test_java_python_config_options_parity {
   python $python_script_path/check_java_python_config_options_parity.py
@@ -43,3 +43,4 @@ function test_java_python_config_options_parity {
 }
 
 test_java_python_config_options_parity
+python "$python_script_path/check_java_python_resource_options_parity.py"

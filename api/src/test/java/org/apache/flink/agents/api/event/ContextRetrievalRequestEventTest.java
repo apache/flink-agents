@@ -36,7 +36,8 @@ class ContextRetrievalRequestEventTest {
     @Test
     @DisplayName("Zero max results is rejected with a message naming the parameter")
     void testZeroMaxResultsRejected() {
-        assertThatThrownBy(() -> new ContextRetrievalRequestEvent("query", "store", 0))
+        assertThatThrownBy(
+                        () -> new ContextRetrievalRequestEvent("query", "store").withMaxResults(0))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("max_results");
     }
@@ -45,7 +46,8 @@ class ContextRetrievalRequestEventTest {
     @DisplayName(
             "Negative max results is rejected with a message naming the parameter and its value")
     void testNegativeMaxResultsRejected() {
-        assertThatThrownBy(() -> new ContextRetrievalRequestEvent("query", "store", -1))
+        assertThatThrownBy(
+                        () -> new ContextRetrievalRequestEvent("query", "store").withMaxResults(-1))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("max_results")
                 .hasMessageContaining("-1");
@@ -54,7 +56,10 @@ class ContextRetrievalRequestEventTest {
     @Test
     @DisplayName("Positive max results is accepted")
     void testPositiveMaxResultsAccepted() {
-        assertThat(new ContextRetrievalRequestEvent("query", "store", 5).getMaxResults())
+        assertThat(
+                        new ContextRetrievalRequestEvent("query", "store")
+                                .withMaxResults(5)
+                                .getMaxResults())
                 .isEqualTo(5);
     }
 

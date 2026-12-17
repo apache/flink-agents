@@ -17,9 +17,13 @@
  */
 package org.apache.flink.agents.api.vectorstores;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Stable;
+
 import java.util.Map;
 
 /** Base interface for vector store which supports collection management. */
+@Stable(since = ApiVersions.V1_0_0)
 public interface CollectionManageableVectorStore {
 
     /**

@@ -32,7 +32,8 @@ import org.apache.flink.agents.plan.resource.python.PythonEmbeddingModelSetup;
 import org.apache.flink.agents.plan.resource.python.PythonMCPServer;
 import org.apache.flink.agents.plan.resource.python.PythonMediaModelConnection;
 import org.apache.flink.agents.plan.resource.python.PythonMediaModelSetup;
-import org.apache.flink.agents.plan.resource.python.PythonRerankModel;
+import org.apache.flink.agents.plan.resource.python.PythonRerankModelConnection;
+import org.apache.flink.agents.plan.resource.python.PythonRerankModelSetup;
 import org.apache.flink.agents.plan.resource.python.PythonResourceAdapter;
 import org.apache.flink.util.ExceptionUtils;
 import pemja.core.object.PyObject;
@@ -86,7 +87,10 @@ public class PythonResourceProvider extends ResourceProvider {
                         Map.entry(
                                 ResourceType.MEDIA_MODEL_CONNECTION,
                                 PythonMediaModelConnection::new),
-                        Map.entry(ResourceType.RERANK_MODEL, PythonRerankModel::new));
+                        Map.entry(
+                                ResourceType.RERANK_MODEL_CONNECTION,
+                                PythonRerankModelConnection::new),
+                        Map.entry(ResourceType.RERANK_MODEL, PythonRerankModelSetup::new));
     }
 
     protected PythonResourceAdapter pythonResourceAdapter;
@@ -110,6 +114,9 @@ public class PythonResourceProvider extends ResourceProvider {
 
     @Override
     public Resource provide(ResourceContext resourceContext) throws Exception {
+        if (getType() == ResourceType.TOOL) {
+            return JavaResourceProvider.provideBuiltInTool(getName(), descriptor, resourceContext);
+        }
         checkState(pythonResourceAdapter != null, "PythonResourceAdapter is not set");
 
         WrapperFactory factory = WrapperFactories.BY_TYPE.get(getType());

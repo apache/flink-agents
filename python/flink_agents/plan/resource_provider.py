@@ -16,14 +16,16 @@
 # limitations under the License.
 #################################################################################
 import importlib
+import json
 from abc import ABC, abstractmethod
 from typing import Any, Dict
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from flink_agents.api.resource import (
     Resource,
     ResourceDescriptor,
+    ResourceName,
     ResourceType,
     SerializableResource,
     get_resource_class,
@@ -72,10 +74,36 @@ class SerializableResourceProvider(ResourceProvider, ABC):
         The module name of the resource.
     clazz : str
         The class name of the resource.
+    resource : Optional[SerializableResource]
+        The original or deserialized instance, excluded from the serialized plan.
     """
 
     module: str
     clazz: str
+    resource: SerializableResource | None = Field(exclude=True, default=None)
+
+    def provide(
+        self, resource_context: ResourceContext, config: AgentConfiguration
+    ) -> Resource:
+        """Reuse the resource instance and bind it to the current context."""
+        if self.resource is None:
+            self.resource = self._deserialize_resource()
+        self.resource.resource_context = resource_context
+        return self.resource
+
+    @abstractmethod
+    def _deserialize_resource(self) -> SerializableResource:
+        """Restore the resource from its serialized plan representation."""
+
+
+# Resolve the placeholder locally, regardless of which language wrote the plan.
+_BUILT_IN_TOOLS = {
+    ResourceName.Tool.BASH: "flink_agents.plan.tools.bash.bash_tool.BashTool",
+    ResourceName.Tool.LOAD_SKILL: "flink_agents.runtime.skill.skill_tools.LoadSkillTool",
+    ResourceName.Tool.VECTOR_STORE_SEARCH: (
+        "flink_agents.plan.tools.vector_store_search_tool.VectorStoreSearchTool"
+    ),
+}
 
 
 class PythonResourceProvider(ResourceProvider):
@@ -111,6 +139,12 @@ class PythonResourceProvider(ResourceProvider):
         if descriptor.language != "python":
             msg = "PythonResourceProvider requires a Python descriptor"
             raise ValueError(msg)
+        if (
+            resource_type is None
+            and descriptor.target_clazz in _BUILT_IN_TOOLS
+            and not descriptor.target_module
+        ):
+            resource_type = ResourceType.TOOL
         return PythonResourceProvider(
             name=name,
             type=resource_type or descriptor.clazz.resource_type(),
@@ -121,17 +155,39 @@ class PythonResourceProvider(ResourceProvider):
         self, resource_context: ResourceContext, config: AgentConfiguration
     ) -> Resource:
         """Create resource in runtime."""
-        cls = self.descriptor.clazz
+        if self.type == ResourceType.TOOL and not self.descriptor.target_module:
+            return _provide_builtin_tool(
+                self.name, self.descriptor, resource_context, config
+            )
+        return _instantiate(
+            self.descriptor.clazz, self.descriptor, resource_context, config
+        )
 
-        final_kwargs = {}
 
-        resource_class_config = config.get_config_data_by_prefix(cls.__name__)
+def _provide_builtin_tool(
+    name: str,
+    descriptor: ResourceDescriptor,
+    resource_context: ResourceContext,
+    config: AgentConfiguration,
+) -> Resource:
+    implementation = _BUILT_IN_TOOLS.get(descriptor.target_clazz)
+    if implementation is None:
+        raise NotImplementedError(_unsupported_java_tool(name, descriptor.target_clazz))
+    module, clazz = implementation.rsplit(".", 1)
+    return _instantiate(
+        get_resource_class(module, clazz), descriptor, resource_context, config
+    )
 
-        final_kwargs.update(resource_class_config)
-        final_kwargs.update(self.descriptor.arguments)
 
-        resource = cls(**final_kwargs, resource_context=resource_context)
-        return resource
+def _instantiate(
+    cls: type[Resource],
+    descriptor: ResourceDescriptor,
+    resource_context: ResourceContext,
+    config: AgentConfiguration,
+) -> Resource:
+    kwargs = dict(config.get_config_data_by_prefix(cls.__name__))
+    kwargs.update(descriptor.arguments)
+    return cls(**kwargs, resource_context=resource_context)
 
 
 class PythonSerializableResourceProvider(SerializableResourceProvider):
@@ -141,12 +197,9 @@ class PythonSerializableResourceProvider(SerializableResourceProvider):
     ----------
     serialized : Dict[str, Any]
         serialized resource object
-    resource : Optional[SerializableResource]
-        SerializableResource object
     """
 
     serialized: Dict[str, Any]
-    resource: SerializableResource | None = Field(exclude=True, default=None)
 
     @staticmethod
     def from_resource(
@@ -162,16 +215,10 @@ class PythonSerializableResourceProvider(SerializableResourceProvider):
             resource=resource,
         )
 
-    def provide(
-        self, resource_context: ResourceContext, config: AgentConfiguration
-    ) -> Resource:
-        """Get or deserialize resource in runtime."""
-        if self.resource is None:
-            module = importlib.import_module(self.module)
-            clazz = getattr(module, self.clazz)
-            self.resource = clazz.model_validate(self.serialized)
-        self.resource.resource_context = resource_context
-        return self.resource
+    def _deserialize_resource(self) -> SerializableResource:
+        module = importlib.import_module(self.module)
+        clazz = getattr(module, self.clazz)
+        return clazz.model_validate(self.serialized)
 
 
 JAVA_RESOURCE_MAPPING: dict[ResourceType, str] = {
@@ -204,7 +251,10 @@ class JavaResourceProvider(ResourceProvider):
         if descriptor.language != "java":
             msg = "JavaResourceProvider requires a Java descriptor"
             raise ValueError(msg)
-        if (
+        if resource_type == ResourceType.TOOL:
+            if descriptor.target_clazz not in _BUILT_IN_TOOLS:
+                raise ValueError(_unsupported_java_tool(name, descriptor.target_clazz))
+        elif (
             resource_type not in JAVA_RESOURCE_MAPPING
             and resource_type != ResourceType.AGENT
         ):
@@ -218,6 +268,10 @@ class JavaResourceProvider(ResourceProvider):
         self, resource_context: ResourceContext, config: AgentConfiguration
     ) -> Resource:
         """Create resource in runtime."""
+        if self.type == ResourceType.TOOL:
+            return _provide_builtin_tool(
+                self.name, self.descriptor, resource_context, config
+            )
         if not self._j_resource_adapter:
             err_msg = "java resource adapter is not set"
             raise RuntimeError(err_msg)
@@ -247,22 +301,45 @@ class JavaResourceProvider(ResourceProvider):
         self._j_resource_adapter = j_resource_adapter
 
 
-# TODO: implementation
+def _unsupported_java_tool(name: str, java_class: str) -> str:
+    return (
+        f"Cannot load Java tool '{name}' in Python. No built-in Python tool matches"
+        f" '{java_class}'. For custom logic, register a FunctionTool."
+    )
+
+
 class JavaSerializableResourceProvider(SerializableResourceProvider):
-    """Represent Serializable Resource Provider declared by Java.
+    """Restore supported Java plan resources without importing Java classes."""
 
-    Currently, this class only used for deserializing Java agent plan json
-    """
+    model_config = ConfigDict(serialize_by_alias=True)
+    serialized_resource: str = Field(alias="serializedResource")
 
-    def provide(
-        self, resource_context: ResourceContext, config: AgentConfiguration
-    ) -> Resource:
-        """Get or deserialize resource in runtime."""
-        err_msg = (
-            "Currently, flink-agents doesn't support create resource "
-            "by JavaSerializableResourceProvider in python."
-        )
-        raise NotImplementedError(err_msg)
+    def _deserialize_resource(self) -> SerializableResource:
+        if self.type == ResourceType.TOOL and self.clazz == (
+            "org.apache.flink.agents.plan.tools.FunctionTool"
+        ):
+            from flink_agents.plan.tools.function_tool import FunctionTool
+
+            return FunctionTool.from_java(json.loads(self.serialized_resource))
+        if self.type == ResourceType.SKILLS and self.clazz == (
+            "org.apache.flink.agents.api.skills.Skills"
+        ):
+            from flink_agents.api.skills import Skills
+
+            return Skills.model_validate_json(self.serialized_resource)
+        if self.type == ResourceType.PROMPT and self.clazz == (
+            "org.apache.flink.agents.api.prompt.Prompt$LocalPrompt"
+        ):
+            from flink_agents.api.prompts.prompt import LocalPrompt
+
+            template = json.loads(self.serialized_resource)["template"]
+            return LocalPrompt(
+                template=template["content"]
+                if "content" in template
+                else template["messages"]
+            )
+        msg = f"Unsupported Java serializable resource: {self.clazz}"
+        raise NotImplementedError(msg)
 
 
 def is_python_owned(provider: ResourceProvider) -> bool:

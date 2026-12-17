@@ -73,6 +73,7 @@ public class PythonChatModelSetupTest {
     @BeforeEach
     void setUp() throws Exception {
         mocks = MockitoAnnotations.openMocks(this);
+        when(mockDescriptor.getInitialArguments()).thenReturn(Map.of("connection", "test"));
         pythonChatModelSetup =
                 new PythonChatModelSetup(
                         mockAdapter, mockChatModelSetup, mockDescriptor, mockGetResource);
@@ -178,8 +179,22 @@ public class PythonChatModelSetupTest {
                 mockChatModelSetup,
                 new ResourceDescriptor(
                         PythonChatModelSetup.class.getName(),
-                        Map.of("structured_output_strategy", strategy)),
+                        Map.of("connection", "test", "structured_output_strategy", strategy)),
                 mockGetResource);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"original", " "})
+    void openUsesResolvedPythonModelInsteadOfDescriptor(String original) throws Exception {
+        when(mockAdapter.invoke("python_java_utils.get_model_name", mockChatModelSetup))
+                .thenReturn("effective");
+        ResourceDescriptor descriptor =
+                new ResourceDescriptor("test", Map.of("connection", "server", "model", original));
+        PythonChatModelSetup setup =
+                new PythonChatModelSetup(
+                        mockAdapter, mockChatModelSetup, descriptor, mockGetResource);
+        setup.open();
+        assertThat(setup.getModel()).isEqualTo("effective");
     }
 
     @Test
@@ -330,6 +345,8 @@ public class PythonChatModelSetupTest {
                 new ResourceDescriptor(
                         "flink_agents.integrations.chat_models.ollama.OllamaChatModelSetup",
                         Map.of(
+                                "connection",
+                                "test",
                                 "skills_sources",
                                 List.of(
                                         new SkillSourceSpec(
@@ -352,6 +369,8 @@ public class PythonChatModelSetupTest {
                 new ResourceDescriptor(
                         "flink_agents.integrations.chat_models.ollama.OllamaChatModelSetup",
                         Map.of(
+                                "connection",
+                                "test",
                                 "skills",
                                 List.of("explicit"),
                                 "skills_sources",

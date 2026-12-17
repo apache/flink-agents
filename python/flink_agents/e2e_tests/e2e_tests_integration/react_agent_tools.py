@@ -17,37 +17,12 @@
 #################################################################################
 
 
-def add(a: int, b: int) -> int:
-    """Calculate the sum of a and b.
+def get_stock(sku: str) -> int:
+    """Look up the current stock quantity for a product SKU.
 
     Parameters
     ----------
-    a : int
-        The first operand
-    b : int
-        The second operand
-
-    Returns:
-    -------
-    int:
-        The sum of a and b
+    sku : str
+        Product SKU to look up.
     """
-    return a + b
-
-
-def multiply(a: int, b: int) -> int:
-    """Useful function to multiply two numbers.
-
-    Parameters
-    ----------
-    a : int
-        The first operand
-    b : int
-        The second operand
-
-    Returns:
-    -------
-    int:
-        The product of a and b
-    """
-    return a * b
+    return 137 if sku == "AX-104" else 0

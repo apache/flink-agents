@@ -74,34 +74,49 @@ echo "ollama-cpu: model='${cpu_model:-unknown}' isa='${cpu_isa:-none}'"
 lib_dir=$(find_ollama_lib_dir) || lib_dir=""
 if [ -z "$lib_dir" ]; then
   echo "ollama-cpu: no libggml-cpu-* builds found; leaving backend selection untouched"
-  exit 0
+else
+  # Upstream reports llama-server segfaulting on hosts whose CPU exposes the newer vector
+  # extensions (ollama/ollama#17006). Every AVX-512-bearing build is removed so llama-server
+  # falls back to the AVX2 build, whose kernels are shared by every runner in the pool and do
+  # not crash. Keep this list in sync with ggml's GGML_CPU_ALL_VARIANTS x86 variants.
+  avx512_variants="skylakex cannonlake cascadelake icelake cooperlake zen4 sapphirerapids"
+
+  for variant in $avx512_variants; do
+    for build in "$lib_dir"/libggml-cpu-"$variant".*; do
+      [ -e "$build" ] || continue
+      sudo mv "$build" "${build}.disabled"
+      echo "ollama-cpu: disabled $(basename "$build")"
+    done
+  done
+
+  echo "ollama-cpu: remaining builds:"
+  for build in "$lib_dir"/libggml-cpu-*; do
+    case "$build" in
+      *.disabled) continue ;;
+    esac
+    echo "ollama-cpu:   $(basename "$build")"
+  done
 fi
 
-# Upstream reports llama-server segfaulting on hosts whose CPU exposes the newer vector
-# extensions (ollama/ollama#17006). Every AVX-512-bearing build is removed so llama-server
-# falls back to the AVX2 build, whose kernels are shared by every runner in the pool and do
-# not crash. Keep this list in sync with ggml's GGML_CPU_ALL_VARIANTS x86 variants.
-avx512_variants="skylakex cannonlake cascadelake icelake cooperlake zen4 sapphirerapids"
-
-for variant in $avx512_variants; do
-  for build in "$lib_dir"/libggml-cpu-"$variant".*; do
-    [ -e "$build" ] || continue
-    sudo mv "$build" "${build}.disabled"
-    echo "ollama-cpu: disabled $(basename "$build")"
-  done
-done
-
-echo "ollama-cpu: remaining builds:"
-for build in "$lib_dir"/libggml-cpu-*; do
-  case "$build" in
-    *.disabled) continue ;;
-  esac
-  echo "ollama-cpu:   $(basename "$build")"
-done
-
-# The installer runs ollama as a systemd unit, so restart it to drop any backend the
-# running process already mapped.
-if systemctl is-active --quiet ollama; then
-  sudo systemctl restart ollama
+# Some hosted runners have systemctl installed but no running systemd.
+# Restart the unit after CPU selection, or run the server as the job user.
+log_file=""
+if systemctl is-active --quiet ollama && sudo systemctl restart ollama; then
   echo "ollama-cpu: restarted ollama"
+else
+  log_file=$(mktemp)
+  echo "Starting ollama serve (log: $log_file)"
+  nohup ollama serve </dev/null >"$log_file" 2>&1 &
+fi
+
+# Installation alone does not guarantee that the API is accepting requests.
+if ! curl -fsS --max-time 3 --retry 20 --retry-delay 1 --retry-max-time 30 \
+    --retry-all-errors http://127.0.0.1:11434/api/tags >/dev/null; then
+  echo "Ollama failed to become ready" >&2
+  if [ -n "$log_file" ]; then
+    tail -n 80 "$log_file" >&2
+  else
+    sudo journalctl -u ollama -n 80 --no-pager >&2 || true
+  fi
+  exit 1
 fi

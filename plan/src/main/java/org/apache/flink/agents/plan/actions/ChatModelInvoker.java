@@ -227,14 +227,14 @@ public final class ChatModelInvoker {
 
     /** The request-level retry budget. */
     public static int configuredRetries(RunnerContext ctx) {
-        return Math.max(ctx.getConfig().get(AgentExecutionOptions.MAX_RETRIES), 0);
+        return Math.max(ctx.getConfig().get(AgentExecutionOptions.MODEL_MAX_RETRIES), 0);
     }
 
     /**
      * The request-level retry backoff in whole milliseconds, with negative values treated as zero.
      */
     public static long configuredRetryWaitMillis(RunnerContext ctx) {
-        Duration interval = ctx.getConfig().get(AgentExecutionOptions.RETRY_WAIT_INTERVAL);
+        Duration interval = ctx.getConfig().get(AgentExecutionOptions.MODEL_RETRY_WAIT_INTERVAL);
         return interval.isNegative() ? 0L : interval.toMillis();
     }
 

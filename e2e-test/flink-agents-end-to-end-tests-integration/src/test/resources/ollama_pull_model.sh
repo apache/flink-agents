@@ -16,5 +16,7 @@
 #  See the License for the specific language governing permissions and
 # limitations under the License.
 ################################################################################
-echo "ollama pull $1"
-ollama pull $1
+if ! ollama show "$1" >/dev/null 2>&1; then
+    echo "ollama pull $1"
+    exec ollama pull "$1"
+fi

@@ -118,8 +118,8 @@ def _context(
     ctx.config = AgentConfiguration(
         {
             "decision.async": decision_async,
-            "max-retries": retries,
-            "retry-wait-interval": wait if wait is not None else f"{interval} s",
+            "model.max-retries": retries,
+            "model.retry-wait-interval": wait if wait is not None else f"{interval} s",
         }
     )
     ctx.get_resource = MagicMock(side_effect=resource)

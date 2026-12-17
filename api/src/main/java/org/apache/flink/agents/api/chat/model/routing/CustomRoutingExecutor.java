@@ -18,6 +18,9 @@
 
 package org.apache.flink.agents.api.chat.model.routing;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
+
 import java.io.Serializable;
 
 /**
@@ -35,6 +38,7 @@ import java.io.Serializable;
  * the declaration's arguments) or a no-arg constructor, and is reconstructed by name on the
  * TaskManagers — not shipped as a live closure.
  */
+@Experimental(since = ApiVersions.V1_0_0)
 public interface CustomRoutingExecutor extends Serializable {
 
     /**

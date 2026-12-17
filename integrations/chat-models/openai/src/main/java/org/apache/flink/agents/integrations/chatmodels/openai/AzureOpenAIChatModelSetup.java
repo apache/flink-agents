@@ -20,6 +20,7 @@ package org.apache.flink.agents.integrations.chatmodels.openai;
 import org.apache.flink.agents.api.chat.model.BaseChatModelSetup;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
+import org.apache.flink.agents.api.utils.StringValidationUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -64,11 +65,13 @@ public class AzureOpenAIChatModelSetup extends BaseChatModelSetup {
     public AzureOpenAIChatModelSetup(
             ResourceDescriptor descriptor, ResourceContext resourceContext) {
         super(descriptor, resourceContext);
+        this.model = StringValidationUtils.requireNonBlank(this.model, "model");
 
         this.modelOfAzureDeployment = descriptor.getArgument("model_of_azure_deployment");
         if (this.modelOfAzureDeployment == null || this.modelOfAzureDeployment.isBlank()) {
             LOG.warn(
-                    "model_of_azure_deployment is not set; token usage metrics will not be recorded for this Azure OpenAI deployment '{}'.",
+                    "model_of_azure_deployment is not set; token usage metrics will not be recorded"
+                            + " for this Azure OpenAI deployment '{}'.",
                     this.model);
         }
 

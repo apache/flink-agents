@@ -48,15 +48,20 @@ def context():
 def test_lazy_snapshot_yield_and_repeated_await():
     ctx, bridge = context()
     messages = [ChatMessage.user("hello")]
-    future = ctx.chat("model", messages, prompt_args={"name": "Ada"})
+    user_context = {"order": {"id": "123"}}
+    future = ctx.chat(
+        "model", messages, prompt_args={"name": "Ada"}, user_context=user_context
+    )
     assert isinstance(future, DurableFuture)
     ctx.gather(future)
     messages.clear()
+    user_context["order"]["id"] = "changed"
     assert bridge.preparations == 0
     waiter = future.__await__()
     assert next(waiter) is None
     assert bridge.request.messages[0].text == "hello"
     assert bridge.request.prompt_args == {"name": "Ada"}
+    assert bridge.request.user_context == {"order": {"id": "123"}}
     assert next(waiter) is None
     expected = ChatResult(
         message=ChatMessage.assistant("answer"),
