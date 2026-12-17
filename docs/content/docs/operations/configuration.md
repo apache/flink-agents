@@ -168,7 +168,7 @@ for the agent-run begin event and custom Event listeners.
 | --- | --- | --- | --- |
 | `agent-run.begin-event` | false | boolean | Emit an `AgentRunBeginEvent` with a short-term memory value snapshot before running the Actions triggered by each input. Independent of `memory.generate-event`. |
 | `event-listeners` | none | `List<String>` | Fully qualified Java `EventListener` class names. Each class must provide a public no-argument constructor. Python listener implementations are not supported. |
-| `trace-log.base-dir` | (none) | String | Directory for Trace Log files. A nonblank value selects `FILE`, overriding `trace-log.output-type`. When unset, file output uses `${java.io.tmpdir}/flink-agents`. |
+| `trace-log.base-dir` | (none) | String | Directory for Trace Log files. A nonblank value selects `FILE`, overriding `trace-log.output-type`. When unset or blank, file output uses `${java.io.tmpdir}/flink-agents`. |
 | `trace-log.output-type` | `SLF4J` | LoggerType | Trace Log destination: `SLF4J` uses the Trace Log logger; `FILE` writes one file per operator subtask. See [Output]({{< ref "docs/operations/monitoring#output" >}}) for logging configuration and file locations. |
 | `trace-log.pretty-print` | false | boolean | Write multiline JSON when `true`, or compact single-line JSON when `false`. Applies to both output types. |
 | `trace-log.standard.max-array-elements` | 20 | int | Maximum elements retained in each attribute array at `STANDARD` level. `0` disables this limit. No effect at `VERBOSE`. |
