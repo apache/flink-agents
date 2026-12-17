@@ -38,7 +38,7 @@ import java.lang.reflect.Modifier;
 import java.util.function.UnaryOperator;
 
 /** Executable function resource for a named hook. */
-public final class FunctionHook extends SerializableResource {
+public final class Hook extends SerializableResource {
     @JsonSerialize(using = FunctionJsonSerializer.class)
     @JsonDeserialize(using = FunctionJsonDeserializer.class)
     private final Function function;
@@ -46,7 +46,7 @@ public final class FunctionHook extends SerializableResource {
     private transient PythonResourceAdapter adapter;
 
     @JsonCreator
-    public FunctionHook(@JsonProperty("function") Function function) {
+    public Hook(@JsonProperty("function") Function function) {
         this.function = function;
         if (function instanceof JavaFunction) {
             try {
@@ -72,9 +72,9 @@ public final class FunctionHook extends SerializableResource {
         }
     }
 
-    public static FunctionHook fromMethod(Method method) {
+    public static Hook fromMethod(Method method) {
         try {
-            return new FunctionHook(
+            return new Hook(
                     new JavaFunction(
                             method.getDeclaringClass(),
                             method.getName(),

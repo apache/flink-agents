@@ -26,7 +26,6 @@ import org.apache.flink.agents.api.skills.Skills;
 import org.apache.flink.agents.plan.AgentPlan;
 import org.apache.flink.agents.plan.JavaFunction;
 import org.apache.flink.agents.plan.PythonFunction;
-import org.apache.flink.agents.plan.hooks.FunctionHook;
 import org.apache.flink.agents.plan.resourceprovider.JavaSerializableResourceProvider;
 import org.apache.flink.agents.plan.resourceprovider.ResourceProvider;
 import org.apache.flink.agents.plan.subagent.InternalSubagentPlans;
@@ -276,8 +275,8 @@ class PythonBridgeManager implements AutoCloseable {
             return false;
         }
         JavaSerializableResourceProvider serialized = (JavaSerializableResourceProvider) provider;
-        if (!FunctionTool.class.getName().equals(serialized.getClazz())
-                && !FunctionHook.class.getName().equals(serialized.getClazz())) {
+        if (provider.getType() != ResourceType.HOOK
+                && !FunctionTool.class.getName().equals(serialized.getClazz())) {
             return false;
         }
         // Java plans may reference a Python callable without a Python-owned resource.

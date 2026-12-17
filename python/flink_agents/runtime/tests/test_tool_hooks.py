@@ -46,7 +46,7 @@ from flink_agents.plan.actions.tool_call_action import process_tool_request
 from flink_agents.plan.agent_plan import AgentPlan
 from flink_agents.plan.configuration import AgentConfiguration
 from flink_agents.plan.function import JavaFunction
-from flink_agents.plan.function_hook import FunctionHook
+from flink_agents.plan.hook import Hook as PlanHook
 from flink_agents.plan.subagent_constants import TOOL_NAME_PREFIX
 from flink_agents.plan.tests.actions.test_tool_call_action import _Context, _request
 from flink_agents.plan.tests.actions.test_tool_call_action_subagent import (
@@ -88,7 +88,7 @@ class HookAgent(Agent):
 def _java_tool_hook(
     adapter, fn, delegate
 ) -> Callable[[ToolHookContext], ToolHookContext]:
-    hook = FunctionHook(function=fn)
+    hook = PlanHook(function=fn)
     hook.set_java_resource_adapter(adapter)
     return hook.for_tool(delegate)
 
@@ -226,7 +226,7 @@ def test_argument_replacement_preserves_target(arguments, expected) -> None:
     assert wrapped.call("old", old=True).get_text() == "ok"
 
 
-def test_post_hooks_see_independent_snapshots_of_effective_arguments() -> None:
+def test_hooks_isolate_caller_arguments_and_post_hook_snapshots() -> None:
     class MutatingTool(Tool):
         def tool_type(self) -> ToolType:
             return ToolType.FUNCTION
@@ -259,12 +259,22 @@ def test_post_hooks_see_independent_snapshots_of_effective_arguments() -> None:
     options = []
     wrapped = HookedTool(MutatingTool(), (prepare,), (first, second))
     assert wrapped.call(filters, options=options).get_text() == "updated"
-    assert filters["regions"] == ["effective", "tool"]
-    assert options == ["tool"]
+    assert filters["regions"] == []
+    assert options == []
+
+    def reject(ctx: ToolHookContext) -> ToolHookContext:
+        assert ctx.request.args[0]["regions"] == ["effective"]
+        ctx.request.kwargs["options"].append("rejected")
+        return ctx.reject("denied")
+
+    with pytest.raises(CallRejectedError, match="denied"):
+        HookedTool(MutatingTool(), (prepare, reject), ()).call(filters, options=options)
+    assert filters["regions"] == []
+    assert options == []
 
 
 @pytest.mark.parametrize("invalid", [object(), {1: "key"}, float("nan")])
-def test_only_post_hooks_require_json_before_execution(invalid: Any) -> None:
+def test_hooks_require_json_before_execution(invalid: Any) -> None:
     calls = []
 
     class Echo(Tool):
@@ -275,20 +285,22 @@ def test_only_post_hooks_require_json_before_execution(invalid: Any) -> None:
             calls.append(value)
             return value
 
-    def supply(ctx: ToolHookContext) -> ToolHookContext:
-        return ctx.with_result(ToolResponse.text("cached"))
-
-    def post(ctx: ToolHookContext) -> ToolHookContext:
-        pytest.fail("unexpected post-hook")
+    def unexpected(ctx: ToolHookContext) -> ToolHookContext:
+        pytest.fail("unexpected hook")
 
     value = {"nested": invalid}
-    for pre in [(), (supply,)]:
+    for pre, post in [((unexpected,), ()), ((), (unexpected,))]:
         with pytest.raises(ValueError, match="Tool None.*JSON arguments"):
-            HookedTool(Echo(), pre, (post,)).call(value=value)
+            HookedTool(Echo(), pre, post).call(value=value)
+
+    def replace(ctx: ToolHookContext) -> ToolHookContext:
+        return ctx.with_arguments(kwargs={"value": value})
+
+    with pytest.raises(ValueError, match="Tool None.*JSON arguments"):
+        HookedTool(Echo(), (replace,), (unexpected,)).call(value="valid")
     assert not calls
     assert HookedTool(Echo(), (), ()).call(value=value) is value
     assert calls == [value]
-    assert HookedTool(Echo(), (supply,), ()).call(value=value).get_text() == "cached"
 
 
 def test_hooked_tool_exposes_delegates_current_metric_group() -> None:
@@ -665,10 +677,10 @@ def test_async_tool_preserves_future_and_short_circuit() -> None:
         future = await snapshot_tool.call_async(
             MagicMock(), ToolCallContext(), order_id="one", steps=steps
         )
-        assert steps == ["pre"]
+        assert steps == []
         await asyncio.sleep(0)
-        assert steps == ["pre", "tool"]
         assert (await future).get_text() == "checked"
+        assert steps == []
 
     asyncio.run(check_pending())
 

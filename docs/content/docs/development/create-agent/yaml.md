@@ -122,7 +122,7 @@ agents:
 Declare Resources as lists under the agent, with a `name` unique within each section.
 The section determines the resource type: for example, `chat_model_setups` registers
 `CHAT_MODEL` Resources and `tools` registers `TOOL` Resources. For Resources configured
-by implementation class and for Tools, the optional `type: python` or `type: java`
+by implementation class and for Tools and Hooks, the optional `type: python` or `type: java`
 field selects the implementation language. Prompts and Skills do not accept `type`.
 
 These declarations register Resources for use by name, just like decorators, annotations,
@@ -186,6 +186,8 @@ prompts:
 | `type` | Optional | Implementation language: `python` or `java`. Defaults to `python` (see [Selecting the implementation language](#selecting-the-implementation-language)). |
 | `parameter_types` | Required for Java / Forbidden for Python | One Java type per declared parameter, in order. Use `[]` for a Java tool with no parameters. Python tool signatures are reflected from the callable. |
 | `injected_args` | Optional | Tool arguments injected by the framework at execution time. Declare a map from tool parameter name to `{source, key}`. These arguments are hidden from the model-facing tool schema. |
+| `pre_hooks` | Optional | Ordered [pre-hook names](#hook-declarations) for tools declared under `agents[].tools`. |
+| `post_hooks` | Optional | Ordered [post-hook names](#hook-declarations) for tools declared under `agents[].tools`. |
 
 ```yaml
 tools:
@@ -364,11 +366,12 @@ hooks:
     function: com.example.Hooks:limitRange
 ```
 
-For Java hooks, the parameter type defaults to `HookContext`. If the method takes
-a subtype, specify its fully qualified class name in `parameter_types`.
+Only Java hooks accept `parameter_types`. It defaults to a single `HookContext`
+parameter. For a method that takes `ToolHookContext`, specify
+`parameter_types: [org.apache.flink.agents.api.hooks.ToolHookContext]`.
 
-Tool declarations inside an agent can bind ordered lists of local or shared hook names
-with `pre_hooks` and `post_hooks`. For example, to bind the shared `limit_range` hook:
+Bind local or shared hooks on an agent’s tool declaration. Top-level tools cannot
+bind hooks. This example binds the shared `limit_range` hook before `search` runs.
 
 ```yaml
 agents:
@@ -379,11 +382,8 @@ agents:
         pre_hooks: [limit_range]
 ```
 
-A pre-hook receives the effective arguments,
-including injected parameters. It can continue with updated arguments,
-supply a result for the post-hooks, or reject the call. Post-hooks can keep or
-replace the result. A rejection or exception stops the chain. The same bindings
-apply when an action obtains the tool from its runner context and calls it directly.
+For hook signatures, execution order, and examples, see
+[Tool call hooks]({{< ref "docs/development/calling-llms/hooks#tool-call-hooks" >}}).
 
 #### Actions
 
@@ -705,7 +705,7 @@ For an end-to-end runnable walkthrough that loads a YAML-declared agent and runs
 
 ### Function references
 
-Actions and function tools point at user code through a single `function:` string in the form:
+Actions, function tools, and hooks point at user code through a single `function:` string in the form:
 
 ```
 <module-or-class>:<qualname>
@@ -739,7 +739,7 @@ function: com.example.Outer$Inner:processInput
 
 ### Selecting the implementation language
 
-Resources configured by implementation class, Tools, and Actions accept an optional
+Resources configured by implementation class, Tools, Hooks, and Actions accept an optional
 `type:` field with values `python` or `java`. When omitted, the default is **`python`**
 in both loaders. Prompts, Skills, and internal sub-agent references do not accept this field.
 
@@ -930,7 +930,7 @@ Application payloads must use the supported
 
 Cross-language support varies by component:
 
-- `actions`, `tools`, `chat_model_connections`, `chat_model_setups`, `embedding_model_connections`, `embedding_model_setups`, and `vector_stores` support both directions: `type: python` when loaded from Java, and `type: java` when loaded from Python.
+- `actions`, `tools`, `hooks`, `chat_model_connections`, `chat_model_setups`, `embedding_model_connections`, `embedding_model_setups`, and `vector_stores` support both directions: `type: python` when loaded from Java, and `type: java` when loaded from Python.
 - `decision_model_connections`, `decision_model_setups`, `media_model_connections`, `media_model_setups`, `rerank_model_connections`, `rerank_model_setups`, and `mcp_servers` support only Java-to-Python cross-language use: Java-loaded YAML can use Python implementations, but Python-loaded YAML cannot use Java implementations.
 - `model_routers` do not support cross-language use. Java YAML sets `type: java`. Python YAML uses the default Python implementation. Declaring the other language fails when the file is loaded.
 - Other components, including external `subagents`, do not support cross-language use.

@@ -321,14 +321,12 @@ class JavaSerializableResourceProvider(SerializableResourceProvider):
             from flink_agents.plan.tools.function_tool import FunctionTool
 
             return FunctionTool.from_java(json.loads(self.serialized_resource))
-        if self.type == ResourceType.HOOK and self.clazz == (
-            "org.apache.flink.agents.plan.hooks.FunctionHook"
-        ):
+        if self.type == ResourceType.HOOK:
             from flink_agents.plan.function import read_function
-            from flink_agents.plan.function_hook import FunctionHook
+            from flink_agents.plan.hook import Hook
 
             data = json.loads(self.serialized_resource)
-            return FunctionHook(function=read_function(data["function"]))
+            return Hook(function=read_function(data["function"]))
         if self.type == ResourceType.SKILLS and self.clazz == (
             "org.apache.flink.agents.api.skills.Skills"
         ):

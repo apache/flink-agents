@@ -28,7 +28,6 @@ import org.apache.flink.agents.api.chat.model.routing.Strategies;
 import org.apache.flink.agents.api.configuration.AgentConfigOptions;
 import org.apache.flink.agents.api.configuration.AgentConfigOptions.ConditionEvaluationFailureStrategy;
 import org.apache.flink.agents.api.context.RunnerContext;
-import org.apache.flink.agents.api.hooks.Hook;
 import org.apache.flink.agents.api.hooks.HookBinding;
 import org.apache.flink.agents.api.hooks.HookContext;
 import org.apache.flink.agents.api.hooks.ToolHookPoint;
@@ -36,7 +35,7 @@ import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.plan.actions.Action;
 import org.apache.flink.agents.plan.condition.TriggerCondition.ExpressionCondition;
-import org.apache.flink.agents.plan.hooks.FunctionHook;
+import org.apache.flink.agents.plan.hooks.Hook;
 import org.apache.flink.agents.plan.resourceprovider.JavaResourceProvider;
 import org.apache.flink.agents.plan.resourceprovider.PythonSerializableResourceProvider;
 import org.apache.flink.agents.plan.resourceprovider.ResourceProvider;
@@ -473,7 +472,7 @@ public class AgentPlanCrossLanguageTest {
         agent.addResource(
                 "audit",
                 ResourceType.HOOK,
-                Hook.fromMethod(
+                org.apache.flink.agents.api.hooks.Hook.fromMethod(
                         AgentPlanCrossLanguageTest.class.getMethod("audit", HookContext.class)));
         agent.addHooks(ResourceType.TOOL, "search", ToolHookPoint.PRE_CALL, List.of("audit"));
         JsonNode actual = MAPPER.readTree(MAPPER.writeValueAsString(new AgentPlan(agent)));
@@ -501,7 +500,14 @@ public class AgentPlanCrossLanguageTest {
         PythonSerializableResourceProvider provider =
                 (PythonSerializableResourceProvider)
                         plan.getResourceProviders().get(ResourceType.HOOK).get("audit");
-        FunctionHook hook = MAPPER.convertValue(provider.getSerialized(), FunctionHook.class);
+        var foreign =
+                new PythonSerializableResourceProvider(
+                        provider.getName(),
+                        provider.getType(),
+                        "other",
+                        "OtherHook",
+                        provider.getSerialized());
+        Hook hook = (Hook) foreign.provide(null);
         assertThat(hook.getFunction()).isInstanceOf(PythonFunction.class);
         assertThat(((PythonFunction) hook.getFunction()).getQualName()).isEqualTo("_audit");
     }

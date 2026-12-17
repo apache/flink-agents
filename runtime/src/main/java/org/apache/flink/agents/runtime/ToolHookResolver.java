@@ -24,7 +24,7 @@ import org.apache.flink.agents.api.hooks.ToolHookPoint;
 import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.tools.Tool;
-import org.apache.flink.agents.plan.hooks.FunctionHook;
+import org.apache.flink.agents.plan.hooks.Hook;
 import org.apache.flink.agents.plan.resource.python.PythonTool;
 import org.apache.flink.agents.plan.subagent.SubagentConstants;
 import org.apache.flink.agents.plan.tools.AsyncTool;
@@ -97,8 +97,7 @@ final class ToolHookResolver {
         }
         for (HookBinding binding : bindings) {
             for (String hook : binding.getHooks()) {
-                FunctionHook hookResource =
-                        (FunctionHook) cache.getResource(hook, ResourceType.HOOK);
+                Hook hookResource = (Hook) cache.getResource(hook, ResourceType.HOOK);
                 (ToolHookPoint.PRE_CALL.equals(binding.getHookPoint()) ? pre : post)
                         .add(hookResource.forTool());
             }

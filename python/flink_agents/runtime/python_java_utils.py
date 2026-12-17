@@ -64,8 +64,8 @@ from flink_agents.api.vector_stores.vector_store import (
     VectorStoreQueryMode,
 )
 from flink_agents.plan.function import _encode_python_tool_result
-from flink_agents.plan.function_hook import (
-    FunctionHook,
+from flink_agents.plan.hook import (
+    Hook,
     decode_tool_hook_context,
     encode_tool_hook_context,
 )
@@ -751,10 +751,16 @@ def call_rerank_model(
 
 
 @lru_cache(maxsize=256)
-def _compiled_python_hook(module: str, qualname: str) -> FunctionHook:
+def _compiled_python_hook(module: str, qualname: str) -> Hook:
     from flink_agents.plan.function import PythonFunction
 
-    return FunctionHook(function=PythonFunction(module=module, qualname=qualname))
+    return Hook(function=PythonFunction(module=module, qualname=qualname))
+
+
+def clear_compiled_tool_caches() -> None:
+    """Release tools and hooks bound to the previous dependency generation."""
+    _compiled_function_tool.cache_clear()
+    _compiled_python_hook.cache_clear()
 
 
 def invoke_python_tool_hook(module: str, qualname: str, data: dict) -> dict:

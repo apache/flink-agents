@@ -24,7 +24,7 @@ import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.subagent.SubagentSetup;
 import org.apache.flink.agents.plan.AgentConfiguration;
-import org.apache.flink.agents.plan.hooks.FunctionHook;
+import org.apache.flink.agents.plan.hooks.Hook;
 import org.apache.flink.agents.plan.resource.python.PythonResourceAdapter;
 import org.apache.flink.agents.plan.resourceprovider.PythonResourceProvider;
 import org.apache.flink.agents.plan.resourceprovider.ResourceProvider;
@@ -70,7 +70,7 @@ public class ResourceCache implements AutoCloseable {
     private volatile PythonActionExecutor pythonActionExecutor;
     private final ResourceContextImpl resourceContext;
     private final ResourceCache parent;
-    private final ToolHookResolver toolHooks;
+    private final ToolHookResolver toolHookResolver;
     private final ClassLoader userClassLoader;
 
     /**
@@ -181,7 +181,7 @@ public class ResourceCache implements AutoCloseable {
             this.resourceProviders.put(entry.getKey(), new HashMap<>(entry.getValue()));
         }
 
-        this.toolHooks = new ToolHookResolver(this, hookBindings);
+        this.toolHookResolver = new ToolHookResolver(this, hookBindings);
         this.resourceContext =
                 new ResourceContextImpl(
                         (name, type) -> {
@@ -244,7 +244,7 @@ public class ResourceCache implements AutoCloseable {
 
     /** Validate targets after dynamic tools are visible, without opening tools. */
     public void validateToolHookTargets() {
-        toolHooks.validateTargets();
+        toolHookResolver.validateTargets();
     }
 
     public ResourceContextImpl getResourceContext() {
@@ -334,7 +334,7 @@ public class ResourceCache implements AutoCloseable {
         if (type != ResourceType.TOOL) {
             return resolveResource(name, type);
         }
-        return toolHooks.resolve(name);
+        return toolHookResolver.resolve(name);
     }
 
     Resource resolveResource(String name, ResourceType type) throws Exception {
@@ -420,13 +420,13 @@ public class ResourceCache implements AutoCloseable {
         initializeHook(resource);
         cache.computeIfAbsent(type, k -> new ConcurrentHashMap<>()).put(name, resource);
         if (type == ResourceType.TOOL) {
-            toolHooks.invalidate(name);
+            toolHookResolver.invalidate(name);
         }
     }
 
     private void initializeHook(Resource resource) {
-        if (resource instanceof FunctionHook) {
-            ((FunctionHook) resource).setPythonResourceAdapter(effectivePythonResourceAdapter());
+        if (resource instanceof Hook) {
+            ((Hook) resource).setPythonResourceAdapter(effectivePythonResourceAdapter());
         }
     }
 
@@ -506,7 +506,7 @@ public class ResourceCache implements AutoCloseable {
                 }
             }
         }
-        toolHooks.clear();
+        toolHookResolver.clear();
         cache.clear();
         subagentExecutors.clear();
         try {

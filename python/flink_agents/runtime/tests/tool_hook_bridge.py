@@ -31,7 +31,7 @@ from flink_agents.api.tools.tool_response import ToolResponse
 from flink_agents.plan.agent_plan import AgentPlan
 from flink_agents.plan.configuration import AgentConfiguration
 from flink_agents.plan.function import JavaFunction
-from flink_agents.plan.function_hook import FunctionHook
+from flink_agents.plan.hook import Hook as PlanHook
 from flink_agents.plan.tools.hooked_tool import HookedTool
 from flink_agents.runtime.resource_cache import ResourceCache
 
@@ -182,7 +182,7 @@ def _bind_java_hook(
         method_name=method,
         parameter_types=[_JAVA_TOOL_HOOK_CONTEXT],
     )
-    hook = FunctionHook(function=fn)
+    hook = PlanHook(function=fn)
     hook.set_java_resource_adapter(adapter)
     return hook.for_tool(delegate)
 

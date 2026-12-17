@@ -26,7 +26,6 @@ import org.apache.flink.agents.api.hooks.HookContext;
 import org.apache.flink.agents.api.hooks.ToolHookContext;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.yaml.YamlLoader;
-import org.apache.flink.agents.plan.hooks.FunctionHook;
 import org.apache.flink.agents.plan.subagent.InternalSubagentPlans;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -63,11 +62,10 @@ public class HookBindingsTest {
         return MAPPER.readValue(MAPPER.writeValueAsBytes(new AgentPlan(agent)), AgentPlan.class);
     }
 
-    private static Function hookImplementation(AgentPlan plan, String name) throws Exception {
-        FunctionHook hook =
-                (FunctionHook)
-                        plan.getResourceProviders().get(ResourceType.HOOK).get(name).provide(null);
-        return hook.getFunction();
+    private static org.apache.flink.agents.plan.hooks.Hook planHook(AgentPlan plan, String name)
+            throws Exception {
+        return (org.apache.flink.agents.plan.hooks.Hook)
+                plan.getResourceProviders().get(ResourceType.HOOK).get(name).provide(null);
     }
 
     @Test
@@ -105,7 +103,7 @@ public class HookBindingsTest {
         assertThat(plan.getHookBindings())
                 .extracting(HookBinding::getHooks)
                 .containsExactly(List.of("check"), List.of("audit"));
-        assertThat(hookImplementation(plan, "audit"))
+        assertThat(planHook(plan, "audit").getFunction())
                 .isEqualTo(
                         new JavaFunction(
                                 SearchAgent.class, "check", new Class<?>[] {HookContext.class}));
@@ -124,8 +122,8 @@ public class HookBindingsTest {
 
     @Test
     void rejectsNarrowerContextOnlyWhenBindingToTool() throws Exception {
-        FunctionHook hook =
-                FunctionHook.fromMethod(
+        var hook =
+                org.apache.flink.agents.plan.hooks.Hook.fromMethod(
                         getClass().getMethod("specialized", SpecializedContext.class));
         assertThatThrownBy(hook::forTool)
                 .isInstanceOf(IllegalArgumentException.class)
@@ -160,17 +158,17 @@ public class HookBindingsTest {
         local.addHooks(ResourceType.TOOL, "search", "custom", List.of("check"));
         local.addResourcesIfAbsent(shared);
         AgentPlan localPlan = restore(local);
-        assertThat(hookImplementation(localPlan, "check"))
+        assertThat(planHook(localPlan, "check").getFunction())
                 .isEqualTo(
                         new JavaFunction(
                                 SearchAgent.class, "check", new Class<?>[] {HookContext.class}));
-        assertThat(hookImplementation(localPlan, "metrics"))
+        assertThat(planHook(localPlan, "metrics").getFunction())
                 .isEqualTo(new PythonFunction("example", "metrics"));
 
         Agent yamlAgent = loaded.getAgents().get("local");
         Hook localHook = (Hook) yamlAgent.getResources().get(ResourceType.HOOK).get("check");
         yamlAgent.addResourcesIfAbsent(shared);
-        assertThat(hookImplementation(restore(yamlAgent), "check"))
+        assertThat(planHook(restore(yamlAgent), "check").getFunction())
                 .isEqualTo(new PythonFunction("custom", "audit"));
         assertThat(localHook.getFunc()).isNotEqualTo(sharedHook.getFunc());
 
@@ -179,7 +177,7 @@ public class HookBindingsTest {
         assertThat(restore(consumer).getHookBindings()).isEmpty();
         consumer.addHooks(ResourceType.TOOL, "search", "custom", List.of("check"));
         AgentPlan sharedPlan = restore(consumer);
-        assertThat(hookImplementation(sharedPlan, "check"))
+        assertThat(planHook(sharedPlan, "check").getFunction())
                 .isEqualTo(new PythonFunction("example", "audit"));
         assertThat(sharedPlan.getHookBindings())
                 .extracting(HookBinding::getHooks)
@@ -207,12 +205,7 @@ public class HookBindingsTest {
         AgentPlan plan = restore(YamlLoader.buildAgents(path).getAgents().get("test"));
         assertThat(plan.getResourceProviders().get(ResourceType.HOOK))
                 .containsKeys("audit", "check");
-        FunctionHook check =
-                (FunctionHook)
-                        plan.getResourceProviders()
-                                .get(ResourceType.HOOK)
-                                .get("check")
-                                .provide(null);
+        var check = planHook(plan, "check");
         ToolHookContext context = mock(ToolHookContext.class);
         assertThat(check.call(context)).isSameAs(context);
         assertThat(check.getFunction())

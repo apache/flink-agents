@@ -45,7 +45,7 @@ from flink_agents.plan.actions.decision_model_action import DECISION_MODEL_ACTIO
 from flink_agents.plan.actions.tool_call_action import TOOL_CALL_ACTION
 from flink_agents.plan.configuration import AgentConfiguration
 from flink_agents.plan.function import JavaFunction, PythonFunction
-from flink_agents.plan.function_hook import FunctionHook
+from flink_agents.plan.hook import Hook
 from flink_agents.plan.hooks import _is_declared_hook
 from flink_agents.plan.resource_provider import (
     JavaResourceProvider,
@@ -398,7 +398,7 @@ def _get_resource_providers(
             resource_providers.append(
                 PythonSerializableResourceProvider.from_resource(
                     name=name,
-                    resource=FunctionHook(
+                    resource=Hook(
                         function=PythonFunction.from_callable(value.__func__)
                     ),
                 )
@@ -509,7 +509,7 @@ def _get_resource_providers(
     for name, hook in agent.resources[ResourceType.HOOK].items():
         resource_providers.append(
             PythonSerializableResourceProvider.from_resource(
-                name=name, resource=FunctionHook(function=_to_plan_function(hook.func))
+                name=name, resource=Hook(function=_to_plan_function(hook.func))
             )
         )
 
