@@ -334,6 +334,8 @@ once per run rather than in the OS and version matrices:
 - Markers carry valid metadata: at most one classification per declaration,
   `since` as a release version such as `1.0.0`, `Experimental` with either
   `since` or `inProgress` / `in_progress`, and deprecation with `since`.
+- Markers on individual Python enum members are declared under
+  `if not TYPE_CHECKING:` and name members that the enum assigns.
 
 To run the checks locally, from the repository root:
 

@@ -205,6 +205,11 @@ def _annotated_markers(names: _StabilityNames, node: ast.AnnAssign) -> List[_Mar
     return markers
 
 
+def _name(node: ast.expr) -> str:
+    """The last part of a plain or dotted name, or an empty string."""
+    return getattr(node, "attr", None) or getattr(node, "id", "")
+
+
 def _is_type(node: ast.expr | None) -> bool:
     """Whether an expression reads as a type: ``Annotated[...]`` or ``A | B``."""
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
@@ -223,9 +228,7 @@ def _is_type(node: ast.expr | None) -> bool:
 def _type_alias(node: ast.AST) -> Tuple[str, ast.expr] | None:
     """The name and value of ``X = <type>`` or ``X: TypeAlias = <type>``, if any."""
     if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
-        annotation = node.annotation
-        kind = getattr(annotation, "attr", None) or getattr(annotation, "id", None)
-        if kind == "TypeAlias" and node.value is not None:
+        if _name(node.annotation) == "TypeAlias" and node.value is not None:
             return node.target.id, node.value
     if (
         isinstance(node, ast.Assign)
@@ -242,8 +245,7 @@ def _alias_markers(names: _StabilityNames, value: ast.expr) -> List[_Marker]:
     """Markers on the alias itself, not those of the types it is built from."""
     if not (
         isinstance(value, ast.Subscript)
-        and (getattr(value.value, "attr", None) or getattr(value.value, "id", None))
-        == "Annotated"
+        and _name(value.value) == "Annotated"
         and isinstance(value.slice, ast.Tuple)
     ):
         return []
@@ -254,6 +256,55 @@ def _alias_markers(names: _StabilityNames, value: ast.expr) -> List[_Marker]:
             if marker is not None:
                 markers.append(marker)
     return markers
+
+
+def _enum_members(node: ast.AST) -> Set[str] | None:
+    """The names an enum class assigns, or None when ``node`` is not an enum."""
+    if not isinstance(node, ast.ClassDef) or not any(
+        _name(base).endswith(("Enum", "Flag")) for base in node.bases
+    ):
+        return None
+    members = set()
+    for child in node.body:
+        targets = child.targets if isinstance(child, ast.Assign) else []
+        if isinstance(child, ast.AnnAssign) and child.value is not None:
+            targets = [child.target]
+        members.update(_name(target) for target in targets)
+    return members
+
+
+def _is_hidden_from_type_checkers(node: ast.AST) -> bool:
+    """Whether ``node`` is an ``if not TYPE_CHECKING:`` block."""
+    return (
+        isinstance(node, ast.If)
+        and isinstance(node.test, ast.UnaryOp)
+        and isinstance(node.test.op, ast.Not)
+        and _name(node.test.operand) == "TYPE_CHECKING"
+    )
+
+
+def _field_problems(
+    names: _StabilityNames,
+    node: ast.AnnAssign,
+    qualname: str,
+    members: Set[str] | None,
+    *,
+    hidden: bool,
+) -> List[str]:
+    """Problems of a field's markers, including where an enum member declares them."""
+    markers = _annotated_markers(names, node)
+    target = _name(node.target) or "<target>"
+    name = f"{qualname}.{target}"
+    problems = _problems(name, markers)
+    if markers and members is not None:
+        if hidden and target not in members:
+            problems.append(f"{name}: marks an enum member that does not exist")
+        if not hidden and target in members:
+            problems.append(
+                f"{name}: enum members must stay unannotated; declare the marker under"
+                " 'if not TYPE_CHECKING:'"
+            )
+    return problems
 
 
 def _problems(name: str, markers: List[_Marker]) -> List[str]:
@@ -312,6 +363,7 @@ def scan_source(source: str, module: str, *, is_package: bool = False) -> _Modul
     def visit(
         node: ast.AST, qualname: str, inherited: str | None, *, top_level: bool
     ) -> None:
+        members = _enum_members(node)
         for child in ast.iter_child_nodes(node):
             alias = _type_alias(child) if top_level else None
             if alias is not None:
@@ -323,10 +375,15 @@ def scan_source(source: str, module: str, *, is_package: bool = False) -> _Modul
                 if is_public(alias[0], top_level=True) and not _classification(markers):
                     scan.unmarked.append(name)
                 continue
-            if isinstance(child, ast.AnnAssign):
-                markers = _annotated_markers(names, child)
-                target = getattr(child.target, "id", "<target>")
-                scan.problems.extend(_problems(f"{qualname}.{target}", markers))
+            hidden = not top_level and _is_hidden_from_type_checkers(child)
+            if hidden or isinstance(child, ast.AnnAssign):
+                for declaration in child.body if hidden else [child]:
+                    if isinstance(declaration, ast.AnnAssign):
+                        scan.problems.extend(
+                            _field_problems(
+                                names, declaration, qualname, members, hidden=hidden
+                            )
+                        )
                 continue
             if not isinstance(
                 child, ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef
@@ -467,6 +524,36 @@ class Broken:
     assert aliases.problems == [
         "flink_agents.api.sample.Invalid: experimental needs since as a release version"
         " such as 1.0.0, or in_progress=True",
+    ]
+    # Enum members: type checkers need unannotated assignments, so the markers live in
+    # a block they skip and must name members that the enum assigns.
+    enums = scan_source(
+        "import enum\n"
+        "import typing\n"
+        "from enum import Enum\n"
+        "from typing import TYPE_CHECKING, Annotated\n"
+        "from flink_agents.api.stability import Experimental, Internal, stable\n\n"
+        "@stable(since='1.0.0')\nclass Good(str, Enum):\n"
+        "    A = 'a'\n    B = 'b'\n"
+        "    label: Annotated[str, Internal()]\n"
+        "    if not TYPE_CHECKING:\n"
+        "        B: Annotated[str, Experimental(in_progress=True)]\n\n"
+        "@stable(since='1.0.0')\nclass Bad(enum.IntFlag):\n"
+        "    A: Annotated[int, Internal()] = 1\n    B = 2\n"
+        "    if not typing.TYPE_CHECKING:\n"
+        "        B: Annotated[int, Experimental()]\n"
+        "        C: Annotated[int, Internal()]\n\n"
+        "@stable(since='1.0.0')\nclass Plain:\n"
+        "    NAME: Annotated[str, Internal()] = 'n'\n",
+        "flink_agents.api.sample",
+    )
+    assert enums.unmarked == []
+    assert enums.problems == [
+        "flink_agents.api.sample.Bad.A: enum members must stay unannotated; declare the"
+        " marker under 'if not TYPE_CHECKING:'",
+        "flink_agents.api.sample.Bad.B: experimental needs since as a release version"
+        " such as 1.0.0, or in_progress=True",
+        "flink_agents.api.sample.Bad.C: marks an enum member that does not exist",
     ]
     assert _VERSIONS.get("V1_0_0") == "1.0.0"
     assert constants.unmarked == []
