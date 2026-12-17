@@ -913,11 +913,11 @@ agents:
 
 #### Choosing deployments
 
-Give multiple entries in `model_list` the same `model_name` to balance requests within a group. Use distinct names for cross-model fallback. The setup's `model` selects the initial group. The result records the requested group in `metadata["model_group"]` and the model reported by LiteLLM in `model`.
+Give deployments the same `model_name` to balance traffic across them. To use a different model after a failure, give it a separate group name and add it to `fallbacks`. The setup selects the initial group. Each result records that group in `metadata["model_group"]` and the model LiteLLM reports in `model`.
 
-The connection accepts JSON-compatible Router constructor settings in `router_kwargs`. Keep `model_list` at the top level. Supported synchronous strategies are `simple-shuffle` (default), `least-busy`, `latency-based-routing` and `usage-based-routing`. Pass strategy options in `router_kwargs.routing_strategy_args`. Flink's asynchronous chat execution runs the same synchronous SDK call on a worker thread.
+Set `routing_strategy` in `router_kwargs`. The connection supports `simple-shuffle` (the default), `least-busy`, `latency-based-routing` and `usage-based-routing`. The same choices apply to entries in `routing_groups`. Flink runs asynchronous chat calls on worker threads, so each call still uses LiteLLM's synchronous API.
 
-For a custom strategy, omit both built-in strategy settings. Put this class in an importable module such as `my_app.routing` on each worker. This example always selects a fixed deployment within the requested group, so it is useful for testing but ignores deployment health.
+For a custom strategy, omit `routing_strategy`, `routing_strategy_args` and `routing_groups`. Put the following class in an importable module such as `my_app.routing` on each worker. This example always selects the same deployment, even if it is unhealthy.
 
 ```python
 from litellm.router import CustomRoutingStrategyBase
@@ -935,15 +935,19 @@ Set `custom_strategy_class="my_app.routing.FixedDeployment"` and `custom_strateg
 
 #### Execution and recovery
 
-Each resolved connection owns a Router shared by its setups. Calls can overlap, so custom strategies must tolerate concurrent requests. Closing the connection retires the Router. A restarted worker builds a fresh Router from the descriptor. For shared cooldowns and usage tracking, configure the SDK's Redis settings such as `redis_host` and `redis_port` in `router_kwargs` and use consistent deployment IDs across workers. Local routing counters are outside Flink checkpoints. Shared counters do not guarantee a strict global quota.
+Setups that use the same connection share a Router. Calls can overlap, so custom strategies must handle concurrent requests. Each worker rebuilds its Router after restart. Flink checkpoints exclude local routing counters. To share cooldowns and usage across workers, set `redis_host` and `redis_port` in `router_kwargs` and use consistent deployment IDs. Shared counters do not guarantee a strict global quota.
 
-LiteLLM handles timeouts, retries and fallback inside a durable call. The connection defaults `num_retries` to zero. Flink's `max-retries` can repeat the entire call after the Router exhausts its options. With one retry at each layer, one unavailable deployment can receive four requests. Flink retry metrics count the outer retries. A recorded result replays without another provider request. A failure before recording can repeat the request.
+LiteLLM tries the configured deployments within one durable call. Its `num_retries` defaults to zero. Flink's `max-retries` repeats the entire call after LiteLLM runs out of candidates. One retry at each layer can send four requests to a failing endpoint. Flink counts only its own retries. Recovery reuses recorded results, but an interruption before recording can repeat a request.
 
-Use `additional_kwargs` for generation settings. Per-call values take precedence. Text and function calls are supported. Streaming and media are unsupported. Flink executes tools and sends their results back to the same setup. Each backend in the pool must support the tools you bind.
+#### Requests and results
 
-For structured output, `AUTO` and `PROMPT` use prompt instructions because backend capabilities may differ. In Python, `NATIVE` sends a Pydantic JSON schema to the selected backend and its fallbacks. Choose compatible backends and leave parameter dropping disabled. A rejected schema can trigger fallback. If all backends reject it, the model call fails.
+Use `additional_kwargs` for generation settings. Per-call values take precedence. Flink executes tools and sends their results back through the same setup. Every backend should support the tools you bind. The connection rejects streaming and media. Keep routing settings on the connection and avoid overriding messages, tools, model, streaming or schema settings through `extra_body`.
 
-Java jobs can reference the Python implementations through `PythonResourceDescriptor` and `ResourceName.ChatModel.Python.LITELLM_ROUTER_CONNECTION` and `LITELLM_ROUTER_SETUP`. Install the Python extra on the TaskManagers and set `type: python` for these YAML resources. The Java-to-Python setup bridge supports prompt-based structured output. It cannot pass an explicit native schema or a nonempty per-call tool list. Bind tools on the setup.
+LiteLLM 1.114.0 returns the same token counts when a provider omits usage and when it reports two zeros. In both cases the connection returns `usage=None`. It preserves a zero count alongside a positive count.
+
+`AUTO` and `PROMPT` describe the output schema in the prompt. In Python, `NATIVE` sends a Pydantic JSON schema to the selected backend and its fallbacks. Choose backends that accept the schema. The connection rejects `additional_drop_params` that remove `response_format`. If every backend rejects the schema, the call fails.
+
+Java jobs can use `PythonResourceDescriptor` with the `LITELLM_ROUTER_CONNECTION` and `LITELLM_ROUTER_SETUP` constants under `ResourceName.ChatModel.Python`. Install the Python extra on the TaskManagers and set `type: python` for these YAML resources. When calling a Python setup from Java, use prompt-based structured output and bind tools on the setup. The bridge cannot pass a native schema or a nonempty per-call tool list.
 
 ### Ollama
 
