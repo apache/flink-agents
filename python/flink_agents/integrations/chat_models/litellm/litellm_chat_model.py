@@ -18,21 +18,29 @@
 from copy import deepcopy
 from importlib import import_module
 from inspect import iscoroutinefunction
-from typing import TYPE_CHECKING, Any, Sequence
+from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
+from openai.types.chat import ChatCompletionMessage
 from pydantic import Field, JsonValue, PrivateAttr, field_validator, model_validator
 from typing_extensions import override
 
-from flink_agents.api.agents.types import OutputSchema
+from flink_agents.api.agents.types import (
+    OutputSchema,
+    native_output_model,
+    render_output_schema,
+)
 from flink_agents.api.chat_message import ChatMessage, UnsupportedContentBlockError
 from flink_agents.api.chat_models.chat_model import (
     BaseChatModelConnection,
     BaseChatModelSetup,
+    NativeStructuredOutputSupport,
 )
 from flink_agents.api.chat_result import ChatResult, TokenUsage
 from flink_agents.api.stability import experimental
 from flink_agents.api.tools.tool import Tool
+from flink_agents.integrations.chat_models.chat_model_utils import to_openai_tool
 from flink_agents.integrations.chat_models.openai.openai_utils import (
+    convert_from_openai_message,
     convert_to_openai_messages,
 )
 
@@ -148,6 +156,18 @@ class LiteLLMRouterChatModelConnection(BaseChatModelConnection):
             router.retire()
 
     @override
+    def supports_native_structured_output(
+        self,
+        output_schema: OutputSchema | None,
+        tools: list[Tool] | None,
+        model_kwargs: Mapping[str, Any] | None,
+    ) -> NativeStructuredOutputSupport:
+        """A group may contain backends with different JSON schema capabilities."""
+        if native_output_model(output_schema) is None:
+            return NativeStructuredOutputSupport.INFEASIBLE
+        return NativeStructuredOutputSupport.FEASIBLE
+
+    @override
     def chat(
         self,
         messages: Sequence[ChatMessage],
@@ -156,25 +176,43 @@ class LiteLLMRouterChatModelConnection(BaseChatModelConnection):
         **kwargs: Any,
     ) -> ChatResult:
         """Send a non-streaming text request to the selected model group."""
-        self._reject_unsupported_output_schema(output_schema)
         router = self._router
         if router is None:
             msg = "Open the LiteLLM Router connection before calling chat()."
             raise RuntimeError(msg)
-        if tools or kwargs.get("stream"):
-            msg = "LiteLLM text chat does not support tools or streaming."
+        if kwargs.get("stream"):
+            msg = "LiteLLM text chat does not support streaming."
             raise NotImplementedError(msg)
         UnsupportedContentBlockError.reject_media("LiteLLM", messages)
+        if tools:
+            kwargs["tools"] = [to_openai_tool(metadata=tool.metadata) for tool in tools]
+        schema = native_output_model(output_schema)
+        if schema is not None:
+            if "response_format" in kwargs or kwargs.get("drop_params"):
+                msg = "Native output_schema conflicts with response_format or drop_params."
+                raise ValueError(msg)
+            kwargs["response_format"] = {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": schema.__name__,
+                    "schema": render_output_schema(
+                        schema, lambda model: model.model_json_schema()
+                    ),
+                },
+            }
+            kwargs["drop_params"] = False
         response = router.completion(
             messages=convert_to_openai_messages(messages), **kwargs
         )
-        choice = response.choices[0]
-        if choice.message.tool_calls or not isinstance(choice.message.content, str):
-            msg = "Expected a LiteLLM text response."
+        if not response.choices:
+            msg = "LiteLLM returned no chat choices."
             raise ValueError(msg)
+        choice = response.choices[0]
+        message = ChatCompletionMessage.model_validate(choice.message.model_dump())
         usage = getattr(response, "usage", None)
         return ChatResult(
-            message=ChatMessage.assistant(choice.message.content),
+            message=convert_from_openai_message(message),
+            metadata={"model_group": kwargs.get("model")},
             model=response.model,
             response_id=response.id,
             finish_reason=choice.finish_reason,

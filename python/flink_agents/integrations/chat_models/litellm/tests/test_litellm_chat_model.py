@@ -22,10 +22,13 @@ from threading import Event, Thread
 from unittest.mock import Mock
 
 import pytest
+from pydantic import BaseModel
 
-from flink_agents.api.chat_message import ChatMessage
+from flink_agents.api.agents.types import OutputSchema
+from flink_agents.api.chat_message import ChatMessage, TextBlock, ToolResultBlock
 from flink_agents.api.chat_result import TokenUsage
 from flink_agents.api.resource_context import ResourceContext
+from flink_agents.api.tools.tool import ToolMetadata
 from flink_agents.integrations.chat_models.litellm.litellm_chat_model import (
     LiteLLMRouterChatModelConnection,
     LiteLLMRouterChatModelSetup,
@@ -61,6 +64,29 @@ def endpoint():
                     b'{"error":{"message":"busy","code":"rate_limit_exceeded"}}'
                 )
                 return
+            message = {"role": "assistant", "content": "Paris"}
+            finish = "stop"
+            if (
+                requests[-1].get("tools")
+                and requests[-1]["messages"][-1]["role"] != "tool"
+            ):
+                message = {
+                    "role": "assistant",
+                    "content": None,
+                    "tool_calls": [
+                        {
+                            "id": "call-1",
+                            "type": "function",
+                            "function": {
+                                "name": "capital",
+                                "arguments": '{"country":"France"}',
+                            },
+                        }
+                    ],
+                }
+                finish = "tool_calls"
+            if requests[-1].get("response_format"):
+                message["content"] = '{"city":"Paris"}'
             payload = json.dumps(
                 {
                     "id": "chatcmpl-test",
@@ -70,8 +96,8 @@ def endpoint():
                     "choices": [
                         {
                             "index": 0,
-                            "message": {"role": "assistant", "content": "Paris"},
-                            "finish_reason": "stop",
+                            "message": message,
+                            "finish_reason": finish,
                         }
                     ],
                     "usage": {
@@ -279,3 +305,85 @@ def test_timeout_falls_back(endpoint):
         assert [r["model"] for r in requests] == ["gpt-4o", "gpt-4o-mini"]
     finally:
         connection.close()
+
+
+class Capital(BaseModel):
+    city: str
+
+
+@pytest.fixture
+def fallback_setup(endpoint):
+    url, _ = endpoint
+    conn = LiteLLMRouterChatModelConnection(
+        model_list=[
+            _deployment(url, "primary", "gpt-4o", "fail"),
+            _deployment(url, "backup", "gpt-4o-mini"),
+        ],
+        router_kwargs={
+            "fallbacks": [{"primary": ["backup"]}],
+            "disable_cooldowns": True,
+        },
+    )
+    context = Mock(spec=ResourceContext)
+    context.get_resource.return_value = conn
+    setup = LiteLLMRouterChatModelSetup(
+        connection="pool", model="primary", resource_context=context
+    )
+    conn.open()
+    try:
+        setup.open()
+        yield setup
+    finally:
+        conn.close()
+
+
+def test_tools_round_trip_through_backup(endpoint, fallback_setup):
+    _, requests = endpoint
+    tool = Mock(
+        metadata=ToolMetadata(
+            name="capital",
+            description="Look up a capital",
+            args_schema={
+                "type": "object",
+                "properties": {"country": {"type": "string"}},
+            },
+        )
+    )
+    messages = [ChatMessage.user("Capital of France?")]
+    first = fallback_setup.chat(messages, tools=[tool])
+    assert first.finish_reason == "tool_calls"
+    (call,) = first.tool_calls
+    assert (call.call_id, call.name, call.input) == (
+        "call-1",
+        "capital",
+        {"country": "France"},
+    )
+    messages.extend(
+        [
+            first.message,
+            ChatMessage.tool(
+                ToolResultBlock(call_id=call.call_id, blocks=(TextBlock(text="Paris"),))
+            ),
+        ]
+    )
+    final = fallback_setup.chat(messages, tools=[tool])
+    assert final.text == "Paris"
+    assert final.model == "backend-model"
+    assert final.metadata["model_group"] == "primary"
+    assert requests[-1]["tools"][0]["function"]["name"] == "capital"
+    assert requests[-1]["messages"][-2]["tool_calls"][0]["id"] == "call-1"
+    assert requests[-1]["messages"][-1]["tool_call_id"] == "call-1"
+    assert requests[-1]["messages"][-1]["content"] == "Paris"
+
+
+def test_schema_through_backup(endpoint, fallback_setup):
+    _, requests = endpoint
+    schema = OutputSchema(output_schema=Capital)
+    assert not fallback_setup.will_apply_native_structured_output(schema)
+    result = fallback_setup.chat(
+        [ChatMessage.user("Capital?")], tools=[], output_schema=schema
+    )
+    assert Capital.model_validate_json(result.text).city == "Paris"
+    primary, backup = requests
+    assert primary["response_format"] == backup["response_format"]
+    assert backup["response_format"]["json_schema"]["schema"]["required"] == ["city"]
