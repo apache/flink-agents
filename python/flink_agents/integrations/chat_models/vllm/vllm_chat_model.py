@@ -15,15 +15,20 @@
 #  See the License for the specific language governing permissions and
 # limitations under the License.
 #################################################################################
-from typing import Any, List, Mapping
+from typing import Any, ClassVar, List, Mapping
 
 from typing_extensions import override
 
 from flink_agents.api.agents.types import OutputSchema, native_output_model
+from flink_agents.api.api_versions import V1_0_0
+from flink_agents.api.resource import ResourceName
+from flink_agents.api.resource_option import ResourceOption
+from flink_agents.api.stability import stable
 from flink_agents.api.tools.tool import Tool
 from flink_agents.integrations.chat_models.openai.openai_chat_model import (
     OpenAIChatModelConnection,
     OpenAIChatModelSetup,
+    OpenAICompatibleConnectionConfiguration,
 )
 
 DEFAULT_VLLM_API_BASE_URL = "http://localhost:8000/v1"
@@ -33,6 +38,38 @@ DEFAULT_VLLM_API_KEY = "EMPTY"
 """Placeholder credential used when the vLLM server is started without
 ``--api-key``. The OpenAI SDK requires a non-empty key, but the server ignores
 its value."""
+
+
+@stable(since=V1_0_0)
+class VLLMConnectionConfiguration(OpenAICompatibleConnectionConfiguration):
+    """Connection parameters for a local or remote vLLM server."""
+
+    RESOURCE_NAME: ClassVar[str] = ResourceName.ChatModel.VLLM_CONNECTION
+
+    API_KEY: ClassVar[ResourceOption[str]] = ResourceOption(
+        "api_key",
+        str,
+        DEFAULT_VLLM_API_KEY,
+        description="Key configured by the vLLM server. Defaults to a placeholder.",
+    )
+    API_BASE_URL: ClassVar[ResourceOption[str]] = ResourceOption(
+        "api_base_url",
+        str,
+        DEFAULT_VLLM_API_BASE_URL,
+        description="Base URL of the vLLM server.",
+    )
+
+    def __init__(self, arguments: Mapping[str, Any]) -> None:
+        """Use vLLM defaults for missing or blank credentials."""
+        options = dict(arguments)
+        for key in ("api_key", "api_base_url"):
+            value = options.get(key)
+            if value is not None and not isinstance(value, str):
+                msg = f"{key}: expected a string"
+                raise ValueError(msg)
+            if not value or not value.strip():
+                options.pop(key, None)
+        super().__init__(options)
 
 
 class VLLMChatModelConnection(OpenAIChatModelConnection):
@@ -58,23 +95,9 @@ class VLLMChatModelConnection(OpenAIChatModelConnection):
     ``reuse_client``) behave exactly as in :class:`OpenAIChatModelConnection`.
     """
 
-    def __init__(
-        self,
-        *,
-        api_key: str | None = None,
-        api_base_url: str | None = None,
-        **kwargs: Any,
-    ) -> None:
-        """Init method."""
-        super().__init__(
-            api_key=api_key if api_key and api_key.strip() else DEFAULT_VLLM_API_KEY,
-            api_base_url=(
-                api_base_url
-                if api_base_url and api_base_url.strip()
-                else DEFAULT_VLLM_API_BASE_URL
-            ),
-            **kwargs,
-        )
+    _configuration: ClassVar[type[VLLMConnectionConfiguration]] = (
+        VLLMConnectionConfiguration
+    )
 
     @override
     def _model_supports_native_structured_output(

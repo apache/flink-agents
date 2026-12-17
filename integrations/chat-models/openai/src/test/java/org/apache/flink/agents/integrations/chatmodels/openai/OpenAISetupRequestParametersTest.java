@@ -193,6 +193,41 @@ class OpenAISetupRequestParametersTest {
                 store);
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void validatesConnectionOptionsBeforeCreatingTheClient(boolean responses) {
+        for (Map.Entry<String, Object> invalid :
+                Map.<String, Object>of(
+                                "model",
+                                "wrong-owner",
+                                "api_base_url",
+                                " ",
+                                "default_headers",
+                                Map.of("X-Test", 2),
+                                "max_retries",
+                                1.5)
+                        .entrySet()) {
+            ResourceDescriptor descriptor =
+                    ResourceDescriptor.Builder.newBuilder(
+                                    responses
+                                            ? OpenAIResponsesModelConnection.class.getName()
+                                            : OpenAICompletionsConnection.class.getName())
+                            .addInitialArgument("api_key", "test-key")
+                            .addInitialArgument(invalid.getKey(), invalid.getValue())
+                            .build();
+            assertThatThrownBy(
+                            () -> {
+                                if (responses) {
+                                    new OpenAIResponsesModelConnection(descriptor, NOOP);
+                                } else {
+                                    new OpenAICompletionsConnection(descriptor, NOOP);
+                                }
+                            })
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining(invalid.getKey());
+        }
+    }
+
     private static void assertStore(JsonNode body, boolean expected) {
         JsonNode store = body.path("store");
         assertThat(store.isBoolean()).as("store is a JSON boolean").isTrue();

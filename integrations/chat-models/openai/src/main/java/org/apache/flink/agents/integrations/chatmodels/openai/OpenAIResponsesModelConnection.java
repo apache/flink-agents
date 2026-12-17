@@ -18,7 +18,6 @@
 package org.apache.flink.agents.integrations.chatmodels.openai;
 
 import com.openai.client.OpenAIClient;
-import com.openai.client.okhttp.OpenAIOkHttpClient;
 import com.openai.models.ChatModel;
 import com.openai.models.Reasoning;
 import com.openai.models.ReasoningEffort;
@@ -85,32 +84,11 @@ public class OpenAIResponsesModelConnection extends BaseChatModelConnection {
             ResourceDescriptor descriptor, ResourceContext resourceContext) {
         super(descriptor, resourceContext);
 
-        String apiKey = descriptor.getArgument("api_key");
-        if (apiKey == null || apiKey.isBlank()) {
-            throw new IllegalArgumentException("api_key should not be null or empty.");
-        }
-
-        OpenAIOkHttpClient.Builder builder = new OpenAIOkHttpClient.Builder().apiKey(apiKey);
-
-        String apiBaseUrl = descriptor.getArgument("api_base_url");
-        if (apiBaseUrl != null && !apiBaseUrl.isBlank()) {
-            builder.baseUrl(apiBaseUrl);
-        }
-
-        this.timeout = OpenAIChatCompletionsUtils.parseTimeout(descriptor);
-        builder.timeout(OpenAIChatCompletionsUtils.toSdkTimeout(this.timeout));
-
-        this.maxRetries = OpenAIChatCompletionsUtils.parseMaxRetries(descriptor);
-        builder.maxRetries(this.maxRetries);
-
-        Map<String, String> defaultHeaders = descriptor.getArgument("default_headers");
-        if (defaultHeaders != null && !defaultHeaders.isEmpty()) {
-            for (Map.Entry<String, String> header : defaultHeaders.entrySet()) {
-                builder.putHeader(header.getKey(), header.getValue());
-            }
-        }
-
-        this.client = builder.build();
+        OpenAIResponsesConnectionConfiguration configuration =
+                new OpenAIResponsesConnectionConfiguration(descriptor.getInitialArguments());
+        this.timeout = configuration.timeout();
+        this.maxRetries = configuration.get(OpenAIResponsesConnectionConfiguration.MAX_RETRIES);
+        this.client = configuration.createClient();
     }
 
     @Override

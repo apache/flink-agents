@@ -1006,12 +1006,13 @@ OpenAI provides cloud-based chat models with state-of-the-art performance for a 
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `api_key` | str | Required | OpenAI API key for authentication |
-| `api_base_url` | str | `"https://api.openai.com/v1"` | Base URL for OpenAI API |
-| `max_retries` | int | `3` | Maximum number of API retry attempts |
-| `timeout` | float | `60.0` | API request timeout in seconds; `0` disables timeouts |
+| `api_key` | str | Required | Pass a non-blank key or set `OPENAI_API_KEY`. The SDK module key is the last fallback. |
+| `api_base_url` | str | `"https://api.openai.com/v1"` | Base URL. When omitted, Python checks `OPENAI_API_BASE_URL` and then the SDK module before using the default. |
+| `max_retries` | int | `3` | Maximum retries after the initial request. Set to `0` to disable retries. |
+| `timeout` | float | `60.0` | Request timeout in seconds, up to `2147483.647`. Set to `0` to disable timeouts. |
 | `default_headers` | dict | None | Default headers for API requests |
 | `reuse_client` | bool | `True` | Whether to reuse the OpenAI client between requests |
+| `http_client` | httpx.Client or httpx2.Client | None | Custom synchronous HTTP transport for direct Python construction |
 
 {{< /tab >}}
 
@@ -1021,8 +1022,8 @@ OpenAI provides cloud-based chat models with state-of-the-art performance for a 
 |-----------|------|---------|-------------|
 | `api_key` | String | Required | OpenAI API key for authentication |
 | `api_base_url` | String | `"https://api.openai.com/v1"` | Base URL for OpenAI API |
-| `max_retries` | int | `3` | Maximum number of API retry attempts; must be non-negative |
-| `timeout` | Duration / String / Number | `Duration.ofSeconds(60)` | API request timeout in [duration format]({{< ref "docs/operations/configuration#duration-values" >}}); `0` disables timeouts. Integers and unitless integer strings are interpreted as milliseconds. |
+| `max_retries` | int | `3` | Maximum retries after the initial request. Set to `0` to disable retries. |
+| `timeout` | Duration / String / Number | `Duration.ofSeconds(60)` | API request timeout in [duration format]({{< ref "docs/operations/configuration#duration-values" >}}). Unitless integers are milliseconds. Positive durations round up to whole milliseconds, up to `2147483647` ms. Set to `0` to disable timeouts. |
 | `default_headers` | Map<String, String> | None | Default headers for API requests |
 
 {{< /tab >}}
@@ -1177,8 +1178,8 @@ differ from the Chat Completions integration above, even when both connect to Op
 |-----------|------|---------|-------------|
 | `api_key` | String | Required | OpenAI API key for authentication |
 | `api_base_url` | String | `"https://api.openai.com/v1"` | Base URL for OpenAI API (useful for proxies) |
-| `max_retries` | int | `3` | Maximum number of API retry attempts; must be non-negative |
-| `timeout` | Duration / String / Number | `Duration.ofSeconds(60)` | API request timeout in [duration format]({{< ref "docs/operations/configuration#duration-values" >}}); `0` disables timeouts. Integers and unitless integer strings are interpreted as milliseconds. |
+| `max_retries` | int | `3` | Maximum retries after the initial request. Set to `0` to disable retries. |
+| `timeout` | Duration / String / Number | `Duration.ofSeconds(60)` | API request timeout in [duration format]({{< ref "docs/operations/configuration#duration-values" >}}). Unitless integers are milliseconds. Positive durations round up to whole milliseconds, up to `2147483647` ms. Set to `0` to disable timeouts. |
 | `default_headers` | Map<String, String> | None | Default headers for API requests |
 
 {{< /tab >}}
@@ -1289,8 +1290,11 @@ Model availability and specifications may change. Always check the official Open
 |-----------|------|---------|-------------|
 | `api_base_url` | str | `"http://localhost:8000/v1"` | vLLM server URL |
 | `api_key` | str | `"EMPTY"` | Only needed when the server is started with `--api-key`; the placeholder default works for unauthenticated servers. Unlike the OpenAI connection, the `OPENAI_API_KEY` / `OPENAI_API_BASE_URL` environment variables are not consulted |
-| `timeout` | float | `60.0` | HTTP request timeout in seconds |
+| `timeout` | float | `60.0` | HTTP request timeout in seconds. Set to `0` to disable timeouts. |
 | `max_retries` | int | `3` | Maximum number of API retries |
+| `default_headers` | dict | None | Extra HTTP headers for every request |
+| `reuse_client` | bool | `True` | Reuse the client between requests |
+| `http_client` | httpx.Client or httpx2.Client | None | Custom synchronous HTTP transport for direct Python construction |
 
 {{< /tab >}}
 
@@ -1302,6 +1306,7 @@ Model availability and specifications may change. Always check the official Open
 | `api_key` | String | `"EMPTY"` | Only needed when the server is started with `--api-key`; the placeholder default works for unauthenticated servers |
 | `timeout` | Duration / String / Number | `Duration.ofSeconds(60)` | API request timeout in [duration format]({{< ref "docs/operations/configuration#duration-values" >}}); `0` disables timeouts. Integers and unitless integer strings are interpreted as milliseconds. |
 | `max_retries` | int | `3` | Retry attempts on failure |
+| `default_headers` | Map<String, String> | None | Extra HTTP headers for every request |
 
 {{< /tab >}}
 

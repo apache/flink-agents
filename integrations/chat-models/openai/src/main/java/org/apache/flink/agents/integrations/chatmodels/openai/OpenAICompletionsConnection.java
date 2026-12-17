@@ -21,7 +21,6 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.openai.client.OpenAIClient;
-import com.openai.client.okhttp.OpenAIOkHttpClient;
 import com.openai.core.JsonValue;
 import com.openai.models.ChatModel;
 import com.openai.models.FunctionDefinition;
@@ -60,7 +59,7 @@ import java.util.Set;
  *       https://api.openai.com/v1)
  *   <li><b>timeout</b> (optional): API request timeout (default: 60 seconds); zero disables
  *       timeouts. See {@link ResourceDescriptor#getDurationArgument(String, Duration)} for inputs.
- *   <li><b>max_retries</b> (optional): Maximum number of retry attempts (default: 2)
+ *   <li><b>max_retries</b> (optional): Maximum number of retry attempts (default: 3)
  *   <li><b>default_headers</b> (optional): Map of default headers to include in all requests
  * </ul>
  *
@@ -90,34 +89,20 @@ public class OpenAICompletionsConnection extends BaseChatModelConnection {
 
     public OpenAICompletionsConnection(
             ResourceDescriptor descriptor, ResourceContext resourceContext) {
+        this(
+                descriptor,
+                resourceContext,
+                new OpenAICompletionsConnectionConfiguration(descriptor.getInitialArguments()));
+    }
+
+    OpenAICompletionsConnection(
+            ResourceDescriptor descriptor,
+            ResourceContext resourceContext,
+            OpenAICompatibleConnectionConfiguration configuration) {
         super(descriptor, resourceContext);
-
-        String apiKey = descriptor.getArgument("api_key");
-        if (apiKey == null || apiKey.isBlank()) {
-            throw new IllegalArgumentException("api_key should not be null or empty.");
-        }
-
-        OpenAIOkHttpClient.Builder builder = new OpenAIOkHttpClient.Builder().apiKey(apiKey);
-
-        String apiBaseUrl = descriptor.getArgument("api_base_url");
-        if (apiBaseUrl != null && !apiBaseUrl.isBlank()) {
-            builder.baseUrl(apiBaseUrl);
-        }
-
-        this.timeout = OpenAIChatCompletionsUtils.parseTimeout(descriptor);
-        builder.timeout(OpenAIChatCompletionsUtils.toSdkTimeout(this.timeout));
-
-        this.maxRetries = OpenAIChatCompletionsUtils.parseMaxRetries(descriptor);
-        builder.maxRetries(this.maxRetries);
-
-        Map<String, String> defaultHeaders = descriptor.getArgument("default_headers");
-        if (defaultHeaders != null && !defaultHeaders.isEmpty()) {
-            for (Map.Entry<String, String> header : defaultHeaders.entrySet()) {
-                builder.putHeader(header.getKey(), header.getValue());
-            }
-        }
-
-        this.client = builder.build();
+        this.timeout = configuration.timeout();
+        this.maxRetries = configuration.get(OpenAICompatibleConnectionConfiguration.MAX_RETRIES);
+        this.client = configuration.createClient();
     }
 
     // visible for testing

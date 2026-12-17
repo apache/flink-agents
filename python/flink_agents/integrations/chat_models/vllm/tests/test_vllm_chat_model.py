@@ -195,3 +195,21 @@ def test_setup_carries_served_model_name() -> None:
     assert kwargs["model"] == "Qwen/Qwen2.5-7B-Instruct"
     assert kwargs["temperature"] == 0.3
     assert kwargs["max_completion_tokens"] == 512
+
+
+def test_vllm_defaults_ignore_openai_environment(monkeypatch) -> None:
+    monkeypatch.setenv("OPENAI_API_KEY", "not-for-vllm")
+    monkeypatch.setenv("OPENAI_API_BASE_URL", "http://elsewhere.example")
+    conn = VLLMChatModelConnection(api_key=None, api_base_url=" ")
+    assert conn.api_key == DEFAULT_VLLM_API_KEY
+    assert conn.api_base_url == DEFAULT_VLLM_API_BASE_URL
+    assert conn.max_retries == 3
+    assert conn.timeout == 60.0
+
+
+@pytest.mark.parametrize(
+    "key", ["model", "unknown", "max_retries", "timeout", "api_key"]
+)
+def test_invalid_connection_parameters(key) -> None:
+    with pytest.raises(ValueError, match=key):
+        VLLMChatModelConnection(**{key: -1})

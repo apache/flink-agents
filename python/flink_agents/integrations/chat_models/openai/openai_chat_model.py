@@ -15,7 +15,16 @@
 #  See the License for the specific language governing permissions and
 # limitations under the License.
 #################################################################################
-from typing import Any, Dict, List, Literal, Mapping, Sequence
+from typing import (
+    Annotated,
+    Any,
+    ClassVar,
+    Dict,
+    List,
+    Literal,
+    Mapping,
+    Sequence,
+)
 
 import httpx
 import httpx2
@@ -35,6 +44,7 @@ from flink_agents.api.agents.types import (
     native_output_model,
     render_output_schema,
 )
+from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.chat_message import ChatMessage
 from flink_agents.api.chat_models.chat_model import (
     BaseChatModelConnection,
@@ -42,6 +52,11 @@ from flink_agents.api.chat_models.chat_model import (
     NativeStructuredOutputSupport,
 )
 from flink_agents.api.chat_result import ChatResult, TokenUsage
+from flink_agents.api.configuration import NumericRange
+from flink_agents.api.resource import ResourceName
+from flink_agents.api.resource_configuration import ResourceConfiguration
+from flink_agents.api.resource_option import ResourceOption
+from flink_agents.api.stability import Experimental, stable
 from flink_agents.api.tools.tool import Tool
 from flink_agents.integrations.chat_models.chat_model_utils import to_openai_tool
 from flink_agents.integrations.chat_models.openai.openai_utils import (
@@ -130,6 +145,92 @@ def _native_response_format(output_schema: Any) -> Dict[str, Any] | None:
     }
 
 
+@stable(since=V1_0_0)
+class OpenAICompatibleConnectionConfiguration(ResourceConfiguration):
+    """Transport options shared by OpenAI and compatible chat clients."""
+
+    MAX_RETRIES: ClassVar[ResourceOption[int]] = ResourceOption(
+        "max_retries",
+        int,
+        3,
+        constraint=NumericRange.closed(0, MAX_OPENAI_RETRIES),
+        description="Maximum SDK retries after the first attempt. Zero disables retries.",
+    )
+    TIMEOUT: ClassVar[ResourceOption[float]] = ResourceOption(
+        "timeout",
+        float,
+        60.0,
+        constraint=NumericRange.closed(0.0, MAX_OPENAI_TIMEOUT_SECONDS),
+        description="Request timeout in seconds. Zero disables timeouts.",
+    )
+    DEFAULT_HEADERS: ClassVar[ResourceOption[dict]] = ResourceOption(
+        "default_headers", dict, description="Extra HTTP headers for every request."
+    )
+    REUSE_CLIENT: Annotated[ResourceOption[bool], Experimental(since=V1_0_0)] = (
+        ResourceOption(
+            "reuse_client", bool, True, description="Reuse the client between requests."
+        )
+    )
+    HTTP_CLIENT: Annotated[ResourceOption[object], Experimental(since=V1_0_0)] = (
+        ResourceOption(
+            "http_client", object, description="Custom synchronous HTTP client."
+        )
+    )
+
+    def __init__(self, arguments: Mapping[str, Any]) -> None:
+        """Validate HTTP headers and the optional custom transport."""
+        super().__init__(arguments)
+        headers = self.get(self.DEFAULT_HEADERS)
+        if headers is not None and any(
+            not isinstance(k, str) or not isinstance(v, str) for k, v in headers.items()
+        ):
+            msg = "default_headers: expected string names and values"
+            raise ValueError(msg)
+        client = self.get(self.HTTP_CLIENT)
+        if client is not None and not isinstance(client, httpx.Client | httpx2.Client):
+            msg = "http_client: expected an httpx.Client or httpx2.Client"
+            raise TypeError(msg)
+
+
+@stable(since=V1_0_0)
+class OpenAIConnectionConfiguration(OpenAICompatibleConnectionConfiguration):
+    """Initialization parameters for the OpenAI Chat Completions client."""
+
+    RESOURCE_NAME: ClassVar[str] = ResourceName.ChatModel.OPENAI_COMPLETIONS_CONNECTION
+
+    API_KEY: ClassVar[ResourceOption[str]] = ResourceOption(
+        "api_key",
+        str,
+        required=True,
+        description="OpenAI API key, also read from OPENAI_API_KEY or the SDK.",
+    )
+    API_BASE_URL: ClassVar[ResourceOption[str]] = ResourceOption(
+        "api_base_url",
+        str,
+        description="OpenAI endpoint, also read from OPENAI_API_BASE_URL or the SDK.",
+    )
+
+    def __init__(self, arguments: Mapping[str, Any]) -> None:
+        """Resolve credentials before checking the required API key."""
+        for key in ("api_key", "api_base_url"):
+            value = arguments.get(key)
+            if value is not None and (not isinstance(value, str) or not value.strip()):
+                msg = f"{key}: expected a non-blank string"
+                raise ValueError(msg)
+        api_key, api_base_url = resolve_openai_credentials(
+            api_key=arguments.get("api_key"), api_base_url=arguments.get("api_base_url")
+        )
+        super().__init__(
+            {**arguments, "api_key": api_key, "api_base_url": api_base_url}
+        )
+        if not self.get(self.API_BASE_URL).strip():
+            msg = "api_base_url: expected a non-blank URL"
+            raise ValueError(msg)
+        if not self.get(self.API_KEY).strip():
+            msg = "Set api_key or OPENAI_API_KEY to a non-blank API key."
+            raise ValueError(msg)
+
+
 class OpenAIChatModelConnection(BaseChatModelConnection):
     """The connection to the OpenAI LLM.
 
@@ -147,32 +248,34 @@ class OpenAIChatModelConnection(BaseChatModelConnection):
         The default headers for API requests.
     reuse_client : bool
         Whether to reuse the OpenAI client between requests.
+    http_client : httpx.Client | httpx2.Client | None
+        Optional synchronous transport for direct Python construction.
     """
 
-    api_key: str = Field(default=None, description="The OpenAI API key.")
-    api_base_url: str = Field(description="The base URL for OpenAI API.")
+    _configuration: ClassVar[type[OpenAICompatibleConnectionConfiguration]] = (
+        OpenAIConnectionConfiguration
+    )
+    api_key: str = Field(
+        repr=False, description=OpenAIConnectionConfiguration.API_KEY.get_description()
+    )
+    api_base_url: str = Field(
+        description=OpenAIConnectionConfiguration.API_BASE_URL.get_description()
+    )
     max_retries: int = Field(
-        default=3,
-        description="The maximum number of API retries.",
-        ge=0,
-        le=MAX_OPENAI_RETRIES,
+        default=OpenAIConnectionConfiguration.MAX_RETRIES.get_default_value(),
+        description=OpenAIConnectionConfiguration.MAX_RETRIES.get_description(),
     )
     timeout: float = Field(
-        default=60.0,
-        description="The timeout, in seconds, for API requests. Set to 0 to disable timeouts.",
-        ge=0,
-        le=MAX_OPENAI_TIMEOUT_SECONDS,
-        allow_inf_nan=False,
+        default=OpenAIConnectionConfiguration.TIMEOUT.get_default_value(),
+        description=OpenAIConnectionConfiguration.TIMEOUT.get_description(),
     )
     default_headers: Dict[str, str] | None = Field(
-        default=None, description="The default headers for API requests."
+        default=None,
+        description=OpenAIConnectionConfiguration.DEFAULT_HEADERS.get_description(),
     )
     reuse_client: bool = Field(
-        default=True,
-        description=(
-            "Reuse the OpenAI client between requests. When doing anything with large "
-            "volumes of async API calls, setting this to false can improve stability."
-        ),
+        default=OpenAIConnectionConfiguration.REUSE_CLIENT.get_default_value(),
+        description=OpenAIConnectionConfiguration.REUSE_CLIENT.get_description(),
     )
 
     _client: OpenAI | None = PrivateAttr(default=None)
@@ -183,29 +286,29 @@ class OpenAIChatModelConnection(BaseChatModelConnection):
         *,
         api_key: str | None = None,
         api_base_url: str | None = None,
-        max_retries: int = 3,
-        timeout: float = 60.0,
-        reuse_client: bool = True,
+        max_retries: int = OpenAIConnectionConfiguration.MAX_RETRIES.get_default_value(),
+        timeout: float = OpenAIConnectionConfiguration.TIMEOUT.get_default_value(),
+        reuse_client: bool = (
+            OpenAIConnectionConfiguration.REUSE_CLIENT.get_default_value()
+        ),
         http_client: httpx.Client | httpx2.Client | None = None,
-        async_http_client: httpx.AsyncClient | httpx2.AsyncClient | None = None,
         **kwargs: Any,
     ) -> None:
-        """Init method."""
-        api_key, api_base_url = resolve_openai_credentials(
-            api_key=api_key,
-            api_base_url=api_base_url,
+        """Parse client options and keep the transport out of serialized fields."""
+        options = self._configuration._parse_resource_arguments(
+            {
+                **kwargs,
+                "api_key": api_key,
+                "api_base_url": api_base_url,
+                "max_retries": max_retries,
+                "timeout": timeout,
+                "reuse_client": reuse_client,
+                "http_client": http_client,
+            }
         )
-        super().__init__(
-            api_key=api_key,
-            api_base_url=api_base_url,
-            max_retries=max_retries,
-            timeout=timeout,
-            reuse_client=reuse_client,
-            **kwargs,
-        )
-
-        self._http_client = http_client
-        self._async_http_client = async_http_client
+        client = options.pop("http_client")
+        super().__init__(**options)
+        self._http_client = client
         if self.timeout == 0 and self._http_client is not None:
             self._http_client.timeout = None
 

@@ -193,7 +193,6 @@ class OpenAICompletionsConnectionTest {
         ResourceDescriptor desc =
                 ResourceDescriptor.Builder.newBuilder(OpenAICompletionsConnection.class.getName())
                         .addInitialArgument("api_key", "test-key")
-                        .addInitialArgument("model", "gpt-4o")
                         .build();
         return new OpenAICompletionsConnection(desc, NOOP);
     }
@@ -203,7 +202,6 @@ class OpenAICompletionsConnectionTest {
                 ResourceDescriptor.Builder.newBuilder(OpenAICompletionsConnection.class.getName())
                         .addInitialArgument("api_key", "test-key")
                         .addInitialArgument("api_base_url", apiBaseUrl)
-                        .addInitialArgument("model", "gpt-4o")
                         .build();
         return new OpenAICompletionsConnection(desc, NOOP);
     }
@@ -569,7 +567,6 @@ class OpenAICompletionsConnectionTest {
                         ResourceDescriptor.Builder.newBuilder(
                                         OpenAICompletionsConnection.class.getName())
                                 .addInitialArgument("api_key", "test-key")
-                                .addInitialArgument("model", "gpt-4o")
                                 .build(),
                         NOOP) {
                     @Override

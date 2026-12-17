@@ -110,7 +110,6 @@ class OpenAIModelAttributionTest {
                                             : OpenAICompletionsConnection.class.getName())
                             .addInitialArgument("api_key", "test-key")
                             .addInitialArgument("api_base_url", endpoint.baseUrl())
-                            .addInitialArgument("model", "ignored-connection-model")
                             .build();
             ResourceContext context = TestResourceContexts.fromGetResource((a, b) -> null);
             OpenAICompletionsConnection connection =
