@@ -430,8 +430,12 @@ class ResourceName:
         """EmbeddingModel resource names."""
 
         # Ollama
-        OLLAMA_CONNECTION = "flink_agents.integrations.embedding_models.local.ollama_embedding_model.OllamaEmbeddingModelConnection"
-        OLLAMA_SETUP = "flink_agents.integrations.embedding_models.local.ollama_embedding_model.OllamaEmbeddingModelSetup"
+        OLLAMA_CONNECTION: Annotated[str, Stable(since=V1_0_0)] = (
+            "flink_agents.integrations.embedding_models.local.ollama_embedding_model.OllamaEmbeddingModelConnection"
+        )
+        OLLAMA_SETUP: Annotated[str, Stable(since=V1_0_0)] = (
+            "flink_agents.integrations.embedding_models.local.ollama_embedding_model.OllamaEmbeddingModelSetup"
+        )
 
         # OpenAI
         OPENAI_CONNECTION = "flink_agents.integrations.embedding_models.openai_embedding_model.OpenAIEmbeddingModelConnection"
@@ -445,8 +449,12 @@ class ResourceName:
             """Java implementations of EmbeddingModel."""
 
             # Ollama
-            OLLAMA_CONNECTION = "org.apache.flink.agents.integrations.embeddingmodels.ollama.OllamaEmbeddingModelConnection"
-            OLLAMA_SETUP = "org.apache.flink.agents.integrations.embeddingmodels.ollama.OllamaEmbeddingModelSetup"
+            OLLAMA_CONNECTION: Annotated[str, Stable(since=V1_0_0)] = (
+                "org.apache.flink.agents.integrations.embeddingmodels.ollama.OllamaEmbeddingModelConnection"
+            )
+            OLLAMA_SETUP: Annotated[str, Stable(since=V1_0_0)] = (
+                "org.apache.flink.agents.integrations.embeddingmodels.ollama.OllamaEmbeddingModelSetup"
+            )
 
             # Bedrock
             BEDROCK_CONNECTION: Annotated[str, Stable(since=V1_0_0)] = (

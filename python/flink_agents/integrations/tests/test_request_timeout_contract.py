@@ -54,9 +54,9 @@ from flink_agents.integrations.embedding_models.local import ollama_embedding_mo
         ),
         (
             ollama_embedding_model.OllamaEmbeddingModelConnection,
-            {},
-            "request_timeout",
-            ollama_embedding_model.DEFAULT_REQUEST_TIMEOUT,
+            {"host": "http://localhost:11434"},
+            "timeout",
+            ollama_embedding_model.DEFAULT_TIMEOUT,
         ),
         (
             dashscope_embedding_model.DashScopeEmbeddingModelConnection,

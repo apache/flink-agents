@@ -889,7 +889,7 @@ def test_clazz_alias_resolves_per_section(tmp_path: Path) -> None:
         "    embedding_model_connections:\n"
         "      - name: e_conn\n"
         "        clazz: ollama\n"
-        "        base_url: http://y\n"
+        "        host: http://y\n"
     )
     p = tmp_path / "per_section.yaml"
     p.write_text(yaml_text)

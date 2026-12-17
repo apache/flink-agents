@@ -202,8 +202,11 @@ public final class ResourceName {
     public static final class EmbeddingModel {
 
         // Ollama
+        @Stable(since = ApiVersions.V1_0_0)
         public static final String OLLAMA_CONNECTION =
                 "org.apache.flink.agents.integrations.embeddingmodels.ollama.OllamaEmbeddingModelConnection";
+
+        @Stable(since = ApiVersions.V1_0_0)
         public static final String OLLAMA_SETUP =
                 "org.apache.flink.agents.integrations.embeddingmodels.ollama.OllamaEmbeddingModelSetup";
 
@@ -225,8 +228,11 @@ public final class ResourceName {
         public static final class Python {
 
             // Ollama
+            @Stable(since = ApiVersions.V1_0_0)
             public static final String OLLAMA_CONNECTION =
                     "flink_agents.integrations.embedding_models.local.ollama_embedding_model.OllamaEmbeddingModelConnection";
+
+            @Stable(since = ApiVersions.V1_0_0)
             public static final String OLLAMA_SETUP =
                     "flink_agents.integrations.embedding_models.local.ollama_embedding_model.OllamaEmbeddingModelSetup";
 

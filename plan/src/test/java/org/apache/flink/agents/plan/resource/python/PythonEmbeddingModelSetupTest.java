@@ -97,6 +97,28 @@ public class PythonEmbeddingModelSetupTest {
     }
 
     @Test
+    void testOpenUsesModelResolvedByPython() {
+        when(mockDescriptor.getInitialArguments())
+                .thenReturn(
+                        Map.of(
+                                "connection",
+                                "test",
+                                "model",
+                                "model-a",
+                                "additional_kwargs",
+                                Map.of("model", "model-b")));
+        when(mockAdapter.invoke("python_java_utils.get_model_name", mockEmbeddingModelSetup))
+                .thenReturn("model-b");
+        PythonEmbeddingModelSetup setup =
+                new PythonEmbeddingModelSetup(
+                        mockAdapter, mockEmbeddingModelSetup, mockDescriptor, mockGetResource);
+
+        setup.open();
+
+        assertThat(setup.getModel()).isEqualTo("model-b");
+    }
+
+    @Test
     void testEmbedSingleText() {
         String text = "test embedding text";
         Map<String, Object> parameters = new HashMap<>();
