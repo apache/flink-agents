@@ -18,7 +18,7 @@
 from copy import deepcopy
 from importlib import import_module
 from inspect import iscoroutinefunction
-from typing import TYPE_CHECKING, Any, ClassVar, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, ClassVar, Iterator, Mapping, Sequence
 
 from openai.types.chat import ChatCompletionMessage
 from pydantic import (
@@ -105,6 +105,13 @@ def _validate_request_options(options: Mapping[str, Any]) -> None:
         raise ValueError(msg)
 
 
+def _validate_native_options(options: Mapping[str, Any], source: str) -> None:
+    if "response_format" in options or options.get("drop_params"):
+        key = "response_format" if "response_format" in options else "drop_params"
+        msg = f"Native output_schema conflicts with {key} in {source}."
+        raise ValueError(msg)
+
+
 def _validate_strategy(options: Mapping[str, Any]) -> None:
     strategy = options.get("routing_strategy", "simple-shuffle")
     if not isinstance(strategy, str) or strategy not in _SYNC_STRATEGIES:
@@ -188,11 +195,8 @@ class LiteLLMRouterChatModelConnection(BaseChatModelConnection):
             raise ValueError(msg)  # noqa: TRY004 - Pydantic validation failure
         for group in groups:
             _validate_strategy(_mapping(group, "routing_groups entry"))
-        defaults = self.router_kwargs.get("default_litellm_params", {})
-        _validate_request_options(_mapping(defaults, "default_litellm_params"))
-        for deployment in self.model_list:
-            params = deployment.get("litellm_params", {})
-            _validate_request_options(_mapping(params, "litellm_params"))
+        for _, options in self._deployment_options():
+            _validate_request_options(options)
 
         if self.custom_strategy_class is None:
             if self.custom_strategy_args:
@@ -211,6 +215,13 @@ class LiteLLMRouterChatModelConnection(BaseChatModelConnection):
             msg = "The connection supplies router to the custom strategy."
             raise ValueError(msg)
         return self
+
+    def _deployment_options(self) -> Iterator[tuple[str, Mapping[str, Any]]]:
+        defaults = self.router_kwargs.get("default_litellm_params", {})
+        yield "default_litellm_params", _mapping(defaults, "default_litellm_params")
+        for index, deployment in enumerate(self.model_list):
+            source = f"model_list[{index}].litellm_params"
+            yield source, _mapping(deployment.get("litellm_params", {}), source)
 
     @override
     def open(self) -> None:
@@ -299,9 +310,10 @@ class LiteLLMRouterChatModelConnection(BaseChatModelConnection):
             kwargs["tools"] = [to_openai_tool(metadata=tool.metadata) for tool in tools]
         schema = native_output_model(output_schema)
         if schema is not None:
-            if "response_format" in kwargs or kwargs.get("drop_params"):
-                msg = "Native output_schema conflicts with response_format or drop_params."
-                raise ValueError(msg)
+            _validate_native_options(kwargs, "request parameters")
+            # LiteLLM selects the deployment and any fallbacks inside completion().
+            for source, options in self._deployment_options():
+                _validate_native_options(options, source)
             kwargs["response_format"] = {
                 "type": "json_schema",
                 "json_schema": {
