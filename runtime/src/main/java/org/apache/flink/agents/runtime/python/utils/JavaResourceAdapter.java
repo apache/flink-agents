@@ -37,7 +37,7 @@ import org.apache.flink.agents.api.tools.ToolParameters;
 import org.apache.flink.agents.api.tools.ToolResponse;
 import org.apache.flink.agents.api.vectorstores.BaseVectorStore;
 import org.apache.flink.agents.api.vectorstores.Document;
-import org.apache.flink.agents.plan.hooks.FunctionHook;
+import org.apache.flink.agents.plan.hooks.Hook;
 import org.apache.flink.agents.plan.resource.python.PythonResourceWrapper;
 import org.apache.flink.agents.plan.resource.python.PythonToolResultConverter;
 import org.apache.flink.agents.plan.tools.FunctionTool;
@@ -72,8 +72,7 @@ public class JavaResourceAdapter {
     private final transient ClassLoader userCodeClassLoader;
 
     private final Map<String, FunctionTool> functionTools = new ConcurrentHashMap<>();
-    private final Map<Method, UnaryOperator<ToolHookContext>> functionHooks =
-            new ConcurrentHashMap<>();
+    private final Map<Method, UnaryOperator<ToolHookContext>> toolHooks = new ConcurrentHashMap<>();
 
     public JavaResourceAdapter(ResourceContext resourceContext, ClassLoader userCodeClassLoader) {
         this.resourceContext = resourceContext;
@@ -364,7 +363,7 @@ public class JavaResourceAdapter {
             throws Exception {
         Method resolved = resolveMethod(clazz, method, types);
         UnaryOperator<ToolHookContext> hook =
-                functionHooks.computeIfAbsent(resolved, m -> FunctionHook.fromMethod(m).forTool());
+                toolHooks.computeIfAbsent(resolved, m -> Hook.fromMethod(m).forTool());
         ToolHookContext ctx = ToolHookContextCodec.decode(context);
         boolean post = ctx.getResult() != null;
         if (post) {

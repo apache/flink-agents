@@ -1,0 +1,195 @@
+---
+title: "Hooks"
+weight: 10
+type: docs
+---
+<!--
+Licensed to the Apache Software Foundation (ASF) under one
+or more contributor license agreements.  See the NOTICE file
+distributed with this work for additional information
+regarding copyright ownership.  The ASF licenses this file
+to you under the Apache License, Version 2.0 (the
+"License"); you may not use this file except in compliance
+with the License.  You may obtain a copy of the License at
+
+  http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing,
+software distributed under the License is distributed on an
+"AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+KIND, either express or implied.  See the License for the
+specific language governing permissions and limitations
+under the License.
+-->
+
+A hook is a named function bound to a resource and a hook point. Its single
+parameter and return value must have the same declared context type.
+
+Flink Agents currently supports hooks before and after tool calls.
+
+## Tool Call Hooks
+
+Use `ToolHookContext` to access the tool request and result. Tools support
+two hook points, `ToolHookPoint.PRE_CALL` and `ToolHookPoint.POST_CALL`.
+
+For YAML registration and binding, see
+[Hook declarations]({{< ref "docs/development/create-agent/yaml#hook-declarations" >}}).
+
+### Declaration API
+
+Register the shared `ollama_server` connection from the
+[Resources example]({{< ref "docs/development/create-agent/resources#programmatic-api" >}}).
+Add `search` to the chat model setup's `tools` list so the model can request it.
+
+When the model calls `search` with `"  Flink  "`, the pre-hook trims the query
+and the post-hook formats the tool result as `"Result: Apache Flink"`. The
+pre-hook rejects blank queries.
+
+Declare hooks as static methods on the agent. In Java, both the class and the
+methods must be public. Common imports and Flink job setup are omitted.
+
+{{< tabs "Declare tool hooks" >}}
+{{< tab "Python" >}}
+```python
+from flink_agents.api.decorators import chat_model_setup, hook, tool
+from flink_agents.api.hooks import ToolHookContext
+from flink_agents.api.tools import ToolResponse
+
+
+class SearchAgent(Agent):
+    @hook
+    @staticmethod
+    def prepare(ctx: ToolHookContext) -> ToolHookContext:
+        query = ctx.request.kwargs["query"].strip()
+        if not query:
+            return ctx.reject("Empty query")
+        return ctx.with_arguments(kwargs={"query": query})
+
+    @hook
+    @staticmethod
+    def format_result(ctx: ToolHookContext) -> ToolHookContext:
+        return ctx.with_result(ToolResponse.text(f"Result: {ctx.result.get_text()}"))
+
+    @tool(pre_hooks=["prepare"], post_hooks=["format_result"])
+    @staticmethod
+    def search(query: str) -> str:
+        """Look up a topic by name."""
+        return {"Flink": "Apache Flink"}.get(query, "No match")
+
+    @chat_model_setup
+    @staticmethod
+    def search_model() -> ResourceDescriptor:
+        return ResourceDescriptor(
+            clazz=ResourceName.ChatModel.OLLAMA_SETUP,
+            connection="ollama_server",
+            model="qwen3:8b",
+            tools=["search"],
+        )
+```
+{{< /tab >}}
+
+{{< tab "Java" >}}
+```java
+import org.apache.flink.agents.api.annotation.ChatModelSetup;
+import org.apache.flink.agents.api.annotation.Hook;
+import org.apache.flink.agents.api.annotation.Tool;
+import org.apache.flink.agents.api.hooks.ToolHookContext;
+import org.apache.flink.agents.api.tools.ToolResponse;
+
+public class SearchAgent extends Agent {
+    @Hook
+    public static ToolHookContext prepare(ToolHookContext ctx) {
+        ToolParameters args = ctx.getRequest().getParameters();
+        String query = args.getParameter("query", String.class).strip();
+        if (query.isEmpty()) {
+            return ctx.reject("Empty query");
+        }
+        return ctx.withArguments(new ToolParameters(Map.of("query", query)));
+    }
+
+    @Hook
+    public static ToolHookContext formatResult(ToolHookContext ctx) {
+        return ctx.withResult(ToolResponse.text("Result: " + ctx.getResult().getText()));
+    }
+
+    @Tool(
+            description = "Look up a topic by name.",
+            preHooks = "prepare",
+            postHooks = "formatResult")
+    public static String search(@ToolParam(name = "query") String query) {
+        return Map.of("Flink", "Apache Flink").getOrDefault(query, "No match");
+    }
+
+    @ChatModelSetup
+    public static ResourceDescriptor searchModel() {
+        return ResourceDescriptor.Builder.newBuilder(ResourceName.ChatModel.OLLAMA_SETUP)
+                .addInitialArgument("connection", "ollama_server")
+                .addInitialArgument("model", "qwen3:8b")
+                .addInitialArgument("tools", List.of("search"))
+                .build();
+    }
+}
+```
+{{< /tab >}}
+{{< /tabs >}}
+
+Use `search_model` (Python) or `searchModel` (Java) in the
+[chat request example]({{< ref "docs/development/calling-llms/chat#usage-example" >}}).
+The [built-in tool loop]({{< ref "docs/development/calling-llms/chat#built-in-events-and-actions" >}})
+runs the hooks whenever the model requests `search`.
+
+### Programmatic API
+
+To reuse these hooks, bind them to an existing `search` tool that accepts
+a string argument named `query` and returns text.
+
+{{< tabs "Register tool hooks" >}}
+{{< tab "Python" >}}
+```python
+from flink_agents.api.hooks import Hook, ToolHookPoint
+
+agent.add_resource(
+    "prepare", ResourceType.HOOK, Hook.from_callable(SearchAgent.prepare)
+)
+agent.add_resource(
+    "format_result", ResourceType.HOOK, Hook.from_callable(SearchAgent.format_result)
+)
+agent.add_hooks(
+    ResourceType.TOOL, "search", hook_point=ToolHookPoint.PRE_CALL, hooks=["prepare"]
+)
+agent.add_hooks(
+    ResourceType.TOOL,
+    "search",
+    hook_point=ToolHookPoint.POST_CALL,
+    hooks=["format_result"],
+)
+```
+{{< /tab >}}
+
+{{< tab "Java" >}}
+```java
+import org.apache.flink.agents.api.hooks.Hook;
+import org.apache.flink.agents.api.hooks.ToolHookContext;
+import org.apache.flink.agents.api.hooks.ToolHookPoint;
+
+var prepare = SearchAgent.class.getMethod("prepare", ToolHookContext.class);
+var format = SearchAgent.class.getMethod("formatResult", ToolHookContext.class);
+agent.addResource("prepare", ResourceType.HOOK, Hook.fromMethod(prepare));
+agent.addResource("formatResult", ResourceType.HOOK, Hook.fromMethod(format));
+agent.addHooks(ResourceType.TOOL, "search", ToolHookPoint.PRE_CALL, List.of("prepare"));
+agent.addHooks(ResourceType.TOOL, "search", ToolHookPoint.POST_CALL, List.of("formatResult"));
+```
+{{< /tab >}}
+{{< /tabs >}}
+
+### Hook Execution
+
+- Hooks run in binding order within each stage, with inherited hooks first.
+- Tools with hooks require JSON-compatible arguments. Pre-hooks share a deep
+  copy of the arguments. A pre-hook can replace the arguments passed to
+  subsequent pre-hooks and the tool.
+- Supplying a result in a pre-hook skips the remaining pre-hooks and the tool.
+  Post-hooks still run. Rejecting a call stops the chain, and the built-in
+  tool action reports the failure in `ToolResponseEvent`.
+- Each post-hook receives an independent snapshot of the effective request
+  and can only replace the result.

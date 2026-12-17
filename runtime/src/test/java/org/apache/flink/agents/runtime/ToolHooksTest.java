@@ -58,6 +58,7 @@ import java.util.function.UnaryOperator;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -196,7 +197,11 @@ public class ToolHooksTest {
                                 ctx -> {
                                     ToolHookContext next = ctx.withArguments(updated);
                                     assertThat(next.getRequest().getToolName()).isEqualTo("search");
-                                    assertThat(ctx.getRequest().getParameters()).isSameAs(original);
+                                    assertThat(
+                                                    ctx.getRequest()
+                                                            .getParameters()
+                                                            .getParameter("query"))
+                                            .isEqualTo("original");
                                     return next;
                                 }),
                         List.of(
@@ -213,78 +218,94 @@ public class ToolHooksTest {
         verify(raw, never()).call(original);
     }
 
+    private static List<String> regions(ToolParameters params) {
+        Map<String, List<String>> filters = params.getParameter("filters", Map.class);
+        return filters.get("regions");
+    }
+
     @Test
-    void postHooksSeeIndependentSnapshotsOfEffectiveArguments() {
+    void hooksIsolateCallerArgumentsAndPostHookSnapshots() {
         Tool raw = mock(Tool.class);
         when(raw.getMetadata()).thenReturn(new ToolMetadata("search", "Search", "{}"));
-        List<String> regions = new ArrayList<>();
-        ToolParameters original = new ToolParameters(Map.of("filters", Map.of("regions", regions)));
-        when(raw.call(original))
+        List<String> original = new ArrayList<>();
+        ToolParameters params = new ToolParameters(Map.of("filters", Map.of("regions", original)));
+        when(raw.call(any()))
                 .thenAnswer(
                         invocation -> {
-                            assertThat(regions).containsExactly("effective");
-                            regions.add("tool");
+                            List<String> effective = regions(invocation.getArgument(0));
+                            assertThat(effective).containsExactly("effective");
+                            effective.add("tool");
                             return ToolResponse.text("executed");
                         });
+        UnaryOperator<ToolHookContext> prepare =
+                ctx -> {
+                    regions(ctx.getRequest().getParameters()).add("effective");
+                    return ctx;
+                };
         Tool wrapped =
                 new HookedTool(
                         raw,
+                        List.of(prepare),
                         List.of(
                                 ctx -> {
-                                    regions.add("effective");
-                                    return ctx;
-                                }),
-                        List.of(
-                                ctx -> {
-                                    ToolParameters params = ctx.getRequest().getParameters();
-                                    Map<String, List<String>> filters =
-                                            params.getParameter("filters", Map.class);
-                                    assertThat(filters.get("regions")).containsExactly("effective");
-                                    filters.get("regions").add("first");
-                                    params.addParameter("filters", "replacement");
+                                    ToolParameters snapshot = ctx.getRequest().getParameters();
+                                    assertThat(regions(snapshot)).containsExactly("effective");
+                                    regions(snapshot).add("first");
+                                    snapshot.addParameter("filters", "replacement");
                                     assertThat(ctx.getResult().getText()).isEqualTo("executed");
                                     return ctx.withResult(ToolResponse.text("updated"));
                                 },
                                 ctx -> {
-                                    assertThat(
-                                                    ctx.getRequest()
-                                                            .getParameters()
-                                                            .getParameter("filters"))
-                                            .isEqualTo(Map.of("regions", List.of("effective")));
+                                    assertThat(regions(ctx.getRequest().getParameters()))
+                                            .containsExactly("effective");
                                     return ctx;
                                 }));
-        assertThat(wrapped.call(original).getText()).isEqualTo("updated");
-        assertThat(regions).containsExactly("effective", "tool");
+        assertThat(wrapped.call(params).getText()).isEqualTo("updated");
+        assertThat(original).isEmpty();
+
+        UnaryOperator<ToolHookContext> reject =
+                ctx -> {
+                    assertThat(regions(ctx.getRequest().getParameters()))
+                            .containsExactly("effective");
+                    return ctx.reject("denied");
+                };
+        Tool rejected = new HookedTool(raw, List.of(prepare, reject), List.of());
+        assertThatThrownBy(() -> rejected.call(params))
+                .isInstanceOf(CallRejectedException.class)
+                .hasMessageContaining("denied");
+        assertThat(original).isEmpty();
+        verify(raw).call(any());
     }
 
     @Test
-    void onlyPostHooksRequireJsonBeforeExecution() {
-        Tool raw = mock(Tool.class);
-        when(raw.getMetadata()).thenReturn(new ToolMetadata("search", "Search", "{}"));
+    void hooksRequireJsonBeforeExecution() {
         ToolResponse result = ToolResponse.text("ok");
+        UnaryOperator<ToolHookContext> unexpected =
+                ctx -> {
+                    throw new AssertionError("unexpected hook");
+                };
         for (Object invalid : List.of(new Object(), Map.of(1, "key"), Double.NaN)) {
+            Tool raw = mock(Tool.class);
+            when(raw.getMetadata()).thenReturn(new ToolMetadata("search", "Search", "{}"));
+            Tool pre = new HookedTool(raw, List.of(unexpected), List.of());
+            Tool post = new HookedTool(raw, List.of(), List.of(unexpected));
             ToolParameters params =
                     new ToolParameters(Map.of("filters", Map.of("nested", invalid)));
             when(raw.call(params)).thenReturn(result);
-            UnaryOperator<ToolHookContext> supply = ctx -> ctx.withResult(result);
-            for (List<UnaryOperator<ToolHookContext>> pre :
-                    List.of(List.<UnaryOperator<ToolHookContext>>of(), List.of(supply))) {
-                HookedTool wrapped =
-                        new HookedTool(
-                                raw,
-                                pre,
-                                List.of(
-                                        ctx -> {
-                                            throw new AssertionError("unexpected post-hook");
-                                        }));
+            for (Tool wrapped : List.of(pre, post)) {
                 assertThatThrownBy(() -> wrapped.call(params))
                         .isInstanceOf(IllegalArgumentException.class)
                         .hasMessageContaining("search.filters.nested");
             }
-            verify(raw, never()).call(params);
+            Tool replacing =
+                    new HookedTool(
+                            raw, List.of(ctx -> ctx.withArguments(params)), List.of(unexpected));
+            ToolParameters valid = new ToolParameters(Map.of("filters", "valid"));
+            assertThatThrownBy(() -> replacing.call(valid))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("search.filters.nested");
+            verify(raw, never()).call(any());
             assertThat(new HookedTool(raw, List.of(), List.of()).call(params)).isSameAs(result);
-            assertThat(new HookedTool(raw, List.of(supply), List.of()).call(params))
-                    .isSameAs(result);
         }
     }
 
@@ -474,7 +495,11 @@ public class ToolHooksTest {
                             raw,
                             List.of(
                                     hook -> {
-                                        steps.add("pre");
+                                        List<String> effective =
+                                                hook.getRequest()
+                                                        .getParameters()
+                                                        .getParameter("steps", List.class);
+                                        effective.add("pre");
                                         return hook;
                                     }),
                             List.of(
@@ -489,9 +514,9 @@ public class ToolHooksTest {
             AsyncFuture<ToolResponse> pending =
                     snapshotTool.callAsync(
                             ctx, new ToolParameters(Map.of("query", "q", "steps", steps)), call);
-            assertThat(steps).containsExactly("pre");
+            assertThat(steps).isEmpty();
             assertThat(pending.await().getText()).isEqualTo("checked");
-            assertThat(steps).containsExactly("pre", "tool");
+            assertThat(steps).isEmpty();
         }
     }
 

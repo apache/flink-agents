@@ -45,7 +45,7 @@ from flink_agents.plan.tools.function_tool import FunctionTool
 _NAMED_PARAMETERS_REQUIRED = "Java tool hooks require named tool parameters"
 
 
-class FunctionHook(SerializableResource):
+class Hook(SerializableResource):
     """Resolve and execute a hook independently of its tool's hook chain."""
 
     function: PythonFunction | JavaFunction

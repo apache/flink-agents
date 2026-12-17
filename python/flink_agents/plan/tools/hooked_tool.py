@@ -94,7 +94,10 @@ class HookedTool(Tool):
 
     def _before(self, args: tuple, kwargs: dict) -> ToolHookContext:
         name = self.name if self.metadata is not None else None
-        context = _ToolHookContext(ToolCallRequest(name, args, kwargs))
+        request = ToolCallRequest(name, args, kwargs)
+        context = _ToolHookContext(
+            self._copy_request(request) if self._pre else request
+        )
         for hook in self._pre:
             context = self._apply(hook, context)
             if context._rejection is not None:
@@ -106,14 +109,18 @@ class HookedTool(Tool):
     def _snapshot_for_post_hooks(
         self, request: ToolCallRequest
     ) -> ToolCallRequest | None:
-        if not self._post:
-            return None
+        return self._copy_request(request) if self._post else None
+
+    @staticmethod
+    def _copy_request(request: ToolCallRequest) -> ToolCallRequest:
         try:
             values = _JSON_ARGUMENTS.validate_python(
                 {"args": list(request.args), "kwargs": dict(request.kwargs)}
             )
         except ValidationError as error:
-            msg = f"Tool {request.tool_name!r} requires JSON arguments for post-hooks: {error}"
+            msg = (
+                f"Tool {request.tool_name!r} requires JSON arguments for hooks: {error}"
+            )
             raise ValueError(msg) from error
         return ToolCallRequest(
             request.tool_name, tuple(values["args"]), values["kwargs"]

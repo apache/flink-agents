@@ -74,7 +74,9 @@ public class HookedTool extends Tool {
     }
 
     protected ToolHookContext before(ToolParameters params) {
-        ToolHookContext ctx = new Context(ToolCallRequest.of(getName(), params), null, null);
+        String name = getName();
+        ToolParameters arguments = pre.isEmpty() ? params : params.jsonCopy(name);
+        ToolHookContext ctx = new Context(ToolCallRequest.of(name, arguments), null, null);
         for (UnaryOperator<ToolHookContext> hook : pre) {
             ctx = apply(hook, ctx);
             if (ctx instanceof Context && ((Context) ctx).rejection != null) {

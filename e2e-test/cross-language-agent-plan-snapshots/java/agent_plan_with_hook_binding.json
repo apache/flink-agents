@@ -58,7 +58,7 @@
         "name" : "audit",
         "type" : "hook",
         "module" : "org.apache.flink.agents.plan.hooks",
-        "clazz" : "org.apache.flink.agents.plan.hooks.FunctionHook",
+        "clazz" : "org.apache.flink.agents.plan.hooks.Hook",
         "serializedResource" : "{\"function\":{\"func_type\":\"JavaFunction\",\"qualname\":\"org.apache.flink.agents.plan.AgentPlanCrossLanguageTest\",\"method_name\":\"audit\",\"parameter_types\":[\"org.apache.flink.agents.api.hooks.HookContext\"]}}",
         "__resource_provider_type__" : "JavaSerializableResourceProvider"
       }
