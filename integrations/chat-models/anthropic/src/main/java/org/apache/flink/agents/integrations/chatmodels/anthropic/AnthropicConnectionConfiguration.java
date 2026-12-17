@@ -18,6 +18,7 @@
 package org.apache.flink.agents.integrations.chatmodels.anthropic;
 
 import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
 import org.apache.flink.agents.api.annotation.Stable;
 import org.apache.flink.agents.api.configuration.NumericRange;
 import org.apache.flink.agents.api.configuration.ResourceConfiguration;
@@ -37,6 +38,12 @@ public final class AnthropicConnectionConfiguration extends ResourceConfiguratio
             ResourceOption.builder("api_key", String.class)
                     .required()
                     .description("Non-blank Anthropic API key.")
+                    .build();
+
+    @Experimental(since = ApiVersions.V1_0_0)
+    public static final ResourceOption<String> BASE_URL =
+            ResourceOption.builder("base_url", String.class)
+                    .description("Base URL for this Anthropic client. Omit to use the SDK default.")
                     .build();
 
     public static final ResourceOption<Duration> TIMEOUT =
@@ -68,6 +75,7 @@ public final class AnthropicConnectionConfiguration extends ResourceConfiguratio
             arguments = Map.of();
         }
         StringValidationUtils.requireNonBlank(arguments.get(API_KEY.getKey()), API_KEY.getKey());
+        StringValidationUtils.optionalNonBlank(arguments.get(BASE_URL.getKey()), BASE_URL.getKey());
         return new AnthropicConnectionConfiguration(arguments);
     }
 }

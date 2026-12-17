@@ -17,9 +17,10 @@
 #################################################################################
 import base64
 import binascii
-import logging
 import uuid
-from typing import Any, ClassVar, Dict, List, Mapping, Sequence
+from copy import deepcopy
+from types import MappingProxyType
+from typing import Annotated, Any, ClassVar, Dict, List, Mapping, Sequence
 
 from anthropic import Anthropic, transform_schema
 from anthropic._types import NOT_GIVEN
@@ -55,14 +56,12 @@ from flink_agents.api.chat_models.chat_model import (
     NativeStructuredOutputSupport,
 )
 from flink_agents.api.chat_result import ChatResult, TokenUsage
-from flink_agents.api.configuration import NumericRange
+from flink_agents.api.configuration import AllowedValues, NumericRange
 from flink_agents.api.resource import ResourceName
 from flink_agents.api.resource_configuration import ResourceConfiguration
 from flink_agents.api.resource_option import ResourceOption
-from flink_agents.api.stability import stable
+from flink_agents.api.stability import Experimental, stable
 from flink_agents.api.tools.tool import Tool, ToolMetadata
-
-logger = logging.getLogger(__name__)
 
 _ANTHROPIC_METADATA = "anthropic"
 _THINKING = "thinking"
@@ -71,7 +70,7 @@ _IMAGE_MEDIA_TYPES = frozenset({"image/jpeg", "image/png", "image/gif", "image/w
 
 
 def to_anthropic_tool(
-    *, metadata: ToolMetadata, skip_length_check: bool = False
+    *, metadata: ToolMetadata, skip_length_check: bool = False, strict: bool = False
 ) -> ToolParam:
     """Convert to Anthropic tool: https://docs.anthropic.com/en/api/messages#body-tools."""
     if not skip_length_check and len(metadata.description) > 1024:
@@ -80,11 +79,14 @@ def to_anthropic_tool(
             "Please shorten your description or move it to the prompt."
         )
         raise ValueError(msg)
-    return {
+    tool: ToolParam = {
         "name": metadata.name,
         "description": metadata.description,
         "input_schema": metadata.get_parameters_dict(),
     }
+    if strict:
+        tool["strict"] = True
+    return tool
 
 
 def _unsupported(block: ContentBlock, reason: str) -> UnsupportedContentBlockError:
@@ -278,141 +280,9 @@ _NATIVE_STRUCTURED_OUTPUT_ALIAS_PREFIXES = (
 )
 
 
-# Models Anthropic documents as rejecting assistant-message prefilling. Source of truth:
-# https://platform.claude.com/docs/en/build-with-claude/working-with-messages#putting-words-in-claudes-mouth
-#
-# Prefilling is not supported from the Claude 4.6 generation onward, nor on Claude
-# Mythos Preview, Claude Fable 5 or Claude Mythos 5; a request that prefills one of
-# them is answered with a 400 rather than a completion. Anthropic publishes no
-# programmatic signal for prefill support the way it does for structured outputs, so
-# the rule has to be a maintained list of names. Those names carry no date and are
-# pinned, so the name is itself the snapshot and is matched exactly, and a name outside
-# the list is treated as accepting the prefill.
-#
-# Kept in its own storage rather than derived from the structured-output allowlists
-# above, whose contents it currently coincides with. The two encode different
-# documented boundaries: structured output starts at the 4.5 generation while prefill
-# rejection starts at 4.6, so the three 4.5-generation names are structured-output
-# capable and still accept a prefill. Sharing one list would hold only until a model
-# moves one boundary without moving the other.
-_PREFILL_UNSUPPORTED_MODELS = frozenset(
-    {
-        "claude-opus-4-6",
-        "claude-opus-4-7",
-        "claude-opus-4-8",
-        "claude-opus-5",
-        "claude-sonnet-4-6",
-        "claude-sonnet-5",
-        "claude-fable-5",
-        "claude-mythos-5",
-        "claude-mythos-preview",
-    }
-)
-
-
-def _supports_json_prefill(effective_model: str | None) -> bool:
-    """Whether ``effective_model`` accepts the prefilled assistant ``"{"`` message.
-
-    See the list above for the source of truth and for why it is matched exactly and
-    kept apart from the structured-output allowlists. An unrecognized name reports
-    ``True``, which matches the documented rule: prefilling is the long-standing
-    behaviour and only the listed names withdraw it. A rejecting model this list has
-    not caught up with is therefore prefilled and answered with a 400.
-    """
-    return effective_model not in _PREFILL_UNSUPPORTED_MODELS
-
-
-# Models that reject a non-default sampling parameter. Source of truth:
-# https://platform.claude.com/docs/en/about-claude/models/migration-guide
-#
-# The documented rule is that setting temperature, top_p or top_k to any non-default
-# value on Claude Opus 4.7 or later returns a 400, and the Claude Sonnet 5 release notes
-# carry the same rule for the Sonnet line while stating it is new for Sonnet-class
-# models. Sending the provider default, or omitting the parameter, stays acceptable on
-# every model, so the way to honour this is to drop the parameter rather than to
-# substitute a value.
-#
-# This is the third boundary encoded in this module and it lines up with neither of the
-# others. Structured output starts at the 4.5 generation and prefill rejection at 4.6,
-# while sampling rejection starts at 4.7. Claude 4.6 therefore rejects a prefill while
-# still accepting a temperature, so the prefill list above cannot be reused here even
-# though the two overlap.
-#
-# Claude Fable 5, Claude Mythos 5 and Claude Mythos Preview are listed without a
-# matching sentence in the migration guide. That guide records each release's deltas,
-# and these models succeed Claude Opus 4.8, which already rejects sampling parameters,
-# so there was no delta to record. They are treated as rejecting because they inherit
-# the constraint, not because a release note restates it.
-_SAMPLING_UNSUPPORTED_MODELS = frozenset(
-    {
-        "claude-opus-4-7",
-        "claude-opus-4-8",
-        "claude-opus-5",
-        "claude-sonnet-5",
-        "claude-fable-5",
-        "claude-mythos-5",
-        "claude-mythos-preview",
-    }
-)
-
-# The request parameters those models withdraw.
-_SAMPLING_PARAMS = ("temperature", "top_p", "top_k")
-_SAMPLING_API_VERSION = "2023-06-01"
-
-# The (model name, parameter name) pairs already reported through the warning in
-# ``chat``, so a rejected sampling parameter is surfaced once per model and parameter
-# instead of on every request. The parameter belongs in the key because a model
-# withdraws three of them at once: keying on the name alone would report whichever was
-# dropped first and leave every later one silent.
-_SAMPLING_WARNED_PARAMS: set[tuple[str, str]] = set()
-
-
-def _supports_sampling_params(effective_model: str | None) -> bool:
-    """Whether ``effective_model`` accepts non-default sampling parameters.
-
-    The parameters are ``temperature``, ``top_p`` and ``top_k``. See the list above for
-    the source of truth and for why it is kept apart from the prefill and
-    structured-output lists. An unrecognized name reports ``True``, matching the
-    documented rule: sampling parameters are the long-standing behaviour and only the
-    listed names withdraw them. That default carries the same cost as
-    ``_supports_json_prefill``: a rejecting model this list has not caught up with is
-    sent a sampling parameter and answered with a 400.
-    """
-    return effective_model not in _SAMPLING_UNSUPPORTED_MODELS
-
-
-def _native_output_config(output_schema: Any) -> Dict[str, Any] | None:
-    """Build the Anthropic ``output_config`` for a native structured-output request.
-
-    Returns ``None`` (leaving the request unchanged) unless the schema is a
-    ``BaseModel`` subclass. A ``RowTypeInfo`` schema is skipped so it keeps the
-    prompt-engineering fallback.
-
-    Anthropic's format object carries only the schema and its type, so it shares no
-    shape with the providers that nest the schema under a named, strict
-    ``json_schema`` object and is built here rather than in a shared helper.
-
-    Raises ``TypeError`` if a ``BaseModel`` schema cannot be rendered, naming the
-    schema class rather than letting the renderer's own error, which names only its
-    internals, surface from a request the provider never sees. A schema that renders
-    but declares no fields is sent as it is, leaving the provider to accept or refuse
-    the document it receives.
-    """
-    model = native_output_model(output_schema)
-    if model is None:
-        return None
-    return {
-        "format": {
-            "type": "json_schema",
-            "schema": render_output_schema(model, transform_schema),
-        }
-    }
-
-
 DEFAULT_ANTHROPIC_MODEL = "claude-sonnet-4-6"
 DEFAULT_MAX_TOKENS = 1024
-DEFAULT_TEMPERATURE = 0.1
-DEFAULT_JSON_PREFILL = False
+_EMPTY_KWARGS: Mapping[str, Any] = MappingProxyType({})
 
 
 def _require_non_blank(key: str, value: Any) -> None:
@@ -429,6 +299,11 @@ class AnthropicConnectionConfiguration(ResourceConfiguration):
 
     API_KEY: ClassVar[ResourceOption[str]] = ResourceOption(
         "api_key", str, required=True, description="Anthropic API key."
+    )
+    BASE_URL: Annotated[ResourceOption[str], Experimental(since=V1_0_0)] = (
+        ResourceOption(
+            "base_url", str, description="Optional base URL for the Anthropic client."
+        )
     )
     MAX_RETRIES: ClassVar[ResourceOption[int]] = ResourceOption(
         "max_retries",
@@ -448,6 +323,8 @@ class AnthropicConnectionConfiguration(ResourceConfiguration):
     def __init__(self, arguments: Mapping[str, Any]) -> None:
         """Check the key before resource string conversion."""
         _require_non_blank("api_key", arguments.get("api_key"))
+        if arguments.get("base_url") is not None:
+            _require_non_blank("base_url", arguments["base_url"])
         super().__init__(arguments)
 
 
@@ -467,18 +344,32 @@ class AnthropicSetupConfiguration(BaseChatModelSetupConfiguration):
         constraint=NumericRange.closed(1, 2**63 - 1),
         description="Maximum number of tokens to generate.",
     )
-    TEMPERATURE: ClassVar[ResourceOption[float]] = ResourceOption(
-        "temperature",
-        float,
-        DEFAULT_TEMPERATURE,
-        constraint=NumericRange.closed(0.0, 1.0),
-        description="Sampling temperature for models that support it.",
+    EFFORT: Annotated[ResourceOption[str], Experimental(since=V1_0_0)] = ResourceOption(
+        "effort",
+        str,
+        constraint=AllowedValues(["low", "medium", "high", "xhigh", "max"]),
+        description="Reasoning effort in output_config. Omit to use the model default.",
     )
-    JSON_PREFILL: ClassVar[ResourceOption[bool]] = ResourceOption(
-        "json_prefill",
-        bool,
-        DEFAULT_JSON_PREFILL,
-        description="Start the assistant response with '{' on compatible requests.",
+    STOP_SEQUENCES: Annotated[ResourceOption[list], Experimental(since=V1_0_0)] = (
+        ResourceOption(
+            "stop_sequences", list, description="Strings that stop generation."
+        )
+    )
+    STRICT_TOOLS: Annotated[ResourceOption[bool], Experimental(since=V1_0_0)] = (
+        ResourceOption(
+            "strict_tools",
+            bool,
+            False,
+            description="Enforce the input schema for each tool.",
+        )
+    )
+    ADDITIONAL_KWARGS: Annotated[ResourceOption[dict], Experimental(since=V1_0_0)] = (
+        ResourceOption(
+            "additional_kwargs",
+            dict,
+            {},
+            description="Additional Anthropic Messages API body parameters.",
+        )
     )
 
     def __init__(self, arguments: Mapping[str, Any]) -> None:
@@ -492,88 +383,129 @@ class AnthropicSetupConfiguration(BaseChatModelSetupConfiguration):
         elif not model.strip():
             msg = "Chat model setup model must not be blank."
             raise ValueError(msg)
+        if arguments.get("stop_sequences") is not None:
+            _validate_stops(arguments["stop_sequences"])
         super().__init__(arguments)
+        _validate_extra_body("additional_kwargs", self.get(self.ADDITIONAL_KWARGS))
 
 
-def _validate_request_options(kwargs: Mapping[str, Any]) -> None:
-    """Check explicit overrides without adding setup defaults to direct calls."""
+def _validate_stops(stops: Any) -> None:
+    if not isinstance(stops, list) or any(
+        not isinstance(value, str) for value in stops
+    ):
+        msg = "stop_sequences: expected a list of strings"
+        raise ValueError(msg)
+
+
+def _require_string_keys(key: str, value: Any) -> None:
+    if not isinstance(value, Mapping) or any(not isinstance(k, str) for k in value):
+        msg = f"{key}: expected a mapping with string keys"
+        raise ValueError(msg)
+
+
+def _validate_extra_body(name: str, body: Mapping[str, Any]) -> None:
+    _require_string_keys(name, body)
+    for key in (
+        "model",
+        "max_tokens",
+        "messages",
+        "system",
+        "tools",
+        "strict_tools",
+        "json_prefill",
+    ):
+        if key in body:
+            msg = f"{name} cannot override {key}"
+            raise ValueError(msg)
+    if "stop_sequences" in body:
+        _validate_stops(body["stop_sequences"])
+    if (
+        "effort" in body
+        and AnthropicSetupConfiguration.EFFORT.validate(body["effort"]) is None
+    ):
+        msg = f"{name}.effort must not be null"
+        raise ValueError(msg)
+    if "output_config" in body:
+        _require_string_keys(f"{name}.output_config", body["output_config"])
+
+
+def _has_output_format(options: Mapping[str, Any] | None) -> bool:
+    """Only an explicit format conflicts with a derived schema."""
+    if options is None:
+        return False
+    for source in (
+        options,
+        options.get("additional_kwargs"),
+        options.get("extra_body"),
+    ):
+        if isinstance(source, Mapping):
+            config = source.get("output_config")
+            if isinstance(config, Mapping) and "format" in config:
+                return True
+    return False
+
+
+def _request_options(options: Mapping[str, Any]) -> Dict[str, Any]:
+    """Prepare a fresh set of SDK arguments, preserving the caller's nested maps."""
+    kwargs = dict(options)
     if "model" in kwargs:
         _require_non_blank("model", kwargs["model"])
     for option in (
         AnthropicSetupConfiguration.MAX_TOKENS,
-        AnthropicSetupConfiguration.JSON_PREFILL,
+        AnthropicSetupConfiguration.STRICT_TOOLS,
     ):
         key = option.get_key()
         if key in kwargs and option.validate(kwargs[key]) is None:
             msg = f"{key} must not be null"
             raise ValueError(msg)
+    if "json_prefill" in kwargs:
+        msg = "json_prefill is no longer supported"
+        raise ValueError(msg)
 
-    body = kwargs.get("extra_body") or {}
-    for key in ("model", "max_tokens", "json_prefill"):
-        if key in body:
-            msg = f"extra_body cannot override {key}. Pass it as a top-level chat argument."
-            raise ValueError(msg)
+    extras = kwargs.pop("additional_kwargs", {})
+    body = kwargs.pop("extra_body", None)
+    _validate_extra_body("additional_kwargs", extras)
+    if body is not None:
+        _validate_extra_body("extra_body", body)
 
-    for source in (kwargs, body):
-        if "temperature" in source:
-            value = source["temperature"]
-            if type(value) is int and value in (0, 1):
-                value = float(value)
-            if AnthropicSetupConfiguration.TEMPERATURE.validate(value) is None:
-                msg = "temperature must not be null"
-                raise ValueError(msg)
-
-
-def _has_output_config(options: Mapping[str, Any] | None) -> bool:
-    """The SDK merges extra_body into the outgoing request."""
-    return options is not None and (
-        "output_config" in options
-        or "output_config" in (options.get("extra_body") or {})
-    )
-
-
-def _prepare_sampling(kwargs: Dict[str, Any]) -> None:
-    """Use the sampling-compatible API only for requests that need it."""
-    # SDK 2.x removed the sampling keywords. The SDK merges extra_body last.
-    body = dict(kwargs.get("extra_body") or {})
-    for key in _SAMPLING_PARAMS:
-        if key in kwargs:
-            body.setdefault(key, kwargs.pop(key))
-    if not any(key in body for key in _SAMPLING_PARAMS):
-        return
-
-    # https://platform.claude.com/docs/en/api/migration-2026-10-21
-    # Even older models reject sampling fields on the 2026-10-21 API.
-    model = kwargs.get("model")
-    headers = kwargs.get("extra_headers") or {}
-    version = next(
-        (value for key, value in headers.items() if key.lower() == "anthropic-version"),
-        None,
-    )
-    if _supports_sampling_params(model) and version in (None, _SAMPLING_API_VERSION):
-        if version is None:
-            kwargs["extra_headers"] = {
-                **headers,
-                "anthropic-version": _SAMPLING_API_VERSION,
-            }
-    else:
-        for key in _SAMPLING_PARAMS:
-            if key not in body:
-                continue
-            dropped = body.pop(key)
-            if (model, key) not in _SAMPLING_WARNED_PARAMS:
-                _SAMPLING_WARNED_PARAMS.add((model, key))
-                logger.warning(
-                    "The request for %s does not support sampling, so the "
-                    "configured %s %s was not sent.",
-                    model,
-                    key,
-                    dropped,
-                )
+    # Direct SDK arguments override setup extras. The SDK merges extra_body last.
+    effort = AnthropicSetupConfiguration.EFFORT.validate(kwargs.pop("effort", None))
+    stops = kwargs.pop("stop_sequences", None)
+    config = kwargs.pop("output_config", {})
+    _require_string_keys("output_config", config)
+    extra_body = {key: value for key, value in extras.items() if key not in kwargs}
     if body:
-        kwargs["extra_body"] = body
-    else:
-        kwargs.pop("extra_body", None)
+        extra_body.update(body)
+
+    # Send a single output_config so the SDK cannot overwrite a derived format.
+    extra_body.pop("output_config", None)
+    output = {
+        **extras.get("output_config", {}),
+        **config,
+        **(body or {}).get("output_config", {}),
+    }
+    nested_effort = extra_body.pop("effort", None)
+    if effort is None:
+        effort = nested_effort
+    if effort is not None:
+        output["effort"] = effort
+    if output:
+        kwargs["output_config"] = output
+
+    nested_stops = extra_body.pop("stop_sequences", None)
+    if stops is None:
+        stops = nested_stops
+    if stops is not None:
+        _validate_stops(stops)
+        kwargs["stop_sequences"] = list(stops)
+
+    # SDK 2.x no longer accepts these legacy fields as keyword arguments.
+    for key in ("temperature", "top_p", "top_k"):
+        if key in kwargs:
+            extra_body[key] = kwargs.pop(key)
+    if extra_body:
+        kwargs["extra_body"] = extra_body
+    return kwargs
 
 
 class AnthropicChatModelConnection(BaseChatModelConnection):
@@ -581,6 +513,10 @@ class AnthropicChatModelConnection(BaseChatModelConnection):
 
     api_key: str = Field(
         description=AnthropicConnectionConfiguration.API_KEY.get_description()
+    )
+    base_url: str | None = Field(
+        default=None,
+        description=AnthropicConnectionConfiguration.BASE_URL.get_description(),
     )
     max_retries: int = Field(
         default=AnthropicConnectionConfiguration.MAX_RETRIES.get_default_value(),
@@ -596,6 +532,8 @@ class AnthropicChatModelConnection(BaseChatModelConnection):
         api_key: str | None = None,
         max_retries: int = AnthropicConnectionConfiguration.MAX_RETRIES.get_default_value(),
         timeout: float = AnthropicConnectionConfiguration.TIMEOUT.get_default_value(),
+        *,
+        base_url: str | None = None,
         **kwargs: Any,
     ) -> None:
         """Initialize the Anthropic chat model connection."""
@@ -603,6 +541,7 @@ class AnthropicChatModelConnection(BaseChatModelConnection):
         config = AnthropicConnectionConfiguration.from_arguments(
             {
                 "api_key": api_key,
+                "base_url": base_url,
                 "max_retries": max_retries,
                 "timeout": timeout,
                 **kwargs,
@@ -618,6 +557,7 @@ class AnthropicChatModelConnection(BaseChatModelConnection):
         if self._client is None:
             self._client = Anthropic(
                 api_key=self.api_key,
+                base_url=self.base_url,
                 max_retries=self.max_retries,
                 timeout=None if self.timeout == 0 else self.timeout,
             )
@@ -672,48 +612,15 @@ class AnthropicChatModelConnection(BaseChatModelConnection):
         tools: List[Tool] | None,
         model_kwargs: Mapping[str, Any] | None,
     ) -> bool:
-        """Whether a request built from these inputs would carry a derived
-        ``output_config``, leaving the effective model's capability out of the answer.
+        """A closed model can supply a format unless the request already has one.
 
-        Two conditions. Only a ``BaseModel`` subclass has a native translation here,
-        and only one whose schema admits no undeclared keys: a ``dict`` field admits
-        them, and the derived schema closes every object, so the model could return
-        only ``{}`` for one. A ``RowTypeInfo`` wrapped in ``OutputSchema``, or no
-        schema at all, has none. And a caller-supplied ``output_config`` wins: it is
-        the caller being explicit about the exact parameter the native branch writes,
-        so the schema keeps the prompt-engineering fallback rather than the two
-        competing on one request.
-
-        The tools are not read; a bound tool does not stop this connection sending a
-        schema.
-
-        A ``True`` is not a promise that the call succeeds. The branch renders the
-        schema once it has decided to apply it, and rendering raises on a ``BaseModel``
-        that carries no JSON Schema.
-
-        Parameters
-        ----------
-        output_schema : OutputSchema | None
-            The schema the request would carry, or ``None`` for an unconstrained
-            request.
-        tools : List[Tool] | None
-            Not read; bound tools do not stop this connection sending a native schema.
-        model_kwargs : Mapping[str, Any] | None
-            Read for a caller-supplied ``output_config``. These must be the parameters
-            as they arrived, since a mapping the request path has already stripped
-            could report a caller's value absent.
-
-        Returns:
-        -------
-        bool
-            ``True`` if ``output_schema`` wraps a ``BaseModel`` subclass whose schema
-            admits no undeclared keys, and the caller supplied no ``output_config`` of
-            its own.
+        The capability query and the request builder check the same inputs. An
+        effort setting shares the output_config object with the generated format.
         """
         model = native_output_model(output_schema)
         return (
             model is not None
-            and not _has_output_config(model_kwargs)
+            and not _has_output_format(model_kwargs)
             and not contains_open_object(model)
         )
 
@@ -724,112 +631,34 @@ class AnthropicChatModelConnection(BaseChatModelConnection):
         output_schema: OutputSchema | None = None,
         **kwargs: Any,
     ) -> ChatResult:
-        """Direct communication with Anthropic model service for chat conversation.
-
-        Parameters
-        ----------
-        messages : Sequence[ChatMessage]
-            Input message sequence
-        tools : Optional[List]
-            List of tools that can be called by the model
-        output_schema : OutputSchema | None
-            The schema the response should conform to, or ``None`` for an unconstrained
-            response. Native structured output is applied for a ``BaseModel`` schema
-            whatever the model, unless the caller has already supplied
-            ``output_config``. Any other combination sends no derived schema and keeps
-            the prompt-engineering fallback.
-        **kwargs : Any
-            Additional parameters passed to the model service (e.g., temperature,
-            max_tokens, etc.). ``json_prefill`` is consumed here rather than
-            forwarded: it selects the prefilled assistant ``"{"`` message described
-            below and is not a request field the provider accepts.
-
-        Returns:
-        -------
-        ChatResult
-            Model response message
-        """
-        _validate_request_options(kwargs)
-
-        anthropic_tools = None
-        if tools is not None:
-            anthropic_tools = [
-                to_anthropic_tool(metadata=tool.metadata) for tool in tools
-            ]
-
+        """Send a Messages request with any requested tools and native output format."""
+        request = _request_options(kwargs)
+        strict = request.pop("strict_tools", False)
+        anthropic_tools = [
+            to_anthropic_tool(metadata=tool.metadata, strict=strict)
+            for tool in tools or []
+        ]
         anthropic_system = convert_to_anthropic_system_prompts(messages)
         anthropic_messages = convert_to_anthropic_messages(messages)
+        if self._can_apply_native_structured_output(output_schema, tools, kwargs):
+            request.setdefault("output_config", {})["format"] = {
+                "type": "json_schema",
+                "schema": render_output_schema(
+                    native_output_model(output_schema), transform_schema
+                ),
+            }
 
-        # Snapshotted before the pop below, so the feasibility check is asked with the
-        # parameters as they arrived rather than with a mapping this path has already
-        # stripped. The key the query reads is not among the stripped ones today; the
-        # shape is what keeps a term added later from reading a mapping the caller's
-        # value has already left.
-        raw_kwargs = dict(kwargs)
-
-        # Removed from kwargs unconditionally: it is a framework parameter, and leaving
-        # it in place would reach messages.create as an unknown request field.
-        json_prefill = kwargs.pop("json_prefill", False)
-
-        # Native structured output applies only for a BaseModel schema, and only where
-        # the caller supplied no output_config of its own. That value is the caller
-        # being explicit about the exact parameter this branch writes, so it wins and
-        # the schema keeps the prompt-engineering fallback; writing over it would drop
-        # the caller's value with no error and no other trace.
-        #
-        # The feasibility check is shared with the structured-output query rather than
-        # restated, so the branch applies whenever the query answers other than
-        # INFEASIBLE. Model capability is not asked: a caller that hands this
-        # connection a schema has already chosen to send it. The schema is rendered
-        # only once that answer is in, because rendering raises on a schema it cannot
-        # express, and rendering one this branch is about to discard would fail a
-        # request the caller had already steered away from the derived config.
-        if self._can_apply_native_structured_output(output_schema, tools, raw_kwargs):
-            kwargs["output_config"] = _native_output_config(output_schema)
-
-        # JSON prefill appends a prefilled assistant "{" message to steer the model
-        # into emitting a JSON document. It applies only when the request carries none
-        # of three features:
-        #   - tool use, because the prefill forces JSON text instead of native tool_use
-        #     blocks;
-        #   - structured outputs, which Anthropic documents as incompatible with message
-        #     prefilling - output_config already has the provider enforcing the very
-        #     document the prefill exists to coax out of the model;
-        #   - a model that rejects prefilling outright, which answers with a 400 rather
-        #     than a completion.
-        # Evaluated after the block above so the output_config test covers both ways one
-        # can reach the request: derived from output_schema there, or supplied by the
-        # caller. It keys on what the request ends up carrying rather than on what was
-        # supplied, so a schema that could not be sent natively keeps the prefill its
-        # prompt-engineering fallback depends on - unless the caller supplied an
-        # output_config of its own.
-        prefill_applied = (
-            json_prefill is True
-            and not anthropic_tools
-            and not _has_output_config(kwargs)
-            and _supports_json_prefill(kwargs.get("model"))
-        )
-        if prefill_applied:
-            anthropic_messages = [
-                *anthropic_messages,
-                {"role": MessageRole.ASSISTANT.value, "content": "{"},
-            ]
-
-        _prepare_sampling(kwargs)
         message = self.client.messages.create(
             messages=anthropic_messages,
             tools=anthropic_tools or NOT_GIVEN,
             system=anthropic_system or NOT_GIVEN,
-            **kwargs,
+            **request,
         )
 
         blocks = []
-        needs_prefix = prefill_applied
         for block in message.content:
             if block.type == "text":
-                text = ("{" if needs_prefix else "") + block.text
-                needs_prefix = False
-                blocks.append(TextBlock(text=text))
+                blocks.append(TextBlock(text=block.text))
             elif block.type == "tool_use":
                 blocks.append(
                     ToolCallBlock(
@@ -847,8 +676,6 @@ class AnthropicChatModelConnection(BaseChatModelConnection):
             else:
                 msg = f"Unsupported Anthropic response block: {block.type}"
                 raise ValueError(msg)
-        if needs_prefix:
-            blocks.insert(0, TextBlock(text="{"))
         return ChatResult(
             message=ChatMessage.assistant(blocks),
             model=kwargs.get("model"),
@@ -874,30 +701,7 @@ class AnthropicChatModelConnection(BaseChatModelConnection):
 
 
 class AnthropicChatModelSetup(BaseChatModelSetup):
-    """The settings for Anthropic Chat Model.
-
-    Attributes:
-    ----------
-    connection : str
-        Name of the referenced connection. (Inherited from BaseChatModelSetup)
-    model : str
-        Specifies the Anthropic model to use. Defaults to ``DEFAULT_ANTHROPIC_MODEL``
-        when omitted via ``__init__``. (Inherited from BaseChatModelSetup)
-    prompt : Optional[Union[Prompt, str]
-        Prompt template or string for the model. (Inherited from BaseChatModelSetup)
-    tools : Optional[List[str]]
-        List of available tools to use in the chat. (Inherited from BaseChatModelSetup)
-    max_tokens: int
-        The maximum number of tokens to generate before stopping. Defaults to 1024.
-    temperature : float
-        Amount of randomness injected into the response.
-    json_prefill : bool
-        When True, prefills the assistant response with "{" to enforce JSON output.
-        Applies only on models Anthropic documents as accepting assistant-message
-        prefilling, and is automatically disabled when tools are passed, or when the
-        request carries an output_config, whether that was derived from an output
-        schema or supplied by the caller. Defaults to False.
-    """
+    """Anthropic Messages options and shared chat model settings."""
 
     _setup_configuration: ClassVar[type[AnthropicSetupConfiguration]] = (
         AnthropicSetupConfiguration
@@ -907,13 +711,20 @@ class AnthropicChatModelSetup(BaseChatModelSetup):
         default=AnthropicSetupConfiguration.MAX_TOKENS.get_default_value(),
         description=AnthropicSetupConfiguration.MAX_TOKENS.get_description(),
     )
-    temperature: float = Field(
-        default=AnthropicSetupConfiguration.TEMPERATURE.get_default_value(),
-        description=AnthropicSetupConfiguration.TEMPERATURE.get_description(),
+    effort: str | None = Field(
+        default=None, description=AnthropicSetupConfiguration.EFFORT.get_description()
     )
-    json_prefill: bool = Field(
-        default=AnthropicSetupConfiguration.JSON_PREFILL.get_default_value(),
-        description=AnthropicSetupConfiguration.JSON_PREFILL.get_description(),
+    stop_sequences: List[str] | None = Field(
+        default=None,
+        description=AnthropicSetupConfiguration.STOP_SEQUENCES.get_description(),
+    )
+    strict_tools: bool = Field(
+        default=AnthropicSetupConfiguration.STRICT_TOOLS.get_default_value(),
+        description=AnthropicSetupConfiguration.STRICT_TOOLS.get_description(),
+    )
+    additional_kwargs: Dict[str, Any] = Field(
+        default_factory=AnthropicSetupConfiguration.ADDITIONAL_KWARGS.get_default_value,
+        description=AnthropicSetupConfiguration.ADDITIONAL_KWARGS.get_description(),
     )
 
     def __init__(
@@ -921,27 +732,38 @@ class AnthropicChatModelSetup(BaseChatModelSetup):
         connection: str,
         model: str | None = DEFAULT_ANTHROPIC_MODEL,
         max_tokens: int = DEFAULT_MAX_TOKENS,
-        temperature: float = DEFAULT_TEMPERATURE,
         *,
-        json_prefill: bool = DEFAULT_JSON_PREFILL,
+        effort: str | None = None,
+        stop_sequences: List[str] | None = None,
+        strict_tools: bool = AnthropicSetupConfiguration.STRICT_TOOLS.get_default_value(),
+        additional_kwargs: Mapping[str, Any] = _EMPTY_KWARGS,
         **kwargs: Any,
     ) -> None:
-        """Init method."""
+        """Initialize the setup without sharing caller-owned request parameters."""
+        _require_string_keys("additional_kwargs", additional_kwargs)
         super().__init__(
             connection=connection,
             model=model,
             max_tokens=max_tokens,
-            temperature=temperature,
-            json_prefill=json_prefill,
+            effort=effort,
+            stop_sequences=stop_sequences,
+            strict_tools=strict_tools,
+            additional_kwargs=deepcopy(dict(additional_kwargs)),
             **kwargs,
         )
 
     @property
     def model_kwargs(self) -> Dict[str, Any]:
-        """Get model-specific keyword arguments."""
-        return {
+        """Get model-specific keyword arguments for a single request."""
+        parameters: Dict[str, Any] = {
             "model": self.model,
             "max_tokens": self.max_tokens,
-            "temperature": self.temperature,
-            "json_prefill": self.json_prefill,
+            "strict_tools": self.strict_tools,
         }
+        if self.effort is not None:
+            parameters["effort"] = self.effort
+        if self.stop_sequences is not None:
+            parameters["stop_sequences"] = list(self.stop_sequences)
+        if self.additional_kwargs:
+            parameters["additional_kwargs"] = deepcopy(self.additional_kwargs)
+        return parameters

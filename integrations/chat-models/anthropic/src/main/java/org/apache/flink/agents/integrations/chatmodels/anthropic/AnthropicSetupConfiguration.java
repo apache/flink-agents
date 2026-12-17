@@ -18,19 +18,35 @@
 package org.apache.flink.agents.integrations.chatmodels.anthropic;
 
 import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
 import org.apache.flink.agents.api.annotation.Stable;
 import org.apache.flink.agents.api.chat.model.BaseChatModelSetupConfiguration;
+import org.apache.flink.agents.api.configuration.AllowedValues;
 import org.apache.flink.agents.api.configuration.NumericRange;
 import org.apache.flink.agents.api.configuration.ResourceOption;
 import org.apache.flink.agents.api.resource.ResourceName;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /** Initialization parameters for {@link AnthropicChatModelSetup}. */
 @Stable(since = ApiVersions.V1_0_0)
 public final class AnthropicSetupConfiguration extends BaseChatModelSetupConfiguration {
     public static final String RESOURCE_NAME = ResourceName.ChatModel.ANTHROPIC_SETUP;
+
+    private static final Set<String> EFFORT_LEVELS =
+            Set.of("low", "medium", "high", "xhigh", "max");
+    private static final Set<String> RESERVED_BODY_KEYS =
+            Set.of(
+                    "model",
+                    "max_tokens",
+                    "strict_tools",
+                    "json_prefill",
+                    "messages",
+                    "system",
+                    "tools");
 
     public static final ResourceOption<String> MODEL =
             ResourceOption.builder("model", String.class)
@@ -46,18 +62,19 @@ public final class AnthropicSetupConfiguration extends BaseChatModelSetupConfigu
                     .description("Maximum number of output tokens.")
                     .build();
 
-    public static final ResourceOption<Double> TEMPERATURE =
-            ResourceOption.builder("temperature", Double.class)
-                    .defaultValue(0.1d)
-                    .constraint(NumericRange.closed(0.0, 1.0))
-                    .description("Sampling temperature for models that support it.")
+    @Experimental(since = ApiVersions.V1_0_0)
+    public static final ResourceOption<String> EFFORT =
+            ResourceOption.builder("effort", String.class)
+                    .constraint(new AllowedValues<>(EFFORT_LEVELS))
+                    .description(
+                            "Reasoning effort sent as output_config.effort on supported models.")
                     .build();
 
-    public static final ResourceOption<Boolean> JSON_PREFILL =
-            ResourceOption.builder("json_prefill", Boolean.class)
-                    .defaultValue(false)
-                    .description(
-                            "Prefill a JSON object on supported models without tools or output_config.")
+    @Experimental(since = ApiVersions.V1_0_0)
+    @SuppressWarnings("unchecked")
+    public static final ResourceOption<List<String>> STOP_SEQUENCES =
+            ResourceOption.builder("stop_sequences", (Class<List<String>>) (Class<?>) List.class)
+                    .description("Stop generation when the model emits one of these strings.")
                     .build();
 
     public static final ResourceOption<Boolean> STRICT_TOOLS =
@@ -80,6 +97,9 @@ public final class AnthropicSetupConfiguration extends BaseChatModelSetupConfigu
         if (get(MODEL).isBlank()) {
             throw new IllegalArgumentException("Chat model setup model must not be blank.");
         }
+        if (get(STOP_SEQUENCES) != null) {
+            validateStopSequences(get(STOP_SEQUENCES), STOP_SEQUENCES.getKey());
+        }
         validateAdditionalKwargs(get(ADDITIONAL_KWARGS));
     }
 
@@ -95,25 +115,48 @@ public final class AnthropicSetupConfiguration extends BaseChatModelSetupConfigu
         return new AnthropicSetupConfiguration(arguments);
     }
 
+    static void validateStopSequences(Object stops, String key) {
+        if (!(stops instanceof List)
+                || ((List<?>) stops).stream().anyMatch(value -> !(value instanceof String))) {
+            throw new IllegalArgumentException(key + ": expected a list of strings");
+        }
+    }
+
     static void validateAdditionalKwargs(Map<?, ?> kwargs) {
         for (Object key : kwargs.keySet()) {
             if (!(key instanceof String)) {
                 throw new IllegalArgumentException("additional_kwargs: expected string keys");
             }
-            // Raw SDK body properties override typed fields, including the model used for
-            // capability checks.
-            if (MODEL.getKey().equals(key) || MAX_TOKENS.getKey().equals(key)) {
+            if (RESERVED_BODY_KEYS.contains(key)) {
+                throw new IllegalArgumentException("Unsupported additional_kwargs key: " + key);
+            }
+        }
+        if (kwargs.containsKey(EFFORT.getKey())) {
+            Object effort = kwargs.get(EFFORT.getKey());
+            if (!(effort instanceof String) || !EFFORT_LEVELS.contains(effort)) {
                 throw new IllegalArgumentException(
-                        "Set " + key + " at the top level, outside additional_kwargs.");
+                        "additional_kwargs.effort: expected a supported effort level");
             }
         }
-        Object temperature = kwargs.get(TEMPERATURE.getKey());
-        if (temperature instanceof Number) {
-            try {
-                TEMPERATURE.validate(((Number) temperature).doubleValue());
-            } catch (IllegalArgumentException e) {
-                throw new IllegalArgumentException("additional_kwargs." + e.getMessage(), e);
-            }
+        if (kwargs.containsKey(STOP_SEQUENCES.getKey())) {
+            validateStopSequences(
+                    kwargs.get(STOP_SEQUENCES.getKey()), "additional_kwargs.stop_sequences");
         }
+        outputConfig(kwargs);
+    }
+
+    @SuppressWarnings("unchecked")
+    static Map<String, Object> outputConfig(Map<?, ?> kwargs) {
+        if (!kwargs.containsKey("output_config")) {
+            return Map.of();
+        }
+        Object config = kwargs.get("output_config");
+        if (!(config instanceof Map)
+                || ((Map<?, ?>) config)
+                        .keySet().stream().anyMatch(key -> !(key instanceof String))) {
+            throw new IllegalArgumentException(
+                    "additional_kwargs.output_config: expected a map with string keys");
+        }
+        return (Map<String, Object>) config;
     }
 }

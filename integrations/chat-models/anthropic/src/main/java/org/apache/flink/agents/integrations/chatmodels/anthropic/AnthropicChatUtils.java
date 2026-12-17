@@ -295,18 +295,14 @@ final class AnthropicChatUtils {
                 "Unsupported Anthropic reasoning type: " + metadata.get(BLOCK_TYPE));
     }
 
-    /** Converts native content and restores any JSON prefill applied to the request. */
-    static ChatResult convertResponse(Message response, String model, boolean jsonPrefillApplied) {
+    static ChatResult convertResponse(Message response, String model) {
         if (response.content().isEmpty()) {
             throw new IllegalStateException("Anthropic response did not contain any content.");
         }
         List<org.apache.flink.agents.api.chat.messages.ContentBlock> blocks = new ArrayList<>();
-        boolean prefix = jsonPrefillApplied;
         for (ContentBlock block : response.content()) {
             if (block.isText()) {
-                String text = (prefix ? "{" : "") + block.asText().text();
-                prefix = false;
-                blocks.add(new TextBlock(text));
+                blocks.add(new TextBlock(block.asText().text()));
             } else if (block.isToolUse()) {
                 blocks.add(
                         new ToolCallBlock(
@@ -339,9 +335,6 @@ final class AnthropicChatUtils {
                 throw new IllegalArgumentException("Unsupported Anthropic response content");
             }
         }
-        if (prefix) {
-            blocks.add(0, new TextBlock("{"));
-        }
         if (blocks.stream().allMatch(block -> block instanceof TextBlock)) {
             String text =
                     blocks.stream()
@@ -365,12 +358,6 @@ final class AnthropicChatUtils {
 
     /**
      * Extracts JSON content from a string that may contain markdown code blocks.
-     *
-     * <p>Claude often wraps JSON responses in markdown code blocks like {@code ```json ... ```},
-     * especially on a response no JSON prefill was applied to, since an assistant turn already
-     * opened with {@code "{"} cannot be continued into a fence. This method extracts the JSON
-     * content from such responses. If no code block is found, the original content is returned
-     * unchanged.
      *
      * @param content The response content that may contain markdown-wrapped JSON
      * @return The extracted JSON string, or the original content if no code block is found
@@ -447,10 +434,16 @@ final class AnthropicChatUtils {
             Tool.InputSchema.Builder builder = Tool.InputSchema.builder();
             root.fields()
                     .forEachRemaining(
-                            entry ->
-                                    builder.putAdditionalProperty(
-                                            entry.getKey(),
-                                            JsonValue.fromJsonNode(entry.getValue())));
+                            entry -> {
+                                JsonValue value = JsonValue.fromJsonNode(entry.getValue());
+                                // The SDK writes a default type. Adding a raw type would serialize
+                                // it twice.
+                                if ("type".equals(entry.getKey())) {
+                                    builder.type(value);
+                                } else {
+                                    builder.putAdditionalProperty(entry.getKey(), value);
+                                }
+                            });
 
             return builder.build();
         } catch (JsonProcessingException e) {

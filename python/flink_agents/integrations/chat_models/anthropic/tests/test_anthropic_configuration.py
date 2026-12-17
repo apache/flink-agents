@@ -16,13 +16,16 @@
 # limitations under the License.
 #################################################################################
 import json
+from copy import deepcopy
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from threading import Thread
 from unittest.mock import MagicMock
 
 import pytest
+from pydantic import BaseModel
 
+from flink_agents.api.agents.types import OutputSchema
 from flink_agents.api.chat_message import ChatMessage
 from flink_agents.api.resource import ResourceType
 from flink_agents.api.resource_context import ResourceContext
@@ -31,6 +34,8 @@ from flink_agents.integrations.chat_models.anthropic.anthropic_chat_model import
     AnthropicChatModelConnection,
     AnthropicChatModelSetup,
 )
+from flink_agents.plan.function import PythonFunction
+from flink_agents.plan.tools.function_tool import FunctionTool
 
 
 @pytest.mark.parametrize(
@@ -39,6 +44,8 @@ from flink_agents.integrations.chat_models.anthropic.anthropic_chat_model import
         ("api_key", None),
         ("api_key", "  "),
         ("api_key", 42),
+        ("base_url", "  "),
+        ("base_url", 42),
         ("max_retries", None),
         ("max_retries", -1),
         ("max_retries", 1.5),
@@ -70,8 +77,7 @@ def test_setup_defaults_survive_round_trip(options):
     assert restored.model_kwargs == {
         "model": "claude-sonnet-4-6",
         "max_tokens": 1024,
-        "temperature": 0.1,
-        "json_prefill": False,
+        "strict_tools": False,
     }
 
 
@@ -86,13 +92,16 @@ def test_setup_defaults_survive_round_trip(options):
         ("max_tokens", 1.5),
         ("max_tokens", True),
         ("max_tokens", 2**63),
-        ("temperature", None),
-        ("temperature", -0.1),
-        ("temperature", 1.1),
-        ("temperature", float("nan")),
-        ("temperature", False),
-        ("json_prefill", None),
-        ("json_prefill", "yes"),
+        ("effort", "unlimited"),
+        ("effort", 1),
+        ("stop_sequences", "end"),
+        ("stop_sequences", [1]),
+        ("strict_tools", None),
+        ("strict_tools", "yes"),
+        ("additional_kwargs", None),
+        ("additional_kwargs", "foo"),
+        ("additional_kwargs", {1: "foo"}),
+        ("json_prefill", True),
     ],
 )
 def test_invalid_setup_and_overrides_fail_before_the_request(key, value):
@@ -114,8 +123,8 @@ def test_invalid_setup_and_overrides_fail_before_the_request(key, value):
         ("model", {"extra_body": {"model": "claude-opus-4-7"}}),
         ("max_tokens", {"extra_body": {"max_tokens": 0}}),
         ("json_prefill", {"extra_body": {"json_prefill": True}}),
-        ("temperature", {"extra_body": {"temperature": 1.1}}),
-        ("temperature", {"temperature": None, "extra_body": {"temperature": 0.5}}),
+        ("output_config", {"output_config": "invalid"}),
+        ("output_config", {"extra_body": {"output_config": {0: "invalid"}}}),
     ],
 )
 def test_rejects_invalid_request_options(key, options):
@@ -126,9 +135,60 @@ def test_rejects_invalid_request_options(key, options):
     connection.client.messages.create.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"effort": "unknown"},
+        {"effort": None},
+        {"stop_sequences": [1]},
+        {"stop_sequences": None},
+        {"output_config": "invalid"},
+        {"output_config": {1: "invalid"}},
+        {"model": "test"},
+        {"max_tokens": 10},
+        {"messages": []},
+        {"system": "override"},
+        {"tools": []},
+        {"strict_tools": True},
+        {"json_prefill": False},
+    ],
+)
+def test_rejects_invalid_additional_kwargs(extra):
+    key = next(iter(extra))
+    with pytest.raises(ValueError, match=key):
+        AnthropicChatModelSetup("server", additional_kwargs=extra)
+    with pytest.raises(ValueError, match=key):
+        AnthropicChatModelConnection("test-key").chat(
+            [ChatMessage.user("hi")], additional_kwargs=extra
+        )
+
+
+def test_temperature_is_no_longer_a_setup_option():
+    with pytest.raises(ValueError, match="temperature"):
+        AnthropicChatModelSetup("server", temperature=0.1)
+
+
+def test_setup_copies_nested_arguments_and_stop_sequences():
+    stops = ["end"]
+    extras = {"output_config": {"effort": "low"}, "thinking": {"type": "adaptive"}}
+    setup = AnthropicChatModelSetup(
+        "server", additional_kwargs=extras, stop_sequences=stops
+    )
+    stops.clear()
+    extras["output_config"].clear()
+    params = setup.model_kwargs
+    params["stop_sequences"].append("changed")
+    params["additional_kwargs"]["thinking"].clear()
+    assert setup.model_kwargs["stop_sequences"] == ["end"]
+    assert setup.model_kwargs["additional_kwargs"] == {
+        "output_config": {"effort": "low"},
+        "thinking": {"type": "adaptive"},
+    }
+
+
 @pytest.fixture
-def requests_sent(monkeypatch):
-    """Record the real SDK's request headers and JSON without contacting Anthropic."""
+def endpoint(monkeypatch):
+    """Record the SDK requests on a loopback HTTP server."""
     sent = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -145,29 +205,36 @@ def requests_sent(monkeypatch):
             )
 
     with HTTPServer(("127.0.0.1", 0), Handler) as server:
-        monkeypatch.setenv(
-            "ANTHROPIC_BASE_URL", f"http://127.0.0.1:{server.server_port}"
-        )
+        monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:1")
         monkeypatch.setenv("NO_PROXY", "127.0.0.1")
         thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05})
         thread.start()
         try:
-            yield sent
+            yield f"http://127.0.0.1:{server.server_port}", sent
         finally:
             server.shutdown()
             thread.join()
 
 
-def test_yaml_options_and_per_call_overrides_reach_the_sdk(
-    tmp_path: Path, requests_sent
-):
+class _Answer(BaseModel):
+    verdict: str
+
+
+def _add(a: int) -> int:
+    """Add one to a number."""
+    return a + 1
+
+
+def test_yaml_options_and_per_call_overrides_reach_the_sdk(tmp_path: Path, endpoint):
+    url, sent = endpoint
     source = tmp_path / "anthropic.yaml"
     source.write_text(
-        """\
+        f"""\
 chat_model_connections:
   - name: server
     clazz: anthropic
     api_key: test-key
+    base_url: {url}
     max_retries: 0
     timeout: 1.5
 chat_model_setups:
@@ -176,8 +243,17 @@ chat_model_setups:
     connection: server
     model: claude-sonnet-4-5
     max_tokens: "256"
-    temperature: 0
-    json_prefill: true
+    strict_tools: true
+    effort: high
+    stop_sequences: [END]
+    additional_kwargs:
+      thinking:
+        type: adaptive
+      cache_control:
+        type: ephemeral
+      stop_sequences: [legacy]
+      output_config:
+        effort: low
 """
     )
     _, resources, _ = build_agents(source)
@@ -189,56 +265,109 @@ chat_model_setups:
     setup = chat.clazz(resource_context=context, **chat.arguments)
 
     messages = [ChatMessage.user("hi")]
+    tools = [FunctionTool(func=PythonFunction.from_callable(_add))]
+    schema = OutputSchema(output_schema=_Answer)
     setup.open()
     try:
         assert connection.client.max_retries == 0
         assert connection.client.timeout == 1.5
-        setup.chat(messages, model="claude-sonnet-4-6", max_tokens=1, temperature=1)
-        setup.chat(messages)
+        setup.chat(
+            messages,
+            tools=tools,
+            model="claude-sonnet-4-6",
+            max_tokens=1,
+            strict_tools=False,
+            effort="xhigh",
+            stop_sequences=[],
+            thinking={"type": "disabled"},
+        )
+        setup.chat(messages, tools=tools, output_schema=schema)
     finally:
         connection.close()
 
-    (first_headers, first), (second_headers, second) = requests_sent
-    assert first_headers["anthropic-version"] == "2023-06-01"
-    assert second_headers["anthropic-version"] == "2023-06-01"
+    (_, first), (_, second) = sent
     assert first["model"] == "claude-sonnet-4-6"
     assert first["max_tokens"] == 1
-    assert first["temperature"] == 1
-    assert len(first["messages"]) == 1
+    assert first["stop_sequences"] == []
+    assert first["thinking"] == {"type": "disabled"}
+    assert first["output_config"] == {"effort": "xhigh"}
+    assert "strict" not in first["tools"][0]
     assert second["model"] == "claude-sonnet-4-5"
     assert second["max_tokens"] == 256
-    assert second["temperature"] == 0
-    assert second["messages"][-1] == {"role": "assistant", "content": "{"}
-    assert "json_prefill" not in second
+    assert second["stop_sequences"] == ["END"]
+    assert second["tools"][0]["strict"] is True
+    assert second["thinking"] == {"type": "adaptive"}
+    assert second["cache_control"] == {"type": "ephemeral"}
+    assert second["output_config"]["effort"] == "high"
+    assert "verdict" in second["output_config"]["format"]["schema"]["properties"]
+    assert not {"strict_tools", "effort", "additional_kwargs"} & second.keys()
 
 
-def test_sampling_respects_model_version_and_caller_options(requests_sent):
+def test_passthrough_and_generated_format_share_output_config(endpoint):
+    url, sent = endpoint
+    connection = AnthropicChatModelConnection("test-key", base_url=url, max_retries=0)
+    extras = {
+        "effort": "high",
+        "output_config": {"effort": "low", "custom_option": "keep"},
+        "stop_sequences": ["END"],
+    }
+    before = deepcopy(extras)
+    try:
+        connection.chat(
+            [ChatMessage.user("hi")],
+            model="claude-sonnet-4-6",
+            max_tokens=32,
+            additional_kwargs=extras,
+            output_schema=OutputSchema(output_schema=_Answer),
+        )
+    finally:
+        connection.close()
+    _, body = sent[0]
+    assert body["stop_sequences"] == ["END"]
+    config = body["output_config"]
+    assert config["effort"] == "high"
+    assert config["custom_option"] == "keep"
+    assert config["format"]["type"] == "json_schema"
+    assert "verdict" in config["format"]["schema"]["properties"]
+    assert extras == before
+
+
+def test_sdk_defaults_and_explicit_legacy_sampling(endpoint, monkeypatch):
+    url, sent = endpoint
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", url)
     connection = AnthropicChatModelConnection("test-key", max_retries=0)
     context = MagicMock(spec=ResourceContext)
     context.get_resource.return_value = connection
     setup = AnthropicChatModelSetup("server", resource_context=context)
     setup.open()
     messages = [ChatMessage.user("hi")]
-    body = {"temperature": 0.5, "top_k": 3, "stop_sequences": ["end"]}
-    headers = {"Anthropic-Version": "2026-10-21", "X-Test": "hello"}
+    connection_version = connection.client.default_headers["anthropic-version"]
+    extras = {"temperature": 0.5, "top_k": 3}
+    headers = {"Anthropic-Version": "2023-06-01"}
     try:
         setup.chat(messages)
-        setup.chat(messages, extra_body=body, top_p=0.8)
-        setup.chat(messages, extra_body=body, top_p=0.8, extra_headers=headers)
-        setup.chat(messages, extra_body=body, top_p=0.8, model="claude-opus-4-7")
+        setup.chat(messages, additional_kwargs=extras, top_p=0.8, extra_headers=headers)
     finally:
         connection.close()
 
-    (defaults, first), (_, second), (explicit, third), (_, fourth) = requests_sent
-    assert defaults["anthropic-version"] == "2023-06-01"
-    assert first["temperature"] == 0.1
+    (defaults, first), (explicit, second) = sent
+    assert defaults["anthropic-version"] == connection_version
+    assert (
+        not {
+            "temperature",
+            "top_p",
+            "top_k",
+            "stop_sequences",
+            "effort",
+            "output_config",
+            "json_prefill",
+        }
+        & first.keys()
+    )
+    assert len(first["messages"]) == 1
+    assert explicit.get_all("anthropic-version") == ["2023-06-01"]
     assert second["temperature"] == 0.5
     assert second["top_k"] == 3
     assert second["top_p"] == 0.8
-    assert explicit.get_all("anthropic-version") == ["2026-10-21"]
-    assert explicit["X-Test"] == "hello"
-    for request in (third, fourth):
-        assert request["stop_sequences"] == ["end"]
-        assert not {"temperature", "top_k", "top_p"} & request.keys()
-    assert body == {"temperature": 0.5, "top_k": 3, "stop_sequences": ["end"]}
-    assert headers == {"Anthropic-Version": "2026-10-21", "X-Test": "hello"}
+    assert extras == {"temperature": 0.5, "top_k": 3}
+    assert headers == {"Anthropic-Version": "2023-06-01"}

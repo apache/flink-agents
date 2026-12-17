@@ -36,6 +36,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
@@ -61,24 +62,24 @@ class AnthropicChatModelSetupTest {
                 new AnthropicChatModelSetup(base().build(), NOOP).getParameters();
 
         assertThat(params).containsEntry("model", "claude-sonnet-4-6");
-        assertThat(params).containsEntry("temperature", 0.1d);
-        assertThat(params).containsEntry("max_tokens", 1024L);
-        assertThat(params).containsEntry("strict_tools", false);
-        // json_prefill is opt-in: it steers the model with a technique several models reject
-        // outright, so a setup that does not ask for it must not send it.
-        assertThat(params).containsEntry("json_prefill", false);
+        assertThat(params)
+                .containsEntry("max_tokens", 1024L)
+                .containsEntry("strict_tools", false)
+                .doesNotContainKeys(
+                        "temperature",
+                        "json_prefill",
+                        "effort",
+                        "stop_sequences",
+                        "additional_kwargs");
     }
 
-    @Test
-    @DisplayName("getParameters honors an explicit json_prefill")
-    void testGetParametersHonorsExplicitJsonPrefill() {
-        // Pins that the argument is read rather than the default being emitted unconditionally.
-        Map<String, Object> params =
-                new AnthropicChatModelSetup(
-                                base().addInitialArgument("json_prefill", true).build(), NOOP)
-                        .getParameters();
-
-        assertThat(params).containsEntry("json_prefill", true);
+    @ParameterizedTest
+    @ValueSource(strings = {"temperature", "json_prefill", "max_retries"})
+    void rejectsUnknownSetupOptions(String key) {
+        ResourceDescriptor input = base().addInitialArgument(key, 1).build();
+        assertThatThrownBy(() -> new AnthropicChatModelSetup(input, NOOP))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Unknown resource parameter: " + key);
     }
 
     @ParameterizedTest
@@ -107,19 +108,22 @@ class AnthropicChatModelSetupTest {
                 Arguments.of("max_tokens", 1.75),
                 Arguments.of("max_tokens", 0),
                 Arguments.of("max_tokens", "9223372036854775808"),
-                Arguments.of("temperature", null),
-                Arguments.of("temperature", Double.NaN),
-                Arguments.of("temperature", -0.1),
-                Arguments.of("temperature", 1.1),
+                Arguments.of("effort", "maximum"),
+                Arguments.of("effort", 1),
+                Arguments.of("stop_sequences", "END"),
+                Arguments.of("stop_sequences", List.of("END", 1)),
                 Arguments.of("strict_tools", null),
                 Arguments.of("strict_tools", "sometimes"),
-                Arguments.of("json_prefill", null),
-                Arguments.of("json_prefill", "sometimes"),
                 Arguments.of("additional_kwargs", null),
                 Arguments.of("additional_kwargs", "top_p"),
                 Arguments.of("additional_kwargs", Map.of(42, "value")),
                 Arguments.of("additional_kwargs", Map.of("max_tokens", -2)),
-                Arguments.of("additional_kwargs", Map.of("temperature", 1.1)),
+                Arguments.of("additional_kwargs", Map.of("effort", "maximum")),
+                Arguments.of("additional_kwargs", Map.of("stop_sequences", List.of(1))),
+                Arguments.of("additional_kwargs", Map.of("output_config", 1)),
+                Arguments.of("additional_kwargs", Map.of("output_config", Map.of(1, "high"))),
+                Arguments.of("additional_kwargs", Map.of("messages", List.of())),
+                Arguments.of("additional_kwargs", Map.of("json_prefill", true)),
                 Arguments.of("additional_kwargs", Map.of("model", "shadow")));
     }
 
@@ -163,11 +167,6 @@ class AnthropicChatModelSetupTest {
     }
 
     @Test
-    void rejectsConnectionOptionsOnSetup() {
-        rejectsInvalidSetupOptions("max_retries", 2);
-    }
-
-    @Test
     void yamlOptionsReachTheSdk() throws Exception {
         String yaml =
                 String.join(
@@ -177,11 +176,11 @@ class AnthropicChatModelSetupTest {
                         "type: java",
                         "connection: conn",
                         "max_tokens: 2147483648",
-                        "temperature: 0",
-                        "json_prefill: true",
+                        "effort: high",
+                        "stop_sequences: [END]",
                         "strict_tools: true",
                         "additional_kwargs:",
-                        "  stop_sequences: [END]");
+                        "  cache_control: {type: ephemeral}");
         DescriptorSpec spec =
                 new ObjectMapper(new YAMLFactory()).readValue(yaml, DescriptorSpec.class);
         ResourceDescriptor input = YamlLoader.buildDescriptor(spec, ResourceType.CHAT_MODEL);
@@ -191,20 +190,41 @@ class AnthropicChatModelSetupTest {
         try {
             MessageCreateParams params =
                     connection.buildRequest(
-                                    List.of(ChatMessage.user("hi")),
-                                    null,
-                                    setup.getParameters(),
-                                    null)
-                            .params;
+                            List.of(ChatMessage.user("hi")), null, setup.getParameters(), null);
             assertThat(params.maxTokens()).isEqualTo(2147483648L);
-            assertThat(params.temperature()).hasValue(0.0);
+            assertThat(params.outputConfig().orElseThrow()._additionalProperties())
+                    .containsKey("effort");
+            assertThat(params._additionalBodyProperties()).containsKey("cache_control");
             assertThat(params.stopSequences().orElseThrow()).containsExactly("END");
             assertThat(setup.getParameters())
-                    .containsEntry("json_prefill", true)
+                    .containsEntry("effort", "high")
                     .containsEntry("strict_tools", true);
         } finally {
             connection.close();
         }
+    }
+
+    @Test
+    void setupIsolatesListsAndNestedProviderOptionsAcrossRequests() {
+        List<String> stops = new ArrayList<>(List.of("END"));
+        Map<String, Object> output = new HashMap<>(Map.of("effort", "medium"));
+        AnthropicChatModelSetup setup =
+                new AnthropicChatModelSetup(
+                        base().addInitialArgument("stop_sequences", stops)
+                                .addInitialArgument(
+                                        "additional_kwargs", Map.of("output_config", output))
+                                .build(),
+                        NOOP);
+        stops.clear();
+        output.clear();
+        Map<String, Object> first = setup.getParameters();
+        ((List<?>) first.get("stop_sequences")).clear();
+        Map<?, ?> extra = (Map<?, ?>) first.get("additional_kwargs");
+        ((Map<?, ?>) extra.get("output_config")).clear();
+        assertThat(setup.getParameters())
+                .containsEntry("stop_sequences", List.of("END"))
+                .containsEntry(
+                        "additional_kwargs", Map.of("output_config", Map.of("effort", "medium")));
     }
 
     @Test

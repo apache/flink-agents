@@ -27,16 +27,16 @@ import java.util.List;
 import java.util.Map;
 
 import static org.apache.flink.agents.integrations.chatmodels.anthropic.AnthropicSetupConfiguration.ADDITIONAL_KWARGS;
-import static org.apache.flink.agents.integrations.chatmodels.anthropic.AnthropicSetupConfiguration.JSON_PREFILL;
+import static org.apache.flink.agents.integrations.chatmodels.anthropic.AnthropicSetupConfiguration.EFFORT;
 import static org.apache.flink.agents.integrations.chatmodels.anthropic.AnthropicSetupConfiguration.MAX_TOKENS;
 import static org.apache.flink.agents.integrations.chatmodels.anthropic.AnthropicSetupConfiguration.MODEL;
+import static org.apache.flink.agents.integrations.chatmodels.anthropic.AnthropicSetupConfiguration.STOP_SEQUENCES;
 import static org.apache.flink.agents.integrations.chatmodels.anthropic.AnthropicSetupConfiguration.STRICT_TOOLS;
-import static org.apache.flink.agents.integrations.chatmodels.anthropic.AnthropicSetupConfiguration.TEMPERATURE;
 
 /**
  * Chat model setup for the Anthropic Messages API.
  *
- * <p>Responsible for providing per-chat configuration such as model, temperature, max_tokens, tool
+ * <p>Responsible for providing per-chat configuration such as model, effort, max_tokens, tool
  * bindings, and additional Anthropic parameters. The setup delegates execution to {@link
  * AnthropicChatModelConnection}.
  *
@@ -52,13 +52,11 @@ import static org.apache.flink.agents.integrations.chatmodels.anthropic.Anthropi
  *     return ResourceDescriptor.Builder.newBuilder(AnthropicChatModelSetup.class.getName())
  *             .addInitialArgument("connection", "myAnthropicConnection")
  *             .addInitialArgument("model", "claude-sonnet-4-6")
- *             .addInitialArgument("temperature", 0.3d)
+ *             .addInitialArgument("effort", "high")
  *             .addInitialArgument("max_tokens", 2048)
  *             .addInitialArgument("strict_tools", true)
  *             .addInitialArgument("tools", List.of("convertTemperature", "calculateBMI"))
- *             .addInitialArgument(
- *                     "additional_kwargs",
- *                     Map.of("top_k", 40, "top_p", 0.9))
+ *             .addInitialArgument("stop_sequences", List.of("END"))
  *             .build();
  *   }
  * }
@@ -66,9 +64,9 @@ import static org.apache.flink.agents.integrations.chatmodels.anthropic.Anthropi
  */
 public class AnthropicChatModelSetup extends BaseChatModelSetup {
 
-    private final Double temperature;
+    private final String effort;
     private final Long maxTokens;
-    private final Boolean jsonPrefill;
+    private final List<String> stopSequences;
     private final Boolean strictTools;
     private final Map<String, Object> additionalArguments;
 
@@ -88,29 +86,44 @@ public class AnthropicChatModelSetup extends BaseChatModelSetup {
             AnthropicSetupConfiguration configuration) {
         super(descriptor, resourceContext, configuration);
         this.model = configuration.get(MODEL);
-        this.temperature = configuration.get(TEMPERATURE);
+        this.effort = configuration.get(EFFORT);
         this.maxTokens = configuration.get(MAX_TOKENS);
-        this.jsonPrefill = configuration.get(JSON_PREFILL);
+        List<String> stops = configuration.get(STOP_SEQUENCES);
+        this.stopSequences = stops == null ? null : List.copyOf(stops);
         this.strictTools = configuration.get(STRICT_TOOLS);
         this.additionalArguments = copyArguments(configuration.get(ADDITIONAL_KWARGS));
     }
 
-    private static Map<String, Object> copyArguments(Map<String, Object> arguments) {
-        Map<String, Object> copy = new HashMap<>(arguments);
-        Object stops = arguments.get("stop_sequences");
-        if (stops instanceof List) {
-            copy.put("stop_sequences", new ArrayList<>((List<?>) stops));
-        }
+    // Descriptors and each getParameters() result can be mutated independently.
+    private static <K> Map<K, Object> copyArguments(Map<K, ?> arguments) {
+        Map<K, Object> copy = new HashMap<>();
+        arguments.forEach((key, value) -> copy.put(key, copyValue(value)));
         return copy;
+    }
+
+    private static Object copyValue(Object value) {
+        if (value instanceof Map) {
+            return copyArguments((Map<?, ?>) value);
+        }
+        if (value instanceof List) {
+            List<Object> copy = new ArrayList<>();
+            ((List<?>) value).forEach(item -> copy.add(copyValue(item)));
+            return copy;
+        }
+        return value;
     }
 
     @Override
     public Map<String, Object> getParameters() {
         Map<String, Object> parameters = new HashMap<>();
         parameters.put(MODEL.getKey(), model);
-        parameters.put(TEMPERATURE.getKey(), temperature);
         parameters.put(MAX_TOKENS.getKey(), maxTokens);
-        parameters.put(JSON_PREFILL.getKey(), jsonPrefill);
+        if (effort != null) {
+            parameters.put(EFFORT.getKey(), effort);
+        }
+        if (stopSequences != null) {
+            parameters.put(STOP_SEQUENCES.getKey(), new ArrayList<>(stopSequences));
+        }
         parameters.put(STRICT_TOOLS.getKey(), strictTools);
         if (!additionalArguments.isEmpty()) {
             parameters.put(ADDITIONAL_KWARGS.getKey(), copyArguments(additionalArguments));

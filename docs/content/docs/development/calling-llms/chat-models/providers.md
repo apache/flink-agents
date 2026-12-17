@@ -431,6 +431,7 @@ Anthropic provides cloud-based chat models featuring the Claude family, known fo
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `api_key` | str | Required | Non-blank Anthropic API key |
+| `base_url` | str | SDK default | Optional non-blank endpoint for this connection, for example a proxy URL. |
 | `max_retries` | int | `3` | SDK retries after the first attempt. Set to `0` to disable SDK retries. |
 | `timeout` | float | `60.0` | Non-negative timeout in seconds. Set to `0` to disable timeouts. |
 
@@ -441,6 +442,7 @@ Anthropic provides cloud-based chat models featuring the Claude family, known fo
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `api_key` | String | Required | Non-blank Anthropic API key |
+| `base_url` | String | SDK default | Optional non-blank endpoint for this connection, for example a proxy URL. |
 | `timeout` | Duration / String / Number | SDK default | Request timeout in [duration format]({{< ref "docs/operations/configuration#duration-values" >}}). Unitless integers are milliseconds. Use `0` to disable timeouts. |
 | `max_retries` | int | `2` | SDK retries after the first attempt. Set to `0` to disable SDK retries. |
 
@@ -466,8 +468,10 @@ Java accepts timeouts up to `2147483647 ms` and rounds a positive fractional mil
 | `connection` | str | Required | Name of the Anthropic connection resource |
 | `model` | str | `"claude-sonnet-4-6"` | Non-blank model name. Omit or set to null to use the default. |
 | `max_tokens` | int | `1024` | Maximum output tokens. Use a positive 64-bit integer. |
-| `temperature` | float | `0.1` | Finite sampling temperature from 0.0 to 1.0 on supported models. |
-| `json_prefill` | bool | `False` | Prefill assistant response with "{" to enforce JSON output (applies only on models that accept assistant-message prefilling; disabled when tools are used, or when the request carries an `output_config`) |
+| `effort` | str | Model default | [Reasoning effort](https://platform.claude.com/docs/en/build-with-claude/effort). Choose `low`, `medium`, `high`, `xhigh` or `max` where supported by the model. |
+| `stop_sequences` | list[str] | Omitted | Stop generating when the model emits one of these strings. |
+| `strict_tools` | bool | `False` | Set `strict` on each tool to enforce its input schema. |
+| `additional_kwargs` | dict | `{}` | Extra Messages API body fields, such as `thinking` or `cache_control`. |
 
 {{< /tab >}}
 
@@ -478,26 +482,36 @@ Java accepts timeouts up to `2147483647 ms` and rounds a positive fractional mil
 | `connection` | String | Required | Name of the Anthropic connection resource |
 | `model` | String | `"claude-sonnet-4-6"` | Non-blank model name. Omit or set to null to use the default. |
 | `max_tokens` | long | `1024` | Maximum output tokens. Use a positive 64-bit integer. |
-| `temperature` | double | `0.1` | Finite sampling temperature from 0.0 to 1.0 on supported models. |
-| `json_prefill` | boolean | `false` | Prefill assistant response with "{" to enforce JSON output (applies only on models that accept assistant-message prefilling; disabled when tools are used, or when the request carries an `output_config`) |
-| `strict_tools` | boolean | `false` | Enable strict mode for tool calling schemas |
-| `additional_kwargs` | Map<String, Object> | `{}` | Additional API parameters such as `top_k`, `top_p` and `stop_sequences`. A numeric `temperature` here overrides the top-level value. An explicit `output_config` takes precedence over one derived from an output schema. |
+| `effort` | String | Model default | [Reasoning effort](https://platform.claude.com/docs/en/build-with-claude/effort). Choose `low`, `medium`, `high`, `xhigh` or `max` where supported by the model. |
+| `stop_sequences` | List&lt;String&gt; | Omitted | Stop generating when the model emits one of these strings. |
+| `strict_tools` | boolean | `false` | Set `strict` on each tool to enforce its input schema. |
+| `additional_kwargs` | Map&lt;String, Object&gt; | `{}` | Extra Messages API body fields, such as `thinking` or `cache_control`. |
 
 {{< /tab >}}
 
 {{< /tabs >}}
 
-**Upgrading an existing descriptor.** Unknown initialization options now fail when the resource is created.
-Move `model` from the connection to the setup if you previously set it on the connection.
-Pass `model` and `max_tokens` at the top level of the setup or chat call. Supplying either in Java's
-`additional_kwargs` or Python's per-call `extra_body` raises an error.
-In Python, pass numbers and booleans as typed values when overriding setup options in `chat()`.
-A caller-supplied `output_config` in `extra_body` also suppresses JSON prefill and automatic schema generation.
+**Combining options.** When you supply an output schema and `effort="high"`, the request carries
+both `output_config.effort` and the generated `output_config.format`. Supplying your own
+`output_config.format` prevents the framework from generating a format.
+A dedicated `effort` or `stop_sequences` value takes precedence over the same key in `additional_kwargs`.
+For effort, both take precedence over `additional_kwargs.output_config.effort`.
 
-**Sampling.** Both clients omit `temperature`, `top_p` and `top_k` on Claude 4.7 and later.
-For models that support sampling, Python sends these fields using API version `2023-06-01`, matching the Java SDK.
-If you explicitly select the [`2026-10-21` API](https://platform.claude.com/docs/en/api/migration-2026-10-21#sampling-parameters-are-removed)
-in Python's `extra_headers`, the client keeps that version and omits all three fields even on older models.
+When `strict_tools` is enabled, use [compatible tool schemas](https://platform.claude.com/docs/en/build-with-claude/structured-outputs#json-schema-limitations)
+with `additionalProperties: false` on each object. The connector preserves the tool's input schema.
+
+**Upgrading an existing descriptor**
+
+- Remove `temperature` and `json_prefill` from the setup. In Python, also remove any fourth positional
+  argument to `AnthropicChatModelSetup`. Use an [output schema]({{< ref "docs/development/calling-llms/structured-output" >}})
+  for structured responses. The connector no longer adds an opening brace to requests or responses.
+- No sampling fields are sent by default. For a model and API version that still accept them, pass
+  `temperature`, `top_p` or `top_k` in `additional_kwargs`. The connector leaves version selection to the SDK.
+  The [2026-10-21 API](https://platform.claude.com/docs/en/api/migration-2026-10-21#sampling-parameters-are-removed)
+  rejects these fields.
+- Unknown initialization options now fail when the resource is created. Move any connection-level `model`
+  to the setup. Keep `model`, `max_tokens` and `strict_tools` at the top level. Extra body fields cannot
+  replace the messages, system prompt or tools assembled for the request.
 
 #### Usage Example
 
@@ -525,7 +539,8 @@ class MyAgent(Agent):
             connection="anthropic_connection",
             model="claude-sonnet-4-6",
             max_tokens=2048,
-            temperature=0.7
+            effort="high",
+            stop_sequences=["END"]
         )
 
     ...
@@ -549,7 +564,8 @@ public class MyAgent extends Agent {
         return ResourceDescriptor.Builder.newBuilder(ResourceName.ChatModel.ANTHROPIC_SETUP)
                 .addInitialArgument("connection", "anthropicConnection")
                 .addInitialArgument("model", "claude-sonnet-4-6")
-                .addInitialArgument("temperature", 0.7d)
+                .addInitialArgument("effort", "high")
+                .addInitialArgument("stop_sequences", List.of("END"))
                 .addInitialArgument("max_tokens", 2048)
                 .build();
     }
