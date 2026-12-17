@@ -93,6 +93,12 @@ def response_data():
     }
 
 
+def _open_connection(**options: Any) -> TypeSafeDecisionModelConnection:
+    connection = TypeSafeDecisionModelConnection(**{"api_key": "test-key", **options})
+    connection.open()
+    return connection
+
+
 @pytest.fixture
 def sdk_transport(monkeypatch):
     """Run the real SDK with its documented http_client injection point."""
@@ -131,7 +137,7 @@ def test_jev_sdk_request_and_typed_answers(
         return httpx2.Response(200, json=response_data)
 
     sdk_transport(handle)
-    connection = TypeSafeDecisionModelConnection(api_key="test-key", **options)
+    connection = _open_connection(**options)
     result = connection.decide(request_data, model="jev-latest")
 
     assert len(seen) == 1
@@ -201,7 +207,7 @@ def test_request_params_reach_sdk_without_changing_connection_or_later_calls(
         return httpx2.Response(200, json=response_data)
 
     clients = sdk_transport(handle)
-    connection = TypeSafeDecisionModelConnection(api_key="test-key", timeout=11)
+    connection = _open_connection(timeout=11)
     request_params = {
         "timeout": 0.25,
         "extra_headers": {"X-Request-Tag": "first-call"},
@@ -243,13 +249,13 @@ def test_request_params_cannot_replace_response_parser(sdk_transport, request_da
     seen = []
     clients = sdk_transport(lambda request: seen.append(request))
     with pytest.raises(ValueError, match="response_model"):
-        TypeSafeDecisionModelConnection(api_key="test-key").decide(
+        _open_connection().decide(
             request_data,
             model="jev-latest",
             request_params={"extra_body": {"response_model": None}},
         )
     assert not seen
-    assert not clients
+    assert len(clients) == 1
 
 
 def test_json_retry_policy_retries_selected_status_without_affecting_later_calls(
@@ -264,7 +270,7 @@ def test_json_retry_policy_retries_selected_status_without_affecting_later_calls
         return httpx2.Response(400, json={"error": "Retry this request."})
 
     clients = sdk_transport(handle)
-    connection = TypeSafeDecisionModelConnection(api_key="test-key")
+    connection = _open_connection()
     request_params = {
         "retry": {
             "max_retries": 1,
@@ -303,11 +309,11 @@ def test_retry_policy_uses_sdk_field_types_without_silent_coercion(
     seen = []
     clients = sdk_transport(lambda request: seen.append(request))
     with pytest.raises(ValidationError):
-        TypeSafeDecisionModelConnection(api_key="test-key").decide(
+        _open_connection().decide(
             request_data, model="jev-latest", request_params={"retry": retry}
         )
     assert not seen
-    assert not clients
+    assert len(clients) == 1
 
 
 @pytest.mark.parametrize(
@@ -328,7 +334,7 @@ def test_input_state_preserves_native_type(sdk_transport, value):
         )
 
     sdk_transport(handle)
-    connection = TypeSafeDecisionModelConnection(api_key="test-key")
+    connection = _open_connection()
     result = connection.decide(
         DecisionRequest(
             input=value,
@@ -357,7 +363,7 @@ def test_choice_descriptions_reach_jev_unchanged(
         return httpx2.Response(200, json=response_data)
 
     sdk_transport(handle)
-    connection = TypeSafeDecisionModelConnection(api_key="test-key")
+    connection = _open_connection()
     connection.decide(request_data, model="jev-latest")
     assert seen[0]["questions"]["department"]["criteria"] == criteria
 
@@ -391,7 +397,7 @@ def test_structured_questions_reach_jev_unchanged(
         return httpx2.Response(200, json=response_data)
 
     sdk_transport(handle)
-    connection = TypeSafeDecisionModelConnection(api_key="test-key")
+    connection = _open_connection()
     connection.decide(request_data, model="jev-latest")
 
 
@@ -421,7 +427,7 @@ def test_jev_predicate_preserves_partial_criteria_and_omits_missing_instructions
         )
 
     sdk_transport(handle)
-    connection = TypeSafeDecisionModelConnection(api_key="test-key")
+    connection = _open_connection()
     request_data = DecisionRequest(
         input="I lost my receipt.",
         questions={
@@ -490,9 +496,7 @@ def test_criteria_only_questions_preserve_supported_count_boundaries(
             "severity": ScoreQuestion(criteria=levels),
         },
     )
-    result = TypeSafeDecisionModelConnection(api_key="test-key").decide(
-        request, model="jev-latest"
-    )
+    result = _open_connection().decide(request, model="jev-latest")
 
     assert len(seen) == 1
     assert seen[0]["questions"] == {
@@ -548,9 +552,7 @@ def test_score_criteria_keep_complete_json_content_and_order(sdk_transport, crit
         },
     )
     before = request_data.model_dump()
-    result = TypeSafeDecisionModelConnection(api_key="test-key").decide(
-        request_data, model="jev-latest"
-    )
+    result = _open_connection().decide(request_data, model="jev-latest")
     assert result.answers["risk"].probabilities == {0: 0.3, 1: 0.7}
     assert result.answers["risk"].legend == dict(enumerate(criteria))
     assert list(result.answers["risk"].probabilities) == list(range(len(criteria)))
@@ -589,9 +591,7 @@ def test_score_legend_cannot_change_nested_json_types(sdk_transport):
     }
     sdk_transport(lambda request: httpx2.Response(200, json=response_data))
     with pytest.raises(ValueError, match="retain the requested score levels"):
-        TypeSafeDecisionModelConnection(api_key="test-key").decide(
-            request_data, model="jev-latest"
-        )
+        _open_connection().decide(request_data, model="jev-latest")
 
 
 @pytest.mark.parametrize(
@@ -621,12 +621,12 @@ def test_unsupported_question_content_is_rejected_by_sdk_before_network(
     with pytest.raises(
         ValidationError, match="instructions" if field == "instructions" else "criteria"
     ):
-        TypeSafeDecisionModelConnection(api_key="test-key").decide(
+        _open_connection().decide(
             DecisionRequest(input="Evidence", questions={"classification": question}),
             model="jev-latest",
         )
     assert not seen
-    assert not clients
+    assert len(clients) == 1
 
 
 @pytest.mark.parametrize("value", [None, 3, False])
@@ -637,11 +637,9 @@ def test_unsupported_input_root_fails_before_network(
     clients = sdk_transport(lambda request: seen.append(request))
     request_data = DecisionRequest(input=value, questions=request_data.questions)
     with pytest.raises(TypeError, match="input"):
-        TypeSafeDecisionModelConnection(api_key="test-key").decide(
-            request_data, model="jev-latest"
-        )
+        _open_connection().decide(request_data, model="jev-latest")
     assert not seen
-    assert not clients
+    assert len(clients) == 1
 
 
 def test_unsupported_choice_count_fails_before_network(sdk_transport):
@@ -649,12 +647,12 @@ def test_unsupported_choice_count_fails_before_network(sdk_transport):
     clients = sdk_transport(lambda request: seen.append(request))
     question = ChoiceQuestion(criteria={str(i): None for i in range(256)})
     with pytest.raises(ValueError, match="classification.*choices"):
-        TypeSafeDecisionModelConnection(api_key="test-key").decide(
+        _open_connection().decide(
             DecisionRequest(input="Evidence", questions={"classification": question}),
             model="jev-latest",
         )
     assert not seen
-    assert not clients
+    assert len(clients) == 1
 
 
 @pytest.mark.parametrize("level_count", [1, 11, 255])
@@ -688,9 +686,7 @@ def test_score_capacity_is_left_to_provider(sdk_transport, level_count):
         )
 
     sdk_transport(handle)
-    result = TypeSafeDecisionModelConnection(api_key="test-key").decide(
-        request_data, model="compatible-model"
-    )
+    result = _open_connection().decide(request_data, model="compatible-model")
     assert len(seen) == 1
     answer = result.answers["rating"]
     assert answer.score == level_count - 1
@@ -714,7 +710,7 @@ def test_provider_score_limit_error_is_propagated(sdk_transport, level_count):
 
     sdk_transport(handle)
     with pytest.raises(TypeSafeBadRequestError, match=message):
-        TypeSafeDecisionModelConnection(api_key="test-key").decide(
+        _open_connection().decide(
             DecisionRequest(
                 input="Evidence",
                 questions={
@@ -748,7 +744,7 @@ def test_bailian_endpoint_and_json_extensions(
         return httpx2.Response(200, json=response_data)
 
     sdk_transport(handle)
-    result = TypeSafeDecisionModelConnection(
+    result = _open_connection(
         api_key="dashscope-test-key",
         base_url=f"https://{host}.cn-beijing.maas.aliyuncs.com/compatible-mode/",
     ).decide(request_data, model="decision-model")
@@ -794,7 +790,7 @@ def test_bailian_images_are_call_scoped_json_extensions(
         return httpx2.Response(200, json={**response_data, "model": "decision-model"})
 
     sdk_transport(handle)
-    connection = TypeSafeDecisionModelConnection(api_key="test-key")
+    connection = _open_connection()
     params = {"extra_body": extra_body}
     before = deepcopy(params)
     first = connection.decide(
@@ -822,15 +818,13 @@ def test_question_capacity_is_left_to_provider(sdk_transport):
             200,
             json={
                 "model": body["model"],
-                "answers": {
-                    name: {"type": "noul", "noul": 0.5} for name in questions
-                },
+                "answers": {name: {"type": "noul", "noul": 0.5} for name in questions},
                 "usage": {"input_tokens": 128},
             },
         )
 
     sdk_transport(handle)
-    result = TypeSafeDecisionModelConnection(api_key="test-key").decide(
+    result = _open_connection().decide(
         DecisionRequest(input="Evidence", questions=questions), model="compatible-model"
     )
     assert set(result.answers) == set(questions)
@@ -852,9 +846,7 @@ def test_unknown_answer_type_is_not_silently_dropped(
 
     monkeypatch.setattr(typesafe_decision_model, "_result", unexpected_conversion)
     with pytest.raises(TypeSafeAPIResponseValidationError) as error:
-        TypeSafeDecisionModelConnection(api_key="test-key").decide(
-            request_data, model="jev-latest"
-        )
+        _open_connection().decide(request_data, model="jev-latest")
     assert error.value.body == response_data
     assert error.value.field_path == "answers.is_urgent"
 
@@ -884,9 +876,7 @@ def test_required_wire_fields_are_validated_by_sdk(
     del target[path[-1]]
     sdk_transport(lambda request: httpx2.Response(200, json=response_data))
     with pytest.raises(TypeSafeAPIResponseValidationError) as error:
-        TypeSafeDecisionModelConnection(api_key="test-key").decide(
-            request_data, model="jev-latest"
-        )
+        _open_connection().decide(request_data, model="jev-latest")
     assert error.value.body == response_data
     assert error.value.field_path == field_path
 
@@ -908,9 +898,7 @@ def test_score_json_indices_must_be_canonical(
     values[alias] = values[index] if collision else values.pop(index)
     sdk_transport(lambda request: httpx2.Response(200, json=response_data))
     with pytest.raises(ValueError, match="invalid score level indices") as error:
-        TypeSafeDecisionModelConnection(api_key="test-key").decide(
-            request_data, model="jev-latest"
-        )
+        _open_connection().decide(request_data, model="jev-latest")
     assert type(error.value) is ValueError
 
 
@@ -926,6 +914,8 @@ def test_client_reuse_close_and_env_credentials(
 
     clients = sdk_transport(handle)
     connection = TypeSafeDecisionModelConnection(timeout=12.0)
+    with pytest.raises(AttributeError, match="_client"):
+        connection.decide(request_data, model="jev-latest")
     assert clients == []
     connection.open()
     connection.open()
@@ -939,6 +929,7 @@ def test_client_reuse_close_and_env_credentials(
     connection.close()
     assert clients[0].is_closed
     connection.close()
+    connection.open()
     connection.decide(request_data, model="jev-latest")
     assert len(clients) == 2
 
@@ -946,7 +937,7 @@ def test_client_reuse_close_and_env_credentials(
 @pytest.mark.parametrize("model", ["", " ", None])
 def test_blank_model_is_rejected(sdk_transport, request_data, response_data, model):
     sdk_transport(lambda request: httpx2.Response(200, json=response_data))
-    connection = TypeSafeDecisionModelConnection(api_key="test-key")
+    connection = _open_connection()
     with pytest.raises(ValueError, match="model name"):
         connection.decide(request_data, model=model)
 
@@ -958,9 +949,7 @@ def test_sdk_errors_propagate(sdk_transport, request_data):
         lambda request: httpx2.Response(401, json={"detail": "Invalid API key"})
     )
     with pytest.raises(TypeSafeAuthenticationError) as error:
-        TypeSafeDecisionModelConnection(api_key="test-key").decide(
-            request_data, model="jev-latest"
-        )
+        _open_connection().decide(request_data, model="jev-latest")
     assert error.value.status == 401
     assert error.value.body == {"detail": "Invalid API key"}
 
@@ -974,9 +963,7 @@ def test_sdk_timeout_propagates(sdk_transport, request_data):
 
     sdk_transport(handle)
     with pytest.raises(TypeSafeAPITimeoutError):
-        TypeSafeDecisionModelConnection(api_key="test-key").decide(
-            request_data, model="jev-latest"
-        )
+        _open_connection().decide(request_data, model="jev-latest")
 
 
 @pytest.mark.parametrize(
@@ -1022,9 +1009,7 @@ def test_malformed_wire_fields_are_rejected_by_sdk(
     target[path[-1]] = value
     sdk_transport(lambda request: httpx2.Response(200, json=response_data))
     with pytest.raises(TypeSafeAPIResponseValidationError) as error:
-        TypeSafeDecisionModelConnection(api_key="test-key").decide(
-            request_data, model="jev-latest"
-        )
+        _open_connection().decide(request_data, model="jev-latest")
     assert error.value.body == response_data
     assert error.value.field_path.startswith(field_path)
 
@@ -1052,7 +1037,7 @@ def test_sdk_answers_are_subject_to_common_value_constraints(
         target = target[part]
     target[path[-1]] = value
     sdk_transport(lambda request: httpx2.Response(200, json=response_data))
-    connection = TypeSafeDecisionModelConnection(api_key="test-key")
+    connection = _open_connection()
     with pytest.raises(ValidationError) as error:
         connection.decide(request_data, model="jev-latest")
     assert error.value.title == model_name
@@ -1081,9 +1066,7 @@ def test_sdk_numeric_answers_preserve_provider_values(
     }
     response_data["answers"]["frustration"]["score"] = score
     sdk_transport(lambda request: httpx2.Response(200, json=response_data))
-    result = TypeSafeDecisionModelConnection(api_key="test-key").decide(
-        request_data, model="jev-latest"
-    )
+    result = _open_connection().decide(request_data, model="jev-latest")
     assert result.answers["department"].probabilities == choice_probabilities
     assert result.answers["frustration"].probabilities == dict(enumerate(probabilities))
     assert result.answers["frustration"].score == score
@@ -1117,11 +1100,7 @@ def test_score_legend_is_independent_of_request_and_provider_data(sdk_transport)
             "risk": ScoreQuestion(instructions="Assess the risk.", criteria=criteria)
         },
     )
-    answer = (
-        TypeSafeDecisionModelConnection(api_key="test-key")
-        .decide(request_data, model="jev-latest")
-        .answers["risk"]
-    )
+    answer = _open_connection().decide(request_data, model="jev-latest").answers["risk"]
     assert answer.legend == dict(enumerate(criteria))
     answer.legend[0]["description"]["enabled"] = False
     assert request_data.questions["risk"].criteria[0]["description"]["enabled"] is True

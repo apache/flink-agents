@@ -199,11 +199,11 @@ class OpenAIDecisionModelConnection(BaseDecisionModelConnection):
     """Call the OpenAI Decisions API through the official SDK.
 
     api_key and base_url fall back to the SDK's environment configuration, including
-    OPENAI_API_KEY and OPENAI_BASE_URL. The client is created by open or the first
-    call and reused until close. Strings are preserved; structured input,
-    instructions and descriptions are JSON encoded as text. Predicate outcome
-    descriptions become yes/no meanings in instructions. Choice and Score require
-    explicit instructions. Choice values remain case-sensitive strings. Score labels
+    OPENAI_API_KEY and OPENAI_BASE_URL. The runtime manages the shared SDK client.
+    Strings are preserved. Structured input, instructions and descriptions are
+    JSON encoded as text. Predicate outcome descriptions become yes/no meanings
+    in instructions. Choice and Score require explicit instructions. Choice values
+    remain case-sensitive strings. Score labels
     are the zero-based indices; returned legends retain the original JSON level
     descriptions after response validation. Unsupported requests
     raise ValueError before a provider call.
@@ -227,26 +227,23 @@ class OpenAIDecisionModelConnection(BaseDecisionModelConnection):
     timeout: float | None = Field(default=None, ge=0.0, allow_inf_nan=False)
     max_retries: int | None = Field(default=None, ge=0)
 
-    _client: OpenAI | None = PrivateAttr(default=None)
-
-    def _get_client(self) -> OpenAI:
-        if self._client is None:
-            options: dict[str, Any] = {}
-            if self.timeout is not None:
-                options["timeout"] = None if self.timeout == 0 else self.timeout
-            if self.max_retries is not None:
-                options["max_retries"] = self.max_retries
-            self._client = OpenAI(
-                api_key=self.api_key,
-                base_url=self.base_url,
-                **options,
-            )
-        return self._client
+    _client: OpenAI = PrivateAttr()
 
     @override
     def open(self) -> None:
-        """Initialize the shared SDK client."""
-        self._get_client()
+        """Initialize the shared SDK client without making a model request."""
+        if hasattr(self, "_client"):
+            return
+        options: dict[str, Any] = {}
+        if self.timeout is not None:
+            options["timeout"] = None if self.timeout == 0 else self.timeout
+        if self.max_retries is not None:
+            options["max_retries"] = self.max_retries
+        self._client = OpenAI(
+            api_key=self.api_key,
+            base_url=self.base_url,
+            **options,
+        )
 
     @override
     def decide(
@@ -263,7 +260,7 @@ class OpenAIDecisionModelConnection(BaseDecisionModelConnection):
         params = prepare_request_params(
             request_params, reserved_fields=self._RESERVED_REQUEST_FIELDS
         )
-        response = self._get_client().decisions.with_raw_response.create(
+        response = self._client.decisions.with_raw_response.create(
             model=model, input=decision_input, questions=questions, **params
         )
         decision = OpenAIDecision.model_validate_json(response.content, strict=True)
@@ -271,12 +268,12 @@ class OpenAIDecisionModelConnection(BaseDecisionModelConnection):
 
     @override
     def close(self) -> None:
-        """Release the client; a later call creates a new one."""
-        if self._client is not None:
+        """Release the shared SDK client."""
+        if hasattr(self, "_client"):
             try:
                 self._client.close()
             finally:
-                self._client = None
+                del self._client
 
 
 class OpenAIDecisionModelSetup(BaseDecisionModelSetup):
