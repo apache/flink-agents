@@ -272,6 +272,41 @@ def test_build_agents_resolves_event_alias_and_clazz_alias() -> None:
     }
 
 
+def test_litellm_router_descriptors_survive_serialization(tmp_path) -> None:
+    path = tmp_path / "pool.yaml"
+    path.write_text("""
+agents:
+  - name: assistant
+    chat_model_connections:
+      - name: pool
+        clazz: litellm_router
+        model_list:
+          - model_name: primary
+            litellm_params:
+              model: openai/gpt-4o
+    chat_model_setups:
+      - name: chat
+        clazz: litellm_router
+        connection: pool
+        model: primary
+""")
+    agents, _, _ = build_agents(path)
+    resources = agents["assistant"].resources
+    for kind, name in (
+        (ResourceType.CHAT_MODEL_CONNECTION, "pool"),
+        (ResourceType.CHAT_MODEL, "chat"),
+    ):
+        descriptor = resources[kind][name]
+        restored = ResourceDescriptor.model_validate_json(descriptor.model_dump_json())
+        resource = restored.clazz(**restored.arguments)
+        assert resource.resource_type() == kind
+        if name == "pool":
+            assert resource.model_list[0]["litellm_params"]["model"] == "openai/gpt-4o"
+        else:
+            assert resource.connection == "pool"
+            assert resource.model == "primary"
+
+
 def test_build_agents_loads_tools_and_prompts() -> None:
     agents, _, _ = build_agents(_FIXTURES / "with_tools_and_prompts.yaml")
     agent = agents["tool_agent"]

@@ -18,6 +18,8 @@
 
 package org.apache.flink.agents.api.resource;
 
+import org.apache.flink.agents.api.annotation.Experimental;
+
 /**
  * Hierarchical resource class names for pointing a resource implementation in {@link
  * ResourceDescriptor}.
@@ -133,6 +135,13 @@ public final class ResourceName {
                     "flink_agents.integrations.chat_models.dashscope_chat_model.DashScopeChatModelConnection";
             public static final String DASHSCOPE_SETUP =
                     "flink_agents.integrations.chat_models.dashscope_chat_model.DashScopeChatModelSetup";
+
+            @Experimental(inProgress = true)
+            public static final String LITELLM_ROUTER_CONNECTION =
+                    "flink_agents.integrations.chat_models.litellm.litellm_chat_model.LiteLLMRouterChatModelConnection";
+            @Experimental(inProgress = true)
+            public static final String LITELLM_ROUTER_SETUP =
+                    "flink_agents.integrations.chat_models.litellm.litellm_chat_model.LiteLLMRouterChatModelSetup";
 
             // vLLM (OpenAI-compatible)
             public static final String VLLM_CONNECTION =

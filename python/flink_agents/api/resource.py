@@ -18,11 +18,12 @@
 import importlib
 from abc import ABC, abstractmethod
 from enum import Enum
-from typing import TYPE_CHECKING, Any, ClassVar, Dict, Literal, Type
+from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Dict, Literal, Type
 
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
 from flink_agents.api.resource_context import ResourceContext
+from flink_agents.api.stability import Experimental
 
 if TYPE_CHECKING:
     from flink_agents.api.metric_group import MetricGroup
@@ -339,6 +340,9 @@ class ResourceName:
         # DashScope
         DASHSCOPE_CONNECTION = "flink_agents.integrations.chat_models.dashscope_chat_model.DashScopeChatModelConnection"
         DASHSCOPE_SETUP = "flink_agents.integrations.chat_models.dashscope_chat_model.DashScopeChatModelSetup"
+
+        LITELLM_ROUTER_CONNECTION: Annotated[str, Experimental(in_progress=True)] = "flink_agents.integrations.chat_models.litellm.litellm_chat_model.LiteLLMRouterChatModelConnection"
+        LITELLM_ROUTER_SETUP: Annotated[str, Experimental(in_progress=True)] = "flink_agents.integrations.chat_models.litellm.litellm_chat_model.LiteLLMRouterChatModelSetup"
 
         # vLLM (OpenAI-compatible)
         VLLM_CONNECTION = "flink_agents.integrations.chat_models.vllm.vllm_chat_model.VLLMChatModelConnection"
