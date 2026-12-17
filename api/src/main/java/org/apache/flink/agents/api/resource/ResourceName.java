@@ -139,6 +139,7 @@ public final class ResourceName {
             @Experimental(inProgress = true)
             public static final String LITELLM_ROUTER_CONNECTION =
                     "flink_agents.integrations.chat_models.litellm.litellm_chat_model.LiteLLMRouterChatModelConnection";
+
             @Experimental(inProgress = true)
             public static final String LITELLM_ROUTER_SETUP =
                     "flink_agents.integrations.chat_models.litellm.litellm_chat_model.LiteLLMRouterChatModelSetup";
