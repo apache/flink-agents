@@ -17,6 +17,9 @@
  */
 package org.apache.flink.agents.api.embedding.model;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
+import org.apache.flink.agents.api.annotation.Internal;
 import org.apache.flink.agents.api.chat.messages.DataContentBlock;
 import org.apache.flink.agents.api.chat.messages.TextBlock;
 import org.apache.flink.agents.api.chat.messages.UnsupportedContentBlockException;
@@ -24,6 +27,7 @@ import org.apache.flink.agents.api.chat.messages.UnsupportedContentBlockExceptio
 import java.util.ArrayList;
 import java.util.List;
 
+@Experimental(since = ApiVersions.V1_0_0)
 public class EmbeddingModelUtils {
     /** Validate the entire batch and extract text before a text-only provider calls its service. */
     public static List<String> requireTextInputs(
@@ -48,6 +52,7 @@ public class EmbeddingModelUtils {
     }
 
     /** Unwrap a single-input response without losing its usage metadata. */
+    @Internal
     static EmbeddingResult<float[]> singleResult(EmbeddingResult<List<float[]>> result) {
         if (result.getEmbeddings().size() != 1) {
             throw new IllegalStateException("Expected exactly one embedding for a single input.");
@@ -55,6 +60,7 @@ public class EmbeddingModelUtils {
         return new EmbeddingResult<>(result.getEmbeddings().get(0), result.getTokenUsage());
     }
 
+    @Internal
     public static float[] toFloatArray(List list) {
         float[] array = new float[list.size()];
         for (int i = 0; i < list.size(); i++) {

@@ -18,13 +18,14 @@
 
 package org.apache.flink.agents.api.embedding.model;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Stable;
 import org.apache.flink.agents.api.chat.messages.DataContentBlock;
 import org.apache.flink.agents.api.chat.messages.TextBlock;
 import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceType;
-import org.apache.flink.annotation.VisibleForTesting;
 import org.apache.flink.util.Preconditions;
 
 import javax.annotation.Nullable;
@@ -43,19 +44,38 @@ import java.util.Map;
  * <p>Each setup must have a model. Concrete implementations may use a default when the user does
  * not specify one.
  */
+@Stable(since = ApiVersions.V1_0_0)
 public abstract class BaseEmbeddingModelSetup extends Resource {
-    protected final String connectionName;
     protected String model;
 
-    @Nullable protected BaseEmbeddingModelConnection connection;
+    private final String connectionName;
+    @Nullable private BaseEmbeddingModelConnection connection;
 
+    // TODO: Remove this entry point after provider and cross-language subclasses migrate to
+    // parsed configurations.
     public BaseEmbeddingModelSetup(ResourceDescriptor descriptor, ResourceContext resourceContext) {
-        super(descriptor, resourceContext);
-        this.connectionName = descriptor.getArgument("connection");
-        this.model = descriptor.getArgument("model");
-        if (this.model != null && this.model.isBlank()) {
+        this(
+                BaseEmbeddingModelSetupConfiguration.extractCommonConfiguration(
+                        descriptor.getInitialArguments()),
+                resourceContext);
+        Object value = descriptor.getInitialArguments().get("model");
+        if (value != null && !(value instanceof String)) {
+            throw new IllegalArgumentException("model: expected a string");
+        }
+        this.model = (String) value;
+        if (model != null && model.isBlank()) {
             throw new IllegalArgumentException("Embedding model setup model must not be blank.");
         }
+    }
+
+    /**
+     * Initialize common setup state from an already parsed provider configuration. The provider
+     * sets {@link #model} from its own model declaration.
+     */
+    protected BaseEmbeddingModelSetup(
+            BaseEmbeddingModelSetupConfiguration configuration, ResourceContext resourceContext) {
+        this.resourceContext = resourceContext;
+        this.connectionName = configuration.get(BaseEmbeddingModelSetupConfiguration.CONNECTION);
     }
 
     /**
@@ -80,17 +100,10 @@ public abstract class BaseEmbeddingModelSetup extends Resource {
         return ResourceType.EMBEDDING_MODEL;
     }
 
-    /**
-     * Get the embedding model connection.
-     *
-     * @return The embedding model connection instance
-     */
-    @VisibleForTesting
-    public BaseEmbeddingModelConnection getConnection() {
-        Preconditions.checkNotNull(
+    private BaseEmbeddingModelConnection getConnection() {
+        return Preconditions.checkNotNull(
                 connection,
                 "Connection is not initialized. Ensure open() is called before embed().");
-        return connection;
     }
 
     /**

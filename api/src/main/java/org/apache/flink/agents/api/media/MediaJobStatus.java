@@ -20,8 +20,11 @@ package org.apache.flink.agents.api.media;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonValue;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
 
 /** Lifecycle state of a submitted asynchronous media task. */
+@Experimental(since = ApiVersions.V1_0_0)
 public enum MediaJobStatus {
     PENDING("pending"),
     RUNNING("running"),

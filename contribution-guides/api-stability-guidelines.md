@@ -144,6 +144,39 @@ class Names:
 
 `Internal()` and `Experimental(in_progress=True)` work in `Annotated` as well.
 
+Mark a public type alias the same way, next to any existing metadata:
+
+```python
+MediaSource = Annotated[
+    Base64Source | UrlSource,
+    Field(discriminator="type"),
+    Experimental(since=V1_0_0),
+]
+```
+
+The marker classifies the alias itself. The types in a union and the fields that
+use the alias keep their own classifications. Give an alias used only within its
+module a leading underscore instead of a marker.
+
+The [Python typing specification](https://typing.python.org/en/latest/spec/enums.html#defining-members)
+does not allow annotations on enum member assignments. Mark individual enum
+members in a separate block that type checkers skip:
+
+```python
+from typing import TYPE_CHECKING, Annotated
+
+@stable(since=V1_0_0)
+class Color(str, Enum):
+    RED = "red"
+    BLUE = "blue"
+
+    # Keep enum assignments unannotated so type checkers infer their literal values.
+    if not TYPE_CHECKING:
+        BLUE: Annotated[str, Experimental(since=V1_1_0)]
+```
+
+Declare only names that the enum assigns, and give them no value in the block.
+
 Use the same metadata on parameter types when a `Stable` constructor or factory
 accepts an experimental option, for example
 `budget: Annotated[ReActLoopBudget | None, Experimental(since=V1_0_0)] = None`.

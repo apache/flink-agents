@@ -37,16 +37,15 @@ from flink_agents.integrations.tests.dashscope_http import (
 from flink_agents.plan.function import PythonFunction
 from flink_agents.plan.tools.function_tool import FunctionTool
 
-# The models DashScope documents native structured output for on the
-# text-generation endpoint this connection calls. The names are written out here
-# rather than read from the connection, so that a name mistyped there is a
-# disagreement between two lists rather than a value both sides share.
+# Keep the expected names independent of the connection's capability table.
 _CAPABLE_MODEL = "qwen3.7-max"
 _CAPABLE_MODELS = [
     "qwen3.7-max",
     "qwen3.7-max-preview",
     "qwen3.7-max-2026-05-17",
     "qwen3.7-max-2026-05-20",
+    "qwen3.7-max-2026-06-08",
+    "qwen3.8-max",
 ]
 
 # Names that must not be treated as capable on the text interface.
@@ -197,7 +196,7 @@ def test_unrenderable_schema_raises_naming_the_model(http_calls) -> None:
 
 @pytest.mark.parametrize("model", _CAPABLE_MODELS)
 def test_query_recommends_native_for_capable_models(model: str) -> None:
-    """Every model documented as schema-capable on the text interface is recommended."""
+    """Default routing recommends native output on the matching interface."""
     assert (
         _connection().supports_native_structured_output(
             OutputSchema(output_schema=Person), [], {"model": model}
@@ -207,7 +206,7 @@ def test_query_recommends_native_for_capable_models(model: str) -> None:
 
 
 @pytest.mark.parametrize("model", _INCAPABLE_MODELS)
-def test_query_reports_incapable_models_feasible(model: str | None) -> None:
+def test_query_reports_incapable_text_models_feasible(model: str | None) -> None:
     """Other families, a multimodal-only snapshot, and no model stay merely feasible.
 
     The schema is translatable, so the request is not infeasible: capability is
@@ -215,7 +214,7 @@ def test_query_reports_incapable_models_feasible(model: str | None) -> None:
     """
     assert (
         _connection().supports_native_structured_output(
-            OutputSchema(output_schema=Person), [], {"model": model}
+            OutputSchema(output_schema=Person), [], {"model": model, "api_type": "text"}
         )
         is NativeStructuredOutputSupport.FEASIBLE
     )
@@ -277,19 +276,17 @@ def test_row_type_info_leaves_a_caller_response_format_alone(http_calls) -> None
     assert kwargs["response_format"] == caller_format
 
 
-def _judging_connection() -> tuple[DashScopeChatModelConnection, list[str | None]]:
-    """A connection recording every model it judges for capability.
-
-    Subclassing keeps the predicate itself under test rather than standing a stub in
-    for it: the override notes what it was asked about and delegates to the real one.
-    """
-    judged: list[str | None] = []
+def _judging_connection() -> tuple[
+    DashScopeChatModelConnection, list[tuple[str | None, str]]
+]:
+    """Record the model and interface passed to the real capability check."""
+    judged: list[tuple[str | None, str]] = []
 
     class _JudgingConnection(DashScopeChatModelConnection):
         def _model_supports_native_structured_output(
             self, effective_model: str | None, api_type: str
         ) -> bool:
-            judged.append(effective_model)
+            judged.append((effective_model, api_type))
             return super()._model_supports_native_structured_output(
                 effective_model, api_type
             )
@@ -305,7 +302,7 @@ def test_query_does_not_select_a_default_model() -> None:
     for model_kwargs in ({}, None, {"model": ""}):
         conn.supports_native_structured_output(schema, [], model_kwargs)
 
-    assert judged == [None, None, ""]
+    assert [model for model, _ in judged] == [None, None, ""]
 
 
 def test_query_does_not_consume_the_model() -> None:
@@ -320,28 +317,26 @@ def test_query_does_not_consume_the_model() -> None:
 
 
 @pytest.mark.parametrize(
-    "model_kwargs",
-    [{"model": _CAPABLE_MODEL}, {"model": "qwen-turbo"}],
-    ids=["capable", "incapable"],
+    ("model", "interface"),
+    [(_CAPABLE_MODEL, "text"), ("qwen-turbo", "text"), ("qwen3.8-max", "multimodal")],
 )
 def test_query_judges_the_model_the_request_is_issued_against(
-    http_calls, model_kwargs: dict[str, Any]
+    http_calls, model: str, interface: str
 ) -> None:
-    """The query asks about exactly the model the request is issued against.
-
-    The query resolves the effective model separately from the builder, so only
-    comparing the model it judges with the model the request names keeps the two from
-    drifting apart.
-    """
+    """The capability check and the SDK request use the same model and interface."""
     conn, judged = _judging_connection()
     requests, responses = http_calls
     schema = OutputSchema(output_schema=Person)
 
-    conn.supports_native_structured_output(schema, [], model_kwargs)
-    responses.append(_mocked_response())
-    conn.chat(_messages(), output_schema=schema, **model_kwargs)
+    conn.supports_native_structured_output(schema, [], {"model": model})
+    assert judged == [(model, interface)]
 
-    assert judged[0] == json.loads(requests[-1].content)["model"]
+    responses.append(_mocked_response())
+    conn.chat(_messages(), output_schema=schema, model=model)
+
+    (request,) = requests
+    assert json.loads(request.content)["model"] == model
+    assert request.url.path.endswith(f"/{interface}-generation/generation")
 
 
 def _add(a: int, b: int) -> int:

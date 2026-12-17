@@ -27,28 +27,31 @@ import math
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import Any, Mapping, Sequence
+from typing import Annotated, Any, Mapping, Sequence
 from uuid import UUID
 
+from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.chat_message import ChatMessage
 from flink_agents.api.chat_result import ChatResult
+from flink_agents.api.stability import Internal, experimental, internal
 
-TIERS_KEY = "escalation_tiers"
+TIERS_KEY: Annotated[str, Internal()] = "escalation_tiers"
 # Java stores the cap as an int and treats Integer.MAX_VALUE as "no cap".
 _UNCAPPED = 2**31 - 1
-SIGNALS_KEY = "escalation_signals"
-MAX_ESCALATIONS_KEY = "escalation_max"
+SIGNALS_KEY: Annotated[str, Internal()] = "escalation_signals"
+MAX_ESCALATIONS_KEY: Annotated[str, Internal()] = "escalation_max"
 
-SIGNAL_TYPE_KEY = "type"
-SIGNAL_TYPE_DECISION_MODEL = "decision_model"
-SIGNAL_TYPE_CUSTOM = "custom"
-DECISION_MODEL_KEY = "decision_model"
-MIN_PROBABILITY_KEY = "min_probability"
-INSTRUCTIONS_KEY = "instructions"
-SIGNAL_CLASS_KEY = "signal_class"
-ARGS_KEY = "args"
+SIGNAL_TYPE_KEY: Annotated[str, Internal()] = "type"
+SIGNAL_TYPE_DECISION_MODEL: Annotated[str, Internal()] = "decision_model"
+SIGNAL_TYPE_CUSTOM: Annotated[str, Internal()] = "custom"
+DECISION_MODEL_KEY: Annotated[str, Internal()] = "decision_model"
+MIN_PROBABILITY_KEY: Annotated[str, Internal()] = "min_probability"
+INSTRUCTIONS_KEY: Annotated[str, Internal()] = "instructions"
+SIGNAL_CLASS_KEY: Annotated[str, Internal()] = "signal_class"
+ARGS_KEY: Annotated[str, Internal()] = "args"
 
 
+@experimental(since=V1_0_0)
 @dataclass(frozen=True)
 class QualityVerdict:
     """A quality signal's judgment of one model round."""
@@ -71,6 +74,7 @@ class QualityVerdict:
         return cls(escalate=True, reason=reason, score=score)
 
 
+@experimental(since=V1_0_0)
 @dataclass(frozen=True)
 class QualityContext:
     """What a quality signal sees: the request, one candidate's answer and the tiers."""
@@ -96,6 +100,7 @@ class QualityContext:
         object.__setattr__(self, "tools", tuple(self.tools or ()))
 
 
+@experimental(since=V1_0_0)
 class QualitySignal(ABC):
     """A user-defined check that accepts an answer or asks to escalate it."""
 
@@ -108,6 +113,7 @@ def _require_text(value: Any) -> bool:
     return isinstance(value, str) and bool(value.strip())
 
 
+@experimental(since=V1_0_0)
 @dataclass(frozen=True)
 class EscalationSignal:
     """One declared quality signal: its type tag and arguments."""
@@ -120,11 +126,13 @@ class EscalationSignal:
             self, "arguments", MappingProxyType(copy.deepcopy(dict(self.arguments)))
         )
 
+    @internal
     def to_map(self) -> dict[str, Any]:
         """Return the descriptor form, the type tag first."""
         return {SIGNAL_TYPE_KEY: self.type, **copy.deepcopy(dict(self.arguments))}
 
     @classmethod
+    @internal
     def from_map(cls, subject: str, declared: Mapping[Any, Any]) -> "EscalationSignal":
         """Decode a descriptor entry without validating its arguments."""
         signal_type = declared.get(SIGNAL_TYPE_KEY)
@@ -140,6 +148,7 @@ class EscalationSignal:
                 arguments[key] = value
         return cls(signal_type, arguments)
 
+    @internal
     def validate(self, subject: str) -> None:
         """Check the arguments the signal type requires."""
         args = self.arguments
@@ -202,6 +211,7 @@ def _require_declaration(tiers: Sequence[str], max_escalations: int | None) -> N
         raise ValueError(msg)
 
 
+@experimental(since=V1_0_0)
 @dataclass(frozen=True)
 class Escalation:
     """Ordered tiers, cheapest first, the signals that judge answers, and a cap.
@@ -265,6 +275,7 @@ class Escalation:
         limit = len(self.tier_names) - 1
         return limit if self.max is None else min(self.max, limit)
 
+    @internal
     def next_tier(self, candidate: str) -> str | None:
         """Return the tier after ``candidate``, or None at the top or off the list."""
         if candidate not in self.tier_names:
@@ -272,6 +283,7 @@ class Escalation:
         index = self.tier_names.index(candidate)
         return self.tier_names[index + 1] if index + 1 < len(self.tier_names) else None
 
+    @internal
     def to_arguments(self, arguments: dict[str, Any]) -> None:
         """Write the descriptor arguments Java reads."""
         arguments[TIERS_KEY] = list(self.tier_names)
@@ -281,6 +293,7 @@ class Escalation:
             arguments[MAX_ESCALATIONS_KEY] = self.max
 
     @classmethod
+    @internal
     def from_arguments(
         cls, subject: str, arguments: Mapping[str, Any]
     ) -> "Escalation | None":
@@ -345,6 +358,7 @@ class Escalation:
             raw_max = None
         return cls(tuple(raw_tiers), tuple(signals), raw_max)
 
+    @internal
     def validate(self, subject: str) -> None:
         """Check the tiers, the cap and every signal."""
         try:
@@ -358,6 +372,7 @@ class Escalation:
         for signal in self.signals:
             signal.validate(subject)
 
+    @internal
     def require_tiers_are_candidates(
         self, subject: str, candidates: Sequence[str]
     ) -> None:
@@ -371,6 +386,7 @@ class Escalation:
                 raise ValueError(msg)
 
 
+@experimental(since=V1_0_0)
 class QualitySignals:
     """Factories for the quality signals an escalation can declare."""
 

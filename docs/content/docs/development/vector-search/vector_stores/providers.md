@@ -32,6 +32,19 @@ for registration methods and scopes, see
 [Resources]({{< ref "docs/development/create-agent/resources#registering-resources" >}}).
 This page describes the built-in implementations and their provider options.
 
+### Get limits
+
+Java's `getByFilters(filters)` requests up to 100 documents. The following defaults apply when you call Java's `get()` with both `ids` and `limit` set to `null`.
+
+| Provider | Default behavior |
+| --- | --- |
+| Amazon OpenSearch | Requests up to 10,000 documents. |
+| Amazon S3 Vectors | Requires explicit IDs. |
+| Chroma and Mem0 | The Java bridge omits `limit`, so the Python provider defaults to 100. |
+| Elasticsearch | Uses `limit` from `extraArgs` if present, otherwise requests up to 10,000 documents. |
+| Milvus | Uses `max_get_limit`, which defaults to 10,000. |
+| PostgreSQL pgvector | Returns all matching rows. |
+
 ### Amazon OpenSearch
 
 [Amazon OpenSearch](https://docs.aws.amazon.com/opensearch-service/latest/developerguide/) is a managed vector search service available in two flavors: OpenSearch Service (provisioned domains) and OpenSearch Serverless (AOSS). The Flink Agents integration supports both via a single `service_type` parameter, with IAM (SigV4) or basic authentication.

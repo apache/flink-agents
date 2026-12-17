@@ -21,7 +21,6 @@ package org.apache.flink.agents.integrations.embeddingmodels.bedrock;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import org.apache.flink.agents.api.RetryExecutor;
 import org.apache.flink.agents.api.chat.messages.DataContentBlock;
 import org.apache.flink.agents.api.embedding.model.BaseEmbeddingModelConnection;
 import org.apache.flink.agents.api.embedding.model.EmbeddingModelUtils;
@@ -29,12 +28,19 @@ import org.apache.flink.agents.api.embedding.model.EmbeddingResult;
 import org.apache.flink.agents.api.embedding.model.EmbeddingTokenUsage;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
+import org.apache.flink.annotation.VisibleForTesting;
 import software.amazon.awssdk.auth.credentials.DefaultCredentialsProvider;
 import software.amazon.awssdk.core.SdkBytes;
+import software.amazon.awssdk.core.client.config.ClientOverrideConfiguration;
+import software.amazon.awssdk.core.retry.RetryMode;
 import software.amazon.awssdk.regions.Region;
+import software.amazon.awssdk.retries.api.RetryStrategy;
 import software.amazon.awssdk.services.bedrockruntime.BedrockRuntimeClient;
+import software.amazon.awssdk.services.bedrockruntime.BedrockRuntimeClientBuilder;
 import software.amazon.awssdk.services.bedrockruntime.model.InvokeModelRequest;
 import software.amazon.awssdk.services.bedrockruntime.model.InvokeModelResponse;
+
+import javax.annotation.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -43,6 +49,11 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
+import static org.apache.flink.agents.integrations.embeddingmodels.bedrock.BedrockEmbeddingConnectionConfiguration.EMBED_CONCURRENCY;
+import static org.apache.flink.agents.integrations.embeddingmodels.bedrock.BedrockEmbeddingConnectionConfiguration.MAX_RETRIES;
+import static org.apache.flink.agents.integrations.embeddingmodels.bedrock.BedrockEmbeddingConnectionConfiguration.REGION;
+import static org.apache.flink.agents.integrations.embeddingmodels.bedrock.BedrockEmbeddingConnectionConfiguration.RETRY_MODE;
+
 /**
  * Bedrock embedding model connection using Amazon Titan Text Embeddings V2.
  *
@@ -50,12 +61,20 @@ import java.util.concurrent.Executors;
  * or 1024) and normalization. Since Titan V2 processes one text per API call, batch embedding is
  * parallelized via a configurable thread pool.
  *
- * <p>Supported connection parameters:
+ * <p>Connection parameters are declared in {@link BedrockEmbeddingConnectionConfiguration}:
  *
  * <ul>
- *   <li><b>region</b> (optional): AWS region, defaults to us-east-1
- *   <li><b>embed_concurrency</b> (optional): thread pool size for parallel embedding (default: 4)
+ *   <li><b>region</b> (optional): non-blank AWS region; when omitted, the AWS SDK resolves it (for
+ *       example from {@code AWS_REGION})
+ *   <li><b>embed_concurrency</b> (optional): positive thread pool size for parallel embedding,
+ *       default 4
+ *   <li><b>max_retries</b> (optional): non-negative number of retries the AWS SDK makes after the
+ *       first attempt; when omitted, the retry mode's attempt count applies
+ *   <li><b>retry_mode</b> (optional): AWS SDK retry mode, one of {@code standard}, {@code adaptive}
+ *       or {@code legacy}; when omitted, the mode the SDK resolves applies
  * </ul>
+ *
+ * <p>Unknown parameters are rejected.
  *
  * <p>Example usage:
  *
@@ -75,55 +94,92 @@ public class BedrockEmbeddingModelConnection extends BaseEmbeddingModelConnectio
 
     private final BedrockRuntimeClient client;
     private final ExecutorService embedPool;
-    private final RetryExecutor retryExecutor;
 
+    /**
+     * Creates a connection from its declared initialization parameters.
+     *
+     * @throws IllegalArgumentException if a parameter is unknown or has an invalid value
+     */
     public BedrockEmbeddingModelConnection(
             ResourceDescriptor descriptor, ResourceContext resourceContext) {
-        super(descriptor, resourceContext);
-        this.client = createClient(resolveRegion(descriptor));
-        this.embedPool = Executors.newFixedThreadPool(resolveEmbedConcurrency(descriptor));
-        this.retryExecutor = createRetryExecutor(descriptor);
+        this(
+                descriptor,
+                resourceContext,
+                BedrockEmbeddingConnectionConfiguration.fromArguments(
+                        descriptor.getInitialArguments()));
+    }
+
+    private BedrockEmbeddingModelConnection(
+            ResourceDescriptor descriptor,
+            ResourceContext resourceContext,
+            BedrockEmbeddingConnectionConfiguration config) {
+        this(
+                descriptor,
+                resourceContext,
+                createClient(config.get(REGION), config.get(RETRY_MODE), config.get(MAX_RETRIES)),
+                Executors.newFixedThreadPool(config.get(EMBED_CONCURRENCY)));
     }
 
     BedrockEmbeddingModelConnection(
             ResourceDescriptor descriptor,
             ResourceContext resourceContext,
             BedrockRuntimeClient client,
-            ExecutorService embedPool,
-            RetryExecutor retryExecutor) {
+            ExecutorService embedPool) {
         super(descriptor, resourceContext);
         this.client = client;
         this.embedPool = embedPool;
-        this.retryExecutor = retryExecutor;
     }
 
-    private static BedrockRuntimeClient createClient(String region) {
-        return BedrockRuntimeClient.builder()
-                .region(Region.of(region))
-                .credentialsProvider(DefaultCredentialsProvider.create())
-                .build();
-    }
-
-    private static String resolveRegion(ResourceDescriptor descriptor) {
-        String region = descriptor.getArgument("region");
-        if (region == null || region.isBlank()) {
-            region = "us-east-1";
+    private static BedrockRuntimeClient createClient(
+            @Nullable String region, @Nullable String retryMode, @Nullable Integer maxRetries) {
+        BedrockRuntimeClientBuilder builder =
+                BedrockRuntimeClient.builder()
+                        .credentialsProvider(DefaultCredentialsProvider.create());
+        if (region != null) {
+            builder.region(Region.of(region));
         }
-        return region;
+        if (retryMode != null) {
+            builder.overrideConfiguration(
+                    override -> override.retryStrategy(toSdkRetryMode(retryMode)));
+        }
+        if (maxRetries != null) {
+            int maxAttempts = (int) Math.min((long) maxRetries + 1, Integer.MAX_VALUE);
+            // Plugins run after the SDK resolves its retry strategy, so the retry mode is kept
+            // and only the attempt count changes.
+            builder.addPlugin(
+                    config -> {
+                        ClientOverrideConfiguration override = config.overrideConfiguration();
+                        RetryStrategy strategy =
+                                override.retryStrategy()
+                                        .orElseThrow(
+                                                () ->
+                                                        new IllegalStateException(
+                                                                "AWS SDK resolved no retry strategy"));
+                        config.overrideConfiguration(
+                                override.toBuilder()
+                                        .retryStrategy(
+                                                strategy.toBuilder()
+                                                        .maxAttempts(maxAttempts)
+                                                        .build())
+                                        .build());
+                    });
+        }
+        return builder.build();
     }
 
-    private static int resolveEmbedConcurrency(ResourceDescriptor descriptor) {
-        Integer concurrency = descriptor.getArgument("embed_concurrency");
-        return concurrency != null ? concurrency : 4;
-    }
-
-    private static RetryExecutor createRetryExecutor(ResourceDescriptor descriptor) {
-        Integer retries = descriptor.getArgument("max_retries");
-        return RetryExecutor.builder()
-                .maxRetries(retries != null ? retries : 5)
-                .initialBackoffMs(200)
-                .retryablePredicate(BedrockEmbeddingModelConnection::isRetryable)
-                .build();
+    private static RetryMode toSdkRetryMode(String retryMode) {
+        switch (retryMode) {
+            case "standard":
+                return RetryMode.STANDARD;
+            case "adaptive":
+                // The SDK maps "adaptive" to ADAPTIVE_V2; ADAPTIVE is deprecated.
+                return RetryMode.ADAPTIVE_V2;
+            case "legacy":
+                return RetryMode.LEGACY;
+            default:
+                throw new IllegalArgumentException(
+                        RETRY_MODE.getKey() + ": unsupported retry mode " + retryMode);
+        }
     }
 
     private EmbeddingResult<float[]> embedText(
@@ -138,15 +194,12 @@ public class BedrockEmbeddingModelConnection extends BaseEmbeddingModelConnectio
         body.put("normalize", true);
 
         InvokeModelResponse response =
-                retryExecutor.execute(
-                        () ->
-                                client.invokeModel(
-                                        InvokeModelRequest.builder()
-                                                .modelId(model)
-                                                .contentType("application/json")
-                                                .body(SdkBytes.fromUtf8String(body.toString()))
-                                                .build()),
-                        "BedrockEmbed");
+                client.invokeModel(
+                        InvokeModelRequest.builder()
+                                .modelId(model)
+                                .contentType("application/json")
+                                .body(SdkBytes.fromUtf8String(body.toString()))
+                                .build());
 
         try {
             JsonNode result = MAPPER.readTree(response.body().asUtf8String());
@@ -168,15 +221,6 @@ public class BedrockEmbeddingModelConnection extends BaseEmbeddingModelConnectio
         }
         long tokens = inputTokenCount.asLong();
         return new EmbeddingTokenUsage(tokens, tokens);
-    }
-
-    private static boolean isRetryable(Exception e) {
-        String msg = e.toString();
-        return msg.contains("ThrottlingException")
-                || msg.contains("ModelErrorException")
-                || msg.contains("429")
-                || msg.contains("424")
-                || msg.contains("503");
     }
 
     /**
@@ -243,5 +287,15 @@ public class BedrockEmbeddingModelConnection extends BaseEmbeddingModelConnectio
     public void close() throws Exception {
         this.embedPool.shutdown();
         this.client.close();
+    }
+
+    @VisibleForTesting
+    BedrockRuntimeClient client() {
+        return client;
+    }
+
+    @VisibleForTesting
+    ExecutorService embedPool() {
+        return embedPool;
     }
 }

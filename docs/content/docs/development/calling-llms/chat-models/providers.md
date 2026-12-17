@@ -105,21 +105,22 @@ The DashScope integration currently has a Python implementation only. To use it 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `api_key` | str | `$DASHSCOPE_API_KEY` | DashScope API key for authentication |
-| `region` | str | `"cn-beijing"` | Region used to select the gateway. Set this field for a different region. |
+| `region` | str | `None` | Gateway region. If unset, the SDK resolves it. |
 | `workspace` | str | `None` | Selects the workspace's gateway in `region` when `base_url` is unset. |
 | `base_url` | str | `None` | Custom HTTP API root, including the native API path (usually `/api/v1`). Overrides the gateway URL. |
-| `request_timeout` | float | `60.0` | HTTP request timeout in seconds |
+| `timeout` | float | `60.0` | Positive HTTP request timeout in seconds. |
+| `max_retries` | int | `0` | Maximum SDK retries per request. Must be non-negative. |
 
 #### DashScopeChatModelSetup Parameters
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `model` | str | `"qwen-plus"` | Name of the chat model to use. See [Structured Output](#dashscope-structured-output) for native `output_schema` support. |
-| `api_type` | str | `"text"` | Selects the text or multimodal chat API. Use `auto` to select by model name. See [Interface Selection](#interface-selection). |
-| `task` | str | `None` | Omit for chat and media understanding. Set `asr` for speech recognition or `image_generation` for image generation and editing. Both select the multimodal API. |
-| `temperature` | float | `0.7` | Sampling temperature (0.0 to 2.0) |
+| `api_type` | str | `"auto"` | Selects the text or multimodal API. See [Interface Selection](#interface-selection). |
+| `task` | str | `None` | Omit for chat and media understanding. Set `asr` for speech recognition or `image_generation` for image generation and editing. Both require an explicit `model` and select the multimodal API. |
+| `temperature` | float | `None` | Sampling temperature in `[0, 2)`. Defaults to the model’s setting. |
 | `extract_reasoning` | bool | `False` | Extract reasoning content from response |
-| `additional_kwargs` | dict | `{}` | Additional model parameters passed to DashScope, such as `top_p`. |
+| `additional_kwargs` | dict | `{}` | Additional model parameters such as `top_p`. Entries override matching model fields before validation. |
 
 #### Usage Example
 
@@ -132,7 +133,7 @@ class MyAgent(Agent):
         return ResourceDescriptor(
             clazz=ResourceName.ChatModel.DASHSCOPE_CONNECTION,
             api_key="your-api-key-here",  # Or set DASHSCOPE_API_KEY env var
-            request_timeout=60.0
+            timeout=60.0
         )
 
     @chat_model_setup
@@ -156,14 +157,12 @@ Adding media to a message does not automatically select the multimodal interface
 
 | Operation | Configuration |
 |---|---|
-| Chat with text, [images](#image-input), or [video](#video-input) | Leave `task` unset. Select `api_type="text"` or `"multimodal"` as required by the model, or use `"auto"` for model-name routing. |
+| Chat with text, [images](#image-input), or [video](#video-input) | Leave `task` unset. [Automatic routing](#automatic-routing) selects the interface by model name unless you specify `text` or `multimodal`. |
 | [Speech recognition](#audio-input-speech-recognition) | Set `task="asr"` and a compatible model such as `qwen-audio-3.1-asr-flash`; `api_type` can be omitted. |
 | [Image generation and editing](#synchronous-image-generation-and-editing) | Set `task="image_generation"` and a compatible model such as `qwen-image-3.0`; `api_type` can be omitted. |
 
-Chat defaults to `api_type="text"` and `model="qwen-plus"`. Image and video
-inputs require the multimodal interface and a compatible model, such as
-`qwen3.7-plus`. Select `api_type="multimodal"` explicitly, or use `auto` when
-the model name matches the [multimodal routing rules](#automatic-routing).
+Image and video inputs require the multimodal interface and a compatible model,
+such as `qwen3.7-plus`.
 
 Setting `task="asr"` or `task="image_generation"` selects the multimodal API,
 even when `api_type` is set to `text` or `auto`.
@@ -316,12 +315,18 @@ The Amazon Bedrock chat integration currently has a Java implementation only. To
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `region` | String | `"us-east-1"` | AWS region for the Bedrock service |
-| `max_retries` | int | `5` | Maximum number of API retry attempts (retries on throttling, 429, 503) |
+| `region` | String | AWS SDK region provider chain | Non-blank AWS region. If omitted, configure a region through the SDK, for example with `AWS_REGION`. |
+| `retry_mode` | String | AWS SDK setting | [SDK retry mode](https://docs.aws.amazon.com/sdk-for-java/latest/developer-guide/retry-strategy.html) for this connection. Accepted values are `standard`, `adaptive`, and `legacy`. |
+| `max_retries` | int | AWS SDK setting | Maximum retries after the initial Converse attempt. Set `0` for one attempt. Setting a limit preserves the selected retry mode. |
 
 {{< /tab >}}
 
 {{< /tabs >}}
+
+The SDK handles retries within each Converse call. The built-in Chat action can
+retry the entire call separately through
+[`model.max-retries`]({{< ref "docs/operations/configuration#model-calls-tools-and-retries" >}}).
+Account for both settings when limiting attempts.
 
 #### BedrockChatModelSetup Parameters
 
@@ -331,13 +336,21 @@ The Amazon Bedrock chat integration currently has a Java implementation only. To
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `model` | String | Required | Bedrock model ID (e.g. `"us.anthropic.claude-sonnet-4-20250514-v1:0"`) |
-| `temperature` | double | `0.1` | Sampling temperature (0.0 to 1.0) |
-| `max_tokens` | int | None | Maximum number of tokens to generate |
+| `model` | String | Required | Non-blank Bedrock model or inference profile ID (e.g. `"us.anthropic.claude-sonnet-4-20250514-v1:0"`) |
+| `temperature` | double | Model default | Sampling temperature from 0.0 to 1.0 inclusive. Omit for models that do not support it. |
+| `max_tokens` | int | Model limit | Maximum number of tokens to generate, at least 1. |
 
 {{< /tab >}}
 
 {{< /tabs >}}
+
+The setup sends only the [inference parameters](https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_InferenceConfiguration.html)
+you supply. For example, you can set `max_tokens` and omit `temperature` for
+[Claude Opus 4.7](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-opus-4-7.html).
+An explicit `temperature` of `0` still sends a value. Per-call parameters override
+the setup for that call only. Pass `null` for `temperature` or `max_tokens` to
+omit a configured value for a single call. When calling the connection directly, include
+`model` in the request parameters.
 
 #### Usage Example
 
@@ -732,12 +745,20 @@ The Gemini integration currently has a Java implementation only. To use Gemini f
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `api_key` | String | Required unless `base_url` is set or `vertex_ai` is `true` | Gemini Developer API key |
-| `base_url` | String | None | Custom endpoint, such as a proxy that injects credentials |
-| `timeout` | int | None | API request timeout in milliseconds; `0` disables it. |
-| `vertex_ai` | boolean | `false` | Use the experimental Vertex AI backend; not yet verified end to end |
-| `project` | String | None | Vertex AI project id |
-| `location` | String | None | Vertex AI location |
+| `api_key` | String | None | Developer API only. Required unless a proxy at `base_url` supplies the key. |
+| `base_url` | String | SDK endpoint | Custom endpoint for the selected backend |
+| `timeout` | int | SDK default | Non-negative integer milliseconds. Use numeric `0` to disable the timeout. |
+| `max_retries` | int | SDK default (currently 5 total attempts) | Maximum SDK retries after the initial request (experimental). Accepts `0` through `2147483646`. Set `0` to disable SDK retries. |
+| `vertex_ai` | boolean | `false` | Select Vertex AI (experimental). This setting takes precedence over SDK backend environment variables. |
+| `project` | String | SDK default | Vertex AI project ID (experimental) |
+| `location` | String | SDK default | Vertex AI location (experimental) |
+
+Use `project` and `location` only with `vertex_ai=true`. Omit `api_key` for Vertex AI and configure Google Cloud credentials. String options must be non-blank when supplied.
+
+With the default Vertex AI endpoint, the SDK can resolve `project` and `location` from the environment.
+If you set both `vertex_ai=true` and `base_url`, you must supply `project` and `location` explicitly, even when the environment defines them.
+
+`max_retries` applies to each SDK call. The built-in Chat action can retry the entire call separately through [`model.max-retries`]({{< ref "docs/operations/configuration#model-calls-tools-and-retries" >}}).
 
 {{< /tab >}}
 
@@ -751,14 +772,19 @@ The Gemini integration currently has a Java implementation only. To use Gemini f
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `model` | String | `"gemini-3.1-pro-preview"` | Name of the chat model to use |
-| `temperature` | double | `0.1` | Sampling temperature (0.0 to 2.0) |
-| `max_output_tokens` | long | `1024` | Maximum number of tokens to generate |
-| `additional_kwargs` | Map<String, Object> | `{}` | Additional Gemini parameters (`top_k`, `top_p`, `stop_sequences`) |
+| `connection` | String | Required | Name of the Gemini connection resource |
+| `model` | String | `"gemini-3.1-pro-preview"` | Non-blank model name. Omitting it or passing `null` selects the default. |
+| `temperature` | double | Model default | Sampling temperature from 0.0 to 2.0. Omit it for models that do not support sampling controls. |
+| `max_output_tokens` | long | `1024` | Positive integer that fits in the SDK's signed 32-bit field. The model may impose a lower limit. |
+| `additional_kwargs` | Map<String, Object> | `{}` | Supports `top_k`, `top_p` and `stop_sequences`. Other keys are ignored. |
 
 {{< /tab >}}
 
 {{< /tabs >}}
+
+Per-call parameters override the setup for one request. A per-call `additional_kwargs` map replaces the whole map. A `null` override clears `temperature`, `max_output_tokens` or `additional_kwargs` for that call. Direct calls to the connection must supply a model.
+
+If you previously relied on a temperature of `0.1`, set it explicitly. Move any connection-level `model` to the setup. Both resources reject unknown initialization parameters. Omit `max_output_tokens` and `additional_kwargs` in the setup to use their defaults instead of passing `null`.
 
 #### Usage Example
 
@@ -779,7 +805,6 @@ public class MyAgent extends Agent {
         return ResourceDescriptor.Builder.newBuilder(ResourceName.ChatModel.GEMINI_SETUP)
                 .addInitialArgument("connection", "geminiConnection")
                 .addInitialArgument("model", "gemini-3.1-pro-preview")
-                .addInitialArgument("temperature", 0.1d)
                 .addInitialArgument("max_output_tokens", 1024)
                 .build();
     }

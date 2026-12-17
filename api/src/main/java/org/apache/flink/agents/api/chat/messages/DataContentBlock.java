@@ -19,6 +19,8 @@
 package org.apache.flink.agents.api.chat.messages;
 
 import com.fasterxml.jackson.annotation.JsonSubTypes;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Stable;
 
 /**
  * Text or media data within a {@link ChatMessage} or a tool result.
@@ -35,4 +37,9 @@ import com.fasterxml.jackson.annotation.JsonSubTypes;
     @JsonSubTypes.Type(value = VideoBlock.class, name = "video"),
     @JsonSubTypes.Type(value = DocumentBlock.class, name = "document")
 })
-public abstract class DataContentBlock extends ContentBlock {}
+@Stable(since = ApiVersions.V1_0_0)
+public abstract class DataContentBlock extends ContentBlock {
+
+    // Package-private: block types are the closed set registered in @JsonSubTypes.
+    DataContentBlock() {}
+}

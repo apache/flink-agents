@@ -181,7 +181,7 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
                 && agentPlan.getConfig().get(AgentExecutionOptions.PARALLEL_EXECUTION_ENABLED)
                 && agentPlan.getActions().values().stream()
                         .allMatch(action -> action.getExec() instanceof JavaFunction)
-                && (pythonOwnedResourceNames(agentPlan).isEmpty() || supportAsync());
+                && (resourcesRequiringPython(agentPlan).isEmpty() || supportAsync());
     }
 
     /**
@@ -207,7 +207,7 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
                             action.getName(),
                             provider.getName());
                 }
-                List<String> pythonResources = pythonOwnedResourceNames(child.get());
+                List<String> pythonResources = resourcesRequiringPython(child.get());
                 checkState(
                         pythonResources.isEmpty() || supportAsync(),
                         "The parallel execution engine calls an internal sub-agent's Python-owned"
@@ -223,11 +223,11 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
         }
     }
 
-    /** Names of the resources this plan declares that the Python runtime constructs. */
-    private static List<String> pythonOwnedResourceNames(AgentPlan agentPlan) {
+    /** Resources that may enter the Python interpreter during parallel execution. */
+    private static List<String> resourcesRequiringPython(AgentPlan agentPlan) {
         return agentPlan.getResourceProviders().values().stream()
                 .flatMap(providersByName -> providersByName.values().stream())
-                .filter(ResourceProvider::isPythonOwned)
+                .filter(PythonBridgeManager::resourceRequiresPython)
                 .map(ResourceProvider::getName)
                 .collect(Collectors.toList());
     }

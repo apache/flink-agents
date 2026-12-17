@@ -20,12 +20,15 @@ package org.apache.flink.agents.api.media;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
 
 import javax.annotation.Nullable;
 
 import java.util.Objects;
 
 /** One observation of a media job, returned by fetch. */
+@Experimental(since = ApiVersions.V1_0_0)
 public final class MediaJobState<R extends MediaResult<?>> {
     private final MediaJob job;
     private final MediaJobStatus status;

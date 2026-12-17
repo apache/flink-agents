@@ -18,6 +18,9 @@
 
 package org.apache.flink.agents.api.chat.model.routing;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
+
 import java.io.Serializable;
 import java.util.Objects;
 
@@ -30,6 +33,7 @@ import java.util.Objects;
  * CHAT_MODEL}. Per-candidate metadata (e.g. cost or load hints) is deferred until a strategy can
  * actually consume it.
  */
+@Experimental(since = ApiVersions.V1_0_0)
 public final class RoutingCandidate implements Serializable {
 
     private static final long serialVersionUID = 1L;

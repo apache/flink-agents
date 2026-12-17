@@ -28,7 +28,17 @@ from pydantic import (
 )
 from typing_extensions import Annotated, Self
 
+from flink_agents.api.api_versions import V1_0_0
+from flink_agents.api.stability import (
+    Experimental,
+    Stable,
+    experimental,
+    internal,
+    stable,
+)
 
+
+@stable(since=V1_0_0)
 class MessageRole(str, Enum):
     """Message role.
 
@@ -51,6 +61,7 @@ class MessageRole(str, Enum):
     TOOL = "tool"
 
 
+@stable(since=V1_0_0)
 class TextBlock(BaseModel):
     """A plain-text, immutable part of a ChatMessage."""
 
@@ -63,6 +74,7 @@ class TextBlock(BaseModel):
         return self.text
 
 
+@experimental(since=V1_0_0)
 class Base64Source(BaseModel):
     """An inline media payload, carried as base64 text."""
 
@@ -81,6 +93,7 @@ class Base64Source(BaseModel):
         return f"Base64Source({self.size_bytes} bytes)"
 
 
+@experimental(since=V1_0_0)
 class UrlSource(BaseModel):
     """An externally managed media location: a URL or a provider file URI.
 
@@ -100,6 +113,7 @@ class UrlSource(BaseModel):
 MediaSource = Annotated[
     Base64Source | UrlSource,
     Field(discriminator="type"),
+    Experimental(since=V1_0_0),
 ]
 """Where a MediaBlock's payload lives: a discriminated, immutable value.
 
@@ -110,6 +124,7 @@ support.
 """
 
 
+@experimental(since=V1_0_0)
 class MediaBlock(BaseModel):
     """Shared shape for binary media blocks: modality is the concrete type,
     encoding is the media type (RFC 6838; historically called a MIME type), and
@@ -173,24 +188,28 @@ class MediaBlock(BaseModel):
         return f"{type(self).__name__}({self.media_type}, {self.source})"
 
 
+@experimental(since=V1_0_0)
 class ImageBlock(MediaBlock):
     """The image content of a ChatMessage — see MediaBlock for the media shape."""
 
     type: Literal["image"] = "image"
 
 
+@experimental(since=V1_0_0)
 class AudioBlock(MediaBlock):
     """The audio content of a ChatMessage — see MediaBlock for the media shape."""
 
     type: Literal["audio"] = "audio"
 
 
+@experimental(since=V1_0_0)
 class VideoBlock(MediaBlock):
     """The video content of a ChatMessage — see MediaBlock for the media shape."""
 
     type: Literal["video"] = "video"
 
 
+@experimental(since=V1_0_0)
 class DocumentBlock(MediaBlock):
     """The document content of a ChatMessage — see MediaBlock for the media shape."""
 
@@ -200,10 +219,12 @@ class DocumentBlock(MediaBlock):
 DataContentBlock = Annotated[
     TextBlock | ImageBlock | AudioBlock | VideoBlock | DocumentBlock,
     Field(discriminator="type"),
+    Stable(since=V1_0_0),
 ]
 """Text and media data allowed in both messages and tool results."""
 
 
+@experimental(since=V1_0_0)
 class ReasoningBlock(BaseModel):
     """Provider reasoning, excluded from the ordinary text projection.
 
@@ -217,6 +238,7 @@ class ReasoningBlock(BaseModel):
     metadata: Dict[str, Any] = Field(default_factory=dict, repr=False)
 
 
+@stable(since=V1_0_0)
 class ToolCallBlock(BaseModel):
     """One call, identified within its tool request (not globally)."""
 
@@ -228,6 +250,7 @@ class ToolCallBlock(BaseModel):
     metadata: Dict[str, Any] = Field(default_factory=dict, repr=False)
 
 
+@stable(since=V1_0_0)
 class ToolResultBlock(BaseModel):
     """The model-facing result of a call, containing ordered text and media.
 
@@ -251,9 +274,11 @@ class ToolResultBlock(BaseModel):
 ContentBlock = Annotated[
     DataContentBlock | ReasoningBlock | ToolCallBlock | ToolResultBlock,
     Field(discriminator="type"),
+    Stable(since=V1_0_0),
 ]
 
 
+@stable(since=V1_0_0)
 class UnsupportedContentBlockError(ValueError):
     """A chat model integration cannot send a content block to its provider.
 
@@ -303,6 +328,7 @@ def _blocks_of(text: str) -> List[ContentBlock]:
     return [TextBlock(text=text)] if text else []
 
 
+@stable(since=V1_0_0)
 class ChatMessage(BaseModel):
     """Chat message.
 
@@ -333,6 +359,7 @@ class ChatMessage(BaseModel):
     metadata: Dict[str, Any] = Field(default_factory=dict, repr=False)
 
     @model_validator(mode="after")
+    @internal
     def validate_content(self) -> Self:
         """Validate roles and call IDs before dispatch, including after recovery."""
         if self.role == MessageRole.TOOL:
@@ -419,6 +446,7 @@ class ChatMessage(BaseModel):
         return f"{self.role.value}: {self.text}"
 
 
+@internal
 def find_first_system_message(messages: List[ChatMessage]) -> int:
     """Helper method to find the index of the first system message."""
     for i in range(len(messages)):

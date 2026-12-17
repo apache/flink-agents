@@ -38,7 +38,8 @@ Function tools are `TOOL` Resources. See
 [Registering Resources]({{< ref "docs/development/create-agent/resources#registering-resources" >}})
 for registration methods and scopes. The examples below show declarations on an
 Agent and registration on the execution environment for sharing across Agents.
-In either case, reference the registered tool name in the chat model setup's `tools` list.
+Use the registered name in the chat model setup's `tools` list. The model sees
+this name even when the underlying function has a different name.
 
 A model cannot call tools or sub-agents that are not enabled in its configuration,
 even if they are registered in the Agent.

@@ -28,8 +28,7 @@ import io.milvus.v2.service.collection.response.DescribeCollectionResp;
 import io.milvus.v2.service.index.request.DescribeIndexReq;
 import io.milvus.v2.service.index.request.ListIndexesReq;
 import io.milvus.v2.service.index.response.DescribeIndexResp;
-import org.apache.flink.agents.api.embedding.model.BaseEmbeddingModelSetup;
-import org.apache.flink.agents.api.embedding.model.EmbeddingResult;
+import org.apache.flink.agents.api.embedding.model.TestingEmbeddingModelSetup;
 import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
@@ -43,7 +42,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
-import org.mockito.Mockito;
 
 import java.util.Collections;
 import java.util.List;
@@ -640,16 +638,11 @@ public class MilvusVectorStoreTest {
     }
 
     private static Resource getResource(String name, ResourceType type) {
-        BaseEmbeddingModelSetup embeddingModel = Mockito.mock(BaseEmbeddingModelSetup.class);
-        Mockito.when(embeddingModel.embed("Milvus is a vector database"))
-                .thenReturn(
-                        new EmbeddingResult<>(new float[] {1.0f, 0.0f, 0.0f, 0.0f, 0.0f}, null));
-        Mockito.when(embeddingModel.embed("Milvus stores dense vectors"))
-                .thenReturn(
-                        new EmbeddingResult<>(new float[] {1.0f, 0.0f, 0.0f, 0.0f, 0.0f}, null));
-        Mockito.when(embeddingModel.embed("Apache Flink Agents is an AI framework"))
-                .thenReturn(
-                        new EmbeddingResult<>(new float[] {0.0f, 1.0f, 0.0f, 0.0f, 0.0f}, null));
-        return embeddingModel;
+        return new TestingEmbeddingModelSetup(
+                Map.of(
+                        "Milvus is a vector database", new float[] {1.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+                        "Milvus stores dense vectors", new float[] {1.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+                        "Apache Flink Agents is an AI framework",
+                                new float[] {0.0f, 1.0f, 0.0f, 0.0f, 0.0f}));
     }
 }

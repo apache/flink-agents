@@ -23,6 +23,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.annotation.ToolParam;
 import org.apache.flink.agents.api.tools.ToolParameters;
 import org.apache.flink.agents.api.tools.ToolResponse;
+import org.apache.flink.agents.plan.ChatFixtures;
 import org.junit.jupiter.api.Test;
 
 import java.nio.file.Files;
@@ -63,14 +64,14 @@ public class FunctionSchemaTest {
     }
 
     public static FunctionTool tool() throws Exception {
-        return FunctionTool.fromStaticMethod(
-                FunctionSchemaTest.class.getMethod(
-                        "contractTool",
-                        String.class,
-                        Options.class,
-                        String.class,
-                        int.class,
-                        String.class));
+        return ChatFixtures.functionTool(
+                FunctionSchemaTest.class,
+                "contractTool",
+                String.class,
+                Options.class,
+                String.class,
+                int.class,
+                String.class);
     }
 
     public static JsonNode cases() throws Exception {
@@ -110,9 +111,8 @@ public class FunctionSchemaTest {
     void rejectsInvalidDefaultsDuringCompilation() throws Exception {
         assertThatThrownBy(
                         () ->
-                                FunctionTool.fromStaticMethod(
-                                        FunctionSchemaTest.class.getMethod(
-                                                "invalidDefault", int.class)))
+                                ChatFixtures.functionTool(
+                                        FunctionSchemaTest.class, "invalidDefault", int.class))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Invalid tool default");
     }
@@ -127,8 +127,7 @@ public class FunctionSchemaTest {
 
     @Test
     void retainsNativeNumericBounds() throws Exception {
-        FunctionTool tool =
-                FunctionTool.fromStaticMethod(getClass().getMethod("boundedInt", int.class));
+        FunctionTool tool = ChatFixtures.functionTool(getClass(), "boundedInt", int.class);
         ToolResponse result = tool.call(new ToolParameters(Map.of("value", 2147483648L)));
         assertThat(result.isSuccess()).isFalse();
         assertThat(result.getError()).isEqualTo("INVALID_ARGUMENT /value: maximum");
@@ -137,9 +136,7 @@ public class FunctionSchemaTest {
     @Test
     void rejectsConstraintsForTheWrongType() {
         assertThatThrownBy(
-                        () ->
-                                FunctionTool.fromStaticMethod(
-                                        getClass().getMethod("invalidConstraint", int.class)))
+                        () -> ChatFixtures.functionTool(getClass(), "invalidConstraint", int.class))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("constraint does not match");
     }
@@ -152,8 +149,10 @@ public class FunctionSchemaTest {
     @Test
     void hiddenParametersKeepTheCompleteArgumentContract() throws Exception {
         java.lang.reflect.Method method = getClass().getMethod("constrainedArgument", int.class);
-        FunctionSchema visible = new FunctionSchema(method, java.util.List.of());
-        FunctionSchema hidden = new FunctionSchema(method, java.util.List.of("value"));
+        FunctionSchema visible =
+                new FunctionSchema(method, java.util.List.of(), method.getName(), null);
+        FunctionSchema hidden =
+                new FunctionSchema(method, java.util.List.of("value"), method.getName(), null);
         ObjectMapper mapper = new ObjectMapper();
         assertThat(
                         mapper.readTree(visible.getMetadata().getInputSchema())

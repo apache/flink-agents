@@ -29,6 +29,7 @@ import org.apache.flink.agents.plan.PythonFunction;
 import org.apache.flink.agents.plan.resourceprovider.JavaSerializableResourceProvider;
 import org.apache.flink.agents.plan.resourceprovider.ResourceProvider;
 import org.apache.flink.agents.plan.subagent.InternalSubagentPlans;
+import org.apache.flink.agents.plan.tools.FunctionTool;
 import org.apache.flink.agents.runtime.PythonMCPResourceDiscovery;
 import org.apache.flink.agents.runtime.ResourceCache;
 import org.apache.flink.agents.runtime.env.EmbeddedPythonEnvironment;
@@ -94,6 +95,7 @@ import static org.apache.flink.agents.plan.actions.Utils.supportAsync;
 class PythonBridgeManager implements AutoCloseable {
 
     private static final Logger LOG = LoggerFactory.getLogger(PythonBridgeManager.class);
+    private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private PythonEnvironmentManager pythonEnvironmentManager;
     private PythonInterpreter initializingPythonInterpreter;
@@ -112,19 +114,19 @@ class PythonBridgeManager implements AutoCloseable {
     /**
      * Initializes the Python runtime if the agent plan needs it.
      *
-     * <p>Scans the agent plan for any {@link PythonFunction} action or Python-owned resource
-     * provider. If none of those or Python package skill sources are present and Mem0 is not
-     * configured, this method is a no-op and {@link #isInitialized()} stays {@code false}.
-     * Otherwise it builds the {@link PythonEnvironmentManager}, opens an owner {@link
-     * PythonInterpreter}, refreshes the shared import state for the current dependency generation,
-     * and creates a {@link PythonInterpreterManager} that binds interpreters to managed Java
-     * workers and routes other callers through bounded callback workers. It then constructs the
-     * shared {@link PythonRunnerContextImpl}, wires the Java/Python resource adapters, and
-     * conditionally initializes the Python resource adapter (when Python-owned resources or Mem0
-     * are present) and the Python action executor (when Python actions, Python-owned resources, or
-     * Mem0 are present, since the executor is also the bridge that materializes Python-owned
-     * resources). The generation guard runs immediately after owner-interpreter construction and
-     * before any user module import.
+     * <p>Scans the agent plan for any {@link PythonFunction} action or resource requiring Python.
+     * If none of those or Python package skill sources are present and Mem0 is not configured, this
+     * method is a no-op and {@link #isInitialized()} stays {@code false}. Otherwise it builds the
+     * {@link PythonEnvironmentManager}, opens an owner {@link PythonInterpreter}, refreshes the
+     * shared import state for the current dependency generation, and creates a {@link
+     * PythonInterpreterManager} that binds interpreters to managed Java workers and routes other
+     * callers through bounded callback workers. It then constructs the shared {@link
+     * PythonRunnerContextImpl}, wires the Java/Python resource adapters, and conditionally
+     * initializes the Python resource adapter (when Python-owned resources or Mem0 are present) and
+     * the Python action executor (when Python actions, Python-owned resources, or Mem0 are present,
+     * since the executor is also the bridge that materializes Python-owned resources). The
+     * generation guard runs immediately after owner-interpreter construction and before any user
+     * module import.
      *
      * @param agentPlan the agent plan describing actions and resources.
      * @param resourceCache the resource cache visible to both languages.
@@ -162,12 +164,12 @@ class PythonBridgeManager implements AutoCloseable {
         // guard. Mem0 stays a root-only check: long-term memory is wired against the root plan
         // (wireLongTermMemory), not a child scope.
         boolean containPythonAction = treeContainsPythonAction(agentPlan);
-        boolean containPythonResource = treeContainsPythonResource(agentPlan);
+        boolean hasResourceRequiringPython = treeHasResourceRequiringPython(agentPlan);
 
         boolean mem0Configured = isMem0Configured(agentPlan);
         boolean packageSkills = hasPackageSkills(agentPlan);
 
-        if (containPythonAction || containPythonResource || mem0Configured || packageSkills) {
+        if (containPythonAction || hasResourceRequiringPython || mem0Configured || packageSkills) {
             LOG.debug("Begin initialize PythonEnvironmentManager.");
             PythonDependencyInfo dependencyInfo =
                     PythonDependencyInfo.create(
@@ -215,10 +217,10 @@ class PythonBridgeManager implements AutoCloseable {
             javaResourceAdapter =
                     new JavaResourceAdapter(
                             resourceCache.getResourceContext(), userCodeClassLoader);
-            if (containPythonResource || mem0Configured) {
+            if (hasResourceRequiringPython || mem0Configured) {
                 initPythonResourceAdapter(agentPlan, resourceCache);
             }
-            if (containPythonAction || containPythonResource || mem0Configured) {
+            if (containPythonAction || hasResourceRequiringPython || mem0Configured) {
                 initPythonActionExecutor(agentPlan, jobIdentifier);
                 resourceCache.setPythonActionExecutor(pythonActionExecutor);
             }
@@ -257,12 +259,38 @@ class PythonBridgeManager implements AutoCloseable {
                 .anyMatch(action -> action.getExec() instanceof PythonFunction);
     }
 
-    /** Whether any plan in {@code plan}'s tree declares a Python-owned resource provider. */
-    static boolean treeContainsPythonResource(AgentPlan plan) {
+    /** Whether a resource in the plan tree needs the Python bridge. */
+    static boolean treeHasResourceRequiringPython(AgentPlan plan) {
         return planTree(plan).stream()
                 .flatMap(p -> p.getResourceProviders().values().stream())
                 .flatMap(resourceProviderMap -> resourceProviderMap.values().stream())
-                .anyMatch(ResourceProvider::isPythonOwned);
+                .anyMatch(PythonBridgeManager::resourceRequiresPython);
+    }
+
+    static boolean resourceRequiresPython(ResourceProvider provider) {
+        if (ResourceProvider.isPythonOwned(provider)) {
+            return true;
+        }
+        if (!(provider instanceof JavaSerializableResourceProvider)) {
+            return false;
+        }
+        JavaSerializableResourceProvider serialized = (JavaSerializableResourceProvider) provider;
+        if (!FunctionTool.class.getName().equals(serialized.getClazz())) {
+            return false;
+        }
+        // Java plans may reference a Python callable without a Python-owned resource.
+        // Inspect its language tag without loading user code during operator bootstrap.
+        try {
+            return PythonFunction.class
+                    .getSimpleName()
+                    .equals(
+                            MAPPER.readTree(serialized.getSerializedResource())
+                                    .path("function")
+                                    .path("func_type")
+                                    .asText());
+        } catch (IOException ex) {
+            throw new IllegalArgumentException("Invalid function tool: " + provider.getName(), ex);
+        }
     }
 
     /**

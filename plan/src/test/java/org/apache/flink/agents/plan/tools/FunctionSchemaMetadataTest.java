@@ -74,7 +74,10 @@ class FunctionSchemaMetadataTest {
                         Float.class,
                         short.class,
                         byte.class);
-        String schema = new FunctionSchema(method, Set.of()).getMetadata().getInputSchema();
+        String schema =
+                new FunctionSchema(method, Set.of(), method.getName(), null)
+                        .getMetadata()
+                        .getInputSchema();
         final JsonNode jsonNode = mapper.readTree(schema);
         JsonNode properties = jsonNode.get("properties");
 
@@ -96,7 +99,10 @@ class FunctionSchemaMetadataTest {
         Method method =
                 TestClass.class.getMethod(
                         "methodWithBasicTypes", String.class, int.class, boolean.class);
-        String schema = new FunctionSchema(method, Set.of()).getMetadata().getInputSchema();
+        String schema =
+                new FunctionSchema(method, Set.of(), method.getName(), null)
+                        .getMetadata()
+                        .getInputSchema();
         final JsonNode jsonNode = mapper.readTree(schema);
 
         // Validate basic schema structure
@@ -142,7 +148,9 @@ class FunctionSchemaMetadataTest {
                 TestClass.class.getMethod(
                         "methodWithBasicTypes", String.class, int.class, boolean.class);
         String schema =
-                new FunctionSchema(method, Set.of("intParam")).getMetadata().getInputSchema();
+                new FunctionSchema(method, Set.of("intParam"), method.getName(), null)
+                        .getMetadata()
+                        .getInputSchema();
         JsonNode jsonNode = mapper.readTree(schema);
 
         JsonNode properties = jsonNode.get("properties");
@@ -158,7 +166,9 @@ class FunctionSchemaMetadataTest {
                 TestClass.class.getMethod(
                         "methodWithExternallyInjectedRequiredParam", String.class, String.class);
         String schema =
-                new FunctionSchema(method, Set.of("tenant_id")).getMetadata().getInputSchema();
+                new FunctionSchema(method, Set.of("tenant_id"), method.getName(), null)
+                        .getMetadata()
+                        .getInputSchema();
         JsonNode jsonNode = mapper.readTree(schema);
 
         JsonNode properties = jsonNode.get("properties");
@@ -171,7 +181,10 @@ class FunctionSchemaMetadataTest {
     @Test
     void testGenerateSchemaWithCustomObject() throws Exception {
         Method method = TestClass.class.getMethod("methodWithCustomObject", Object.class);
-        String schema = new FunctionSchema(method, Set.of()).getMetadata().getInputSchema();
+        String schema =
+                new FunctionSchema(method, Set.of(), method.getName(), null)
+                        .getMetadata()
+                        .getInputSchema();
         JsonNode jsonNode = mapper.readTree(schema);
 
         // Validate custom object type

@@ -21,12 +21,26 @@ package org.apache.flink.agents.plan.resourceprovider;
 import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
+import org.apache.flink.agents.api.resource.ResourceName;
 import org.apache.flink.agents.api.resource.ResourceType;
+import org.apache.flink.agents.plan.tools.VectorStoreSearchTool;
+import org.apache.flink.agents.plan.tools.bash.BashTool;
+import org.apache.flink.util.ExceptionUtils;
 
 import java.lang.reflect.Constructor;
+import java.lang.reflect.InvocationTargetException;
+import java.util.Map;
 
 /** Java Resource provider that carries resource instance to be used at runtime. */
 public class JavaResourceProvider extends ResourceProvider {
+    // LoadSkillTool lives in runtime, so plan only references its class name.
+    private static final Map<String, String> BUILT_IN_TOOLS =
+            Map.of(
+                    ResourceName.Tool.BASH, BashTool.class.getName(),
+                    ResourceName.Tool.LOAD_SKILL,
+                            "org.apache.flink.agents.runtime.skill.LoadSkillTool",
+                    ResourceName.Tool.VECTOR_STORE_SEARCH, VectorStoreSearchTool.class.getName());
+
     private final ResourceDescriptor descriptor;
 
     public JavaResourceProvider(String name, ResourceType type, ResourceDescriptor descriptor) {
@@ -39,12 +53,48 @@ public class JavaResourceProvider extends ResourceProvider {
 
     @Override
     public Resource provide(ResourceContext resourceContext) throws Exception {
-        String clazzName = descriptor.getClazz();
+        if (getType() == ResourceType.TOOL && BUILT_IN_TOOLS.containsKey(descriptor.getClazz())) {
+            return provideBuiltInTool(getName(), descriptor, resourceContext);
+        }
+        return instantiate(descriptor, resourceContext);
+    }
+
+    static Resource provideBuiltInTool(
+            String name, ResourceDescriptor descriptor, ResourceContext resourceContext)
+            throws Exception {
+        String module = descriptor.getModule();
+        String key =
+                module == null || module.isEmpty()
+                        ? descriptor.getClazz()
+                        : module + "." + descriptor.getClazz();
+        String implementation = BUILT_IN_TOOLS.get(key);
+        if (implementation == null) {
+            throw new UnsupportedOperationException(
+                    String.format(
+                            "Cannot load Python tool '%s' in Java. No built-in Java tool matches"
+                                    + " '%s'. For custom logic, register a FunctionTool.",
+                            name, key));
+        }
+        return instantiate(
+                new ResourceDescriptor(implementation, descriptor.getInitialArguments()),
+                resourceContext);
+    }
+
+    private static Resource instantiate(
+            ResourceDescriptor descriptor, ResourceContext resourceContext) throws Exception {
         Class<?> clazz =
-                Class.forName(clazzName, true, Thread.currentThread().getContextClassLoader());
+                Class.forName(
+                        descriptor.getClazz(),
+                        true,
+                        Thread.currentThread().getContextClassLoader());
         Constructor<?> constructor =
                 clazz.getConstructor(ResourceDescriptor.class, ResourceContext.class);
-        return (Resource) constructor.newInstance(descriptor, resourceContext);
+        try {
+            return (Resource) constructor.newInstance(descriptor, resourceContext);
+        } catch (InvocationTargetException e) {
+            ExceptionUtils.rethrowException(e.getCause());
+            throw new AssertionError("Unreachable after rethrowing resource construction failure");
+        }
     }
 
     public ResourceDescriptor getDescriptor() {

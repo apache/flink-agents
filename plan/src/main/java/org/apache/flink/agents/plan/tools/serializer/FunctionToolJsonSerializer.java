@@ -21,8 +21,7 @@ package org.apache.flink.agents.plan.tools.serializer;
 import com.fasterxml.jackson.core.JsonGenerator;
 import com.fasterxml.jackson.databind.SerializerProvider;
 import com.fasterxml.jackson.databind.ser.std.StdSerializer;
-import org.apache.flink.agents.plan.JavaFunction;
-import org.apache.flink.agents.plan.PythonFunction;
+import org.apache.flink.agents.plan.serializer.FunctionJsonSerializer;
 import org.apache.flink.agents.plan.tools.FunctionTool;
 
 import java.io.IOException;
@@ -32,8 +31,7 @@ import java.io.IOException;
  * function.
  */
 public class FunctionToolJsonSerializer extends StdSerializer<FunctionTool> {
-    private static final String PYTHON_FUNC_TYPE = "PythonFunction";
-    private static final String JAVA_FUNC_TYPE = "JavaFunction";
+    private static final FunctionJsonSerializer FUNCTION_SERIALIZER = new FunctionJsonSerializer();
 
     public FunctionToolJsonSerializer() {
         super(FunctionTool.class);
@@ -49,43 +47,7 @@ public class FunctionToolJsonSerializer extends StdSerializer<FunctionTool> {
         jsonGenerator.writeObjectField("injected_args", tool.getInjectedArgs());
 
         jsonGenerator.writeFieldName("function");
-        if (tool.getFunction() instanceof JavaFunction) {
-            JavaFunction javaFunction = (JavaFunction) tool.getFunction();
-            serializeJavaFunction(jsonGenerator, javaFunction);
-        } else if (tool.getFunction() instanceof PythonFunction) {
-            PythonFunction pythonFunction = (PythonFunction) tool.getFunction();
-            serializePythonFunction(jsonGenerator, pythonFunction);
-        } else {
-            throw new IllegalArgumentException(
-                    "Unsupported function type: " + tool.getFunction().getClass().getName());
-        }
-
+        FUNCTION_SERIALIZER.serialize(tool.getFunction(), jsonGenerator, serializerProvider);
         jsonGenerator.writeEndObject();
-    }
-
-    private void serializePythonFunction(JsonGenerator gen, PythonFunction func)
-            throws IOException {
-        gen.writeStartObject();
-        // Mark it as a Python function
-        gen.writeStringField("func_type", PYTHON_FUNC_TYPE);
-        // Write the Python function details
-        gen.writeStringField("module", func.getModule());
-        gen.writeStringField("qualname", func.getQualName());
-        gen.writeEndObject();
-    }
-
-    private void serializeJavaFunction(JsonGenerator gen, JavaFunction func) throws IOException {
-        gen.writeStartObject();
-        // Mark it as a Java function
-        gen.writeStringField("func_type", JAVA_FUNC_TYPE);
-        // Write the Java function details
-        gen.writeStringField("qualname", func.getQualName());
-        gen.writeStringField("method_name", func.getMethodName());
-        gen.writeArrayFieldStart("parameter_types");
-        for (Class<?> paramType : func.getParameterTypes()) {
-            gen.writeString(paramType.getName());
-        }
-        gen.writeEndArray();
-        gen.writeEndObject();
     }
 }

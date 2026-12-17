@@ -490,11 +490,11 @@ def test_dashscope_multimodal_embedding_rejects_inline_video_before_request(
     ("connection_options", "call_options", "expected"),
     [
         ({}, {}, 30.0),
-        ({"request_timeout": 1.25}, {}, 1.25),
-        ({"request_timeout": 1.25}, {"request_timeout": 2.5}, 2.5),
+        ({"timeout": 1.25}, {}, 1.25),
+        ({"timeout": 1.25}, {"timeout": 2.5}, 2.5),
     ],
 )
-def test_request_timeout_reaches_sdk_transport(
+def test_timeout_reaches_sdk_transport(
     http_calls,
     api_type: str,
     connection_options: dict,

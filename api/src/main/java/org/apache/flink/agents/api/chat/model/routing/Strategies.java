@@ -18,6 +18,9 @@
 
 package org.apache.flink.agents.api.chat.model.routing;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
+
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -29,6 +32,7 @@ import java.util.Map;
  * the agent plan as a language-neutral tag. There is no magic-string strategy dispatch — the
  * factory supplies the type.
  */
+@Experimental(since = ApiVersions.V1_0_0)
 public final class Strategies {
 
     private Strategies() {}
@@ -71,6 +75,7 @@ public final class Strategies {
      * setup binds a prompt); use {@link RoutingStrategy#withMaxContextChars(int)} to cap the
      * context for cost.
      */
+    @Experimental(inProgress = true)
     public static RoutingStrategy llm(String judgeModel) {
         Map<String, Object> args = new HashMap<>();
         args.put(RoutingStrategy.ARG_JUDGE_MODEL, judgeModel);
@@ -83,6 +88,7 @@ public final class Strategies {
      * The template owns the verdict contract: the judge must still reply {@code {"model":
      * "<candidate name>"}} (or exactly a candidate name) to be parsed.
      */
+    @Experimental(inProgress = true)
     public static RoutingStrategy llm(String judgeModel, String promptTemplate) {
         Map<String, Object> args = new HashMap<>();
         args.put(RoutingStrategy.ARG_JUDGE_MODEL, judgeModel);
@@ -106,6 +112,7 @@ public final class Strategies {
      * included, media and reasoning excluded); use {@link RoutingStrategy#withMaxContextChars(int)}
      * to cap the context for cost.
      */
+    @Experimental(inProgress = true)
     public static RoutingStrategy decision(String decisionModel) {
         Map<String, Object> args = new HashMap<>();
         args.put(RoutingStrategy.ARG_DECISION_MODEL, decisionModel);
@@ -116,6 +123,7 @@ public final class Strategies {
      * Like {@link #decision(String)}, with custom instructions for the choice question in place of
      * the built-in instruction.
      */
+    @Experimental(inProgress = true)
     public static RoutingStrategy decision(String decisionModel, String instructions) {
         Map<String, Object> args = new HashMap<>();
         args.put(RoutingStrategy.ARG_DECISION_MODEL, decisionModel);

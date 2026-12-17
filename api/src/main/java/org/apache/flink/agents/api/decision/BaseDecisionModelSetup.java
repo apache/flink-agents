@@ -18,11 +18,13 @@
 
 package org.apache.flink.agents.api.decision;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
+import org.apache.flink.agents.api.annotation.Internal;
 import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceType;
-import org.apache.flink.annotation.Internal;
 
 import javax.annotation.Nullable;
 
@@ -37,6 +39,7 @@ import java.util.Objects;
  * setup does not close a shared connection. Each call supplies its own evidence, questions, and
  * provider request parameters.
  */
+@Experimental(since = ApiVersions.V1_0_0)
 public class BaseDecisionModelSetup extends Resource {
     private final ResourceDescriptor descriptor;
     @Nullable private String model;

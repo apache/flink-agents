@@ -18,6 +18,9 @@
 
 package org.apache.flink.agents.api.chat.messages;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Stable;
+
 import java.util.List;
 
 /**
@@ -27,6 +30,7 @@ import java.util.List;
  *
  * <p>Messages name the block type, media type and source type only, never the media payload or URL.
  */
+@Stable(since = ApiVersions.V1_0_0)
 public class UnsupportedContentBlockException extends IllegalArgumentException {
 
     private static final long serialVersionUID = 1L;

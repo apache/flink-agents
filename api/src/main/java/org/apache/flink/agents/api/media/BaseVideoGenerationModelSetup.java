@@ -18,6 +18,8 @@
 
 package org.apache.flink.agents.api.media;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
 import org.apache.flink.agents.api.chat.messages.VideoBlock;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
@@ -32,6 +34,7 @@ import java.time.Duration;
  * <p>Implementations that back video generation with resumable cloud jobs also implement {@link
  * AsyncJobModel}{@code <VideoGenerationRequest, MediaResult<VideoBlock>>}.
  */
+@Experimental(since = ApiVersions.V1_0_0)
 public abstract class BaseVideoGenerationModelSetup extends BaseMediaModelSetup {
     protected BaseVideoGenerationModelSetup(
             ResourceDescriptor descriptor, @Nullable ResourceContext resourceContext) {

@@ -20,6 +20,8 @@ package org.apache.flink.agents.api.media;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
 import org.apache.flink.agents.api.utils.StringValidationUtils;
 
 import javax.annotation.Nullable;
@@ -32,6 +34,7 @@ import java.util.Objects;
  * <p>Callers are responsible for passing a job handle back to a setup matching the connection and
  * capability that created it.
  */
+@Experimental(since = ApiVersions.V1_0_0)
 public final class MediaJob {
     private final String jobId;
     private final long submittedAtMs;

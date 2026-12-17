@@ -92,9 +92,8 @@ public class FunctionSchemaBridgeTest {
             PythonResourceAdapterImpl pythonAdapter =
                     new PythonResourceAdapterImpl(null, manager, null);
             FunctionTool pythonTool =
-                    new FunctionTool(
-                            new org.apache.flink.agents.api.tools.ToolMetadata(
-                                    "contract_tool", "", "{}"),
+                    FunctionTool.forResource(
+                            "contract_tool",
                             new PythonFunction(
                                     "flink_agents.runtime.tests.function_schema_bridge",
                                     "contract_tool"),

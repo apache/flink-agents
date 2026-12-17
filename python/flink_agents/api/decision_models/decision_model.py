@@ -31,9 +31,11 @@ from pydantic import (
 )
 from typing_extensions import override
 
+from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.decision_models.decision_request import DecisionRequest
 from flink_agents.api.decision_models.decision_result import DecisionResult
 from flink_agents.api.resource import Resource, ResourceType
+from flink_agents.api.stability import experimental
 
 _REQUEST_PARAMS = TypeAdapter(
     dict[StrictStr, JsonValue], config=ConfigDict(allow_inf_nan=False)
@@ -59,6 +61,7 @@ def _validate_model_name(model: str) -> str:
     return model
 
 
+@experimental(since=V1_0_0)
 class BaseDecisionModelConnection(Resource, ABC):
     """Connection shared by decision model setups.
 
@@ -93,6 +96,7 @@ class BaseDecisionModelConnection(Resource, ABC):
         """
 
 
+@experimental(since=V1_0_0)
 class BaseDecisionModelSetup(Resource):
     """A decision model configured with a connection and a model name.
 

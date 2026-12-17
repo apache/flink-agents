@@ -28,7 +28,7 @@ import pytest
 from py4j.protocol import Py4JError
 
 from flink_agents.api.memory.short_term_memory import ShortTermMemoryTtlUpdate
-from flink_agents.plan.tests.compatibility.check_java_python_config_options_parity import (
+from flink_agents.api.tests.compatibility.check_java_python_config_options_parity import (
     normalize_java_default,
 )
 

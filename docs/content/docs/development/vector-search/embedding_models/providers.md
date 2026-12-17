@@ -55,7 +55,7 @@ class MyAgent(Agent):
         return ResourceDescriptor(
             clazz=ResourceName.EmbeddingModel.DASHSCOPE_CONNECTION,
             api_key="your-api-key-here",  # Or set DASHSCOPE_API_KEY env var
-            request_timeout=30.0
+            timeout=30.0
         )
 
     @embedding_model_setup
@@ -99,10 +99,11 @@ for accepted inputs and return values.
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `api_key` | str | `$DASHSCOPE_API_KEY` | DashScope API key for authentication |
-| `region` | str | `"cn-beijing"` | Region used to select the gateway. Set this field for a different region. |
+| `region` | str | `None` | Gateway region. If unset, the SDK resolves it. |
 | `workspace` | str | `None` | Selects the workspace's gateway in `region` when `base_url` is unset. |
 | `base_url` | str | `None` | Custom HTTP API root, including the native API path (usually `/api/v1`). Overrides the gateway URL. |
-| `request_timeout` | float | `30.0` | HTTP request timeout in seconds |
+| `timeout` | float | `30.0` | Positive HTTP request timeout in seconds. |
+| `max_retries` | int | `0` | Maximum SDK retries per request. Must be non-negative. |
 
 #### DashScopeEmbeddingModelSetup Parameters
 
@@ -152,9 +153,13 @@ The Amazon Bedrock embedding integration currently has a Java implementation onl
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `region` | String | `"us-east-1"` | AWS region for the Bedrock service |
-| `embed_concurrency` | int | `4` | Thread pool size for parallel batch embedding |
-| `max_retries` | int | `5` | Maximum number of API retry attempts (retries on throttling, 429, 503) |
+| `region` | String | AWS SDK default | AWS region for the Bedrock service. When omitted, the AWS SDK resolves it from the `aws.region` system property, `AWS_REGION`, the AWS profile or instance metadata. Must not be blank |
+| `embed_concurrency` | int | `4` | Thread pool size for parallel batch embedding. Must be greater than 0 |
+| `max_retries` | int | AWS SDK default | Number of retries the AWS SDK makes after the first attempt, so a request is attempted at most `max_retries + 1` times. Which errors are retried is decided by the retry mode. When omitted, the retry mode's default attempt count applies. Must be at least 0 |
+| `retry_mode` | String | AWS SDK default | AWS SDK retry mode: `standard`, `adaptive` or `legacy`. When omitted, the AWS SDK resolves it from the `aws.retryMode` system property, `AWS_RETRY_MODE`, the AWS profile or `AWS_DEFAULTS_MODE` |
+
+Unknown parameters are rejected when the connection is created. The connection does not take
+`model`; set the model on `BedrockEmbeddingModelSetup`.
 
 {{< /tab >}}
 
@@ -168,9 +173,11 @@ The Amazon Bedrock embedding integration currently has a Java implementation onl
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `connection` | String | Required | Registered connection Resource name |
-| `model` | String | `"amazon.titan-embed-text-v2:0"` | Embedding model ID; omitted or null uses this setup default |
-| `dimensions` | int | None | Output embedding dimensions: 256, 512, or 1024 |
+| `connection` | String | Required | Registered connection Resource name; must not be blank |
+| `model` | String | `"amazon.titan-embed-text-v2:0"` | Embedding model ID; omitted or null uses this setup default. Requests use the Titan Text Embeddings V2 format, so other model families are not supported |
+| `dimensions` | int | None | Output embedding dimensions: 256, 512, or 1024. Other values are rejected |
+
+Unknown parameters are rejected when the setup is created.
 
 {{< /tab >}}
 

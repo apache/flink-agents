@@ -105,8 +105,9 @@ In Java, `@ChatModelSetup`, `@VectorStore`, and `@Prompt` apply only to public
 static, zero-argument methods. Chat model setups and vector stores return a
 `ResourceDescriptor`; prompts return a `Prompt` instance. To migrate a field
 declaration, move its annotation to a static method that returns the appropriate
-value, keeping the method name equal to the desired Resource name. `@Tool` also
-supports fields containing serializable tool instances.
+value, keeping the method name equal to the desired Resource name. A Java
+`@Tool` field can hold a serializable tool instance or a `ResourceDescriptor`,
+as in the [vector search example]({{< ref "docs/development/vector-search/vector_stores#use-as-a-tool" >}}).
 
 {{< tabs "Resource Declaration API" >}}
 {{< tab "Python" >}}
@@ -283,8 +284,9 @@ for these workflows.
 ## Cross-Language Resources
 
 An Agent can use supported Resource implementations from either Java or Python.
-Chat model connections and setups, embedding model connections and setups, and
-vector stores support cross-language use in both directions. Decision model
+Chat model connections and setups, embedding model connections and setups,
+vector stores, function tools, built-in tools, and local prompts support
+cross-language use in both directions. Decision model
 connections and setups, media model connections and setups, and rerank models
 support cross-language use only from Java to Python:
 Java Agents can use Python implementations, but Python Agents cannot use Java

@@ -31,7 +31,7 @@ The common subgraph runtime routes child events privately and accumulates output
 into the call result. The operator separately selects the child's ``ResourceScope``
 on the shared ``PythonRunnerContextImpl`` (``ActionTaskContextManager``), so its
 ``get_resource`` and action configuration resolve against the child plan
-(``getActiveScopePlanJson``), including any nested sub-agent. ``submit`` is a
+(``getActiveScopeName``), including any nested sub-agent. ``submit`` is a
 coroutine returning a ``SubagentFuture``, so each call
 is awaited in two phases: awaiting ``submit`` yields the future, and awaiting the
 future yields the ``Result``.

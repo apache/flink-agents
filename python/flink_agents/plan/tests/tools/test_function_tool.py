@@ -157,29 +157,24 @@ def test_java_function_tool_constructs_without_adapter() -> None:
     # SerializableResource self-validation) must not call into the adapter.
     # ``metadata`` stays ``None`` until the adapter is injected.
     tool = FunctionTool(func=_java_func())
-    assert tool.func._j_resource_adapter is None
     assert isinstance(tool.func, JavaFunction)
+    assert not tool.func.is_bound
     assert tool.metadata is None
 
 
 def test_java_function_tool_metadata_filled_on_adapter_injection() -> None:
-    tool = FunctionTool(func=_java_func())
+    tool = FunctionTool(resource_name="sum_values", func=_java_func())
     adapter = _fake_adapter()
 
     tool.set_java_resource_adapter(adapter)
+    tool.set_java_resource_adapter(adapter)
 
-    # Adapter is consulted exactly once at injection time and the result is
-    # stored in the regular ``metadata`` field. Subsequent accesses just read
-    # the field, so the adapter is not hit again.
     adapter.getJavaToolMetadata.assert_called_once_with(
         "com.example.Tools", "add", ["int", "int"], []
     )
-    assert tool.metadata is not None
-    assert tool.metadata.name == "add"
+    assert tool.name == "sum_values"
     assert tool.metadata.description == "Add two ints."
     assert set(tool.metadata.args_schema["properties"]) == {"a", "b"}
-    _ = tool.metadata
-    adapter.getJavaToolMetadata.assert_called_once()
 
 
 def test_java_function_tool_merges_adapter_injected_args() -> None:
@@ -292,6 +287,8 @@ def test_call_binds_positional_only_defaults_and_keyword_only_arguments() -> Non
 
 def test_java_tool_injection_declarations_only_affect_metadata() -> None:
     function = _java_func()
+    direct_adapter = _fake_adapter()
+    function.set_java_resource_adapter(direct_adapter)
     first = FunctionTool(
         func=function, injected_args={"a": InjectedArg.from_config("a")}
     )
@@ -303,7 +300,6 @@ def test_java_tool_injection_declarations_only_affect_metadata() -> None:
     second.set_java_resource_adapter(adapter)
     restored = FunctionTool.model_validate_json(first.model_dump_json())
     restored.set_java_resource_adapter(adapter)
-    function.set_java_resource_adapter(adapter)
 
     assert [call.args[-1] for call in adapter.getJavaToolMetadata.call_args_list] == [
         ["a"],
@@ -316,6 +312,6 @@ def test_java_tool_injection_declarations_only_affect_metadata() -> None:
             "com.example.Tools", "add", ["int", "int"], {"a": 1, "b": 2}
         )
     function(a=1, b=2)
-    adapter.invokeJavaTool.assert_called_with(
+    direct_adapter.invokeJavaTool.assert_called_once_with(
         "com.example.Tools", "add", ["int", "int"], {"a": 1, "b": 2}
     )
