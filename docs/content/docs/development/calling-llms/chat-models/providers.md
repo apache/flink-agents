@@ -957,7 +957,7 @@ Use `additional_kwargs` for generation settings. Per-call values take precedence
 
 LiteLLM 1.114.0 returns the same token counts when a provider omits usage and when it reports two zeros. In both cases the connection returns `usage=None`. It preserves a zero count alongside a positive count.
 
-`AUTO` and `PROMPT` describe the output schema in the prompt. In Python, `NATIVE` sends a Pydantic JSON schema to the selected backend and its fallbacks. Choose backends that accept the schema. The connection rejects `additional_drop_params` that remove `response_format`. If every backend rejects the schema, the call fails.
+`AUTO` and `PROMPT` describe the output schema in the prompt. In Python, `NATIVE` sends a Pydantic JSON schema to the selected backend and its fallbacks. Choose backends that accept the schema. For native calls, leave `response_format` unset and `drop_params` disabled in the request, Router defaults and every deployment on the connection. Flink checks these settings before LiteLLM selects a backend. If another group needs a fixed format, give it a separate connection. The connection rejects `additional_drop_params` that remove `response_format`. If every backend rejects the schema, the call fails.
 
 Java jobs can use `PythonResourceDescriptor` with the `LITELLM_ROUTER_CONNECTION` and `LITELLM_ROUTER_SETUP` constants under `ResourceName.ChatModel.Python`. Install the Python extra on the TaskManagers and set `type: python` for these YAML resources. When calling a Python setup from Java, use prompt-based structured output and bind tools on the setup. The bridge cannot pass a native schema or a nonempty per-call tool list.
 

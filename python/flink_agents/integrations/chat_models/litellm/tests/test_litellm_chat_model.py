@@ -293,6 +293,37 @@ def test_schema_through_backup(endpoint, fallback_setup):
     assert backup["response_format"]["json_schema"]["schema"]["required"] == ["city"]
 
 
+@pytest.mark.parametrize("source", ["defaults", "backup"])
+@pytest.mark.parametrize(
+    "option", [{"response_format": {"type": "text"}}, {"drop_params": True}]
+)
+def test_native_schema_conflict_before_dispatch(endpoint, source, option):
+    url, requests = endpoint
+    primary = deployment(url, "primary", "gpt-4o", "fail")
+    backup = deployment(url, "backup", "gpt-4o-mini")
+    options = {"fallbacks": [{"primary": ["backup"]}]}
+    if source == "defaults":
+        options["default_litellm_params"] = option
+    else:
+        backup["litellm_params"].update(option)
+    conn = LiteLLMRouterChatModelConnection(
+        model_list=[primary, backup], router_kwargs=options
+    )
+    conn.open()
+    try:
+        with pytest.raises(ValueError, match=next(iter(option))):
+            conn.chat(
+                [ChatMessage.user("Capital?")],
+                model="primary",
+                output_schema=OutputSchema(output_schema=Capital),
+            )
+        assert not requests
+        conn.chat([ChatMessage.user("Hello")], model="backup")
+        assert len(requests) == 1
+    finally:
+        conn.close()
+
+
 def test_overlapping_calls_and_isolated_close(endpoint):
     url, requests = endpoint
     config = {
