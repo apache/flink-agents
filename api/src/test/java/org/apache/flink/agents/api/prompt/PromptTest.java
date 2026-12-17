@@ -21,11 +21,11 @@
 package org.apache.flink.agents.api.prompt;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.chat.messages.ChatMessage;
 import org.apache.flink.agents.api.chat.messages.MessageRole;
 import org.apache.flink.agents.api.resource.ResourceType;
-import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -311,9 +311,11 @@ class PromptTest {
     void testStringPromptSerializeAndDeserialize() throws JsonProcessingException {
         ObjectMapper mapper = new ObjectMapper();
         String json = mapper.writeValueAsString(textPrompt);
+        JsonNode serialized = mapper.readTree(json);
+        assertEquals(textPrompt.formatString(Map.of()), serialized.get("template").textValue());
+        assertFalse(serialized.has("resourceContext"));
         Prompt deserialized = mapper.readValue(json, Prompt.class);
-        Map<String, String> empty = new HashMap<>();
-        Assertions.assertEquals(textPrompt.formatString(empty), deserialized.formatString(empty));
+        assertEquals(textPrompt, deserialized);
     }
 
     @Test
@@ -321,10 +323,11 @@ class PromptTest {
     void testMessagePromptSerializeAndDeserialize() throws JsonProcessingException {
         ObjectMapper mapper = new ObjectMapper();
         String json = mapper.writeValueAsString(messagesPrompt);
+        assertEquals(
+                mapper.valueToTree(messagesPrompt.formatMessages(Map.of())),
+                mapper.readTree(json).get("template"));
         Prompt deserialized = mapper.readValue(json, Prompt.class);
-        Map<String, String> empty = new HashMap<>();
-        Assertions.assertEquals(
-                messagesPrompt.formatString(empty), deserialized.formatString(empty));
+        assertEquals(messagesPrompt, deserialized);
     }
 
     @Test

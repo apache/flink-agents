@@ -23,6 +23,8 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
+import com.fasterxml.jackson.annotation.JsonValue;
+import com.fasterxml.jackson.annotation.OptBoolean;
 import org.apache.flink.agents.api.chat.messages.ChatMessage;
 import org.apache.flink.agents.api.chat.messages.ContentBlock;
 import org.apache.flink.agents.api.chat.messages.DataContentBlock;
@@ -149,6 +151,8 @@ public abstract class Prompt extends SerializableResource {
      * {@link Prompt#fromMessages(List)} factory methods to create prompt instances instead of
      * directly instantiating this class.
      */
+    // Python plans identify the concrete class on the provider and omit @class on the prompt.
+    @JsonTypeInfo(use = JsonTypeInfo.Id.CLASS, requireTypeIdForSubtypes = OptBoolean.FALSE)
     public static class LocalPrompt extends Prompt {
         private static final String FIELD_TEMPLATE = "template";
 
@@ -157,7 +161,7 @@ public abstract class Prompt extends SerializableResource {
 
         @JsonCreator
         private LocalPrompt(@JsonProperty(FIELD_TEMPLATE) PromptTemplate promptTemplate) {
-            this.template = promptTemplate;
+            this.template = Objects.requireNonNull(promptTemplate, "template cannot be null");
         }
 
         public LocalPrompt(String template) {
@@ -297,10 +301,21 @@ public abstract class Prompt extends SerializableResource {
             return result.toString();
         }
 
-        @JsonTypeInfo(use = JsonTypeInfo.Id.CLASS)
         private abstract static class PromptTemplate {
+            // The JSON shape selects the template type in both Java and Python plans.
+            @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
             public static PromptTemplate fromString(String content) {
                 return new StringTemplate(content);
+            }
+
+            @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+            private static PromptTemplate fromMessageMaps(List<Map<String, Object>> items) {
+                List<ChatMessage> messages = new ArrayList<>(items.size());
+                for (Map<String, Object> item : items) {
+                    Objects.requireNonNull(item, "Template message cannot be null");
+                    messages.add(ChatMessage.fromMap(item));
+                }
+                return fromMessages(messages);
             }
 
             public static PromptTemplate fromMessages(List<ChatMessage> messages) {
@@ -317,18 +332,10 @@ public abstract class Prompt extends SerializableResource {
 
         /** String template implementation. */
         private static class StringTemplate extends PromptTemplate {
-            private static final String FIELD_CONTENT = "content";
+            @JsonValue private final String content;
 
-            @JsonProperty(FIELD_CONTENT)
-            private final String content;
-
-            @JsonCreator
-            public StringTemplate(@JsonProperty(FIELD_CONTENT) String content) {
+            StringTemplate(String content) {
                 this.content = Objects.requireNonNull(content, "content cannot be null");
-            }
-
-            public String getContent() {
-                return content;
             }
 
             @Override
@@ -357,22 +364,14 @@ public abstract class Prompt extends SerializableResource {
 
         /** Messages template implementation. */
         private static class MessagesTemplate extends PromptTemplate {
-            private static final String FIELD_MESSAGES = "messages";
+            @JsonValue private final List<ChatMessage> messages;
 
-            @JsonProperty(FIELD_MESSAGES)
-            private final List<ChatMessage> messages;
-
-            @JsonCreator
-            public MessagesTemplate(@JsonProperty(FIELD_MESSAGES) List<ChatMessage> messages) {
+            MessagesTemplate(List<ChatMessage> messages) {
                 Objects.requireNonNull(messages, "messages cannot be null");
                 if (messages.isEmpty()) {
                     throw new IllegalArgumentException("Messages cannot be empty");
                 }
                 this.messages = new ArrayList<>(messages);
-            }
-
-            public List<ChatMessage> getMessages() {
-                return new ArrayList<>(messages);
             }
 
             @Override
