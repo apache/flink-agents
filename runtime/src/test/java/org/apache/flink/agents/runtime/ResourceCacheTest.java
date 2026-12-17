@@ -56,6 +56,7 @@ import org.apache.flink.agents.runtime.skill.repository.FileSystemSkillRepositor
 import org.apache.flink.agents.runtime.subagent.InternalSubagentSetup;
 import org.apache.flink.api.common.serialization.SerializerConfigImpl;
 import org.apache.flink.runtime.metrics.groups.UnregisteredMetricGroups;
+import org.apache.flink.util.TemporaryClassLoaderContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -72,6 +73,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockConstruction;
@@ -102,13 +104,15 @@ public class ResourceCacheTest {
 
     /** Test chat model instantiated from a descriptor. */
     public static class TestChatModel extends BaseChatModelSetup {
+        private ClassLoader openClassLoader;
+
         public TestChatModel(ResourceDescriptor descriptor, ResourceContext resourceContext) {
             super(descriptor, resourceContext);
         }
 
         @Override
         public void open() {
-            // No external connection is needed for resource-cache tests.
+            openClassLoader = Thread.currentThread().getContextClassLoader();
         }
 
         @Override
@@ -458,21 +462,50 @@ public class ResourceCacheTest {
     }
 
     @Test
+    void opensResourceWithUserClassLoaderAndRestoresWorkerClassLoader() throws Exception {
+        AgentPlan plan = new AgentPlan(new TestAgentWithResources());
+        ClassLoader userLoader = getClass().getClassLoader();
+        ClassLoader workerLoader = ClassLoader.getPlatformClassLoader();
+        try (ResourceCache cache = new ResourceCache(plan.getResourceProviders(), userLoader);
+                TemporaryClassLoaderContext ignored =
+                        TemporaryClassLoaderContext.of(workerLoader)) {
+            TestChatModel model =
+                    (TestChatModel) cache.getResource("chatModel", ResourceType.CHAT_MODEL);
+            assertThat(model.openClassLoader).isSameAs(userLoader);
+            assertThat(Thread.currentThread().getContextClassLoader()).isSameAs(workerLoader);
+        }
+    }
+
+    @Test
     public void getResourceClosesUncachedResourceWhenOpenFails() throws Exception {
+        ClassLoader userLoader = getClass().getClassLoader();
+        ClassLoader workerLoader = ClassLoader.getPlatformClassLoader();
         RuntimeException openFailure = new RuntimeException("open failed");
         RuntimeException closeFailure = new RuntimeException("close failed");
         Resource resource = mock(Resource.class);
         ResourceProvider provider = mock(ResourceProvider.class);
         when(provider.provide(org.mockito.ArgumentMatchers.any())).thenReturn(resource);
         doThrow(openFailure).when(resource).open();
-        doThrow(closeFailure).when(resource).close();
+        doAnswer(
+                        invocation -> {
+                            assertThat(Thread.currentThread().getContextClassLoader())
+                                    .isSameAs(userLoader);
+                            throw closeFailure;
+                        })
+                .when(resource)
+                .close();
         ResourceCache cache =
-                new ResourceCache(Map.of(ResourceType.TOOL, Map.of("tool", provider)));
+                new ResourceCache(Map.of(ResourceType.TOOL, Map.of("tool", provider)), userLoader);
 
-        assertThatThrownBy(() -> cache.getResource("tool", ResourceType.TOOL))
-                .isSameAs(openFailure)
-                .satisfies(
-                        thrown -> assertThat(thrown.getSuppressed()).containsExactly(closeFailure));
+        try (TemporaryClassLoaderContext ignored = TemporaryClassLoaderContext.of(workerLoader)) {
+            assertThatThrownBy(() -> cache.getResource("tool", ResourceType.TOOL))
+                    .isSameAs(openFailure)
+                    .satisfies(
+                            thrown ->
+                                    assertThat(thrown.getSuppressed())
+                                            .containsExactly(closeFailure));
+            assertThat(Thread.currentThread().getContextClassLoader()).isSameAs(workerLoader);
+        }
 
         verify(resource).close();
         assertThat(cachedResources(cache)).isEmpty();
