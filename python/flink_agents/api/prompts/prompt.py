@@ -16,8 +16,9 @@
 # limitations under the License.
 #################################################################################
 from abc import ABC, abstractmethod
-from typing import List, Mapping, Sequence
+from typing import Annotated, List, Mapping, Sequence
 
+from pydantic import Field
 from typing_extensions import override
 
 from flink_agents.api.chat_message import (
@@ -37,7 +38,7 @@ class Prompt(SerializableResource, ABC):
 
     @staticmethod
     def from_messages(messages: Sequence[ChatMessage]) -> "Prompt":
-        """Create prompt from sequence of ChatMessage."""
+        """Create a prompt from a non-empty sequence of chat messages."""
         return LocalPrompt(template=messages)
 
     @staticmethod
@@ -79,10 +80,10 @@ class LocalPrompt(Prompt):
     Attributes:
     ----------
     template : Union[Sequence[ChatMessage], str]
-        The prompt template.
+        A text template or a non-empty sequence of chat messages.
     """
 
-    template: Sequence[ChatMessage] | str
+    template: Annotated[Sequence[ChatMessage], Field(min_length=1)] | str
 
     def format_string(self, **kwargs: str) -> str:
         """Generate text string from template with input arguments."""
