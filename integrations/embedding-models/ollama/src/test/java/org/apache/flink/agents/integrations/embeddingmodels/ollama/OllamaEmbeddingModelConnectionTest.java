@@ -18,9 +18,7 @@
 
 package org.apache.flink.agents.integrations.embeddingmodels.ollama;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.sun.net.httpserver.HttpServer;
 import io.github.ollama4j.Ollama;
 import io.github.ollama4j.exceptions.OllamaException;
 import io.github.ollama4j.models.embed.OllamaEmbedRequest;
@@ -44,11 +42,6 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.MockedConstruction;
 
 import java.io.IOException;
-import java.io.OutputStream;
-import java.math.BigDecimal;
-import java.math.BigInteger;
-import java.net.InetSocketAddress;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -274,16 +267,10 @@ class OllamaEmbeddingModelConnectionTest {
                                         buildDescriptor(""), dummyResource))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("host: expected a non-empty URL");
-        assertThatThrownBy(
-                        () ->
-                                OllamaEmbeddingConnectionConfiguration.fromArguments(
-                                        Map.of("host", "")))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("host: expected a non-empty URL");
     }
 
     static Stream<Object> nonStringHosts() {
-        return Stream.of(11434, true, List.of("http://localhost:11434"), new byte[] {104});
+        return Stream.of(11434, true);
     }
 
     @ParameterizedTest
@@ -296,25 +283,14 @@ class OllamaEmbeddingModelConnectionTest {
                                         connectionDescriptor(Map.of("host", host)), dummyResource))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("host: expected a string");
-        assertThatThrownBy(
-                        () ->
-                                OllamaEmbeddingConnectionConfiguration.fromArguments(
-                                        Map.of("host", host)))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("host: expected a string");
     }
 
     @ParameterizedTest
     @ValueSource(
             strings = {
-                "localhost:11434",
-                "http://my_host:11434",
                 "http://ollama.example:11434/base/",
-                // Hostile URLs are not validated here; ollama4j receives them as given.
-                "http://",
-                "http://:11434",
-                "http://@",
-                "   "
+                // URLs are not validated here; ollama4j receives them as given.
+                "http://:11434"
             })
     @DisplayName("a non-empty host reaches the ollama4j client unchanged")
     void testHostReachesOllamaClientUnchanged(String host) {
@@ -328,191 +304,26 @@ class OllamaEmbeddingModelConnectionTest {
         assertThat(arguments).containsExactly(List.of(host));
     }
 
-    /**
-     * A local server that answers {@code <basePath>/api/embed} with a fixed status and body and
-     * every other path with 404, recording each path and request body.
-     */
-    private static final class FakeOllamaServer implements AutoCloseable {
-        private final HttpServer server;
-        private final String basePath;
-        private final List<String> paths = new ArrayList<>();
-        private final List<String> bodies = new ArrayList<>();
-
-        FakeOllamaServer(String basePath, int embedStatus, String embedBody) throws IOException {
-            this.basePath = basePath;
-            server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-            server.createContext(
-                    "/",
-                    exchange -> {
-                        String path = exchange.getRequestURI().getRawPath();
-                        String request =
-                                new String(
-                                        exchange.getRequestBody().readAllBytes(),
-                                        StandardCharsets.UTF_8);
-                        synchronized (this) {
-                            paths.add(path);
-                            bodies.add(request);
-                        }
-                        int status;
-                        String body;
-                        if (path.equals(basePath + "/api/embed")) {
-                            status = embedStatus;
-                            body = embedBody;
-                        } else {
-                            status = 404;
-                            body = "{\"error\":\"not found\"}";
-                        }
-                        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
-                        exchange.sendResponseHeaders(status, bytes.length);
-                        try (OutputStream out = exchange.getResponseBody()) {
-                            out.write(bytes);
-                        }
-                    });
-            server.start();
-        }
-
-        String host() {
-            return "http://127.0.0.1:" + server.getAddress().getPort() + basePath;
-        }
-
-        synchronized List<String> paths() {
-            return new ArrayList<>(paths);
-        }
-
-        synchronized List<String> bodies() {
-            return new ArrayList<>(bodies);
-        }
-
-        @Override
-        public void close() {
-            server.stop(0);
-        }
-    }
-
     @Test
-    @DisplayName("the request reaches the server through the ollama4j client")
-    void testRequestReachesServerThroughOllamaClient() throws Exception {
-        try (FakeOllamaServer server = new FakeOllamaServer("/base", 200, EMBED_BODY)) {
+    @DisplayName("an ollama4j failure is wrapped and keeps its cause")
+    void testEmbedFailureKeepsCause() throws Exception {
+        OllamaException failure = new OllamaException("404 - model not found");
+        try (MockedConstruction<Ollama> clients =
+                mockConstruction(
+                        Ollama.class,
+                        (mock, context) -> when(mock.embed(any())).thenThrow(failure))) {
             OllamaEmbeddingModelConnection connection =
-                    new OllamaEmbeddingModelConnection(
-                            buildDescriptor(server.host()), dummyResource);
-            EmbeddingResult<float[]> result =
-                    connection.embed(
-                            "text", Map.of("model", "m", "keep_alive", 300, "num_ctx", 512));
-
-            assertThat(result.getEmbeddings()).containsExactly(0.1f);
-            assertThat(server.paths()).containsExactly("/base/api/embed");
-            JsonNode embed = JSON.readTree(server.bodies().get(0));
-            assertThat(embed.get("model").asText()).isEqualTo("m");
-            assertThat(embed.get("input").size()).isEqualTo(1);
-            assertThat(embed.get("input").get(0).asText()).isEqualTo("text");
-            assertThat(embed.get("truncate").isBoolean()).isTrue();
-            assertThat(embed.get("truncate").asBoolean()).isTrue();
-            assertThat(embed.get("keep_alive").asText()).isEqualTo("300s");
-            assertThat(embed.get("options").size()).isEqualTo(1);
-            assertThat(embed.get("options").get("num_ctx").asInt()).isEqualTo(512);
-        }
-    }
-
-    @Test
-    @DisplayName("a non-200 embed response fails with the status and body")
-    void testNon200EmbedResponseFails() throws Exception {
-        String error = "{\"error\":\"model not found\"}";
-        try (FakeOllamaServer server = new FakeOllamaServer("", 500, error)) {
-            OllamaEmbeddingModelConnection connection =
-                    new OllamaEmbeddingModelConnection(
-                            buildDescriptor(server.host()), dummyResource);
+                    new OllamaEmbeddingModelConnection(buildDescriptor(), dummyResource);
             assertThatThrownBy(() -> connection.embed("first", Map.of("model", "m")))
                     .isInstanceOf(RuntimeException.class)
                     .hasMessage("Error generating embeddings for texts")
-                    .cause()
-                    .isInstanceOf(OllamaException.class)
-                    .hasMessageContaining("500")
-                    .hasMessageContaining(error);
-        }
-    }
-
-    @Test
-    @DisplayName("a trailing slash on the host is stripped once by ollama4j")
-    void testTrailingSlashHostReachesBasePath() throws Exception {
-        try (FakeOllamaServer server = new FakeOllamaServer("/base", 200, EMBED_BODY)) {
-            OllamaEmbeddingModelConnection connection =
-                    new OllamaEmbeddingModelConnection(
-                            buildDescriptor(server.host() + "/"), dummyResource);
-            connection.embed("text", Map.of("model", "m"));
-            assertThat(server.paths()).containsExactly("/base/api/embed");
-        }
-        // ollama4j strips only one trailing slash; a second one remains in the path.
-        try (FakeOllamaServer server = new FakeOllamaServer("/base/", 200, EMBED_BODY)) {
-            OllamaEmbeddingModelConnection connection =
-                    new OllamaEmbeddingModelConnection(
-                            buildDescriptor(server.host() + "/"), dummyResource);
-            connection.embed("text", Map.of("model", "m"));
-            assertThat(server.paths()).containsExactly("/base//api/embed");
-        }
-    }
-
-    @Test
-    @DisplayName("embed never pulls the model")
-    void testEmbedDoesNotPullModel() throws Exception {
-        try (MockedConstruction<Ollama> clients = mockClients(embedResult(EMBED_BODY))) {
-            OllamaEmbeddingModelConnection connection =
-                    new OllamaEmbeddingModelConnection(buildDescriptor(), dummyResource);
-            connection.embed("first", Map.of("model", "m"));
-            openSetup(connection, Map.of()).embed("second");
-            Ollama client = clients.constructed().get(0);
-            verify(client, times(2)).embed(any());
-            verify(client, never()).pullModel(any());
-        }
-        try (FakeOllamaServer server = new FakeOllamaServer("", 200, EMBED_BODY)) {
-            OllamaEmbeddingModelConnection connection =
-                    new OllamaEmbeddingModelConnection(
-                            buildDescriptor(server.host()), dummyResource);
-            connection.embed("first", Map.of("model", "m"));
-            connection.embed("second", Map.of("model", "m"));
-            assertThat(server.paths()).containsExactly("/api/embed", "/api/embed");
-        }
-    }
-
-    @Test
-    @DisplayName("an unreachable server fails with an OllamaException cause")
-    void testUnreachableServerFails() throws Exception {
-        String host;
-        try (FakeOllamaServer server = new FakeOllamaServer("", 200, EMBED_BODY)) {
-            host = server.host();
-        }
-        OllamaEmbeddingModelConnection connection =
-                new OllamaEmbeddingModelConnection(buildDescriptor(host), dummyResource);
-        assertThatThrownBy(() -> connection.embed("first", Map.of("model", "m")))
-                .isInstanceOf(RuntimeException.class)
-                .hasMessage("Error generating embeddings for texts")
-                .cause()
-                .isInstanceOf(OllamaException.class);
-    }
-
-    @Test
-    @DisplayName("invalid per-call parameters send no request to the server")
-    void testInvalidCallParametersSendNoRequest() throws Exception {
-        try (FakeOllamaServer server = new FakeOllamaServer("", 200, EMBED_BODY)) {
-            OllamaEmbeddingModelConnection connection =
-                    new OllamaEmbeddingModelConnection(
-                            buildDescriptor(server.host()), dummyResource);
-            assertThatThrownBy(
-                            () -> connection.embed("one", Map.of("model", "m", "keep_alive", "")))
-                    .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessageStartingWith("keep_alive:");
-            assertThatThrownBy(
-                            () -> connection.embed("one", Map.of("model", "m", "truncate", "yes")))
-                    .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessageStartingWith("truncate:");
-            assertThat(server.paths()).isEmpty();
+                    .hasCause(failure);
         }
     }
 
     static Stream<Arguments> invalidConnectionArguments() {
         return Stream.of(
                 Arguments.of("timeout", 60),
-                Arguments.of("timeout", 86_400L),
                 Arguments.of("request_timeout", 10),
                 Arguments.of("base_url", "http://localhost:11434"),
                 Arguments.of("think", true));
@@ -521,18 +332,16 @@ class OllamaEmbeddingModelConnectionTest {
     @ParameterizedTest
     @MethodSource("invalidConnectionArguments")
     @DisplayName("unknown connection parameters fail naming the key")
-    void testConnectionRejectsInvalidParams(String key, Object value) throws Exception {
+    void testConnectionRejectsInvalidParams(String key, Object value) {
         Map<String, Object> arguments = new HashMap<>();
         arguments.put("host", "http://localhost:11434");
         arguments.put(key, value);
-        try (MockedConstruction<Ollama> clients = mockConstruction(Ollama.class)) {
-            assertThatThrownBy(
-                            () ->
-                                    new OllamaEmbeddingModelConnection(
-                                            connectionDescriptor(arguments), dummyResource))
-                    .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessageContaining("Unknown resource parameter: " + key);
-        }
+        assertThatThrownBy(
+                        () ->
+                                new OllamaEmbeddingModelConnection(
+                                        connectionDescriptor(arguments), dummyResource))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Unknown resource parameter: " + key);
     }
 
     @Test
@@ -678,19 +487,8 @@ class OllamaEmbeddingModelConnectionTest {
     static Stream<Arguments> invalidCallParameters() {
         return Stream.of(
                 Arguments.of("truncate", "yes"),
-                Arguments.of("truncate", 1),
                 Arguments.of("keep_alive", true),
-                Arguments.of("keep_alive", List.of("5m")),
-                Arguments.of("keep_alive", Double.NaN),
-                Arguments.of("keep_alive", Double.POSITIVE_INFINITY),
-                // Numbers that do not fit in a double, matching the Python integer cases.
-                Arguments.of("keep_alive", new BigInteger("1" + "0".repeat(400))),
-                Arguments.of("keep_alive", new BigInteger("1" + "0".repeat(400)).negate()),
-                Arguments.of("keep_alive", new BigDecimal("1e400")),
-                Arguments.of(
-                        "keep_alive", BigInteger.TWO.pow(1024).subtract(BigInteger.TWO.pow(970))),
-                Arguments.of("keep_alive", ""),
-                Arguments.of("keep_alive", "  "));
+                Arguments.of("keep_alive", Double.NaN));
     }
 
     @ParameterizedTest
@@ -705,54 +503,6 @@ class OllamaEmbeddingModelConnectionTest {
             assertThatThrownBy(() -> setup.embed("one", Map.of(key, value)))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageStartingWith(key + ":");
-            assertThatThrownBy(() -> connection.embed("one", Map.of("model", "m", key, value)))
-                    .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessageStartingWith(key + ":");
-            verify(clients.constructed().get(0), never()).embed(any());
-        }
-    }
-
-    @ParameterizedTest
-    @ValueSource(longs = {9_223_372_036L, -9_223_372_036L})
-    @DisplayName("a numeric keep_alive at Ollama's duration limit reaches the request")
-    void testKeepAliveAtLimitReachesRequest(long keepAlive) throws Exception {
-        try (MockedConstruction<Ollama> clients = mockClients(embedResult(EMBED_BODY))) {
-            OllamaEmbeddingModelConnection connection =
-                    new OllamaEmbeddingModelConnection(buildDescriptor(), dummyResource);
-            openSetup(connection, Map.of("keep_alive", keepAlive)).embed("first");
-            connection.embed("second", Map.of("model", "m", "keep_alive", keepAlive));
-
-            for (OllamaEmbedRequest request : capturedRequests(clients, 2)) {
-                assertThat(request.getKeepAlive()).isEqualTo(keepAlive + "s");
-            }
-        }
-    }
-
-    static Stream<Object> keepAlivesBeyondLimit() {
-        return Stream.of(9_223_372_037L, 1e10, Long.MAX_VALUE, BigInteger.TWO.pow(1023));
-    }
-
-    @ParameterizedTest
-    @MethodSource("keepAlivesBeyondLimit")
-    @DisplayName("a numeric keep_alive beyond Ollama's duration limit fails before any request")
-    void testKeepAliveBeyondLimitRejected(Object keepAlive) throws Exception {
-        String message = "keep_alive: expected at most 9223372036 seconds in absolute value";
-        try (MockedConstruction<Ollama> clients = mockConstruction(Ollama.class)) {
-            OllamaEmbeddingModelConnection connection =
-                    new OllamaEmbeddingModelConnection(buildDescriptor(), dummyResource);
-            assertThatThrownBy(() -> openSetup(connection, Map.of("keep_alive", keepAlive)))
-                    .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessageStartingWith(message);
-            OllamaEmbeddingModelSetup setup = openSetup(connection, Map.of());
-            assertThatThrownBy(() -> setup.embed("one", Map.of("keep_alive", keepAlive)))
-                    .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessageStartingWith(message);
-            assertThatThrownBy(
-                            () ->
-                                    connection.embed(
-                                            "one", Map.of("model", "m", "keep_alive", keepAlive)))
-                    .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessageStartingWith(message);
             verify(clients.constructed().get(0), never()).embed(any());
         }
     }

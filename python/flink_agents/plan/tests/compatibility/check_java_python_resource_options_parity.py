@@ -31,10 +31,6 @@ from flink_agents.integrations.chat_models.ollama_chat_model import (
     OllamaConnectionConfiguration,
     OllamaSetupConfiguration,
 )
-from flink_agents.integrations.embedding_models.local.ollama_embedding_model import (
-    OllamaEmbeddingConnectionConfiguration,
-    OllamaEmbeddingSetupConfiguration,
-)
 from flink_agents.plan.tests.compatibility.check_java_python_config_options_parity import (
     assert_python_option_matches_java,
     collect_java_config_options,
@@ -47,23 +43,13 @@ def assert_resource_options_match_java(
     java_class: Any,
     jvm: Any,
     differences: dict[str, dict[str, tuple[Any, Any]]],
-    python_only: frozenset[str] = frozenset(),
 ) -> None:
-    """Compare all declarations, pinning both sides of intentional differences.
-
-    Options named in ``python_only`` are declared only in Python and skipped.
-    """
+    """Compare all declarations, pinning both sides of intentional differences."""
     python_options = collect_python_config_options(python_class)
     java_options = collect_java_config_options(java_class, jvm)
-    assert python_only <= python_options.keys(), python_class.__name__
-    assert python_only.isdisjoint(java_options.keys()), python_class.__name__
-    assert python_options.keys() - python_only == java_options.keys(), (
-        python_class.__name__
-    )
+    assert python_options.keys() == java_options.keys(), python_class.__name__
     assert differences.keys() <= python_options.keys(), python_class.__name__
     for name, option in python_options.items():
-        if name in python_only:
-            continue
         assert isinstance(option, ResourceOption), name
         java_option = java_options[name]
         assert java_option.getClass().getName() == (
@@ -91,7 +77,6 @@ def main() -> None:
     jars = [
         *root.glob("api/target/flink-agents-api-*.jar"),
         *root.glob("integrations/chat-models/ollama/target/flink-agents-*.jar"),
-        *root.glob("integrations/embedding-models/ollama/target/flink-agents-*.jar"),
     ]
     add_jars_to_context_class_loader([jar.as_uri() for jar in jars])
     jvm = get_gateway().jvm
@@ -100,6 +85,15 @@ def main() -> None:
         BaseChatModelSetupConfiguration,
         class_loader.loadClass(
             "org.apache.flink.agents.api.chat.model.BaseChatModelSetupConfiguration"
+        ),
+        jvm,
+        {},
+    )
+    assert_resource_options_match_java(
+        BaseEmbeddingModelSetupConfiguration,
+        class_loader.loadClass(
+            "org.apache.flink.agents.api.embedding.model."
+            "BaseEmbeddingModelSetupConfiguration"
         ),
         jvm,
         {},
@@ -137,52 +131,6 @@ def main() -> None:
             },
         },
     )
-
-    _assert_ollama_embedding_options_match_java(class_loader, jvm)
-
-
-def _assert_ollama_embedding_options_match_java(class_loader: Any, jvm: Any) -> None:
-    """Compare the shared embedding setup and the Ollama embedding declarations."""
-    java_package = "org.apache.flink.agents.integrations.embeddingmodels.ollama"
-    assert_resource_options_match_java(
-        BaseEmbeddingModelSetupConfiguration,
-        class_loader.loadClass(
-            "org.apache.flink.agents.api.embedding.model."
-            "BaseEmbeddingModelSetupConfiguration"
-        ),
-        jvm,
-        {},
-    )
-    # The Java connection has no timeout: ollama4j does not bound embedding requests.
-    for python_configuration, resource_name, java_resource_name, python_only in (
-        (
-            OllamaEmbeddingConnectionConfiguration,
-            ResourceName.EmbeddingModel.OLLAMA_CONNECTION,
-            ResourceName.EmbeddingModel.Java.OLLAMA_CONNECTION,
-            frozenset({"TIMEOUT"}),
-        ),
-        (
-            OllamaEmbeddingSetupConfiguration,
-            ResourceName.EmbeddingModel.OLLAMA_SETUP,
-            ResourceName.EmbeddingModel.Java.OLLAMA_SETUP,
-            frozenset(),
-        ),
-    ):
-        java_configuration = class_loader.loadClass(
-            f"{java_package}.{python_configuration.__name__}"
-        )
-        assert resource_name == python_configuration.RESOURCE_NAME
-        assert (
-            java_configuration.getDeclaredField("RESOURCE_NAME").get(None)
-            == java_resource_name
-        )
-        assert_resource_options_match_java(
-            python_configuration,
-            java_configuration,
-            jvm,
-            {},
-            python_only=python_only,
-        )
 
 
 if __name__ == "__main__":

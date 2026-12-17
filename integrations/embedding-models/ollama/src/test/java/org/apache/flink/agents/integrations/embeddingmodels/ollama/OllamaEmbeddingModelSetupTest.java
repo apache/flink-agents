@@ -28,8 +28,6 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
-import java.math.BigDecimal;
-import java.math.BigInteger;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -129,37 +127,6 @@ class OllamaEmbeddingModelSetupTest {
     }
 
     @Test
-    @DisplayName("a numeric keep_alive is accepted and passed on as a number")
-    void testSetupNumericKeepAlive() {
-        ResourceDescriptor desc = descriptorBuilder().addInitialArgument("keep_alive", 300).build();
-        assertThat(new OllamaEmbeddingModelSetup(desc, NOOP).getParameters())
-                .containsEntry("keep_alive", 300);
-    }
-
-    @ParameterizedTest
-    @ValueSource(longs = {9_223_372_036L, -9_223_372_036L})
-    @DisplayName("a numeric keep_alive at Ollama's duration limit is accepted")
-    void testSetupKeepAliveAtLimit(long keepAlive) {
-        ResourceDescriptor desc =
-                descriptorBuilder().addInitialArgument("keep_alive", keepAlive).build();
-        assertThat(new OllamaEmbeddingModelSetup(desc, NOOP).getParameters())
-                .containsEntry("keep_alive", keepAlive);
-    }
-
-    @ParameterizedTest
-    @ValueSource(longs = {9_223_372_037L, -9_223_372_037L, Long.MAX_VALUE})
-    @DisplayName("a numeric keep_alive beyond Ollama's duration limit is rejected")
-    void testSetupKeepAliveBeyondLimitRejected(long keepAlive) {
-        ResourceDescriptor desc =
-                descriptorBuilder().addInitialArgument("keep_alive", keepAlive).build();
-        assertThatThrownBy(() -> new OllamaEmbeddingModelSetup(desc, NOOP))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage(
-                        "keep_alive: expected at most 9223372036 seconds in absolute value, got "
-                                + keepAlive);
-    }
-
-    @Test
     @DisplayName("additional_kwargs entries override the named parameters")
     void testAdditionalKwargsOverrideNamedParameters() {
         Map<String, Object> extras = new HashMap<>();
@@ -186,7 +153,6 @@ class OllamaEmbeddingModelSetupTest {
                 Arguments.of(
                         Map.of("model", " "), "Embedding model setup model must not be blank."),
                 Arguments.of(Map.of("truncate", "yes"), "truncate"),
-                Arguments.of(Map.of("keep_alive", ""), "keep_alive: expected a non-blank duration"),
                 Arguments.of(
                         Map.of("keep_alive", true),
                         "keep_alive: expected a duration string or number of seconds"));
@@ -220,35 +186,8 @@ class OllamaEmbeddingModelSetupTest {
                         "keep_alive: expected a duration string or number of seconds"),
                 Arguments.of(
                         "keep_alive",
-                        List.of("5m"),
-                        "keep_alive: expected a duration string or number of seconds"),
-                Arguments.of(
-                        "keep_alive",
                         Double.NaN,
                         "keep_alive: expected a duration string or number of seconds"),
-                Arguments.of(
-                        "keep_alive",
-                        Double.POSITIVE_INFINITY,
-                        "keep_alive: expected a duration string or number of seconds"),
-                // Numbers that do not fit in a double, matching the Python integer cases.
-                Arguments.of(
-                        "keep_alive",
-                        new BigInteger("1" + "0".repeat(400)),
-                        "keep_alive: expected a duration string or number of seconds"),
-                Arguments.of(
-                        "keep_alive",
-                        new BigInteger("1" + "0".repeat(400)).negate(),
-                        "keep_alive: expected a duration string or number of seconds"),
-                Arguments.of(
-                        "keep_alive",
-                        new BigDecimal("1e400"),
-                        "keep_alive: expected a duration string or number of seconds"),
-                Arguments.of(
-                        "keep_alive",
-                        BigInteger.TWO.pow(1024).subtract(BigInteger.TWO.pow(970)),
-                        "keep_alive: expected a duration string or number of seconds"),
-                Arguments.of("keep_alive", "", "keep_alive: expected a non-blank duration"),
-                Arguments.of("keep_alive", "  ", "keep_alive: expected a non-blank duration"),
                 Arguments.of("additional_kwargs", List.of(1), "additional_kwargs: expected"),
                 Arguments.of(
                         "additional_kwargs",

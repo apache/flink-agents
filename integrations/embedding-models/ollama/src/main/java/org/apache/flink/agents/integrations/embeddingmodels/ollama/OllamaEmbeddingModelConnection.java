@@ -91,12 +91,12 @@ public class OllamaEmbeddingModelConnection extends BaseEmbeddingModelConnection
      * {@inheritDoc}
      *
      * <p>The parameters must include a non-blank string named {@code model}. Default models are
-     * supplied by the setup. {@code truncate} must be a boolean. {@code keep_alive} must be a
-     * non-blank Ollama duration string or a number of seconds with an absolute value of at most
-     * 9223372036, which is sent as a duration in seconds such as {@code "300s"}. An omitted {@code
-     * truncate} sends true; an explicit null {@code truncate} and an omitted or null {@code
-     * keep_alive} use the server default. Every other parameter is sent as an Ollama model option.
-     * The model must already be available on the Ollama server; it is not pulled.
+     * supplied by the setup. {@code truncate} must be a boolean. {@code keep_alive} must be an
+     * Ollama duration string or a finite number of seconds, which is sent as a duration in seconds
+     * such as {@code "300s"}. An omitted {@code truncate} sends true; an explicit null {@code
+     * truncate} and an omitted or null {@code keep_alive} use the server default. Every other
+     * parameter is sent as an Ollama model option. The model must already be available on the
+     * Ollama server; it is not pulled.
      */
     @Override
     public EmbeddingResult<List<float[]>> embed(

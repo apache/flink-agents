@@ -39,48 +39,21 @@ from flink_agents.api.resource_option import ResourceOption
 from flink_agents.api.stability import stable
 
 DEFAULT_TIMEOUT = 60.0
-# Largest accepted timeout, one day in seconds.
-MAX_TIMEOUT_SECONDS = 86_400.0
 DEFAULT_MODEL = "nomic-embed-text"
-# Largest numeric keep_alive magnitude: Ollama's Go duration is int64 nanoseconds.
-MAX_KEEP_ALIVE_SECONDS = 9_223_372_036
 _UNSET = object()
 
 
 def _check_keep_alive(keep_alive: Any) -> None:
-    """Require None, a non-blank duration string, or a finite number of seconds.
-
-    A number of seconds must be at most ``MAX_KEEP_ALIVE_SECONDS`` in absolute
-    value.
-    """
+    """Require None, a string, or a finite number; Ollama validates durations."""
     if keep_alive is None:
-        return
-    if isinstance(keep_alive, str):
-        if not keep_alive.strip():
-            msg = "keep_alive: expected a non-blank duration"
-            raise ValueError(msg)
         return
     if (
         isinstance(keep_alive, bool)
-        or not isinstance(keep_alive, float | int)
-        or not _is_finite(keep_alive)
+        or not isinstance(keep_alive, float | int | str)
+        or (isinstance(keep_alive, float) and not math.isfinite(keep_alive))
     ):
         msg = "keep_alive: expected a duration string or number of seconds"
         raise ValueError(msg)
-    if abs(keep_alive) > MAX_KEEP_ALIVE_SECONDS:
-        msg = (
-            f"keep_alive: expected at most {MAX_KEEP_ALIVE_SECONDS} seconds in"
-            f" absolute value, got {keep_alive}"
-        )
-        raise ValueError(msg)
-
-
-def _is_finite(value: float | int) -> bool:
-    """Return whether ``value`` is finite as a double; larger integers are not."""
-    try:
-        return math.isfinite(value)
-    except OverflowError:
-        return False
 
 
 @stable(since=V1_0_0)
@@ -99,10 +72,8 @@ class OllamaEmbeddingConnectionConfiguration(ResourceConfiguration):
         "timeout",
         float,
         DEFAULT_TIMEOUT,
-        constraint=NumericRange.open_closed(0.0, MAX_TIMEOUT_SECONDS),
-        description=(
-            "Request timeout in seconds; greater than 0 and at most 86400 (one day)."
-        ),
+        constraint=NumericRange.greater_than(0.0),
+        description="Request timeout in seconds.",
     )
 
     def __init__(self, arguments: Mapping[str, Any]) -> None:
@@ -231,8 +202,8 @@ class OllamaEmbeddingModelConnection(BaseEmbeddingModelConnection):
         not contain credentials or other sensitive information, because it may
         appear in logs and error messages.
     timeout : float
-        Timeout in seconds for requests to the Ollama server; greater than 0 and
-        at most 86400 (default: 60).
+        Timeout in seconds for requests to the Ollama server; greater than 0
+        (default: 60).
     """
 
     host: str = Field(
@@ -285,13 +256,12 @@ class OllamaEmbeddingModelConnection(BaseEmbeddingModelConnection):
     ) -> EmbeddingResult[list[float] | list[list[float]]]:
         """Generate vectors for one text input or an ordered batch.
 
-        The ``model`` keyword argument must be a non-blank string. ``truncate``
-        must be a bool. ``keep_alive`` must be a non-blank Ollama duration string
-        or a number of seconds with an absolute value of at most 9223372036. An
-        omitted ``truncate`` sends ``True``; an explicit ``None`` ``truncate`` and
-        an omitted or ``None`` ``keep_alive`` use the server default. Every other
-        keyword argument is sent as an Ollama model option. Default models are
-        supplied by the setup.
+        The ``model`` keyword argument must be a non-blank string. ``truncate`` must be
+        a bool. ``keep_alive`` must be an Ollama duration string or a finite number of
+        seconds; Ollama validates the duration itself. An omitted ``truncate`` sends
+        ``True``; an explicit ``None`` ``truncate`` and an omitted or ``None``
+        ``keep_alive`` use the server default. Every other keyword argument is sent as
+        an Ollama model option. Default models are supplied by the setup.
         """
         text = _text_embedding_input(content, "Ollama")
         # Extract specific parameters
@@ -345,9 +315,8 @@ class OllamaEmbeddingModelSetup(BaseEmbeddingModelSetup):
         if false, such inputs fail (default: True).
     keep_alive : float | int | str | None
         How long the model stays loaded after a request, as an Ollama duration
-        string such as ``"5m"`` or ``"-1m"`` or a number of seconds with an
-        absolute value of at most 9223372036. Blank strings are rejected; omitted
-        or ``None`` uses the Ollama server default.
+        string such as ``"5m"`` or ``"-1m"`` or a finite number of
+        seconds. Omitted or ``None`` uses the Ollama server default.
     additional_kwargs : Dict[str, Any]
         Additional Ollama parameters sent with each request, such as num_ctx.
         Entries named model, truncate, or keep_alive override the named

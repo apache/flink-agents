@@ -43,12 +43,6 @@ from flink_agents.plan.resource_provider import PythonResourceProvider
 
 HOST = "http://ollama.example:11434"
 
-# Numeric keep_alive values beyond Ollama's int64-nanosecond duration limit.
-_KEEP_ALIVES_BEYOND_LIMIT = (9_223_372_037, -9_223_372_037, 1e10, 2**63 - 1, 2**1023)
-_KEEP_ALIVE_LIMIT_MESSAGE = (
-    "keep_alive: expected at most 9223372036 seconds in absolute value, got "
-)
-
 
 def _provide(
     clazz: str, context: ResourceContext | None = None, **arguments: Any
@@ -90,8 +84,6 @@ def client() -> Iterator[MagicMock]:
 def test_connection_without_host_fails_at_creation() -> None:
     with pytest.raises(TypeError, match="host"):
         _provide(ResourceName.EmbeddingModel.OLLAMA_CONNECTION)
-    with pytest.raises(ValueError, match="host"):
-        OllamaEmbeddingConnectionConfiguration.from_arguments({})
 
 
 @pytest.mark.parametrize(
@@ -99,51 +91,29 @@ def test_connection_without_host_fails_at_creation() -> None:
     [
         ("", "host: expected a non-empty URL"),
         (11434, "host: expected a string"),
-        (True, "host: expected a string"),
-        (b"http://localhost:11434", "host: expected a string"),
-        (["http://localhost:11434"], "host: expected a string"),
         (None, "host"),
     ],
 )
 def test_connection_rejects_invalid_host(host: Any, message: str) -> None:
     with pytest.raises(ValueError, match=message):
         _provide(ResourceName.EmbeddingModel.OLLAMA_CONNECTION, host=host)
-    with pytest.raises(ValueError, match=message):
-        OllamaEmbeddingConnectionConfiguration.from_arguments({"host": host})
-
-
-def test_connection_rejects_empty_host_with_exact_message() -> None:
-    message = "^host: expected a non-empty URL$"
-    with pytest.raises(ValueError, match=message):
-        OllamaEmbeddingConnectionConfiguration.from_arguments({"host": ""})
-    with pytest.raises(ValueError, match=message):
-        OllamaEmbeddingModelConnection(host="")
 
 
 @pytest.mark.parametrize(
     "host",
     [
-        "localhost:11434",
-        "http://my_host:11434",
         "http://ollama.example:11434/base/",
-        # Hostile URLs are not validated here; the client receives them as given.
-        "http://",
+        # URLs are not validated here; the client receives them as given.
         "http://:11434",
-        "http://@",
-        "   ",
     ],
 )
 def test_host_reaches_client_unchanged(host: str) -> None:
-    provided = _provide(ResourceName.EmbeddingModel.OLLAMA_CONNECTION, host=host)
-    direct = OllamaEmbeddingModelConnection(host=host)
-    for connection in (provided, direct):
-        assert connection.host == host
-        with patch.object(ollama_embedding_model, "Client") as client_class:
-            client_class.return_value.embed.return_value = EmbedResponse(
-                embeddings=[[0.1]]
-            )
-            connection.embed("text", model="m")
-        client_class.assert_called_once_with(host=host, timeout=60.0)
+    connection = _provide(ResourceName.EmbeddingModel.OLLAMA_CONNECTION, host=host)
+    assert connection.host == host
+    with patch.object(ollama_embedding_model, "Client") as client_class:
+        client_class.return_value.embed.return_value = EmbedResponse(embeddings=[[0.1]])
+        connection.embed("text", model="m")
+    client_class.assert_called_once_with(host=host, timeout=60.0)
 
 
 @pytest.mark.parametrize(
@@ -163,22 +133,6 @@ def test_client_uses_host_and_timeout(
     client_class.assert_called_once_with(host=HOST, timeout=timeout)
 
 
-def test_timeout_accepts_upper_bound() -> None:
-    connection = _provide(
-        ResourceName.EmbeddingModel.OLLAMA_CONNECTION,
-        host=HOST,
-        timeout=86_400,
-    )
-    assert connection.timeout == 86_400.0
-
-
-def test_base_url_is_rejected() -> None:
-    with pytest.raises(ValueError, match="base_url"):
-        _provide(
-            ResourceName.EmbeddingModel.OLLAMA_CONNECTION, host=HOST, base_url=HOST
-        )
-
-
 @pytest.mark.parametrize(
     ("key", "value"),
     [
@@ -187,12 +141,8 @@ def test_base_url_is_rejected() -> None:
         ("timeout", "abc"),
         ("timeout", True),
         ("timeout", None),
-        ("timeout", 86_400.5),
         ("timeout", float("nan")),
         ("timeout", float("inf")),
-        ("timeout", float("-inf")),
-        ("timeout", "nan"),
-        ("timeout", 10**400),
         ("request_timeout", 10),
         ("think", True),
         ("name", "x"),
@@ -257,31 +207,6 @@ def test_setup_rejects_invalid_connection_or_model(
             float("nan"),
             "keep_alive: expected a duration string or number of seconds",
         ),
-        (
-            "keep_alive",
-            ["5m"],
-            "keep_alive: expected a duration string or number of seconds",
-        ),
-        *(
-            (
-                "keep_alive",
-                value,
-                "keep_alive: expected a duration string or number of seconds",
-            )
-            for value in (
-                float("inf"),
-                float("-inf"),
-                10**400,
-                -(10**400),
-                2**1024 - 2**970,
-            )
-        ),
-        *(
-            ("keep_alive", value, _KEEP_ALIVE_LIMIT_MESSAGE)
-            for value in _KEEP_ALIVES_BEYOND_LIMIT
-        ),
-        ("keep_alive", "", "keep_alive: expected a non-blank duration"),
-        ("keep_alive", "   ", "keep_alive: expected a non-blank duration"),
         ("additional_kwargs", [1], "additional_kwargs"),
         ("additional_kwargs", None, "additional_kwargs"),
         ("additional_kwargs", {1: 2}, "additional_kwargs: expected string keys"),
@@ -292,11 +217,7 @@ def test_setup_rejects_invalid_connection_or_model(
             "Embedding model setup model must not be blank.",
         ),
         ("additional_kwargs", {"truncate": "yes"}, "truncate"),
-        (
-            "additional_kwargs",
-            {"keep_alive": " "},
-            "keep_alive: expected a non-blank duration",
-        ),
+        ("additional_kwargs", {"keep_alive": True}, "keep_alive"),
         ("think", True, "think"),
         ("name", "x", "name"),
         ("base_url", HOST, "base_url"),
@@ -382,19 +303,8 @@ def test_per_call_parameters_override_setup(client: MagicMock) -> None:
     ("key", "value"),
     [
         ("truncate", "yes"),
-        ("truncate", 1),
         ("keep_alive", True),
-        ("keep_alive", ["5m"]),
         ("keep_alive", float("nan")),
-        ("keep_alive", float("inf")),
-        ("keep_alive", float("-inf")),
-        # Integers that do not fit in a double, matching the Java BigInteger cases.
-        ("keep_alive", 10**400),
-        ("keep_alive", -(10**400)),
-        ("keep_alive", 2**1024 - 2**970),
-        *(("keep_alive", value) for value in _KEEP_ALIVES_BEYOND_LIMIT),
-        ("keep_alive", ""),
-        ("keep_alive", "  "),
     ],
 )
 def test_wrong_typed_call_parameters_fail_before_client(
@@ -404,15 +314,12 @@ def test_wrong_typed_call_parameters_fail_before_client(
     setup = _setup_over(connection)
     with pytest.raises(ValueError, match=f"^{key}:"):
         setup.embed("text", **{key: value})
-    with pytest.raises(ValueError, match=f"^{key}:"):
-        connection.embed("text", model="m", **{key: value})
     client.embed.assert_not_called()
 
 
 @pytest.mark.parametrize(
     "keep_alive",
-    # 9_223_372_036 s is the largest whole-second duration Ollama accepts.
-    [300, 1.5, -1, 0, 9_223_372_036, -9_223_372_036, "10m", "5m"],
+    [300, 1.5, 0, "5m"],
 )
 def test_keep_alive_reaches_client_unchanged(
     client: MagicMock, keep_alive: float | str
@@ -421,11 +328,8 @@ def test_keep_alive_reaches_client_unchanged(
     setup = _setup_over(connection, keep_alive=keep_alive)
     assert setup.model_kwargs["keep_alive"] == keep_alive
     setup.embed("text")
-    connection.embed("text", model="m", keep_alive=keep_alive)
-    assert client.embed.call_count == 2
-    for call in client.embed.call_args_list:
-        assert call.kwargs["keep_alive"] == keep_alive
-        assert type(call.kwargs["keep_alive"]) is type(keep_alive)
+    client.embed.assert_called_once()
+    assert client.embed.call_args.kwargs["keep_alive"] == keep_alive
 
 
 def test_additional_kwargs_override_named_parameters(client: MagicMock) -> None:

@@ -106,39 +106,17 @@ public final class OllamaEmbeddingSetupConfiguration extends BaseEmbeddingModelS
         return parameters;
     }
 
-    /** Largest numeric keep_alive magnitude: Ollama's Go duration is int64 nanoseconds. */
-    static final long MAX_KEEP_ALIVE_SECONDS = 9_223_372_036L;
-
     /**
-     * Checks that a keep_alive value is null, a non-blank duration string, or a finite number of
-     * seconds whose absolute value is at most {@value #MAX_KEEP_ALIVE_SECONDS}.
+     * Checks that a keep_alive value is null, a string, or a finite number of seconds. Ollama
+     * validates the duration itself.
      */
-    static void validateKeepAlive(Object keepAlive) {
-        if (keepAlive == null) {
-            return;
-        }
-        if (keepAlive instanceof String) {
-            if (((String) keepAlive).isBlank()) {
-                throw new IllegalArgumentException(
-                        KEEP_ALIVE.getKey() + ": expected a non-blank duration");
-            }
-            return;
-        }
-        if (!(keepAlive instanceof Number)
-                || !Double.isFinite(((Number) keepAlive).doubleValue())) {
+    private static void validateKeepAlive(Object keepAlive) {
+        if (keepAlive != null
+                && !(keepAlive instanceof String)
+                && (!(keepAlive instanceof Number)
+                        || !Double.isFinite(((Number) keepAlive).doubleValue()))) {
             throw new IllegalArgumentException(
                     KEEP_ALIVE.getKey() + ": expected a duration string or number of seconds");
-        }
-        if (new BigDecimal(keepAlive.toString())
-                        .abs()
-                        .compareTo(BigDecimal.valueOf(MAX_KEEP_ALIVE_SECONDS))
-                > 0) {
-            throw new IllegalArgumentException(
-                    KEEP_ALIVE.getKey()
-                            + ": expected at most "
-                            + MAX_KEEP_ALIVE_SECONDS
-                            + " seconds in absolute value, got "
-                            + keepAlive);
         }
     }
 
