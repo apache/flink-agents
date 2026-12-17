@@ -104,27 +104,22 @@ def tier_index(policy: Escalation, candidate: str) -> int:
     return tiers.index(candidate) if candidate in tiers else -1
 
 
-def can_escalate(policy: Escalation, candidate: str, escalations_so_far: int) -> bool:
-    """True when a rejected answer from ``candidate`` would move the request up a tier.
-
-    The candidate is a tier below the last one and the request still has hops. A
-    fallback candidate outside the tiers never escalates.
-    """
-    return (
-        tier_index(policy, candidate) >= 0
-        and policy.next_tier(candidate) is not None
-        and escalations_so_far < policy.effective_max_escalations
+def next_untried_tier(
+    policy: Escalation, candidate: str, escalations_so_far: int, attempted: set[str]
+) -> str | None:
+    """Return the first reachable higher tier while the request has hops left."""
+    index = tier_index(policy, candidate)
+    if index < 0 or escalations_so_far >= policy.effective_max_escalations:
+        return None
+    return next(
+        (tier for tier in policy.tier_names[index + 1 :] if tier not in attempted), None
     )
 
 
 def output_schema_rejected(
-    policy: Escalation, candidate: str, error: Exception
+    candidate: str, next_tier: str, error: Exception
 ) -> EscalationDecision:
     """The structural rejection of an answer the schema could not be applied to."""
-    next_tier = policy.next_tier(candidate)
-    if next_tier is None:
-        msg = f"'{candidate}' is the last tier"
-        raise ValueError(msg)
     return EscalationDecision(
         candidate,
         next_tier,
@@ -147,7 +142,7 @@ async def evaluate(
     request_id: UUID,
     router: str,
     candidate: str,
-    escalations_so_far: int,
+    next_tier: str,
     messages: Sequence[ChatMessage],
     prompt_args: Mapping[str, Any] | None,
     response: ChatResult,
@@ -163,9 +158,6 @@ async def evaluate(
     judge it (resource lookup, provider error after retries, a custom signal
     raising); cancellation and durable storage failures propagate.
     """
-    if not can_escalate(policy, candidate, escalations_so_far):
-        return None
-    next_tier = policy.next_tier(candidate)
     # A Java-declared candidate binds its tools on the Java side; the Python setup
     # never opens them, so the tool checks cannot be applied to it.
     tools_known = chat_model is not None and not isinstance(

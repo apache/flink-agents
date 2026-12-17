@@ -1047,9 +1047,9 @@ async def _chat_resolved(
         return result
 
     async def judge(
-        candidate: str, result: _ChatAttemptResult, escalations: int
+        candidate: str, result: _ChatAttemptResult, next_tier: str
     ) -> tuple[EscalationDecision | None, _ChatAttemptResult, int]:
-        # Quality gate: on a tier below the last one, an answer that fails a
+        # Quality gate: when an upgrade is available, an answer that fails a
         # structural check or a declared signal is discarded before any of its
         # tool calls runs.
         policy = selection.escalation
@@ -1063,17 +1063,15 @@ async def _chat_resolved(
             initial_request_id,
             selection.requested_model,
             candidate,
-            escalations,
+            next_tier,
             sent,
             prompt_args,
             result.response,
             result.chat_model,
             ctx,
         )
-        gated = escalation_evaluator.can_escalate(policy, candidate, escalations)
         if (
             decision is None
-            and gated
             and output_schema is not None
             and not result.response.tool_calls
         ):
@@ -1092,7 +1090,7 @@ async def _chat_resolved(
                 # discards a finalizing call that answered before it.
                 return (
                     escalation_evaluator.output_schema_rejected(
-                        policy, candidate, rejected.cause
+                        candidate, next_tier, rejected.cause
                     ),
                     result,
                     _discarded_tokens(rejected.finalized),

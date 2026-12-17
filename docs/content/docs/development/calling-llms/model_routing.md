@@ -43,9 +43,7 @@ answer it received does not pass a quality check.
 
 {{< hint info >}}
 Routers are declared with the Programmatic API or YAML in Java and Python.
-Register them on an Agent or its execution environment. Python supports the rules
-and custom strategies; the LLM judge, decision model strategies, and quality-triggered
-escalation are Java only.
+Register them on an Agent or its execution environment. Python supports the rules and custom strategies. Both languages support quality-triggered escalation. Only Java supports the LLM judge and decision model routing strategies.
 Java annotations and Python decorators are not supported. The built-in `ReActAgent`
 does not accept a router in place of its chat model setup.
 {{< /hint >}}
@@ -115,15 +113,14 @@ execution environment.
 | Builder method | Required | Description |
 |----------------|----------|-------------|
 | `of(String... candidates)` | Required | At least one registered chat model name. Names must be non-empty and unique. Candidate order determines the fallback order. |
-| `strategy(RoutingStrategy)` | Unless escalation is configured (Java) | One of the `Strategies` factories described below. |
+| `strategy(RoutingStrategy)` | Unless escalation is configured | One of the `Strategies` factories described below. |
 | `describe(candidate, description)` | Optional | Describes when to choose a candidate, particularly for an LLM judge. The name must be a candidate. |
 | `defaultModel(String)` | Optional | Candidate to use when the strategy abstains. Defaults to the first candidate. |
 | `fallback(boolean)` | Optional | Try remaining candidates after the selected model fails. Defaults to `false`. |
-| `escalation(Escalation)` | Optional, Java only | Upgrade to a stronger model when an answer fails a [quality check](#quality-triggered-escalation). |
+| `escalation(Escalation)` | Optional | Upgrade to a stronger model when an answer fails a [quality check](#quality-triggered-escalation). |
 | `build()` | Required | Validate the declaration and produce the descriptor. |
 
-Python uses `default_model(name)` and `fallback(enabled=...)`; it does not yet
-support `escalation(...)`.
+Python uses `default_model(name)`, `fallback(enabled=...)`, and `escalation(...)`.
 
 <span id="yaml"></span>
 
@@ -536,14 +533,9 @@ for handling either case.
 
 ## Quality-Triggered Escalation
 
-Use **escalation** to start with a cheaper model and switch to a stronger one
-when its answer fails a quality check. List the models as **tiers**, from cheapest
-to strongest. A rejected answer is discarded, and the next tier receives the
-conversation. Tool calls from a rejected answer are not executed.
+Use **escalation** to start with a cheaper model and switch to a stronger one when its answer fails a quality check. List the models as **tiers**, from cheapest to strongest. The router discards a rejected answer and sends the conversation to the next untried higher tier. It skips any tool calls from the rejected answer.
 
-Escalation is currently supported in Java only. This example assumes registered
-chat model setups named `small` and `big`, and a [decision model]({{< ref "docs/development/decision_models" >}})
-named `verifier`:
+The Java example below uses registered chat model setups named `small` and `big` and a [decision model]({{< ref "docs/development/decision_models" >}}) named `verifier`.
 
 ```java
 agentsEnv.addResource(
@@ -623,14 +615,12 @@ can also trigger escalation. Invalid schema configuration still fails the reques
 
 | Situation | Result |
 |-----------|--------|
-| An answer fails a check and another upgrade is allowed | Discard the answer and try the next tier. |
-| The last tier or upgrade limit is reached | Stop quality checks. Model calls and schema validation can still fail. |
+| An answer fails a check and another upgrade is allowed | Discard the answer and try the next higher tier that has not yet been attempted. |
+| No untried higher tier remains or the upgrade limit is reached | Stop quality checks. Model calls and schema validation can still fail. |
 | A verifier exhausts its retries, or a custom signal throws | Fail the request. |
 | The upgraded model fails | Apply [fallback](#default-model-and-fallback) during the initial call if enabled, skipping candidates whose answers failed a quality check. During the tool-call loop, or with no candidate left, fail the request. |
 
-When combining fallback and escalation, a lower tier reached by fallback can
-escalate back to a higher tier that already failed, spending its retry budget
-again. This limitation is tracked in [#1424](https://github.com/apache/flink-agents/issues/1424).
+Escalation skips models already tried in the same request, including earlier tool-call rounds. For example, if `medium` exhausts its retries and fallback reaches `small`, a rejected answer from `small` escalates directly to `big`. This counts as one upgrade. If `big` has also failed, the router skips the verifier and keeps the answer from `small` if it passes schema validation.
 
 ## Observability
 

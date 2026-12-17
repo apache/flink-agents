@@ -25,9 +25,11 @@ import javax.annotation.Nullable;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -147,6 +149,31 @@ public final class RoutingMetadata {
     public static String routerOf(@Nullable Map<String, Object> saved) {
         Object router = saved == null ? null : saved.get(ROUTER_KEY);
         return router instanceof String ? (String) router : null;
+    }
+
+    /** Models reached by selection, fallback or escalation in earlier rounds. */
+    static Set<String> attemptedModels(@Nullable Map<String, Object> saved) {
+        Set<String> tried = new HashSet<>();
+        if (saved == null) {
+            return tried;
+        }
+        Object selected = saved.get("selected_model");
+        if (selected instanceof String) {
+            tried.add((String) selected);
+        }
+        Object fallback = saved.get("fallback_models_tried");
+        if (fallback instanceof List) {
+            for (Object model : (List<?>) fallback) {
+                tried.add((String) model);
+            }
+        }
+        Object hops = saved.get(ESCALATIONS_KEY);
+        if (hops instanceof List) {
+            for (Object hop : (List<?>) hops) {
+                tried.add((String) ((Map<?, ?>) hop).get("to"));
+            }
+        }
+        return tried;
     }
 
     /** Hops already recorded in a saved block. */

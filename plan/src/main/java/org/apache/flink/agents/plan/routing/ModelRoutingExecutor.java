@@ -38,7 +38,6 @@ import javax.annotation.Nullable;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -50,7 +49,7 @@ import java.util.UUID;
  * Executes one model round of a routed chat request: the attempts over the route's candidates until
  * an answer is accepted. The strategy's pick goes first. An attempt that fails after its retries
  * falls back to the next candidate the router allows; an answer a quality signal rejects is
- * discarded, before any of its tool calls runs, and the same conversation goes to the next tier,
+ * discarded, before any of its tool calls runs, and the conversation goes to the next untried tier,
  * where the request then stays. The routing events, the escalation metrics and the {@code
  * model_routing} block are produced here. {@code ChatModelAction} resolves the route, runs the
  * round and processes the accepted answer; it never sees the individual attempts.
@@ -133,9 +132,6 @@ public final class ModelRoutingExecutor {
         long retryWaitMillis = ChatModelInvoker.configuredRetryWaitMillis(ctx);
 
         List<String> triedModels = new ArrayList<>();
-        // Candidates whose answer a quality signal rejected this round: fallback skips them, since
-        // they already answered the request.
-        Set<String> rejected = new HashSet<>();
         List<Map<String, Object>> escalationHistory = new ArrayList<>();
         long escalatedTokens = 0L;
         int escalations = route.getEscalationsSoFar();
@@ -147,9 +143,16 @@ public final class ModelRoutingExecutor {
         String lastFailedModel = null;
         Exception lastError = null;
         Optional<Escalation> policy = route.getEscalation();
+        Map<String, Object> saved =
+                !route.isRouter() && policy.isPresent()
+                        ? RoutingMetadata.peek(ctx.getSensoryMemory(), requestId)
+                        : null;
+        Set<String> attempted = RoutingMetadata.attemptedModels(saved);
+        // A tool round resumes on the accepted model, even though it answered before.
+        attempted.remove(route.getSelectedModel());
         while (!pending.isEmpty()) {
             String candidate = pending.pollFirst();
-            if (rejected.contains(candidate)) {
+            if (!attempted.add(candidate)) {
                 continue;
             }
             triedModels.add(candidate);
@@ -157,12 +160,14 @@ public final class ModelRoutingExecutor {
             // gate: the checks and the signals judge the answer the model wrote, and an answer the
             // tier cannot shape into the schema is a rejection, not a failed attempt. The schema's
             // feasibility is still settled before the call, so a schema the candidate can never
-            // carry stays a failed attempt. The last tier, and a request out of hops, shape the
-            // answer inside the attempt with its retries, as a direct request does.
-            boolean gated =
+            // carry stays a failed attempt. Without an eligible upgrade, the attempt applies
+            // the schema with its normal retries, as a direct request does.
+            Optional<String> nextTier =
                     policy.isPresent()
-                            && EscalationEvaluator.canEscalate(
-                                    policy.get(), candidate, escalations);
+                            ? EscalationEvaluator.nextUntriedTier(
+                                    policy.get(), candidate, escalations, attempted)
+                            : Optional.empty();
+            boolean gated = nextTier.isPresent();
             long schemaDiscarded = 0L;
             try {
                 ChatModelInvoker.ChatAttemptResult result =
@@ -189,11 +194,11 @@ public final class ModelRoutingExecutor {
                                             + ")"));
                 }
 
-                // Quality gate: on a tier below the last one, an answer that fails a structural
+                // Quality gate: when an upgrade is available, an answer that fails a structural
                 // check or a declared signal is discarded before any of its tool calls runs, and
-                // the conversation so far goes to the next tier, where the request then stays.
+                // the conversation so far goes to the next untried tier.
                 Optional<EscalationDecision> escalate = Optional.empty();
-                if (policy.isPresent()) {
+                if (gated) {
                     try {
                         escalate =
                                 EscalationEvaluator.evaluate(
@@ -201,7 +206,7 @@ public final class ModelRoutingExecutor {
                                         requestId,
                                         route.getRequestedModel(),
                                         candidate,
-                                        escalations,
+                                        nextTier.get(),
                                         messages,
                                         promptArgs,
                                         result,
@@ -237,7 +242,7 @@ public final class ModelRoutingExecutor {
                         escalate =
                                 Optional.of(
                                         EscalationEvaluator.outputSchemaRejected(
-                                                policy.get(), candidate, e.cause));
+                                                candidate, nextTier.get(), e.cause));
                     } catch (Exception e) {
                         // Not the answer's fault (an unsupported schema type, a setup error): it
                         // would recur on every tier, so the request fails, as it does when a
@@ -248,7 +253,6 @@ public final class ModelRoutingExecutor {
                 }
                 if (escalate.isPresent()) {
                     EscalationDecision decision = escalate.get();
-                    rejected.add(candidate);
                     escalations++;
                     long discarded = discardedTokens(result.response) + schemaDiscarded;
                     escalatedTokens += discarded;
@@ -313,14 +317,10 @@ public final class ModelRoutingExecutor {
                                     fallbackAttempted,
                                     escalationHistory,
                                     escalatedTokens);
-                } else if (policy.isPresent()) {
-                    Map<String, Object> saved =
-                            RoutingMetadata.peek(ctx.getSensoryMemory(), requestId);
-                    if (saved != null) {
-                        routingMetadata =
-                                RoutingMetadata.mergeEscalations(
-                                        saved, result.model, escalationHistory, escalatedTokens);
-                    }
+                } else if (saved != null) {
+                    routingMetadata =
+                            RoutingMetadata.mergeEscalations(
+                                    saved, result.model, escalationHistory, escalatedTokens);
                 }
                 return new Result(requestId, result, routingMetadata);
             } catch (ChatModelInvoker.ChatAttemptFailed e) {
