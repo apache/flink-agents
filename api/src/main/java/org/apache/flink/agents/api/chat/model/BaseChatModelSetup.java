@@ -72,12 +72,13 @@ public abstract class BaseChatModelSetup extends Resource {
     @Experimental(since = ApiVersions.V1_0_0)
     protected StructuredOutputStrategy structuredOutputStrategy;
 
-    @Nullable protected BaseChatModelConnection connection;
+    @Internal @Nullable protected BaseChatModelConnection connection;
     protected final List<Tool> tools = new ArrayList<>();
     private final List<SkillSourceSpec> skillsSources;
 
     // TODO: Remove this entry point after provider and cross-language subclasses migrate to
     // parsed configurations.
+    @Internal
     public BaseChatModelSetup(ResourceDescriptor descriptor, ResourceContext resourceContext) {
         this(descriptor, resourceContext, extractCommonConfiguration(descriptor));
         Object value = descriptor.getInitialArguments().get("model");
@@ -345,7 +346,7 @@ public abstract class BaseChatModelSetup extends Resource {
      * @return the connection's result for this request
      * @throws NullPointerException if {@link #open()} has not bound the connection yet
      */
-    @Experimental(since = ApiVersions.V1_0_0)
+    @Internal
     public ChatResult chat(
             List<ChatMessage> messages,
             List<Tool> tools,
@@ -407,7 +408,7 @@ public abstract class BaseChatModelSetup extends Resource {
      * @throws IllegalArgumentException if the strategy is {@link StructuredOutputStrategy#NATIVE}
      *     and the connection cannot apply this schema to such a request
      */
-    @Experimental(since = ApiVersions.V1_0_0)
+    @Internal
     public boolean willApplyNativeStructuredOutput(@Nullable Object outputSchema) {
         if (outputSchema == null) {
             return false;

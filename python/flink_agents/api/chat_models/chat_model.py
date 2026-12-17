@@ -753,10 +753,8 @@ class BaseChatModelSetup(Resource):
         messages: Sequence[ChatMessage],
         prompt_args: Mapping[str, Any] | None = None,
         *,
-        tools: List[Tool] | None = None,
-        output_schema: Annotated[
-            OutputSchema | None, Experimental(since=V1_0_0)
-        ] = None,
+        tools: Annotated[List[Tool] | None, Internal()] = None,
+        output_schema: Annotated[OutputSchema | None, Internal()] = None,
         **kwargs: Any,
     ) -> ChatResult:
         """Send a chat request to the connection.
@@ -812,7 +810,7 @@ class BaseChatModelSetup(Resource):
             messages, tools=tools, output_schema=output_schema, **merged_kwargs
         )
 
-    @experimental(since=V1_0_0)
+    @internal
     def will_apply_native_structured_output(
         self, output_schema: OutputSchema | None
     ) -> bool:
