@@ -17,6 +17,7 @@
  */
 package org.apache.flink.agents.api.configuration;
 
+import org.apache.commons.lang3.ClassUtils;
 import org.apache.flink.agents.api.annotation.Internal;
 
 import java.time.Duration;
@@ -26,6 +27,13 @@ import java.util.function.BiFunction;
 @Internal
 public final class ConfigurationValueConverter {
     private ConfigurationValueConverter() {}
+
+    /** Returns the wrapper class for a primitive type or the original reference type. */
+    @SuppressWarnings("unchecked")
+    public static <T> Class<T> boxedType(Class<T> type) {
+        // A primitive class literal such as int.class has type Class<Integer>.
+        return (Class<T>) ClassUtils.primitiveToWrapper(type);
+    }
 
     /**
      * Converts a non-null option value, delegating unmatched types to the caller. Conversion errors

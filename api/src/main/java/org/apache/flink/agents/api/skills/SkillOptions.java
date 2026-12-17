@@ -32,27 +32,45 @@ public class SkillOptions {
      * be strictly positive; there is no unlimited setting. Defaults to 64 MiB.
      */
     public static final ConfigOption<Long> MAX_DOWNLOAD_BYTES =
-            new ConfigOption<>("skill.max-download-bytes", Long.class, 64L * 1024 * 1024);
+            ConfigOption.builder("skill.max-download-bytes", Long.class)
+                    .defaultValue(64L * 1024 * 1024)
+                    .description(
+                            "Maximum bytes downloaded for one skill archive over HTTP(S). Must be "
+                                    + "positive.")
+                    .build();
 
     /**
      * The maximum uncompressed size in bytes of a single entry when a skill archive is extracted.
      * Must be strictly positive; there is no unlimited setting. Defaults to 64 MiB.
      */
     public static final ConfigOption<Long> MAX_UNCOMPRESSED_ENTRY_BYTES =
-            new ConfigOption<>("skill.max-uncompressed-entry-bytes", Long.class, 64L * 1024 * 1024);
+            ConfigOption.builder("skill.max-uncompressed-entry-bytes", Long.class)
+                    .defaultValue(64L * 1024 * 1024)
+                    .description(
+                            "Maximum uncompressed size of a single archive entry. Must be positive.")
+                    .build();
 
     /**
      * The maximum cumulative uncompressed size in bytes across all entries of one skill archive
      * extraction. Must be strictly positive; there is no unlimited setting. Defaults to 256 MiB.
      */
     public static final ConfigOption<Long> MAX_UNCOMPRESSED_TOTAL_BYTES =
-            new ConfigOption<>(
-                    "skill.max-uncompressed-total-bytes", Long.class, 256L * 1024 * 1024);
+            ConfigOption.builder("skill.max-uncompressed-total-bytes", Long.class)
+                    .defaultValue(256L * 1024 * 1024)
+                    .description(
+                            "Maximum combined uncompressed size of all entries in one archive. Must "
+                                    + "be positive.")
+                    .build();
 
     /**
      * The maximum number of entries permitted in one skill archive, including directory entries.
      * Must be strictly positive; there is no unlimited setting. Defaults to 1000.
      */
     public static final ConfigOption<Integer> MAX_ARCHIVE_ENTRIES =
-            new ConfigOption<>("skill.max-archive-entries", Integer.class, 1_000);
+            ConfigOption.builder("skill.max-archive-entries", Integer.class)
+                    .defaultValue(1_000)
+                    .description(
+                            "Maximum number of entries in one skill archive, including directory "
+                                    + "entries. Must be positive.")
+                    .build();
 }

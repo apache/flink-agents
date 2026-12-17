@@ -41,6 +41,16 @@ class Options(ResourceConfiguration):
     MODE = ResourceOption("mode", Mode)
     TIMEOUT = ResourceOption("timeout", timedelta)
     LABEL = ResourceOption("optional-label", str)
+    PAYLOAD = ResourceOption("payload", object, default="")
+
+
+def test_resolves_inherited_and_declared_options() -> None:
+    class ServerOptions(Options):
+        PORT = ResourceOption("port", int, required=True)
+
+    server = ServerOptions.from_arguments({"host": "demo", "port": "8080"})
+    assert server.get(Options.HOST) == "demo"
+    assert server.get(ServerOptions.PORT) == 8080
 
 
 def test_partial_arguments_validate_only_supplied_values():
@@ -65,6 +75,15 @@ def test_resolves_declared_values_and_defaults() -> None:
     )
     assert explicit.get(Options.COUNT) == 3
     assert explicit.get(Options.LABEL) is None
+
+
+def test_object_default_applies_only_to_missing_arguments() -> None:
+    defaults = Options.from_arguments({"host": "demo"})
+    assert defaults.get(Options.PAYLOAD) == ""
+    explicit = Options.from_arguments({"host": "demo", "payload": False})
+    assert explicit.get(Options.PAYLOAD) is False
+    with pytest.raises(ValidationError, match="payload"):
+        Options.from_arguments({"host": "demo", "payload": None})
 
 
 def test_resource_arguments_keep_context_separate_from_options() -> None:
@@ -102,8 +121,9 @@ def test_checks_missing_unknown_and_duplicate_keys() -> None:
 
 def test_rejects_foreign_option_with_same_key() -> None:
     options = Options.from_arguments({"host": "demo"})
-    with pytest.raises(ValueError, match="count"):
-        options.get(ResourceOption("count", str))
+    foreign = ResourceOption("host", str, required=True)
+    with pytest.raises(ValueError, match="host"):
+        options.get(foreign)
 
 
 @pytest.mark.parametrize(("value", "expected"), [(" 3 ", 3), ("1_000", 1000)])

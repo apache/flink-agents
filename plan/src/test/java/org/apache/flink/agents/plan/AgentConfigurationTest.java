@@ -40,6 +40,7 @@ import java.util.Map;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -50,8 +51,9 @@ public class AgentConfigurationTest {
     @Test
     void genericEnumSurvivesJsonRoundTrip() throws Exception {
         var modeOption =
-                new ConfigOption<>("custom.mode", ConditionEvaluationFailureStrategy.class, null);
-        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+                ConfigOption.builder("custom.mode", ConditionEvaluationFailureStrategy.class)
+                        .build();
+        var mapper = new ObjectMapper();
         var config = new AgentConfiguration();
         config.set(modeOption, ConditionEvaluationFailureStrategy.FAIL);
         var restored =
@@ -62,10 +64,39 @@ public class AgentConfigurationTest {
     }
 
     @Test
-    void getReturnsDefaultForPrimitiveDeclaration() {
-        ConfigOption<Integer> limit = new ConfigOption<>("limit", int.class, 3);
-        assertEquals(int.class, limit.getType());
-        assertEquals(3, new AgentConfiguration().get(limit));
+    void getReadsDefaultAndExplicitValuesForPrimitiveDeclarations() {
+        ConfigOption<Integer> count =
+                ConfigOption.builder("count", int.class).defaultValue(3).build();
+        ConfigOption<Boolean> enabled = ConfigOption.builder("enabled", boolean.class).build();
+        AgentConfiguration config = new AgentConfiguration();
+
+        assertEquals(int.class, count.getType());
+        assertEquals(3, config.get(count));
+
+        config.set(count, 4);
+        assertEquals(4, config.get(count));
+
+        config.set(enabled, false);
+        assertFalse(config.get(enabled));
+        config.setStr("enabled", "true");
+        assertTrue(config.get(enabled));
+    }
+
+    @Test
+    void getConvertsStringsBeforeCheckingPrimitiveConstraints() {
+        ConfigOption<Long> limit =
+                ConfigOption.builder("limit", long.class)
+                        .constraint(NumericRange.atLeast(1L))
+                        .build();
+        AgentConfiguration config = new AgentConfiguration();
+        config.setStr("limit", "42");
+        assertEquals(42L, config.get(limit));
+
+        config.setStr("limit", "0");
+        assertThatThrownBy(() -> config.get(limit))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("limit")
+                .hasMessageContaining("below minimum");
     }
 
     @Test
@@ -269,13 +300,19 @@ public class AgentConfigurationTest {
         AgentConfiguration config = new AgentConfiguration(data);
 
         ConfigOption<String> strOption =
-                new ConfigOption<>("config.str", String.class, "default_str");
-        ConfigOption<Integer> intOption = new ConfigOption<>("config.int", Integer.class, 123);
-        ConfigOption<Long> longOption = new ConfigOption<>("config.int", Long.class, 123L);
-        ConfigOption<Float> floatOption = new ConfigOption<>("config.float", Float.class, 0.0f);
-        ConfigOption<Double> doubleOption = new ConfigOption<>("config.float", Double.class, 0.0);
+                ConfigOption.builder("config.str", String.class)
+                        .defaultValue("default_str")
+                        .build();
+        ConfigOption<Integer> intOption =
+                ConfigOption.builder("config.int", Integer.class).defaultValue(123).build();
+        ConfigOption<Long> longOption =
+                ConfigOption.builder("config.int", Long.class).defaultValue(123L).build();
+        ConfigOption<Float> floatOption =
+                ConfigOption.builder("config.float", Float.class).defaultValue(0.0f).build();
+        ConfigOption<Double> doubleOption =
+                ConfigOption.builder("config.float", Double.class).defaultValue(0.0).build();
         ConfigOption<Boolean> boolOption =
-                new ConfigOption<>("config.boolean", Boolean.class, false);
+                ConfigOption.builder("config.boolean", Boolean.class).defaultValue(false).build();
 
         assertEquals("config.value", config.get(strOption));
         assertEquals(Integer.valueOf(6789), config.get(intOption));
@@ -284,10 +321,12 @@ public class AgentConfigurationTest {
         assertEquals(Double.valueOf(45.5), config.get(doubleOption));
         assertEquals(Boolean.TRUE, config.get(boolOption));
 
-        ConfigOption<Integer> missingOption = new ConfigOption<>("missing.key1", Integer.class, 22);
+        ConfigOption<Integer> missingOption =
+                ConfigOption.builder("missing.key1", Integer.class).defaultValue(22).build();
         assertEquals(Integer.valueOf(22), config.get(missingOption));
 
-        ConfigOption<Integer> missingKey = new ConfigOption<>("missing.key2", Integer.class, null);
+        ConfigOption<Integer> missingKey =
+                ConfigOption.builder("missing.key2", Integer.class).build();
         assertNull(config.get(missingKey));
     }
 
@@ -307,10 +346,13 @@ public class AgentConfigurationTest {
     @Test
     void testGetWithDefaultValue() {
         ConfigOption<String> defaultStr =
-                new ConfigOption<>("default.str", String.class, "default_value");
-        ConfigOption<Integer> defaultInt = new ConfigOption<>("default.int", Integer.class, 100);
+                ConfigOption.builder("default.str", String.class)
+                        .defaultValue("default_value")
+                        .build();
+        ConfigOption<Integer> defaultInt =
+                ConfigOption.builder("default.int", Integer.class).defaultValue(100).build();
         ConfigOption<Double> defaultDouble =
-                new ConfigOption<>("default.double", Double.class, 2.5);
+                ConfigOption.builder("default.double", Double.class).defaultValue(2.5).build();
 
         AgentConfiguration config = new AgentConfiguration();
 
@@ -322,7 +364,7 @@ public class AgentConfigurationTest {
     @Test
     void testGetWithNullAndDefault() {
         ConfigOption<String> nullableStr =
-                new ConfigOption<>("nullable.str", String.class, "default");
+                ConfigOption.builder("nullable.str", String.class).defaultValue("default").build();
 
         AgentConfiguration config = new AgentConfiguration();
         config.setStr("nullable.str", null);

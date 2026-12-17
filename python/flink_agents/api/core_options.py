@@ -432,28 +432,42 @@ class AgentExecutionOptions:
         key="num-async-threads",
         config_type=int,
         default=os.cpu_count() * 2,
+        description=(
+            "Controls the thread capacity for asynchronous execution per Agent "
+            "operator subtask. Must be positive. Increasing this value may improve "
+            "throughput for concurrent external calls, at the cost of higher "
+            "resource usage and load on external services. Use "
+            "max-in-flight-input-records to limit unfinished inputs and "
+            "async.batch.parallelism to limit concurrent calls within a batch."
+        ),
     )
 
-    # Maximum number of input records that may be in flight concurrently on
-    # each operator subtask, including records queued behind another record
-    # for the same key. Must be positive. At the cap, admission waits until an
-    # in-flight record retires.
     MAX_IN_FLIGHT_INPUT_RECORDS = ConfigOption(
         key="max-in-flight-input-records",
         config_type=int,
         default=100,
+        description=(
+            "Maximum unfinished input records per Agent operator subtask, including "
+            "records queued for a busy key. Must be positive. At the limit, the "
+            "operator waits for an input record to finish before admitting another, "
+            "applying backpressure upstream."
+        ),
     )
 
-    # Experimental fallback switch for the Java JDK<21 parallel execution engine.
-    # Only consulted for pure-Java agents without coroutine support; plans
-    # containing Python actions never use the parallel engine regardless of
-    # this value.
     PARALLEL_EXECUTION_ENABLED: Annotated[
         ConfigOption[bool], Experimental(since=V1_0_0)
     ] = ConfigOption(
         key="parallel-execution.enabled",
         config_type=bool,
         default=True,
+        description=(
+            "Enable the parallel engine for eligible plans with only Java Actions "
+            "when continuation-based execution is unavailable. Setting this to "
+            "false selects serial execution. Ignored by the continuation engine and "
+            "plans containing Python Actions. On JDK 11 to 20, Java ctx.chat and "
+            "internal sub-agent calls need this engine, and an internal child with "
+            "a non-Java Action fails the job when the operator opens."
+        ),
     )
 
     # Built-in call execution.
@@ -462,71 +476,110 @@ class AgentExecutionOptions:
         key="chat.async",
         config_type=bool,
         default=True,
+        description=(
+            "Enable durable async execution for built-in Chat model calls, "
+            "including routing judge calls. Setting this to false selects "
+            "synchronous execution."
+        ),
     )
 
     DECISION_ASYNC = ConfigOption(
         key="decision.async",
         config_type=bool,
         default=True,
+        description=(
+            "Enable durable async execution for built-in Decision Model calls. "
+            "Setting this to false selects synchronous execution."
+        ),
     )
 
     TOOL_CALL_ASYNC = ConfigOption(
         key="tool-call.async",
         config_type=bool,
         default=True,
+        description=(
+            "Enable asynchronous tool execution in the built-in Tool Call Action. "
+            "With false, tool calls execute sequentially."
+        ),
     )
 
     RAG_ASYNC = ConfigOption(
         key="rag.async",
         config_type=bool,
         default=True,
+        description=(
+            "Enable durable async execution for vector-store queries made by the "
+            "built-in context retrieval Action. Setting this to false selects "
+            "synchronous execution."
+        ),
     )
 
     # Model retries.
 
-    # Maximum framework retries after the initial Chat or Decision Model call,
-    # including routing judge calls. Non-positive values disable retries.
     # Model SDK retries are configured separately.
     MODEL_MAX_RETRIES = ConfigOption(
         key="model.max-retries",
         config_type=int,
         default=0,
+        description=(
+            "Maximum retries after the initial attempt of a built-in Chat or "
+            "Decision Model call, including routing judge calls. Non-positive "
+            "values disable retries."
+        ),
     )
 
-    # Initial retry wait, doubled for each subsequent retry. Truncated to
-    # milliseconds; non-positive values and values below 1 ms do not wait.
     MODEL_RETRY_WAIT_INTERVAL = ConfigOption(
         key="model.retry-wait-interval",
         config_type=timedelta,
         default=timedelta(seconds=1),
+        description=(
+            "Initial wait between retries controlled by model.max-retries, doubled "
+            "for each subsequent retry. Truncated to milliseconds. Non-positive "
+            "values and values below 1 ms retry without waiting."
+        ),
     )
 
     # Async batches.
 
-    # Maximum in-flight calls per ctx.gather batch, including ordinary, durable,
-    # and built-in tool calls. The shared num-async-threads pool also limits actual
-    # concurrency. Values of 1 or less run calls serially. Lower this limit to
-    # leave capacity for other calls on the subtask.
+    # Lower this limit to leave capacity in the shared num-async-threads pool
+    # for other calls on the same subtask.
     ASYNC_BATCH_PARALLELISM = ConfigOption(
         key="async.batch.parallelism",
         config_type=int,
         default=os.cpu_count() or 1,
+        description=(
+            "Maximum concurrent calls in a ctx.gather(...) or built-in tool-call "
+            "batch. Values of 1 or less run calls sequentially. Available worker "
+            "threads may further limit concurrency."
+        ),
     )
 
-    # Overall timeout for one ctx.gather batch, with microsecond precision.
-    # Non-positive values disable it. Completed results are retained; unfinished
-    # calls receive timeout failures. Running callbacks cannot be interrupted
-    # and their external effects cannot be undone.
+    # The timeout has microsecond precision. Completed results are retained.
+    # Unfinished calls receive timeout failures, but running callbacks can
+    # still produce external effects.
     ASYNC_BATCH_TIMEOUT = ConfigOption(
         key="async.batch.timeout",
         config_type=timedelta,
         default=timedelta(milliseconds=-1),
+        description=(
+            "Overall timeout for a ctx.gather(...) batch. Zero or negative values "
+            "disable it. A timeout does not guarantee that running calls stop."
+        ),
     )
 
     # Lifecycle events.
 
     AGENT_RUN_BEGIN_EVENT: Annotated[ConfigOption[bool], Experimental(since=V1_0_0)] = (
-        ConfigOption(key="agent-run.begin-event", config_type=bool, default=False)
+        ConfigOption(
+            key="agent-run.begin-event",
+            config_type=bool,
+            default=False,
+            description=(
+                "Emit an AgentRunBeginEvent with a short-term memory value snapshot "
+                "before running the Actions triggered by each input. Independent of "
+                "memory.generate-event."
+            ),
+        )
     )
 
 
@@ -538,22 +591,36 @@ class ReActLoopBudgetOptions:
         key="react-loop.budget.max-turns",
         config_type=int,
         default=None,
+        description="Maximum turns per chat request. Must be positive. Unlimited if unset.",
     )
 
     LOOP_MAX_TOKENS = ConfigOption(
         key="react-loop.budget.max-tokens",
         config_type=int,
         default=None,
+        description=(
+            "Cumulative reported input and output tokens of the loop. "
+            "Must be positive. Unlimited if unset."
+        ),
     )
 
     LOOP_MAX_TIME = ConfigOption(
         key="react-loop.budget.max-time",
         config_type=timedelta,
         default=None,
+        description=(
+            "Elapsed time since loop start, including recovery downtime (e.g. 60 "
+            "s). Must be a positive whole number of milliseconds. Unlimited if "
+            "unset."
+        ),
     )
 
     LOOP_BUDGET_MODE = ConfigOption(
         key="react-loop.budget.mode",
         config_type=BudgetMode,
         default=BudgetMode.SOFT,
+        description=(
+            "The soft mode allows one extra turn with tools disabled. The hard mode "
+            "returns a failed chat response."
+        ),
     )

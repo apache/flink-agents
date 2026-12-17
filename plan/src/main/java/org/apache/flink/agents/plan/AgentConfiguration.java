@@ -177,7 +177,7 @@ public class AgentConfiguration implements Configuration {
             return option.getDefaultValue();
         }
 
-        Class<T> type = option.getType();
+        Class<T> type = ConfigurationValueConverter.boxedType(option.getType());
         try {
             return type.cast(
                     ConfigurationValueConverter.convert(

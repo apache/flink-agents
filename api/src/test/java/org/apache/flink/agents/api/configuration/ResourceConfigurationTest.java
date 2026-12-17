@@ -23,6 +23,7 @@ import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.time.Duration;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -64,6 +65,8 @@ class ResourceConfigurationTest {
                         .constraint(
                                 new AllowedValues<>(new LinkedHashSet<>(List.of("json", "text"))))
                         .build();
+        public static final ResourceOption<Object> PAYLOAD =
+                ResourceOption.builder("payload", Object.class).defaultValue("").build();
 
         public static final ResourceOption<Boolean> ENABLED =
                 ResourceOption.builder("enabled", boolean.class).build();
@@ -84,6 +87,15 @@ class ResourceConfigurationTest {
         }
     }
 
+    private static class ServerOptions extends Options {
+        public static final ResourceOption<Integer> ADMIN_PORT =
+                ResourceOption.builder("admin-port", Integer.class).required().build();
+
+        ServerOptions(Map<String, Object> arguments) {
+            super(arguments);
+        }
+    }
+
     private static class Duplicate extends Options {
         public static final ResourceOption<String> OTHER =
                 ResourceOption.builder("host", String.class).build();
@@ -94,11 +106,23 @@ class ResourceConfigurationTest {
     }
 
     @Test
+    void resolvesInheritedAndDeclaredOptions() {
+        ServerOptions server = new ServerOptions(Map.of("host", "demo", "admin-port", "8080"));
+        assertThat(server.get(Options.HOST)).isEqualTo("demo");
+        assertThat(server.get(ServerOptions.ADMIN_PORT)).isEqualTo(8080);
+    }
+
+    @Test
     void resolvesDeclaredValuesAndDefaults() {
         Options defaults = new Options(Map.of("host", "demo"));
         assertThat(defaults.get(Options.HOST)).isEqualTo("demo");
         assertThat(defaults.get(Options.COUNT)).isEqualTo(2L);
         assertThat(defaults.get(Options.LABEL)).isNull();
+
+        Map<String, Object> args = new HashMap<>(Map.of("host", "demo"));
+        args.put("label", null);
+        assertThat(new Options(args).get(Options.LABEL)).isNull();
+
         for (Object value : Arrays.asList(3, "3", "+3", BigInteger.valueOf(3))) {
             Options explicit = new Options(Map.of("host", "demo", "count", value));
             assertThat(explicit.get(Options.COUNT)).isEqualTo(3L);
@@ -110,9 +134,24 @@ class ResourceConfigurationTest {
     }
 
     @Test
+    void objectDefaultAppliesOnlyToMissingArguments() {
+        Map<String, Object> args = new HashMap<>(Map.of("host", "demo"));
+        assertThat(new Options(args).get(Options.PAYLOAD)).isEqualTo("");
+        args.put("payload", false);
+        assertThat(new Options(args).get(Options.PAYLOAD)).isEqualTo(false);
+        args.put("payload", null);
+        assertThatIllegalArgumentException()
+                .isThrownBy(() -> new Options(args))
+                .withMessageContaining("payload");
+    }
+
+    @Test
     void rejectsInvalidArgumentsBeforeReading() {
         assertThatIllegalArgumentException()
                 .isThrownBy(() -> new Options(Map.of()))
+                .withMessageContaining("host");
+        assertThatIllegalArgumentException()
+                .isThrownBy(() -> new Options(Collections.singletonMap("host", null)))
                 .withMessageContaining("host");
         assertThatIllegalArgumentException()
                 .isThrownBy(() -> new Options(Map.of("host", "demo", "typo", 3)))
@@ -301,9 +340,10 @@ class ResourceConfigurationTest {
     void rejectsDuplicateKeysAndForeignOptions() {
         assertThatIllegalStateException().isThrownBy(Duplicate::new).withMessageContaining("host");
         Options options = new Options(Map.of("host", "demo"));
-        ResourceOption<Integer> foreign = ResourceOption.builder("count", Integer.class).build();
+        ResourceOption<String> foreign =
+                ResourceOption.builder("host", String.class).required().build();
         assertThatIllegalArgumentException()
                 .isThrownBy(() -> options.get(foreign))
-                .withMessageContaining("count");
+                .withMessageContaining("host");
     }
 }

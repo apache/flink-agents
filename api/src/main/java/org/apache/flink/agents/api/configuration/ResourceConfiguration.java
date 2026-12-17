@@ -17,7 +17,6 @@
  */
 package org.apache.flink.agents.api.configuration;
 
-import org.apache.commons.lang3.ClassUtils;
 import org.apache.flink.agents.api.annotation.Internal;
 
 import javax.annotation.Nullable;
@@ -105,7 +104,7 @@ public abstract class ResourceConfiguration {
         }
         Object value;
         try {
-            value = convert(raw, ClassUtils.primitiveToWrapper(option.getType()));
+            value = convert(raw, ConfigurationValueConverter.boxedType(option.getType()));
         } catch (IllegalArgumentException e) {
             // Conversion errors are value-free and are not chained so no cause can expose input.
             throw new IllegalArgumentException(option.getKey() + ": " + e.getMessage());
@@ -154,7 +153,13 @@ public abstract class ResourceConfiguration {
         return raw;
     }
 
-    /** Returns the parsed value of an option declared by this configuration. */
+    /**
+     * Returns the parsed value for the exact option instance declared by this class or a
+     * superclass.
+     *
+     * @throws IllegalArgumentException if the instance is undeclared, even if its key matches a
+     *     declared option
+     */
     @Nullable
     @SuppressWarnings("unchecked")
     public final <T> T get(ResourceOption<T> option) {

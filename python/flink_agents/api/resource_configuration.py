@@ -21,7 +21,7 @@ from collections.abc import Collection, Mapping
 from datetime import timedelta
 from enum import Enum
 from functools import cache, partial
-from typing import Annotated, Any, ClassVar, TypeVar, cast
+from typing import Annotated, Any, ClassVar, TypeVar, cast, final
 
 from pydantic import (
     AfterValidator,
@@ -95,6 +95,13 @@ def _reject_boolean_number(value: Any) -> Any:
     return value
 
 
+def _reject_none(value: Any) -> Any:
+    if value is None:
+        msg = "Explicit None is not allowed"
+        raise ValueError(msg)
+    return value
+
+
 @cache
 def _argument_model(
     cls: type,
@@ -133,7 +140,9 @@ def _argument_model(
                     value_type, BeforeValidator(partial(_parse_enum, value_type))
                 ]
             default = option.get_default_value()
-            if default is None and not option.is_required():
+            if default is not None:
+                value_type = Annotated[value_type, BeforeValidator(_reject_none)]
+            elif not option.is_required():
                 value_type = value_type | None
             # Aliases allow descriptor keys that aren't valid Python field names.
             name = f"option_{len(fields)}"
@@ -206,8 +215,16 @@ class ResourceConfiguration:
         """Return parsed values, including defaults, keyed by resource option name."""
         return {option.get_key(): value for option, value in self._values.items()}
 
+    @final
     def get(self, option: ResourceOption[T]) -> T | None:
-        """Return the parsed value for an option declared on this configuration."""
+        """Return the parsed value of a declared or inherited option.
+
+        Pass the exact option instance declared on this class or a base class.
+
+        Raises:
+            ValueError: If the instance is undeclared, even if its key matches a
+                declared option.
+        """
         if option not in self._values:
             msg = f"Undeclared resource option: {option.get_key()}"
             raise ValueError(msg)

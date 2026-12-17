@@ -179,7 +179,7 @@ def assert_python_option_matches_java(
 ) -> None:
     """Compare option metadata, including requiredness and structured constraints."""
     python_config_type = python_option.get_type()
-    java_type_name = java_option.getTypeName()
+    java_type_name = java_option.getType().getTypeName()
 
     assert python_option.get_key() == java_option.getKey(), (
         f"{option_name}: key mismatch "
