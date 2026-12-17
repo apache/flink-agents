@@ -18,8 +18,10 @@
 
 package org.apache.flink.agents.integrations.mcp.auth;
 
+import com.fasterxml.jackson.annotation.JsonAnySetter;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 
 import java.net.http.HttpRequest;
 import java.nio.charset.StandardCharsets;
@@ -60,10 +62,18 @@ public class BasicAuth implements Auth {
      */
     @JsonCreator
     public BasicAuth(
-            @JsonProperty(FIELD_USERNAME) String username,
-            @JsonProperty(FIELD_PASSWORD) String password) {
+            @JsonProperty(FIELD_USERNAME) @JsonDeserialize(using = AuthStringDeserializer.class)
+                    String username,
+            @JsonProperty(FIELD_PASSWORD) @JsonDeserialize(using = AuthStringDeserializer.class)
+                    String password) {
         this.username = Objects.requireNonNull(username, "username cannot be null");
         this.password = Objects.requireNonNull(password, "password cannot be null");
+    }
+
+    @JsonAnySetter
+    private void rejectUnknownField(String name, Object value) {
+        // Fail even when the caller's mapper ignores unknown properties.
+        throw new IllegalArgumentException("Unknown basic auth field: " + name);
     }
 
     @Override
@@ -71,7 +81,7 @@ public class BasicAuth implements Auth {
         String credentials = username + ":" + password;
         String encoded =
                 Base64.getEncoder().encodeToString(credentials.getBytes(StandardCharsets.UTF_8));
-        requestBuilder.header("Authorization", "Basic " + encoded);
+        requestBuilder.setHeader("Authorization", "Basic " + encoded);
     }
 
     @Override

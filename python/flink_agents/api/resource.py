@@ -528,7 +528,9 @@ class ResourceName:
         DASHSCOPE = "flink_agents.integrations.rerank_models.dashscope_rerank_model.DashScopeRerankModel"
 
     # MCP resource names
-    MCP_SERVER = "flink_agents.integrations.mcp.mcp.MCPServer"
+    MCP_SERVER: Annotated[str, Stable(since=V1_0_0)] = (
+        "flink_agents.integrations.mcp.mcp.MCPServer"
+    )
 
 
 # Framework-owned resources can be declared without an implementation module.

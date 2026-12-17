@@ -19,11 +19,12 @@ import asyncio
 import builtins
 import logging
 import random
+import re
 from abc import ABC
 from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import timedelta
-from typing import Any, AsyncIterator, Dict, List, Mapping, TypeVar
+from typing import Annotated, Any, AsyncIterator, ClassVar, Dict, List, Mapping, TypeVar
 from urllib.parse import urlparse
 
 import httpx
@@ -32,25 +33,34 @@ from mcp.client.streamable_http import streamable_http_client
 from mcp.shared.exceptions import McpError
 from mcp.types import PromptArgument, TextContent
 from pydantic import (
-    AliasChoices,
     ConfigDict,
     Field,
     PrivateAttr,
-    field_validator,
+    TypeAdapter,
+    ValidationError,
     model_validator,
 )
 from typing_extensions import override
 
+from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.chat_message import ChatMessage, DataContentBlock, MessageRole
-from flink_agents.api.duration import parse_duration
+from flink_agents.api.configuration import NumericRange
 from flink_agents.api.prompts.prompt import Prompt
-from flink_agents.api.resource import Resource, ResourceType
+from flink_agents.api.resource import Resource, ResourceName, ResourceType
+from flink_agents.api.resource_configuration import ResourceConfiguration
+from flink_agents.api.resource_option import ResourceOption
+from flink_agents.api.stability import Experimental, stable
 from flink_agents.api.tools import ToolExecutionMetadataProvider, ToolResponse
 from flink_agents.api.tools.tool import Tool, ToolMetadata, ToolType
 from flink_agents.api.trace import (
     ToolExecutionMetadataKeys,
 )
-from flink_agents.integrations.mcp.auth import AnyMCPAuth, MCPAuth
+from flink_agents.integrations.mcp.auth import (
+    AnyMCPAuth,
+    ApiKeyAuth,
+    BearerTokenAuth,
+    MCPAuth,
+)
 from flink_agents.integrations.mcp.utils import to_content_block
 
 try:
@@ -231,80 +241,163 @@ class MCPPrompt(Prompt):
                 self.mcp_server = None
 
 
-class MCPServer(Resource, ABC):
-    """Resource representing an MCP server and exposing its tools/prompts.
+_AUTH_ADAPTER = TypeAdapter(AnyMCPAuth)
+# ASCII control characters other than horizontal tab.
+_HEADER_CONTROL_CHARACTER = re.compile(r"[\x00-\x08\x0a-\x1f\x7f]")
+_URL_SPACE_OR_CONTROL = re.compile(r"[\s\x00-\x1f\x7f]")
 
-    This is a logical container for MCP tools and prompts; it is not directly invokable.
-    """
 
-    model_config = ConfigDict(arbitrary_types_allowed=True)
+@stable(since=V1_0_0)
+class MCPServerConfiguration(ResourceConfiguration):
+    """Initialization parameters for the MCP server."""
 
-    # HTTP connection parameters
-    endpoint: str
-    headers: Dict[str, Any] | None = None
-    timeout: timedelta = timedelta(seconds=30)
-    sse_read_timeout: timedelta = timedelta(minutes=5)
-    auth: AnyMCPAuth | None = None
-    max_retries: int = Field(
-        default=DEFAULT_MAX_RETRIES,
-        ge=0,
-        strict=True,
-        validation_alias=AliasChoices("max_retries", "maxRetries"),
+    RESOURCE_NAME: ClassVar[str] = ResourceName.MCP_SERVER
+
+    ENDPOINT: ClassVar[ResourceOption[str]] = ResourceOption(
+        "endpoint",
+        str,
+        required=True,
+        description="Full HTTP or HTTPS URL of the MCP server, including its path.",
     )
-    initial_backoff: timedelta = Field(
-        default=DEFAULT_INITIAL_BACKOFF,
-        ge=timedelta(0),
-        validation_alias=AliasChoices("initial_backoff", "initialBackoff"),
+    HEADERS: ClassVar[ResourceOption[dict]] = ResourceOption(
+        "headers", dict, description="Custom HTTP headers with string names and values."
     )
-    max_backoff: timedelta = Field(
-        default=DEFAULT_MAX_BACKOFF,
-        ge=timedelta(0),
-        validation_alias=AliasChoices("max_backoff", "maxBackoff"),
+    AUTH: Annotated[ResourceOption[MCPAuth], Experimental(since=V1_0_0)] = (
+        ResourceOption(
+            "auth",
+            MCPAuth,
+            description="Authentication configuration. Built-in auth replaces conflicting headers.",
+        )
+    )
+    TIMEOUT: ClassVar[ResourceOption[timedelta]] = ResourceOption(
+        "timeout",
+        timedelta,
+        timedelta(seconds=30),
+        description="Positive HTTP and MCP request timeout. Integers are milliseconds.",
+    )
+    SSE_READ_TIMEOUT: ClassVar[ResourceOption[timedelta]] = ResourceOption(
+        "sse_read_timeout",
+        timedelta,
+        timedelta(minutes=5),
+        description="Positive HTTP stream read timeout. Integers are milliseconds.",
+    )
+    # Java counts attempts in an int, so the last of max_retries + 1 attempts must fit.
+    # Backoff windows need no extra bound: timedelta ends just below 1,000,000,000
+    # days, where Java's long window arithmetic cannot overflow.
+    MAX_RETRIES: ClassVar[ResourceOption[int]] = ResourceOption(
+        "max_retries",
+        int,
+        DEFAULT_MAX_RETRIES,
+        constraint=NumericRange.closed(0, 2**31 - 2),
+        description="Maximum retries after a transient failure. Zero disables retries.",
+    )
+    INITIAL_BACKOFF: ClassVar[ResourceOption[timedelta]] = ResourceOption(
+        "initial_backoff",
+        timedelta,
+        DEFAULT_INITIAL_BACKOFF,
+        description="Initial retry window in non-negative whole milliseconds.",
+    )
+    MAX_BACKOFF: ClassVar[ResourceOption[timedelta]] = ResourceOption(
+        "max_backoff",
+        timedelta,
+        DEFAULT_MAX_BACKOFF,
+        description="Maximum retry window in whole milliseconds, at least initial_backoff.",
     )
 
-    session: ClientSession = Field(default=None, exclude=True)
-    connection_context: AsyncExitStack = Field(default=None, exclude=True)
+    def __init__(self, arguments: Mapping[str, Any]) -> None:
+        """Normalize legacy keys and validate settings before opening a connection."""
+        values = dict(arguments)
+        for alias, option in (
+            ("maxRetries", self.MAX_RETRIES),
+            ("initialBackoff", self.INITIAL_BACKOFF),
+            ("maxBackoff", self.MAX_BACKOFF),
+        ):
+            key = option.get_key()
+            if alias in values:
+                if key in values:
+                    msg = f"Specify only one of {key} and {alias}."
+                    raise ValueError(msg)
+                values[key] = values.pop(alias)
 
-    # The httpx.Auth built from ``auth``, kept so that every connection of this
-    # server shares it: an OAuth provider keeps its tokens between connections.
-    _httpx_auth: tuple[MCPAuth, httpx.Auth] | None = PrivateAttr(default=None)
-
-    @field_validator("timeout", "sse_read_timeout", mode="before")
-    @classmethod
-    def validate_timeout(cls, value: Any) -> timedelta:
-        """Parse a positive MCP timeout."""
-        duration = parse_duration(value)
-        if duration <= timedelta(0):
-            msg = "timeout must be a positive duration."
+        endpoint = values.get("endpoint")
+        if endpoint is not None and not isinstance(endpoint, str):
+            msg = "endpoint: expected a string."
             raise ValueError(msg)
-        return duration
-
-    @field_validator("initial_backoff", "max_backoff", mode="before")
-    @classmethod
-    def validate_backoff(cls, value: Any) -> timedelta:
-        """Parse an MCP retry backoff duration."""
-        return parse_duration(value)
-
-    @model_validator(mode="after")
-    def _validate_retry_bounds(self) -> "MCPServer":
-        if self.max_backoff < self.initial_backoff:
-            msg = (
-                "max_backoff must be >= initial_backoff, "
-                f"but was {self.max_backoff} < {self.initial_backoff}."
-            )
+        retries = values.get("max_retries")
+        # Python int() also accepts whitespace and underscores, unlike Java.
+        if isinstance(retries, str) and not re.fullmatch(r"[+-]?\d+", retries):
+            msg = "max_retries: expected a decimal integer string."
             raise ValueError(msg)
-        return self
+        try:
+            if values.get("auth") is not None:
+                values["auth"] = self._parse_auth(values["auth"])
+            super().__init__(values)
+        except ValidationError as exc:
+            # A missing field can otherwise expose the entire input, including auth.
+            error = exc.errors(include_input=False)[0]
+            field = ".".join(map(str, error["loc"]))
+            detail = error["msg"]
+            if error["type"] == "union_tag_invalid":
+                detail = "authType does not match any of the expected tags."
+            elif field == "custom.factory":
+                detail = "Expected a factory of the form <module>:<qualname>."
+            msg = f"{field or 'auth'}: {detail}"
+            raise ValueError(msg) from None
 
-    @field_validator("auth", mode="before")
-    @classmethod
-    def validate_auth(cls, value: Any) -> Any:
-        """Reject auth values that are not an auth configuration.
+        self._validate_endpoint(self.get(self.ENDPOINT))
+        headers = self.get(self.HEADERS)
+        if headers is not None and any(
+            not isinstance(key, str) or not isinstance(value, str)
+            for key, value in headers.items()
+        ):
+            msg = "headers: expected string names and values."
+            raise ValueError(msg)
+        header_texts = [text for item in (headers or {}).items() for text in item]
+        auth = self.get(self.AUTH)
+        auth_texts: tuple[str, ...] = ()
+        if isinstance(auth, BearerTokenAuth):
+            auth_texts = (auth.token,)
+        elif isinstance(auth, ApiKeyAuth):
+            auth_texts = (auth.header_name, auth.api_key)
+        for option, texts in ((self.HEADERS, header_texts), (self.AUTH, auth_texts)):
+            # The HTTP clients reject these on first use and echo the header value.
+            if any(_HEADER_CONTROL_CHARACTER.search(text) for text in texts):
+                msg = (
+                    f"{option.get_key()}: HTTP header names and values must not "
+                    "contain control characters."
+                )
+                raise ValueError(msg)
+        for option in (self.TIMEOUT, self.SSE_READ_TIMEOUT):
+            if self.get(option) <= timedelta(0):
+                msg = f"{option.get_key()} must be a positive duration."
+                raise ValueError(msg)
+        for option in (self.INITIAL_BACKOFF, self.MAX_BACKOFF):
+            duration = self.get(option)
+            if duration < timedelta(0) or duration.microseconds % 1000:
+                msg = f"{option.get_key()} must be non-negative whole milliseconds."
+                raise ValueError(msg)
+        if self.get(self.MAX_BACKOFF) < self.get(self.INITIAL_BACKOFF):
+            msg = "max_backoff must be >= initial_backoff."
+            raise ValueError(msg)
 
-        Raises:
-            TypeError: If ``value`` is a string or an ``httpx.Auth`` instance.
-                Pydantic passes a TypeError through unchanged, so the message
-                never repeats the value, which may hold a credential.
-        """
+    @staticmethod
+    def _validate_endpoint(endpoint: str) -> None:
+        try:
+            parsed = urlparse(endpoint)
+            _ = parsed.port  # Access validates the port and its range.
+            if (
+                parsed.scheme in ("http", "https")
+                and parsed.hostname
+                and not _URL_SPACE_OR_CONTROL.search(endpoint)
+            ):
+                return
+        except ValueError:
+            pass
+        msg = "endpoint: expected an HTTP or HTTPS URL with a host."
+        raise ValueError(msg)
+
+    @staticmethod
+    def _parse_auth(value: Any) -> MCPAuth:
         if isinstance(value, str):
             msg = (
                 "auth must be an auth configuration (BasicAuth, BearerTokenAuth, "
@@ -320,20 +413,61 @@ class MCPServer(Resource, ABC):
                 f"httpx.Auth."
             )
             raise TypeError(msg)
-        return value
+        return _AUTH_ADAPTER.validate_python(value)
+
+
+class MCPServer(Resource, ABC):
+    """Resource representing an MCP server and exposing its tools/prompts.
+
+    This is a logical container for MCP tools and prompts; it is not directly invokable.
+    """
+
+    model_config = ConfigDict(arbitrary_types_allowed=True, hide_input_in_errors=True)
+
+    endpoint: str
+    headers: Dict[str, str] | None = None
+    timeout: timedelta = MCPServerConfiguration.TIMEOUT.get_default_value()
+    sse_read_timeout: timedelta = (
+        MCPServerConfiguration.SSE_READ_TIMEOUT.get_default_value()
+    )
+    auth: AnyMCPAuth | None = None
+    max_retries: int = MCPServerConfiguration.MAX_RETRIES.get_default_value()
+    initial_backoff: timedelta = MCPServerConfiguration.INITIAL_BACKOFF.get_default_value()
+    max_backoff: timedelta = MCPServerConfiguration.MAX_BACKOFF.get_default_value()
+
+    session: ClientSession = Field(default=None, exclude=True)
+    connection_context: AsyncExitStack = Field(default=None, exclude=True)
+
+    # The httpx.Auth built from ``auth``, kept so that every connection of this
+    # server shares it: an OAuth provider keeps its tokens between connections.
+    _httpx_auth: tuple[MCPAuth, httpx.Auth] | None = PrivateAttr(default=None)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _parse_options(cls, data: Any) -> Any:
+        if not isinstance(data, Mapping):
+            return data
+        arguments = dict(data)
+        internal = {
+            key: arguments.pop(key)
+            for key in ("resource_context", "session", "connection_context")
+            if key in arguments
+        }
+        try:
+            config = MCPServerConfiguration.from_arguments(arguments)
+        except ValueError as exc:
+            # Pydantic normally attaches the entire input to model-level errors,
+            # even with hide_input_in_errors enabled for their string form.
+            raise ValidationError.from_exception_data(
+                cls.__name__,
+                [{"type": "value_error", "loc": (), "ctx": {"error": str(exc)}}],
+            ) from None
+        return {**config._as_arguments(), **internal}
 
     @classmethod
     @override
     def resource_type(cls) -> ResourceType:
         return ResourceType.MCP_SERVER
-
-    def _is_valid_http_url(self) -> bool:
-        """Check if the endpoint is a valid HTTP URL."""
-        try:
-            parsed = urlparse(self.endpoint)
-            return parsed.scheme in ("http", "https") and bool(parsed.netloc)
-        except Exception:
-            return False
 
     def _get_httpx_auth(self) -> httpx.Auth | None:
         """Build the httpx.Auth for ``auth`` on first use and reuse it after."""
@@ -363,10 +497,6 @@ class MCPServer(Resource, ABC):
         """Get or create an MCP client session using the official SDK's streamable
         HTTP transport.
         """
-        if not self._is_valid_http_url():
-            msg = f"Invalid HTTP endpoint: {self.endpoint}"
-            raise ValueError(msg)
-
         http_client = self._create_http_client()
         async with (
             http_client,

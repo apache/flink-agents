@@ -355,5 +355,7 @@ public final class ResourceName {
     }
 
     // ==================== MCP ====================
+    /** Placeholder for the implementation selected by the MCP server annotation. */
+    @Stable(since = ApiVersions.V1_0_0)
     public static final String MCP_SERVER = "MCP_SERVER_PLACEHOLDER";
 }

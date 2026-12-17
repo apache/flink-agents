@@ -337,6 +337,12 @@ def test_auth_from_yaml_reaches_the_server_through_the_plan(tmp_path: Path) -> N
       - name: basic
         clazz: mcp
         endpoint: http://basic.invalid/mcp
+        headers: {{X-Trace: "1"}}
+        timeout: 1500
+        sse_read_timeout: 2 min
+        max_retries: "7"
+        initial_backoff: 0
+        max_backoff: 0
         auth:
           authType: basic
           username: user
@@ -362,6 +368,13 @@ def test_auth_from_yaml_reaches_the_server_through_the_plan(tmp_path: Path) -> N
     plan = AgentPlan.from_agent(agents["a"], config)
     restored = AgentPlan.model_validate_json(plan.model_dump_json())
     cache = ResourceCache(restored.resource_providers, config)
+
+    server = cache.get_resource("basic", ResourceType.MCP_SERVER)
+    assert server.headers == {"X-Trace": "1"}
+    assert server.timeout == timedelta(milliseconds=1500)
+    assert server.sse_read_timeout == timedelta(minutes=2)
+    assert server.max_retries == 7
+    assert server.initial_backoff == server.max_backoff == timedelta(0)
 
     def auth_of(name: str) -> MCPAuth | None:
         return cache.get_resource(name, ResourceType.MCP_SERVER).auth
@@ -652,7 +665,9 @@ def test_auth_and_headers_are_sent_on_every_request(
     recording_server: str, auth: MCPAuth, header: str, value: str
 ) -> None:
     server = MCPServer(
-        endpoint=f"{recording_server}/mcp", headers={"X-Trace": "1"}, auth=auth
+        endpoint=f"{recording_server}/mcp",
+        headers={"X-Trace": "1", header.lower(): "stale"},
+        auth=auth,
     )
 
     assert server.list_tools() == []
@@ -681,8 +696,15 @@ def test_without_auth_only_the_configured_headers_are_sent(
         assert "Authorization" not in request["headers"]
 
 
+@pytest.mark.parametrize(
+    ("options", "request_seconds", "read_seconds"),
+    [
+        ({}, 30, 300),
+        ({"timeout": "5 s", "sse_read_timeout": "7000"}, 5, 7),
+    ],
+)
 def test_each_connection_uses_a_client_with_the_configured_timeouts_and_closes_it(
-    recording_server: str,
+    recording_server: str, options: dict, request_seconds: int, read_seconds: int
 ) -> None:
     clients: List[httpx.AsyncClient] = []
 
@@ -690,20 +712,30 @@ def test_each_connection_uses_a_client_with_the_configured_timeouts_and_closes_i
         clients.append(http_client)
         return streamable_http_client(url, http_client=http_client)
 
-    server = MCPServer(
-        endpoint=f"{recording_server}/mcp",
-        timeout=timedelta(seconds=5),
-        sse_read_timeout=timedelta(seconds=7),
-    )
-    with patch(
-        "flink_agents.integrations.mcp.mcp.streamable_http_client", recording_transport
+    server = MCPServer(endpoint=f"{recording_server}/mcp", **options)
+    with (
+        patch(
+            "flink_agents.integrations.mcp.mcp.streamable_http_client",
+            recording_transport,
+        ),
+        patch(
+            "flink_agents.integrations.mcp.mcp.ClientSession", wraps=ClientSession
+        ) as sessions,
+        patch.object(
+            ClientSession, "call_tool", return_value=CallToolResult(content=[])
+        ) as call,
     ):
         server.list_tools()
-        server.list_tools()
+        asyncio.run(server.call_tool_async("lookup"))
 
+    timeout = timedelta(seconds=request_seconds)
+    assert sessions.call_count == 2
+    for invocation in sessions.call_args_list:
+        assert invocation.kwargs["read_timeout_seconds"] == timeout
+    assert call.call_args.kwargs["read_timeout_seconds"] == timeout
     assert len(clients) == 2
     for client in clients:
-        assert client.timeout == httpx.Timeout(5.0, read=7.0)
+        assert client.timeout == httpx.Timeout(request_seconds, read=read_seconds)
         assert client.is_closed
 
 
@@ -977,7 +1009,9 @@ def test_retry_configuration_and_serialization(
     assert restored.max_backoff == expected_max
 
 
-@pytest.mark.parametrize("value", [-1, True, False, 1.5, "3"])
+@pytest.mark.parametrize(
+    "value", [-1, True, False, 1.5, 1.0, "3.0", None, 2**31 - 1, 2**31]
+)
 def test_invalid_max_retries(value: object) -> None:
     with pytest.raises(ValueError, match="max_retries"):
         MCPServer(endpoint="https://example.com/mcp", max_retries=value)
@@ -1104,7 +1138,12 @@ def test_retry_succeeds_across_all_remote_operations() -> None:
     assert len(sleep_calls) == 5
 
 
-def test_retry_exponential_backoff_windows_and_exhaustion() -> None:
+@pytest.mark.parametrize(
+    ("options", "retries"), [({}, 3), ({"max_retries": "7"}, 7)]
+)
+def test_retry_exponential_backoff_windows_and_exhaustion(
+    options: dict, retries: int
+) -> None:
     """Backoff window doubles on each retry and caps at max_backoff."""
     attempts = 0
     uniform_bounds: list[tuple[float, float]] = []
@@ -1127,9 +1166,8 @@ def test_retry_exponential_backoff_windows_and_exhaustion() -> None:
 
     server = MCPServer(
         endpoint="https://example.com/mcp",
-        max_retries=3,
-        initial_backoff="100 ms",
         max_backoff="250 ms",
+        **options,
     )
     with (
         patch.object(MCPServer, "_get_session", failing_session),
@@ -1143,9 +1181,10 @@ def test_retry_exponential_backoff_windows_and_exhaustion() -> None:
     ):
         server.list_tools()
 
-    assert attempts == 4
-    assert uniform_bounds == [(0.0, 0.1), (0.0, 0.2), (0.0, 0.25)]
-    assert sleep_delays == [0.1, 0.2, 0.25]
+    assert attempts == retries + 1
+    windows = [0.1, 0.2] + [0.25] * (retries - 2)
+    assert uniform_bounds == [(0.0, delay) for delay in windows]
+    assert sleep_delays == windows
 
 
 def test_retry_disabled_when_max_retries_is_zero() -> None:

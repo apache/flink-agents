@@ -18,12 +18,10 @@
 
 package org.apache.flink.agents.integrations.mcp;
 
-import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonAnySetter;
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
-import com.fasterxml.jackson.core.JsonParser;
-import com.fasterxml.jackson.databind.DeserializationContext;
-import com.fasterxml.jackson.databind.JsonDeserializer;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import com.fasterxml.jackson.databind.annotation.JsonSerialize;
@@ -36,7 +34,6 @@ import org.apache.flink.agents.api.RetryExecutor;
 import org.apache.flink.agents.api.chat.messages.ChatMessage;
 import org.apache.flink.agents.api.chat.messages.DataContentBlock;
 import org.apache.flink.agents.api.chat.messages.MessageRole;
-import org.apache.flink.agents.api.configuration.DurationUtils;
 import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
@@ -47,8 +44,6 @@ import org.apache.flink.agents.integrations.mcp.auth.Auth;
 import org.apache.flink.agents.integrations.mcp.auth.BasicAuth;
 import org.apache.flink.agents.integrations.mcp.auth.BearerTokenAuth;
 
-import java.io.IOException;
-import java.net.URI;
 import java.net.http.HttpRequest;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -77,7 +72,7 @@ import java.util.stream.Collectors;
  *
  * <pre>{@code
  * MCPServer server = MCPServer.builder("https://api.example.com/mcp")
- *     .auth(new BearerTokenAuth("your-oauth-token"))
+ *     .auth(new BearerTokenAuth(token))
  *     .timeout(Duration.ofSeconds(30))
  *     .build();
  *
@@ -87,6 +82,8 @@ import java.util.stream.Collectors;
  *
  * <p>Reference: <a href="https://modelcontextprotocol.io/sdk/java/mcp-client">MCP Java Client</a>
  */
+@JsonDeserialize(builder = MCPServer.Builder.class)
+@JsonIgnoreProperties("resourceContext")
 public class MCPServer extends Resource {
 
     private static final String FIELD_ENDPOINT = "endpoint";
@@ -96,8 +93,6 @@ public class MCPServer extends Resource {
     private static final String FIELD_MAX_RETRIES = "maxRetries";
     private static final String FIELD_INITIAL_BACKOFF = "initialBackoff";
     private static final String FIELD_MAX_BACKOFF = "maxBackoff";
-
-    private static final Duration DEFAULT_TIMEOUT_VALUE = Duration.ofSeconds(30);
 
     @JsonProperty(FIELD_ENDPOINT)
     private final String endpoint;
@@ -112,156 +107,115 @@ public class MCPServer extends Resource {
     @JsonProperty(FIELD_AUTH)
     private final Auth auth;
 
-    private final Integer maxRetries;
+    private final int maxRetries;
 
-    private final Long initialBackoffMs;
+    private final long initialBackoffMs;
 
-    private final Long maxBackoffMs;
+    private final long maxBackoffMs;
 
     @JsonIgnore private transient RetryExecutor retryExecutor;
 
     @JsonIgnore private transient McpSyncClient client;
 
     /** Builder for MCPServer with fluent API. */
+    @JsonIgnoreProperties("resourceContext")
     public static class Builder {
-        private String endpoint;
+        // Keep JSON scalars uncoerced until the same parser used by descriptors sees them.
+        @JsonAnySetter private final Map<String, Object> arguments = new HashMap<>();
         private final Map<String, String> headers = new HashMap<>();
-        private Duration timeout = DEFAULT_TIMEOUT_VALUE;
-        private Auth auth = null;
-        private Integer maxRetries;
-        private Duration initialBackoff;
-        private Duration maxBackoff;
+
+        private Builder option(String key, Object value) {
+            arguments.put(key, value);
+            return this;
+        }
 
         public Builder endpoint(String endpoint) {
-            this.endpoint = endpoint;
-            return this;
+            return option(FIELD_ENDPOINT, endpoint);
         }
 
         public Builder header(String key, String value) {
-            this.headers.put(key, value);
-            return this;
+            headers.put(key, value);
+            return option(FIELD_HEADERS, headers);
         }
 
         public Builder headers(Map<String, String> headers) {
-            this.headers.putAll(headers);
-            return this;
+            if (headers == null) {
+                this.headers.clear();
+            } else {
+                this.headers.putAll(headers);
+            }
+            return option(FIELD_HEADERS, this.headers);
         }
 
         public Builder timeout(Duration timeout) {
-            this.timeout = timeout;
-            return this;
+            return option(FIELD_TIMEOUT, timeout);
         }
 
+        @JsonProperty(FIELD_AUTH)
         public Builder auth(Auth auth) {
-            this.auth = auth;
-            return this;
+            return option(FIELD_AUTH, auth);
         }
 
         public Builder maxRetries(int maxRetries) {
-            this.maxRetries = maxRetries;
-            return this;
+            return option(MCPServerConfiguration.MAX_RETRIES.getKey(), maxRetries);
         }
 
         public Builder initialBackoff(Duration backoff) {
-            this.initialBackoff = backoff;
-            return this;
+            return option(MCPServerConfiguration.INITIAL_BACKOFF.getKey(), backoff);
         }
 
         public Builder maxBackoff(Duration backoff) {
-            this.maxBackoff = backoff;
-            return this;
+            return option(MCPServerConfiguration.MAX_BACKOFF.getKey(), backoff);
         }
 
         public MCPServer build() {
-            return new MCPServer(
-                    endpoint, headers, timeout, auth, maxRetries, initialBackoff, maxBackoff);
+            return new MCPServer(null, null, arguments);
         }
     }
 
     public MCPServer(ResourceDescriptor descriptor, ResourceContext resourceContext) {
-        super(descriptor, resourceContext);
-        this.endpoint =
-                Objects.requireNonNull(
-                        descriptor.getArgument(FIELD_ENDPOINT), "endpoint cannot be null");
-        Map<String, String> headers = descriptor.getArgument(FIELD_HEADERS);
-        this.headers = headers != null ? new HashMap<>(headers) : new HashMap<>();
-        this.timeout =
-                validateTimeout(
-                        descriptor.getDurationArgument(FIELD_TIMEOUT, DEFAULT_TIMEOUT_VALUE));
-        this.auth = descriptor.getArgument(FIELD_AUTH);
-
-        Object maxRetriesArg = descriptor.getArgument(FIELD_MAX_RETRIES);
-        this.maxRetries =
-                maxRetriesArg instanceof Number ? ((Number) maxRetriesArg).intValue() : null;
-
-        this.initialBackoffMs =
-                toBackoffMillis(
-                        descriptor.getDurationArgument(FIELD_INITIAL_BACKOFF, null),
-                        FIELD_INITIAL_BACKOFF);
-        this.maxBackoffMs =
-                toBackoffMillis(
-                        descriptor.getDurationArgument(FIELD_MAX_BACKOFF, null), FIELD_MAX_BACKOFF);
+        this(descriptor, resourceContext, descriptor.getInitialArguments());
     }
 
-    /**
-     * Creates a new MCPServer instance.
-     *
-     * @param endpoint The HTTP endpoint of the MCP server
-     */
+    private MCPServer(
+            ResourceDescriptor descriptor, ResourceContext context, Map<String, Object> arguments) {
+        super(descriptor, context);
+        MCPServerConfiguration config = new MCPServerConfiguration(arguments);
+        endpoint = config.get(MCPServerConfiguration.ENDPOINT);
+        Map<String, String> customHeaders = config.get(MCPServerConfiguration.HEADERS);
+        headers = customHeaders == null ? new HashMap<>() : customHeaders;
+        timeout = config.get(MCPServerConfiguration.TIMEOUT);
+        auth = config.get(MCPServerConfiguration.AUTH);
+        maxRetries = config.get(MCPServerConfiguration.MAX_RETRIES);
+        initialBackoffMs = config.get(MCPServerConfiguration.INITIAL_BACKOFF).toMillis();
+        maxBackoffMs = config.get(MCPServerConfiguration.MAX_BACKOFF).toMillis();
+    }
+
+    /** Creates a server with default timeouts and retry settings. */
     public MCPServer(String endpoint) {
-        this(endpoint, new HashMap<>(), DEFAULT_TIMEOUT_VALUE, null, null, null, null);
+        this(null, null, builder(endpoint).arguments);
     }
 
-    @JsonCreator
+    /** Creates a server with explicit settings. Use the builder to omit individual options. */
     public MCPServer(
-            @JsonProperty(FIELD_ENDPOINT) String endpoint,
-            @JsonProperty(FIELD_HEADERS) Map<String, String> headers,
-            @JsonProperty(FIELD_TIMEOUT) @JsonDeserialize(using = DurationDeserializer.class)
-                    Duration timeout,
-            @JsonProperty(FIELD_AUTH) Auth auth,
-            @JsonProperty(FIELD_MAX_RETRIES) Integer maxRetries,
-            @JsonProperty(FIELD_INITIAL_BACKOFF)
-                    @JsonDeserialize(using = DurationDeserializer.class)
-                    Duration initialBackoff,
-            @JsonProperty(FIELD_MAX_BACKOFF) @JsonDeserialize(using = DurationDeserializer.class)
-                    Duration maxBackoff) {
-        this.endpoint = Objects.requireNonNull(endpoint, "endpoint cannot be null");
-        this.headers = headers != null ? new HashMap<>(headers) : new HashMap<>();
-        this.timeout = validateTimeout(timeout != null ? timeout : DEFAULT_TIMEOUT_VALUE);
-        this.auth = auth;
-        this.maxRetries = maxRetries;
-        this.initialBackoffMs = toBackoffMillis(initialBackoff, FIELD_INITIAL_BACKOFF);
-        this.maxBackoffMs = toBackoffMillis(maxBackoff, FIELD_MAX_BACKOFF);
-    }
-
-    private static Duration validateTimeout(Duration value) {
-        Duration duration = DurationUtils.parse(value);
-        if (!DurationUtils.isPositive(duration)) {
-            throw new IllegalArgumentException("timeout must be a positive duration.");
-        }
-        return duration;
-    }
-
-    private static Long toBackoffMillis(Duration value, String name) {
-        if (value == null) {
-            return null;
-        }
-        if (value.isNegative()
-                || value.getNano() % 1_000_000 != 0
-                || value.compareTo(Duration.ofMillis(Long.MAX_VALUE)) > 0) {
-            throw new IllegalArgumentException(
-                    name
-                            + " must be a non-negative whole number of milliseconds within long range.");
-        }
-        return value.toMillis();
-    }
-
-    static final class DurationDeserializer extends JsonDeserializer<Duration> {
-        @Override
-        public Duration deserialize(JsonParser parser, DeserializationContext context)
-                throws IOException {
-            return DurationUtils.parse(parser.readValueAs(Object.class));
-        }
+            String endpoint,
+            Map<String, String> headers,
+            Duration timeout,
+            Auth auth,
+            Integer maxRetries,
+            Duration initialBackoff,
+            Duration maxBackoff) {
+        this(
+                null,
+                null,
+                builder(endpoint)
+                        .headers(headers)
+                        .timeout(timeout)
+                        .auth(auth)
+                        .option(MCPServerConfiguration.MAX_RETRIES.getKey(), maxRetries)
+                        .initialBackoff(initialBackoff)
+                        .maxBackoff(maxBackoff)
+                        .arguments);
     }
 
     public static Builder builder(String endpoint) {
@@ -292,40 +246,28 @@ public class MCPServer extends Resource {
 
     @JsonProperty(FIELD_MAX_RETRIES)
     public int getMaxRetries() {
-        return maxRetries != null ? maxRetries : getRetryExecutor().getMaxRetries();
+        return maxRetries;
     }
 
     @JsonProperty(FIELD_INITIAL_BACKOFF)
     public long getInitialBackoffMs() {
-        return initialBackoffMs != null
-                ? initialBackoffMs
-                : getRetryExecutor().getInitialBackoffMs();
+        return initialBackoffMs;
     }
 
     @JsonProperty(FIELD_MAX_BACKOFF)
     public long getMaxBackoffMs() {
-        return maxBackoffMs != null ? maxBackoffMs : getRetryExecutor().getMaxBackoffMs();
+        return maxBackoffMs;
     }
 
-    /**
-     * Get or create the retry executor.
-     *
-     * @return The retry executor
-     */
     @JsonIgnore
     private synchronized RetryExecutor getRetryExecutor() {
         if (retryExecutor == null) {
-            RetryExecutor.Builder builder = RetryExecutor.builder();
-            if (maxRetries != null) {
-                builder.maxRetries(maxRetries);
-            }
-            if (initialBackoffMs != null) {
-                builder.initialBackoffMs(initialBackoffMs);
-            }
-            if (maxBackoffMs != null) {
-                builder.maxBackoffMs(maxBackoffMs);
-            }
-            retryExecutor = builder.build();
+            retryExecutor =
+                    RetryExecutor.builder()
+                            .maxRetries(maxRetries)
+                            .initialBackoffMs(initialBackoffMs)
+                            .maxBackoffMs(maxBackoffMs)
+                            .build();
         }
         return retryExecutor;
     }
@@ -349,8 +291,6 @@ public class MCPServer extends Resource {
      * @return A new MCP sync client
      */
     private McpSyncClient createClient() {
-        validateHttpUrl();
-
         var requestBuilder = HttpRequest.newBuilder().timeout(timeout);
 
         // Add custom headers
@@ -364,32 +304,20 @@ public class MCPServer extends Resource {
         // Create transport based on type
         var transport =
                 HttpClientStreamableHttpTransport.builder(endpoint)
+                        .endpoint(endpoint)
+                        .connectTimeout(timeout)
                         .requestBuilder(requestBuilder)
                         .build();
 
         // Build and initialize the client
-        var mcpClient = McpClient.sync(transport).requestTimeout(timeout).build();
+        var mcpClient =
+                McpClient.sync(transport)
+                        .requestTimeout(timeout)
+                        .initializationTimeout(timeout)
+                        .build();
 
         mcpClient.initialize();
         return mcpClient;
-    }
-
-    /** Validate that the endpoint is a valid HTTP URL. */
-    private void validateHttpUrl() {
-        try {
-            URI uri = URI.create(endpoint);
-            String scheme = uri.getScheme();
-            if (scheme == null || (!scheme.equals("http") && !scheme.equals("https"))) {
-                throw new IllegalArgumentException(
-                        "Invalid HTTP endpoint: " + endpoint + ". Scheme must be http or https");
-            }
-            if (uri.getHost() == null || uri.getHost().isEmpty()) {
-                throw new IllegalArgumentException(
-                        "Invalid HTTP endpoint: " + endpoint + ". Host cannot be empty");
-            }
-        } catch (IllegalArgumentException e) {
-            throw new IllegalArgumentException("Invalid HTTP endpoint: " + endpoint, e);
-        }
     }
 
     /**
