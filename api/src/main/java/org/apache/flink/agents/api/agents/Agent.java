@@ -193,11 +193,15 @@ public class Agent {
         return this;
     }
 
-    /** Append named hooks to a resource's hook point in this scope. */
+    /** Append named hooks to a resource's hook point in this scope. Empty lists are ignored. */
     @Experimental(since = ApiVersions.V1_0_0)
     public Agent addHooks(
             ResourceType resourceType, String targetName, String hookPoint, List<String> hooks) {
-        hookBindings.add(new HookBinding(resourceType.getValue(), targetName, hookPoint, hooks));
+        HookBinding binding =
+                new HookBinding(resourceType.getValue(), targetName, hookPoint, hooks);
+        if (!binding.getHooks().isEmpty()) {
+            hookBindings.add(binding);
+        }
         return this;
     }
 

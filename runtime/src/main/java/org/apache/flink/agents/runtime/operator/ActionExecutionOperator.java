@@ -489,9 +489,10 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
                             WORKER_IDLE_TIMEOUT_MS);
         }
 
+        resourceCache.validateToolHookTargets();
+
         // Capture the wired Mem0 long-term memory, if any, so it can be plumbed into the Java
         // runner context created by ActionTaskContextManager.
-        resourceCache.validateToolHookTargets();
         ltm = pythonBridge.getLongTermMemory();
 
         if (taskLifecycleListeners == null) {

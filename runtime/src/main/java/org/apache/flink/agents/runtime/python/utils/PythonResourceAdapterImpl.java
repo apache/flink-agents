@@ -154,17 +154,6 @@ public class PythonResourceAdapterImpl implements PythonResourceAdapter, AutoClo
             PythonResourceWrapper pythonResource = (PythonResourceWrapper) resource;
             return pythonResource.getPythonResource();
         }
-        if (resource instanceof HookedTool) {
-            HookedTool target = (HookedTool) resource;
-            if (target.getDelegate() instanceof PythonMCPTool) {
-                PythonMCPTool mcp = (PythonMCPTool) target.getDelegate();
-                return interpreterManager.invoke(
-                        FROM_JAVA_TOOL,
-                        target,
-                        new MCPToolHandle(target),
-                        mcp.getToolExecutionMetadata(new ToolParameters()));
-            }
-        }
         if (resource instanceof Tool) {
             return convertToPythonTool((Tool) resource);
         }
@@ -172,20 +161,6 @@ public class PythonResourceAdapterImpl implements PythonResourceAdapter, AutoClo
             return convertToPythonPrompt((Prompt) resource);
         }
         return toPythonResource(resourceType, resource);
-    }
-
-    /** Non-owning handle used by the Python proxy to call the tool in its original scope. */
-    public static final class MCPToolHandle {
-        private final HookedTool target;
-
-        private MCPToolHandle(HookedTool target) {
-            this.target = target;
-        }
-
-        public Map<String, Object> call(Map<String, Object> arguments) throws Exception {
-            return JavaResourceAdapter.encodeToolResponse(
-                    target.call(new ToolParameters(arguments)));
-        }
     }
 
     private Object toPythonResource(String resourceType, Resource resource) {
@@ -307,6 +282,17 @@ public class PythonResourceAdapterImpl implements PythonResourceAdapter, AutoClo
 
     @Override
     public Object convertToPythonTool(Tool tool) {
+        if (tool instanceof HookedTool) {
+            Tool delegate = ((HookedTool) tool).getDelegate();
+            if (delegate instanceof PythonMCPTool) {
+                // Read metadata from the delegate but invoke the scoped tool with its hooks.
+                return interpreterManager.invoke(
+                        FROM_JAVA_TOOL,
+                        tool,
+                        javaResourceAdapter,
+                        ((PythonMCPTool) delegate).getToolExecutionMetadata(new ToolParameters()));
+            }
+        }
         // Async tools require a RunnerContext. Custom Python tools only carry metadata here.
         boolean metadataOnly = tool instanceof AsyncTool || tool instanceof PythonTool;
         return interpreterManager.invoke(

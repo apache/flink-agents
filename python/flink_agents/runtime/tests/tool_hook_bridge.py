@@ -17,7 +17,8 @@
 #################################################################################
 """Deterministic tool hook functions for the embedded interpreter test."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from typing import Any
 from unittest.mock import ANY, AsyncMock, patch
 
@@ -103,6 +104,19 @@ def verify_returned_request(ctx: ToolHookContext) -> ToolHookContext:
     return ctx
 
 
+def call_java_plan(payload: str, adapter: Any) -> str:
+    plan = AgentPlan.model_validate_json(payload)
+    cache = ResourceCache(
+        plan.resource_providers, plan.config, hook_bindings=plan.hook_bindings
+    )
+    cache.set_java_resource_adapter(adapter)
+    try:
+        tool = cache.get_resource("mixed", ResourceType.TOOL)
+        return tool.call(value="ok", options={"label": "original"}).metadata["java"]
+    finally:
+        cache.close()
+
+
 def run_java_tool_hooks(adapter, class_name: str, value: str) -> str:
     agent = Agent().add_resource("echo", ResourceType.TOOL, Tool.from_callable(echo))
     fn = ApiJavaFunction(
@@ -173,11 +187,23 @@ def _bind_java_hook(
     return hook.for_tool(delegate)
 
 
-def call_mcp_with_java_hooks(adapter, class_name: str, positional: bool) -> str:
+@contextmanager
+def _mock_mcp_remote() -> Iterator[AsyncMock]:
     from mcp.types import CallToolResult, TextContent
 
     from flink_agents.integrations.mcp.mcp import MCPServer
 
+    with patch.object(MCPServer, "_get_session") as session:
+        remote = AsyncMock(
+            return_value=CallToolResult(
+                content=[TextContent(type="text", text="remote")]
+            )
+        )
+        session.return_value.__aenter__.return_value.call_tool = remote
+        yield remote
+
+
+def call_mcp_with_java_hooks(adapter, class_name: str, positional: bool) -> str:
     delegate = make_mcp_tool()
     pre = _bind_java_hook(adapter, class_name, "prepareJava", delegate)
     post = _bind_java_hook(adapter, class_name, "appendJava", delegate)
@@ -187,13 +213,7 @@ def call_mcp_with_java_hooks(adapter, class_name: str, positional: bool) -> str:
     if positional:
         # Unpacking this key into kwargs would collide with MCPServer's tool_name.
         arguments["tool_name"] = expected["tool_name"] = "nested"
-    with patch.object(MCPServer, "_get_session") as session:
-        remote = AsyncMock(
-            return_value=CallToolResult(
-                content=[TextContent(type="text", text="remote")]
-            )
-        )
-        session.return_value.__aenter__.return_value.call_tool = remote
+    with _mock_mcp_remote() as remote:
         result = tool.call(arguments) if positional else tool.call(**arguments)
         remote.assert_awaited_once_with("echo", expected, read_timeout_seconds=ANY)
         if positional:
@@ -203,12 +223,9 @@ def call_mcp_with_java_hooks(adapter, class_name: str, positional: bool) -> str:
 
 
 def call_mcp_tool(adapter: Any, positional: bool) -> str:
-    from flink_agents.api.chat_message import TextBlock
-    from flink_agents.api.tools.tool import ToolType
     from flink_agents.api.trace.tool_execution_metadata_keys import (
         ToolExecutionMetadataKeys,
     )
-    from flink_agents.integrations.mcp.mcp import MCPServer
     from flink_agents.runtime.python_java_utils import get_resource_context
 
     tool = get_resource_context(adapter).get_resource("echo", ResourceType.TOOL)
@@ -219,11 +236,10 @@ def call_mcp_tool(adapter: Any, positional: bool) -> str:
         ToolExecutionMetadataKeys.MCP_SERVER: "local"
     }
     arguments = {"value": "ok", "options": {"label": "original"}}
-    with patch.object(
-        MCPServer, "call_tool_async", return_value=[TextBlock(text="remote")]
-    ) as remote:
+    if positional:
+        arguments.update({"tool_name": "nested", "self": "value"})
+    expected = {**arguments, "value": "ok-pre"}
+    with _mock_mcp_remote() as remote:
         result = tool.call(arguments) if positional else tool.call(**arguments)
-        remote.assert_awaited_once_with(
-            "echo", value="ok-pre", options={"label": "original"}
-        )
+        remote.assert_awaited_once_with("echo", expected, read_timeout_seconds=ANY)
     return result.get_text()

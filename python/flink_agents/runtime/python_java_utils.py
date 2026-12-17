@@ -55,7 +55,7 @@ from flink_agents.api.rerank_models.rerank_model import (
     RerankQuery,
 )
 from flink_agents.api.resource import Resource, ResourceType, get_resource_class
-from flink_agents.api.tools.tool import Tool, ToolMetadata
+from flink_agents.api.tools.tool import Tool, ToolMetadata, ToolType
 from flink_agents.api.vector_stores.vector_store import (
     BaseVectorStore,
     CollectionManageableVectorStore,
@@ -79,8 +79,8 @@ from flink_agents.plan.resource.java.conversions import (
     from_java_document as from_java_document,
 )
 from flink_agents.plan.resource.java.java_resource_wrapper import (
+    CallableJavaMCPTool,
     CallableJavaTool,
-    JavaHookedMCPTool,
     JavaPrompt,
     JavaResourceContextWrapper,
     JavaTool,
@@ -216,7 +216,9 @@ def get_resource_context(j_resource_adapter: Any) -> JavaResourceContextWrapper:
     return JavaResourceContextWrapper(JavaResourceAdapterImpl(j_resource_adapter))
 
 
-def from_java_tool(j_tool: Any, adapter: Any = None, execution_metadata: dict | None = None) -> JavaTool:
+def from_java_tool(
+    j_tool: Any, adapter: Any = None, mcp_metadata: dict[str, Any] | None = None
+) -> JavaTool:
     """Expose Java tool metadata and forward calls when a sync adapter is available."""
     name = j_tool.getName()
     metadata = ToolMetadata(
@@ -224,13 +226,16 @@ def from_java_tool(j_tool: Any, adapter: Any = None, execution_metadata: dict | 
         description=j_tool.getDescription(),
         args_schema=json.loads(j_tool.getMetadata().getInputSchema()),
     )
-    if adapter is not None and execution_metadata is None:
-        return CallableJavaTool(metadata=metadata, j_tool=j_tool, adapter=adapter)
-    if execution_metadata is not None:
-        return JavaHookedMCPTool(
-            metadata=metadata, handle=adapter, execution_metadata=execution_metadata
+    if adapter is None:
+        return JavaTool(metadata=metadata)
+    if mcp_metadata is not None:
+        return CallableJavaMCPTool(
+            metadata=metadata,
+            j_tool=j_tool,
+            adapter=adapter,
+            execution_metadata=mcp_metadata,
         )
-    return JavaTool(metadata=metadata)
+    return CallableJavaTool(metadata=metadata, j_tool=j_tool, adapter=adapter)
 
 
 def get_python_tool_metadata(
@@ -312,7 +317,11 @@ def invoke_python_tool(
 
 def invoke_python_tool_instance(tool: Tool, kwargs: Dict[str, Any]) -> Any:
     """Invoke a Python Tool instance and encode its result for the Java bridge."""
-    return _encode_python_tool_result(tool.call(**kwargs))
+    # MCP arguments may include names such as "self" or "tool_name".
+    result = (
+        tool.call(kwargs) if tool.tool_type() == ToolType.MCP else tool.call(**kwargs)
+    )
+    return _encode_python_tool_result(result)
 
 
 def from_java_prompt(j_prompt: Any, j_resource_adapter: Any) -> JavaPrompt:

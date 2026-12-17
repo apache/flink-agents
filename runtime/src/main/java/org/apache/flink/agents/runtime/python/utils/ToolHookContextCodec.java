@@ -21,7 +21,6 @@ package org.apache.flink.agents.runtime.python.utils;
 import org.apache.flink.agents.api.hooks.ToolCallRequest;
 import org.apache.flink.agents.api.hooks.ToolHookContext;
 import org.apache.flink.agents.api.tools.ToolParameters;
-import org.apache.flink.agents.api.tools.ToolResponse;
 import org.apache.flink.agents.plan.resource.python.PythonToolResultConverter;
 import org.apache.flink.agents.plan.tools.HookedTool;
 
@@ -46,7 +45,7 @@ final class ToolHookContextCodec {
         data.put("name", ctx.getRequest().getToolName());
         data.put("kwargs", parameters);
         if (ctx.getResult() != null) {
-            data.put("result", encodeResult(ctx.getResult()));
+            data.put("result", JavaResourceAdapter.toolResponseToMap(ctx.getResult()));
         }
         if (ctx instanceof HookedTool.Context) {
             String rejection = ((HookedTool.Context) ctx).getRejection();
@@ -55,12 +54,6 @@ final class ToolHookContextCodec {
             }
         }
         return data;
-    }
-
-    private static Map<String, Object> encodeResult(ToolResponse result) {
-        Map<String, Object> fields = JavaResourceAdapter.encodeToolResponse(result);
-        fields.put(PythonToolResultConverter.RESULT_MARKER, "response");
-        return fields;
     }
 
     static ToolHookContext decode(Map<String, Object> data) {
