@@ -68,6 +68,7 @@ public class S3VectorsVectorStoreTest {
                         .addInitialArgument("region", "us-east-1")
                         .build();
         S3VectorsVectorStore store = new S3VectorsVectorStore(desc, NOOP);
+        assertThat(store.getDefaultCollection()).isEqualTo("my-index");
         assertThat(store).isInstanceOf(BaseVectorStore.class);
     }
 

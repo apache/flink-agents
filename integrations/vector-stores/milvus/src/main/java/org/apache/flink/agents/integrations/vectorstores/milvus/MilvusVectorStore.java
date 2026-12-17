@@ -41,6 +41,7 @@ import io.milvus.v2.service.vector.request.data.BaseVector;
 import io.milvus.v2.service.vector.request.data.FloatVec;
 import io.milvus.v2.service.vector.response.QueryResp;
 import io.milvus.v2.service.vector.response.SearchResp;
+import org.apache.flink.agents.api.annotation.Internal;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.vectorstores.BaseVectorStore;
@@ -82,8 +83,8 @@ import java.util.UUID;
  * are:
  *
  * <ul>
- *   <li>{@code collection} or {@code index} (optional): Target collection name. If omitted,
- *       defaults to {@link #DEFAULT_COLLECTION}.
+ *   <li>{@code collection} (optional): Target collection. Falls back to {@code collection_name},
+ *       then {@code index}, then {@link #DEFAULT_COLLECTION}.
  *   <li>{@code dims} (optional): Vector dimensionality; defaults to {@link #DEFAULT_DIMENSION}.
  *   <li>{@code vector_field}, {@code content_field}, {@code metadata_field}, {@code id_field}
  *       (optional): Schema field names.
@@ -284,6 +285,12 @@ public class MilvusVectorStore extends BaseVectorStore implements CollectionMana
                 this.client = null;
             }
         }
+    }
+
+    @Override
+    @Internal
+    public String getDefaultCollection() {
+        return defaultCollection;
     }
 
     /**

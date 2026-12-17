@@ -19,6 +19,7 @@
 package org.apache.flink.agents.integrations.vectorstores.s3vectors;
 
 import org.apache.flink.agents.api.RetryExecutor;
+import org.apache.flink.agents.api.annotation.Internal;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.vectorstores.BaseVectorStore;
@@ -58,7 +59,7 @@ import java.util.UUID;
  * <p>Supported parameters:
  *
  * <ul>
- *   <li><b>embedding_model</b> (required): name of the embedding model resource
+ *   <li><b>embedding_model</b> (optional): resource name for embedding text
  *   <li><b>vector_bucket</b> (required): S3 Vectors bucket name
  *   <li><b>vector_index</b> (required): S3 Vectors index name
  *   <li><b>region</b> (optional): AWS region (default: us-east-1)
@@ -119,6 +120,12 @@ public class S3VectorsVectorStore extends BaseVectorStore {
     @Override
     public void close() throws Exception {
         this.client.close();
+    }
+
+    @Override
+    @Internal
+    public String getDefaultCollection() {
+        return vectorIndex;
     }
 
     @Override

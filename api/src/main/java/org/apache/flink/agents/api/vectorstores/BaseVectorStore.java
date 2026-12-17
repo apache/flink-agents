@@ -19,6 +19,7 @@
 package org.apache.flink.agents.api.vectorstores;
 
 import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Internal;
 import org.apache.flink.agents.api.annotation.Stable;
 import org.apache.flink.agents.api.chat.messages.TextBlock;
 import org.apache.flink.agents.api.embedding.model.BaseEmbeddingModelSetup;
@@ -82,6 +83,18 @@ public abstract class BaseVectorStore extends Resource {
     public BaseVectorStore(ResourceDescriptor descriptor, ResourceContext resourceContext) {
         super(descriptor, resourceContext);
         this.embeddingModelName = descriptor.getArgument("embedding_model");
+    }
+
+    /** Returns the default collection used by this store, or null if it has no default. */
+    @Internal
+    public @Nullable String getDefaultCollection() {
+        return null;
+    }
+
+    /** Returns the embedding model resource name, or null for a store without a model. */
+    @Internal
+    public @Nullable String getEmbeddingModelName() {
+        return embeddingModelName;
     }
 
     /**

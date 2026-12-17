@@ -236,7 +236,7 @@ class BaseVectorStore(Resource, ABC):
 
     @override
     def open(self) -> None:
-        if self.embedding_model is not None:
+        if isinstance(self.embedding_model, str):
             self.embedding_model = cast(
                 "BaseEmbeddingModelSetup",
                 self.resource_context.get_resource(

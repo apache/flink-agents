@@ -19,6 +19,7 @@ package org.apache.flink.agents.integrations.vectorstores.pgvector;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.apache.flink.agents.api.annotation.Internal;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.vectorstores.BaseVectorStore;
@@ -363,6 +364,12 @@ public class PgVectorVectorStore extends BaseVectorStore
         this.closed = true;
         discardConnection();
         this.dataSource = null;
+    }
+
+    @Override
+    @Internal
+    public String getDefaultCollection() {
+        return defaultCollection;
     }
 
     /**

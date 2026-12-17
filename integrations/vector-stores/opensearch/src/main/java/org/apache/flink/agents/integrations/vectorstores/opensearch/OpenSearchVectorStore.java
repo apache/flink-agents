@@ -23,6 +23,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.apache.flink.agents.api.RetryExecutor;
+import org.apache.flink.agents.api.annotation.Internal;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.vectorstores.BaseVectorStore;
@@ -68,7 +69,7 @@ import java.util.UUID;
  * <p>Supported parameters:
  *
  * <ul>
- *   <li><b>embedding_model</b> (required): name of the embedding model resource
+ *   <li><b>embedding_model</b> (optional): resource name for embedding text
  *   <li><b>endpoint</b> (required): OpenSearch endpoint URL
  *   <li><b>index</b> (required): default index name
  *   <li><b>service_type</b> (optional): "serverless" (default) or "domain"
@@ -260,6 +261,12 @@ public class OpenSearchVectorStore extends BaseVectorStore
     }
 
     // ---- BaseVectorStore ----
+
+    @Override
+    @Internal
+    public @Nullable String getDefaultCollection() {
+        return index;
+    }
 
     @Override
     public Map<String, Object> getStoreKwargs() {
