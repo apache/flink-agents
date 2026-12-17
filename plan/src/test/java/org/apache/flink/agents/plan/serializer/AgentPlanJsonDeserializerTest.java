@@ -156,7 +156,7 @@ public class AgentPlanJsonDeserializerTest {
     public void testDeserializeToolWithInjectedArgs() throws Exception {
         ObjectMapper mapper = new ObjectMapper();
         FunctionTool originalTool =
-                new FunctionTool(
+                FunctionTool.fromSerialized(
                         new ToolMetadata("query_order", "Query order.", "{}"),
                         new JavaFunction(
                                 AgentPlanJsonDeserializerTest.class,
@@ -197,6 +197,8 @@ public class AgentPlanJsonDeserializerTest {
         FunctionTool deserializedTool =
                 (FunctionTool)
                         provider.provide(TestResourceContexts.fromGetResource((n, t) -> null));
+        assertEquals("query_order", deserializedTool.getName());
+        assertEquals("Query order.", deserializedTool.getDescription());
         assertEquals(
                 Map.of("tenant_id", ToolParameterInjection.fromSensoryMemory("request.tenant_id")),
                 deserializedTool.getInjectedArgs());

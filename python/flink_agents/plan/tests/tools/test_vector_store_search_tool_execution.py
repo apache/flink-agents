@@ -25,14 +25,14 @@ from pydantic import ValidationError
 
 from flink_agents.api.resource import ResourceType
 from flink_agents.api.resource_context import ResourceContext
-from flink_agents.api.tools.vector_store_search_tool import (
-    NO_RESULTS_MESSAGE,
-    VectorStoreSearchTool,
-)
 from flink_agents.api.vector_stores.vector_store import (
     BaseVectorStore,
     Document,
     VectorStoreQueryResult,
+)
+from flink_agents.plan.tools.vector_store_search_tool import (
+    NO_RESULTS_MESSAGE,
+    VectorStoreSearchTool,
 )
 
 
@@ -183,13 +183,13 @@ def test_metadata_exposes_only_query_argument() -> None:
 @pytest.mark.parametrize(
     ("kwargs", "message"),
     [
-        ({"description": "d", "vector_store": "kb"}, "requires name"),
-        ({"name": "n", "vector_store": "kb"}, "requires description"),
-        ({"vector_store": "kb"}, "requires name and description"),
+        ({"description": "d", "vector_store": "kb"}, "name"),
+        ({"name": "n", "vector_store": "kb"}, "description"),
+        ({"vector_store": "kb"}, "description"),
         ({"name": "n", "description": "d"}, "vector_store"),
         (
             {"name": "n", "description": "d", "vector_store": "kb", "max_results": 0},
-            "greater than 0",
+            "max_results",
         ),
     ],
 )
@@ -198,44 +198,11 @@ def test_rejects_invalid_arguments(kwargs: Dict[str, Any], message: str) -> None
         VectorStoreSearchTool(**kwargs)
 
 
-@pytest.mark.parametrize("conflicting", [{"name": "other"}, {"description": "other"}])
-def test_rejects_metadata_with_name_or_description(
-    conflicting: Dict[str, Any],
-) -> None:
-    tool, _, _ = _make_tool([])
-
-    with pytest.raises(ValidationError, match="not both"):
+def test_rejects_metadata_in_descriptor() -> None:
+    with pytest.raises(ValidationError, match="metadata"):
         VectorStoreSearchTool(
-            metadata=tool.metadata, vector_store="knowledge_base", **conflicting
+            name="search", description="Search docs", vector_store="kb", metadata={}
         )
-
-
-def test_validates_from_dumped_fields() -> None:
-    tool, _, _ = _make_tool([], max_results=5)
-    dumped = tool.model_dump()
-
-    restored = VectorStoreSearchTool.model_validate(dumped)
-
-    assert restored.metadata == tool.metadata
-    assert restored.vector_store == "knowledge_base"
-    assert restored.max_results == 5
-    assert "name" not in dumped
-
-
-def test_does_not_mutate_input_dict() -> None:
-    data = {"name": "n", "description": "d", "vector_store": "kb"}
-
-    VectorStoreSearchTool.model_validate(data)
-
-    assert data == {"name": "n", "description": "d", "vector_store": "kb"}
-
-
-def test_validates_existing_instance() -> None:
-    # Pydantic reuses an instance of the same class without running
-    # validators, so the non-dict branch of the validator is defensive.
-    tool, _, _ = _make_tool([])
-
-    assert VectorStoreSearchTool.model_validate(tool) is tool
 
 
 class _Custom:

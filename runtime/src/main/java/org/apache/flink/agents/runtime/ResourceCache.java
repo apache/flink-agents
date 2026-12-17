@@ -33,6 +33,7 @@ import org.apache.flink.agents.runtime.python.utils.PythonInterpreterManager;
 import org.apache.flink.agents.runtime.resource.ResourceContextImpl;
 import org.apache.flink.agents.runtime.subagent.SubagentExecutor;
 import org.apache.flink.util.ExceptionUtils;
+import org.apache.flink.util.TemporaryClassLoaderContext;
 
 import javax.annotation.Nullable;
 
@@ -66,6 +67,7 @@ public class ResourceCache implements AutoCloseable {
     private volatile PythonActionExecutor pythonActionExecutor;
     private final ResourceContextImpl resourceContext;
     private final ResourceCache parent;
+    private final ClassLoader userClassLoader;
 
     /**
      * Agent configuration that supplies the skill download/extraction limits. A sub-agent scope
@@ -81,10 +83,10 @@ public class ResourceCache implements AutoCloseable {
     @Nullable private final String scope;
 
     /**
-     * Construct a cache that resolves {@code classpath:} skill sources via {@code classLoader}.
-     * Production code passes the Flink user-code class loader (from {@code
-     * ActionExecutionOperator.getRuntimeContext().getUserCodeClassLoader()}); tests may call {@link
-     * #ResourceCache(Map)}.
+     * Construct a cache that initializes resources and resolves {@code classpath:} skill sources
+     * with {@code classLoader}. Production code passes the Flink user-code class loader (from
+     * {@code ActionExecutionOperator.getRuntimeContext().getUserCodeClassLoader()}); tests may call
+     * {@link #ResourceCache(Map)}.
      */
     public ResourceCache(
             Map<ResourceType, Map<String, ResourceProvider>> resourceProviders,
@@ -166,6 +168,7 @@ public class ResourceCache implements AutoCloseable {
             Supplier<PythonInterpreterManager> interpreterManagerSupplier,
             @Nullable ReadableConfiguration config) {
         this.parent = parent;
+        this.userClassLoader = classLoader;
         this.config =
                 config != null
                         ? config
@@ -337,29 +340,10 @@ public class ResourceCache implements AutoCloseable {
             }
             throw new IllegalArgumentException("Resource not found: " + name + " of type " + type);
         }
-        ResourceProvider provider = providers.get(name);
-
-        PythonResourceAdapter adapter = effectivePythonResourceAdapter();
-        if (adapter != null && provider instanceof PythonResourceProvider) {
-            ((PythonResourceProvider) provider).setPythonResourceAdapter(adapter);
-        }
-
-        Resource resource = provider.provide(resourceContext);
-
-        if (adapter != null && resource instanceof FunctionTool) {
-            ((FunctionTool) resource).setPythonResourceAdapter(adapter);
-        }
-
-        try {
-            resource.open();
-        } catch (Throwable openFailure) {
-            try {
-                resource.close();
-            } catch (Throwable closeFailure) {
-                openFailure.addSuppressed(closeFailure);
-            }
-            ExceptionUtils.rethrowException(openFailure);
-            throw new AssertionError("Unreachable after rethrowing resource open failure");
+        Resource resource;
+        try (TemporaryClassLoaderContext ignored =
+                TemporaryClassLoaderContext.of(userClassLoader)) {
+            resource = initializeResource(providers.get(name));
         }
         if (resource instanceof SubagentSetup) {
             SubagentSetup setup = (SubagentSetup) resource;
@@ -367,6 +351,29 @@ public class ResourceCache implements AutoCloseable {
         }
         cache.computeIfAbsent(type, k -> new ConcurrentHashMap<>()).put(name, resource);
         return resource;
+    }
+
+    private Resource initializeResource(ResourceProvider provider) throws Exception {
+        PythonResourceAdapter adapter = effectivePythonResourceAdapter();
+        if (adapter != null && provider instanceof PythonResourceProvider) {
+            ((PythonResourceProvider) provider).setPythonResourceAdapter(adapter);
+        }
+
+        Resource resource = provider.provide(resourceContext);
+        try {
+            if (adapter != null && resource instanceof FunctionTool) {
+                ((FunctionTool) resource).setPythonResourceAdapter(adapter);
+            }
+            resource.open();
+            return resource;
+        } catch (Throwable initializationFailure) {
+            try {
+                resource.close();
+            } catch (Throwable closeFailure) {
+                initializationFailure.addSuppressed(closeFailure);
+            }
+            throw initializationFailure;
+        }
     }
 
     /** Resolves execution state for a setup materialized in this scope or an ancestor. */

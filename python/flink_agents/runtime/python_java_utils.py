@@ -67,6 +67,7 @@ from flink_agents.plan.resource.java.conversions import (
     from_java_document as from_java_document,
 )
 from flink_agents.plan.resource.java.java_resource_wrapper import (
+    CallableJavaTool,
     JavaPrompt,
     JavaResourceContextWrapper,
     JavaTool,
@@ -195,21 +196,16 @@ def get_resource_context(j_resource_adapter: Any) -> JavaResourceContextWrapper:
     return JavaResourceContextWrapper(JavaResourceAdapterImpl(j_resource_adapter))
 
 
-def from_java_tool(j_tool: Any) -> JavaTool:
-    """Convert a Java tool object to a Python JavaTool instance.
-
-    Args:
-        j_tool: Java tool object
-
-    Returns:
-        JavaTool: Python wrapper for the Java tool with extracted metadata
-    """
+def from_java_tool(j_tool: Any, adapter: Any = None) -> JavaTool:
+    """Expose Java tool metadata and forward calls when a sync adapter is available."""
     name = j_tool.getName()
     metadata = ToolMetadata(
         name=name,
         description=j_tool.getDescription(),
         args_schema=json.loads(j_tool.getMetadata().getInputSchema()),
     )
+    if adapter is not None:
+        return CallableJavaTool(metadata=metadata, j_tool=j_tool, adapter=adapter)
     return JavaTool(metadata=metadata)
 
 

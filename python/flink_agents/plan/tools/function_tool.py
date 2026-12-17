@@ -18,7 +18,7 @@
 import json
 from typing import Any
 
-from pydantic import Field, PrivateAttr, model_validator
+from pydantic import Field, PrivateAttr, field_validator, model_validator
 from typing_extensions import override
 
 from flink_agents.api.tools.tool import Tool, ToolMetadata, ToolType
@@ -31,6 +31,10 @@ from flink_agents.api.tools.tool_parameter_injection import (
 from flink_agents.plan.function import (
     JavaFunction,
     PythonFunction,
+    read_function,
+)
+from flink_agents.plan.resource.java.java_resource_wrapper import (
+    read_java_tool_metadata,
 )
 from flink_agents.plan.tools.function_schema import FunctionSchema
 
@@ -38,16 +42,40 @@ from flink_agents.plan.tools.function_schema import FunctionSchema
 class FunctionTool(Tool):
     """Executable function tool.
 
-    ``metadata`` is filled eagerly as soon as the value is derivable —
-    during model validation for ``PythonFunction`` (from the callable's
-    docstring/signature), and inside :meth:`set_java_resource_adapter`
-    once the runtime injects the JVM bridge for ``JavaFunction``. Until
-    that injection the field stays ``None``.
+    Registered tools carry the resource name in their metadata. The JVM
+    supplies the description and schema for Java functions at first lookup.
     """
 
     func: PythonFunction | JavaFunction
+    resource_name: str | None = Field(default=None, exclude=True)
     injected_args: dict[str, InjectedArg] = Field(default_factory=dict)
     _schema: FunctionSchema | None = PrivateAttr(default=None)
+
+    @classmethod
+    def from_java(cls, data: dict[str, Any]) -> "FunctionTool":
+        """Restore a Java plan tool, deriving Python metadata from the callable."""
+        func = read_function(data["function"])
+        metadata = None
+        if isinstance(func, JavaFunction):
+            # Java writes placeholder metadata for Python functions.
+            metadata = read_java_tool_metadata(data["metadata"])
+        return cls(
+            resource_name=data["metadata"]["name"] if metadata is None else None,
+            func=func,
+            metadata=metadata,
+            injected_args=data.get("injected_args", {}),
+        )
+
+    @field_validator("func")
+    @classmethod
+    def _isolate_java_binding(
+        cls, func: PythonFunction | JavaFunction
+    ) -> PythonFunction | JavaFunction:
+        # Tools sharing one descriptor can hide different injected arguments.
+        if isinstance(func, JavaFunction):
+            func = func.model_copy()
+            func.set_java_resource_adapter(None)
+        return func
 
     @model_validator(mode="before")
     @classmethod
@@ -59,44 +87,59 @@ class FunctionTool(Tool):
 
     @model_validator(mode="after")
     def _bind_function(self) -> "FunctionTool":
+        name = self.resource_name
+        if name is None and self.metadata is not None:
+            name = self.metadata.name
         if isinstance(self.func, PythonFunction):
             callable_ = self.func.as_callable()
+            if name is None:
+                name = callable_.__name__
             self.injected_args = merge_injected_args(
                 getattr(callable_, "_injected_args", None),
                 self.injected_args,
-                tool_name=callable_.__qualname__,
+                tool_name=name,
             )
             validate_injected_arg_names(callable_, self.injected_args)
-            self._schema = FunctionSchema(callable_, list(self.injected_args))
-            derived = self._schema.metadata
+            self._schema = FunctionSchema(
+                callable_,
+                list(self.injected_args),
+                tool_name=name,
+                tool_description=self.metadata.description if self.metadata else None,
+            )
+            self.metadata = self._schema.metadata
+        elif self.resource_name is not None:
+            # A Python plan can name a Java function before the JVM supplies its schema.
             self.metadata = ToolMetadata(
-                name=self.metadata.name if self.metadata else derived.name,
-                description=self.metadata.description
-                if self.metadata
-                else derived.description,
-                args_schema=derived.args_schema,
+                name=self.resource_name, description="", args_schema={}
             )
         return self
 
     def set_java_resource_adapter(self, adapter: Any) -> None:
-        """Inject the JVM resource adapter and derive ``metadata``. Called
-        by the runtime resource cache when the tool is first materialised.
-        Java-declared injected args returned by the bridge are merged into this
-        tool so Python ``tool_call_action`` can inject them at execution time.
-        No-op when ``func`` is not a ``JavaFunction``.
-        """
+        """Bind the JVM adapter and resolve the signature once per tool instance."""
         if not isinstance(self.func, JavaFunction):
             return
+        if not self.func.is_bound:
+            self._resolve_java_metadata(adapter, self.func)
         self.func.set_java_resource_adapter(adapter)
-        metadata, annotated_args = _java_metadata(
-            adapter, self.func, list(self.injected_args)
+
+    def _resolve_java_metadata(self, adapter: Any, func: JavaFunction) -> None:
+        flat = adapter.getJavaToolMetadata(
+            func.qualname,
+            func.method_name,
+            func.parameter_types,
+            list(self.injected_args),
         )
+        name = self.metadata.name if self.metadata is not None else func.method_name
         self.injected_args = merge_injected_args(
-            annotated_args,
+            _parse_injected_args_json(flat.get("injectedArgs")),
             self.injected_args,
-            tool_name=metadata.name,
+            tool_name=name,
         )
-        self.metadata = metadata
+        self.metadata = ToolMetadata(
+            name=name,
+            description=flat.get("description", ""),
+            args_schema=json.loads(flat.get("inputSchema", "{}")),
+        )
 
     @classmethod
     @override
@@ -120,21 +163,6 @@ class FunctionTool(Tool):
                     positional.append(values.pop(name))
             return self.func(*positional, **values)
         return self.func(**kwargs)
-
-
-def _java_metadata(
-    adapter: Any, func: JavaFunction, injected_names: list[str]
-) -> tuple[ToolMetadata, dict[str, InjectedArg]]:
-    flat = adapter.getJavaToolMetadata(
-        func.qualname, func.method_name, func.parameter_types, injected_names
-    )
-    name = flat["name"]
-    metadata = ToolMetadata(
-        name=name,
-        description=flat.get("description", ""),
-        args_schema=json.loads(flat.get("inputSchema", "{}")),
-    )
-    return metadata, _parse_injected_args_json(flat.get("injectedArgs"))
 
 
 def _parse_injected_args_json(payload: str | None) -> dict[str, InjectedArg]:

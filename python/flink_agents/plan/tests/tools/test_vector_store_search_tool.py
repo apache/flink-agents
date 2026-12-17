@@ -20,9 +20,12 @@ import json
 from unittest.mock import MagicMock
 
 from flink_agents.api.agents.agent import Agent
-from flink_agents.api.resource import ResourceType
+from flink_agents.api.resource import (
+    ResourceDescriptor,
+    ResourceName,
+    ResourceType,
+)
 from flink_agents.api.resource_context import ResourceContext
-from flink_agents.api.tools.vector_store_search_tool import VectorStoreSearchTool
 from flink_agents.api.vector_stores.vector_store import (
     BaseVectorStore,
     Document,
@@ -31,6 +34,8 @@ from flink_agents.api.vector_stores.vector_store import (
 from flink_agents.plan.actions.tool_result_utils import to_tool_response
 from flink_agents.plan.agent_plan import AgentPlan
 from flink_agents.plan.configuration import AgentConfiguration
+from flink_agents.plan.resource_provider import PythonResourceProvider
+from flink_agents.plan.tools.vector_store_search_tool import VectorStoreSearchTool
 
 
 def _resource_context(documents: list[Document]) -> MagicMock:
@@ -46,7 +51,8 @@ def test_tool_survives_agent_plan_json_round_trip() -> None:
     agent.add_resource(
         name="search_docs",
         resource_type=ResourceType.TOOL,
-        instance=VectorStoreSearchTool(
+        instance=ResourceDescriptor(
+            clazz=ResourceName.Tool.VECTOR_STORE_SEARCH,
             name="search_docs",
             description="Search the docs.",
             vector_store="knowledge_base",
@@ -60,6 +66,14 @@ def test_tool_survives_agent_plan_json_round_trip() -> None:
     )
     ctx = _resource_context([Document(content="Checkpoints recover state.")])
     provider = restored_plan.resource_providers[ResourceType.TOOL]["search_docs"]
+    assert isinstance(provider, PythonResourceProvider)
+    assert provider.descriptor.target_clazz == ResourceName.Tool.VECTOR_STORE_SEARCH
+    assert provider.descriptor.arguments == {
+        "name": "search_docs",
+        "description": "Search the docs.",
+        "vector_store": "knowledge_base",
+        "max_results": 5,
+    }
     tool = provider.provide(ctx, AgentConfiguration())
     tool.open()
 

@@ -22,9 +22,13 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable, Dict, List
 
-from flink_agents.api.resource import Resource, ResourceType
+from flink_agents.api.resource import (
+    Resource,
+    ResourceDescriptor,
+    ResourceName,
+    ResourceType,
+)
 from flink_agents.api.resource_context import ResourceContext
-from flink_agents.api.tools.vector_store_search_tool import VectorStoreSearchTool
 from flink_agents.api.vector_stores.vector_store import (
     BaseVectorStore,
     Document,
@@ -32,7 +36,7 @@ from flink_agents.api.vector_stores.vector_store import (
     VectorStoreQueryResult,
 )
 from flink_agents.plan.configuration import AgentConfiguration
-from flink_agents.plan.resource_provider import ResourceProvider
+from flink_agents.plan.resource_provider import PythonResourceProvider, ResourceProvider
 from flink_agents.runtime.resource_cache import ResourceCache
 
 
@@ -98,14 +102,14 @@ def test_concurrent_first_calls_open_vector_store_once() -> None:
     cache = ResourceCache(
         {
             ResourceType.TOOL: {
-                "search_docs": _FactoryProvider(
+                "search_docs": PythonResourceProvider.get(
                     name="search_docs",
-                    type=ResourceType.TOOL,
-                    factory=lambda ctx: VectorStoreSearchTool(
+                    resource_type=ResourceType.TOOL,
+                    descriptor=ResourceDescriptor(
+                        clazz=ResourceName.Tool.VECTOR_STORE_SEARCH,
                         name="search_docs",
                         description="Search the docs.",
                         vector_store="knowledge_base",
-                        resource_context=ctx,
                     ),
                 )
             },

@@ -31,6 +31,7 @@ from flink_agents.api.decorators import skills, tool
 from flink_agents.api.resource import (
     JavaResourceDescriptor,
     ResourceDescriptor,
+    ResourceName,
     ResourceType,
 )
 from flink_agents.api.skills import Skills
@@ -64,7 +65,9 @@ def test_decorator_skills_are_merged_in_declaration_order() -> None:
 
 def test_skills_register_only_load_skill() -> None:
     plan = AgentPlan.from_agent(_SkillsAgent(), AgentConfiguration())
-    assert set(plan.resource_providers[ResourceType.TOOL]) == {"load_skill"}
+    tools = plan.resource_providers[ResourceType.TOOL]
+    assert set(tools) == {"load_skill"}
+    assert tools["load_skill"].descriptor.target_clazz == ResourceName.Tool.LOAD_SKILL
 
 
 @pytest.mark.parametrize("with_skills", [False, True])
@@ -82,9 +85,11 @@ def test_builtin_bash_requires_explicit_model_declaration(
         descriptor_class(clazz="unavailable.Model", tools=tools),
     )
     plan = AgentPlan.from_agent(agent, AgentConfiguration())
-    assert ("bash" in plan.resource_providers.get(ResourceType.TOOL, {})) == (
-        tools == ["bash"]
-    )
+    bash = plan.resource_providers.get(ResourceType.TOOL, {}).get("bash")
+    if tools == ["bash"]:
+        assert bash.descriptor.target_clazz == ResourceName.Tool.BASH
+    else:
+        assert bash is None
 
 
 class CustomBashAgent(Agent):

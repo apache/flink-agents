@@ -293,6 +293,11 @@ class JavaFunction(Function):
         }
         return data
 
+    @property
+    def is_bound(self) -> bool:
+        """Whether the runtime has bound this function to a JVM adapter."""
+        return self._j_resource_adapter is not None
+
     def set_java_resource_adapter(self, adapter: Any) -> None:
         """Inject the JVM adapter used to invoke this Java method."""
         self._j_resource_adapter = adapter
@@ -303,7 +308,7 @@ class JavaFunction(Function):
         Positional args route to ``invokeJavaAction`` (action dispatch);
         keyword args route to ``invokeJavaTool`` (LLM tool dispatch).
         """
-        if self._j_resource_adapter is None:
+        if not self.is_bound:
             msg = (
                 "JavaFunction requires the JVM resource adapter; not set "
                 "on this descriptor. The runtime injects it via "
@@ -342,6 +347,17 @@ class JavaFunction(Function):
                 f"expects {len(args)}."
             )
             raise TypeError(msg)
+
+
+def read_function(data: dict[str, Any]) -> JavaFunction | PythonFunction:
+    """Restore the language-tagged function shared by serialized plan resources."""
+    kind = data["func_type"]
+    if kind == "JavaFunction":
+        return JavaFunction.model_validate(data)
+    if kind == "PythonFunction":
+        return PythonFunction.model_validate(data)
+    msg = f"Unsupported function type: {kind}"
+    raise ValueError(msg)
 
 
 def _decode_java_tool_result(value: Any) -> Any:

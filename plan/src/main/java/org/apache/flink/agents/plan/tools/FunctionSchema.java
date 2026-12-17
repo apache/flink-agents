@@ -34,6 +34,8 @@ import org.apache.flink.agents.api.annotation.Tool;
 import org.apache.flink.agents.api.annotation.ToolParam;
 import org.apache.flink.agents.api.tools.ToolMetadata;
 
+import javax.annotation.Nullable;
+
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.Parameter;
@@ -57,7 +59,11 @@ public final class FunctionSchema {
     private final Schema validator;
     private final ToolMetadata metadata;
 
-    public FunctionSchema(Method method, Collection<String> injectedNames) {
+    FunctionSchema(
+            Method method,
+            Collection<String> injectedNames,
+            String toolName,
+            @Nullable String description) {
         if (!Modifier.isStatic(method.getModifiers())) {
             throw new IllegalArgumentException("Function tools require static methods");
         }
@@ -98,12 +104,11 @@ public final class FunctionSchema {
                         visibleRequired.add(name);
                     }
                 });
-        Tool annotation = method.getAnnotation(Tool.class);
-        metadata =
-                new ToolMetadata(
-                        method.getName(),
-                        annotation == null ? "" : annotation.description(),
-                        visibleSchema.toString());
+        if (description == null) {
+            Tool annotation = method.getAnnotation(Tool.class);
+            description = annotation == null ? "" : annotation.description();
+        }
+        metadata = new ToolMetadata(toolName, description, visibleSchema.toString());
     }
 
     public ToolMetadata getMetadata() {

@@ -234,7 +234,7 @@ public class ToolCallActionTest {
             }
             assertThat(name).isEqualTo("queryOrder");
             assertThat(type).isEqualTo(ResourceType.TOOL);
-            return new FunctionTool(
+            return FunctionTool.fromSerialized(
                     new ToolMetadata("queryOrder", "Query order.", "{}"),
                     new JavaFunction(
                             ToolCallActionTest.class,

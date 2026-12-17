@@ -23,6 +23,7 @@ import org.apache.flink.agents.api.agents.Agent;
 import org.apache.flink.agents.api.resource.PythonResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.skills.Skills;
+import org.apache.flink.agents.api.tools.FunctionTool;
 import org.apache.flink.agents.plan.AgentPlan;
 import org.apache.flink.agents.plan.PythonFunction;
 import org.apache.flink.agents.plan.actions.Action;
@@ -57,6 +58,19 @@ import static org.mockito.Mockito.verify;
 
 /** Contract tests for {@link PythonBridgeManager}. */
 class PythonBridgeManagerTest {
+
+    @Test
+    void javaDeclaredPythonToolAloneRequiresPython() throws Exception {
+        Agent agent = new Agent();
+        agent.addResource(
+                "lookup",
+                ResourceType.TOOL,
+                new FunctionTool(
+                        org.apache.flink.agents.api.function.PythonFunction.of("tools", "lookup")));
+        AgentPlan plan = new AgentPlan(agent);
+        assertThat(PythonBridgeManager.treeContainsPythonAction(plan)).isFalse();
+        assertThat(PythonBridgeManager.treeHasResourceRequiringPython(plan)).isTrue();
+    }
 
     @Test
     void packageSourcesRequirePythonEvenWithOnlyJavaProviders() throws Exception {
@@ -197,7 +211,7 @@ class PythonBridgeManagerTest {
         assertThat(PythonBridgeManager.planTree(root)).hasSize(3);
         assertThat(PythonBridgeManager.planTree(root).get(2).getActions()).containsKey("pyAction");
         // The root alone is Java-only; both Python signals live two layers down and must surface.
-        assertThat(PythonBridgeManager.treeContainsPythonResource(root)).isTrue();
+        assertThat(PythonBridgeManager.treeHasResourceRequiringPython(root)).isTrue();
         assertThat(PythonBridgeManager.treeContainsPythonAction(root)).isTrue();
     }
 

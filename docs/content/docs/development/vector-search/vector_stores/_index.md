@@ -463,19 +463,21 @@ public class MyAgent extends Agent {
 
 ### Use as a Tool
 
-`VectorStoreSearchTool` exposes a vector store as a tool, so the model decides when to search and what to search for. The model passes only a `query`.
+Register a vector search tool with a `ResourceDescriptor` that names an existing vector store.
+The model decides when to search and supplies only the `query`.
 
 {{< tabs "Vector Store Search Tool" >}}
 
 {{< tab "Python" >}}
 
 ```python
-from flink_agents.api.tools.vector_store_search_tool import VectorStoreSearchTool
+from flink_agents.api.resource import ResourceDescriptor, ResourceName, ResourceType
 
 agents_env.add_resource(
     "search_knowledge_base",
     ResourceType.TOOL,
-    VectorStoreSearchTool(
+    ResourceDescriptor(
+        clazz=ResourceName.Tool.VECTOR_STORE_SEARCH,
         name="search_knowledge_base",  # must match the resource name
         description="Search a knowledge base about Apache Flink.",
         vector_store="knowledge_base",  # name of a declared vector store
@@ -489,6 +491,7 @@ agents_env.add_resource(
 {{< tab "Java" >}}
 
 ```java
+import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.tools.VectorStoreSearchTool;
 
 agentsEnv.addResource(
@@ -502,7 +505,18 @@ agentsEnv.addResource(
                 .build());
 ```
 
-In an Agent class, you can also declare the tool as a field annotated with `@Tool`. The field name becomes the resource name, so it must match `.name(...)`.
+`VectorStoreSearchTool.builder().build()` returns a `ResourceDescriptor`.
+You can also declare it on an Agent using an `@Tool` field. The field name must match `.name(...)`.
+
+```java
+@Tool
+private final ResourceDescriptor searchDocs =
+        VectorStoreSearchTool.builder()
+                .name("searchDocs")
+                .description("Search the Flink documentation.")
+                .vectorStore("knowledge_base")
+                .build();
+```
 
 {{< /tab >}}
 
