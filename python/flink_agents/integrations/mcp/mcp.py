@@ -173,14 +173,6 @@ class MCPTool(Tool, ToolExecutionMetadataProvider):
             return {}
         return {ToolExecutionMetadataKeys.MCP_SERVER: self.mcp_server_name}
 
-    @override
-    def close(self) -> None:
-        if self.mcp_server is not None:
-            try:
-                self.mcp_server.close()
-            finally:
-                self.mcp_server = None
-
 
 class MCPPrompt(Prompt):
     """MCP prompt definition that extends the base Prompt class.
@@ -231,14 +223,6 @@ class MCPPrompt(Prompt):
         """
         arguments = self._check_arguments(**(variables or {}))
         return self.mcp_server.get_prompt(self.name, arguments)
-
-    @override
-    def close(self) -> None:
-        if self.mcp_server is not None:
-            try:
-                self.mcp_server.close()
-            finally:
-                self.mcp_server = None
 
 
 _AUTH_ADAPTER = TypeAdapter(AnyMCPAuth)
