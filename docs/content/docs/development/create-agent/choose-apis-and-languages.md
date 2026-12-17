@@ -127,6 +127,7 @@ where supported and install its dependencies.
 | [Anthropic]({{< ref "docs/development/calling-llms/chat-models/providers#anthropic" >}}) | ✅ | ✅ |
 | [Azure OpenAI]({{< ref "docs/development/calling-llms/chat-models/providers#azure-openai" >}}) | ✅ | ✅ |
 | [Gemini]({{< ref "docs/development/calling-llms/chat-models/providers#gemini" >}}) | ❌ | ✅ |
+| [LiteLLM Router]({{< ref "docs/development/calling-llms/chat-models/providers#litellm-router" >}}) | ✅ | ❌ |
 | [Ollama]({{< ref "docs/development/calling-llms/chat-models/providers#ollama" >}}) | ✅ | ✅ |
 | [OpenAI Chat Completions]({{< ref "docs/development/calling-llms/chat-models/providers#completions-api" >}}) | ✅ | ✅ |
 | [OpenAI Responses]({{< ref "docs/development/calling-llms/chat-models/providers#responses-api" >}}) | ❌ | ✅ |

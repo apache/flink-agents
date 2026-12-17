@@ -153,11 +153,11 @@ public final class ResourceName {
             public static final String DASHSCOPE_SETUP =
                     "flink_agents.integrations.chat_models.dashscope_chat_model.DashScopeChatModelSetup";
 
-            @Experimental(inProgress = true)
+            @Experimental(since = ApiVersions.V1_0_0)
             public static final String LITELLM_ROUTER_CONNECTION =
                     "flink_agents.integrations.chat_models.litellm.litellm_chat_model.LiteLLMRouterChatModelConnection";
 
-            @Experimental(inProgress = true)
+            @Experimental(since = ApiVersions.V1_0_0)
             public static final String LITELLM_ROUTER_SETUP =
                     "flink_agents.integrations.chat_models.litellm.litellm_chat_model.LiteLLMRouterChatModelSetup";
 
