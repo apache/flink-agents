@@ -22,7 +22,12 @@ from unittest.mock import Mock
 import pytest
 
 from flink_agents.api.prompts.prompt import LocalPrompt
-from flink_agents.api.resource import Resource, ResourceDescriptor, ResourceType
+from flink_agents.api.resource import (
+    JavaResourceDescriptor,
+    Resource,
+    ResourceDescriptor,
+    ResourceType,
+)
 from flink_agents.api.resource_context import ResourceContext
 from flink_agents.plan.configuration import AgentConfiguration
 from flink_agents.plan.resource_provider import (
@@ -34,6 +39,24 @@ from flink_agents.plan.resource_provider import (
 )
 
 current_dir = Path(__file__).parent
+
+
+def test_unsupported_java_tool_identifies_registration_and_missing_mapping() -> None:
+    descriptor = JavaResourceDescriptor(clazz="example.SearchTool")
+    with pytest.raises(ValueError) as declared:
+        JavaResourceProvider.get("lookup", descriptor, ResourceType.TOOL)
+
+    provider = JavaResourceProvider(
+        name="lookup", type=ResourceType.TOOL, descriptor=descriptor
+    )
+    with pytest.raises(NotImplementedError) as restored:
+        provider.provide(Mock(spec=ResourceContext), AgentConfiguration())
+
+    message = str(restored.value)
+    assert str(declared.value) == message
+    assert "Cannot load Java tool 'lookup' in Python" in message
+    assert "No built-in Python tool matches 'example.SearchTool'" in message
+    assert "FunctionTool" in message
 
 
 class ContextDependentPrompt(LocalPrompt):

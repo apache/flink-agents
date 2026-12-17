@@ -24,6 +24,7 @@ from pydantic import BaseModel, Field, model_validator
 from flink_agents.api.resource import (
     Resource,
     ResourceDescriptor,
+    ResourceName,
     ResourceType,
     SerializableResource,
     get_resource_class,
@@ -78,6 +79,16 @@ class SerializableResourceProvider(ResourceProvider, ABC):
     clazz: str
 
 
+# Resolve the placeholder locally, regardless of which language wrote the plan.
+_BUILT_IN_TOOLS = {
+    ResourceName.Tool.BASH: "flink_agents.plan.tools.bash.bash_tool.BashTool",
+    ResourceName.Tool.LOAD_SKILL: "flink_agents.runtime.skill.skill_tools.LoadSkillTool",
+    ResourceName.Tool.VECTOR_STORE_SEARCH: (
+        "flink_agents.plan.tools.vector_store_search_tool.VectorStoreSearchTool"
+    ),
+}
+
+
 class PythonResourceProvider(ResourceProvider):
     """Python Resource provider that carries resource meta to crate
      Resource object in runtime.
@@ -111,6 +122,12 @@ class PythonResourceProvider(ResourceProvider):
         if descriptor.language != "python":
             msg = "PythonResourceProvider requires a Python descriptor"
             raise ValueError(msg)
+        if (
+            resource_type is None
+            and descriptor.target_clazz in _BUILT_IN_TOOLS
+            and not descriptor.target_module
+        ):
+            resource_type = ResourceType.TOOL
         return PythonResourceProvider(
             name=name,
             type=resource_type or descriptor.clazz.resource_type(),
@@ -121,17 +138,39 @@ class PythonResourceProvider(ResourceProvider):
         self, resource_context: ResourceContext, config: AgentConfiguration
     ) -> Resource:
         """Create resource in runtime."""
-        cls = self.descriptor.clazz
+        if self.type == ResourceType.TOOL and not self.descriptor.target_module:
+            return _provide_builtin_tool(
+                self.name, self.descriptor, resource_context, config
+            )
+        return _instantiate(
+            self.descriptor.clazz, self.descriptor, resource_context, config
+        )
 
-        final_kwargs = {}
 
-        resource_class_config = config.get_config_data_by_prefix(cls.__name__)
+def _provide_builtin_tool(
+    name: str,
+    descriptor: ResourceDescriptor,
+    resource_context: ResourceContext,
+    config: AgentConfiguration,
+) -> Resource:
+    implementation = _BUILT_IN_TOOLS.get(descriptor.target_clazz)
+    if implementation is None:
+        raise NotImplementedError(_unsupported_java_tool(name, descriptor.target_clazz))
+    module, clazz = implementation.rsplit(".", 1)
+    return _instantiate(
+        get_resource_class(module, clazz), descriptor, resource_context, config
+    )
 
-        final_kwargs.update(resource_class_config)
-        final_kwargs.update(self.descriptor.arguments)
 
-        resource = cls(**final_kwargs, resource_context=resource_context)
-        return resource
+def _instantiate(
+    cls: type[Resource],
+    descriptor: ResourceDescriptor,
+    resource_context: ResourceContext,
+    config: AgentConfiguration,
+) -> Resource:
+    kwargs = dict(config.get_config_data_by_prefix(cls.__name__))
+    kwargs.update(descriptor.arguments)
+    return cls(**kwargs, resource_context=resource_context)
 
 
 class PythonSerializableResourceProvider(SerializableResourceProvider):
@@ -204,7 +243,10 @@ class JavaResourceProvider(ResourceProvider):
         if descriptor.language != "java":
             msg = "JavaResourceProvider requires a Java descriptor"
             raise ValueError(msg)
-        if (
+        if resource_type == ResourceType.TOOL:
+            if descriptor.target_clazz not in _BUILT_IN_TOOLS:
+                raise ValueError(_unsupported_java_tool(name, descriptor.target_clazz))
+        elif (
             resource_type not in JAVA_RESOURCE_MAPPING
             and resource_type != ResourceType.AGENT
         ):
@@ -218,6 +260,10 @@ class JavaResourceProvider(ResourceProvider):
         self, resource_context: ResourceContext, config: AgentConfiguration
     ) -> Resource:
         """Create resource in runtime."""
+        if self.type == ResourceType.TOOL:
+            return _provide_builtin_tool(
+                self.name, self.descriptor, resource_context, config
+            )
         if not self._j_resource_adapter:
             err_msg = "java resource adapter is not set"
             raise RuntimeError(err_msg)
@@ -245,6 +291,13 @@ class JavaResourceProvider(ResourceProvider):
     def set_java_resource_adapter(self, j_resource_adapter: Any) -> None:
         """Set java resource adapter for java resource initialization."""
         self._j_resource_adapter = j_resource_adapter
+
+
+def _unsupported_java_tool(name: str, java_class: str) -> str:
+    return (
+        f"Cannot load Java tool '{name}' in Python. No built-in Python tool matches"
+        f" '{java_class}'. For custom logic, register a FunctionTool."
+    )
 
 
 # TODO: implementation

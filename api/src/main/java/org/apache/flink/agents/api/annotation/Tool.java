@@ -26,9 +26,9 @@ import java.lang.annotation.Target;
 /**
  * Annotation to mark a field or method as a tool resource that should be managed by the agent plan.
  *
- * <p>Fields annotated with @Tool will be scanned during agent plan creation and corresponding
- * resource providers will be created to manage the tool instances. Methods annotated with @Tool
- * must be static and will be wrapped as FunctionTool resources.
+ * <p>An annotated field can hold a tool descriptor or a serializable tool instance. Its field name
+ * becomes the resource name. Annotated methods must be static and are wrapped as FunctionTool
+ * resources.
  */
 @Target({ElementType.FIELD, ElementType.METHOD})
 @Retention(RetentionPolicy.RUNTIME)

@@ -20,12 +20,18 @@
 import base64
 import datetime
 import math
-from typing import Any, Dict, List
+from typing import Any, ClassVar, Dict, List
 
-from pydantic import BaseModel, Field, PrivateAttr, model_validator
+from pydantic import BaseModel, Field, PrivateAttr
 from typing_extensions import override
 
-from flink_agents.api.resource import ResourceType
+from flink_agents.api.api_versions import V1_0_0
+from flink_agents.api.configuration import NumericRange
+from flink_agents.api.resource import ResourceName, ResourceType
+from flink_agents.api.resource_configuration import ResourceConfiguration
+from flink_agents.api.resource_context import ResourceContext
+from flink_agents.api.resource_option import ResourceOption
+from flink_agents.api.stability import experimental
 from flink_agents.api.tools.tool import Tool, ToolMetadata, ToolType
 from flink_agents.api.vector_stores.vector_store import (
     BaseVectorStore,
@@ -44,67 +50,58 @@ class VectorStoreSearchArgs(BaseModel):
     )
 
 
+@experimental(since=V1_0_0)
+class VectorStoreSearchToolConfiguration(ResourceConfiguration):
+    """Initialization parameters for the vector search tool."""
+
+    RESOURCE_NAME: ClassVar[str] = ResourceName.Tool.VECTOR_STORE_SEARCH
+    NAME: ClassVar[ResourceOption[str]] = ResourceOption(
+        "name", str, required=True, description="Tool name shown to the model."
+    )
+    DESCRIPTION: ClassVar[ResourceOption[str]] = ResourceOption(
+        "description",
+        str,
+        required=True,
+        description="Tool description shown to the model.",
+    )
+    VECTOR_STORE: ClassVar[ResourceOption[str]] = ResourceOption(
+        "vector_store",
+        str,
+        required=True,
+        description="Name of the vector store resource.",
+    )
+    MAX_RESULTS: ClassVar[ResourceOption[int]] = ResourceOption(
+        "max_results",
+        int,
+        default=3,
+        constraint=NumericRange.greater_than(0),
+        description="Maximum number of documents per search.",
+    )
+
+
 class VectorStoreSearchTool(Tool):
-    """Search a vector store declared in the same agent.
-
-    The model passes only ``query``. The tool returns a list of
-    ``{"content": ..., "metadata": ...}`` entries, with metadata converted to
-    JSON-compatible values, or ``"No relevant documents found."``. Errors from
-    the vector store are raised, not returned.
-
-    Register the tool under the same name as its ``name`` argument::
-
-        agents_env.add_resource(
-            "search_flink_docs",
-            ResourceType.TOOL,
-            VectorStoreSearchTool(
-                name="search_flink_docs",
-                description="Search the Flink documentation.",
-                vector_store="knowledge_base",
-                max_results=3,
-            ),
-        )
-
-    Attributes:
-    ----------
-    vector_store : str
-        Name of the vector store resource to search.
-    max_results : int
-        Maximum number of documents returned per call. Must be positive.
-    """
+    """Search a vector store resolved once in the current agent scope."""
 
     vector_store: str
-    max_results: int = Field(default=3, gt=0)
+    max_results: int
     _resolved_store: BaseVectorStore | None = PrivateAttr(default=None)
 
-    @model_validator(mode="before")
-    @classmethod
-    def _build_metadata(cls, data: Any) -> Any:
-        """Build the tool metadata from ``name`` and ``description``.
-
-        A serialized tool already carries ``metadata`` and is passed through.
-        """
-        if not isinstance(data, dict):
-            return data
-        if "metadata" in data:
-            if "name" in data or "description" in data:
-                msg = (
-                    "VectorStoreSearchTool accepts either 'metadata' or "
-                    "'name' and 'description', not both."
-                )
-                raise ValueError(msg)
-            return data
-        missing = [field for field in ("name", "description") if field not in data]
-        if missing:
-            msg = f"VectorStoreSearchTool requires {' and '.join(missing)}."
-            raise ValueError(msg)
-        data = dict(data)
-        data["metadata"] = ToolMetadata(
-            name=data.pop("name"),
-            description=data.pop("description"),
-            args_schema=VectorStoreSearchArgs,
+    def __init__(
+        self, *, resource_context: ResourceContext | None = None, **kwargs: Any
+    ) -> None:
+        """Build the model-facing schema from the descriptor's tool settings."""
+        options = VectorStoreSearchToolConfiguration
+        config = options.from_arguments(kwargs)
+        super().__init__(
+            metadata=ToolMetadata(
+                name=config.get(options.NAME),
+                description=config.get(options.DESCRIPTION),
+                args_schema=VectorStoreSearchArgs,
+            ),
+            vector_store=config.get(options.VECTOR_STORE),
+            max_results=config.get(options.MAX_RESULTS),
+            resource_context=resource_context,
         )
-        return data
 
     @classmethod
     @override

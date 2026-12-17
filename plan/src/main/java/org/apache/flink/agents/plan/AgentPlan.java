@@ -45,8 +45,8 @@ import org.apache.flink.agents.api.chat.model.routing.RoutingStrategyType;
 import org.apache.flink.agents.api.chat.model.routing.Strategies;
 import org.apache.flink.agents.api.function.JavaFunctionUtils;
 import org.apache.flink.agents.api.resource.PythonResourceDescriptor;
-import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
+import org.apache.flink.agents.api.resource.ResourceName;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.resource.SerializableResource;
 import org.apache.flink.agents.api.skills.SkillSourceSpec;
@@ -70,7 +70,6 @@ import org.apache.flink.agents.plan.subagent.InternalSubagentCompilationHelper;
 import org.apache.flink.agents.plan.subagent.InternalSubagentPlans;
 import org.apache.flink.agents.plan.subagent.SubagentConstants;
 import org.apache.flink.agents.plan.tools.FunctionTool;
-import org.apache.flink.agents.plan.tools.bash.BashTool;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -480,13 +479,7 @@ public class AgentPlan implements Serializable {
                 String resourceName = field.getName();
 
                 try {
-                    Object fieldValue = field.get(agent);
-                    if (fieldValue instanceof Resource) {
-                        Resource resource = (Resource) fieldValue;
-                        ResourceProvider provider =
-                                createResourceProvider(resourceName, TOOL, resource, agentClass);
-                        addResourceProvider(provider);
-                    }
+                    registerTool(resourceName, field.get(agent));
                 } catch (IllegalAccessException e) {
                     throw new Exception(errMsg, e);
                 }
@@ -588,21 +581,7 @@ public class AgentPlan implements Serializable {
                 }
             } else if (type == TOOL) {
                 for (Map.Entry<String, Object> kv : entry.getValue().entrySet()) {
-                    String resourceName = kv.getKey();
-                    Object value = kv.getValue();
-                    if (value instanceof org.apache.flink.agents.api.tools.FunctionTool) {
-                        registerApiFunctionTool(
-                                resourceName,
-                                (org.apache.flink.agents.api.tools.FunctionTool) value);
-                    } else if (value instanceof SerializableResource) {
-                        // Plan-layer tools added directly (MCP-generated, etc.) — pass through.
-                        addResourceProvider(
-                                JavaSerializableResourceProvider.createResourceProvider(
-                                        resourceName, TOOL, (SerializableResource) value));
-                    } else {
-                        throw new IllegalStateException(
-                                "Unsupported tool resource '" + resourceName + "': " + value);
-                    }
+                    registerTool(kv.getKey(), kv.getValue());
                 }
             } else if (type == ResourceType.SKILLS) {
                 for (Map.Entry<String, Object> kv : entry.getValue().entrySet()) {
@@ -670,16 +649,13 @@ public class AgentPlan implements Serializable {
                     new JavaResourceProvider(
                             Skills.BASH_TOOL,
                             TOOL,
-                            new ResourceDescriptor(BashTool.class.getName(), new HashMap<>())));
+                            new ResourceDescriptor(ResourceName.Tool.BASH, Map.of())));
         }
     }
 
     /**
      * Mirror of Python {@code _add_skills}: register the merged Skills config under {@link
      * Skills#SKILLS_CONFIG} plus the built-in {@code load_skill} tool.
-     *
-     * <p>{@code LoadSkillTool} lives in the runtime module and is referenced by FQN string to avoid
-     * a reverse dependency.
      */
     private void addSkills(Map<String, Skills> skillsObjects) throws Exception {
         if (skillsObjects.isEmpty()) {
@@ -690,9 +666,7 @@ public class AgentPlan implements Serializable {
                 new JavaResourceProvider(
                         Skills.LOAD_SKILL_TOOL,
                         ResourceType.TOOL,
-                        new ResourceDescriptor(
-                                "org.apache.flink.agents.runtime.skill.LoadSkillTool",
-                                new HashMap<>())));
+                        new ResourceDescriptor(ResourceName.Tool.LOAD_SKILL, Map.of())));
 
         // Merge sources in insertion order: @Skills methods (sorted by name) →
         // environment resources → agent resources. Later sources win on duplicate
@@ -707,21 +681,19 @@ public class AgentPlan implements Serializable {
                         Skills.SKILLS_CONFIG, ResourceType.SKILLS, merged));
     }
 
-    /**
-     * Creates an appropriate ResourceProvider based on the resource type and whether it's
-     * serializable.
-     */
-    private ResourceProvider createResourceProvider(
-            String name, ResourceType type, Resource resource, Class<?> agentClass)
-            throws Exception {
-        if (resource instanceof SerializableResource) {
-            // For serializable resources, use JavaSerializableResourceProvider
-            SerializableResource serializableResource = (SerializableResource) resource;
-            return JavaSerializableResourceProvider.createResourceProvider(
-                    name, type, serializableResource);
+    /** Register tool declarations from annotated fields and programmatic registrations. */
+    private void registerTool(String name, Object value) throws Exception {
+        if (value instanceof ResourceDescriptor) {
+            addResourceProvider(
+                    createDescriptorResourceProvider(name, TOOL, (ResourceDescriptor) value));
+        } else if (value instanceof org.apache.flink.agents.api.tools.FunctionTool) {
+            registerApiFunctionTool(name, (org.apache.flink.agents.api.tools.FunctionTool) value);
+        } else if (value instanceof SerializableResource) {
+            addResourceProvider(
+                    JavaSerializableResourceProvider.createResourceProvider(
+                            name, TOOL, (SerializableResource) value));
         } else {
-            throw new UnsupportedOperationException(
-                    "Only support declared SerializableResource as field of Agent.");
+            throw new IllegalStateException("Unsupported tool resource '" + name + "': " + value);
         }
     }
 

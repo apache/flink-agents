@@ -110,6 +110,9 @@ public class PythonResourceProvider extends ResourceProvider {
 
     @Override
     public Resource provide(ResourceContext resourceContext) throws Exception {
+        if (getType() == ResourceType.TOOL) {
+            return JavaResourceProvider.provideBuiltInTool(getName(), descriptor, resourceContext);
+        }
         checkState(pythonResourceAdapter != null, "PythonResourceAdapter is not set");
 
         WrapperFactory factory = WrapperFactories.BY_TYPE.get(getType());

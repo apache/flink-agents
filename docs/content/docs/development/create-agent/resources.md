@@ -105,8 +105,9 @@ In Java, `@ChatModelSetup`, `@VectorStore`, and `@Prompt` apply only to public
 static, zero-argument methods. Chat model setups and vector stores return a
 `ResourceDescriptor`; prompts return a `Prompt` instance. To migrate a field
 declaration, move its annotation to a static method that returns the appropriate
-value, keeping the method name equal to the desired Resource name. `@Tool` also
-supports fields containing serializable tool instances.
+value, keeping the method name equal to the desired Resource name. A Java
+`@Tool` field can hold a serializable tool instance or a `ResourceDescriptor`,
+as in the [vector search example]({{< ref "docs/development/vector-search/vector_stores#use-as-a-tool" >}}).
 
 {{< tabs "Resource Declaration API" >}}
 {{< tab "Python" >}}
