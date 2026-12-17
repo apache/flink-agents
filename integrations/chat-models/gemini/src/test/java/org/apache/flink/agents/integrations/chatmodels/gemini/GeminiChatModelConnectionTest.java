@@ -30,6 +30,7 @@ import com.google.genai.types.Content;
 import com.google.genai.types.FunctionCall;
 import com.google.genai.types.FunctionDeclaration;
 import com.google.genai.types.GenerateContentConfig;
+import com.google.genai.types.HttpOptions;
 import com.google.genai.types.Part;
 import com.sun.net.httpserver.HttpServer;
 import org.apache.flink.agents.api.chat.messages.ChatMessage;
@@ -51,6 +52,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 
 import java.net.InetSocketAddress;
@@ -337,26 +339,97 @@ class GeminiChatModelConnectionTest {
     }
 
     @Test
+    void customVertexEndpointRequiresExplicitProjectAndLocation() {
+        for (Map<String, Object> supplied :
+                List.<Map<String, Object>>of(
+                        Map.of(),
+                        Map.of("project", "test-project"),
+                        Map.of("location", "us-central1"))) {
+            Map<String, Object> arguments = new HashMap<>(supplied);
+            arguments.put("vertex_ai", true);
+            arguments.put("base_url", "http://127.0.0.1");
+            ResourceDescriptor descriptor =
+                    new ResourceDescriptor(GeminiChatModelConnection.class.getName(), arguments);
+            assertThatThrownBy(() -> new GeminiChatModelConnection(descriptor, NOOP))
+                    .as("Vertex options %s", supplied)
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("project")
+                    .hasMessageContaining("location")
+                    .hasMessageContaining("base_url");
+        }
+    }
+
+    @Test
+    void defaultVertexEndpointLeavesProjectAndLocationToTheSdk() {
+        GeminiConnectionConfiguration config =
+                GeminiConnectionConfiguration.fromArguments(Map.of("vertex_ai", true));
+        assertThat(config.get(GeminiConnectionConfiguration.PROJECT)).isNull();
+        assertThat(config.get(GeminiConnectionConfiguration.LOCATION)).isNull();
+    }
+
+    @Test
     void vertexOptionsReachTheSdkWithoutResolvingCredentials() {
-        ResourceDescriptor descriptor =
-                new ResourceDescriptor(
-                        GeminiChatModelConnection.class.getName(),
+        Client.Builder builder =
+                sdkBuilder(
                         Map.of(
-                                "vertex_ai",
-                                true,
-                                "project",
-                                "test-project",
-                                "location",
-                                "us-central1"));
+                                "vertex_ai", true,
+                                "project", "test-project",
+                                "location", "us-central1",
+                                "base_url", "http://127.0.0.1"));
+        verify(builder).vertexAI(true);
+        verify(builder).project("test-project");
+        verify(builder).location("us-central1");
+        HttpOptions options = httpOptions(builder);
+        assertThat(options.baseUrl()).hasValue("http://127.0.0.1");
+        assertThat(options.retryOptions()).isEmpty();
+    }
+
+    @Test
+    void zeroRetriesAloneLimitsTheSdkToOneAttempt() {
+        Client.Builder builder = sdkBuilder(Map.of("api_key", "test-key", "max_retries", 0));
+        assertThat(httpOptions(builder).retryOptions().orElseThrow().attempts()).hasValue(1);
+    }
+
+    @Test
+    void sdkAttemptsIncludeTheFirstRequestAndPreserveOtherHttpOptions() {
+        Client.Builder builder =
+                sdkBuilder(
+                        Map.of("base_url", "http://127.0.0.1", "timeout", 1500, "max_retries", 2));
+        HttpOptions options = httpOptions(builder);
+        assertThat(options.baseUrl()).hasValue("http://127.0.0.1");
+        assertThat(options.timeout()).hasValue(1500);
+        assertThat(options.retryOptions().orElseThrow().attempts()).hasValue(3);
+    }
+
+    @Test
+    void rejectsInvalidRetryCountsBeforeAddingTheFirstAttempt() {
+        for (Object retries : List.of(-1, 1.5, Integer.MAX_VALUE)) {
+            assertThatThrownBy(
+                            () ->
+                                    GeminiConnectionConfiguration.fromArguments(
+                                            Map.of("api_key", "test-key", "max_retries", retries)))
+                    .as("max_retries %s", retries)
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("max_retries");
+        }
+    }
+
+    private static Client.Builder sdkBuilder(Map<String, Object> arguments) {
         Client.Builder builder = mock(Client.Builder.class, RETURNS_SELF);
         try (MockedStatic<Client> client = mockStatic(Client.class)) {
             client.when(Client::builder).thenReturn(builder);
-            new GeminiChatModelConnection(descriptor, NOOP);
-            verify(builder).vertexAI(true);
-            verify(builder).project("test-project");
-            verify(builder).location("us-central1");
+            new GeminiChatModelConnection(
+                    new ResourceDescriptor(GeminiChatModelConnection.class.getName(), arguments),
+                    NOOP);
             verify(builder).build();
+            return builder;
         }
+    }
+
+    private static HttpOptions httpOptions(Client.Builder builder) {
+        ArgumentCaptor<HttpOptions> options = ArgumentCaptor.forClass(HttpOptions.class);
+        verify(builder).httpOptions(options.capture());
+        return options.getValue();
     }
 
     @Test

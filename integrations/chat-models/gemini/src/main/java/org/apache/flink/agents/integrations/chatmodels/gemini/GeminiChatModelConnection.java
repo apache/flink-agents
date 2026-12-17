@@ -26,6 +26,7 @@ import com.google.genai.types.GenerateContentConfig;
 import com.google.genai.types.GenerateContentResponse;
 import com.google.genai.types.GenerateContentResponseUsageMetadata;
 import com.google.genai.types.HttpOptions;
+import com.google.genai.types.HttpRetryOptions;
 import org.apache.flink.agents.api.chat.messages.ChatMessage;
 import org.apache.flink.agents.api.chat.messages.ChatResult;
 import org.apache.flink.agents.api.chat.messages.MessageRole;
@@ -51,6 +52,7 @@ import java.util.stream.Collectors;
 import static org.apache.flink.agents.integrations.chatmodels.gemini.GeminiConnectionConfiguration.API_KEY;
 import static org.apache.flink.agents.integrations.chatmodels.gemini.GeminiConnectionConfiguration.BASE_URL;
 import static org.apache.flink.agents.integrations.chatmodels.gemini.GeminiConnectionConfiguration.LOCATION;
+import static org.apache.flink.agents.integrations.chatmodels.gemini.GeminiConnectionConfiguration.MAX_RETRIES;
 import static org.apache.flink.agents.integrations.chatmodels.gemini.GeminiConnectionConfiguration.PROJECT;
 import static org.apache.flink.agents.integrations.chatmodels.gemini.GeminiConnectionConfiguration.TIMEOUT;
 import static org.apache.flink.agents.integrations.chatmodels.gemini.GeminiConnectionConfiguration.VERTEX_AI;
@@ -138,13 +140,18 @@ public class GeminiChatModelConnection extends BaseChatModelConnection {
 
         String baseUrl = config.get(BASE_URL);
         Integer timeout = config.get(TIMEOUT);
-        if (baseUrl != null || timeout != null) {
+        Integer maxRetries = config.get(MAX_RETRIES);
+        if (baseUrl != null || timeout != null || maxRetries != null) {
             HttpOptions.Builder options = HttpOptions.builder();
             if (baseUrl != null) {
                 options.baseUrl(baseUrl);
             }
             if (timeout != null) {
                 options.timeout(timeout);
+            }
+            if (maxRetries != null) {
+                // The SDK counts the initial request as an attempt.
+                options.retryOptions(HttpRetryOptions.builder().attempts(maxRetries + 1));
             }
             builder.httpOptions(options.build());
         }

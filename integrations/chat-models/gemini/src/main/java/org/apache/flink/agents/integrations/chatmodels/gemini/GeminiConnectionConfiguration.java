@@ -56,6 +56,14 @@ public final class GeminiConnectionConfiguration extends ResourceConfiguration {
                     .build();
 
     @Experimental(since = ApiVersions.V1_0_0)
+    public static final ResourceOption<Integer> MAX_RETRIES =
+            ResourceOption.builder("max_retries", Integer.class)
+                    .constraint(NumericRange.closedOpen(0, Integer.MAX_VALUE))
+                    .description(
+                            "Maximum SDK retries after the first attempt. Zero disables retries. Omit for the SDK default.")
+                    .build();
+
+    @Experimental(since = ApiVersions.V1_0_0)
     public static final ResourceOption<Boolean> VERTEX_AI =
             ResourceOption.builder("vertex_ai", Boolean.class)
                     .defaultValue(false)
@@ -65,13 +73,13 @@ public final class GeminiConnectionConfiguration extends ResourceConfiguration {
     @Experimental(since = ApiVersions.V1_0_0)
     public static final ResourceOption<String> PROJECT =
             ResourceOption.builder("project", String.class)
-                    .description("Vertex AI project ID. Omit to let the SDK resolve it.")
+                    .description("Vertex AI project ID. Required with a custom base_url.")
                     .build();
 
     @Experimental(since = ApiVersions.V1_0_0)
     public static final ResourceOption<String> LOCATION =
             ResourceOption.builder("location", String.class)
-                    .description("Vertex AI location. Omit to let the SDK resolve it.")
+                    .description("Vertex AI location. Required with a custom base_url.")
                     .build();
 
     private GeminiConnectionConfiguration(Map<String, Object> arguments) {
@@ -80,6 +88,11 @@ public final class GeminiConnectionConfiguration extends ResourceConfiguration {
             if (get(API_KEY) != null) {
                 throw new IllegalArgumentException(
                         "api_key is only supported for the Gemini Developer API.");
+            }
+            // With a custom endpoint the SDK discards both values unless both are explicit.
+            if (get(BASE_URL) != null && (get(PROJECT) == null || get(LOCATION) == null)) {
+                throw new IllegalArgumentException(
+                        "Set both project and location explicitly when vertex_ai=true and base_url is set.");
             }
         } else {
             if (get(PROJECT) != null || get(LOCATION) != null) {

@@ -748,11 +748,17 @@ The Gemini integration currently has a Java implementation only. To use Gemini f
 | `api_key` | String | None | Developer API only. Required unless a proxy at `base_url` supplies the key. |
 | `base_url` | String | SDK endpoint | Custom endpoint for the selected backend |
 | `timeout` | int | SDK default | Non-negative integer milliseconds. Use numeric `0` to disable the timeout. |
+| `max_retries` | int | SDK default (currently 5 total attempts) | Maximum SDK retries after the initial request (experimental). Accepts `0` through `2147483646`. Set `0` to disable SDK retries. |
 | `vertex_ai` | boolean | `false` | Select Vertex AI (experimental). This setting takes precedence over SDK backend environment variables. |
 | `project` | String | SDK default | Vertex AI project ID (experimental) |
 | `location` | String | SDK default | Vertex AI location (experimental) |
 
 Use `project` and `location` only with `vertex_ai=true`. Omit `api_key` for Vertex AI and configure Google Cloud credentials. String options must be non-blank when supplied.
+
+With the default Vertex AI endpoint, the SDK can resolve `project` and `location` from the environment.
+If you set both `vertex_ai=true` and `base_url`, you must supply `project` and `location` explicitly, even when the environment defines them.
+
+`max_retries` applies to each SDK call. The built-in Chat action can retry the entire call separately through [`model.max-retries`]({{< ref "docs/operations/configuration#model-calls-tools-and-retries" >}}).
 
 {{< /tab >}}
 
