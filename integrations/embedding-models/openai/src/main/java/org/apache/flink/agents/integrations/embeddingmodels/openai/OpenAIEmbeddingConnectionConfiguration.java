@@ -1,0 +1,112 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package org.apache.flink.agents.integrations.embeddingmodels.openai;
+
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Stable;
+import org.apache.flink.agents.api.configuration.NumericRange;
+import org.apache.flink.agents.api.configuration.ResourceConfiguration;
+import org.apache.flink.agents.api.configuration.ResourceOption;
+import org.apache.flink.agents.api.resource.ResourceName;
+import org.apache.flink.agents.api.utils.StringValidationUtils;
+
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Initialization parameters for {@link OpenAIEmbeddingModelConnection}.
+ *
+ * <p>{@code timeout} accepts a {@link Duration}, a duration string such as {@code "30 s"} or {@code
+ * "PT30S"}, or an integer number of milliseconds; it must be between 0 and {@code
+ * Integer.MAX_VALUE} milliseconds, and 0 disables timeouts.
+ */
+@Stable(since = ApiVersions.V1_0_0)
+public final class OpenAIEmbeddingConnectionConfiguration extends ResourceConfiguration {
+    public static final String RESOURCE_NAME = ResourceName.EmbeddingModel.OPENAI_CONNECTION;
+
+    /** Largest accepted timeout, the largest whole-millisecond timeout the OpenAI SDK accepts. */
+    static final Duration MAX_TIMEOUT = Duration.ofMillis(Integer.MAX_VALUE);
+
+    public static final ResourceOption<String> API_KEY =
+            ResourceOption.builder("api_key", String.class)
+                    .required()
+                    .description(
+                            "OpenAI API key; must be non-blank. For an OpenAI-compatible server"
+                                    + " without authentication, pass a placeholder such as"
+                                    + " \"unused\".")
+                    .build();
+
+    public static final ResourceOption<String> BASE_URL =
+            ResourceOption.builder("base_url", String.class)
+                    .defaultValue("https://api.openai.com/v1")
+                    .description(
+                            "http or https base URL of the OpenAI API or of an OpenAI-compatible"
+                                    + " server.")
+                    .build();
+
+    public static final ResourceOption<Duration> TIMEOUT =
+            ResourceOption.builder("timeout", Duration.class)
+                    .defaultValue(Duration.ofSeconds(30))
+                    .description(
+                            "Timeout for each request attempt, from 0 to 2147483.647 seconds; 0"
+                                    + " disables timeouts.")
+                    .build();
+
+    public static final ResourceOption<Integer> MAX_RETRIES =
+            ResourceOption.builder("max_retries", Integer.class)
+                    .defaultValue(3)
+                    .constraint(NumericRange.atLeast(0))
+                    .description("Retries the OpenAI SDK makes after a failed request attempt.")
+                    .build();
+
+    public static final ResourceOption<String> ORGANIZATION =
+            ResourceOption.builder("organization", String.class)
+                    .description("OpenAI organization ID sent with each request.")
+                    .build();
+
+    public static final ResourceOption<String> PROJECT =
+            ResourceOption.builder("project", String.class)
+                    .description("OpenAI project ID sent with each request.")
+                    .build();
+
+    private OpenAIEmbeddingConnectionConfiguration(Map<String, Object> arguments) {
+        super(arguments);
+        Duration timeout = get(TIMEOUT);
+        if (timeout.isNegative() || timeout.compareTo(MAX_TIMEOUT) > 0) {
+            throw new IllegalArgumentException(
+                    TIMEOUT.getKey()
+                            + ": expected a duration from 0 ms to "
+                            + Integer.MAX_VALUE
+                            + " ms, got '"
+                            + timeout
+                            + "'");
+        }
+    }
+
+    static OpenAIEmbeddingConnectionConfiguration fromArguments(Map<String, Object> arguments) {
+        if (arguments == null) {
+            arguments = Map.of();
+        }
+        for (ResourceOption<String> option : List.of(API_KEY, BASE_URL, ORGANIZATION, PROJECT)) {
+            StringValidationUtils.optionalNonBlank(arguments.get(option.getKey()), option.getKey());
+        }
+        return new OpenAIEmbeddingConnectionConfiguration(arguments);
+    }
+}

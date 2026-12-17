@@ -220,10 +220,14 @@ public final class ResourceName {
                 "org.apache.flink.agents.integrations.embeddingmodels.bedrock.BedrockEmbeddingModelSetup";
 
         // OpenAI
+        @Stable(since = ApiVersions.V1_0_0)
         public static final String OPENAI_CONNECTION =
                 "org.apache.flink.agents.integrations.embeddingmodels.openai.OpenAIEmbeddingModelConnection";
+
+        @Stable(since = ApiVersions.V1_0_0)
         public static final String OPENAI_SETUP =
                 "org.apache.flink.agents.integrations.embeddingmodels.openai.OpenAIEmbeddingModelSetup";
+
         /** Python implementations of EmbeddingModel. */
         public static final class Python {
 
@@ -237,8 +241,11 @@ public final class ResourceName {
                     "flink_agents.integrations.embedding_models.local.ollama_embedding_model.OllamaEmbeddingModelSetup";
 
             // OpenAI
+            @Stable(since = ApiVersions.V1_0_0)
             public static final String OPENAI_CONNECTION =
                     "flink_agents.integrations.embedding_models.openai_embedding_model.OpenAIEmbeddingModelConnection";
+
+            @Stable(since = ApiVersions.V1_0_0)
             public static final String OPENAI_SETUP =
                     "flink_agents.integrations.embedding_models.openai_embedding_model.OpenAIEmbeddingModelSetup";
 

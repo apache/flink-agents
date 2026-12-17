@@ -270,12 +270,12 @@ def test_internal_descriptor_is_java_owned(
     ("timeout_line", "expected"),
     [
         ("", "default"),
-        ("        request_timeout: 5\n", 5.0),
-        ("        request_timeout: null\n", None),
+        ("        timeout: 5\n", 5.0),
+        ("        timeout: null\n", None),
     ],
     ids=["omitted", "number", "null"],
 )
-def test_yaml_request_timeout_contract(
+def test_yaml_timeout_contract(
     tmp_path: Path,
     section: str,
     resource_type: ResourceType,
@@ -285,7 +285,7 @@ def test_yaml_request_timeout_contract(
     timeout_line: str,
     expected: object,
 ) -> None:
-    """A YAML connection's request_timeout, as the runtime provider builds it.
+    """A YAML connection's timeout, as the runtime provider builds it.
 
     Omitted uses the default, a number is used as given, and ``null`` is a
     validation error rather than another way to select the default.
@@ -297,8 +297,6 @@ def test_yaml_request_timeout_contract(
     from flink_agents.api.yaml.loader import build_agents
 
     path = tmp_path / "agent.yaml"
-    timeout_key = "timeout" if clazz == "ollama" else "request_timeout"
-    timeout_line = timeout_line.replace("request_timeout", timeout_key)
     path.write_text(
         "agents:\n"
         "  - name: test_agent\n"
@@ -313,16 +311,13 @@ def test_yaml_request_timeout_contract(
     provider = PythonResourceProvider.get("conn", descriptor, resource_type)
 
     if expected is None:
-        with pytest.raises(ValidationError, match=timeout_key):
+        with pytest.raises(ValidationError, match="timeout"):
             provider.provide(Mock(spec=ResourceContext), AgentConfiguration())
         return
     connection = provider.provide(Mock(spec=ResourceContext), AgentConfiguration())
     if expected == "default":
-        default_name = (
-            "DEFAULT_TIMEOUT" if clazz == "ollama" else "DEFAULT_REQUEST_TIMEOUT"
-        )
-        expected = getattr(importlib.import_module(default_module), default_name)
-    assert getattr(connection, timeout_key) == expected
+        expected = importlib.import_module(default_module).DEFAULT_TIMEOUT
+    assert connection.timeout == expected
 
 
 _UNSET = object()
