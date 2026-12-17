@@ -130,7 +130,6 @@ public class OpenSearchVectorStoreTest {
                         .addInitialArgument("max_bulk_mb", 10)
                         .build();
         OpenSearchVectorStore store = new OpenSearchVectorStore(desc, NOOP);
-        assertThat(store.getDefaultCollection()).isEqualTo("test-index");
         assertThat(store.getStoreKwargs()).containsEntry("index", "test-index");
     }
 

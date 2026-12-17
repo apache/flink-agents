@@ -20,12 +20,14 @@ from typing import Any, Dict, List
 
 from typing_extensions import override
 
+from flink_agents.api.embedding_models.embedding_model import BaseEmbeddingModelSetup
 from flink_agents.api.vector_stores.vector_store import (
     CollectionManageableVectorStore,
     Document,
     _maybe_cast_to_list,
 )
 from flink_agents.plan.resource.java.conversions import from_java_document
+from flink_agents.plan.resource.java.java_embedding_model import JavaEmbeddingModelSetup
 from flink_agents.plan.resource.java.java_resource_adapter import JavaResourceAdapter
 
 
@@ -38,17 +40,15 @@ class JavaVectorStore(CollectionManageableVectorStore):
     def __init__(
         self, j_resource: Any, j_resource_adapter: JavaResourceAdapter, **kwargs: Any
     ) -> None:
-        """Use the defaults resolved by the Java store, even without a descriptor."""
-        kwargs["collection"] = j_resource.getDefaultCollection()
-        kwargs["embedding_model"] = j_resource.getEmbeddingModelName()
+        """Keep the model selected in the scope that owns the Java store."""
+        model = j_resource_adapter.getVectorStoreEmbeddingModel(j_resource)
+        if model is not None and not isinstance(model, BaseEmbeddingModelSetup):
+            model = JavaEmbeddingModelSetup(model, j_resource_adapter)
+        kwargs["embedding_model"] = model
         super().__init__(**kwargs)
 
         self._j_resource = j_resource
         self._j_resource_adapter = j_resource_adapter
-
-        # Direct Java lookups bypass the Python cache and its open() call.
-        if self.resource_context is not None:
-            super().open()
 
     @override
     def set_metric_group(self, metric_group: Any) -> None:

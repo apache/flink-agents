@@ -19,7 +19,6 @@
 package org.apache.flink.agents.integrations.vectorstores.s3vectors;
 
 import org.apache.flink.agents.api.RetryExecutor;
-import org.apache.flink.agents.api.annotation.Internal;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.vectorstores.BaseVectorStore;
@@ -120,12 +119,6 @@ public class S3VectorsVectorStore extends BaseVectorStore {
     @Override
     public void close() throws Exception {
         this.client.close();
-    }
-
-    @Override
-    @Internal
-    public String getDefaultCollection() {
-        return vectorIndex;
     }
 
     @Override

@@ -210,14 +210,6 @@ class BaseVectorStore(Resource, ABC):
             "integration)."
         ),
     )
-    collection: str | None = Field(
-        default=None,
-        description=(
-            "Default collection this store operates on when a caller does "
-            "not specify one. Implementations may override the default "
-            "value; ``None`` means the backend's own fallback applies."
-        ),
-    )
 
     @classmethod
     @override

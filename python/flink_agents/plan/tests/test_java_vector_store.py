@@ -17,28 +17,26 @@
 #################################################################################
 """Java vector store initialization and document selection."""
 
+from typing import Any
 from unittest.mock import Mock
 
 import pytest
 
-from flink_agents.api.resource import ResourceType
 from flink_agents.api.resource_context import ResourceContext
 from flink_agents.plan.resource.java.java_vector_store import JavaVectorStore
 
 
-@pytest.fixture
-def resource() -> Mock:
-    store = Mock()
-    store.getDefaultCollection.return_value = None
-    store.getEmbeddingModelName.return_value = None
-    store.get.return_value = []
-    return store
+def _store_without_model(resource: Mock, **kwargs: Any) -> JavaVectorStore:
+    adapter = Mock()
+    adapter.getVectorStoreEmbeddingModel.return_value = None
+    return JavaVectorStore(resource, adapter, **kwargs)
 
 
 @pytest.mark.parametrize("arguments", [{}, {"embedding_model": None}])
-def test_no_model_skips_lookup(resource: Mock, arguments: dict) -> None:
+def test_no_model_skips_lookup(arguments: dict) -> None:
+    resource = Mock()
     context = Mock(spec=ResourceContext)
-    store = JavaVectorStore(resource, Mock(), resource_context=context, **arguments)
+    store = _store_without_model(resource, resource_context=context, **arguments)
 
     store.open()
 
@@ -47,24 +45,10 @@ def test_no_model_skips_lookup(resource: Mock, arguments: dict) -> None:
     resource.open.assert_not_called()
 
 
-def test_java_defaults_survive_open_and_collection_override(resource: Mock) -> None:
-    resource.getDefaultCollection.return_value = "articles"
-    resource.getEmbeddingModelName.return_value = "emb"
-    context = Mock(spec=ResourceContext)
-    store = JavaVectorStore(resource, Mock(), resource_context=context, index="backup")
-
-    store.open()
-    store.get(collection_name="other")
-
-    context.get_resource.assert_called_once_with("emb", ResourceType.EMBEDDING_MODEL)
-    assert store.embedding_model is context.get_resource.return_value
-    resource.get.assert_called_once_with(None, "other", None, 100, {})
-    assert store.collection == "articles"
-    resource.open.assert_not_called()
-
-
-def test_ids_override_filters_and_limit(resource: Mock) -> None:
-    store = JavaVectorStore(resource, Mock())
+def test_ids_override_filters_and_limit() -> None:
+    resource = Mock()
+    resource.get.return_value = []
+    store = _store_without_model(resource)
     filters = {"category": "a"}
 
     store.get(ids=["a", "b"], collection_name="docs", filters=filters, limit=1)
@@ -74,8 +58,9 @@ def test_ids_override_filters_and_limit(resource: Mock) -> None:
     resource.delete.assert_called_once_with(["b"], "docs", None, {})
 
 
-def test_empty_ids_skip_java_store(resource: Mock) -> None:
-    store = JavaVectorStore(resource, Mock())
+def test_empty_ids_skip_java_store() -> None:
+    resource = Mock()
+    store = _store_without_model(resource)
     filters = {"category": "a"}
 
     assert store.get(ids=[], filters=filters) == []
@@ -85,8 +70,10 @@ def test_empty_ids_skip_java_store(resource: Mock) -> None:
     resource.delete.assert_not_called()
 
 
-def test_omitted_ids_forward_filters_and_limit(resource: Mock) -> None:
-    store = JavaVectorStore(resource, Mock())
+def test_omitted_ids_forward_filters_and_limit() -> None:
+    resource = Mock()
+    resource.get.return_value = []
+    store = _store_without_model(resource)
     filters = {"category": "a"}
 
     store.get(filters=filters, limit=1)

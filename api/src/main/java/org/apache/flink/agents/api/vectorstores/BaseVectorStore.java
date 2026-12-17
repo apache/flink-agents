@@ -85,16 +85,10 @@ public abstract class BaseVectorStore extends Resource {
         this.embeddingModelName = descriptor.getArgument("embedding_model");
     }
 
-    /** Returns the default collection used by this store, or null if it has no default. */
+    /** Returns the model resolved by this store, or null when no model is configured. */
     @Internal
-    public @Nullable String getDefaultCollection() {
-        return null;
-    }
-
-    /** Returns the embedding model resource name, or null for a store without a model. */
-    @Internal
-    public @Nullable String getEmbeddingModelName() {
-        return embeddingModelName;
+    public @Nullable BaseEmbeddingModelSetup getEmbeddingModel() {
+        return embeddingModel;
     }
 
     /**
@@ -186,7 +180,7 @@ public abstract class BaseVectorStore extends Resource {
      */
     public VectorStoreQueryResult query(VectorStoreQuery query) {
         final float[] queryEmbedding =
-                getEmbeddingModel().embed(query.getQueryText()).getEmbeddings();
+                requireEmbeddingModel().embed(query.getQueryText()).getEmbeddings();
 
         final List<Document> documents =
                 this.queryEmbedding(
@@ -351,7 +345,7 @@ public abstract class BaseVectorStore extends Resource {
             return;
         }
 
-        List<float[]> embeddings = getEmbeddingModel().embed(texts).getEmbeddings();
+        List<float[]> embeddings = requireEmbeddingModel().embed(texts).getEmbeddings();
         if (embeddings.size() != pending.size()) {
             throw new IllegalStateException(
                     "Expected "
@@ -368,7 +362,7 @@ public abstract class BaseVectorStore extends Resource {
         }
     }
 
-    private BaseEmbeddingModelSetup getEmbeddingModel() {
+    private BaseEmbeddingModelSetup requireEmbeddingModel() {
         if (embeddingModel == null) {
             throw new IllegalStateException(
                     "No embedding model configured on this vector store. "

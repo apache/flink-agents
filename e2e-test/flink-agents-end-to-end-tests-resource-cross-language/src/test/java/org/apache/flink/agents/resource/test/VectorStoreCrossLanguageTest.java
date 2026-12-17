@@ -20,15 +20,8 @@ package org.apache.flink.agents.resource.test;
 
 import org.apache.flink.agents.api.AgentsExecutionEnvironment;
 import org.apache.flink.agents.api.agents.AgentExecutionOptions;
-import org.apache.flink.agents.api.embedding.model.BaseEmbeddingModelSetup;
-import org.apache.flink.agents.api.resource.ResourceDescriptor;
-import org.apache.flink.agents.api.resource.ResourceName;
-import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.vectorstores.Document;
 import org.apache.flink.agents.plan.resource.python.PythonObjectScope;
-import org.apache.flink.agents.plan.resourceprovider.JavaResourceProvider;
-import org.apache.flink.agents.plan.resourceprovider.ResourceProvider;
-import org.apache.flink.agents.runtime.ResourceCache;
 import org.apache.flink.agents.runtime.python.utils.PythonInterpreterManager;
 import org.apache.flink.agents.runtime.python.utils.PythonResourceAdapterImpl;
 import org.apache.flink.api.java.functions.KeySelector;
@@ -53,12 +46,12 @@ import java.util.Map;
 import static org.apache.flink.agents.resource.test.CrossLanguageTestPreparationUtils.pullModel;
 import static org.apache.flink.agents.resource.test.VectorStoreCrossLanguageAgent.OLLAMA_MODEL;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
 
 public class VectorStoreCrossLanguageTest {
 
-    private static PythonInterpreterManager createInterpreterManager() {
+    @Test
+    @SuppressWarnings("unchecked")
+    void preservesQueryScoresAcrossTheDocumentBridge() throws Exception {
         Path root = Path.of(System.getProperty("user.dir")).toAbsolutePath();
         while (root != null && !Files.exists(root.resolve("python/flink_agents"))) {
             root = root.getParent();
@@ -70,52 +63,12 @@ public class VectorStoreCrossLanguageTest {
                         .setPythonExec(System.getenv().getOrDefault("PYTHON_EXECUTABLE", "python3"))
                         .addPythonPaths(root.resolve("python").toString())
                         .build();
-        return new PythonInterpreterManager(
-                new PythonInterpreter(config), () -> new PythonInterpreter(config));
-    }
-
-    @Test
-    void exposesResolvedVectorStoreDefaultsWithoutADescriptor() throws Exception {
-        Map<String, Object> args =
-                Map.of("collection_name", "articles", "index", "backup", "embedding_model", "emb");
-        ResourceType type = ResourceType.VECTOR_STORE;
-        ResourceDescriptor milvus =
-                new ResourceDescriptor(ResourceName.VectorStore.MILVUS_VECTOR_STORE, args);
-        ResourceDescriptor elastic =
-                new ResourceDescriptor(ResourceName.VectorStore.ELASTICSEARCH_VECTOR_STORE, args);
-        Map<String, ResourceProvider> stores =
-                Map.of(
-                        "milvus", new JavaResourceProvider("milvus", type, milvus),
-                        "elastic", new JavaResourceProvider("elastic", type, elastic));
-
-        try (PythonInterpreterManager manager = createInterpreterManager();
-                ResourceCache cache = new ResourceCache(Map.of(type, stores));
-                PythonResourceAdapterImpl adapter =
-                        new PythonResourceAdapterImpl(cache.getResourceContext(), manager, null);
+        PythonInterpreter interpreter = new PythonInterpreter(config);
+        try (PythonInterpreterManager manager =
+                        new PythonInterpreterManager(
+                                interpreter, () -> new PythonInterpreter(config));
                 PythonObjectScope scope = new PythonObjectScope()) {
-            BaseEmbeddingModelSetup model = mock(BaseEmbeddingModelSetup.class);
-            when(model.getModel()).thenReturn("test-model");
-            cache.put("emb", ResourceType.EMBEDDING_MODEL, model);
-            manager.exec("from flink_agents.runtime import python_java_utils");
-            adapter.open();
-            PyObject wrappedMilvus =
-                    scope.own((PyObject) adapter.getResource("milvus", type.getValue()));
-            PyObject wrappedElastic =
-                    scope.own((PyObject) adapter.getResource("elastic", type.getValue()));
-
-            assertThat(wrappedMilvus.getAttr("collection", String.class)).isEqualTo("articles");
-            assertThat(wrappedElastic.getAttr("collection", String.class)).isEqualTo("backup");
-            PyObject embedding = scope.own((PyObject) wrappedMilvus.getAttr("embedding_model"));
-            assertThat(embedding.getAttr("model", String.class)).isEqualTo("test-model");
-        }
-    }
-
-    @Test
-    @SuppressWarnings("unchecked")
-    void preservesQueryScoresAcrossTheDocumentBridge() throws Exception {
-        try (PythonInterpreterManager manager = createInterpreterManager();
-                PythonObjectScope scope = new PythonObjectScope()) {
-            manager.exec("from flink_agents.runtime import python_java_utils");
+            interpreter.exec("from flink_agents.runtime import python_java_utils");
             PythonResourceAdapterImpl adapter = new PythonResourceAdapterImpl(null, manager, null);
             List<Document> hits =
                     List.of(

@@ -54,6 +54,10 @@ BACKEND_MILVUS = "MILVUS"
 MAX_RETRIES_TIMES = 10
 
 
+def _collection_name() -> str:
+    return os.environ.get("VECTOR_STORE_COLLECTION", DEFAULT_COLLECTION)
+
+
 def _selected_backend() -> str:
     return os.environ.get("VECTOR_STORE_BACKEND", BACKEND_ELASTICSEARCH).upper()
 
@@ -122,7 +126,7 @@ class VectorStoreCrossLanguageAgent(Agent):
     def vector_store() -> ResourceDescriptor:
         """Vector store setup for knowledge base."""
         backend = _selected_backend()
-        collection = os.environ.get("VECTOR_STORE_COLLECTION", DEFAULT_COLLECTION)
+        collection = _collection_name()
 
         if backend == BACKEND_ELASTICSEARCH:
             return JavaResourceDescriptor(
@@ -202,8 +206,7 @@ class VectorStoreCrossLanguageAgent(Agent):
                     ),
                 ]
 
-                collection = vector_store.collection or DEFAULT_COLLECTION
-                vector_store.create_collection_if_not_exists(collection)
+                vector_store.create_collection_if_not_exists(_collection_name())
                 vector_store.add(documents=documents)
 
                 assert len(vector_store.get()) == 3

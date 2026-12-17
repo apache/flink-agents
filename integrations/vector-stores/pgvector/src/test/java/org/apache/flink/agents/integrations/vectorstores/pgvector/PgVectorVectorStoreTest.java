@@ -108,7 +108,6 @@ public class PgVectorVectorStoreTest {
                                 .addInitialArgument("index", "aliased")
                                 .build(),
                         NOOP);
-        assertThat(store.getDefaultCollection()).isEqualTo("aliased");
         assertThat(store.getStoreKwargs())
                 .containsEntry("uri", PgVectorVectorStore.DEFAULT_URI)
                 .containsEntry("schema", PgVectorVectorStore.DEFAULT_SCHEMA)
@@ -128,8 +127,6 @@ public class PgVectorVectorStoreTest {
                                 .addInitialArgument("database", "agents")
                                 .build(),
                         NOOP);
-        assertThat(hostStore.getDefaultCollection())
-                .isEqualTo(PgVectorVectorStore.DEFAULT_COLLECTION);
         assertThat(hostStore.getStoreKwargs())
                 .containsEntry("uri", "jdbc:postgresql://db.internal:6543/agents")
                 .containsEntry("collection", PgVectorVectorStore.DEFAULT_COLLECTION);

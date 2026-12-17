@@ -42,7 +42,6 @@ import co.elastic.clients.transport.ElasticsearchTransport;
 import co.elastic.clients.transport.rest_client.RestClientTransport;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.apache.flink.agents.api.annotation.Internal;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.vectorstores.BaseVectorStore;
@@ -301,12 +300,6 @@ public class ElasticsearchVectorStore extends BaseVectorStore
     public void deleteCollection(String name) throws Exception {
         DeleteIndexRequest deleteIndexRequest = DeleteIndexRequest.of(d -> d.index(name));
         this.client.indices().delete(deleteIndexRequest);
-    }
-
-    @Override
-    @Internal
-    public @Nullable String getDefaultCollection() {
-        return index;
     }
 
     /**
