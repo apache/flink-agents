@@ -68,26 +68,29 @@ def serve_endpoint() -> Iterator[tuple[str, list[dict]]]:
                 finish = "tool_calls"
             if request.get("response_format"):
                 message["content"] = '{"city":"Paris"}'
-            payload = json.dumps(
-                {
-                    "id": "chatcmpl-test",
-                    "object": "chat.completion",
-                    "created": 1,
-                    "model": "backend-model",
-                    "choices": [
-                        {
-                            "index": 0,
-                            "message": message,
-                            "finish_reason": finish,
-                        }
-                    ],
-                    "usage": {
-                        "prompt_tokens": 7,
-                        "completion_tokens": 1,
-                        "total_tokens": 8,
-                    },
-                }
-            ).encode()
+            data = {
+                "id": "chatcmpl-test",
+                "object": "chat.completion",
+                "created": 1,
+                "model": "backend-model",
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": message,
+                        "finish_reason": finish,
+                    }
+                ],
+                "usage": {
+                    "prompt_tokens": 7,
+                    "completion_tokens": 1,
+                    "total_tokens": 8,
+                },
+            }
+            if self.path.startswith("/missing/"):
+                del data["usage"]
+            elif self.path.startswith("/empty/"):
+                data["usage"].update(completion_tokens=0, total_tokens=7)
+            payload = json.dumps(data).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(payload)))

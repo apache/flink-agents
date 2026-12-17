@@ -315,3 +315,105 @@ def test_overlapping_calls_and_isolated_close(endpoint):
     finally:
         first.close()
         second.close()
+
+
+@pytest.mark.parametrize(
+    "strategy", ["least-busy", "latency-based-routing", "usage-based-routing"]
+)
+def test_failed_open_leaves_no_strategy_callbacks(strategy):
+    import litellm
+
+    before = list(litellm.callbacks)
+    conn = LiteLLMRouterChatModelConnection(
+        model_list=[
+            {"model_name": "bad", "litellm_params": {"model": "invalid-provider"}}
+        ],
+        router_kwargs={"routing_strategy": strategy},
+    )
+    with pytest.raises(litellm.BadRequestError):
+        conn.open()
+    conn.close()
+    assert list(litellm.callbacks) == before
+
+
+@pytest.mark.parametrize(
+    "option",
+    [
+        {"additional_drop_params": ["response_format"]},
+        {"stream": True},
+        {"extra_body": {"stream": True}},
+        {"extra_body": {"response_format": {"type": "text"}}},
+        {"extra_body": {"messages": []}},
+        {"routing_strategy": "cost-based-routing"},
+    ],
+)
+def test_request_guards_cover_every_parameter_source(endpoint, fallback_setup, option):
+    url, requests = endpoint
+    primary = deployment(url, "primary", "gpt-4o")
+    backup = deployment(url, "backup", "gpt-4o-mini")
+    backup["litellm_params"].update(option)
+    key = next(iter(option))
+    with pytest.raises(ValueError, match=key):
+        LiteLLMRouterChatModelConnection(model_list=[primary, backup])
+    with pytest.raises(ValueError, match=key):
+        LiteLLMRouterChatModelConnection(
+            model_list=[primary], router_kwargs={"default_litellm_params": option}
+        )
+    with pytest.raises(ValueError, match=key):
+        LiteLLMRouterChatModelSetup(
+            connection="pool", model="primary", additional_kwargs=option
+        )
+    with pytest.raises(ValueError, match=key):
+        fallback_setup.chat([ChatMessage.user("hi")], **option)
+    assert not requests
+
+
+def test_nested_strategy_rejected():
+    with pytest.raises(ValueError, match="cost-based-routing"):
+        LiteLLMRouterChatModelConnection(
+            model_list=[deployment("http://localhost/v1", "primary", "gpt-4o")],
+            router_kwargs={
+                "routing_groups": [
+                    {
+                        "group_name": "expensive",
+                        "models": ["primary"],
+                        "routing_strategy": "cost-based-routing",
+                    }
+                ]
+            },
+        )
+
+
+@pytest.mark.parametrize(
+    ("route", "expected"),
+    [
+        ("missing", None),
+        ("empty", TokenUsage(prompt_tokens=7, completion_tokens=0)),
+    ],
+)
+def test_usage_when_counts_are_missing_or_zero(endpoint, route, expected):
+    url, _ = endpoint
+    conn = LiteLLMRouterChatModelConnection(
+        model_list=[deployment(url, "primary", "gpt-4o", route)]
+    )
+    conn.open()
+    try:
+        assert conn.chat([ChatMessage.user("hi")], model="primary").usage == expected
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("routing_groups", ["bad"]),
+        ("routing_groups", 1),
+        ("default_litellm_params", 1),
+    ],
+)
+def test_invalid_router_option_shape_names_field(key, value):
+    with pytest.raises(ValueError, match=key):
+        LiteLLMRouterChatModelConnection(
+            model_list=[deployment("http://localhost/v1", "primary", "gpt-4o")],
+            router_kwargs={key: value},
+        )
