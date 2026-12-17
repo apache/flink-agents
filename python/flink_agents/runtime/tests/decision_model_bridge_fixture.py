@@ -44,6 +44,20 @@ def reset() -> None:
     _lifecycle.update(opens=0, closes=0, calls=0, request_params=[])
 
 
+def is_cached_connection(runner, connection) -> bool:
+    """Check that Java and the native Python context resolve the same object."""
+    from flink_agents.api.resource import ResourceType
+    from flink_agents.runtime.resource_context import ResourceContextImpl
+
+    cache = runner.get_resource_cache()
+    kind = ResourceType.DECISION_MODEL_CONNECTION
+    return (
+        isinstance(connection.resource_context, ResourceContextImpl)
+        and connection.resource_context is cache.get_resource_context()
+        and connection is cache.get_resource("connection", kind)
+    )
+
+
 def snapshot() -> str:
     return json.dumps(_lifecycle)
 

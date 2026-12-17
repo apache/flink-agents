@@ -28,6 +28,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
@@ -36,7 +37,7 @@ import static org.mockito.Mockito.verifyNoMoreInteractions;
 class PythonMediaModelConnectionTest {
 
     @Test
-    void openCloseAndResourceAccessDelegateToPythonConnection() throws Exception {
+    void proxyReleasesOnlyTheConnectionHandle() throws Exception {
         PythonResourceAdapter adapter = mock(PythonResourceAdapter.class);
         PyObject pyResource = mock(PyObject.class);
         PythonMediaModelConnection connection =
@@ -48,7 +49,7 @@ class PythonMediaModelConnectionTest {
         assertThat(connection.getPythonResourceAdapter()).isSameAs(adapter);
 
         connection.open();
-        verify(adapter).callMethod(pyResource, "open", Map.of());
+        verify(adapter, never()).callMethod(pyResource, "open", Map.of());
 
         FlinkAgentsMetricGroup metricGroup = mock(FlinkAgentsMetricGroup.class);
         connection.setMetricGroup(metricGroup);
@@ -56,7 +57,7 @@ class PythonMediaModelConnectionTest {
 
         connection.close();
         connection.close();
-        verify(adapter, times(1)).callMethod(pyResource, "close", Map.of());
+        verify(adapter, never()).callMethod(pyResource, "close", Map.of());
         verify(pyResource, times(1)).close();
         verifyNoMoreInteractions(adapter);
     }

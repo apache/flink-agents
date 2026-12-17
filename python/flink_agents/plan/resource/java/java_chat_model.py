@@ -112,10 +112,6 @@ class JavaChatModelConnection(BaseChatModelConnection):
 
         return from_java_chat_result(j_response_message)
 
-    @override
-    def close(self) -> None:
-        self._j_resource.close()
-
 
 class JavaChatModelSetup(BaseChatModelSetup):
     """Java-based implementation of ChatModelSetup that bridges Python and Java chat
@@ -166,8 +162,7 @@ class JavaChatModelSetup(BaseChatModelSetup):
 
     @override
     def open(self) -> None:
-        """Open the java resource."""
-        self._j_resource.open()
+        """Read the skills resolved by the Java cache during startup."""
         resolved = self._j_resource.getSkills()
         self.skills = list(resolved) if resolved else None
 

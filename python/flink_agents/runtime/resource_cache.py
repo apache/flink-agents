@@ -20,11 +20,15 @@ from typing import Any, Dict
 from flink_agents.api.hooks import HookBinding
 from flink_agents.api.resource import Resource, ResourceType
 from flink_agents.api.subagent import SubagentSetup
-from flink_agents.api.tools.tool import MCPServerNameProvider
+from flink_agents.api.tools.tool import MCPServerNameProvider, Tool
 from flink_agents.plan.configuration import AgentConfiguration
 from flink_agents.plan.function import JavaFunction
 from flink_agents.plan.hook import Hook
-from flink_agents.plan.resource_provider import JavaResourceProvider, ResourceProvider
+from flink_agents.plan.resource_provider import (
+    JavaResourceProvider,
+    JavaSerializableResourceProvider,
+    ResourceProvider,
+)
 from flink_agents.plan.subagent_constants import TOOL_NAME_PREFIX
 from flink_agents.plan.tools.function_tool import FunctionTool
 from flink_agents.runtime.close_utils import failure_of, first_or_logged
@@ -198,11 +202,7 @@ class ResourceCache:
                 agent_name, ResourceType.AGENT
             ):
                 return self._parent.get_resource(name, type)
-            from flink_agents.runtime.subagent_tool import SubagentTool
-
-            return SubagentTool.of(
-                agent_name, self.get_resource(agent_name, ResourceType.AGENT)
-            )
+            return self._get_subagent_tool(agent_name)
         cached = self._cache.get(type, {}).get(name)
         if cached is not None:
             return cached
@@ -213,7 +213,9 @@ class ResourceCache:
             msg = f"Resource not found: '{name}' of type {type}"
             raise KeyError(msg)
         resource_provider = providers[name]
-        if isinstance(resource_provider, JavaResourceProvider):
+        if isinstance(resource_provider, JavaSerializableResourceProvider):
+            resource_provider.set_java_resource_adapter(self._j_resource_adapter)
+        elif isinstance(resource_provider, JavaResourceProvider):
             from flink_agents.runtime.java_resource_adapter import (
                 JavaResourceAdapterImpl,
             )
@@ -229,13 +231,32 @@ class ResourceCache:
         ):
             resource.set_java_resource_adapter(self._j_resource_adapter)
         self._initialize_hook(resource)
-        resource.open()
-        if isinstance(resource, SubagentSetup):
-            self._subagent_executors[id(resource)] = SubagentExecutor.create(
-                resource, name
-            )
+        try:
+            resource.open()
+            if isinstance(resource, SubagentSetup):
+                self._subagent_executors[id(resource)] = SubagentExecutor.create(
+                    resource, name
+                )
+        except Exception as failure:
+            first_or_logged(failure_of(resource.close), failure, "resource startup")
+            raise
         self._cache.setdefault(type, {})[name] = resource
         return resource
+
+    def _get_subagent_tool(self, name: str) -> Tool:
+        """Resolve model-facing tool metadata in the scope that owns the subagent."""
+        from flink_agents.plan.subagent import is_internal
+        from flink_agents.runtime.subagent_tool import SubagentTool
+
+        provider = self.get_resource_providers(ResourceType.AGENT).get(name)
+        if (
+            isinstance(provider, JavaResourceProvider)
+            and not is_internal(provider.descriptor)
+            and self._j_resource_adapter is not None
+        ):
+            # External Java subagents execute in Java. Only their schema crosses.
+            return self._j_resource_adapter.get_subagent_tool(name)
+        return SubagentTool.of(name, self.get_resource(name, ResourceType.AGENT))
 
     def get_subagent_executor(self, setup: SubagentSetup) -> SubagentExecutor:
         """Find execution state for a setup owned by this scope or an ancestor."""

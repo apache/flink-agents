@@ -29,7 +29,6 @@ import javax.annotation.Nullable;
 
 import java.io.IOException;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -79,7 +78,6 @@ public class PythonVectorStore extends BaseVectorStore implements PythonResource
         // (single Java->Python crossing per op). Without this, add/query would re-embed inside
         // Python and re-enter Java, which deadlocks when run on the async pool thread.
         super.open();
-        adapter.callMethod(vectorStore, "open", Collections.emptyMap());
     }
 
     @Override
@@ -225,8 +223,6 @@ public class PythonVectorStore extends BaseVectorStore implements PythonResource
             return;
         }
         closed = true;
-        try (vectorStore) {
-            adapter.callMethod(vectorStore, "close", Map.of());
-        }
+        vectorStore.close();
     }
 }

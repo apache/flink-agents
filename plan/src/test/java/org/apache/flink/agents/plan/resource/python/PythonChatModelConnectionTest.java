@@ -40,6 +40,7 @@ import static org.mockito.Mockito.any;
 import static org.mockito.Mockito.argThat;
 import static org.mockito.Mockito.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -71,9 +72,9 @@ public class PythonChatModelConnectionTest {
     }
 
     @Test
-    void testOpenForwardsToPythonConnection() {
+    void testProxyDoesNotReopenCachedConnection() throws Exception {
         pythonChatModelConnection.open();
-        verify(mockAdapter).callMethod(mockChatModel, "open", Map.of());
+        verify(mockAdapter, never()).callMethod(mockChatModel, "open", Map.of());
     }
 
     @Test

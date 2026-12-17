@@ -202,7 +202,8 @@ public class ResourceCache implements AutoCloseable {
         this(resourceProviders, Thread.currentThread().getContextClassLoader());
     }
 
-    void setPythonResourceAdapter(PythonResourceAdapter adapter) {
+    /** Bind this scope to its peer Python cache. */
+    public void bindPythonResourceAdapter(PythonResourceAdapter adapter) {
         this.pythonResourceAdapter = adapter;
     }
 
@@ -227,15 +228,6 @@ public class ResourceCache implements AutoCloseable {
             return pythonActionExecutor;
         }
         return parent != null ? parent.effectivePythonActionExecutor() : null;
-    }
-
-    /** The Python resource adapter in effect: this cache's own, else the nearest ancestor's. */
-    @Nullable
-    private PythonResourceAdapter effectivePythonResourceAdapter() {
-        if (pythonResourceAdapter != null) {
-            return pythonResourceAdapter;
-        }
-        return parent != null ? parent.effectivePythonResourceAdapter() : null;
     }
 
     @Nullable
@@ -265,7 +257,8 @@ public class ResourceCache implements AutoCloseable {
                     "Sub-agent scope '%s' requires a serialized plan to initialize its Python"
                             + " resource cache",
                     scope);
-            executor.initializeResourceScope(scope, planJson, resourceContext);
+            bindPythonResourceAdapter(
+                    executor.initializeResourceScope(scope, planJson, resourceContext));
         }
         discoverPythonMCPResourcesIfPresent();
     }
@@ -276,12 +269,10 @@ public class ResourceCache implements AutoCloseable {
                 || servers.values().stream().noneMatch(ResourceProvider::isPythonOwned)) {
             return;
         }
-        PythonActionExecutor executor = effectivePythonActionExecutor();
-        PythonResourceAdapter adapter = effectivePythonResourceAdapter();
         checkState(
-                executor != null && adapter != null,
+                pythonResourceAdapter != null,
                 "Python MCP servers require an initialized Python runtime");
-        PythonMCPResourceDiscovery.discoverPythonMCPResources(resourceProviders, adapter, this);
+        PythonMCPResourceDiscovery.discoverPythonMCPResources(resourceProviders, this);
     }
 
     /**
@@ -374,7 +365,7 @@ public class ResourceCache implements AutoCloseable {
     }
 
     private Resource initializeResource(ResourceProvider provider) throws Exception {
-        PythonResourceAdapter adapter = effectivePythonResourceAdapter();
+        PythonResourceAdapter adapter = pythonResourceAdapter;
         if (adapter != null && provider instanceof PythonResourceProvider) {
             ((PythonResourceProvider) provider).setPythonResourceAdapter(adapter);
         }
@@ -447,7 +438,7 @@ public class ResourceCache implements AutoCloseable {
 
     private void initializeHook(Resource resource) {
         if (resource instanceof Hook) {
-            ((Hook) resource).setPythonResourceAdapter(effectivePythonResourceAdapter());
+            ((Hook) resource).setPythonResourceAdapter(pythonResourceAdapter);
         }
     }
 
@@ -529,6 +520,14 @@ public class ResourceCache implements AutoCloseable {
         }
         toolHookResolver.clear();
         cache.clear();
+        if (pythonResourceAdapter != null) {
+            try {
+                pythonResourceAdapter.close();
+            } catch (Throwable t) {
+                firstFailure = ExceptionUtils.firstOrSuppressed(t, firstFailure);
+            }
+            pythonResourceAdapter = null;
+        }
         subagentExecutors.clear();
         try {
             resourceContext.close();

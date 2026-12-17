@@ -32,9 +32,6 @@ from flink_agents.api.resource import (
 )
 from flink_agents.api.resource_context import ResourceContext
 from flink_agents.plan.configuration import AgentConfiguration
-from flink_agents.plan.resource.java.java_resource_wrapper import (
-    JavaResourceContextWrapper,
-)
 from flink_agents.plan.resource_provider import (
     JavaResourceProvider,
     JavaSerializableResourceProvider,
@@ -64,16 +61,6 @@ def test_unsupported_java_tool_identifies_registration_and_missing_mapping() -> 
     assert "Cannot load Java tool 'lookup' in Python" in message
     assert "No built-in Python tool matches 'example.SearchTool'" in message
     assert "FunctionTool" in message
-
-
-def test_java_resource_context_accepts_resource_type_keyword() -> None:
-    adapter = Mock()
-    context = JavaResourceContextWrapper(adapter)
-
-    prompt = context.get_resource(name="prompt", resource_type=ResourceType.PROMPT)
-
-    assert prompt is adapter.getResource.return_value
-    adapter.getResource.assert_called_once_with("prompt", ResourceType.PROMPT.value)
 
 
 def test_serializable_resource_rejects_non_serializable_field_on_creation() -> None:

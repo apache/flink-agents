@@ -24,10 +24,10 @@ import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.plan.resource.python.PythonVectorStore;
 import org.apache.flink.agents.plan.resourceprovider.PythonResourceProvider;
 import org.apache.flink.agents.plan.resourceprovider.ResourceProvider;
-import org.apache.flink.agents.runtime.PythonMCPResourceDiscovery;
 import org.apache.flink.agents.runtime.ResourceCache;
 import org.apache.flink.agents.runtime.async.ContinuationActionExecutor;
 import org.apache.flink.agents.runtime.async.ContinuationContext;
+import org.apache.flink.agents.runtime.python.utils.JavaResourceAdapter;
 import org.apache.flink.agents.runtime.python.utils.PythonInterpreterManager;
 import org.apache.flink.agents.runtime.python.utils.PythonResourceAdapterImpl;
 import org.apache.flink.util.function.ThrowingRunnable;
@@ -62,8 +62,7 @@ import static org.mockito.Mockito.when;
 class ParallelExecutionPythonResourceTest {
 
     private static final Object KEY = "key";
-    private static final String CREATE_RESOURCE = "python_java_utils.create_resource";
-    private static final String FROM_JAVA_RESOURCE = "python_java_utils.from_java_resource";
+    private static final String GET_RESOURCE = "python_java_utils.get_resource";
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
@@ -122,8 +121,7 @@ class ParallelExecutionPythonResourceTest {
         try (PythonInterpreterManager interpreterManager =
                 new PythonInterpreterManager(ownerInterpreter, () -> actionInterpreter, 1)) {
             PythonResourceAdapterImpl adapter =
-                    new PythonResourceAdapterImpl(
-                            mock(ResourceContext.class), interpreterManager, null);
+                    new PythonResourceAdapterImpl(null, interpreterManager, null);
             PythonVectorStore vectorStore =
                     new PythonVectorStore(
                             adapter,
@@ -209,63 +207,43 @@ class ParallelExecutionPythonResourceTest {
         Map<ResourceType, Map<String, ResourceProvider>> providers = new HashMap<>();
         providers.put(ResourceType.CHAT_MODEL, Map.of("model", modelProvider));
         providers.put(ResourceType.CHAT_MODEL_CONNECTION, Map.of("connection", connectionProvider));
-        ResourceCache resourceCache = new ResourceCache(providers);
+        PyObject cacheHandle = mock(PyObject.class);
         ParallelExecutionLock lock = new ParallelExecutionLock();
 
         try (PythonInterpreterManager interpreterManager =
-                new PythonInterpreterManager(
-                        ownerInterpreter, () -> actionInterpreter, 1, lock::checkReentrant)) {
-            PythonResourceAdapterImpl adapter =
-                    new PythonResourceAdapterImpl(
-                            resourceCache.getResourceContext(), interpreterManager, null);
-            PythonMCPResourceDiscovery.discoverPythonMCPResources(
-                    providers, adapter, resourceCache);
-
-            Map<String, Object> createArguments = new HashMap<>();
-            createArguments.put("connection", "connection");
-            createArguments.put("resource_context", null);
-            when(ownerInterpreter.invoke(
-                            CREATE_RESOURCE, "test.module", "TestChatModel", createArguments))
-                    .thenReturn(modelHandle);
-            Map<String, Object> conversionArguments = new HashMap<>();
-            conversionArguments.put("j_resource", connection);
-            conversionArguments.put("j_resource_adapter", null);
-            conversionArguments.put("resource_context", null);
-            when(actionInterpreter.invoke(
-                            FROM_JAVA_RESOURCE,
-                            ResourceType.CHAT_MODEL_CONNECTION.getValue(),
-                            conversionArguments))
-                    .thenReturn(new Object());
+                        new PythonInterpreterManager(
+                                ownerInterpreter,
+                                () -> actionInterpreter,
+                                1,
+                                lock::checkReentrant);
+                ResourceCache resourceCache = new ResourceCache(providers)) {
+            JavaResourceAdapter javaAdapter =
+                    new JavaResourceAdapter(resourceCache.getResourceContext(), null);
+            resourceCache.bindPythonResourceAdapter(
+                    new PythonResourceAdapterImpl(cacheHandle, interpreterManager, javaAdapter));
             doAnswer(
                             invocation -> {
-                                assertThat(Thread.holdsLock(resourceCache))
-                                        .as(
-                                                "Python resource open must run on the worker that"
-                                                        + " owns the ResourceCache monitor")
-                                        .isTrue();
+                                assertThat(Thread.holdsLock(resourceCache)).isTrue();
                                 assertThat(
-                                                adapter.getResource(
-                                                        "connection",
-                                                        ResourceType.CHAT_MODEL_CONNECTION
-                                                                .getValue()))
-                                        .isNotNull();
-                                return null;
+                                                javaAdapter.getResource(
+                                                        "connection", "chat_model_connection"))
+                                        .isSameAs(connection);
+                                return modelHandle;
                             })
-                    .when(actionInterpreter)
-                    .invoke("python_java_utils.call_method", modelHandle, "open", Map.of());
+                    .when(ownerInterpreter)
+                    .invoke(GET_RESOURCE, cacheHandle, "model", "chat_model");
 
             runOnParallelWorker(
                     lock,
                     () -> resourceCache.getResource("model", ResourceType.CHAT_MODEL),
                     interpreterManager::releaseCurrentThreadInterpreter);
 
-            verify(ownerInterpreter)
-                    .invoke(CREATE_RESOURCE, "test.module", "TestChatModel", createArguments);
+            verify(ownerInterpreter).invoke(GET_RESOURCE, cacheHandle, "model", "chat_model");
             verify(actionInterpreter, never())
-                    .invoke(CREATE_RESOURCE, "test.module", "TestChatModel", createArguments);
-            resourceCache.close();
-            verify(modelHandle).close();
+                    .invoke(GET_RESOURCE, cacheHandle, "model", "chat_model");
         }
+        verify(modelHandle).close();
+        verify(cacheHandle).close();
     }
 
     private static void runOnParallelWorker(

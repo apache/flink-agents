@@ -45,9 +45,11 @@ def create_setup(mode: str) -> OpenAIChatModelSetup:
     options = {} if mode == "omitted" else {"model": None}
     if mode == "explicit":
         options["model"] = "custom-model"
-    return OpenAIChatModelSetup(
+    setup = OpenAIChatModelSetup(
         connection="connection", resource_context=context, **options
     )
+    setup.open()
+    return setup
 
 
 def check_java_setup(resource: Any, adapter: Any, expected: str) -> bool:

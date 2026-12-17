@@ -173,15 +173,12 @@ public class ResourceCacheTest {
     public static class TestPythonResourceAdapter implements PythonResourceAdapter {
 
         @Override
-        public Object getResource(String resourceName, String resourceType) {
+        public PyObject getResource(String resourceName, String resourceType) {
             return null;
         }
 
         @Override
-        public PyObject initPythonResource(
-                String module, String clazz, Map<String, Object> kwargs) {
-            return null;
-        }
+        public void close() {}
 
         @Override
         public Object toPythonChatMessage(ChatMessage message) {
@@ -655,8 +652,7 @@ public class ResourceCacheTest {
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("PythonResourceAdapter is not set");
 
-        PythonMCPResourceDiscovery.discoverPythonMCPResources(
-                agentPlan.getResourceProviders(), new TestPythonResourceAdapter(), cache);
+        cache.bindPythonResourceAdapter(new TestPythonResourceAdapter());
         Resource pythonChatModel = cache.getResource("pythonChatModel", ResourceType.CHAT_MODEL);
         assertThat(pythonChatModel).isNotNull();
         assertThat(pythonChatModel).isInstanceOf(PythonChatModelSetup.class);

@@ -314,6 +314,12 @@ class JavaSerializableResourceProvider(SerializableResourceProvider):
     model_config = ConfigDict(serialize_by_alias=True)
     serialized_resource: str = Field(alias="serializedResource")
 
+    _j_resource_adapter: Any = None
+
+    def set_java_resource_adapter(self, adapter: Any) -> None:
+        """Custom tools and prompts need their Java instance to execute."""
+        self._j_resource_adapter = adapter
+
     def _deserialize_resource(self) -> SerializableResource:
         if self.type == ResourceType.TOOL and self.clazz == (
             "org.apache.flink.agents.plan.tools.FunctionTool"
@@ -339,6 +345,11 @@ class JavaSerializableResourceProvider(SerializableResourceProvider):
             from flink_agents.api.prompts.prompt import LocalPrompt
 
             return LocalPrompt.model_validate_json(self.serialized_resource)
+        if (
+            self.type in (ResourceType.TOOL, ResourceType.PROMPT)
+            and self._j_resource_adapter is not None
+        ):
+            return self._j_resource_adapter.get_resource_proxy(self.name, self.type)
         msg = f"Unsupported Java serializable resource: {self.clazz}"
         raise NotImplementedError(msg)
 

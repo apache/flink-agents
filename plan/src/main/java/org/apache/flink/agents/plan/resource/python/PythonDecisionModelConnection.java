@@ -45,11 +45,6 @@ public final class PythonDecisionModelConnection extends BaseDecisionModelConnec
     }
 
     @Override
-    public void open() {
-        bridge.open();
-    }
-
-    @Override
     public boolean supportsAsyncExecution() {
         return Utils.supportAsync();
     }

@@ -34,7 +34,6 @@ from flink_agents.api.media import (
     MediaJobStatus,
     MediaResult,
 )
-from flink_agents.api.resource import ResourceType
 
 
 class RecordingMediaModelConnection(BaseMediaModelConnection):
@@ -174,58 +173,3 @@ class RecordingImageGenerationModelSetup(
     @override
     def cancel(self, job: MediaJob) -> None:
         self._get_connection()._record_cancel()
-
-
-class YamlPlanScopeProbe:
-    """Exercise deserialized Java AgentPlans in Python's scoped ResourceCache."""
-
-    def __init__(self, **_kwargs: Any) -> None:
-        """Accept initPythonResource kwargs (such as get_resource) and ignore them."""
-
-    def verify_scopes(
-        self, root_plan_json: str, child_plan_json: str
-    ) -> dict[str, Any]:
-        """Resolve omitted-type YAML setups in both root and child caches."""
-        from flink_agents.plan.agent_plan import AgentPlan
-        from flink_agents.runtime.resource_cache import ResourceCache
-
-        root_plan = AgentPlan.model_validate_json(root_plan_json)
-        child_plan = AgentPlan.model_validate_json(child_plan_json)
-        root_cache = ResourceCache(root_plan.resource_providers, root_plan.config)
-        child_cache = ResourceCache(
-            child_plan.resource_providers, child_plan.config, parent=root_cache
-        )
-        try:
-            root_conn = root_cache.get_resource(
-                "recording", ResourceType.MEDIA_MODEL_CONNECTION
-            )
-            child_conn = child_cache.get_resource(
-                "recording", ResourceType.MEDIA_MODEL_CONNECTION
-            )
-            child_only_conn = child_cache.get_resource(
-                "child_only", ResourceType.MEDIA_MODEL_CONNECTION
-            )
-            child_conn.set_fetch_outcome("succeeded")
-            child_only_conn.set_fetch_outcome("succeeded")
-
-            override_model = child_cache.get_resource(
-                "child_override_image", ResourceType.MEDIA_MODEL
-            )
-            only_model = child_cache.get_resource(
-                "child_only_image", ResourceType.MEDIA_MODEL
-            )
-            override_result = override_model.generate("cat")
-            only_result = only_model.generate("dog")
-
-            return {
-                "root_submits": root_conn.get_counts()["submit"],
-                "child_submits": child_conn.get_counts()["submit"],
-                "child_only_submits": child_only_conn.get_counts()["submit"],
-                "override_tag": override_result.metadata.get("connection_tag"),
-                "only_tag": only_result.metadata.get("connection_tag"),
-            }
-        finally:
-            try:
-                child_cache.close()
-            finally:
-                root_cache.close()

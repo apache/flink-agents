@@ -36,7 +36,6 @@ import org.apache.flink.agents.runtime.env.PythonEnvironmentManager;
 import org.apache.flink.agents.runtime.memory.Mem0LongTermMemory;
 import org.apache.flink.agents.runtime.python.utils.PythonActionExecutor;
 import org.apache.flink.agents.runtime.python.utils.PythonInterpreterManager;
-import org.apache.flink.agents.runtime.python.utils.PythonResourceAdapterImpl;
 import org.apache.flink.api.common.ExecutionConfig;
 import org.apache.flink.api.common.JobID;
 import org.apache.flink.api.common.serialization.SerializerConfigImpl;
@@ -124,7 +123,6 @@ public class PythonBridgeManagerTest {
         PythonBridgeManager bridge = new PythonBridgeManager();
         Mem0LongTermMemory longTermMemory = mock(Mem0LongTermMemory.class);
         PythonActionExecutor actionExecutor = mock(PythonActionExecutor.class);
-        PythonResourceAdapterImpl resourceAdapter = mock(PythonResourceAdapterImpl.class);
         PythonInterpreterManager interpreterManager = mock(PythonInterpreterManager.class);
         PythonEnvironmentManager environmentManager = mock(PythonEnvironmentManager.class);
         RuntimeException actionExecutorFailure =
@@ -133,32 +131,21 @@ public class PythonBridgeManagerTest {
         RuntimeException environmentFailure = new RuntimeException("environment close failed");
 
         doThrow(actionExecutorFailure).when(actionExecutor).close();
-        RuntimeException resourceAdapterFailure =
-                new RuntimeException("resource adapter close failed");
-        doThrow(resourceAdapterFailure).when(resourceAdapter).close();
         doThrow(interpreterFailure).when(interpreterManager).close();
         doThrow(environmentFailure).when(environmentManager).close();
         setField(bridge, "longTermMemory", longTermMemory);
         setField(bridge, "pythonActionExecutor", actionExecutor);
-        setField(bridge, "pythonResourceAdapter", resourceAdapter);
         setField(bridge, "pythonInterpreterManager", interpreterManager);
         setField(bridge, "pythonEnvironmentManager", environmentManager);
 
         assertThatThrownBy(bridge::close)
                 .isSameAs(actionExecutorFailure)
-                .hasSuppressedException(resourceAdapterFailure)
                 .hasSuppressedException(interpreterFailure)
                 .hasSuppressedException(environmentFailure);
         InOrder closeOrder =
-                inOrder(
-                        longTermMemory,
-                        actionExecutor,
-                        resourceAdapter,
-                        interpreterManager,
-                        environmentManager);
+                inOrder(longTermMemory, actionExecutor, interpreterManager, environmentManager);
         closeOrder.verify(longTermMemory).close();
         closeOrder.verify(actionExecutor).close();
-        closeOrder.verify(resourceAdapter).close();
         closeOrder.verify(interpreterManager).close();
         closeOrder.verify(environmentManager).close();
     }

@@ -26,7 +26,6 @@ import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import pemja.core.object.PyObject;
 
-import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 
@@ -67,7 +66,6 @@ public class PythonEmbeddingModelSetup extends BaseEmbeddingModelSetup
 
     @Override
     public void open() {
-        this.adapter.callMethod(embeddingModelSetup, "open", Collections.emptyMap());
         // Provider options such as additional_kwargs can override the declared model name.
         model = (String) adapter.invoke("python_java_utils.get_model_name", embeddingModelSetup);
     }
@@ -105,8 +103,6 @@ public class PythonEmbeddingModelSetup extends BaseEmbeddingModelSetup
             return;
         }
         closed = true;
-        try (embeddingModelSetup) {
-            adapter.callMethod(embeddingModelSetup, "close", Map.of());
-        }
+        embeddingModelSetup.close();
     }
 }

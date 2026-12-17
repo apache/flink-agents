@@ -76,18 +76,6 @@ class JavaResourceAdapter(Protocol):
         """Bind runtime-specific metrics without exposing their implementation."""
         ...
 
-    def generateAvailableSkillsPrompt(self, skill_names: list[str]) -> str:
-        """Generate skill discovery text."""
-        ...
-
     def getSubagentToolMetadata(self, name: str) -> str:
         """Serialize the model-visible tool metadata of a Java-owned subagent."""
-        ...
-
-    def getSkillDirs(self, skill_names: list[str]) -> list[str]:
-        """Resolve materialized skill directories."""
-        ...
-
-    def resolveSkillNamesForSources(self, sources: list[dict]) -> list[str]:
-        """Resolve skill names declared by skill source specs."""
         ...

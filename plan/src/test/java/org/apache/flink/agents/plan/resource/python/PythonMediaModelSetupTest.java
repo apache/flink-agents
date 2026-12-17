@@ -70,7 +70,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -200,7 +200,7 @@ class PythonMediaModelSetupTest {
     }
 
     @Test
-    void syncSpeechInvokesBridgeLifecycleAndRejectsClosedUse() throws Exception {
+    void syncSpeechReleasesOnlyTheHandleAndRejectsClosedUse() throws Exception {
         PythonResourceAdapter adapter = mock(PythonResourceAdapter.class);
         PyObject pyResource = mock(PyObject.class);
         when(adapter.invoke("python_java_utils.inspect_media_model", pyResource))
@@ -232,7 +232,7 @@ class PythonMediaModelSetupTest {
                 PythonMediaModelSetup.create(
                         adapter, pyResource, new ResourceDescriptor("py.Setup", Map.of()), null);
         setup.open();
-        verify(adapter).callMethod(pyResource, "open", Map.of());
+        verify(adapter, never()).callMethod(pyResource, "open", Map.of());
 
         MediaResult<AudioBlock> result =
                 ((BaseSpeechSynthesisModelSetup) setup)
@@ -241,7 +241,7 @@ class PythonMediaModelSetupTest {
 
         setup.close();
         setup.close();
-        verify(adapter).callMethod(pyResource, "close", Map.of());
+        verify(adapter, never()).callMethod(pyResource, "close", Map.of());
         verify(pyResource).close();
 
         assertThatThrownBy(
@@ -253,7 +253,7 @@ class PythonMediaModelSetupTest {
     }
 
     @Test
-    void openCallsPythonOpenDirectlyAndUsesInspectedMetadata() throws Exception {
+    void openUsesInspectedMetadataWithoutReopeningTheSetup() throws Exception {
         PythonResourceAdapter adapter = mock(PythonResourceAdapter.class);
         PyObject pySetup = mock(PyObject.class);
         when(adapter.invoke("python_java_utils.inspect_media_model", pySetup))
@@ -281,7 +281,7 @@ class PythonMediaModelSetupTest {
                 PythonMediaModelSetup.create(adapter, pySetup, descriptor, okCtx);
         assertThat(setup.getConnectionName()).isEqualTo("dashscope");
         setup.open();
-        verify(adapter).callMethod(pySetup, "open", Map.of());
+        verify(adapter, never()).callMethod(pySetup, "open", Map.of());
         verifyNoMoreInteractions(okCtx);
 
         // Inspected metadata overrides omitted or stale descriptor arguments.
@@ -313,7 +313,7 @@ class PythonMediaModelSetupTest {
         assertThat(defaultedSetup.getModel()).isEqualTo("cosyvoice-v3-plus");
         assertThat(defaultedSetup.getVoice()).isNull();
         defaultedSetup.open();
-        verify(adapter).callMethod(defaultedPySetup, "open", Map.of());
+        verify(adapter, never()).callMethod(defaultedPySetup, "open", Map.of());
         verifyNoMoreInteractions(okCtx);
 
         // Rejects blank inspected connection string.
@@ -589,8 +589,7 @@ class PythonMediaModelSetupTest {
         PythonResourceAdapter adapter = mock(PythonResourceAdapter.class);
         ResourceContext ctx = mock(ResourceContext.class);
         PyObject pySetup = mock(PyObject.class);
-        when(adapter.initPythonResource(
-                        eq("example.media"), eq("ImageGenerationModelSetup"), anyMap(), eq(ctx)))
+        when(adapter.getResource(anyString(), eq(ResourceType.MEDIA_MODEL.getValue())))
                 .thenReturn(pySetup);
         when(adapter.invoke("python_java_utils.inspect_media_model", pySetup))
                 .thenReturn(
@@ -622,8 +621,7 @@ class PythonMediaModelSetupTest {
         // Closes PyObject when inspection fails.
         ResourceContext badCtx = mock(ResourceContext.class);
         PyObject badPyResource = mock(PyObject.class);
-        when(adapter.initPythonResource(
-                        eq("custom.media"), eq("CustomSetup"), anyMap(), eq(badCtx)))
+        when(adapter.getResource(anyString(), eq(ResourceType.MEDIA_MODEL.getValue())))
                 .thenReturn(badPyResource);
         when(adapter.invoke("python_java_utils.inspect_media_model", badPyResource))
                 .thenReturn(Map.of("task", "unknown_task", "async", false));

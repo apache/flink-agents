@@ -45,7 +45,7 @@ public final class PythonDecisionModelSetup extends BaseDecisionModelSetup
 
     @Override
     public void open() {
-        bridge.open();
+        // The Python cache has already opened the setup and resolved its connection.
     }
 
     @Override

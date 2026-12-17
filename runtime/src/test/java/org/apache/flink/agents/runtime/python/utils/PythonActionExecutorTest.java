@@ -501,6 +501,26 @@ class PythonActionExecutorTest {
     }
 
     @Test
+    void rootAdapterUsesTheRunnerCacheAndReleasesItsHandle() throws Exception {
+        TestFixture fixture = createOpenedExecutor();
+        PyObject cache = mock(PyObject.class);
+        PyObject model = mock(PyObject.class);
+        when(fixture.interpreter.invoke(
+                        "flink_runner_context.get_resource_cache", fixture.runnerContextObject))
+                .thenReturn(cache);
+        when(fixture.interpreter.invoke(
+                        "python_java_utils.get_resource", cache, "model", "chat_model"))
+                .thenReturn(model);
+        try (PythonActionExecutor executor = fixture.executor;
+                PythonResourceAdapterImpl adapter = executor.rootResourceAdapter()) {
+            assertThat(adapter.getResource("model", "chat_model")).isSameAs(model);
+            adapter.close();
+        }
+        verify(cache).close();
+        verify(model, never()).close();
+    }
+
+    @Test
     void initializeResourceScopeBindsChildContextAndEagerMaterializePassesScopeName()
             throws Exception {
         PythonInterpreter interpreter = mockInterpreter();
@@ -592,8 +612,7 @@ class PythonActionExecutorTest {
                         runnerContext,
                         planJson,
                         asyncThreadPool,
-                        resourceAdapter,
-                        jobIdentifier))
+                        resourceAdapter))
                 .thenReturn(runnerContextObject);
 
         PythonActionExecutor executor =

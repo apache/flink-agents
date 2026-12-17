@@ -62,11 +62,6 @@ public final class PythonRerankModelConnection extends BaseRerankModelConnection
     }
 
     @Override
-    public void open() {
-        adapter.callMethod(resource, "open", Map.of());
-    }
-
-    @Override
     public RerankResult rerank(
             String model,
             DataContentBlock query,
@@ -175,8 +170,8 @@ public final class PythonRerankModelConnection extends BaseRerankModelConnection
             return;
         }
         closed = true;
-        try (resource) {
-            adapter.callMethod(resource, "close", Map.of());
+        if (resource != null) {
+            resource.close();
         }
     }
 }

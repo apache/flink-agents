@@ -88,3 +88,47 @@ def test_close_does_not_demote_system_exit_behind_an_earlier_failure() -> None:
         ctx.close()
 
     assert exc_info.value is system_exit
+
+
+def test_close_releases_each_child_once_before_the_root() -> None:
+    ctx, _, root = _create_context()
+    order = []
+    for scope in ("a#1", "b#2"):
+        child = MagicMock()
+        child.close.side_effect = lambda name=scope: order.append(name)
+        ctx._FlinkRunnerContext__scoped_resource_caches[scope] = (None, child)
+    root.close.side_effect = lambda: order.append("root")
+
+    ctx.close()
+    ctx.close()
+
+    assert sorted(order[:-1]) == ["a#1", "b#2"]
+    assert order[-1] == "root"
+    assert ctx._FlinkRunnerContext__scoped_resource_caches == {}
+
+
+def test_long_term_memory_is_bound_after_cache_initialization(monkeypatch) -> None:
+    from flink_agents.plan.agent_plan import AgentPlan
+    from flink_agents.plan.configuration import AgentConfiguration
+    from flink_agents.runtime import flink_runner_context as runtime
+
+    plan = AgentPlan(
+        actions={},
+        resource_providers={},
+        agent_name="agent",
+        config=AgentConfiguration(),
+    )
+    memory = MagicMock()
+    initialize = MagicMock(return_value=memory)
+    monkeypatch.setattr(runtime, "_init_long_term_memory", initialize)
+    ctx = runtime.create_flink_runner_context(
+        MagicMock(), plan.model_dump_json(), MagicMock(), MagicMock()
+    )
+    try:
+        initialize.assert_not_called()
+        assert runtime.initialize_long_term_memory(ctx, "job") is memory
+        initialize.assert_called_once_with(ctx, "job")
+        assert ctx.long_term_memory is memory
+    finally:
+        ctx.close()
+    memory.close.assert_called_once_with()
