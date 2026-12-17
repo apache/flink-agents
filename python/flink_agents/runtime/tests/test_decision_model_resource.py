@@ -84,7 +84,7 @@ class DecisionAgent(Agent):
 def test_python_flink_context_owns_decision_resources() -> None:
     plan = AgentPlan.from_agent(DecisionAgent(), AgentConfiguration())
     java_context, java_adapter, metric_group = MagicMock(), MagicMock(), MagicMock()
-    java_context.getActiveScopePlanJson.return_value = None
+    java_context.getActiveScopeName.return_value = None
     ctx = FlinkRunnerContext(java_context, plan.model_dump_json(), None, java_adapter)
 
     try:

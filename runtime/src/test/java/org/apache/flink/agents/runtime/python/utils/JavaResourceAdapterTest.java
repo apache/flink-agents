@@ -29,7 +29,9 @@ import org.apache.flink.agents.api.chat.messages.ImageBlock;
 import org.apache.flink.agents.api.chat.messages.MessageRole;
 import org.apache.flink.agents.api.chat.messages.TextBlock;
 import org.apache.flink.agents.api.prompt.Prompt;
+import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceContext;
+import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.skills.SkillSourceSpec;
 import org.apache.flink.agents.api.tools.ToolMetadata;
 import org.apache.flink.agents.api.tools.ToolParameterSource;
@@ -47,6 +49,36 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 public class JavaResourceAdapterTest {
+
+    @Test
+    void withResourceContextRebindsChildContextAndReusesMatchingOrNullContext() throws Exception {
+        ResourceContext rootContext = mock(ResourceContext.class);
+        ResourceContext childContext = mock(ResourceContext.class);
+        Resource rootResource = mock(Resource.class);
+        Resource childResource = mock(Resource.class);
+        when(rootContext.getResource("conn", ResourceType.EMBEDDING_MODEL_CONNECTION))
+                .thenReturn(rootResource);
+        when(childContext.getResource("conn", ResourceType.EMBEDDING_MODEL_CONNECTION))
+                .thenReturn(childResource);
+
+        JavaResourceAdapter rootAdapter =
+                new JavaResourceAdapter(
+                        rootContext, Thread.currentThread().getContextClassLoader());
+
+        assertThat(rootAdapter.withResourceContext(null)).isSameAs(rootAdapter);
+        assertThat(rootAdapter.withResourceContext(rootContext)).isSameAs(rootAdapter);
+
+        JavaResourceAdapter childAdapter = rootAdapter.withResourceContext(childContext);
+        assertThat(childAdapter).isNotSameAs(rootAdapter);
+        assertThat(
+                        childAdapter.getResource(
+                                "conn", ResourceType.EMBEDDING_MODEL_CONNECTION.getValue()))
+                .isSameAs(childResource);
+        assertThat(
+                        rootAdapter.getResource(
+                                "conn", ResourceType.EMBEDDING_MODEL_CONNECTION.getValue()))
+                .isSameAs(rootResource);
+    }
 
     @Test
     void exposesSubagentToolMetadataWithoutPassingTheExecutableAcrossTheBridge() throws Exception {
