@@ -20,6 +20,9 @@ package org.apache.flink.agents.api.chat.model.routing;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
+import org.apache.flink.agents.api.annotation.Internal;
 
 import javax.annotation.Nullable;
 
@@ -41,6 +44,7 @@ import java.util.Map;
  *
  * <p>JSON-serializable so it can be persisted/replayed as a durable {@code "route"} call result.
  */
+@Experimental(since = ApiVersions.V1_0_0)
 public final class RoutingDecision implements Serializable {
 
     private static final long serialVersionUID = 1L;
@@ -97,6 +101,7 @@ public final class RoutingDecision implements Serializable {
      * decision reports its <em>original</em> latency, not the replay's. Without a store (the
      * default) the decision re-executes on recovery and reports fresh timing.
      */
+    @Internal
     public RoutingDecision withDecisionMs(double decisionMs) {
         return new RoutingDecision(selectedModel, abstain, reason, score, metadata, decisionMs);
     }

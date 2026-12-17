@@ -21,12 +21,16 @@ package org.apache.flink.agents.api.chat.messages;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Internal;
+import org.apache.flink.agents.api.annotation.Stable;
 
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 
 /** A model tool call. The ID is unique within its tool request, not globally. */
+@Stable(since = ApiVersions.V1_0_0)
 public final class ToolCallBlock extends ContentBlock {
     private static final String TYPE_FIELD = "type";
     private static final String CALL_ID_FIELD = "call_id";
@@ -88,6 +92,7 @@ public final class ToolCallBlock extends ContentBlock {
     }
 
     @Override
+    @Internal
     public Map<String, Object> sanitize() {
         return Map.of(
                 TYPE_FIELD, getType(),

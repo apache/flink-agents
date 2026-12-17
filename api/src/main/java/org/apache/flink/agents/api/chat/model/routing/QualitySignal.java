@@ -17,6 +17,9 @@
  */
 package org.apache.flink.agents.api.chat.model.routing;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
+
 /**
  * A user-defined quality signal for {@link Escalation}: judges one model round and decides whether
  * the request should move to the next tier.
@@ -38,6 +41,7 @@ package org.apache.flink.agents.api.chat.model.routing;
  * before custom signals and need no implementation here. Once the answer is accepted, the request's
  * output schema, if any, is applied; an answer that cannot be shaped into it is rejected as well.
  */
+@Experimental(since = ApiVersions.V1_0_0)
 public interface QualitySignal {
 
     /**

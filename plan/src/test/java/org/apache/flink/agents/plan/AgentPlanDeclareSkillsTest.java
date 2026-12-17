@@ -21,6 +21,7 @@ package org.apache.flink.agents.plan;
 import org.apache.flink.agents.api.agents.Agent;
 import org.apache.flink.agents.api.resource.PythonResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
+import org.apache.flink.agents.api.resource.ResourceName;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.resource.TestResourceContexts;
 import org.apache.flink.agents.api.skills.SkillSourceSpec;
@@ -130,7 +131,7 @@ class AgentPlanDeclareSkillsTest {
         assertNotNull(tools);
         assertTrue(tools.get(Skills.LOAD_SKILL_TOOL) instanceof JavaResourceProvider);
         assertEquals(
-                "org.apache.flink.agents.runtime.skill.LoadSkillTool",
+                ResourceName.Tool.LOAD_SKILL,
                 ((JavaResourceProvider) tools.get(Skills.LOAD_SKILL_TOOL))
                         .getDescriptor()
                         .getClazz());
@@ -220,7 +221,7 @@ class AgentPlanDeclareSkillsTest {
                 assertTrue(provider instanceof JavaSerializableResourceProvider);
             } else {
                 assertEquals(
-                        "org.apache.flink.agents.plan.tools.bash.BashTool",
+                        ResourceName.Tool.BASH,
                         ((JavaResourceProvider) provider).getDescriptor().getClazz());
             }
         }

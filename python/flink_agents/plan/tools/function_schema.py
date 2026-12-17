@@ -38,7 +38,12 @@ class FunctionSchema:
     """
 
     def __init__(
-        self, function: Callable, injected_args: list[str] | None = None
+        self,
+        function: Callable,
+        injected_args: list[str] | None = None,
+        *,
+        tool_name: str,
+        tool_description: str | None = None,
     ) -> None:
         """Compile the full signature and hide injected fields in model metadata."""
         self.signature = inspect.signature(function)
@@ -94,8 +99,10 @@ class FunctionSchema:
                 name for name in visible_schema["required"] if name not in hidden_names
             ]
         self.metadata = ToolMetadata(
-            name=function.__name__,
-            description=doc.description or "",
+            name=tool_name,
+            description=tool_description
+            if tool_description is not None
+            else doc.description or "",
             args_schema=visible_schema,
         )
         # Reject invalid static defaults while compiling, not on the first call.

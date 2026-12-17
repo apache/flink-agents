@@ -19,12 +19,13 @@
 package org.apache.flink.agents.runtime;
 
 import org.apache.flink.agents.api.resource.ResourceType;
+import org.apache.flink.agents.api.tools.Tool;
 import org.apache.flink.agents.api.tools.ToolParameters;
 import org.apache.flink.agents.api.tools.ToolResponse;
 import org.apache.flink.agents.api.tools.VectorStoreSearchTool;
 import org.apache.flink.agents.api.vectorstores.BaseVectorStore;
 import org.apache.flink.agents.api.vectorstores.VectorStoreQueryResult;
-import org.apache.flink.agents.plan.resourceprovider.JavaSerializableResourceProvider;
+import org.apache.flink.agents.plan.resourceprovider.JavaResourceProvider;
 import org.apache.flink.agents.plan.resourceprovider.ResourceProvider;
 import org.junit.jupiter.api.Test;
 
@@ -50,23 +51,15 @@ class VectorStoreSearchToolResourceCacheTest {
     private static final String TOOL = "search_docs";
     private static final String STORE = "knowledge_base";
 
-    /** A tool provider as the operator sees it: restored from its serialized form. */
-    private static ResourceProvider restoredToolProvider() throws Exception {
-        JavaSerializableResourceProvider registered =
-                JavaSerializableResourceProvider.createResourceProvider(
-                        TOOL,
-                        ResourceType.TOOL,
-                        VectorStoreSearchTool.builder()
-                                .name(TOOL)
-                                .description("Search the docs.")
-                                .vectorStore(STORE)
-                                .build());
-        return new JavaSerializableResourceProvider(
-                registered.getName(),
-                registered.getType(),
-                registered.getModule(),
-                registered.getClazz(),
-                registered.getSerializedResource());
+    private static ResourceProvider toolProvider() {
+        return new JavaResourceProvider(
+                TOOL,
+                ResourceType.TOOL,
+                VectorStoreSearchTool.builder()
+                        .name(TOOL)
+                        .description("Search the docs.")
+                        .vectorStore(STORE)
+                        .build());
     }
 
     private static ResourceProvider providerOf(BaseVectorStore store) throws Exception {
@@ -76,7 +69,7 @@ class VectorStoreSearchToolResourceCacheTest {
     }
 
     @Test
-    void restoredToolResolvesItsStoreOnceAndSharesItAcrossCalls() throws Exception {
+    void toolResolvesItsStoreOnceAndSharesItAcrossCalls() throws Exception {
         BaseVectorStore store = mock(BaseVectorStore.class);
         CountDownLatch bothQuerying = new CountDownLatch(2);
         when(store.query(any()))
@@ -91,10 +84,9 @@ class VectorStoreSearchToolResourceCacheTest {
                 new ResourceCache(
                         Map.of(
                                 ResourceType.VECTOR_STORE, Map.of(STORE, storeProvider),
-                                ResourceType.TOOL, Map.of(TOOL, restoredToolProvider())));
+                                ResourceType.TOOL, Map.of(TOOL, toolProvider())));
 
-        VectorStoreSearchTool tool =
-                (VectorStoreSearchTool) cache.getResource(TOOL, ResourceType.TOOL);
+        Tool tool = (Tool) cache.getResource(TOOL, ResourceType.TOOL);
         ExecutorService workers = Executors.newFixedThreadPool(2);
         try {
             Future<ToolResponse> first =
@@ -120,7 +112,7 @@ class VectorStoreSearchToolResourceCacheTest {
     @Test
     void undeclaredVectorStoreFailsWhenTheToolIsResolved() throws Exception {
         ResourceCache cache =
-                new ResourceCache(Map.of(ResourceType.TOOL, Map.of(TOOL, restoredToolProvider())));
+                new ResourceCache(Map.of(ResourceType.TOOL, Map.of(TOOL, toolProvider())));
 
         assertThatThrownBy(() -> cache.getResource(TOOL, ResourceType.TOOL))
                 .isInstanceOf(IllegalArgumentException.class)

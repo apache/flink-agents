@@ -18,6 +18,10 @@
 
 package org.apache.flink.agents.api.chat.model.routing;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
+import org.apache.flink.agents.api.annotation.Internal;
+
 import javax.annotation.Nullable;
 
 import java.io.Serializable;
@@ -37,46 +41,47 @@ import java.util.regex.PatternSyntaxException;
  * the agent plan as a language-neutral type tag plus arguments, so a non-Java runtime can execute
  * the same plan with its own executors.
  */
+@Experimental(since = ApiVersions.V1_0_0)
 public final class RoutingStrategy implements Serializable {
 
     private static final long serialVersionUID = 2L;
 
     /** Argument key: the judge chat-model name ({@code LLM_JUDGE}). */
-    public static final String ARG_JUDGE_MODEL = "judge_model";
+    @Internal public static final String ARG_JUDGE_MODEL = "judge_model";
 
     /** Argument key: optional judge system-prompt template ({@code LLM_JUDGE}). */
-    public static final String ARG_PROMPT_TEMPLATE = "prompt_template";
+    @Internal public static final String ARG_PROMPT_TEMPLATE = "prompt_template";
 
     /**
      * Argument key: optional cap (in characters) on the conversation context included in the judge
      * or decision-model input ({@code LLM_JUDGE}, {@code DECISION_MODEL}). Unset means the model
      * sees the complete message list.
      */
-    public static final String ARG_MAX_CONTEXT_CHARS = "max_context_chars";
+    @Internal public static final String ARG_MAX_CONTEXT_CHARS = "max_context_chars";
 
     /** Argument key: the decision-model setup name ({@code DECISION_MODEL}). */
-    public static final String ARG_DECISION_MODEL = "decision_model";
+    @Internal public static final String ARG_DECISION_MODEL = "decision_model";
 
     /**
      * Argument key: optional instructions for the decision model's choice question ({@code
      * DECISION_MODEL}). Unset means the built-in instruction is used.
      */
-    public static final String ARG_INSTRUCTIONS = "instructions";
+    @Internal public static final String ARG_INSTRUCTIONS = "instructions";
 
     /**
      * Argument key: optional minimum probability of the chosen candidate ({@code DECISION_MODEL}).
      * A choice whose probability is below it abstains to the router's default model.
      */
-    public static final String ARG_MIN_PROBABILITY = "min_probability";
+    @Internal public static final String ARG_MIN_PROBABILITY = "min_probability";
 
     /** Argument key: the candidate-to-regex rule map ({@code RULE_BASED}). */
-    public static final String ARG_RULES = "rules";
+    @Internal public static final String ARG_RULES = "rules";
 
     /**
      * The flags rule patterns are compiled with — shared by declaration validation (below) and the
      * plan-side execution compile, so the two sites cannot drift.
      */
-    public static final int RULE_PATTERN_FLAGS = Pattern.CASE_INSENSITIVE;
+    @Internal public static final int RULE_PATTERN_FLAGS = Pattern.CASE_INSENSITIVE;
 
     private final RoutingStrategyType type;
     private final Map<String, Object> arguments;
@@ -116,6 +121,7 @@ public final class RoutingStrategy implements Serializable {
      * is built, and the router resource then only decodes. The fluent factories in {@link
      * Strategies} use the constructor, which validates as the declaration is written.
      */
+    @Internal
     public static RoutingStrategy parse(
             RoutingStrategyType type,
             Map<String, Object> arguments,
@@ -128,6 +134,7 @@ public final class RoutingStrategy implements Serializable {
      *
      * @throws IllegalArgumentException when a rule is broken
      */
+    @Internal
     public void validate() {
         switch (type) {
             case LLM_JUDGE:
@@ -225,6 +232,7 @@ public final class RoutingStrategy implements Serializable {
      * anchor adds its prompt and skill-discovery messages. Truncation is flagged in the decision
      * metadata ({@code judge_context_truncated} or {@code decision_context_truncated}).
      */
+    @Experimental(inProgress = true)
     public RoutingStrategy withMaxContextChars(int maxContextChars) {
         if (type != RoutingStrategyType.LLM_JUDGE && type != RoutingStrategyType.DECISION_MODEL) {
             throw new IllegalStateException(
@@ -243,6 +251,7 @@ public final class RoutingStrategy implements Serializable {
      * probability map stay in the decision metadata. The probability is the provider's reported
      * value for the chosen candidate; the framework does not normalize the distribution.
      */
+    @Experimental(inProgress = true)
     public RoutingStrategy withMinProbability(double minProbability) {
         if (type != RoutingStrategyType.DECISION_MODEL) {
             throw new IllegalStateException(

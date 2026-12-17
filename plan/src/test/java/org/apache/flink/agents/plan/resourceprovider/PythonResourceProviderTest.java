@@ -84,6 +84,23 @@ class PythonResourceProviderTest {
     }
 
     @Test
+    void unsupportedToolIdentifiesTheRegistrationAndMissingMapping() {
+        PythonResourceProvider provider =
+                new PythonResourceProvider(
+                        "lookup",
+                        ResourceType.TOOL,
+                        new PythonResourceDescriptor("example", "SearchTool", Map.of()));
+
+        Throwable failure = catchThrowable(() -> provider.provide(mock(ResourceContext.class)));
+
+        assertThat(failure)
+                .isInstanceOf(UnsupportedOperationException.class)
+                .hasMessageContaining("Cannot load Python tool 'lookup' in Java")
+                .hasMessageContaining("No built-in Java tool matches 'example.SearchTool'")
+                .hasMessageContaining("FunctionTool");
+    }
+
+    @Test
     void mcpServerUsesImplementationFromDescriptor() throws Exception {
         PythonResourceAdapter adapter = mock(PythonResourceAdapter.class);
         PyObject pythonResource = mock(PyObject.class);

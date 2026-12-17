@@ -24,7 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
 from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.resource_context import ResourceContext
-from flink_agents.api.stability import Stable
+from flink_agents.api.stability import Stable, experimental
 
 if TYPE_CHECKING:
     from flink_agents.api.metric_group import MetricGroup
@@ -132,11 +132,7 @@ class SerializableResource(Resource, ABC):
         return self
 
 
-# Placeholders a declaration puts where a descriptor names its class when the
-# framework, not the declaration, chooses the implementation. The plan names the
-# implementation when it builds the agent plan.
 MODEL_ROUTER_PLACEHOLDER = "MODEL_ROUTER_PLACEHOLDER"
-_PLACEHOLDERS = frozenset({MODEL_ROUTER_PLACEHOLDER})
 
 
 class ResourceDescriptor(BaseModel):
@@ -374,8 +370,12 @@ class ResourceName:
             )
 
             # Gemini
-            GEMINI_CONNECTION = "org.apache.flink.agents.integrations.chatmodels.gemini.GeminiChatModelConnection"
-            GEMINI_SETUP = "org.apache.flink.agents.integrations.chatmodels.gemini.GeminiChatModelSetup"
+            GEMINI_CONNECTION: Annotated[str, Stable(since=V1_0_0)] = (
+                "org.apache.flink.agents.integrations.chatmodels.gemini.GeminiChatModelConnection"
+            )
+            GEMINI_SETUP: Annotated[str, Stable(since=V1_0_0)] = (
+                "org.apache.flink.agents.integrations.chatmodels.gemini.GeminiChatModelSetup"
+            )
 
             # Ollama
             OLLAMA_CONNECTION: Annotated[str, Stable(since=V1_0_0)] = (
@@ -454,6 +454,14 @@ class ResourceName:
             OPENAI_CONNECTION = "org.apache.flink.agents.integrations.embeddingmodels.openai.OpenAIEmbeddingModelConnection"
             OPENAI_SETUP = "org.apache.flink.agents.integrations.embeddingmodels.openai.OpenAIEmbeddingModelSetup"
 
+    @experimental(since=V1_0_0)
+    class Tool:
+        """Language-neutral tool identifiers resolved by the runtime provider."""
+
+        BASH = "BASH_TOOL_PLACEHOLDER"
+        LOAD_SKILL = "LOAD_SKILL_TOOL_PLACEHOLDER"
+        VECTOR_STORE_SEARCH = "VECTOR_STORE_SEARCH_PLACEHOLDER"
+
     class VectorStore:
         """VectorStore resource names."""
 
@@ -529,3 +537,14 @@ class ResourceName:
 
     # MCP resource names
     MCP_SERVER = "flink_agents.integrations.mcp.mcp.MCPServer"
+
+
+# Framework-owned resources can be declared without an implementation module.
+_PLACEHOLDERS = frozenset(
+    {
+        MODEL_ROUTER_PLACEHOLDER,
+        ResourceName.Tool.BASH,
+        ResourceName.Tool.LOAD_SKILL,
+        ResourceName.Tool.VECTOR_STORE_SEARCH,
+    }
+)

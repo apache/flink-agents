@@ -24,6 +24,7 @@ import org.apache.flink.agents.api.annotation.ToolParam;
 import org.apache.flink.agents.api.tools.ToolMetadata;
 import org.apache.flink.agents.api.tools.ToolParameterInjection;
 import org.apache.flink.agents.api.tools.ToolParameters;
+import org.apache.flink.agents.plan.ChatFixtures;
 import org.apache.flink.agents.plan.JavaFunction;
 import org.apache.flink.agents.plan.exceptions.UncapturableException;
 import org.junit.jupiter.api.Assertions;
@@ -38,8 +39,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 public class FunctionToolTest {
     @Test
     void frameworkFaultEscapesTheFunctionToolConversion() throws Exception {
-        FunctionTool tool =
-                FunctionTool.fromStaticMethod(FunctionToolTest.class.getMethod("frameworkFault"));
+        FunctionTool tool = ChatFixtures.functionTool(FunctionToolTest.class, "frameworkFault");
         assertThatThrownBy(() -> tool.call(new ToolParameters(Map.of())))
                 .isInstanceOf(UncapturableException.class)
                 .hasRootCauseMessage("state store unavailable");
@@ -71,10 +71,14 @@ public class FunctionToolTest {
 
     @Test
     public void testToolMetadataSerializable() throws Exception {
-        Method method =
-                FunctionToolTest.class.getMethod(
-                        "calculate", Double.class, Double.class, String.class);
-        ToolMetadata origin = FunctionTool.fromStaticMethod(method).getMetadata();
+        ToolMetadata origin =
+                ChatFixtures.functionTool(
+                                FunctionToolTest.class,
+                                "calculate",
+                                Double.class,
+                                Double.class,
+                                String.class)
+                        .getMetadata();
         ObjectMapper mapper = new ObjectMapper();
         String json = mapper.writeValueAsString(origin);
         ToolMetadata deserialize = mapper.readValue(json, ToolMetadata.class);
@@ -92,8 +96,8 @@ public class FunctionToolTest {
                         method.getName(),
                         new Class[] {Double.class, Double.class, String.class});
         FunctionTool tool =
-                new FunctionTool(
-                        null,
+                FunctionTool.forResource(
+                        method.getName(),
                         javaFunction,
                         Map.of(
                                 "operation",
@@ -109,8 +113,7 @@ public class FunctionToolTest {
     @Test
     void cancellationEscapesToolResponseConversionAndPreservesCause() throws Exception {
         FunctionTool tool =
-                FunctionTool.fromStaticMethod(
-                        FunctionToolTest.class.getMethod("failingTool", String.class));
+                ChatFixtures.functionTool(FunctionToolTest.class, "failingTool", String.class);
         for (String kind :
                 java.util.List.of("interrupt", "nio", "wrapped", "cancel", "marked-interrupt")) {
             try {

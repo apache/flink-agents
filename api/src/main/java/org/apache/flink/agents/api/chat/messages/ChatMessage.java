@@ -23,6 +23,9 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Internal;
+import org.apache.flink.agents.api.annotation.Stable;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -51,6 +54,7 @@ import java.util.stream.Collectors;
  * <p>Metadata holds additional message-level information, such as provider-specific attributes. It
  * is separate from the content blocks and is not included by {@link #getText()}.
  */
+@Stable(since = ApiVersions.V1_0_0)
 public final class ChatMessage {
     private static final String ROLE_FIELD = "role";
     private static final String BLOCKS_FIELD = "blocks";
@@ -145,10 +149,12 @@ public final class ChatMessage {
     }
 
     @JsonIgnore
+    @Internal
     public Map<String, Object> toMap() {
         return MAPPER.convertValue(this, new TypeReference<Map<String, Object>>() {});
     }
 
+    @Internal
     public static ChatMessage fromMap(Map<String, Object> value) {
         Map<String, Object> fields = new HashMap<>(value);
         fields.putIfAbsent(METADATA_FIELD, Map.of());
@@ -182,6 +188,7 @@ public final class ChatMessage {
         return new ChatMessage(MessageRole.TOOL, List.of(result));
     }
 
+    @Internal
     public static int findFirstSystemMessage(List<ChatMessage> messages) {
         for (int i = 0; i < messages.size(); i++)
             if (messages.get(i).role == MessageRole.SYSTEM) {

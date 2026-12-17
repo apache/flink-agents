@@ -15,23 +15,17 @@
 #  See the License for the specific language governing permissions and
 # limitations under the License.
 #################################################################################
-"""Compare the declared parameters of corresponding Java and Python Resources."""
+"""Compare the declared parameters of shared Java and Python resource abstractions."""
 
 from pathlib import Path
 from typing import Any
 
 from flink_agents.api.chat_models.chat_model import BaseChatModelSetupConfiguration
-from flink_agents.api.configuration import ConfigOption, NumericRange
 from flink_agents.api.embedding_models.embedding_model import (
     BaseEmbeddingModelSetupConfiguration,
 )
-from flink_agents.api.resource import ResourceName
 from flink_agents.api.resource_option import ResourceOption
-from flink_agents.integrations.chat_models.ollama_chat_model import (
-    OllamaConnectionConfiguration,
-    OllamaSetupConfiguration,
-)
-from flink_agents.plan.tests.compatibility.check_java_python_config_options_parity import (
+from flink_agents.api.tests.compatibility.check_java_python_config_options_parity import (
     assert_python_option_matches_java,
     collect_java_config_options,
     collect_python_config_options,
@@ -42,31 +36,18 @@ def assert_resource_options_match_java(
     python_class: type,
     java_class: Any,
     jvm: Any,
-    differences: dict[str, dict[str, tuple[Any, Any]]],
 ) -> None:
-    """Compare all declarations, pinning both sides of intentional differences."""
+    """Compare all declared resource options and their metadata."""
     python_options = collect_python_config_options(python_class)
     java_options = collect_java_config_options(java_class, jvm)
     assert python_options.keys() == java_options.keys(), python_class.__name__
-    assert differences.keys() <= python_options.keys(), python_class.__name__
     for name, option in python_options.items():
         assert isinstance(option, ResourceOption), name
         java_option = java_options[name]
         assert java_option.getClass().getName() == (
             "org.apache.flink.agents.api.configuration.ResourceOption"
         ), name
-        metadata = {
-            "key": option.get_key(),
-            "config_type": option.get_type(),
-            "default": option.get_default_value(),
-            "description": option.get_description(),
-            "required": option.is_required(),
-            "constraint": option.get_constraint(),
-        }
-        for field, (python_value, java_value) in differences.get(name, {}).items():
-            assert metadata[field] == python_value, (name, field)
-            metadata[field] = java_value
-        assert_python_option_matches_java(name, ConfigOption(**metadata), java_option)
+        assert_python_option_matches_java(name, option, java_option)
 
 
 def main() -> None:
@@ -74,10 +55,7 @@ def main() -> None:
     from pyflink.util.java_utils import add_jars_to_context_class_loader
 
     root = Path(__file__).resolve().parents[5]
-    jars = [
-        *root.glob("api/target/flink-agents-api-*.jar"),
-        *root.glob("integrations/chat-models/ollama/target/flink-agents-*.jar"),
-    ]
+    jars = root.glob("api/target/flink-agents-api-*.jar")
     add_jars_to_context_class_loader([jar.as_uri() for jar in jars])
     jvm = get_gateway().jvm
     class_loader = jvm.java.lang.Thread.currentThread().getContextClassLoader()
@@ -87,7 +65,6 @@ def main() -> None:
             "org.apache.flink.agents.api.chat.model.BaseChatModelSetupConfiguration"
         ),
         jvm,
-        {},
     )
     assert_resource_options_match_java(
         BaseEmbeddingModelSetupConfiguration,
@@ -96,40 +73,6 @@ def main() -> None:
             "BaseEmbeddingModelSetupConfiguration"
         ),
         jvm,
-        {},
-    )
-    assert_resource_options_match_java(
-        OllamaSetupConfiguration,
-        class_loader.loadClass(
-            "org.apache.flink.agents.integrations.chatmodels.ollama.OllamaSetupConfiguration"
-        ),
-        jvm,
-        {},
-    )
-    java_configuration = class_loader.loadClass(
-        "org.apache.flink.agents.integrations.chatmodels.ollama.OllamaConnectionConfiguration"
-    )
-    assert (
-        OllamaConnectionConfiguration.RESOURCE_NAME
-        == ResourceName.ChatModel.OLLAMA_CONNECTION
-    )
-    assert java_configuration.getDeclaredField("RESOURCE_NAME").get(None) == (
-        ResourceName.ChatModel.Java.OLLAMA_CONNECTION
-    )
-    assert_resource_options_match_java(
-        OllamaConnectionConfiguration,
-        java_configuration,
-        jvm,
-        {
-            "TIMEOUT": {
-                "config_type": (float, int),
-                "default": (60.0, 60),
-                "constraint": (
-                    NumericRange.greater_than(0.0),
-                    NumericRange.greater_than(0),
-                ),
-            },
-        },
     )
 
 

@@ -18,6 +18,8 @@
 
 package org.apache.flink.agents.api.chat.model.routing;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
 import org.apache.flink.agents.api.chat.messages.ChatMessage;
 import org.apache.flink.agents.api.chat.messages.MessageRole;
 
@@ -44,6 +46,7 @@ import java.util.UUID;
  * The message list and prompt-args map are defensive copies. Values nested in prompt args remain
  * shared; routing strategies must treat those values as read-only.
  */
+@Experimental(since = ApiVersions.V1_0_0)
 public final class RoutingContext {
 
     private final UUID requestId;

@@ -24,6 +24,10 @@ import java.util.Map;
 public final class PythonResourceDescriptor extends ResourceDescriptor {
     public PythonResourceDescriptor(String module, String clazz, Map<String, Object> arguments) {
         super(module, clazz, arguments);
+        // Python plans omit the module for framework-provided tools.
+        if ("".equals(module) && ResourceName.Tool.isPlaceholder(clazz)) {
+            return;
+        }
         if (module == null || module.isBlank() || clazz == null || clazz.isBlank()) {
             throw new IllegalArgumentException("A Python module and class must be specified.");
         }

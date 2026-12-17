@@ -21,10 +21,13 @@ package org.apache.flink.agents.api.chat.messages;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
 
 import javax.annotation.Nullable;
 
 /** The image content of a {@link ChatMessage} — see {@link MediaBlock} for the media shape. */
+@Experimental(since = ApiVersions.V1_0_0)
 public final class ImageBlock extends MediaBlock {
 
     @JsonCreator

@@ -19,6 +19,7 @@
 package org.apache.flink.agents.api.resource;
 
 import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
 import org.apache.flink.agents.api.annotation.Stable;
 
 /**
@@ -66,8 +67,11 @@ public final class ResourceName {
                 "org.apache.flink.agents.integrations.chatmodels.bedrock.BedrockChatModelSetup";
 
         // Gemini
+        @Stable(since = ApiVersions.V1_0_0)
         public static final String GEMINI_CONNECTION =
                 "org.apache.flink.agents.integrations.chatmodels.gemini.GeminiChatModelConnection";
+
+        @Stable(since = ApiVersions.V1_0_0)
         public static final String GEMINI_SETUP =
                 "org.apache.flink.agents.integrations.chatmodels.gemini.GeminiChatModelSetup";
 
@@ -241,6 +245,22 @@ public final class ResourceName {
         }
 
         private EmbeddingModel() {}
+    }
+
+    /** Language-neutral tool identifiers resolved by the runtime that provides the tool. */
+    @Experimental(since = ApiVersions.V1_0_0)
+    public static final class Tool {
+        public static final String BASH = "BASH_TOOL_PLACEHOLDER";
+        public static final String LOAD_SKILL = "LOAD_SKILL_TOOL_PLACEHOLDER";
+        public static final String VECTOR_STORE_SEARCH = "VECTOR_STORE_SEARCH_PLACEHOLDER";
+
+        static boolean isPlaceholder(String clazz) {
+            return BASH.equals(clazz)
+                    || LOAD_SKILL.equals(clazz)
+                    || VECTOR_STORE_SEARCH.equals(clazz);
+        }
+
+        private Tool() {}
     }
 
     // ==================== VectorStore ====================

@@ -19,6 +19,8 @@ package org.apache.flink.agents.api.chat.model.routing;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
 
 import javax.annotation.Nullable;
 
@@ -30,6 +32,7 @@ import java.util.Objects;
  * request to the next tier with a reason and an optional score. Verdicts are plain data so the
  * engine can persist them as durable records and reuse them on replay.
  */
+@Experimental(since = ApiVersions.V1_0_0)
 public final class QualityVerdict implements Serializable {
     private static final long serialVersionUID = 1L;
 

@@ -25,6 +25,8 @@ import com.fasterxml.jackson.core.JsonToken;
 import com.fasterxml.jackson.databind.DeserializationContext;
 import com.fasterxml.jackson.databind.JsonDeserializer;
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Stable;
 
 import java.io.IOException;
 import java.util.HashMap;
@@ -32,6 +34,7 @@ import java.util.Map;
 import java.util.Objects;
 
 /** Per-invocation token counts. Null means unknown; zero is a valid measurement. */
+@Stable(since = ApiVersions.V1_0_0)
 public final class TokenUsage {
     private static final String PROMPT_TOKENS_FIELD = "prompt_tokens";
     private static final String COMPLETION_TOKENS_FIELD = "completion_tokens";

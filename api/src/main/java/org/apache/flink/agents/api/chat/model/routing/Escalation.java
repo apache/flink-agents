@@ -17,6 +17,10 @@
  */
 package org.apache.flink.agents.api.chat.model.routing;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
+import org.apache.flink.agents.api.annotation.Internal;
+
 import javax.annotation.Nullable;
 
 import java.io.Serializable;
@@ -59,17 +63,18 @@ import java.util.Set;
  * first tier, which also becomes the default model when none is set. A strategy may still pick the
  * starting tier.
  */
+@Experimental(since = ApiVersions.V1_0_0)
 public final class Escalation implements Serializable {
     private static final long serialVersionUID = 1L;
 
     /** Router argument: the tiers, cheapest first. */
-    public static final String TIERS_KEY = "escalation_tiers";
+    @Internal public static final String TIERS_KEY = "escalation_tiers";
 
     /** Router argument: the declared signals, each a map (see {@link Signal}). */
-    public static final String SIGNALS_KEY = "escalation_signals";
+    @Internal public static final String SIGNALS_KEY = "escalation_signals";
 
     /** Router argument: the maximum number of hops for one request. */
-    public static final String MAX_ESCALATIONS_KEY = "escalation_max";
+    @Internal public static final String MAX_ESCALATIONS_KEY = "escalation_max";
 
     private final List<String> tiers;
     private final List<Signal> signals;
@@ -123,11 +128,13 @@ public final class Escalation implements Serializable {
     }
 
     /** Position of {@code candidate} in the tiers, or -1 when it is not a tier. */
+    @Internal
     public int tierIndex(String candidate) {
         return tiers.indexOf(candidate);
     }
 
     /** The tier after {@code candidate}, if any. */
+    @Internal
     public Optional<String> nextTier(String candidate) {
         int index = tiers.indexOf(candidate);
         if (index < 0 || index + 1 >= tiers.size()) {
@@ -137,6 +144,7 @@ public final class Escalation implements Serializable {
     }
 
     /** Writes this policy into a router's descriptor arguments. */
+    @Internal
     public void toArguments(Map<String, Object> arguments) {
         arguments.put(TIERS_KEY, new ArrayList<>(tiers));
         if (!signals.isEmpty()) {
@@ -160,6 +168,7 @@ public final class Escalation implements Serializable {
      *
      * @throws IllegalArgumentException when a field cannot be decoded
      */
+    @Internal
     public static Optional<Escalation> fromArguments(
             String subject, Map<String, Object> arguments) {
         Object rawTiers = arguments.get(TIERS_KEY);
@@ -235,6 +244,7 @@ public final class Escalation implements Serializable {
      *
      * @throws IllegalArgumentException when a rule is broken
      */
+    @Internal
     public void validate(String subject) {
         try {
             requireDeclaration(tiers, maxEscalations);
@@ -253,6 +263,7 @@ public final class Escalation implements Serializable {
     }
 
     /** Every tier must be a candidate of the router. */
+    @Internal
     public void requireTiersAreCandidates(String subject, List<String> candidates) {
         for (String tier : tiers) {
             if (!candidates.contains(tier)) {
@@ -321,14 +332,14 @@ public final class Escalation implements Serializable {
     public static final class Signal implements Serializable {
         private static final long serialVersionUID = 1L;
 
-        public static final String TYPE_KEY = "type";
-        public static final String TYPE_DECISION_MODEL = "decision_model";
-        public static final String TYPE_CUSTOM = "custom";
-        public static final String DECISION_MODEL_KEY = "decision_model";
-        public static final String MIN_PROBABILITY_KEY = "min_probability";
-        public static final String INSTRUCTIONS_KEY = "instructions";
-        public static final String SIGNAL_CLASS_KEY = "signal_class";
-        public static final String ARGS_KEY = "args";
+        @Internal public static final String TYPE_KEY = "type";
+        @Internal public static final String TYPE_DECISION_MODEL = "decision_model";
+        @Internal public static final String TYPE_CUSTOM = "custom";
+        @Internal public static final String DECISION_MODEL_KEY = "decision_model";
+        @Internal public static final String MIN_PROBABILITY_KEY = "min_probability";
+        @Internal public static final String INSTRUCTIONS_KEY = "instructions";
+        @Internal public static final String SIGNAL_CLASS_KEY = "signal_class";
+        @Internal public static final String ARGS_KEY = "args";
 
         private final String type;
         private final Map<String, Object> arguments;
@@ -347,33 +358,39 @@ public final class Escalation implements Serializable {
         }
 
         /** The decision model name of a decision-model signal. */
+        @Internal
         public String decisionModel() {
             return (String) arguments.get(DECISION_MODEL_KEY);
         }
 
         /** The threshold of a decision-model signal. */
+        @Internal
         public double minProbability() {
             return ((Number) arguments.get(MIN_PROBABILITY_KEY)).doubleValue();
         }
 
         /** The predicate instructions of a decision-model signal, or null for the default. */
         @Nullable
+        @Internal
         public String instructions() {
             return (String) arguments.get(INSTRUCTIONS_KEY);
         }
 
         /** The class name of a custom signal. */
+        @Internal
         public String signalClass() {
             return (String) arguments.get(SIGNAL_CLASS_KEY);
         }
 
         /** The arguments of a custom signal, never null. */
         @SuppressWarnings("unchecked")
+        @Internal
         public Map<String, Object> signalArgs() {
             Object args = arguments.get(ARGS_KEY);
             return args instanceof Map ? (Map<String, Object>) args : Collections.emptyMap();
         }
 
+        @Internal
         public Map<String, Object> toMap() {
             Map<String, Object> map = new LinkedHashMap<>();
             map.put(TYPE_KEY, type);

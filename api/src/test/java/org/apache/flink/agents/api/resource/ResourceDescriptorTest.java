@@ -116,6 +116,9 @@ public class ResourceDescriptorTest {
 
     @Test
     void invalidPythonClassNamesAreRejected() {
+        Assertions.assertThrows(
+                IllegalArgumentException.class,
+                () -> new PythonResourceDescriptor("", "Chat", Map.of()));
         for (String clazz : List.of("", "Chat", "module.", ".Chat")) {
             Assertions.assertThrows(
                     IllegalArgumentException.class,

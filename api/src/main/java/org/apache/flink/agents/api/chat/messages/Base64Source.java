@@ -21,6 +21,9 @@ package org.apache.flink.agents.api.chat.messages;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
+import org.apache.flink.agents.api.annotation.Internal;
 
 import java.util.Base64;
 import java.util.LinkedHashMap;
@@ -28,6 +31,7 @@ import java.util.Map;
 import java.util.Objects;
 
 /** An inline media payload, carried as base64 text. */
+@Experimental(since = ApiVersions.V1_0_0)
 public final class Base64Source extends MediaSource {
 
     private final String data;
@@ -72,6 +76,7 @@ public final class Base64Source extends MediaSource {
      * reconstruct a source from logged output fails loudly instead of yielding a fake payload.
      */
     @Override
+    @Internal
     public Map<String, Object> sanitize() {
         Map<String, Object> safe = new LinkedHashMap<>();
         safe.put("type", getType());
