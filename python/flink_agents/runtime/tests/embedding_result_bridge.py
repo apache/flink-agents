@@ -117,12 +117,15 @@ def create_default_setup(provider: str, explicit_null: bool) -> BaseEmbeddingMod
     context.get_resource.return_value = ModelNameConnection()
     options = {"model": None} if explicit_null else {}
     if provider == "ollama":
-        return OllamaEmbeddingModelSetup(
+        setup = OllamaEmbeddingModelSetup(
             connection="conn", resource_context=context, **options
         )
-    return DashScopeEmbeddingModelSetup(
-        connection="conn", resource_context=context, api_type=provider, **options
-    )
+    else:
+        setup = DashScopeEmbeddingModelSetup(
+            connection="conn", resource_context=context, api_type=provider, **options
+        )
+    setup.open()
+    return setup
 
 
 def wrap_java_setup(

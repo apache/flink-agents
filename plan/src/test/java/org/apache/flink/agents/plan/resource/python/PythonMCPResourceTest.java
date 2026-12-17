@@ -75,9 +75,9 @@ class PythonMCPResourceTest {
         prompt.close();
         server.close();
 
-        verify(adapter).callMethod(toolObject, "close", Map.of());
-        verify(adapter).callMethod(promptObject, "close", Map.of());
-        verify(adapter).callMethod(serverObject, "close", Map.of());
+        verify(adapter, never()).callMethod(toolObject, "close", Map.of());
+        verify(adapter, never()).callMethod(promptObject, "close", Map.of());
+        verify(adapter, never()).callMethod(serverObject, "close", Map.of());
         verify(toolObject).close();
         verify(promptObject).close();
         verify(serverObject).close();

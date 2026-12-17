@@ -24,8 +24,6 @@ import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import pemja.core.object.PyObject;
 
-import java.util.Map;
-
 /**
  * Python-based implementation of {@link BaseMediaModelConnection} that wraps a Python media model
  * connection object, managing its lifecycle and metric group across Pemja.
@@ -45,11 +43,6 @@ public final class PythonMediaModelConnection extends BaseMediaModelConnection
         super(descriptor, resourceContext);
         this.adapter = adapter;
         this.resource = resource;
-    }
-
-    @Override
-    public void open() {
-        adapter.callMethod(resource, "open", Map.of());
     }
 
     @Override
@@ -74,8 +67,6 @@ public final class PythonMediaModelConnection extends BaseMediaModelConnection
             return;
         }
         closed = true;
-        try (resource) {
-            adapter.callMethod(resource, "close", Map.of());
-        }
+        resource.close();
     }
 }

@@ -28,6 +28,7 @@ import org.apache.flink.agents.api.utils.JacksonMapperFactory;
 import org.apache.flink.agents.plan.AgentPlan;
 import org.apache.flink.agents.plan.PythonFunction;
 import org.apache.flink.agents.plan.resource.python.PythonObjectScope;
+import org.apache.flink.agents.plan.resource.python.PythonResourceAdapter;
 import org.apache.flink.agents.runtime.operator.ActionTask;
 import org.apache.flink.agents.runtime.python.context.PythonRunnerContextImpl;
 import org.apache.flink.agents.runtime.python.resource.PythonRuntimeResource;
@@ -128,6 +129,15 @@ public class PythonActionExecutor implements AutoCloseable {
         this.jobIdentifier = jobIdentifier;
     }
 
+    /** Resolve memory dependencies after resource binding and discovery. */
+    public PyObject initializeLongTermMemory() {
+        return (PyObject)
+                interpreterManager.invoke(
+                        "flink_runner_context.initialize_long_term_memory",
+                        pythonRunnerContext,
+                        jobIdentifier);
+    }
+
     public PyObject getPythonRunnerContext() {
         return pythonRunnerContext;
     }
@@ -136,14 +146,30 @@ public class PythonActionExecutor implements AutoCloseable {
      * Initializes a child scope's Python resource cache and binds it to the child's Java resource
      * context.
      */
-    public void initializeResourceScope(
+    public PythonResourceAdapter initializeResourceScope(
             String scope, String planJson, @Nullable ResourceContext resourceContext) {
         JavaResourceAdapter scopeAdapter =
                 javaResourceAdapter != null
                         ? javaResourceAdapter.withResourceContext(resourceContext)
                         : null;
-        interpreterManager.invoke(
-                INITIALIZE_RESOURCE_SCOPE, pythonRunnerContext, scope, planJson, scopeAdapter);
+        PyObject cache =
+                (PyObject)
+                        interpreterManager.invokeOnOwner(
+                                INITIALIZE_RESOURCE_SCOPE,
+                                pythonRunnerContext,
+                                scope,
+                                planJson,
+                                scopeAdapter);
+        return new PythonResourceAdapterImpl(cache, interpreterManager, scopeAdapter);
+    }
+
+    /** Bind Java lookups to the root cache independently of the currently executing action. */
+    public PythonResourceAdapterImpl rootResourceAdapter() {
+        PyObject cache =
+                (PyObject)
+                        interpreterManager.invokeOnOwner(
+                                "flink_runner_context.get_resource_cache", pythonRunnerContext);
+        return new PythonResourceAdapterImpl(cache, interpreterManager, javaResourceAdapter);
     }
 
     /**
@@ -246,8 +272,7 @@ public class PythonActionExecutor implements AutoCloseable {
                                 runnerContext,
                                 MAPPER.writeValueAsString(agentPlan),
                                 pythonAsyncThreadPool,
-                                javaResourceAdapter,
-                                jobIdentifier);
+                                javaResourceAdapter);
     }
 
     /**

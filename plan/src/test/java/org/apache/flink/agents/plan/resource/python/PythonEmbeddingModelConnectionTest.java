@@ -39,6 +39,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -70,9 +71,9 @@ public class PythonEmbeddingModelConnectionTest {
     }
 
     @Test
-    void testOpenForwardsToPythonConnection() {
+    void testProxyDoesNotReopenCachedConnection() throws Exception {
         pythonEmbeddingModelConnection.open();
-        verify(mockAdapter).callMethod(mockEmbeddingModel, "open", Map.of());
+        verify(mockAdapter, never()).callMethod(mockEmbeddingModel, "open", Map.of());
     }
 
     @Test

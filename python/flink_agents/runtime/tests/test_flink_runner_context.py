@@ -374,3 +374,51 @@ def test_identical_child_plans_in_distinct_scopes_keep_separate_java_adapters() 
     finally:
         ctx.close()
         executor.shutdown(wait=True)
+
+
+def test_bridge_and_action_share_one_native_resource_per_scope() -> None:
+    """Explicit bridge lookups must not depend on the action's current scope."""
+    from flink_agents.api.resource import ResourceDescriptor, ResourceType
+    from flink_agents.plan.agent_plan import AgentPlan
+    from flink_agents.plan.configuration import AgentConfiguration
+    from flink_agents.plan.resource_provider import PythonResourceProvider
+    from flink_agents.runtime.flink_runner_context import (
+        get_resource_cache,
+        initialize_resource_scope,
+    )
+    from flink_agents.runtime.python_java_utils import get_resource
+
+    kind = ResourceType.CHAT_MODEL_CONNECTION
+    provider = PythonResourceProvider.get(
+        "conn",
+        ResourceDescriptor(
+            clazz="flink_agents.runtime.tests.tool_response_bridge.ToolConnection"
+        ),
+        kind,
+    )
+    plan = AgentPlan(
+        actions={},
+        resource_providers={kind: {"conn": provider}},
+        agent_name="agent",
+        config=AgentConfiguration(),
+    )
+    payload = plan.model_dump_json()
+    runner = _ScopedJavaRunnerContext()
+    ctx = FlinkRunnerContext(runner, payload, Mock(), Mock())
+    try:
+        root = get_resource_cache(ctx)
+        first = initialize_resource_scope(ctx, "child#1", payload, Mock())
+        second = initialize_resource_scope(ctx, "child#2", payload, Mock())
+        runner.active_scope = "child#2"
+        resource = get_resource(first, "conn", kind.value)
+        assert resource.resource_context is first.get_resource_context()
+        assert resource.metric_group is None
+        assert resource is not ctx.get_resource("conn", kind)
+        assert resource is not get_resource(root, "conn", kind.value)
+        assert get_resource(second, "conn", kind.value) is ctx.get_resource(
+            "conn", kind
+        )
+        runner.active_scope = "child#1"
+        assert ctx.get_resource("conn", kind) is resource
+    finally:
+        ctx.close()

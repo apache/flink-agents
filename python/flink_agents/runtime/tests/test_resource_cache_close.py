@@ -130,3 +130,25 @@ def test_close_returns_normally_when_nothing_fails() -> None:
     assert surviving.closed
     assert cache._cache == {}
     assert context.closed
+
+
+def test_failed_open_releases_the_instance_and_allows_a_fresh_lookup() -> None:
+    """A failed first lookup must never publish a partially opened resource."""
+    from unittest.mock import Mock
+
+    class BrokenResource(RecordingResource):
+        def open(self) -> None:
+            msg = "initialization failed"
+            raise RuntimeError(msg)
+
+    failed = BrokenResource(failure=RuntimeError("cleanup failed"))
+    healthy = RecordingResource()
+    provider = Mock()
+    provider.provide.side_effect = [failed, healthy]
+    cache = ResourceCache({ResourceType.TOOL: {"tool": provider}})
+    with pytest.raises(RuntimeError, match="initialization failed"):
+        cache.get_resource("tool", ResourceType.TOOL)
+    assert failed.closed
+    assert cache.get_resource("tool", ResourceType.TOOL) is healthy
+    cache.close()
+    assert healthy.closed

@@ -38,19 +38,15 @@ from flink_agents.runtime.resource_cache import ResourceCache
 
 
 class _StubResourceCache(ResourceCache):
-    """Resource cache recording every resolution and close, returning a marker."""
+    """Record every resolution and return a marker."""
 
     def __init__(self) -> None:
         super().__init__({})
         self.resolved: list = []
-        self.closed = False
 
     def get_resource(self, name: str, type: ResourceType) -> Any:
         self.resolved.append((name, type))
         return f"resource:{name}"
-
-    def close(self) -> None:
-        self.closed = True
 
 
 class _StubAgentPlan:
@@ -142,7 +138,7 @@ def test_scoped_materialization_uses_the_child_plan_and_its_own_cache() -> None:
 
     An internal child that declares a Python-owned resource must have it built
     in the child scope's cache -- the same one a child action resolves through
-    at call time -- keyed by the child plan JSON, so the resource is built once
+    at call time -- keyed by its unique scope, so the resource is built once
     and shared instead of being looked up in the root plan where it is absent.
     """
     ctx, root_cache = _context(
@@ -186,29 +182,6 @@ def test_scoped_materialization_leaves_java_owned_child_resources() -> None:
 
     assert materialized == {"python": "resource:python"}
     assert child_cache.resolved == [("python", ResourceType.CHAT_MODEL)]
-
-
-def test_close_closes_the_root_and_every_scoped_cache() -> None:
-    """Closing the context releases the sub-agent scope caches too.
-
-    Each scope cache holds the Python-owned resources of its scope, built
-    eagerly at open or lazily at call time; leaving them unclosed leaks those
-    resources when the operator closes.
-    """
-    ctx, root_cache = _context({})
-    scoped_a = _StubResourceCache()
-    scoped_b = _StubResourceCache()
-    ctx._FlinkRunnerContext__scoped_resource_caches = {
-        "a#1": (_StubAgentPlan({}), scoped_a),
-        "b#2": (_StubAgentPlan({}), scoped_b),
-    }
-
-    ctx.close()
-
-    assert root_cache.closed is True
-    assert scoped_a.closed is True
-    assert scoped_b.closed is True
-    assert ctx._FlinkRunnerContext__scoped_resource_caches == {}
 
 
 def test_new_child_scopes_can_resolve_root_resources() -> None:

@@ -151,8 +151,7 @@ class JavaEmbeddingModelSetup(BaseEmbeddingModelSetup):
 
     @override
     def open(self) -> None:
-        """Open the java resource."""
-        self._j_resource.open()
+        """The Java cache has already opened the setup and its connection."""
 
     @override
     def embed(

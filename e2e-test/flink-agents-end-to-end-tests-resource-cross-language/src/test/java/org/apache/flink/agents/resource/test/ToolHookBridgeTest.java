@@ -49,6 +49,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import pemja.core.PythonInterpreter;
 import pemja.core.PythonInterpreterConfig;
+import pemja.core.object.PyObject;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -218,14 +219,13 @@ public class ToolHookBridgeTest {
                         new PythonInterpreterManager(
                                 interpreter, () -> new PythonInterpreter(config));
                 ResourceCache cache = createCache(plan);
-                PythonResourceAdapterImpl adapter =
-                        new PythonResourceAdapterImpl(
-                                cache.getResourceContext(), manager, javaAdapter)) {
+                PythonResourceScope scope = new PythonResourceScope(manager, plan, cache)) {
             interpreter.exec("from flink_agents.runtime import python_java_utils");
             interpreter.exec("from flink_agents.runtime.tests import tool_hook_bridge as bridge");
             PythonMCPResourceDiscovery.discoverPythonMCPResources(
-                    plan.getResourceProviders(), adapter, cache);
+                    plan.getResourceProviders(), cache);
             cache.validateToolHookBindings();
+            Tool tool = (Tool) cache.getResource("echo", ResourceType.TOOL);
             for (boolean positional : List.of(false, true)) {
                 assertThat(
                                 interpreter.invoke(
@@ -234,8 +234,10 @@ public class ToolHookBridgeTest {
                                         getClass().getName(),
                                         positional))
                         .isEqualTo("remote-updated-java");
-                assertThat(interpreter.invoke("bridge.call_mcp_tool", adapter, positional))
-                        .isEqualTo("remote-ok-pre-python");
+                try (PyObject proxy = (PyObject) scope.adapter.convertToPythonTool(tool)) {
+                    assertThat(interpreter.invoke("bridge.call_mcp_tool", proxy, positional))
+                            .isEqualTo("remote-ok-pre-python");
+                }
             }
         }
     }
@@ -275,12 +277,9 @@ public class ToolHookBridgeTest {
         try (PythonInterpreterManager manager =
                         new PythonInterpreterManager(
                                 interpreter, () -> new PythonInterpreter(config));
-                ResourceCache cache = createCache(plan);
-                PythonResourceAdapterImpl adapter =
-                        new PythonResourceAdapterImpl(null, manager, null)) {
+                ResourceCache cache = createCache(plan)) {
             interpreter.exec("from flink_agents.runtime import python_java_utils");
-            PythonMCPResourceDiscovery.discoverPythonMCPResources(
-                    plan.getResourceProviders(), adapter, cache);
+            cache.bindPythonResourceAdapter(new PythonResourceAdapterImpl(null, manager, null));
             interpreter.exec("from flink_agents.runtime.tests import tool_hook_bridge as bridge");
             assertThat(
                             interpreter.invoke(
@@ -351,11 +350,8 @@ public class ToolHookBridgeTest {
                     ToolHookPoint.POST_CALL,
                     List.of("suffix", "record"));
             AgentPlan plan = new AgentPlan(agent);
-            try (ResourceCache cache = createCache(plan);
-                    PythonResourceAdapterImpl adapter =
-                            new PythonResourceAdapterImpl(null, manager, null)) {
-                PythonMCPResourceDiscovery.discoverPythonMCPResources(
-                        plan.getResourceProviders(), adapter, cache);
+            try (ResourceCache cache = createCache(plan)) {
+                cache.bindPythonResourceAdapter(new PythonResourceAdapterImpl(null, manager, null));
                 cache.validateToolHookBindings();
                 assertThat(cache.materializedResources(ResourceType.TOOL)).isEmpty();
                 Tool tool = (Tool) cache.getResource("echo", ResourceType.TOOL);

@@ -19,14 +19,16 @@
 package org.apache.flink.agents.resource.test;
 
 import org.apache.flink.agents.api.AgentsExecutionEnvironment;
+import org.apache.flink.agents.api.agents.Agent;
 import org.apache.flink.agents.api.agents.AgentExecutionOptions;
+import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceType;
-import org.apache.flink.agents.api.resource.TestResourceContexts;
 import org.apache.flink.agents.api.vectorstores.BaseVectorStore;
 import org.apache.flink.agents.api.vectorstores.CollectionManageableVectorStore;
 import org.apache.flink.agents.api.vectorstores.Document;
+import org.apache.flink.agents.plan.AgentPlan;
 import org.apache.flink.agents.plan.resource.python.PythonObjectScope;
-import org.apache.flink.agents.runtime.python.utils.JavaResourceAdapter;
+import org.apache.flink.agents.runtime.ResourceCache;
 import org.apache.flink.agents.runtime.python.utils.PythonInterpreterManager;
 import org.apache.flink.agents.runtime.python.utils.PythonResourceAdapterImpl;
 import org.apache.flink.api.java.functions.KeySelector;
@@ -78,22 +80,20 @@ public class VectorStoreCrossLanguageTest {
             settings.extraInterfaces(CollectionManageableVectorStore.class);
         }
         var store = mock(BaseVectorStore.class, settings);
-        var context = TestResourceContexts.fromGetResource((name, type) -> store);
+        var type = ResourceType.VECTOR_STORE;
+        var descriptor = new ResourceDescriptor(BaseVectorStore.class.getName(), Map.of());
+        var plan = new AgentPlan(new Agent().addResource("docs", type, descriptor));
         var config = interpreterConfig();
         try (var manager =
                         new PythonInterpreterManager(
                                 new PythonInterpreter(config),
                                 () -> new PythonInterpreter(config));
-                var adapter =
-                        new PythonResourceAdapterImpl(
-                                context,
-                                manager,
-                                new JavaResourceAdapter(context, getClass().getClassLoader()))) {
-            adapter.open();
-            try (var wrapped =
-                    (PyObject) adapter.getResource("docs", ResourceType.VECTOR_STORE.getValue())) {
+                var cache = new ResourceCache(plan.getResourceProviders());
+                var scope = new PythonResourceScope(manager, plan, cache)) {
+            cache.put("docs", type, store);
+            try (var wrapped = scope.adapter.getResource("docs", type.getValue())) {
                 assertThat(
-                                adapter.invoke(
+                                scope.adapter.invoke(
                                         "python_java_utils.supports_collection_management",
                                         wrapped))
                         .isEqualTo(manageable);

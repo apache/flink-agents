@@ -349,10 +349,7 @@ class FlinkRunnerContext(RunnerContext, ExecutionReporter):
         sub-agent call (so a child agent resolves its own resources, including
         any nested sub-agents), else the root plan's.
         """
-        scope = self._j_runner_context.getActiveScopeName()
-        if scope is None:
-            return self.__resource_cache
-        return self.__scoped_entry(scope)[1]
+        return self.get_resource_cache(self._j_runner_context.getActiveScopeName())
 
     def __active_plan(self) -> Any:
         """The plan in effect: the child plan's while inside a sub-agent call, else
@@ -416,12 +413,16 @@ class FlinkRunnerContext(RunnerContext, ExecutionReporter):
         except AttributeError:
             self.__prepared_namespace = None
 
+    def get_resource_cache(self, scope: str | None = None) -> ResourceCache:
+        """Select a cache at scope binding time, independently of any active action."""
+        return self.__resource_cache if scope is None else self.__scoped_entry(scope)[1]
+
     def initialize_resource_scope(
         self, scope: str, plan_json: str, j_resource_adapter: Any
-    ) -> None:
+    ) -> ResourceCache:
         """Initialize a child resource scope and bind its Java resource adapter."""
         if scope in self.__scoped_resource_caches:
-            return
+            return self.get_resource_cache(scope)
         from flink_agents.plan.agent_plan import AgentPlan
 
         scoped_plan = AgentPlan.model_validate_json(plan_json)
@@ -442,6 +443,7 @@ class FlinkRunnerContext(RunnerContext, ExecutionReporter):
             first_or_logged(failure_of(cache.close), failure, "MCP scope cleanup")
             raise
         self.__scoped_resource_caches[scope] = (scoped_plan, cache)
+        return cache
 
     def eager_materialize(
         self, resource_type: str, scope: str | None = None
@@ -1030,18 +1032,7 @@ class FlinkRunnerContext(RunnerContext, ExecutionReporter):
 
         first_failure = failure_of(ltm.close) if ltm is not None else None
 
-        resource_cache = self.__resource_cache
-        self.__resource_cache = None
-        first_failure = first_or_logged(
-            failure_of(resource_cache.close) if resource_cache is not None else None,
-            first_failure,
-            "runner context resource cache",
-        )
-
-        # Close the sub-agent scope caches too: each holds the Python-owned
-        # resources of its scope, materialized eagerly at open or lazily at
-        # call time, which are distinct from the root cache's and would
-        # otherwise leak when the context closes.
+        # Child resources may still depend on inherited resources during close.
         scoped_caches = self.__scoped_resource_caches
         self.__scoped_resource_caches = {}
         for scoped in scoped_caches.values():
@@ -1050,6 +1041,14 @@ class FlinkRunnerContext(RunnerContext, ExecutionReporter):
                 first_failure,
                 "sub-agent scope resource cache",
             )
+
+        resource_cache = self.__resource_cache
+        self.__resource_cache = None
+        first_failure = first_or_logged(
+            failure_of(resource_cache.close) if resource_cache is not None else None,
+            first_failure,
+            "runner context resource cache",
+        )
 
         if first_failure is not None:
             raise first_failure
@@ -1060,16 +1059,21 @@ def create_flink_runner_context(
     agent_plan_json: str,
     executor: AsyncThreadPool,
     j_resource_adapter: Any,
-    job_identifier: str,
 ) -> FlinkRunnerContext:
-    """Used to create a FlinkRunnerContext Python object in Pemja environment."""
-    ctx = FlinkRunnerContext(
+    """Create the Python runtime and its root cache."""
+    return FlinkRunnerContext(
         j_runner_context, agent_plan_json, executor, j_resource_adapter
     )
+
+
+def initialize_long_term_memory(
+    ctx: FlinkRunnerContext, job_identifier: str
+) -> Mem0LongTermMemory | None:
+    """Resolve memory dependencies only after both resource caches are bound."""
     ltm = _init_long_term_memory(ctx, job_identifier)
     if ltm is not None:
         ctx.set_long_term_memory(ltm)
-    return ctx
+    return ltm
 
 
 def _init_long_term_memory(
@@ -1119,14 +1123,19 @@ def close_flink_runner_context(
     ctx.close()
 
 
+def get_resource_cache(ctx: FlinkRunnerContext) -> ResourceCache:
+    """Bind the root adapter before Java starts resolving Python resources."""
+    return ctx.get_resource_cache()
+
+
 def initialize_resource_scope(
     ctx: FlinkRunnerContext,
     scope: str,
     plan_json: str,
     j_resource_adapter: Any,
-) -> None:
-    """Java entry: initialize a child resource scope and bind its Java adapter."""
-    ctx.initialize_resource_scope(scope, plan_json, j_resource_adapter)
+) -> ResourceCache:
+    """Bind the child adapter to the same cache used by Python actions."""
+    return ctx.initialize_resource_scope(scope, plan_json, j_resource_adapter)
 
 
 def eager_materialize(
