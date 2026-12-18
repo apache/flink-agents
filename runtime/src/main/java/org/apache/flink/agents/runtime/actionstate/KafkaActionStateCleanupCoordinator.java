@@ -24,6 +24,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.apache.flink.agents.plan.AgentConfiguration;
 import org.apache.flink.annotation.Internal;
+import org.apache.flink.annotation.VisibleForTesting;
 import org.apache.flink.util.ExceptionUtils;
 import org.apache.flink.util.Preconditions;
 import org.apache.kafka.clients.admin.AdminClient;
@@ -135,12 +136,23 @@ public final class KafkaActionStateCleanupCoordinator implements AutoCloseable {
         }
         return new KafkaActionStateCleanupCoordinator(
                 new KafkaTransport(
-                        configuration.get(KAFKA_BOOTSTRAP_SERVERS),
+                        commonClientProperties(configuration),
                         controlTopic,
                         replicationFactor,
                         createControlTopic),
                 committedBoundaryRequired,
                 dataTopic);
+    }
+
+    @VisibleForTesting
+    static Properties commonClientProperties(AgentConfiguration configuration) {
+        Properties properties = KafkaClientProperties.from(configuration);
+        properties.put(
+                BOOTSTRAP_SERVERS_CONFIG,
+                requireText(
+                        configuration.get(KAFKA_BOOTSTRAP_SERVERS),
+                        "Kafka bootstrap servers"));
+        return properties;
     }
 
     KafkaActionStateCleanupCoordinator(Transport transport) {
@@ -499,15 +511,13 @@ public final class KafkaActionStateCleanupCoordinator implements AutoCloseable {
         private final Consumer<String, String> consumer;
 
         private KafkaTransport(
-                String bootstrapServers,
+                Properties commonClientProperties,
                 String controlTopic,
                 int replicationFactor,
                 boolean createControlTopic) {
             this.controlTopic = requireText(controlTopic, "Kafka cleanup control topic");
             Properties common = new Properties();
-            common.put(
-                    BOOTSTRAP_SERVERS_CONFIG,
-                    requireText(bootstrapServers, "Kafka bootstrap servers"));
+            common.putAll(commonClientProperties);
             this.adminClient = AdminClient.create(common);
             Producer<String, String> createdProducer = null;
             Consumer<String, String> createdConsumer = null;

@@ -77,6 +77,89 @@ class KafkaActionStateCleanupToolTest {
     }
 
     @Test
+    void testRejectsMalformedApplyPropertyBeforeReadingPlan() {
+        assertThatThrownBy(
+                        () ->
+                                KafkaActionStateCleanupTool.main(
+                                        new String[] {
+                                            "apply",
+                                            "--plan",
+                                            "missing.json",
+                                            "--bootstrap-servers",
+                                            "localhost:9092",
+                                            "--control-topic",
+                                            "control",
+                                            "--property",
+                                            "security.protocol"
+                                        }))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Invalid property");
+    }
+
+    @Test
+    void testRejectsDuplicateApplyPropertyBeforeReadingPlan() {
+        assertThatThrownBy(
+                        () ->
+                                KafkaActionStateCleanupTool.main(
+                                        new String[] {
+                                            "apply",
+                                            "--plan",
+                                            "missing.json",
+                                            "--bootstrap-servers",
+                                            "localhost:9092",
+                                            "--control-topic",
+                                            "control",
+                                            "--property",
+                                            "security.protocol=SASL_SSL",
+                                            "--property",
+                                            "security.protocol=SSL"
+                                        }))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Duplicate property: security.protocol");
+    }
+
+    @Test
+    void testApplyAcceptsRepeatableKafkaClientPropertiesBeforeReadingPlan() {
+        assertThatThrownBy(
+                        () ->
+                                KafkaActionStateCleanupTool.main(
+                                        new String[] {
+                                            "apply",
+                                            "--plan",
+                                            "missing.json",
+                                            "--bootstrap-servers",
+                                            "localhost:9092",
+                                            "--control-topic",
+                                            "control",
+                                            "--property",
+                                            "security.protocol=SASL_SSL",
+                                            "--property",
+                                            "sasl.mechanism=PLAIN"
+                                        }))
+                .isInstanceOf(java.nio.file.NoSuchFileException.class);
+    }
+
+    @Test
+    void testPlanRejectsPropertyOption() {
+        assertThatThrownBy(
+                        () ->
+                                KafkaActionStateCleanupTool.main(
+                                        new String[] {
+                                            "plan",
+                                            "--checkpoint",
+                                            "checkpoint",
+                                            "--output",
+                                            "plan.json",
+                                            "--operator-uid",
+                                            "uid",
+                                            "--property",
+                                            "security.protocol=SASL_SSL"
+                                        }))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Unknown option: --property");
+    }
+
+    @Test
     void testPlanRequiresExactlyOneOperatorIdentifier() {
         assertThatThrownBy(
                         () ->

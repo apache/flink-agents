@@ -44,6 +44,20 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class KafkaActionStateCleanupCoordinatorTest {
 
     @Test
+    void testClientPropertiesForwardPrefixedKafkaSettings() {
+        AgentConfiguration configuration = new AgentConfiguration();
+        configuration.set(KAFKA_BOOTSTRAP_SERVERS, "broker:9092");
+        configuration.setStr("properties.security.protocol", "SASL_SSL");
+        configuration.setStr("properties.sasl.jaas.config", "login-module");
+        configuration.setStr("properties.bootstrap.servers", "ignored:9092");
+
+        assertThat(KafkaActionStateCleanupCoordinator.commonClientProperties(configuration))
+                .containsEntry("bootstrap.servers", "broker:9092")
+                .containsEntry("security.protocol", "SASL_SSL")
+                .containsEntry("sasl.jaas.config", "login-module");
+    }
+
+    @Test
     void testCommitsBeforeDeleteAndMarksAppliedAfterVerification() throws Exception {
         FakeTransport transport = new FakeTransport();
         KafkaActionStateCleanupCoordinator coordinator =

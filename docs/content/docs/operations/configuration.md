@@ -340,8 +340,15 @@ The store creates the configured topic if it does not exist, and reuses an exist
 topic without changing its settings. The partition-count and replication-factor
 options apply only when creating a topic.
 
-The Kafka Action State Store and its cleanup tool currently expose no configuration
-for passing Kafka client SASL/SSL settings.
+The Kafka Action State Store, its cleanup coordinator, and the cleanup tool accept
+Kafka client properties through keys prefixed with `properties.`. The prefix is
+removed and the remaining name and value are passed to every Kafka client they
+create, so settings such as `properties.security.protocol`,
+`properties.sasl.mechanism`, and `properties.sasl.jaas.config` work for SASL/SSL
+clusters. Values are passed as strings. `kafkaBootstrapServers` takes precedence
+over `properties.bootstrap.servers`, and settings managed by the store itself
+(serializers, partitioning, producer acks, and consumer group and offset handling)
+cannot be overridden.
 
 | Key                                 | Default                  | Type    | Description                                                                 |
 |-------------------------------------|--------------------------|---------|-----------------------------------------------------------------------------|
@@ -351,6 +358,7 @@ for passing Kafka client SASL/SSL settings.
 | `kafkaActionStateTopicNumPartitions` | 64 | Integer | Number of partitions when creating the topic. Does not change an existing topic. |
 | `kafkaActionStateTopicReplicationFactor` | 1 | Integer | Replication factor when creating the topic. Does not change an existing topic. |
 | `kafkaBootstrapServers` | "localhost:9092" | String | Bootstrap servers for the Kafka Action State Store. |
+| `properties.<name>` | (none) | String | Kafka client property passed to the Kafka Action State Store and cleanup clients after removing the `properties.` prefix. Use for SASL/SSL settings. Store-managed settings take precedence. |
 
 ##### Changes to an existing Kafka store
 
