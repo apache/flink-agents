@@ -84,6 +84,63 @@ def test_separates_runtime_fields_from_provider_options():
     }.intersection(setup.model_kwargs)
 
 
+def test_chat_validates_and_merges_only_this_calls_overrides():
+    connection = MagicMock(spec=OllamaChatModelConnection)
+    setup = OllamaChatModelSetup(
+        connection="server",
+        model="llm",
+        temperature=0.1,
+        additional_kwargs={"temperature": 0.4, "seed": 7, "extra": {"a": 1}},
+    )
+    setup._resolved_connection = connection
+    messages = [ChatMessage.user("hi")]
+    initial = setup.model_kwargs
+    setup.chat(
+        messages,
+        temperature=None,
+        num_ctx="4096",
+        extract_reasoning="false",
+        extra={"b": 2},
+    )
+    connection.chat.assert_called_once_with(
+        messages,
+        tools=[],
+        model="llm",
+        temperature=None,
+        num_ctx=4096,
+        extract_reasoning=False,
+        seed=7,
+        extra={"b": 2},
+    )
+    setup.chat(messages, tools=[])
+    connection.chat.assert_called_with(messages, tools=[], **initial)
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("model", None),
+        ("model", ""),
+        ("model", " \t"),
+        ("temperature", -1),
+        ("num_ctx", 1.5),
+        ("think", "invalid"),
+        ("keep_alive", True),
+        ("extract_reasoning", None),
+        ("additional_kwargs", {}),
+        ("additional_kwargs", None),
+        ("additional_kwargs", {"seed": 2}),
+    ],
+)
+def test_invalid_call_options_never_reach_the_connection(key, value):
+    connection = MagicMock(spec=OllamaChatModelConnection)
+    setup = OllamaChatModelSetup(connection="server", model="llm")
+    setup._resolved_connection = connection
+    with pytest.raises(ValueError, match=key):
+        setup.chat([ChatMessage.user("hi")], tools=[], **{key: value})
+    connection.chat.assert_not_called()
+
+
 def test_defaults_and_independent_extra_options():
     setup = OllamaChatModelSetup(connection="server", model="llm")
     assert setup.model_kwargs == {
@@ -156,6 +213,12 @@ def test_common_and_provider_options_reach_sdk(think, keep_alive):
     assert setup.additional_kwargs == {"seed": 7}
     assert overrides == {"model": "other", "temperature": 0.9, "seed": 7}
 
+    setup.chat([ChatMessage.user("hello")], think=None, keep_alive=None, num_ctx="1024")
+    sent = client.chat.call_args.kwargs
+    assert sent["think"] is None
+    assert sent["keep_alive"] is None
+    assert sent["options"]["num_ctx"] == 1024
+
 
 @pytest.mark.parametrize(
     ("key", "value"),
@@ -176,10 +239,11 @@ def test_common_and_provider_options_reach_sdk(think, keep_alive):
         ("additional_kwargs", []),
         ("additional_kwargs", None),
         ("additional_kwargs", {1: "invalid"}),
+        ("additional_kwargs", {"additional_kwargs": {}}),
         ("unknown", 1),
-        ("model", " "),
         ("model", None),
-        ("model", 42),
+        ("model", ""),
+        ("model", " \t"),
     ],
 )
 def test_invalid_options_fail_at_construction(key, value):
@@ -229,7 +293,9 @@ def test_unset_parameters_are_omitted_from_sdk(parameters):
         ("keep_alive", True),
         ("keep_alive", float("inf")),
         ("extract_reasoning", None),
-        ("model", " "),
+        ("model", None),
+        ("model", ""),
+        ("model", " \t"),
     ],
 )
 def test_invalid_overrides_are_validated(key, value):
@@ -264,6 +330,23 @@ def test_overrides_are_parsed_and_can_unset_defaults():
     assert setup.think is None
     assert setup.num_ctx == 4096
     assert setup.model == "other"
+
+
+@pytest.mark.parametrize("model", ["  llm  ", 42])
+def test_model_uses_string_option_parsing_at_setup_and_per_call(model):
+    setup = OllamaChatModelSetup(connection="server", model=model)
+    assert setup.model == setup.model_kwargs["model"] == str(model)
+    nested = OllamaChatModelSetup(
+        connection="server", model="llm", additional_kwargs={"model": model}
+    )
+    assert nested.model == nested.model_kwargs["model"] == str(model)
+
+    connection = MagicMock(spec=OllamaChatModelConnection)
+    other = OllamaChatModelSetup(connection="server", model="llm")
+    other._resolved_connection = connection
+    other.chat([ChatMessage.user("hi")], model=model)
+    assert connection.chat.call_args.kwargs["model"] == str(model)
+    assert other.model == "llm"
 
 
 @pytest.mark.parametrize("arguments", [{}, {"model": " "}, {"model": 42}])

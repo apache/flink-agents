@@ -38,6 +38,16 @@ For message roles, content blocks, and source construction, see
 
 For which providers and models enforce an `output_schema` natively, see [Structured Output]({{< ref "docs/development/calling-llms/structured-output#provider-support" >}}).
 
+### Model Parameter Overrides
+
+These rules apply to Ollama.
+
+- Use `additional_kwargs` only when creating a setup. Its values override matching
+  top-level model parameters before validation.
+- Pass overrides directly to `chat()` for a single call. Each override replaces
+  the entire value, including maps. Flink Agents validates only the named model
+  parameters you override.
+
 ### Provider Capabilities
 
 {{< hint warning >}}
@@ -940,7 +950,7 @@ Ollama server **0.9.0** or higher is required.
 | `keep_alive`        | str \| float                             | None     | How long to keep model loaded in memory         |
 | `think`             | bool \| Literal["low", "medium", "high"] | None     | Thinking mode |
 | `extract_reasoning` | bool                                     | True     | Extract reasoning content from response         |
-| `additional_kwargs` | dict                                     | `{}`     | Additional parameters overriding named setup parameters; remaining model parameters go to SDK `options` |
+| `additional_kwargs` | dict                                     | `{}`     | Additional model parameters such as `top_k` and `top_p`. |
 {{< /tab >}}
 
 {{< tab "Java" >}}
@@ -953,7 +963,7 @@ Ollama server **0.9.0** or higher is required.
 | `keep_alive`        | String \| Number                            | null     | Duration string or seconds to keep the model loaded; zero unloads it, negative values keep it loaded |
 | `think`             | Boolean \| String                           | null     | Thinking mode. Accepts `true`, `false`, `"low"`, `"medium"`, or `"high"`. |
 | `extract_reasoning` | Boolean                                     | true     | Extract reasoning content from response         |
-| `additional_kwargs` | Map<String, Object>                         | `{}`     | Additional parameters overriding named setup parameters; remaining model parameters go to SDK `options` |
+| `additional_kwargs` | Map<String, Object>                         | `{}`     | Additional model parameters such as `top_k` and `top_p`. |
 
 {{< /tab >}}
 
