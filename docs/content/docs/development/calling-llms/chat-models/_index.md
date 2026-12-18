@@ -99,13 +99,9 @@ The selected model must support tool calling to use tools, skills, or sub-agents
 
 ## Custom Providers
 
-{{< hint warning >}}
-The custom provider APIs are experimental and unstable, subject to incompatible changes in future releases.
-{{< /hint >}}
-
-To integrate another model provider, implement a connection and a setup. The
-setup defines the model configuration; the connection translates between Flink
-Agents and the provider API:
+To integrate another model provider, extend the stable `BaseChatModelConnection`
+and `BaseChatModelSetup` classes. The setup defines the model configuration; the
+connection translates between Flink Agents and the provider API:
 
 ```text
 Setup: model and provider-specific settings
@@ -184,12 +180,13 @@ public class MyChatModelConnection extends BaseChatModelConnection {
 {{< /tab >}}
 {{< /tabs >}}
 
-For native structured output, the connection must also translate the output
-schema into the provider's request format and report support through
-`supports_native_structured_output` (Python) or `supportsNativeStructuredOutput`
-(Java). In Java, override the `chat` overload that accepts `outputSchema`;
-in Python, handle the named `output_schema` argument separately from generation
-parameters. The skeletons above leave native output unsupported. See
+Native structured output is experimental. To support it, the connection must also
+translate the output schema into the provider's request format and report support
+through `supports_native_structured_output` (Python) or
+`supportsNativeStructuredOutput` (Java). In Java, override the `chat` overload
+that accepts `outputSchema`; in Python, handle the named `output_schema` argument
+separately from generation parameters. The skeletons above leave native output
+unsupported. See
 [Structured Output]({{< ref "docs/development/calling-llms/structured-output" >}})
 for the available strategies.
 
@@ -204,6 +201,12 @@ argument map.
 
 The base setup already handles common Resource references and prompt preparation.
 Keep provider request construction and response conversion in the connection.
+
+{{< hint warning >}}
+The Java constructor `BaseChatModelSetup(ResourceDescriptor, ResourceContext)` used
+below is internal for now and is expected to be replaced before the 1.0 release.
+{{< /hint >}}
+
 The example below adds a configurable `temperature` and passes it with `model`:
 
 {{< tabs "Custom BaseChatModelSetup" >}}

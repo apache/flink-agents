@@ -18,6 +18,10 @@
 
 package org.apache.flink.agents.api.chat.model;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
+import org.apache.flink.agents.api.annotation.Internal;
+
 import java.util.Locale;
 import java.util.Objects;
 
@@ -29,6 +33,7 @@ import java.util.Objects;
  * BaseChatModelConnection#supportsNativeStructuredOutput(Object, java.util.List, java.util.Map)}.
  * {@link #resolvesToNative(NativeStructuredOutputSupport)} combines the two.
  */
+@Experimental(since = ApiVersions.V1_0_0)
 public enum StructuredOutputStrategy {
     /**
      * Use the provider's native structured-output API when the effective model is known to honor
@@ -97,6 +102,7 @@ public enum StructuredOutputStrategy {
      * @throws IllegalArgumentException if {@code value} is neither null, a {@code
      *     StructuredOutputStrategy}, nor the name of one
      */
+    @Internal
     public static StructuredOutputStrategy fromArgument(
             Object value, StructuredOutputStrategy defaultValue) {
         if (value == null) {
