@@ -30,6 +30,7 @@ import org.apache.flink.agents.api.chat.model.routing.Strategies;
 import org.apache.flink.agents.api.context.RunnerContext;
 import org.apache.flink.agents.api.hooks.HookBinding;
 import org.apache.flink.agents.api.hooks.HookContext;
+import org.apache.flink.agents.api.hooks.HookTarget;
 import org.apache.flink.agents.api.hooks.ToolHookPoint;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceType;
@@ -474,7 +475,12 @@ public class AgentPlanCrossLanguageTest {
                 ResourceType.HOOK,
                 org.apache.flink.agents.api.hooks.Hook.fromMethod(
                         AgentPlanCrossLanguageTest.class.getMethod("audit", HookContext.class)));
-        agent.addHooks(ResourceType.TOOL, "search", ToolHookPoint.PRE_CALL, List.of("audit"));
+        agent.addHooks(
+                HookTarget.tools(List.of("search")), ToolHookPoint.PRE_CALL, List.of("audit"));
+        agent.addHooks(
+                HookTarget.mcpTools("github", "list_.*"),
+                ToolHookPoint.POST_CALL,
+                List.of("audit"));
         JsonNode actual = MAPPER.readTree(MAPPER.writeValueAsString(new AgentPlan(agent)));
         Path target = snapshotDir.resolve("java/agent_plan_with_hook_binding.json");
         if (regenerateRequested()) {
@@ -490,10 +496,13 @@ public class AgentPlanCrossLanguageTest {
         String json =
                 Files.readString(snapshotDir.resolve("python/agent_plan_with_hook_binding.json"));
         AgentPlan plan = MAPPER.readValue(json, AgentPlan.class);
-        assertThat(plan.getHookBindings()).hasSize(1);
+        assertThat(plan.getHookBindings()).hasSize(2);
+        HookTarget mcp = plan.getHookBindings().get(1).getTarget();
+        assertThat(mcp.matches("list_issues", "github")).isTrue();
+        assertThat(mcp.matches("delete_issue", "github")).isFalse();
+        assertThat(mcp.matches("list_issues", "other")).isFalse();
         HookBinding binding = plan.getHookBindings().get(0);
-        assertThat(binding.getResourceType()).isEqualTo(ResourceType.TOOL.getValue());
-        assertThat(binding.getTargetName()).isEqualTo("search");
+        assertThat(binding.getTarget().getNames()).containsExactly("search");
         assertThat(binding.getHookPoint()).isEqualTo(ToolHookPoint.PRE_CALL);
         assertThat(binding.getHooks()).containsExactly("audit");
 

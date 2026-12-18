@@ -33,6 +33,7 @@ from flink_agents.api.hooks import (
     Hook,
     HookContext,
     HookExecutionError,
+    HookTarget,
     ToolCallRequest,
     ToolHookContext,
     ToolHookPoint,
@@ -144,10 +145,55 @@ def test_context_cannot_be_constructed_by_callers() -> None:
         ToolHookContext(request=None, result="cached")
 
 
+def tag_all(ctx: ToolHookContext) -> ToolHookContext:
+    return ctx.set_result(ToolResponse.text(f"{ctx.result.get_text()}:all"))
+
+
+def tag_named(ctx: ToolHookContext) -> ToolHookContext:
+    return ctx.set_result(ToolResponse.text(f"{ctx.result.get_text()}:named"))
+
+
+def test_overlapping_targets_run_in_binding_order_once_per_match() -> None:
+    agent = HookAgent()
+    agent.add_resource("all", ResourceType.HOOK, Hook.from_callable(tag_all))
+    agent.add_resource("named", ResourceType.HOOK, Hook.from_callable(tag_named))
+    for target, name in (
+        (HookTarget.tools(), "all"),
+        (HookTarget.tools_matching("query"), "all"),
+        (HookTarget.tools_matching("query_.*"), "tag"),
+        (HookTarget.tools(["query_order", "other", "query_order"]), "named"),
+    ):
+        agent.add_hooks(target, hook_point=ToolHookPoint.POST_CALL, hooks=[name])
+    cache = cache_for(agent)
+    with pytest.raises(ValueError, match="other"):
+        cache.validate_tool_hooks()
+    cache.put(
+        "other",
+        ResourceType.TOOL,
+        cache._get_resource("query_order", ResourceType.TOOL),
+    )
+    cache.validate_tool_hooks()
+    tool = cache.get_resource("query_order", ResourceType.TOOL)
+    assert tool.call(order_id="a", tenant_id="t").get_text() == "t:A:tag:all:tag:named"
+    other = cache.get_resource("other", ResourceType.TOOL)
+    assert other.call(order_id="a", tenant_id="t").get_text() == "t:a:all:named"
+
+
+def test_missing_mcp_server_fails_at_initialization() -> None:
+    agent = HookAgent().add_hooks(
+        HookTarget.mcp_tools("missing"),
+        hook_point=ToolHookPoint.PRE_CALL,
+        hooks=["check"],
+    )
+    cache = cache_for(agent)
+    with pytest.raises(ValueError, match="Unknown MCP server.*missing"):
+        cache.validate_tool_hooks()
+
+
 def test_unsupported_tool_hook_point_fails_at_initialization() -> None:
     agent = HookAgent()
     agent.add_hooks(
-        ResourceType.TOOL, "query_order", hook_point="pre-call", hooks=["check"]
+        HookTarget.tools(["query_order"]), hook_point="pre-call", hooks=["check"]
     )
     with pytest.raises(ValueError, match="pre-call.*query_order"):
         cache_for(agent)
@@ -158,8 +204,7 @@ def test_incompatible_hook_context_is_rejected_at_initialization() -> None:
         "other", ResourceType.HOOK, Hook.from_callable(other_hook)
     )
     agent.add_hooks(
-        ResourceType.TOOL,
-        "query_order",
+        HookTarget.tools(["query_order"]),
         hook_point=ToolHookPoint.PRE_CALL,
         hooks=["other"],
     )
@@ -198,8 +243,7 @@ def test_scoped_hook_execution() -> None:
         "add_child_tag", ResourceType.HOOK, Hook.from_callable(child_tag)
     )
     child.add_hooks(
-        ResourceType.TOOL,
-        "query_order",
+        HookTarget.tools(["query_order"]),
         hook_point=ToolHookPoint.POST_CALL,
         hooks=["add_child_tag"],
     )
@@ -555,7 +599,9 @@ def test_binding_uses_alias_but_context_uses_tool_name(name) -> None:
         "record", ResourceType.HOOK, Hook.from_callable(record_tool_name)
     )
     agent.add_hooks(
-        ResourceType.TOOL, "alias", hook_point=ToolHookPoint.POST_CALL, hooks=["record"]
+        HookTarget.tools(["alias"]),
+        hook_point=ToolHookPoint.POST_CALL,
+        hooks=["record"],
     )
     metadata = ToolMetadata(name=name, description="", args_schema={}) if name else None
     cache = cache_for(agent)
@@ -654,13 +700,13 @@ def test_child_inherits_hooks_on_subagent_tool() -> None:
     target = TOOL_NAME_PREFIX + "reviewer"
     parent = HookAgent()
     parent.add_hooks(
-        ResourceType.TOOL, target, hook_point=ToolHookPoint.PRE_CALL, hooks=["check"]
+        HookTarget.tools([target]), hook_point=ToolHookPoint.PRE_CALL, hooks=["check"]
     )
     child = Agent().add_resource(
         "tag", ResourceType.HOOK, Hook.from_callable(child_tag)
     )
     child.add_hooks(
-        ResourceType.TOOL, target, hook_point=ToolHookPoint.POST_CALL, hooks=["tag"]
+        HookTarget.tools(), hook_point=ToolHookPoint.POST_CALL, hooks=["tag"]
     )
     root = cache_for(parent)
     setup = _RecordingSubagentSetup(description="Reviewer")
@@ -685,8 +731,7 @@ def test_missing_rejection_reason_stops_tool_execution(monkeypatch) -> None:
         "deny", ResourceType.HOOK, Hook.from_callable(reject_with_reason)
     )
     agent.add_hooks(
-        ResourceType.TOOL,
-        "query_order",
+        HookTarget.tools(["query_order"]),
         hook_point=ToolHookPoint.PRE_CALL,
         hooks=["deny"],
     )
@@ -704,8 +749,7 @@ def test_post_failure_preserves_cause() -> None:
         "bad", ResourceType.HOOK, Hook.from_callable(invalid_post)
     )
     agent.add_hooks(
-        ResourceType.TOOL,
-        "query_order",
+        HookTarget.tools(["query_order"]),
         hook_point=ToolHookPoint.POST_CALL,
         hooks=["bad"],
     )
@@ -757,6 +801,11 @@ def test_yaml_declares_hooks(tmp_path) -> None:
   - name: test
     hooks:
       - {{name: suffix, function: '{__name__}:child_tag'}}
+      - {{name: tag, function: '{__name__}:HookAgent.tag'}}
+    hook_bindings:
+      - target: {{tools_matching: 'sea.*'}}
+        hook_point: post_call
+        hooks: [tag]
     tools:
       - {{name: search, function: '{__name__}:HookAgent.query_order', post_hooks: [suffix]}}
 """)
@@ -766,13 +815,13 @@ def test_yaml_declares_hooks(tmp_path) -> None:
         .get_resource("search", ResourceType.TOOL)
         .call(order_id="1", tenant_id="t")
         .get_text()
-        == "t:1:child"
+        == "t:1:child:tag"
     )
 
 
 def test_discovered_tool_is_wrapped_after_registration() -> None:
     agent = HookAgent().add_hooks(
-        ResourceType.TOOL, "remote", hook_point=ToolHookPoint.POST_CALL, hooks=["tag"]
+        HookTarget.tools(["remote"]), hook_point=ToolHookPoint.POST_CALL, hooks=["tag"]
     )
     cache = cache_for(agent)
     with pytest.raises(ValueError, match="remote"):
@@ -815,10 +864,9 @@ def test_async_tool_preserves_future_and_short_circuit() -> None:
         (ToolHookPoint.PRE_CALL, "check"),
         (ToolHookPoint.POST_CALL, "tag"),
     ]:
-        agent.add_hooks(ResourceType.TOOL, "async", hook_point=point, hooks=[name])
+        agent.add_hooks(HookTarget.tools(["async"]), hook_point=point, hooks=[name])
     agent.add_hooks(
-        ResourceType.TOOL,
-        "pre_only",
+        HookTarget.tools(["pre_only"]),
         hook_point=ToolHookPoint.PRE_CALL,
         hooks=["check"],
     )
@@ -891,8 +939,7 @@ def test_java_hook_requires_adapter_at_initialization() -> None:
     )
     agent = HookAgent().add_resource("foreign", ResourceType.HOOK, hook)
     agent.add_hooks(
-        ResourceType.TOOL,
-        "query_order",
+        HookTarget.tools(["query_order"]),
         hook_point=ToolHookPoint.POST_CALL,
         hooks=["foreign"],
     )
@@ -919,7 +966,7 @@ def test_java_binding_accepts_normalized_results(stage, order_id, expected) -> N
         ),
     )
     parent.add_hooks(
-        ResourceType.TOOL, "query_order", hook_point=stage, hooks=["foreign"]
+        HookTarget.tools(["query_order"]), hook_point=stage, hooks=["foreign"]
     )
     cache = cache_for(parent)
     adapter = MagicMock()
@@ -929,8 +976,7 @@ def test_java_binding_accepts_normalized_results(stage, order_id, expected) -> N
         "suffix", ResourceType.HOOK, Hook.from_callable(child_tag)
     )
     child.add_hooks(
-        ResourceType.TOOL,
-        "query_order",
+        HookTarget.tools(["query_order"]),
         hook_point=ToolHookPoint.POST_CALL,
         hooks=["suffix"],
     )

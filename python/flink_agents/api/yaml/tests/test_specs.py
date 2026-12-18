@@ -30,6 +30,8 @@ from flink_agents.api.yaml.specs import (
     ActionSpec,
     AgentSpec,
     DescriptorSpec,
+    HookBindingSpec,
+    HookTargetSpec,
     MessageRole,
     PromptMessage,
     PromptSpec,
@@ -44,6 +46,20 @@ from flink_agents.api.yaml.specs import (
 def test_agent_accepts_existing_tool_spec() -> None:
     tool = ToolSpec(name="search", function="example:search")
     assert AgentSpec(name="agent", tools=[tool]).tools == [tool]
+
+
+def test_null_tool_hooks_are_empty() -> None:
+    data = {"name": "search", "pre_hooks": None, "post_hooks": None}
+    tool = ToolSpec.model_validate(data)
+    assert tool.pre_hooks == tool.post_hooks == []
+    jsonschema.validate({"tools": [data]}, json.loads(export()))
+
+
+@pytest.mark.parametrize("names", [[3], [True], [None], [" "]])
+def test_invalid_tool_hook_names(names: list) -> None:
+    for field in ("pre_hooks", "post_hooks"):
+        with pytest.raises(ValidationError, match=field):
+            ToolSpec.model_validate({"name": "search", field: names})
 
 
 @pytest.mark.parametrize("field", ["pre_hooks", "post_hooks"])
@@ -566,6 +582,66 @@ def test_hook_parameter_types_schema(fields: dict, valid: bool) -> None:
     document = {"hooks": [{"name": "check", "function": "pkg:check", **fields}]}
     validator = jsonschema.Draft202012Validator(json.loads(export()))
     assert validator.is_valid(document) == valid
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        {},
+        {"tools": []},
+        {"tools": "search"},
+        {"tools": [" "]},
+        {"mcp_tools": {"server": ""}},
+        {"mcp_tools": {"server": "git", "pattern": None}},
+        {"mcp_tools": {"server": "git", "typo": "a.*"}},
+        {"tools": "*", "tools_matching": ".*"},
+    ],
+)
+def test_invalid_hook_target(target: dict) -> None:
+    binding = {"target": target, "hook_point": "pre_call", "hooks": ["audit"]}
+    document = {"agents": [{"name": "test", "hook_bindings": [binding]}]}
+    with pytest.raises(ValidationError, match="target"):
+        YamlAgentsDocument.model_validate(document)
+    assert not jsonschema.Draft202012Validator(json.loads(export())).is_valid(document)
+
+
+@pytest.mark.parametrize(
+    ("selector", "fields"),
+    [
+        ({"tools": "*"}, {}),
+        ({"tools": ["a", "b"]}, {"names": ["a", "b"]}),
+        ({"tools_matching": "a.*"}, {"pattern": "a.*"}),
+        ({"mcp_tools": {"server": "git"}}, {"mcp_server": "git"}),
+        (
+            {"mcp_tools": {"server": "git", "pattern": "a.*"}},
+            {"mcp_server": "git", "pattern": "a.*"},
+        ),
+    ],
+)
+def test_yaml_target_to_plan_fields(selector: dict, fields: dict) -> None:
+    target = HookTargetSpec.model_validate(selector).to_hook_target()
+    assert target.model_dump(mode="json") == {"resource_type": "tool", **fields}
+
+
+@pytest.mark.parametrize(
+    "binding",
+    [
+        {"hook_point": "pre_call", "hooks": ["audit"]},
+        {"target": {"tools": "*"}, "hook_point": "other", "hooks": ["audit"]},
+        {"target": {"tools": "*"}, "hook_point": "pre_call", "hooks": []},
+        {"target": {"tools": "*"}, "hook_point": "pre_call", "hooks": [3]},
+        {"target": {"tools": "*"}, "hook_point": "pre_call", "hooks": [" "]},
+    ],
+)
+def test_invalid_hook_binding(binding: dict) -> None:
+    with pytest.raises(ValidationError):
+        HookBindingSpec.model_validate(binding)
+
+
+def test_null_hook_bindings_are_empty() -> None:
+    document = {"agents": [{"name": "agent", "hook_bindings": None}]}
+    jsonschema.validate(document, json.loads(export()))
+    assert YamlAgentsDocument.model_validate(document).agents[0].hook_bindings == []
 
 
 def test_tool_spec_accepts_parameter_types() -> None:

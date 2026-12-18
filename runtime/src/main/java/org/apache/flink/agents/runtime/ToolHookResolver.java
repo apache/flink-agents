@@ -41,38 +41,38 @@ import java.util.function.UnaryOperator;
 /** Resolves and caches tool hook chains for one resource scope. */
 final class ToolHookResolver {
     private final ResourceCache cache;
-    private final Map<String, List<HookBinding>> toolBindings = new HashMap<>();
+    private final List<HookBinding> toolBindings;
     private final Map<String, Tool> toolViews = new HashMap<>();
 
     ToolHookResolver(ResourceCache cache, List<HookBinding> hookBindings) {
         this.cache = cache;
+        this.toolBindings = List.copyOf(hookBindings);
         for (HookBinding binding : hookBindings) {
-            if (!ResourceType.TOOL.getValue().equals(binding.getResourceType())) {
-                continue;
-            }
             String point = binding.getHookPoint();
             if (!ToolHookPoint.PRE_CALL.equals(point) && !ToolHookPoint.POST_CALL.equals(point)) {
                 throw new IllegalArgumentException(
                         String.format(
                                 "Unsupported tool hook point '%s' for '%s'",
-                                point, binding.getTargetName()));
+                                point, binding.getTarget()));
             }
-            toolBindings
-                    .computeIfAbsent(binding.getTargetName(), name -> new ArrayList<>())
-                    .add(binding);
         }
     }
 
     void validateBindings() {
         Set<String> hooks = new LinkedHashSet<>();
-        for (Map.Entry<String, List<HookBinding>> entry : toolBindings.entrySet()) {
-            String name = entry.getKey();
-            if (!cache.hasResource(name, ResourceType.TOOL)) {
-                throw new IllegalArgumentException("Unknown tool hook target: " + name);
+        for (HookBinding binding : toolBindings) {
+            for (String name : binding.getTarget().getNames()) {
+                if (!cache.hasResource(name, ResourceType.TOOL)) {
+                    throw new IllegalArgumentException("Unknown tool hook target: " + name);
+                }
             }
-            for (HookBinding binding : entry.getValue()) {
-                hooks.addAll(binding.getHooks());
+            String mcpServerName = binding.getTarget().getMcpServer();
+            if (mcpServerName != null
+                    && !cache.hasResource(mcpServerName, ResourceType.MCP_SERVER)) {
+                throw new IllegalArgumentException(
+                        "Unknown MCP server for tool hooks: " + mcpServerName);
             }
+            hooks.addAll(binding.getHooks());
         }
         for (String name : hooks) {
             try {
@@ -95,8 +95,17 @@ final class ToolHookResolver {
             // Custom Python tools expose only metadata here. Python runs their hooks.
             return resource;
         }
+        if (toolBindings.isEmpty() && !name.startsWith(SubagentConstants.TOOL_NAME_PREFIX)) {
+            return resource;
+        }
         Resource source = hookSource(name, resource);
-        List<HookBinding> bindings = toolBindings.getOrDefault(name, List.of());
+        String mcpServerName = cache.mcpServerForTool(name);
+        List<HookBinding> bindings = new ArrayList<>();
+        for (HookBinding binding : toolBindings) {
+            if (binding.getTarget().matches(name, mcpServerName)) {
+                bindings.add(binding);
+            }
+        }
         if (bindings.isEmpty() && (source == resource || !(source instanceof HookedTool))) {
             return resource;
         }

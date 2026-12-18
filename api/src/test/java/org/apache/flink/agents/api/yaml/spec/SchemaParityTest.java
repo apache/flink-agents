@@ -81,6 +81,7 @@ class SchemaParityTest {
         Map<String, Class<?>> m = new HashMap<>();
         m.put("ActionSpec", ActionSpec.class);
         m.put("AgentSpec", AgentSpec.class);
+        m.put("HookBindingSpec", HookBindingSpec.class);
         m.put("HookSpec", HookSpec.class);
         m.put("DescriptorSpec", DescriptorSpec.class);
         m.put("InternalSubagentSpec", InternalSubagentSpec.class);
@@ -109,6 +110,16 @@ class SchemaParityTest {
                     "Base64Source", Base64Source.class,
                     "UrlSource", UrlSource.class);
 
+    // HookTargetSpec parses the selector union with a delegating creator. Its variants
+    // have no separate Java DTOs. YamlAgentsDocumentTest exercises each wire form.
+    private static final Map<String, Set<String>> HOOK_TARGET_FIELDS =
+            Map.of(
+                    "_Tools", Set.of("tools"),
+                    "_MatchingTools", Set.of("tools_matching"),
+                    "_McpTools", Set.of("mcp_tools"),
+                    "_McpToolsByServer", Set.of("server"),
+                    "_McpToolsByServerAndPattern", Set.of("server", "pattern"));
+
     @Test
     void checkedInSchemaMatchesJavaSpecs() throws IOException {
         JsonNode schema = MAPPER.readTree(Files.readString(schemaFile()));
@@ -120,6 +131,23 @@ class SchemaParityTest {
             String name = it.next();
             seen.add(name);
             JsonNode def = defs.get(name);
+            if ("HookTargetSpec".equals(name)) {
+                assertThat(def.path("anyOf").findValuesAsText("$ref"))
+                        .containsExactlyInAnyOrder(
+                                "#/$defs/_Tools", "#/$defs/_MatchingTools", "#/$defs/_McpTools");
+                continue;
+            }
+            if (HOOK_TARGET_FIELDS.containsKey(name)) {
+                Set<String> fields = HOOK_TARGET_FIELDS.get(name);
+                assertThat(def.path("properties").fieldNames())
+                        .toIterable()
+                        .containsExactlyInAnyOrderElementsOf(fields);
+                assertThat(def.path("required"))
+                        .extracting(JsonNode::asText)
+                        .containsExactlyInAnyOrderElementsOf(fields);
+                assertThat(def.path("additionalProperties").asBoolean(true)).isFalse();
+                continue;
+            }
             if ("MessageRole".equals(name)) {
                 assertMessageRoleEnum(def);
                 continue;
@@ -140,6 +168,8 @@ class SchemaParityTest {
         // Every Java spec in the map must have appeared in $defs.
         Set<String> expectedSchemaDefs = new HashSet<>(SPEC_CLASSES.keySet());
         expectedSchemaDefs.addAll(CONTENT_BLOCK_CLASSES.keySet());
+        expectedSchemaDefs.add("HookTargetSpec");
+        expectedSchemaDefs.addAll(HOOK_TARGET_FIELDS.keySet());
         expectedSchemaDefs.add("MessageRole");
         expectedSchemaDefs.add("ToolParameterSource");
         assertThat(seen).as("$defs entries").isEqualTo(expectedSchemaDefs);

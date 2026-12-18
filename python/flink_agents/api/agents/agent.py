@@ -21,7 +21,7 @@ from typing import Annotated, Any, Callable, Dict, List, Tuple, Union
 
 from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.function import Function, PythonFunction
-from flink_agents.api.hooks import Hook, HookBinding
+from flink_agents.api.hooks import Hook, HookBinding, HookTarget
 from flink_agents.api.resource import (
     ResourceDescriptor,
     ResourceType,
@@ -226,16 +226,14 @@ class Agent(ABC):
     @experimental(since=V1_0_0)
     def add_hooks(
         self,
-        resource_type: ResourceType,
-        target_name: str,
+        target: HookTarget,
         *,
         hook_point: str,
         hooks: Sequence[str],
     ) -> "Agent":
         """Append named hooks in this scope, ignoring empty sequences."""
         binding = HookBinding(
-            resource_type=resource_type,
-            target_name=target_name,
+            target=target,
             hook_point=hook_point,
             hooks=hooks,
         )

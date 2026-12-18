@@ -36,7 +36,7 @@ from flink_agents.api.agents.agent import Agent
 from flink_agents.api.configuration import ConfigOption
 from flink_agents.api.decorators import hook
 from flink_agents.api.events.event import Event
-from flink_agents.api.hooks import HookContext
+from flink_agents.api.hooks import HookContext, HookTarget
 from flink_agents.api.resource import ResourceType
 from flink_agents.api.runner_context import RunnerContext
 from flink_agents.api.skills import Skills
@@ -138,7 +138,7 @@ def test_shared_yaml_hook_scope_and_binding(tmp_path) -> None:
         return func
 
     local = _LocalHookAgent()
-    local.add_hooks(ResourceType.TOOL, "search", hook_point="custom", hooks=["audit"])
+    local.add_hooks(HookTarget.tools(["search"]), hook_point="custom", hooks=["audit"])
     local_plan = compile_agent(local)
     assert implementation(local_plan, "audit").as_callable() is _LocalHookAgent.audit
     assert implementation(local_plan, "metrics").as_callable() is _shared_hook
@@ -151,7 +151,7 @@ def test_shared_yaml_hook_scope_and_binding(tmp_path) -> None:
     consumer = Agent()
     assert not compile_agent(consumer).hook_bindings
     consumer.add_hooks(
-        ResourceType.TOOL, "search", hook_point="custom", hooks=["audit"]
+        HookTarget.tools(["search"]), hook_point="custom", hooks=["audit"]
     )
     shared_plan = compile_agent(consumer)
     assert implementation(shared_plan, "audit").as_callable() is _shared_hook

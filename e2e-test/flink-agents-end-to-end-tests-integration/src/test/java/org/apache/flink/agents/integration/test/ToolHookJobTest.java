@@ -21,6 +21,7 @@ import org.apache.flink.agents.api.AgentsExecutionEnvironment;
 import org.apache.flink.agents.api.agents.ReActAgent;
 import org.apache.flink.agents.api.annotation.ToolParam;
 import org.apache.flink.agents.api.hooks.Hook;
+import org.apache.flink.agents.api.hooks.HookTarget;
 import org.apache.flink.agents.api.hooks.ToolHookContext;
 import org.apache.flink.agents.api.hooks.ToolHookPoint;
 import org.apache.flink.agents.api.resource.ResourceType;
@@ -71,8 +72,10 @@ public class ToolHookJobTest {
                 "prepare",
                 ResourceType.HOOK,
                 Hook.fromMethod(ToolHookJobTest.class.getMethod("prepare", ToolHookContext.class)));
-        agent.addHooks(ResourceType.TOOL, "echo", ToolHookPoint.PRE_CALL, List.of("prepare"));
-        agent.addHooks(ResourceType.TOOL, "echo", ToolHookPoint.POST_CALL, List.of("finish"));
+        agent.addHooks(
+                HookTarget.tools(List.of("echo")), ToolHookPoint.PRE_CALL, List.of("prepare"));
+        agent.addHooks(
+                HookTarget.tools(List.of("echo")), ToolHookPoint.POST_CALL, List.of("finish"));
 
         StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
         env.setParallelism(1);

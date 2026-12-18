@@ -33,7 +33,7 @@ from unittest.mock import Mock
 import pytest
 
 from flink_agents.api.agents.agent import Agent
-from flink_agents.api.hooks import Hook, ToolHookContext, ToolHookPoint
+from flink_agents.api.hooks import Hook, HookTarget, ToolHookContext, ToolHookPoint
 from flink_agents.api.resource import (
     JavaResourceDescriptor,
     ResourceDescriptor,
@@ -45,7 +45,9 @@ from flink_agents.api.yaml.loader import build_agents
 from flink_agents.integrations.mcp.mcp import MCPPrompt, MCPServer, MCPTool
 from flink_agents.plan.agent_plan import AgentPlan
 from flink_agents.plan.configuration import AgentConfiguration
+from flink_agents.plan.function import PythonFunction
 from flink_agents.plan.resource_provider import JavaResourceProvider
+from flink_agents.plan.tools.function_tool import FunctionTool
 from flink_agents.runtime.flink_runner_context import (
     FlinkRunnerContext,
     initialize_resource_scope,
@@ -163,14 +165,31 @@ def cached_remote_result(ctx: ToolHookContext) -> ToolHookContext:
     return ctx.set_result(ToolResponse.text("cached result"))
 
 
-def test_discovered_mcp_tool_runs_bound_hooks(monkeypatch: pytest.MonkeyPatch) -> None:
-    _FakeServers(monkeypatch, tools={"remote": [_tool("lookup")]})
-    agent = _agent("remote")
+@pytest.mark.parametrize(
+    ("target", "after_replacement"),
+    [
+        (HookTarget.tools(["lookup"]), "cached result"),
+        (HookTarget.mcp_tools(server_name="remote", pattern="look.*"), 3),
+    ],
+)
+def test_discovered_mcp_tool_runs_bound_hooks(
+    monkeypatch: pytest.MonkeyPatch, target: HookTarget, after_replacement: str | int
+) -> None:
+    _FakeServers(
+        monkeypatch,
+        tools={
+            "remote": [_tool("lookup"), _tool("search")],
+            "another": [_tool("look_up")],
+        },
+    )
+    agent = _agent("remote", "another")
     agent.add_resource(
         "cached", ResourceType.HOOK, Hook.from_callable(cached_remote_result)
     )
     agent.add_hooks(
-        ResourceType.TOOL, "lookup", hook_point=ToolHookPoint.PRE_CALL, hooks=["cached"]
+        target,
+        hook_point=ToolHookPoint.PRE_CALL,
+        hooks=["cached"],
     )
     cache = _cache(agent)
     try:
@@ -178,8 +197,46 @@ def test_discovered_mcp_tool_runs_bound_hooks(monkeypatch: pytest.MonkeyPatch) -
         cache.validate_tool_hooks()
         result = cache.get_resource("lookup", ResourceType.TOOL).call()
         assert result.get_text() == "cached result"
+        assert isinstance(cache.get_resource("search", ResourceType.TOOL), MCPTool)
+        assert isinstance(cache.get_resource("look_up", ResourceType.TOOL), MCPTool)
+        replacement = FunctionTool(func=PythonFunction.from_callable(_add))
+        cache.put("lookup", ResourceType.TOOL, replacement)
+        result = cache.get_resource("lookup", ResourceType.TOOL).call(a=1, b=2)
+        assert (
+            result.get_text() if isinstance(result, ToolResponse) else result
+        ) == after_replacement
     finally:
         cache.close()
+
+
+def test_mcp_target_respects_server_shadowing(monkeypatch: pytest.MonkeyPatch) -> None:
+    _FakeServers(monkeypatch, tools={"remote": [_tool("lookup")]})
+    parent = _cache(_agent("remote"))
+    discover_mcp_resources(parent)
+    try:
+        for shadow in (False, True):
+            agent = _agent("remote") if shadow else Agent()
+            agent.add_resource(
+                "cached", ResourceType.HOOK, Hook.from_callable(cached_remote_result)
+            )
+            agent.add_hooks(
+                HookTarget.mcp_tools("remote"),
+                hook_point=ToolHookPoint.PRE_CALL,
+                hooks=["cached"],
+            )
+            plan = AgentPlan.from_agent(agent, AgentConfiguration())
+            child = ResourceCache(
+                plan.resource_providers, parent=parent, hook_bindings=plan.hook_bindings
+            )
+            child.validate_tool_hooks()
+            tool = child.get_resource("lookup", ResourceType.TOOL)
+            if shadow:
+                assert tool is parent.get_resource("lookup", ResourceType.TOOL)
+            else:
+                assert tool.call().get_text() == "cached result"
+            child.close()
+    finally:
+        parent.close()
 
 
 def test_server_is_closed_with_the_cache_even_when_nothing_is_discovered(

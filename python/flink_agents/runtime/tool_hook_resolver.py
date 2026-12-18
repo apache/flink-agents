@@ -37,30 +37,31 @@ class ToolHookResolver:
     """Combine inherited and local hooks without taking ownership of tools."""
 
     def __init__(self, cache: ResourceCache, hook_bindings: list[HookBinding]) -> None:
-        """Index local bindings in declaration order."""
+        """Keep local bindings in declaration order."""
         self._cache = cache
-        self._tool_bindings: dict[str, list[HookBinding]] = {}
+        self._tool_bindings = tuple(hook_bindings)
         self._tool_views: dict[str, HookedTool] = {}
         for binding in hook_bindings:
-            if binding.resource_type != ResourceType.TOOL:
-                continue
             point = binding.hook_point
             if point not in (ToolHookPoint.PRE_CALL, ToolHookPoint.POST_CALL):
-                msg = (
-                    f"Unsupported tool hook point '{point}' for '{binding.target_name}'"
-                )
+                msg = f"Unsupported tool hook point '{point}' for '{binding.target}'"
                 raise ValueError(msg)
-            self._tool_bindings.setdefault(binding.target_name, []).append(binding)
 
     def validate_bindings(self) -> None:
         """Validate bound hooks without opening their target tools."""
         names: list[str] = []
-        for target, bindings in self._tool_bindings.items():
-            if not self._cache.has_resource(target, ResourceType.TOOL):
-                msg = f"Unknown tool hook target: {target}"
+        for binding in self._tool_bindings:
+            for name in binding.target.names or ():
+                if not self._cache.has_resource(name, ResourceType.TOOL):
+                    msg = f"Unknown tool hook target: {name}"
+                    raise ValueError(msg)
+            mcp_server_name = binding.target.mcp_server
+            if mcp_server_name is not None and not self._cache.has_resource(
+                mcp_server_name, ResourceType.MCP_SERVER
+            ):
+                msg = f"Unknown MCP server for tool hooks: {mcp_server_name}"
                 raise ValueError(msg)
-            for binding in bindings:
-                names.extend(binding.hooks)
+            names.extend(binding.hooks)
         for name in dict.fromkeys(names):
             self._cache.get_resource(name, ResourceType.HOOK).validate_for_tool()
 
@@ -69,7 +70,14 @@ class ToolHookResolver:
         if name in self._tool_views:
             return self._tool_views[name]
         tool = self._cache._get_resource(name, ResourceType.TOOL)
-        bindings = self._tool_bindings.get(name)
+        if not self._tool_bindings:
+            return tool
+        mcp_server_name = self._cache._mcp_server_for_tool(name)
+        bindings = [
+            binding
+            for binding in self._tool_bindings
+            if binding.target._matches(name, mcp_server_name)
+        ]
         if not bindings:
             return tool
 

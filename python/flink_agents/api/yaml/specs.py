@@ -25,19 +25,22 @@ docs/yaml-schema.json.
 import json
 import sys
 from enum import Enum
-from typing import Annotated, Any, Dict, List
+from typing import Annotated, Any, Dict, List, Literal
 
 from pydantic import (
     BaseModel,
     BeforeValidator,
     ConfigDict,
     Field,
+    PrivateAttr,
+    RootModel,
     StrictBool,
     field_validator,
     model_validator,
 )
 
 from flink_agents.api.chat_message import DataContentBlock
+from flink_agents.api.hooks import HookTarget
 from flink_agents.api.stability import Internal, internal
 from flink_agents.api.tools.tool_parameter_injection import (
     InjectedArg,
@@ -144,6 +147,15 @@ class PromptSpec(BaseModel):
         return self
 
 
+_Name = Annotated[str, Field(pattern=r"\S")]
+_ToolHooks = Annotated[
+    List[_Name],
+    BeforeValidator(
+        lambda v: [] if v is None else v, json_schema_input_type=List[_Name] | None
+    ),
+]
+
+
 @internal
 class ToolSpec(BaseModel):
     """Points ``function:`` at a callable tool.
@@ -177,8 +189,8 @@ class ToolSpec(BaseModel):
     type: Language | None = None
     parameter_types: List[str] | None = None
     injected_args: Dict[str, InjectedArg | dict] = Field(default_factory=dict)
-    pre_hooks: List[str] = Field(default_factory=list)
-    post_hooks: List[str] = Field(default_factory=list)
+    pre_hooks: _ToolHooks = Field(default_factory=list)
+    post_hooks: _ToolHooks = Field(default_factory=list)
 
     @model_validator(mode="before")
     @classmethod
@@ -319,6 +331,60 @@ class HookSpec(BaseModel):
         return self
 
 
+class _Tools(BaseModel, frozen=True, extra="forbid"):
+    tools: Literal["*"] | Annotated[tuple[_Name, ...], Field(min_length=1)]
+
+
+class _MatchingTools(BaseModel, frozen=True, extra="forbid"):
+    tools_matching: _Name
+
+
+class _McpToolsByServer(BaseModel, frozen=True, extra="forbid"):
+    server: _Name
+
+
+class _McpToolsByServerAndPattern(_McpToolsByServer):
+    pattern: _Name
+
+
+class _McpTools(BaseModel, frozen=True, extra="forbid"):
+    mcp_tools: _McpToolsByServer | _McpToolsByServerAndPattern
+
+
+class HookTargetSpec(RootModel[_Tools | _MatchingTools | _McpTools], frozen=True):
+    """A single YAML selector for a hook binding."""
+
+    _target: HookTarget = PrivateAttr()
+
+    def model_post_init(self, context: Any) -> None:
+        """Resolve YAML shorthand through the public factories during validation."""
+        if isinstance(self.root, _Tools):
+            names = self.root.tools
+            self._target = (
+                HookTarget.tools() if names == "*" else HookTarget.tools(list(names))
+            )
+        elif isinstance(self.root, _MatchingTools):
+            self._target = HookTarget.tools_matching(self.root.tools_matching)
+        else:
+            mcp = self.root.mcp_tools
+            self._target = HookTarget.mcp_tools(
+                mcp.server,
+                mcp.pattern if isinstance(mcp, _McpToolsByServerAndPattern) else None,
+            )
+
+    def to_hook_target(self) -> HookTarget:
+        """Return the validated resource selection."""
+        return self._target
+
+
+class HookBindingSpec(BaseModel, extra="forbid"):
+    """Agent-scoped hooks for a tool selection."""
+
+    target: HookTargetSpec
+    hook_point: Literal["pre_call", "post_call"]
+    hooks: tuple[_Name, ...] = Field(min_length=1)
+
+
 @internal
 class AgentSpec(BaseModel):
     """One agent inside a YAML file's ``agents:`` list.
@@ -334,6 +400,7 @@ class AgentSpec(BaseModel):
 
     prompts: List[PromptSpec] = Field(default_factory=list)
     hooks: List[HookSpec] = Field(default_factory=list)
+    hook_bindings: List[HookBindingSpec] = Field(default_factory=list)
     tools: List[ToolSpec] = Field(default_factory=list)
     skills: List[SkillsSpec] = Field(default_factory=list)
     actions: List[ActionSpec | str] = Field(default_factory=list)
@@ -352,6 +419,15 @@ class AgentSpec(BaseModel):
     mcp_servers: List[DescriptorSpec] = Field(default_factory=list)
     model_routers: List[DescriptorSpec] = Field(default_factory=list)
     subagents: List[SubagentSpec] = Field(default_factory=list)
+
+    @field_validator(
+        "hook_bindings",
+        mode="before",
+        json_schema_input_type=List[HookBindingSpec] | None,
+    )
+    @classmethod
+    def _normalize_null_bindings(cls, value: object) -> object:
+        return [] if value is None else value
 
 
 @internal

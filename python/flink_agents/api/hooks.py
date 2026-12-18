@@ -17,12 +17,13 @@
 #################################################################################
 """Hook resources, contexts, and binding declarations."""
 
+import re
 from abc import ABC, abstractmethod
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Callable, TypeVar
+from typing import Annotated, Any, Callable, TypeVar
 
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, PrivateAttr, field_validator
 
 from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.function import (
@@ -136,27 +137,97 @@ class Hook(SerializableResource):
         return cls(func=reference)
 
 
-@internal
-class HookBinding(BaseModel, frozen=True):
-    """One local binding declaration, in registration order."""
+_Name = Annotated[str, Field(pattern=r"\S")]
+
+
+@experimental(since=V1_0_0)
+class HookTarget(BaseModel, frozen=True, extra="forbid"):
+    """Immutable selection of resources to which a hook binding applies."""
 
     resource_type: ResourceType
-    target_name: str
+    names: tuple[_Name, ...] | None = Field(
+        default=None, min_length=1, exclude_if=lambda v: v is None
+    )
+    pattern: _Name | None = Field(default=None, exclude_if=lambda v: v is None)
+    mcp_server: _Name | None = Field(default=None, exclude_if=lambda v: v is None)
+    _compiled_pattern: re.Pattern[str] | None = PrivateAttr(default=None)
+
+    @classmethod
+    def tools(cls, names: list[str] | None = None) -> "HookTarget":
+        """Select all visible tools or a nonempty list of exact resource names."""
+        return cls(resource_type=ResourceType.TOOL, names=names)
+
+    @classmethod
+    def tools_matching(cls, pattern: str) -> "HookTarget":
+        """Select tools whose full resource name matches the regular expression."""
+        if pattern is None:
+            msg = "Expected a tool name pattern"
+            raise ValueError(msg)
+        return cls(resource_type=ResourceType.TOOL, pattern=pattern)
+
+    @classmethod
+    def mcp_tools(cls, server_name: str, pattern: str | None = None) -> "HookTarget":
+        """Select tools discovered from a named MCP server, optionally by regex."""
+        if server_name is None:
+            msg = "Expected an MCP server name"
+            raise ValueError(msg)
+        return cls(
+            resource_type=ResourceType.TOOL, mcp_server=server_name, pattern=pattern
+        )
+
+    @internal
+    def model_post_init(self, context: Any) -> None:
+        """Validate the selection and compile the pattern once on creation."""
+        if self.resource_type != ResourceType.TOOL:
+            msg = "Expected hook target resource_type 'tool'"
+            raise ValueError(msg)
+        if self.names is not None and (
+            self.pattern is not None or self.mcp_server is not None
+        ):
+            msg = "Tool names cannot be combined with pattern or mcp_server"
+            raise ValueError(msg)
+        if self.pattern is not None:
+            try:
+                self._compiled_pattern = re.compile(self.pattern)
+            except re.error as e:
+                msg = f"Invalid tool name pattern '{self.pattern}': {e}"
+                raise ValueError(msg) from e
+
+    def _matches(self, name: str, mcp_server_name: str | None) -> bool:
+        return (
+            (self.mcp_server is None or self.mcp_server == mcp_server_name)
+            and (self.names is None or name in self.names)
+            and (
+                self._compiled_pattern is None
+                or self._compiled_pattern.fullmatch(name) is not None
+            )
+        )
+
+
+def _hook_names(values: Sequence[str]) -> tuple[str, ...]:
+    if isinstance(values, str | bytes | bytearray) or not isinstance(values, Sequence):
+        msg = "Hooks must be an ordered sequence of names"
+        raise ValueError(msg)  # noqa: TRY004 - Pydantic validation failure
+    if any(not isinstance(name, str) or not name.strip() for name in values):
+        msg = "Hook names must be non-blank strings"
+        raise ValueError(msg)
+    return tuple(values)
+
+
+@internal
+class HookBinding(BaseModel, frozen=True, extra="forbid"):
+    """One local binding declaration, in registration order."""
+
+    target: HookTarget
     hook_point: str
     hooks: tuple[str, ...]
 
-    @field_validator("target_name", "hook_point")
+    @field_validator("hook_point")
     @classmethod
     def _require_name(cls, value: str) -> str:
         if not value.strip():
-            msg = "Hook target and point must not be blank"
+            msg = "Hook point must not be blank"
             raise ValueError(msg)
         return value
 
-    @field_validator("hooks")
-    @classmethod
-    def _require_hook_names(cls, values: tuple[str, ...]) -> tuple[str, ...]:
-        if any(not name.strip() for name in values):
-            msg = "Hook names must not be blank"
-            raise ValueError(msg)
-        return values
+    _validate_hooks = field_validator("hooks", mode="before")(_hook_names)

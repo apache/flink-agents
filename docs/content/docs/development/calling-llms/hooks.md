@@ -152,7 +152,7 @@ a string argument named `query` and returns text.
 {{< tabs "Register tool hooks" >}}
 {{< tab "Python" >}}
 ```python
-from flink_agents.api.hooks import Hook, ToolHookPoint
+from flink_agents.api.hooks import Hook, HookTarget, ToolHookPoint
 
 agent.add_resource(
     "prepare", ResourceType.HOOK, Hook.from_callable(SearchAgent.prepare)
@@ -160,21 +160,16 @@ agent.add_resource(
 agent.add_resource(
     "format_result", ResourceType.HOOK, Hook.from_callable(SearchAgent.format_result)
 )
-agent.add_hooks(
-    ResourceType.TOOL, "search", hook_point=ToolHookPoint.PRE_CALL, hooks=["prepare"]
-)
-agent.add_hooks(
-    ResourceType.TOOL,
-    "search",
-    hook_point=ToolHookPoint.POST_CALL,
-    hooks=["format_result"],
-)
+target = HookTarget.tools(["search"])
+agent.add_hooks(target, hook_point=ToolHookPoint.PRE_CALL, hooks=["prepare"])
+agent.add_hooks(target, hook_point=ToolHookPoint.POST_CALL, hooks=["format_result"])
 ```
 {{< /tab >}}
 
 {{< tab "Java" >}}
 ```java
 import org.apache.flink.agents.api.hooks.Hook;
+import org.apache.flink.agents.api.hooks.HookTarget;
 import org.apache.flink.agents.api.hooks.ToolHookContext;
 import org.apache.flink.agents.api.hooks.ToolHookPoint;
 
@@ -182,15 +177,66 @@ var prepare = SearchAgent.class.getMethod("prepare", ToolHookContext.class);
 var format = SearchAgent.class.getMethod("formatResult", ToolHookContext.class);
 agent.addResource("prepare", ResourceType.HOOK, Hook.fromMethod(prepare));
 agent.addResource("formatResult", ResourceType.HOOK, Hook.fromMethod(format));
-agent.addHooks(ResourceType.TOOL, "search", ToolHookPoint.PRE_CALL, List.of("prepare"));
-agent.addHooks(ResourceType.TOOL, "search", ToolHookPoint.POST_CALL, List.of("formatResult"));
+var target = HookTarget.tools(List.of("search"));
+agent.addHooks(target, ToolHookPoint.PRE_CALL, List.of("prepare"));
+agent.addHooks(target, ToolHookPoint.POST_CALL, List.of("formatResult"));
+```
+{{< /tab >}}
+{{< /tabs >}}
+
+#### Selecting Tools
+
+Use `HookTarget` to select tools visible to the agent. A binding does not
+add tools to a model or grant permission to call them.
+
+| Selection | Python | Java |
+|---|---|---|
+| All tools | `HookTarget.tools()` | `HookTarget.tools()` |
+| Exact names | `HookTarget.tools(["search", "lookup"])` | `HookTarget.tools(List.of("search", "lookup"))` |
+| Name pattern | `HookTarget.tools_matching("list_.*")` | `HookTarget.toolsMatching("list_.*")` |
+| MCP server | `HookTarget.mcp_tools("github")` | `HookTarget.mcpTools("github")` |
+
+Patterns match the full tool resource name. For cross-language agents,
+choose expressions that match the same names in Java and Python.
+
+At startup, Flink Agents discovers MCP tools, then validates bindings.
+An unknown MCP server or a missing tool named explicitly in a binding
+causes startup to fail. A pattern may match no tools.
+Flink Agents resolves matching bindings when the agent retrieves a tool.
+
+#### Binding Hooks to MCP Tools
+
+You can select tools by MCP server without knowing their names in advance.
+This example binds an existing `audit` hook to every tool on the `github`
+server whose name starts with `search_`. Omit the pattern to select all
+tools from that server.
+
+{{< tabs "Bind hooks to MCP tools" >}}
+{{< tab "Python" >}}
+```python
+agent.add_hooks(
+    HookTarget.mcp_tools("github", "search_.*"),
+    hook_point=ToolHookPoint.PRE_CALL,
+    hooks=["audit"],
+)
+```
+{{< /tab >}}
+
+{{< tab "Java" >}}
+```java
+agent.addHooks(
+        HookTarget.mcpTools("github", "search_.*"),
+        ToolHookPoint.PRE_CALL,
+        List.of("audit"));
 ```
 {{< /tab >}}
 {{< /tabs >}}
 
 ### Hook Execution
 
-- Hooks run in binding order within each stage, with inherited hooks first.
+- Within each stage, inherited hooks run first, followed by hooks on the
+  tool declaration and then matching bindings in registration order.
+  A hook bound twice runs twice.
 - Tools with hooks require JSON-compatible arguments. Pre-hooks share a deep
   copy of the arguments. `replaceArguments()` (Java) and `replace_arguments()`
   (Python) replace all arguments, including those injected before pre-hooks run.

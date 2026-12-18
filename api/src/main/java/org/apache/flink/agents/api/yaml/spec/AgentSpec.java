@@ -34,6 +34,7 @@ public final class AgentSpec {
     private final String description;
     private final List<PromptSpec> prompts;
     private final List<HookSpec> hooks;
+    private final List<HookBindingSpec> hookBindings;
     private final List<ToolSpec> tools;
     private final List<SkillsSpec> skills;
     private final List<AgentActionRef> actions;
@@ -58,6 +59,7 @@ public final class AgentSpec {
             @JsonProperty("description") String description,
             @JsonProperty("prompts") List<PromptSpec> prompts,
             @JsonProperty("hooks") List<HookSpec> hooks,
+            @JsonProperty("hook_bindings") List<HookBindingSpec> hookBindings,
             @JsonProperty("tools") List<ToolSpec> tools,
             @JsonProperty("skills") List<SkillsSpec> skills,
             @JsonProperty("actions") List<AgentActionRef> actions,
@@ -81,6 +83,7 @@ public final class AgentSpec {
         this.description = description;
         this.prompts = orEmpty(prompts);
         this.hooks = orEmpty(hooks);
+        this.hookBindings = List.copyOf(orEmpty(hookBindings));
         this.tools = orEmpty(tools);
         this.skills = orEmpty(skills);
         this.actions = orEmpty(actions);
@@ -118,6 +121,10 @@ public final class AgentSpec {
 
     public List<HookSpec> getHooks() {
         return hooks;
+    }
+
+    public List<HookBindingSpec> getHookBindings() {
+        return hookBindings;
     }
 
     public List<ToolSpec> getTools() {

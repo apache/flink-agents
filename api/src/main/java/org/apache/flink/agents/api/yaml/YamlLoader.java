@@ -28,6 +28,7 @@ import org.apache.flink.agents.api.function.Function;
 import org.apache.flink.agents.api.function.JavaFunction;
 import org.apache.flink.agents.api.function.PythonFunction;
 import org.apache.flink.agents.api.hooks.Hook;
+import org.apache.flink.agents.api.hooks.HookTarget;
 import org.apache.flink.agents.api.hooks.ToolHookPoint;
 import org.apache.flink.agents.api.prompt.Prompt;
 import org.apache.flink.agents.api.resource.PythonResourceDescriptor;
@@ -41,6 +42,7 @@ import org.apache.flink.agents.api.yaml.spec.ActionSpec;
 import org.apache.flink.agents.api.yaml.spec.AgentActionRef;
 import org.apache.flink.agents.api.yaml.spec.AgentSpec;
 import org.apache.flink.agents.api.yaml.spec.DescriptorSpec;
+import org.apache.flink.agents.api.yaml.spec.HookBindingSpec;
 import org.apache.flink.agents.api.yaml.spec.HookSpec;
 import org.apache.flink.agents.api.yaml.spec.InternalSubagentSpec;
 import org.apache.flink.agents.api.yaml.spec.PackageSkillSpec;
@@ -557,13 +559,12 @@ public final class YamlLoader {
 
         for (ToolSpec tool : spec.getTools()) {
             agent.addResource(tool.getName(), ResourceType.TOOL, buildTool(tool));
-            agent.addHooks(
-                    ResourceType.TOOL, tool.getName(), ToolHookPoint.PRE_CALL, tool.getPreHooks());
-            agent.addHooks(
-                    ResourceType.TOOL,
-                    tool.getName(),
-                    ToolHookPoint.POST_CALL,
-                    tool.getPostHooks());
+            HookTarget target = HookTarget.tools(List.of(tool.getName()));
+            agent.addHooks(target, ToolHookPoint.PRE_CALL, tool.getPreHooks());
+            agent.addHooks(target, ToolHookPoint.POST_CALL, tool.getPostHooks());
+        }
+        for (HookBindingSpec binding : spec.getHookBindings()) {
+            agent.addHookBinding(binding.toHookBinding());
         }
         for (PromptSpec p : spec.getPrompts()) {
             agent.addResource(p.getName(), ResourceType.PROMPT, buildPrompt(p));

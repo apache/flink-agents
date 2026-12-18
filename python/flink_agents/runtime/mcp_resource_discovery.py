@@ -15,7 +15,7 @@
 #  See the License for the specific language governing permissions and
 # limitations under the License.
 #################################################################################
-from typing import TYPE_CHECKING, Dict
+from typing import TYPE_CHECKING
 
 from flink_agents.api.resource import ResourceType
 from flink_agents.plan.subagent_constants import TOOL_NAME_PREFIX
@@ -38,10 +38,7 @@ def discover_mcp_resources(cache: "ResourceCache") -> None:
     returns Java wrappers for it. Both kinds therefore end up in this cache and
     resolve through the ordinary lookup afterwards.
     """
-    owners: Dict[ResourceType, Dict[str, str]] = {
-        ResourceType.TOOL: {},
-        ResourceType.PROMPT: {},
-    }
+    prompt_owners: dict[str, str] = {}
     providers = cache.get_resource_providers(ResourceType.MCP_SERVER)
     for server_name in sorted(providers):
         server = cache.get_resource(server_name, ResourceType.MCP_SERVER)
@@ -58,10 +55,14 @@ def discover_mcp_resources(cache: "ResourceCache") -> None:
 
         for prompt in prompts:
             _check_name_free(
-                cache, ResourceType.PROMPT, prompt.name, server_name, owners
+                cache,
+                ResourceType.PROMPT,
+                prompt.name,
+                server_name,
+                prompt_owners.get(prompt.name),
             )
             cache.put(prompt.name, ResourceType.PROMPT, prompt)
-            owners[ResourceType.PROMPT][prompt.name] = server_name
+            prompt_owners[prompt.name] = server_name
         for tool in tools:
             # The remote server picks the tool names, so the reserved prefix has
             # to be checked here: dispatch routes any ``_subagent_*`` call to the
@@ -74,10 +75,15 @@ def discover_mcp_resources(cache: "ResourceCache") -> None:
                     f"callables."
                 )
                 raise ValueError(msg)
-            _check_name_free(cache, ResourceType.TOOL, tool.name, server_name, owners)
+            _check_name_free(
+                cache,
+                ResourceType.TOOL,
+                tool.name,
+                server_name,
+                cache._local_mcp_server_for_tool(tool.name),
+            )
             tool.mcp_server_name = server_name
-            cache.put(tool.name, ResourceType.TOOL, tool)
-            owners[ResourceType.TOOL][tool.name] = server_name
+            cache._put_mcp_tool(tool.name, tool, server_name)
 
 
 def _check_name_free(
@@ -85,10 +91,9 @@ def _check_name_free(
     type: ResourceType,
     name: str,
     server_name: str,
-    owners: Dict[ResourceType, Dict[str, str]],
+    owner: str | None,
 ) -> None:
     kind = type.value
-    owner = owners[type].get(name)
     if owner is not None:
         msg = (
             f"Duplicate {kind} name '{name}': advertised by both MCP server "

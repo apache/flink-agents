@@ -139,6 +139,20 @@
           "title": "Embedding Model Setups",
           "type": "array"
         },
+        "hook_bindings": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/HookBindingSpec"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Hook Bindings"
+        },
         "hooks": {
           "items": {
             "$ref": "#/$defs/HookSpec"
@@ -460,6 +474,39 @@
       "title": "DocumentBlock",
       "type": "object"
     },
+    "HookBindingSpec": {
+      "additionalProperties": false,
+      "description": "Agent-scoped hooks for a tool selection.",
+      "properties": {
+        "hook_point": {
+          "enum": [
+            "pre_call",
+            "post_call"
+          ],
+          "title": "Hook Point",
+          "type": "string"
+        },
+        "hooks": {
+          "items": {
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Hooks",
+          "type": "array"
+        },
+        "target": {
+          "$ref": "#/$defs/HookTargetSpec"
+        }
+      },
+      "required": [
+        "target",
+        "hook_point",
+        "hooks"
+      ],
+      "title": "HookBindingSpec",
+      "type": "object"
+    },
     "HookSpec": {
       "additionalProperties": false,
       "description": "Named function implementing a hook.",
@@ -534,6 +581,21 @@
       },
       "title": "HookSpec",
       "type": "object"
+    },
+    "HookTargetSpec": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/_Tools"
+        },
+        {
+          "$ref": "#/$defs/_MatchingTools"
+        },
+        {
+          "$ref": "#/$defs/_McpTools"
+        }
+      ],
+      "description": "A single YAML selector for a hook binding.",
+      "title": "HookTargetSpec"
     },
     "ImageBlock": {
       "additionalProperties": false,
@@ -946,18 +1008,34 @@
           "title": "Parameter Types"
         },
         "post_hooks": {
-          "items": {
-            "type": "string"
-          },
-          "title": "Post Hooks",
-          "type": "array"
+          "anyOf": [
+            {
+              "items": {
+                "pattern": "\\S",
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Post Hooks"
         },
         "pre_hooks": {
-          "items": {
-            "type": "string"
-          },
-          "title": "Pre Hooks",
-          "type": "array"
+          "anyOf": [
+            {
+              "items": {
+                "pattern": "\\S",
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Pre Hooks"
         },
         "type": {
           "anyOf": [
@@ -1115,6 +1193,105 @@
         "type"
       ],
       "title": "VideoBlock",
+      "type": "object"
+    },
+    "_MatchingTools": {
+      "additionalProperties": false,
+      "properties": {
+        "tools_matching": {
+          "pattern": "\\S",
+          "title": "Tools Matching",
+          "type": "string"
+        }
+      },
+      "required": [
+        "tools_matching"
+      ],
+      "title": "_MatchingTools",
+      "type": "object"
+    },
+    "_McpTools": {
+      "additionalProperties": false,
+      "properties": {
+        "mcp_tools": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_McpToolsByServer"
+            },
+            {
+              "$ref": "#/$defs/_McpToolsByServerAndPattern"
+            }
+          ],
+          "title": "Mcp Tools"
+        }
+      },
+      "required": [
+        "mcp_tools"
+      ],
+      "title": "_McpTools",
+      "type": "object"
+    },
+    "_McpToolsByServer": {
+      "additionalProperties": false,
+      "properties": {
+        "server": {
+          "pattern": "\\S",
+          "title": "Server",
+          "type": "string"
+        }
+      },
+      "required": [
+        "server"
+      ],
+      "title": "_McpToolsByServer",
+      "type": "object"
+    },
+    "_McpToolsByServerAndPattern": {
+      "additionalProperties": false,
+      "properties": {
+        "pattern": {
+          "pattern": "\\S",
+          "title": "Pattern",
+          "type": "string"
+        },
+        "server": {
+          "pattern": "\\S",
+          "title": "Server",
+          "type": "string"
+        }
+      },
+      "required": [
+        "server",
+        "pattern"
+      ],
+      "title": "_McpToolsByServerAndPattern",
+      "type": "object"
+    },
+    "_Tools": {
+      "additionalProperties": false,
+      "properties": {
+        "tools": {
+          "anyOf": [
+            {
+              "const": "*",
+              "type": "string"
+            },
+            {
+              "items": {
+                "pattern": "\\S",
+                "type": "string"
+              },
+              "minItems": 1,
+              "type": "array"
+            }
+          ],
+          "title": "Tools"
+        }
+      },
+      "required": [
+        "tools"
+      ],
+      "title": "_Tools",
       "type": "object"
     }
   },

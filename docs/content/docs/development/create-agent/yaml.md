@@ -397,8 +397,11 @@ Only Java hooks accept `parameter_types`. It defaults to a single `HookContext`
 parameter. For a method that takes `ToolHookContext`, specify
 `parameter_types: [org.apache.flink.agents.api.hooks.ToolHookContext]`.
 
-Bind local or shared hooks on an agent’s tool declaration. Top-level tools cannot
-bind hooks. This example binds the shared `limit_range` hook before `search` runs.
+**Binding hooks on tool declarations**
+
+Use `pre_hooks` or `post_hooks` on tools declared under `agents[].tools`.
+Top-level tool declarations cannot include hook bindings. This example runs
+the shared `limit_range` hook before `search`.
 
 ```yaml
 agents:
@@ -408,6 +411,31 @@ agents:
         function: my_app.tools:search
         pre_hooks: [limit_range]
 ```
+
+**Binding hooks independently**
+
+Use `agents[].hook_bindings` to bind hooks without changing tool declarations.
+Each binding requires a `target` with exactly one selector, a `hook_point`
+(`pre_call` or `post_call`), and a nonempty, ordered list of hook names in
+`hooks`. This example runs `limit_range` before calls to tools from the
+`my_mcp` server whose names start with `search_`.
+
+```yaml
+agents:
+  - name: search_agent
+    hook_bindings:
+      - target: {mcp_tools: {server: my_mcp, pattern: "search_.*"}}
+        hook_point: pre_call
+        hooks: [limit_range]
+```
+
+| Target | Selection |
+|--------|-----------|
+| `{tools: "*"}` | All visible tools |
+| `{tools: [search, lookup]}` | Tools with the specified names |
+| `{tools_matching: "search_.*"}` | Tools whose full names match the regular expression |
+| `{mcp_tools: {server: my_mcp}}` | All tools from the named MCP server |
+| `{mcp_tools: {server: my_mcp, pattern: "search_.*"}}` | Tools from that server whose full names match the regular expression |
 
 For hook signatures, execution order, and examples, see
 [Tool call hooks]({{< ref "docs/development/calling-llms/hooks#tool-call-hooks" >}}).

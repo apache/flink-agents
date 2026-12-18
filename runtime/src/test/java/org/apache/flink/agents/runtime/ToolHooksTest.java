@@ -27,9 +27,11 @@ import org.apache.flink.agents.api.function.PythonFunction;
 import org.apache.flink.agents.api.hooks.CallRejectedException;
 import org.apache.flink.agents.api.hooks.Hook;
 import org.apache.flink.agents.api.hooks.HookExecutionException;
+import org.apache.flink.agents.api.hooks.HookTarget;
 import org.apache.flink.agents.api.hooks.ToolCallRequest;
 import org.apache.flink.agents.api.hooks.ToolHookContext;
 import org.apache.flink.agents.api.hooks.ToolHookPoint;
+import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.subagent.SubagentSetup;
 import org.apache.flink.agents.api.tools.Tool;
@@ -138,11 +140,116 @@ public class ToolHooksTest {
                 .hasMessageContaining("InaccessibleHooks.check");
     }
 
+    public static ToolHookContext tagAll(ToolHookContext ctx) {
+        return ctx.setResult(ToolResponse.text(ctx.getResult().getText() + ":all"));
+    }
+
+    public static ToolHookContext tagNamed(ToolHookContext ctx) {
+        return ctx.setResult(ToolResponse.text(ctx.getResult().getText() + ":named"));
+    }
+
+    private static Hook testHook(String method) throws NoSuchMethodException {
+        return Hook.fromMethod(ToolHooksTest.class.getMethod(method, ToolHookContext.class));
+    }
+
+    @Test
+    void overlappingTargetsRunInBindingOrderOncePerMatch() throws Exception {
+        Agent agent =
+                new SearchAgent()
+                        .addResource("all", ResourceType.HOOK, testHook("tagAll"))
+                        .addResource("named", ResourceType.HOOK, testHook("tagNamed"))
+                        .addHooks(HookTarget.tools(), ToolHookPoint.POST_CALL, List.of("all"))
+                        .addHooks(
+                                HookTarget.toolsMatching("sea"),
+                                ToolHookPoint.POST_CALL,
+                                List.of("all"))
+                        .addHooks(
+                                HookTarget.toolsMatching("sea.*"),
+                                ToolHookPoint.POST_CALL,
+                                List.of("tag"))
+                        .addHooks(
+                                HookTarget.tools(List.of("search", "other", "search")),
+                                ToolHookPoint.POST_CALL,
+                                List.of("named"));
+        try (ResourceCache cache = open(agent, null)) {
+            assertThatThrownBy(cache::validateToolHookBindings).hasMessageContaining("other");
+            cache.put("other", ResourceType.TOOL, searchTool());
+            cache.validateToolHookBindings();
+            Tool search = (Tool) cache.getResource("search", ResourceType.TOOL);
+            assertThat(search.call(args("q")).getText()).isEqualTo("q!:tag:all:tag:named");
+            Tool other = (Tool) cache.getResource("other", ResourceType.TOOL);
+            assertThat(other.call(args("q")).getText()).isEqualTo("q:all:named");
+        }
+    }
+
+    @Test
+    void replacingMcpToolRetainsOnlyNameBinding() throws Exception {
+        Agent agent =
+                new SearchAgent()
+                        .addResource("named", ResourceType.HOOK, testHook("tagNamed"))
+                        .addHooks(
+                                HookTarget.mcpTools("remote"),
+                                ToolHookPoint.POST_CALL,
+                                List.of("tag"))
+                        .addHooks(
+                                HookTarget.tools(List.of("lookup")),
+                                ToolHookPoint.POST_CALL,
+                                List.of("named"));
+        try (ResourceCache cache = open(agent, null)) {
+            cache.put("remote", ResourceType.MCP_SERVER, mock(Resource.class));
+            cache.putMcpTool("lookup", searchTool(), "remote");
+            cache.validateToolHookBindings();
+            Tool original = (Tool) cache.getResource("lookup", ResourceType.TOOL);
+            assertThat(original.call(args("q")).getText()).isEqualTo("q:tag:named");
+            cache.put("lookup", ResourceType.TOOL, searchTool());
+            Tool replacement = (Tool) cache.getResource("lookup", ResourceType.TOOL);
+            assertThat(replacement.call(args("q")).getText()).isEqualTo("q:named");
+        }
+    }
+
+    @Test
+    void mcpTargetsUseDiscoveryScopeAndRespectToolShadowing() throws Exception {
+        Agent child =
+                new Agent()
+                        .addResource("local", ResourceType.HOOK, testHook("childTag"))
+                        .addHooks(
+                                HookTarget.mcpTools("remote", "look.*"),
+                                ToolHookPoint.POST_CALL,
+                                List.of("local"));
+        try (ResourceCache parent = open(new Agent(), null);
+                ResourceCache cache = open(child, parent)) {
+            assertThatThrownBy(cache::validateToolHookBindings).hasMessageContaining("remote");
+            parent.put("remote", ResourceType.MCP_SERVER, mock(Resource.class));
+            parent.putMcpTool("lookup", searchTool(), "remote");
+            parent.putMcpTool("look_up", searchTool(), "another");
+            parent.putMcpTool("search", searchTool(), "remote");
+            cache.validateToolHookBindings();
+            try (ResourceCache sibling = open(child, parent)) {
+                sibling.put("remote", ResourceType.MCP_SERVER, mock(Resource.class));
+                sibling.validateToolHookBindings();
+                assertThat(sibling.getResource("lookup", ResourceType.TOOL))
+                        .isNotInstanceOf(HookedTool.class);
+            }
+            Tool inherited = (Tool) cache.getResource("lookup", ResourceType.TOOL);
+            assertThat(inherited.call(args("q")).getText()).isEqualTo("q:child");
+            assertThat(cache.getResource("look_up", ResourceType.TOOL))
+                    .isNotInstanceOf(HookedTool.class);
+            assertThat(cache.getResource("search", ResourceType.TOOL))
+                    .isNotInstanceOf(HookedTool.class);
+            Tool local = searchTool();
+            cache.put("lookup", ResourceType.TOOL, local);
+            assertThat(cache.getResource("lookup", ResourceType.TOOL)).isSameAs(local);
+        }
+    }
+
     @Test
     void rejectsUnsupportedToolHookPointAtInitialization() {
         Agent agent =
                 new SearchAgent()
-                        .addHooks(ResourceType.TOOL, "search", "pre-call", List.of("prepare"));
+                        .addHooks(
+                                HookTarget.tools(List.of("search")),
+                                "pre-call",
+                                List.of("prepare"));
         assertThatThrownBy(() -> open(agent, null))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("pre-call")
@@ -154,7 +261,8 @@ public class ToolHooksTest {
         Agent agent = new SearchAgent();
         agent.addResource(
                 "foreign", ResourceType.HOOK, new Hook(PythonFunction.of("example", "audit")));
-        agent.addHooks(ResourceType.TOOL, "search", ToolHookPoint.POST_CALL, List.of("foreign"));
+        agent.addHooks(
+                HookTarget.tools(List.of("search")), ToolHookPoint.POST_CALL, List.of("foreign"));
         try (ResourceCache cache = open(agent, null)) {
             assertThatThrownBy(() -> cache.getResource("search", ResourceType.TOOL))
                     .isInstanceOf(IllegalStateException.class)
@@ -169,8 +277,10 @@ public class ToolHooksTest {
                 "audit", ResourceType.HOOK, new Hook(PythonFunction.of("example", "audit")));
         agent.addResource(
                 "unused", ResourceType.HOOK, new Hook(PythonFunction.of("example", "unused")));
-        agent.addHooks(ResourceType.TOOL, "search", ToolHookPoint.PRE_CALL, List.of("audit"));
-        agent.addHooks(ResourceType.TOOL, "search", ToolHookPoint.POST_CALL, List.of("audit"));
+        agent.addHooks(
+                HookTarget.tools(List.of("search")), ToolHookPoint.PRE_CALL, List.of("audit"));
+        agent.addHooks(
+                HookTarget.tools(List.of("search")), ToolHookPoint.POST_CALL, List.of("audit"));
         try (ResourceCache cache = open(agent, null)) {
             PythonResourceAdapter adapter = mock(PythonResourceAdapter.class);
             cache.setPythonResourceAdapter(adapter);
@@ -363,15 +473,9 @@ public class ToolHooksTest {
     void scopedViewsDoNotOwnTheSharedTool() throws Exception {
         Agent root = new SearchAgent();
         // The child inherits the tool and appends a local post hook.
-        Agent child =
-                new Agent()
-                        .addResource(
-                                "local",
-                                ResourceType.HOOK,
-                                Hook.fromMethod(
-                                        ToolHooksTest.class.getMethod(
-                                                "childTag", ToolHookContext.class)));
-        child.addHooks(ResourceType.TOOL, "search", ToolHookPoint.POST_CALL, List.of("local"));
+        Agent child = new Agent().addResource("local", ResourceType.HOOK, testHook("childTag"));
+        child.addHooks(
+                HookTarget.tools(List.of("search")), ToolHookPoint.POST_CALL, List.of("local"));
         try (ResourceCache parent = open(root, null);
                 ResourceCache nested = open(child, parent);
                 ResourceCache sibling = open(new Agent(), parent)) {
@@ -400,14 +504,9 @@ public class ToolHooksTest {
     @Test
     void dynamicTargetValidationAndFailureCause() throws Exception {
         Agent agent =
-                new SearchAgent()
-                        .addResource(
-                                "invalid",
-                                ResourceType.HOOK,
-                                Hook.fromMethod(
-                                        ToolHooksTest.class.getMethod(
-                                                "invalid", ToolHookContext.class)));
-        agent.addHooks(ResourceType.TOOL, "remote", ToolHookPoint.POST_CALL, List.of("invalid"));
+                new SearchAgent().addResource("invalid", ResourceType.HOOK, testHook("invalid"));
+        agent.addHooks(
+                HookTarget.tools(List.of("remote")), ToolHookPoint.POST_CALL, List.of("invalid"));
         try (ResourceCache cache = open(agent, null)) {
             assertThatThrownBy(cache::validateToolHookBindings).hasMessageContaining("remote");
             Tool raw = searchTool();
@@ -427,8 +526,7 @@ public class ToolHooksTest {
         Agent root =
                 new SearchAgent()
                         .addHooks(
-                                ResourceType.TOOL,
-                                target,
+                                HookTarget.tools(List.of(target)),
                                 ToolHookPoint.PRE_CALL,
                                 List.of("prepare"));
         Agent child =
@@ -438,11 +536,7 @@ public class ToolHooksTest {
                                 ResourceType.HOOK,
                                 Hook.fromMethod(
                                         SearchAgent.class.getMethod("tag", ToolHookContext.class)))
-                        .addHooks(
-                                ResourceType.TOOL,
-                                target,
-                                ToolHookPoint.POST_CALL,
-                                List.of("suffix"));
+                        .addHooks(HookTarget.tools(), ToolHookPoint.POST_CALL, List.of("suffix"));
         try (ResourceCache parent = open(root, null);
                 ResourceCache nested = open(child, parent)) {
             SubagentSetup setup = mock(SubagentSetup.class);
@@ -502,13 +596,11 @@ public class ToolHooksTest {
         Agent agent =
                 new SearchAgent()
                         .addHooks(
-                                ResourceType.TOOL,
-                                "async",
+                                HookTarget.tools(List.of("async")),
                                 ToolHookPoint.PRE_CALL,
                                 List.of("prepare"))
                         .addHooks(
-                                ResourceType.TOOL,
-                                "async",
+                                HookTarget.tools(List.of("async")),
                                 ToolHookPoint.POST_CALL,
                                 List.of("tag"));
         try (ResourceCache cache = open(agent, null)) {
@@ -591,14 +683,18 @@ public class ToolHooksTest {
                         + ToolHookContext.class.getName()
                         + "]}\n    tools:\n      - {name: search, type: java, function: '"
                         + cls
-                        + ":search', parameter_types: [java.lang.String], post_hooks: [tag]}\n");
+                        + ":search', parameter_types: [java.lang.String], post_hooks: [tag]}\n"
+                        + "    hook_bindings:\n"
+                        + "      - target: {tools_matching: 'sea.*'}\n"
+                        + "        hook_point: post_call\n"
+                        + "        hooks: [tag]\n");
         try (ResourceCache cache =
                 open(YamlLoader.buildAgents(file).getAgents().get("test"), null)) {
             assertThat(
                             ((Tool) cache.getResource("search", ResourceType.TOOL))
                                     .call(args("q"))
                                     .getText())
-                    .isEqualTo("q:tag");
+                    .isEqualTo("q:tag:tag");
         }
     }
 
