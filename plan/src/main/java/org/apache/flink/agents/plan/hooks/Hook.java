@@ -99,17 +99,30 @@ public final class Hook extends SerializableResource {
         this.adapter = adapter;
     }
 
-    public UnaryOperator<ToolHookContext> forTool() {
-        if (function instanceof JavaFunction) {
-            JavaFunction fn = (JavaFunction) function;
-            if (!fn.getParameterTypes()[0].isAssignableFrom(ToolHookContext.class)) {
-                throw new IllegalArgumentException(
-                        "Incompatible tool hook: " + fn.getQualName() + "." + fn.getMethodName());
-            }
-        } else {
-            requirePythonResourceAdapter();
+    /** Resolve the bound function in its own runtime without invoking it. */
+    public void validateForTool() {
+        checkToolBinding();
+        if (function instanceof PythonFunction) {
+            PythonFunction fn = (PythonFunction) function;
+            adapter.validatePythonToolHook(fn.getModule(), fn.getQualName());
         }
+    }
+
+    public UnaryOperator<ToolHookContext> forTool() {
+        checkToolBinding();
         return this::call;
+    }
+
+    private void checkToolBinding() {
+        if (function instanceof PythonFunction) {
+            requirePythonResourceAdapter();
+            return;
+        }
+        JavaFunction fn = (JavaFunction) function;
+        if (!fn.getParameterTypes()[0].isAssignableFrom(ToolHookContext.class)) {
+            throw new IllegalArgumentException(
+                    "Incompatible tool hook: " + fn.getQualName() + "." + fn.getMethodName());
+        }
     }
 
     private PythonResourceAdapter requirePythonResourceAdapter() {

@@ -353,20 +353,28 @@ public class PythonResourceAdapterImpl implements PythonResourceAdapter, AutoClo
     }
 
     @Override
+    public void validatePythonToolHook(String module, String qualName) {
+        interpreterManager.invoke(
+                PYTHON_MODULE_PREFIX + "validate_python_tool_hook", module, qualName);
+    }
+
+    @Override
     public ToolHookContext invokePythonToolHook(
             String module, String qualName, ToolHookContext context) {
         Map<String, Object> data =
                 ToolHookContextCodec.encode(
                         context, ToolHookContextCodec.arguments(context.getRequest()));
-        ToolHookContext next =
-                ToolHookContextCodec.decode(
-                        (Map<String, Object>)
-                                interpreterManager.invoke(
-                                        PYTHON_MODULE_PREFIX + "invoke_python_tool_hook",
-                                        module,
-                                        qualName,
-                                        data));
-        // Keep the Java request identity after the Python post-hook validated its copy.
-        return context.getResult() == null ? next : context.withResult(next.getResult());
+        Map<String, Object> updated =
+                (Map<String, Object>)
+                        interpreterManager.invoke(
+                                PYTHON_MODULE_PREFIX + "invoke_python_tool_hook",
+                                module,
+                                qualName,
+                                data);
+        if (context.getResult() == null) {
+            context.replaceArguments(
+                    new ToolParameters((Map<String, Object>) updated.get("kwargs")));
+        }
+        return ToolHookContextCodec.applyOutcome(context, updated);
     }
 }

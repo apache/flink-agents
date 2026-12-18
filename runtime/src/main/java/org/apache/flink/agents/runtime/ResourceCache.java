@@ -242,9 +242,9 @@ public class ResourceCache implements AutoCloseable {
         return scope;
     }
 
-    /** Validate targets after dynamic tools are visible, without opening tools. */
-    public void validateToolHookTargets() {
-        toolHookResolver.validateTargets();
+    /** Validate tool hook bindings after dynamic tools are visible, without opening tools. */
+    public void validateToolHookBindings() {
+        toolHookResolver.validateBindings();
     }
 
     public ResourceContextImpl getResourceContext() {

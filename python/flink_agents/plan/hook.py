@@ -26,20 +26,18 @@ from pydantic import PrivateAttr
 
 from flink_agents.api.hooks import (
     HookContext,
-    HookExecutionError,
     ToolCallRequest,
     ToolHookContext,
 )
 from flink_agents.api.resource import ResourceType, SerializableResource
 from flink_agents.api.tools.tool import Tool
-from flink_agents.api.tools.tool_response import ToolResponse
 from flink_agents.plan.function import (
     JavaFunction,
     PythonFunction,
     _decode_java_tool_result,
     _encode_python_tool_result,
 )
-from flink_agents.plan.hooks import _ToolHookContext
+from flink_agents.plan.hooks import _ToolHookContext, _validate_hook_output
 
 
 class Hook(SerializableResource):
@@ -76,12 +74,18 @@ class Hook(SerializableResource):
             raise RuntimeError(msg)
         return self._adapter
 
-    def for_tool(self, tool: Tool) -> Callable:
-        """Bind positional argument handling to this particular Python tool."""
+    def validate_for_tool(self) -> None:
+        """Check the hook without resolving or calling its target tool."""
         if isinstance(self.function, PythonFunction):
             self._validate_tool_context()
+        else:
+            self._require_java_resource_adapter()
+
+    def for_tool(self, tool: Tool) -> Callable:
+        """Bind positional argument handling to this particular Python tool."""
+        self.validate_for_tool()
+        if isinstance(self.function, PythonFunction):
             return self.call
-        self._require_java_resource_adapter()
         return partial(self.call, tool=tool)
 
     def call(
@@ -90,9 +94,8 @@ class Hook(SerializableResource):
         """Execute one hook on the supplied context."""
         if isinstance(self.function, PythonFunction):
             self._validate_tool_context()
-            updated = self.function(ctx)
-            _validate_output(ctx, updated)
-            return updated
+            _validate_hook_output(ctx, self.function(ctx))
+            return ctx
         adapter = self._require_java_resource_adapter()
         fn = self.function
         if tool is None:
@@ -105,10 +108,10 @@ class Hook(SerializableResource):
             fn.parameter_types,
             encode_tool_hook_context(ctx, bound.arguments),
         )
-        if ctx.result is not None:
-            return ctx.with_result(_decode_java_tool_result(data["result"]))
-        args, kwargs = bound.restore(data["kwargs"])
-        return decode_tool_hook_context(data, args, kwargs)
+        if ctx.result is None:
+            args, kwargs = bound.restore(data["kwargs"])
+            ctx.replace_arguments(args=args, kwargs=kwargs)
+        return _apply_outcome(ctx, data)
 
 
 def _context_type(func: Callable) -> type[HookContext]:
@@ -156,25 +159,6 @@ def _context_type(func: Callable) -> type[HookContext]:
     return context
 
 
-def _validate_output(context: ToolHookContext, updated: ToolHookContext) -> None:
-    """Validate the tool identity and the operations allowed at this stage."""
-    if (
-        not isinstance(updated, ToolHookContext)
-        or not isinstance(updated.request, ToolCallRequest)
-        or updated.request.tool_name != context.request.tool_name
-        or (updated.result is not None and not isinstance(updated.result, ToolResponse))
-    ):
-        msg = "Hook returned an invalid tool context"
-        raise HookExecutionError(msg)
-    if context.result is not None and (
-        updated.result is None
-        or updated.request is not context.request
-        or updated._rejection is not None
-    ):
-        msg = "A post-hook may only replace the result"
-        raise HookExecutionError(msg)
-
-
 def encode_tool_hook_context(ctx: ToolHookContext, kwargs: Mapping[str, Any]) -> dict:
     """Encode the effective request and any supplied result or rejection."""
     data = {"name": ctx.request.tool_name, "kwargs": dict(kwargs)}
@@ -185,16 +169,16 @@ def encode_tool_hook_context(ctx: ToolHookContext, kwargs: Mapping[str, Any]) ->
     return data
 
 
-def decode_tool_hook_context(
-    data: dict, args: tuple = (), kwargs: dict | None = None
-) -> ToolHookContext:
-    """Restore a context, including positional arguments for a Python tool."""
-    request = ToolCallRequest(
-        data["name"], args, data["kwargs"] if kwargs is None else kwargs
+def decode_tool_hook_context(data: dict, kwargs: dict) -> ToolHookContext:
+    """Restore a Java tool call with named arguments."""
+    return _apply_outcome(
+        _ToolHookContext(ToolCallRequest(data["name"], (), kwargs)), data
     )
-    ctx = _ToolHookContext(request)
-    if "result" in data:
-        ctx = ctx.with_result(_decode_java_tool_result(data["result"]))
+
+
+def _apply_outcome(ctx: ToolHookContext, data: dict) -> ToolHookContext:
+    if ctx.result is not None or "result" in data:
+        ctx.set_result(_decode_java_tool_result(data.get("result")))
     if "rejection" in data:
-        ctx = ctx.reject(data["rejection"])
+        ctx.reject_tool_call(data["rejection"])
     return ctx

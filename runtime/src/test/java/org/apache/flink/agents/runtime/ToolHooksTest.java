@@ -27,6 +27,7 @@ import org.apache.flink.agents.api.function.PythonFunction;
 import org.apache.flink.agents.api.hooks.CallRejectedException;
 import org.apache.flink.agents.api.hooks.Hook;
 import org.apache.flink.agents.api.hooks.HookExecutionException;
+import org.apache.flink.agents.api.hooks.ToolCallRequest;
 import org.apache.flink.agents.api.hooks.ToolHookContext;
 import org.apache.flink.agents.api.hooks.ToolHookPoint;
 import org.apache.flink.agents.api.resource.ResourceType;
@@ -39,6 +40,7 @@ import org.apache.flink.agents.api.tools.ToolType;
 import org.apache.flink.agents.api.yaml.YamlLoader;
 import org.apache.flink.agents.plan.AgentPlan;
 import org.apache.flink.agents.plan.JavaFunction;
+import org.apache.flink.agents.plan.resource.python.PythonResourceAdapter;
 import org.apache.flink.agents.plan.subagent.SubagentConstants;
 import org.apache.flink.agents.plan.tools.AsyncTool;
 import org.apache.flink.agents.plan.tools.FunctionTool;
@@ -70,17 +72,17 @@ public class ToolHooksTest {
         public static ToolHookContext prepare(ToolHookContext ctx) {
             String q = (String) ctx.getRequest().getParameters().getParameter("query");
             if ("skip".equals(q)) {
-                return ctx.withResult(ToolResponse.text("cached"));
+                return ctx.setResult(ToolResponse.text("cached"));
             }
             if ("deny".equals(q)) {
-                return ctx.reject("blocked");
+                return ctx.rejectToolCall("blocked");
             }
-            return ctx.withArguments(new ToolParameters(Map.of("query", q + "!")));
+            return ctx.replaceArguments(new ToolParameters(Map.of("query", q + "!")));
         }
 
         @org.apache.flink.agents.api.annotation.Hook
         public static ToolHookContext tag(ToolHookContext ctx) {
-            return ctx.withResult(ToolResponse.text(ctx.getResult().getText() + ":tag"));
+            return ctx.setResult(ToolResponse.text(ctx.getResult().getText() + ":tag"));
         }
 
         @org.apache.flink.agents.api.annotation.Tool(preHooks = "prepare", postHooks = "tag")
@@ -96,12 +98,12 @@ public class ToolHooksTest {
     }
 
     public static ToolHookContext childTag(ToolHookContext ctx) {
-        return ctx.withResult(ToolResponse.text(ctx.getResult().getText() + ":child"));
+        return ctx.setResult(ToolResponse.text(ctx.getResult().getText() + ":child"));
     }
 
     public static ToolHookContext invalid(ToolHookContext ctx) {
         assertThat(ctx.getRequest().getToolName()).isEqualTo("search");
-        return ctx.reject("late");
+        return ctx.rejectToolCall("late");
     }
 
     private static ResourceCache open(Agent agent, ResourceCache parent) throws Exception {
@@ -161,6 +163,26 @@ public class ToolHooksTest {
     }
 
     @Test
+    void validatesOnlyBoundHooksOncePerScope() throws Exception {
+        Agent agent = new SearchAgent();
+        agent.addResource(
+                "audit", ResourceType.HOOK, new Hook(PythonFunction.of("example", "audit")));
+        agent.addResource(
+                "unused", ResourceType.HOOK, new Hook(PythonFunction.of("example", "unused")));
+        agent.addHooks(ResourceType.TOOL, "search", ToolHookPoint.PRE_CALL, List.of("audit"));
+        agent.addHooks(ResourceType.TOOL, "search", ToolHookPoint.POST_CALL, List.of("audit"));
+        try (ResourceCache cache = open(agent, null)) {
+            PythonResourceAdapter adapter = mock(PythonResourceAdapter.class);
+            cache.setPythonResourceAdapter(adapter);
+            cache.validateToolHookBindings();
+            assertThat(cache.materializedResources(ResourceType.TOOL)).isEmpty();
+            cache.getResource("search", ResourceType.TOOL);
+            verify(adapter).validatePythonToolHook("example", "audit");
+            verify(adapter, never()).validatePythonToolHook("example", "unused");
+        }
+    }
+
+    @Test
     void transportedToolAndHooksUseTheJobClassLoader() throws Exception {
         ObjectMapper mapper = new ObjectMapper();
         AgentPlan restored =
@@ -176,11 +198,42 @@ public class ToolHooksTest {
                                 restored.getConfig());
                 TemporaryClassLoaderContext ignored =
                         TemporaryClassLoaderContext.of(ClassLoader.getPlatformClassLoader())) {
+            cache.validateToolHookBindings();
             Tool tool = (Tool) cache.getResource("search", ResourceType.TOOL);
             assertThat(Thread.currentThread().getContextClassLoader())
                     .isSameAs(ClassLoader.getPlatformClassLoader());
             assertThat(tool.call(args("q")).getText()).isEqualTo("q!:tag");
         }
+    }
+
+    @Test
+    void rejectionIsFinal() {
+        HookedTool.Context ctx =
+                new HookedTool.Context(ToolCallRequest.of("search", args("q")), null);
+        assertThat(ctx.rejectToolCall("denied")).isSameAs(ctx);
+        assertThatThrownBy(() -> ctx.replaceArguments(args("other")))
+                .isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> ctx.setResult(ToolResponse.text("cached")))
+                .isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> ctx.rejectToolCall("other"))
+                .isInstanceOf(IllegalStateException.class);
+        assertThat(ctx.getRejection()).isEqualTo("denied");
+        assertThat(ctx.getResult()).isNull();
+    }
+
+    @Test
+    void rejectsReplacementContextBeforeToolExecution() {
+        Tool raw = mock(Tool.class);
+        when(raw.getMetadata()).thenReturn(new ToolMetadata("search", "Search", "{}"));
+        Tool wrapped =
+                new HookedTool(
+                        raw,
+                        List.of(ctx -> new HookedTool.Context(ctx.getRequest(), null)),
+                        List.of());
+        assertThatThrownBy(() -> wrapped.call(args("q")))
+                .isInstanceOf(HookExecutionException.class)
+                .hasRootCauseMessage("A tool hook must return the supplied context");
+        verify(raw, never()).call(any());
     }
 
     @Test
@@ -195,19 +248,15 @@ public class ToolHooksTest {
                         raw,
                         List.of(
                                 ctx -> {
-                                    ToolHookContext next = ctx.withArguments(updated);
-                                    assertThat(next.getRequest().getToolName()).isEqualTo("search");
-                                    assertThat(
-                                                    ctx.getRequest()
-                                                            .getParameters()
-                                                            .getParameter("query"))
-                                            .isEqualTo("original");
-                                    return next;
+                                    assertThat(ctx.replaceArguments(updated)).isSameAs(ctx);
+                                    assertThat(ctx.getRequest().getToolName()).isEqualTo("search");
+                                    assertThat(ctx.getRequest().getParameters()).isSameAs(updated);
+                                    return ctx;
                                 }),
                         List.of(
                                 ctx -> {
                                     assertThat(ctx.getRequest().getToolName()).isEqualTo("search");
-                                    assertThatThrownBy(() -> ctx.withArguments(original))
+                                    assertThatThrownBy(() -> ctx.replaceArguments(original))
                                             .isInstanceOf(IllegalArgumentException.class)
                                             .hasMessage(
                                                     "Can only replace arguments before calling the tool");
@@ -253,7 +302,9 @@ public class ToolHooksTest {
                                     regions(snapshot).add("first");
                                     snapshot.addParameter("filters", "replacement");
                                     assertThat(ctx.getResult().getText()).isEqualTo("executed");
-                                    return ctx.withResult(ToolResponse.text("updated"));
+                                    assertThat(ctx.setResult(ToolResponse.text("updated")))
+                                            .isSameAs(ctx);
+                                    return ctx;
                                 },
                                 ctx -> {
                                     assertThat(regions(ctx.getRequest().getParameters()))
@@ -267,7 +318,7 @@ public class ToolHooksTest {
                 ctx -> {
                     assertThat(regions(ctx.getRequest().getParameters()))
                             .containsExactly("effective");
-                    return ctx.reject("denied");
+                    return ctx.rejectToolCall("denied");
                 };
         Tool rejected = new HookedTool(raw, List.of(prepare, reject), List.of());
         assertThatThrownBy(() -> rejected.call(params))
@@ -287,26 +338,25 @@ public class ToolHooksTest {
         for (Object invalid : List.of(new Object(), Map.of(1, "key"), Double.NaN)) {
             Tool raw = mock(Tool.class);
             when(raw.getMetadata()).thenReturn(new ToolMetadata("search", "Search", "{}"));
-            Tool pre = new HookedTool(raw, List.of(unexpected), List.of());
-            Tool post = new HookedTool(raw, List.of(), List.of(unexpected));
             ToolParameters params =
                     new ToolParameters(Map.of("filters", Map.of("nested", invalid)));
             when(raw.call(params)).thenReturn(result);
-            for (Tool wrapped : List.of(pre, post)) {
-                assertThatThrownBy(() -> wrapped.call(params))
-                        .isInstanceOf(IllegalArgumentException.class)
-                        .hasMessageContaining("search.filters.nested");
-            }
-            Tool replacing =
-                    new HookedTool(
-                            raw, List.of(ctx -> ctx.withArguments(params)), List.of(unexpected));
+            assertInvalidJson(new HookedTool(raw, List.of(unexpected), List.of()), params);
+            assertInvalidJson(new HookedTool(raw, List.of(), List.of(unexpected)), params);
+
+            UnaryOperator<ToolHookContext> replace = ctx -> ctx.replaceArguments(params);
             ToolParameters valid = new ToolParameters(Map.of("filters", "valid"));
-            assertThatThrownBy(() -> replacing.call(valid))
-                    .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessageContaining("search.filters.nested");
+            assertInvalidJson(new HookedTool(raw, List.of(replace), List.of()), valid);
+            assertInvalidJson(new HookedTool(raw, List.of(replace), List.of(unexpected)), valid);
             verify(raw, never()).call(any());
             assertThat(new HookedTool(raw, List.of(), List.of()).call(params)).isSameAs(result);
         }
+    }
+
+    private static void assertInvalidJson(Tool tool, ToolParameters params) {
+        assertThatThrownBy(() -> tool.call(params))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("search.filters.nested");
     }
 
     @Test
@@ -359,10 +409,10 @@ public class ToolHooksTest {
                                                 "invalid", ToolHookContext.class)));
         agent.addHooks(ResourceType.TOOL, "remote", ToolHookPoint.POST_CALL, List.of("invalid"));
         try (ResourceCache cache = open(agent, null)) {
-            assertThatThrownBy(cache::validateToolHookTargets).hasMessageContaining("remote");
+            assertThatThrownBy(cache::validateToolHookBindings).hasMessageContaining("remote");
             Tool raw = searchTool();
             cache.put("remote", ResourceType.TOOL, raw);
-            cache.validateToolHookTargets();
+            cache.validateToolHookBindings();
             Tool view = (Tool) cache.getResource("remote", ResourceType.TOOL);
             assertThatThrownBy(() -> view.call(args("q")))
                     .isInstanceOf(HookExecutionException.class)
@@ -398,7 +448,7 @@ public class ToolHooksTest {
             SubagentSetup setup = mock(SubagentSetup.class);
             when(setup.getInputSchema()).thenReturn("{}");
             parent.put("reviewer", ResourceType.AGENT, setup);
-            nested.validateToolHookTargets();
+            nested.validateToolHookBindings();
             AsyncTool tool = (AsyncTool) nested.getResource(target, ResourceType.TOOL);
             assertThat(nested.getResourceContext().getSubagentTool("reviewer")).isSameAs(tool);
             assertThat(((Tool) tool).getResourceContext()).isSameAs(nested.getResourceContext());
@@ -482,6 +532,15 @@ public class ToolHooksTest {
                                             call))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("async.query");
+            UnaryOperator<ToolHookContext> invalidate =
+                    hook -> {
+                        hook.getRequest().getParameters().addParameter("query", Double.NaN);
+                        return hook;
+                    };
+            AsyncTool invalid = new AsyncHookedTool(raw, List.of(invalidate), List.of());
+            assertThatThrownBy(() -> invalid.callAsync(ctx, args("q"), call))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("async.query");
             assertThat(raw.calls).isOne();
 
             AsyncTool preOnly = new AsyncHookedTool(raw, List.of(SearchAgent::prepare), List.of());
@@ -509,7 +568,7 @@ public class ToolHooksTest {
                                                                 .getParameters()
                                                                 .getParameter("steps"))
                                                 .isEqualTo(List.of("pre"));
-                                        return hook.withResult(ToolResponse.text("checked"));
+                                        return hook.setResult(ToolResponse.text("checked"));
                                     }));
             AsyncFuture<ToolResponse> pending =
                     snapshotTool.callAsync(

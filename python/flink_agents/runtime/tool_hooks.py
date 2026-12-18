@@ -35,7 +35,7 @@ class AsyncHookedTool(HookedTool, AsyncTool):
         self, ctx: RunnerContext, call_context: ToolCallContext, /, **kwargs: Any
     ) -> AsyncFuture:
         context = self._before((), kwargs)
-        snapshot = self._snapshot_for_post_hooks(context.request)
+        snapshot = self._validate_and_snapshot(context.request)
         if context.result is not None:
             completed = SchedulableFuture(ctx)
             completed._complete(Outcome.success(self._after(snapshot, context.result)))

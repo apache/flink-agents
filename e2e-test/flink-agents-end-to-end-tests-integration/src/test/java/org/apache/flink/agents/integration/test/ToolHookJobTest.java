@@ -48,11 +48,11 @@ public class ToolHookJobTest {
 
     public static ToolHookContext prepare(ToolHookContext ctx) {
         String value = ctx.getRequest().getParameters().getParameter("value", String.class);
-        return ctx.withArguments(new ToolParameters(Map.of("value", "pre(" + value + ")")));
+        return ctx.replaceArguments(new ToolParameters(Map.of("value", "pre(" + value + ")")));
     }
 
     public static ToolHookContext finish(ToolHookContext ctx) {
-        return ctx.withResult(ToolResponse.text("post(" + ctx.getResult().getText() + ")"));
+        return ctx.setResult(ToolResponse.text("post(" + ctx.getResult().getText() + ")"));
     }
 
     @Test

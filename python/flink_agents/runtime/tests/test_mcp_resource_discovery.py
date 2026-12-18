@@ -155,7 +155,7 @@ def test_startup_discovers_and_registers_tools_and_prompts(
 
 
 def cached_remote_result(ctx: ToolHookContext) -> ToolHookContext:
-    return ctx.with_result(ToolResponse.text("cached result"))
+    return ctx.set_result(ToolResponse.text("cached result"))
 
 
 def test_discovered_mcp_tool_runs_bound_hooks(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -69,13 +69,23 @@ class ToolCallRequest:
 
 @experimental(since=V1_0_0)
 class ToolHookContext(HookContext, ABC):
-    """Framework-provided context for a single tool call."""
+    """Mutable context for one tool call. Return the supplied context from the hook.
 
-    request: ToolCallRequest
-    result: ToolResponse | None
+    Each update method returns this context for chaining.
+    """
+
+    @property
+    @abstractmethod
+    def request(self) -> ToolCallRequest:
+        """The current request, including the fixed tool name."""
+
+    @property
+    @abstractmethod
+    def result(self) -> ToolResponse | None:
+        """The current result, or None before a result is supplied."""
 
     @abstractmethod
-    def with_arguments(
+    def replace_arguments(
         self,
         *,
         args: tuple[Any, ...] = (),
@@ -87,12 +97,12 @@ class ToolHookContext(HookContext, ABC):
         """
 
     @abstractmethod
-    def with_result(self, result: ToolResponse) -> "ToolHookContext":
-        """Supply or replace a response; None represents no result and is rejected."""
+    def set_result(self, result: ToolResponse) -> "ToolHookContext":
+        """Supply or replace a response. The result must be a ToolResponse."""
 
     @abstractmethod
-    def reject(self, reason: str) -> "ToolHookContext":
-        """Stop this call before the tool executes."""
+    def reject_tool_call(self, reason: str) -> "ToolHookContext":
+        """Reject the call before a result is set. No further updates are allowed."""
 
 
 _Context = TypeVar("_Context", bound=HookContext)

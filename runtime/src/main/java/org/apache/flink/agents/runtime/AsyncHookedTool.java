@@ -47,7 +47,7 @@ final class AsyncHookedTool extends HookedTool implements AsyncTool {
             RunnerContext ctx, ToolParameters params, ToolCallContext callContext)
             throws Exception {
         ToolHookContext call = before(params);
-        ToolCallRequest snapshot = snapshotForPostHooks(call);
+        ToolCallRequest snapshot = validateAndSnapshot(call.getRequest());
         if (call.getResult() != null) {
             return AsyncFutureImpl.completed(ctx, after(snapshot, call.getResult()));
         }

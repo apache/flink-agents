@@ -61,10 +61,24 @@ final class ToolHookContextCodec {
                 ToolCallRequest.of(
                         (String) data.get("name"),
                         new ToolParameters((Map<String, Object>) data.get("kwargs")));
-        if (data.containsKey("result")) {
-            return new HookedTool.Context(
-                    request, PythonToolResultConverter.fromBridgeResult(data.get("result")), null);
+        return applyOutcome(new HookedTool.Context(request, null), data);
+    }
+
+    static ToolHookContext applyOutcome(ToolHookContext ctx, Map<String, Object> data) {
+        if (ctx.getResult() != null || data.containsKey("result")) {
+            Object result = data.get("result");
+            if (!(result instanceof Map)
+                    || !"response"
+                            .equals(
+                                    ((Map<?, ?>) result)
+                                            .get(PythonToolResultConverter.RESULT_MARKER))) {
+                throw new IllegalArgumentException("Hook result must be a ToolResponse");
+            }
+            ctx.setResult(PythonToolResultConverter.fromBridgeResult(result));
         }
-        return new HookedTool.Context(request, null, (String) data.get("rejection"));
+        if (data.containsKey("rejection")) {
+            ctx.rejectToolCall((String) data.get("rejection"));
+        }
+        return ctx;
     }
 }

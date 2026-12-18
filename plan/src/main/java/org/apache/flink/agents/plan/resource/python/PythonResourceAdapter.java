@@ -202,6 +202,11 @@ public interface PythonResourceAdapter {
      */
     Object invokePythonTool(String module, String qualName, Map<String, Object> kwargs);
 
+    /** Resolve and validate a Python tool hook without invoking it. */
+    default void validatePythonToolHook(String module, String qualName) {
+        throw new UnsupportedOperationException("Python tool hook validation is unavailable");
+    }
+
     /** Apply a Python tool hook to the encoded context and return the updated context. */
     default ToolHookContext invokePythonToolHook(
             String module, String qualName, ToolHookContext context) {

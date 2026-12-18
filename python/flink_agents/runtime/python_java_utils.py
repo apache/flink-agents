@@ -763,6 +763,11 @@ def clear_compiled_tool_caches() -> None:
     _compiled_python_hook.cache_clear()
 
 
+def validate_python_tool_hook(module: str, qualname: str) -> None:
+    """Resolve a Python hook for the Java runtime without executing it."""
+    _compiled_python_hook(module, qualname).validate_for_tool()
+
+
 def invoke_python_tool_hook(module: str, qualname: str, data: dict) -> dict:
     """Apply one Python hook to a Java tool call on the interpreter thread."""
     from copy import deepcopy

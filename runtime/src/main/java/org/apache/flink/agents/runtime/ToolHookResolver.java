@@ -32,8 +32,10 @@ import org.apache.flink.agents.plan.tools.HookedTool;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.UnaryOperator;
 
 /** Resolves and caches tool hook chains for one resource scope. */
@@ -61,10 +63,24 @@ final class ToolHookResolver {
         }
     }
 
-    void validateTargets() {
-        for (String name : toolBindings.keySet()) {
+    void validateBindings() {
+        Set<String> hooks = new LinkedHashSet<>();
+        for (Map.Entry<String, List<HookBinding>> entry : toolBindings.entrySet()) {
+            String name = entry.getKey();
             if (!cache.hasResource(name, ResourceType.TOOL)) {
                 throw new IllegalArgumentException("Unknown tool hook target: " + name);
+            }
+            for (HookBinding binding : entry.getValue()) {
+                hooks.addAll(binding.getHooks());
+            }
+        }
+        for (String name : hooks) {
+            try {
+                Hook hook = (Hook) cache.getResource(name, ResourceType.HOOK);
+                hook.validateForTool();
+            } catch (Exception e) {
+                throw new IllegalArgumentException(
+                        "Invalid tool hook '" + name + "': " + e.getMessage(), e);
             }
         }
     }

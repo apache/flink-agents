@@ -52,6 +52,7 @@ import pemja.core.object.PyObject;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -74,16 +75,17 @@ public class ToolHookBridgeTest {
         ToolParameters parameters = ctx.getRequest().getParameters();
         String value = parameters.getParameter("value", String.class);
         if ("deny".equals(value)) {
-            return ctx.reject("blocked");
+            ctx.rejectToolCall("blocked");
+            return ctx;
         }
         if (!"skip".equals(value)) {
             parameters.addParameter("value", "updated");
             Map<String, String> options = (Map<String, String>) parameters.getParameter("options");
             options.put("label", "edited");
-            return "cached".equals(value) ? ctx.withResult(ToolResponse.text("cached")) : ctx;
+            return "cached".equals(value) ? ctx.setResult(ToolResponse.text("cached")) : ctx;
         }
-        return ctx.withArguments(new ToolParameters(Map.of("value", "updated")))
-                .withResult(ToolResponse.text("cached"));
+        return ctx.replaceArguments(new ToolParameters(Map.of("value", "updated")))
+                .setResult(ToolResponse.text("cached"));
     }
 
     public static ToolHookContext recordJava(ToolHookContext ctx) {
@@ -106,7 +108,7 @@ public class ToolHookBridgeTest {
             Map<String, String> options = parameters.getParameter("options", Map.class);
             assertThat(options.put("label", "first")).isEqualTo("edited");
         }
-        return ctx.withResult(ToolResponse.text(ctx.getResult().getText() + "-" + value + "-java"));
+        return ctx.setResult(ToolResponse.text(ctx.getResult().getText() + "-" + value + "-java"));
     }
 
     public static void callEcho(Event event, RunnerContext ctx) throws Exception {
@@ -119,14 +121,27 @@ public class ToolHookBridgeTest {
     public static ToolHookContext unnamedJava(ToolHookContext ctx) {
         assertThat(ctx.getRequest().getToolName()).isNull();
         if (ctx.getResult() == null) {
-            return ctx.withArguments(new ToolParameters(Map.of("value", "updated")));
+            return ctx.replaceArguments(new ToolParameters(Map.of("value", "updated")));
         }
-        return ctx.withResult(ToolResponse.text(ctx.getResult().getText() + "-java"));
+        return ctx.setResult(ToolResponse.text(ctx.getResult().getText() + "-java"));
     }
 
     @Test
     @Timeout(60)
     void javaJobStartsPythonForItsOnlyToolHook() throws Exception {
+        assertThat(runEchoJob(ToolHookPoint.PRE_CALL, "prepare_python"))
+                .containsExactly("updated-edited");
+    }
+
+    @Test
+    @Timeout(60)
+    void invalidPythonPostHookFailsAtOperatorStartup() {
+        assertThatThrownBy(() -> runEchoJob(ToolHookPoint.POST_CALL, "raw_echo"))
+                .hasStackTraceContaining("Invalid tool hook 'audit'")
+                .hasStackTraceContaining("Hook must accept one positional context parameter");
+    }
+
+    private List<Object> runEchoJob(String point, String function) throws Exception {
         Agent agent = new Agent();
         agent.addAction(
                 new String[] {InputEvent.EVENT_TYPE},
@@ -136,10 +151,8 @@ public class ToolHookBridgeTest {
                 ResourceType.TOOL,
                 Tool.fromMethod(getClass().getMethod("echo", String.class, Map.class)));
         agent.addResource(
-                "prepare",
-                ResourceType.HOOK,
-                new Hook(PythonFunction.of(MODULE, "prepare_python")));
-        agent.addHooks(ResourceType.TOOL, "echo", ToolHookPoint.PRE_CALL, List.of("prepare"));
+                "audit", ResourceType.HOOK, new Hook(PythonFunction.of(MODULE, function)));
+        agent.addHooks(ResourceType.TOOL, "echo", point, List.of("audit"));
 
         StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
         env.setParallelism(1);
@@ -150,7 +163,9 @@ public class ToolHookBridgeTest {
                         .toDataStream()
                         .collectAsync()) {
             agents.execute();
-            assertThat(output).toIterable().containsExactly("updated-edited");
+            List<Object> results = new ArrayList<>();
+            output.forEachRemaining(results::add);
+            return results;
         }
     }
 
@@ -281,6 +296,24 @@ public class ToolHookBridgeTest {
     }
 
     @Test
+    void missingJavaPostHookFailsBeforeToolLookup() throws Exception {
+        try (PythonInterpreter interpreter = new PythonInterpreter(interpreterConfig())) {
+            interpreter.exec("from flink_agents.runtime.tests import tool_hook_bridge as bridge");
+            String json =
+                    (String)
+                            interpreter.invoke(
+                                    "bridge.invalid_java_hook_plan", getClass().getName());
+            AgentPlan plan = new ObjectMapper().readValue(json, AgentPlan.class);
+            try (ResourceCache cache = createCache(plan)) {
+                assertThatThrownBy(cache::validateToolHookBindings)
+                        .hasMessageContaining("bad")
+                        .hasRootCauseInstanceOf(NoSuchMethodException.class);
+                assertThat(cache.materializedResources(ResourceType.TOOL)).isEmpty();
+            }
+        }
+    }
+
+    @Test
     void foreignHooksTransformResultsInBothDirections() throws Exception {
         PythonInterpreterConfig config = interpreterConfig();
         PythonInterpreter interpreter = new PythonInterpreter(config);
@@ -317,6 +350,8 @@ public class ToolHookBridgeTest {
                             new PythonResourceAdapterImpl(null, manager, null)) {
                 PythonMCPResourceDiscovery.discoverPythonMCPResources(
                         plan.getResourceProviders(), adapter, cache);
+                cache.validateToolHookBindings();
+                assertThat(cache.materializedResources(ResourceType.TOOL)).isEmpty();
                 Tool tool = (Tool) cache.getResource("echo", ResourceType.TOOL);
                 assertThatThrownBy(() -> tool.call(parameters("deny"))).hasMessage("blocked");
                 assertThat(tool.call(parameters("none")).getText()).isEqualTo("null-none-python");

@@ -348,9 +348,7 @@ public class JavaResourceAdapter {
         ToolHookContext ctx = ToolHookContextCodec.decode(context);
         boolean post = ctx.getResult() != null;
         if (post) {
-            ctx =
-                    new HookedTool.Context(
-                            HookedTool.postHookRequest(ctx.getRequest()), ctx.getResult(), null);
+            ctx = new HookedTool.Context(HookedTool.copyRequest(ctx.getRequest()), ctx.getResult());
         }
         ToolHookContext next = hook.apply(ctx);
         HookedTool.validateOutput(ctx, next);

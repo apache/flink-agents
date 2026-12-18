@@ -25,7 +25,10 @@ import org.apache.flink.agents.api.tools.ToolResponse;
 
 import javax.annotation.Nullable;
 
-/** Context transformed by hooks on a single tool call. */
+/**
+ * Mutable context for a single tool call. Each operation returns this context. Hooks must return
+ * the context they receive.
+ */
 @Experimental(since = ApiVersions.V1_0_0)
 public interface ToolHookContext extends HookContext {
     ToolCallRequest getRequest();
@@ -34,9 +37,11 @@ public interface ToolHookContext extends HookContext {
     ToolResponse getResult();
 
     /** Replace all arguments before execution, preserving the target tool. */
-    ToolHookContext withArguments(ToolParameters arguments);
+    ToolHookContext replaceArguments(ToolParameters arguments);
 
-    ToolHookContext withResult(ToolResponse result);
+    /** Supply a result before execution or replace the current result. */
+    ToolHookContext setResult(ToolResponse result);
 
-    ToolHookContext reject(String reason);
+    /** Reject the call before a result is set. No further updates are allowed. */
+    ToolHookContext rejectToolCall(String reason);
 }
