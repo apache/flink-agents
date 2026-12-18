@@ -43,6 +43,7 @@ from flink_agents.api.core_options import (
     TraceLogLevel,
     TraceLogScope,
 )
+from flink_agents.api.memory.long_term_memory import LongTermMemoryOptions
 from flink_agents.api.memory.short_term_memory import (
     ShortTermMemoryOptions,
     ShortTermMemoryTtlUpdate,
@@ -596,6 +597,13 @@ def main() -> None:
         ShortTermMemoryOptions,
         class_loader.loadClass(
             "org.apache.flink.agents.api.memory.ShortTermMemoryOptions"
+        ),
+        jvm,
+    )
+    assert_options_class_matches_java(
+        LongTermMemoryOptions.Mem0,
+        class_loader.loadClass(
+            "org.apache.flink.agents.api.memory.LongTermMemoryOptions$Mem0"
         ),
         jvm,
     )

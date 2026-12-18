@@ -32,6 +32,19 @@ for registration methods and scopes, see
 [Resources]({{< ref "docs/development/create-agent/resources#registering-resources" >}}).
 This page describes the built-in implementations and their provider options.
 
+### Get limits
+
+Java's `getByFilters(filters)` requests up to 100 documents. The following defaults apply when you call Java's `get()` with both `ids` and `limit` set to `null`.
+
+| Provider | Default behavior |
+| --- | --- |
+| Amazon OpenSearch | Requests up to 10,000 documents. |
+| Amazon S3 Vectors | Requires explicit IDs. |
+| Chroma and Mem0 | The Java bridge omits `limit`, so the Python provider defaults to 100. |
+| Elasticsearch | Uses `limit` from `extraArgs` if present, otherwise requests up to 10,000 documents. |
+| Milvus | Uses `max_get_limit`, which defaults to 10,000. |
+| PostgreSQL pgvector | Returns all matching rows. |
+
 ### Amazon OpenSearch
 
 [Amazon OpenSearch](https://docs.aws.amazon.com/opensearch-service/latest/developerguide/) is a managed vector search service available in two flavors: OpenSearch Service (provisioned domains) and OpenSearch Serverless (AOSS). The Flink Agents integration supports both via a single `service_type` parameter, with IAM (SigV4) or basic authentication.
@@ -58,7 +71,7 @@ Amazon OpenSearch implements `CollectionManageableVectorStore`, enabling [Long-T
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `embedding_model` | String | Required | Reference to embedding model resource name |
+| `embedding_model` | String | None     | Model resource for text queries and documents without embeddings |
 | `endpoint` | String | Required | OpenSearch endpoint URL (e.g. `https://my-domain.us-east-1.es.amazonaws.com` for a domain, or the `*.aoss.amazonaws.com` endpoint for Serverless) |
 | `index` | String | Required | Default index name for document operations |
 | `service_type` | String | `"serverless"` | OpenSearch flavor: `"serverless"` (AOSS) or `"domain"` (OpenSearch Service) |
@@ -179,7 +192,7 @@ Amazon S3 Vectors does **not** implement `CollectionManageableVectorStore`, so i
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `embedding_model` | String | Required | Reference to embedding model resource name |
+| `embedding_model` | String | None     | Model resource for text queries and documents without embeddings |
 | `vector_bucket` | String | Required | S3 Vectors bucket name |
 | `vector_index` | String | Required | S3 Vectors index name within the bucket |
 | `region` | String | `"us-east-1"` | AWS region |
@@ -382,7 +395,7 @@ The Elasticsearch integration currently has a Java implementation only. To use E
 
 | Parameter         | Type | Default                   | Description                                                        |
 |-------------------|------|---------------------------|--------------------------------------------------------------------|
-| `embedding_model` | str  | Required                  | Reference to embedding model resource name                         |
+| `embedding_model` | str  | None                      | Model resource for text queries and documents without embeddings   |
 | `index`           | str  | None                      | Default target Elasticsearch index name                            |
 | `vector_field`    | str  | `"_vector"`               | Name of the dense vector field used for KNN                        |
 | `dims`            | int  | `768`                     | Vector dimensionality                                              |
@@ -519,7 +532,7 @@ The Milvus integration currently has a Java implementation only. To use Milvus f
 
 | Parameter                   | Type | Default                              | Description                                                                 |
 |-----------------------------|------|--------------------------------------|-----------------------------------------------------------------------------|
-| `embedding_model`           | str  | Required                             | Reference to embedding model resource name                                  |
+| `embedding_model`           | str  | None                                 | Model resource for text queries and documents without embeddings            |
 | `collection`                | str  | `"flink_agents_milvus_collection"`   | Default target Milvus collection name                                       |
 | `collection_name`           | str  | None                                 | Alias for `collection`                                                       |
 | `index`                     | str  | None                                 | Alias for `collection`, mainly for cross-provider compatibility              |
@@ -599,7 +612,7 @@ The pgvector integration currently has a Java implementation only. To use pgvect
 
 | Parameter          | Type | Default                                      | Description                                                                                         |
 |--------------------|------|----------------------------------------------|-----------------------------------------------------------------------------------------------------|
-| `embedding_model`  | str  | Required                                     | Reference to embedding model resource name                                                          |
+| `embedding_model`  | str  | None                                         | Model resource for text queries and documents without embeddings                                    |
 | `uri`              | str  | `"jdbc:postgresql://localhost:5432/postgres"` | JDBC URL of the database (any `jdbc:postgresql:` form pgjdbc accepts)                              |
 | `host`, `port`, `database` | str, int, str | `localhost`, `5432`, `postgres`  | Build the JDBC URL when `uri` is not set; any subset may be given                                    |
 | `username`         | str  | None                                         | Database user                                                                                        |

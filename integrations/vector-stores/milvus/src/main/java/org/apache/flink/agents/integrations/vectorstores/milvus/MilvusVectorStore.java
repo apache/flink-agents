@@ -286,6 +286,11 @@ public class MilvusVectorStore extends BaseVectorStore implements CollectionMana
         }
     }
 
+    @Override
+    public String getDefaultCollection() {
+        return defaultCollection;
+    }
+
     /**
      * Returns default store-level arguments collected from the descriptor.
      *

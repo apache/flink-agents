@@ -15,22 +15,169 @@
 #  See the License for the specific language governing permissions and
 # limitations under the License.
 ################################################################################
-from typing import Any, Dict
+import math
+from collections.abc import Mapping
+from typing import Any, ClassVar, Dict
 
 from ollama import Client
 from pydantic import Field
 
+from flink_agents.api.api_versions import V1_0_0
+from flink_agents.api.configuration import NumericRange
 from flink_agents.api.embedding_models.embedding_model import (
     BaseEmbeddingModelConnection,
     BaseEmbeddingModelSetup,
+    BaseEmbeddingModelSetupConfiguration,
     EmbeddingContent,
     EmbeddingResult,
     EmbeddingTokenUsage,
     _text_embedding_input,
 )
+from flink_agents.api.resource import ResourceName
+from flink_agents.api.resource_configuration import ResourceConfiguration
+from flink_agents.api.resource_option import ResourceOption
+from flink_agents.api.stability import stable
 
-DEFAULT_REQUEST_TIMEOUT = 30.0
+DEFAULT_TIMEOUT = 60.0
 DEFAULT_MODEL = "nomic-embed-text"
+_UNSET = object()
+
+
+def _check_keep_alive(keep_alive: Any) -> None:
+    """Require None, a string, or a finite number; Ollama validates durations."""
+    if keep_alive is None:
+        return
+    if (
+        isinstance(keep_alive, bool)
+        or not isinstance(keep_alive, float | int | str)
+        or (isinstance(keep_alive, float) and not math.isfinite(keep_alive))
+    ):
+        msg = "keep_alive: expected a duration string or number of seconds"
+        raise ValueError(msg)
+
+
+@stable(since=V1_0_0)
+class OllamaEmbeddingConnectionConfiguration(ResourceConfiguration):
+    """Initialization parameters for ``OllamaEmbeddingModelConnection``."""
+
+    RESOURCE_NAME: ClassVar[str] = ResourceName.EmbeddingModel.OLLAMA_CONNECTION
+
+    HOST: ClassVar[ResourceOption[str]] = ResourceOption(
+        "host",
+        str,
+        required=True,
+        description="Base URL of the Ollama server.",
+    )
+    TIMEOUT: ClassVar[ResourceOption[float]] = ResourceOption(
+        "timeout",
+        float,
+        DEFAULT_TIMEOUT,
+        constraint=NumericRange.greater_than(0.0),
+        description="Request timeout in seconds.",
+    )
+
+    def __init__(self, arguments: Mapping[str, Any]) -> None:
+        """Parse the connection arguments, rejecting unknown parameters.
+
+        Raises:
+            ValueError: If a parameter is unknown, missing, or has an invalid value.
+        """
+        host = arguments.get(self.HOST.get_key())
+        if host is not None and not isinstance(host, str):
+            msg = f"{self.HOST.get_key()}: expected a string"
+            raise ValueError(msg)
+        super().__init__(arguments)
+        if not self.get(self.HOST):
+            msg = f"{self.HOST.get_key()}: expected a non-empty URL"
+            raise ValueError(msg)
+
+
+@stable(since=V1_0_0)
+class OllamaEmbeddingSetupConfiguration(BaseEmbeddingModelSetupConfiguration):
+    """Initialization parameters for ``OllamaEmbeddingModelSetup``.
+
+    The ``connection`` option is inherited from
+    ``BaseEmbeddingModelSetupConfiguration``; an omitted or ``None`` ``model``
+    uses ``nomic-embed-text``. Entries of ``additional_kwargs`` named ``model``,
+    ``truncate``, or ``keep_alive`` override the named parameters.
+    """
+
+    RESOURCE_NAME: ClassVar[str] = ResourceName.EmbeddingModel.OLLAMA_SETUP
+
+    MODEL: ClassVar[ResourceOption[str]] = ResourceOption(
+        "model",
+        str,
+        DEFAULT_MODEL,
+        description="Ollama embedding model name. Null uses the default.",
+    )
+    TRUNCATE: ClassVar[ResourceOption[bool]] = ResourceOption(
+        "truncate",
+        bool,
+        True,
+        description=(
+            "Whether Ollama truncates inputs that exceed the model's context length;"
+            " if false, such inputs fail."
+        ),
+    )
+    KEEP_ALIVE: ClassVar[ResourceOption[object]] = ResourceOption(
+        "keep_alive",
+        object,
+        description=(
+            "Duration string or seconds to keep the model loaded; null uses the"
+            " server default."
+        ),
+    )
+    ADDITIONAL_KWARGS: ClassVar[ResourceOption[dict]] = ResourceOption(
+        "additional_kwargs",
+        dict,
+        {},
+        description="Additional Ollama parameters overriding named setup parameters.",
+    )
+
+    # Named parameters sent with each request; additional_kwargs entries override them.
+    _MODEL_KEYS = ("model", "truncate", "keep_alive")
+
+    def __init__(self, arguments: Mapping[str, Any]) -> None:
+        """Validate the effective parameters after applying Ollama overrides.
+
+        Raises:
+            ValueError: If a parameter is unknown, missing, or has an invalid value.
+        """
+        super().__init__(self._normalize_model(self._merge_model_parameters(arguments)))
+        if not self.get(self.MODEL).strip():
+            msg = "Embedding model setup model must not be blank."
+            raise ValueError(msg)
+        _check_keep_alive(self.get(self.KEEP_ALIVE))
+        if any(not isinstance(key, str) for key in self.get(self.ADDITIONAL_KWARGS)):
+            msg = "additional_kwargs: expected string keys"
+            raise ValueError(msg)
+
+    @classmethod
+    def _normalize_model(cls, arguments: Mapping[str, Any]) -> Mapping[str, Any]:
+        key = cls.MODEL.get_key()
+        if key not in arguments:
+            return arguments
+        model = arguments[key]
+        if model is not None and not isinstance(model, str):
+            msg = f"{key}: expected a string"
+            raise ValueError(msg)
+        if model is not None:
+            return arguments
+        # Embedding setups treat an explicit None model like an omitted one.
+        return {k: v for k, v in arguments.items() if k != key}
+
+    @classmethod
+    def _merge_model_parameters(cls, arguments: Mapping[str, Any]) -> Mapping[str, Any]:
+        raw = arguments.get("additional_kwargs")
+        if not isinstance(raw, Mapping):
+            return arguments
+        extras = dict(raw)
+        merged = dict(arguments)
+        for key in cls._MODEL_KEYS:
+            if key in extras:
+                merged[key] = extras.pop(key)
+        merged["additional_kwargs"] = extras
+        return merged
 
 
 class OllamaEmbeddingModelConnection(BaseEmbeddingModelConnection):
@@ -43,43 +190,65 @@ class OllamaEmbeddingModelConnection(BaseEmbeddingModelConnection):
     Run `ollama pull <model_name>` to download an embedding model
     (e.g. nomic-embed-text, all-minilm, etc) to run.
 
+    Parameters are declared in ``OllamaEmbeddingConnectionConfiguration``.
+    Unknown parameters are rejected.
+
     Attributes:
     ----------
-    base_url : str
-        Base url the Ollama server is hosted under.
-    request_timeout : float
-        The timeout for making http request to Ollama API server.
+    host : str
+        Required URL of the Ollama server, such as ``http://localhost:11434``.
+        Passed to the ``ollama`` client without validation; an invalid URL fails,
+        or may be normalized by the client, when the first request is made. Must
+        not contain credentials or other sensitive information, because it may
+        appear in logs and error messages.
+    timeout : float
+        Timeout in seconds for requests to the Ollama server; greater than 0
+        (default: 60).
     """
 
-    base_url: str = Field(
-        default="http://localhost:11434",
-        description="Base url the Ollama server is hosted under.",
+    host: str = Field(
+        min_length=1,
+        description=OllamaEmbeddingConnectionConfiguration.HOST.get_description(),
     )
-    request_timeout: float = Field(
-        default=DEFAULT_REQUEST_TIMEOUT,
-        description="The timeout for making http request to Ollama API server.",
+    timeout: float = Field(
+        default=OllamaEmbeddingConnectionConfiguration.TIMEOUT.get_default_value(),
+        description=OllamaEmbeddingConnectionConfiguration.TIMEOUT.get_description(),
     )
 
     __client: Client = None
 
     def __init__(
         self,
-        base_url: str = "http://localhost:11434",
-        request_timeout: float = DEFAULT_REQUEST_TIMEOUT,
+        host: str,
+        timeout: float = DEFAULT_TIMEOUT,
         **kwargs: Any,
     ) -> None:
-        """Init method."""
+        """Create a connection from its declared initialization parameters.
+
+        Raises:
+            TypeError: If ``host`` is not given.
+            ValueError: If a parameter is unknown or has an invalid value.
+        """
+        resource_context = kwargs.pop("resource_context", None)
+        options = OllamaEmbeddingConnectionConfiguration
+        config = options.from_arguments(
+            {
+                options.HOST.get_key(): host,
+                options.TIMEOUT.get_key(): timeout,
+                **kwargs,
+            }
+        )
         super().__init__(
-            base_url=base_url,
-            request_timeout=request_timeout,
-            **kwargs,
+            host=config.get(options.HOST),
+            timeout=config.get(options.TIMEOUT),
+            resource_context=resource_context,
         )
 
     @property
     def client(self) -> Client:
         """Return ollama client."""
         if self.__client is None:
-            self.__client = Client(host=self.base_url, timeout=self.request_timeout)
+            self.__client = Client(host=self.host, timeout=self.timeout)
         return self.__client
 
     def embed(
@@ -87,8 +256,12 @@ class OllamaEmbeddingModelConnection(BaseEmbeddingModelConnection):
     ) -> EmbeddingResult[list[float] | list[list[float]]]:
         """Generate vectors for one text input or an ordered batch.
 
-        The ``model`` keyword argument must be a non-blank string.
-        Default models are supplied by the setup.
+        The ``model`` keyword argument must be a non-blank string. ``truncate`` must be
+        a bool. ``keep_alive`` must be an Ollama duration string or a finite number of
+        seconds; Ollama validates the duration itself. An omitted ``truncate`` sends
+        ``True``; an explicit ``None`` ``truncate`` and an omitted or ``None``
+        ``keep_alive`` use the server default. Every other keyword argument is sent as
+        an Ollama model option. Default models are supplied by the setup.
         """
         text = _text_embedding_input(content, "Ollama")
         # Extract specific parameters
@@ -97,7 +270,11 @@ class OllamaEmbeddingModelConnection(BaseEmbeddingModelConnection):
             msg = "Ollama embedding requires a non-blank 'model' argument."
             raise ValueError(msg)
         keep_alive = kwargs.pop("keep_alive", None)
+        _check_keep_alive(keep_alive)
         truncate = kwargs.pop("truncate", True)
+        if truncate is not None and not isinstance(truncate, bool):
+            msg = f"truncate: expected a bool, got {type(truncate).__name__}"
+            raise ValueError(msg)
 
         # Remaining kwargs become options for the model
         response = self.client.embed(
@@ -124,35 +301,47 @@ class OllamaEmbeddingModelSetup(BaseEmbeddingModelSetup):
     """Ollama embedding model setup which manages embedding configuration
     and will internally call ollama embedding model connection to generate embeddings.
 
+    Parameters are declared in ``OllamaEmbeddingSetupConfiguration``.
+    Unknown parameters are rejected.
+
     Attributes:
     ----------
     connection : str
-        Name of the referenced connection. (Inherited from BaseEmbeddingModelSetup)
+        Required non-blank name of the referenced connection.
     model : str
         Name of the embedding model to use (default: nomic-embed-text).
     truncate : bool
-        Controls what happens if input text exceeds model's maximum length
-        (default: True).
-    keep_alive : Optional[Union[float, str]]
-        Controls how long the model will stay loaded into memory following the
-        request (default: 5m)
+        Whether Ollama truncates inputs that exceed the model's context length;
+        if false, such inputs fail (default: True).
+    keep_alive : float | int | str | None
+        How long the model stays loaded after a request, as an Ollama duration
+        string such as ``"5m"`` or ``"-1m"`` or a finite number of
+        seconds. Omitted or ``None`` uses the Ollama server default.
     additional_kwargs : Dict[str, Any]
-        Additional model parameters for the Ollama embeddings API,
-        e.g. num_ctx, temperature, etc.
+        Additional Ollama parameters sent with each request, such as num_ctx.
+        Entries named model, truncate, or keep_alive override the named
+        parameters (default: empty).
     """
 
-    truncate: bool = Field(
-        default=True,
-        description="Controls what happens if input text exceeds model's maximum length (default: True).",
+    _setup_configuration: ClassVar[type[OllamaEmbeddingSetupConfiguration]] = (
+        OllamaEmbeddingSetupConfiguration
     )
-    keep_alive: float | str | None = Field(
-        default="5m",
-        description="Controls how long the model will stay loaded into memory following the "
-        "request(default: 5m)",
+
+    model: str = Field(
+        default=OllamaEmbeddingSetupConfiguration.MODEL.get_default_value(),
+        description=OllamaEmbeddingSetupConfiguration.MODEL.get_description(),
+    )
+    truncate: bool = Field(
+        default=OllamaEmbeddingSetupConfiguration.TRUNCATE.get_default_value(),
+        description=OllamaEmbeddingSetupConfiguration.TRUNCATE.get_description(),
+    )
+    keep_alive: int | float | str | None = Field(
+        default=OllamaEmbeddingSetupConfiguration.KEEP_ALIVE.get_default_value(),
+        description=OllamaEmbeddingSetupConfiguration.KEEP_ALIVE.get_description(),
     )
     additional_kwargs: Dict[str, Any] = Field(
-        default_factory=dict,
-        description="Additional model parameters for the Ollama embeddings API.",
+        default_factory=OllamaEmbeddingSetupConfiguration.ADDITIONAL_KWARGS.get_default_value,
+        description=OllamaEmbeddingSetupConfiguration.ADDITIONAL_KWARGS.get_description(),
     )
 
     def __init__(
@@ -160,32 +349,34 @@ class OllamaEmbeddingModelSetup(BaseEmbeddingModelSetup):
         *,
         connection: str,
         model: str | None = None,
-        truncate: bool = True,
-        additional_kwargs: Dict[str, Any] | None = None,
+        truncate: bool = OllamaEmbeddingSetupConfiguration.TRUNCATE.get_default_value(),
         keep_alive: float | str | None = None,
+        additional_kwargs: Dict[str, Any] | object = _UNSET,
         **kwargs: Any,
     ) -> None:
-        """Init method."""
-        if model is None:
-            model = DEFAULT_MODEL
+        """Create a setup from its declared initialization parameters.
+
+        Raises:
+            ValueError: If a parameter is unknown, missing, or has an invalid value.
+        """
+        if additional_kwargs is not _UNSET:
+            kwargs["additional_kwargs"] = additional_kwargs
         super().__init__(
             connection=connection,
             model=model,
             truncate=truncate,
-            additional_kwargs=additional_kwargs or {},
             keep_alive=keep_alive,
             **kwargs,
         )
 
     @property
     def model_kwargs(self) -> Dict[str, Any]:
-        """Return ollama embedding model configuration."""
-        base_kwargs = {
-            "model": self.model,
-            "truncate": self.truncate,
-            "keep_alive": self.keep_alive,
-        }
-        return {
-            **base_kwargs,
-            **self.additional_kwargs,
-        }
+        """Return the effective named parameters and the additional Ollama options."""
+        parameters = self.additional_kwargs.copy()
+        for key in OllamaEmbeddingSetupConfiguration._MODEL_KEYS:
+            value = getattr(self, key)
+            if value is None:
+                parameters.pop(key, None)
+            else:
+                parameters[key] = value
+        return parameters

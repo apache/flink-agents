@@ -226,6 +226,86 @@ class OllamaChatModelConnectionTest {
         assertThat(city.isRequired()).isTrue();
     }
 
+    /** The "properties" of the first tool in the chat request, as ollama4j serializes them. */
+    private static JsonNode sentProperties(String schema) {
+        List<Tool> tools = List.of(new SchemaOnlyTool(schema));
+        OllamaChatRequest request =
+                connection().buildRequest(userMessage(), tools, params("qwen3:4b"), null);
+        JsonNode wire = Utils.getObjectMapper().valueToTree(request);
+        return wire.at("/tools/0/function/parameters/properties");
+    }
+
+    @Test
+    @DisplayName("The values of an enum parameter reach the request")
+    void testEnumIsSent() throws Exception {
+        // What FunctionSchema writes for an enum parameter.
+        String schema =
+                "{\"type\":\"object\",\"properties\":{"
+                        + "\"cabin\":{\"type\":\"string\",\"enum\":[\"ECONOMY\",\"BUSINESS\"],"
+                        + "\"description\":\"Cabin class.\"}},"
+                        + "\"required\":[\"cabin\"],\"additionalProperties\":false}";
+
+        String cabin =
+                "{\"type\":\"string\",\"description\":\"Cabin class.\","
+                        + "\"enum\":[\"ECONOMY\",\"BUSINESS\"]}";
+        assertThat(sentProperties(schema).get("cabin")).isEqualTo(MAPPER.readTree(cabin));
+    }
+
+    @Test
+    @DisplayName("A nullable parameter keeps its enum without null")
+    void testNullableEnum() throws Exception {
+        // FunctionSchema appends null to the enum of a nullable parameter.
+        String schema =
+                "{\"type\":\"object\",\"properties\":{"
+                        + "\"unit\":{\"type\":[\"string\",\"null\"],\"enum\":[\"C\",\"F\",null]}}}";
+
+        JsonNode unit = sentProperties(schema).get("unit");
+
+        assertThat(unit.get("type").asText()).isEqualTo("string");
+        assertThat(unit.get("enum")).isEqualTo(MAPPER.readTree("[\"C\",\"F\"]"));
+    }
+
+    @Test
+    @DisplayName("An enum with a value that is not a string is not sent")
+    void testNonStringEnumIsNotSent() {
+        String schema =
+                "{\"type\":\"object\",\"properties\":{"
+                        + "\"level\":{\"type\":\"integer\",\"enum\":[1,2,3]},"
+                        + "\"mixed\":{\"enum\":[\"auto\",0,true]}}}";
+
+        JsonNode properties = sentProperties(schema);
+
+        assertThat(properties).hasSize(2);
+        assertThat(properties).allSatisfy(property -> assertThat(property.has("enum")).isFalse());
+    }
+
+    @Test
+    @DisplayName("An enum without any string value is not sent")
+    void testEnumWithoutValuesIsNotSent() {
+        String schema =
+                "{\"type\":\"object\",\"properties\":{"
+                        + "\"onlyNull\":{\"type\":[\"string\",\"null\"],\"enum\":[null]},"
+                        + "\"empty\":{\"type\":\"string\",\"enum\":[]},"
+                        + "\"notAList\":{\"type\":\"string\",\"enum\":\"a\"}}}";
+
+        JsonNode properties = sentProperties(schema);
+
+        assertThat(properties).hasSize(3);
+        assertThat(properties).allSatisfy(property -> assertThat(property.has("enum")).isFalse());
+    }
+
+    @Test
+    @DisplayName("A parameter without an enum is sent with its type and description only")
+    void testParameterWithoutEnum() throws Exception {
+        String schema =
+                "{\"type\":\"object\",\"properties\":{"
+                        + "\"city\":{\"type\":\"string\",\"description\":\"City\","
+                        + "\"minLength\":1}}}";
+
+        assertThat(sentProperties(schema).get("city"))
+                .isEqualTo(MAPPER.readTree("{\"type\":\"string\",\"description\":\"City\"}"));
+    }
+
     @Test
     @DisplayName("Assistant tool calls in the history are sent back to Ollama")
     void buildRequestForwardsAssistantToolCalls() {

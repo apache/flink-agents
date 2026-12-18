@@ -19,6 +19,7 @@
 package org.apache.flink.agents.api.resource;
 
 import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
 import org.apache.flink.agents.api.annotation.Stable;
 
 /**
@@ -51,20 +52,29 @@ public final class ResourceName {
     public static final class ChatModel {
 
         // Anthropic
+        @Stable(since = ApiVersions.V1_0_0)
         public static final String ANTHROPIC_CONNECTION =
                 "org.apache.flink.agents.integrations.chatmodels.anthropic.AnthropicChatModelConnection";
+
+        @Stable(since = ApiVersions.V1_0_0)
         public static final String ANTHROPIC_SETUP =
                 "org.apache.flink.agents.integrations.chatmodels.anthropic.AnthropicChatModelSetup";
 
         // Bedrock
+        @Stable(since = ApiVersions.V1_0_0)
         public static final String BEDROCK_CONNECTION =
                 "org.apache.flink.agents.integrations.chatmodels.bedrock.BedrockChatModelConnection";
+
+        @Stable(since = ApiVersions.V1_0_0)
         public static final String BEDROCK_SETUP =
                 "org.apache.flink.agents.integrations.chatmodels.bedrock.BedrockChatModelSetup";
 
         // Gemini
+        @Stable(since = ApiVersions.V1_0_0)
         public static final String GEMINI_CONNECTION =
                 "org.apache.flink.agents.integrations.chatmodels.gemini.GeminiChatModelConnection";
+
+        @Stable(since = ApiVersions.V1_0_0)
         public static final String GEMINI_SETUP =
                 "org.apache.flink.agents.integrations.chatmodels.gemini.GeminiChatModelSetup";
 
@@ -111,8 +121,11 @@ public final class ResourceName {
         public static final class Python {
 
             // Anthropic
+            @Stable(since = ApiVersions.V1_0_0)
             public static final String ANTHROPIC_CONNECTION =
                     "flink_agents.integrations.chat_models.anthropic.anthropic_chat_model.AnthropicChatModelConnection";
+
+            @Stable(since = ApiVersions.V1_0_0)
             public static final String ANTHROPIC_SETUP =
                     "flink_agents.integrations.chat_models.anthropic.anthropic_chat_model.AnthropicChatModelSetup";
 
@@ -138,8 +151,11 @@ public final class ResourceName {
                     "flink_agents.integrations.chat_models.openai.openai_chat_model.OpenAIChatModelSetup";
 
             // DashScope
+            @Stable(since = ApiVersions.V1_0_0)
             public static final String DASHSCOPE_CONNECTION =
                     "flink_agents.integrations.chat_models.dashscope_chat_model.DashScopeChatModelConnection";
+
+            @Stable(since = ApiVersions.V1_0_0)
             public static final String DASHSCOPE_SETUP =
                     "flink_agents.integrations.chat_models.dashscope_chat_model.DashScopeChatModelSetup";
 
@@ -166,12 +182,19 @@ public final class ResourceName {
 
         /** Python implementations of DecisionModel. */
         public static final class Python {
+            @Experimental(since = ApiVersions.V1_0_0)
             public static final String TYPESAFE_CONNECTION =
                     "flink_agents.integrations.decision_models.typesafe_decision_model.TypeSafeDecisionModelConnection";
+
+            @Experimental(since = ApiVersions.V1_0_0)
             public static final String TYPESAFE_SETUP =
                     "flink_agents.integrations.decision_models.typesafe_decision_model.TypeSafeDecisionModelSetup";
+
+            @Experimental(since = ApiVersions.V1_0_0)
             public static final String OPENAI_CONNECTION =
                     "flink_agents.integrations.decision_models.openai_decision_model.OpenAIDecisionModelConnection";
+
+            @Experimental(since = ApiVersions.V1_0_0)
             public static final String OPENAI_SETUP =
                     "flink_agents.integrations.decision_models.openai_decision_model.OpenAIDecisionModelSetup";
 
@@ -185,8 +208,11 @@ public final class ResourceName {
     public static final class EmbeddingModel {
 
         // Ollama
+        @Stable(since = ApiVersions.V1_0_0)
         public static final String OLLAMA_CONNECTION =
                 "org.apache.flink.agents.integrations.embeddingmodels.ollama.OllamaEmbeddingModelConnection";
+
+        @Stable(since = ApiVersions.V1_0_0)
         public static final String OLLAMA_SETUP =
                 "org.apache.flink.agents.integrations.embeddingmodels.ollama.OllamaEmbeddingModelSetup";
 
@@ -200,28 +226,41 @@ public final class ResourceName {
                 "org.apache.flink.agents.integrations.embeddingmodels.bedrock.BedrockEmbeddingModelSetup";
 
         // OpenAI
+        @Stable(since = ApiVersions.V1_0_0)
         public static final String OPENAI_CONNECTION =
                 "org.apache.flink.agents.integrations.embeddingmodels.openai.OpenAIEmbeddingModelConnection";
+
+        @Stable(since = ApiVersions.V1_0_0)
         public static final String OPENAI_SETUP =
                 "org.apache.flink.agents.integrations.embeddingmodels.openai.OpenAIEmbeddingModelSetup";
+
         /** Python implementations of EmbeddingModel. */
         public static final class Python {
 
             // Ollama
+            @Stable(since = ApiVersions.V1_0_0)
             public static final String OLLAMA_CONNECTION =
                     "flink_agents.integrations.embedding_models.local.ollama_embedding_model.OllamaEmbeddingModelConnection";
+
+            @Stable(since = ApiVersions.V1_0_0)
             public static final String OLLAMA_SETUP =
                     "flink_agents.integrations.embedding_models.local.ollama_embedding_model.OllamaEmbeddingModelSetup";
 
             // OpenAI
+            @Stable(since = ApiVersions.V1_0_0)
             public static final String OPENAI_CONNECTION =
                     "flink_agents.integrations.embedding_models.openai_embedding_model.OpenAIEmbeddingModelConnection";
+
+            @Stable(since = ApiVersions.V1_0_0)
             public static final String OPENAI_SETUP =
                     "flink_agents.integrations.embedding_models.openai_embedding_model.OpenAIEmbeddingModelSetup";
 
             // DashScope
+            @Stable(since = ApiVersions.V1_0_0)
             public static final String DASHSCOPE_CONNECTION =
                     "flink_agents.integrations.embedding_models.dashscope_embedding_model.DashScopeEmbeddingModelConnection";
+
+            @Stable(since = ApiVersions.V1_0_0)
             public static final String DASHSCOPE_SETUP =
                     "flink_agents.integrations.embedding_models.dashscope_embedding_model.DashScopeEmbeddingModelSetup";
 
@@ -229,6 +268,22 @@ public final class ResourceName {
         }
 
         private EmbeddingModel() {}
+    }
+
+    /** Language-neutral tool identifiers resolved by the runtime that provides the tool. */
+    @Experimental(since = ApiVersions.V1_0_0)
+    public static final class Tool {
+        public static final String BASH = "BASH_TOOL_PLACEHOLDER";
+        public static final String LOAD_SKILL = "LOAD_SKILL_TOOL_PLACEHOLDER";
+        public static final String VECTOR_STORE_SEARCH = "VECTOR_STORE_SEARCH_PLACEHOLDER";
+
+        static boolean isPlaceholder(String clazz) {
+            return BASH.equals(clazz)
+                    || LOAD_SKILL.equals(clazz)
+                    || VECTOR_STORE_SEARCH.equals(clazz);
+        }
+
+        private Tool() {}
     }
 
     // ==================== VectorStore ====================
@@ -298,14 +353,23 @@ public final class ResourceName {
         /** Python implementations of MediaModel and MediaModelConnection. */
         public static final class Python {
             // DashScope
+            @Experimental(since = ApiVersions.V1_0_0)
             public static final String DASHSCOPE_CONNECTION =
                     "flink_agents.integrations.media_models.dashscope_media_model.DashScopeMediaModelConnection";
+
+            @Experimental(since = ApiVersions.V1_0_0)
             public static final String DASHSCOPE_SPEECH_SYNTHESIS_SETUP =
                     "flink_agents.integrations.media_models.dashscope_media_model.DashScopeSpeechSynthesisModelSetup";
+
+            @Experimental(since = ApiVersions.V1_0_0)
             public static final String DASHSCOPE_TRANSCRIPTION_SETUP =
                     "flink_agents.integrations.media_models.dashscope_media_model.DashScopeTranscriptionModelSetup";
+
+            @Experimental(since = ApiVersions.V1_0_0)
             public static final String DASHSCOPE_IMAGE_GENERATION_SETUP =
                     "flink_agents.integrations.media_models.dashscope_media_model.DashScopeImageGenerationModelSetup";
+
+            @Experimental(since = ApiVersions.V1_0_0)
             public static final String DASHSCOPE_VIDEO_GENERATION_SETUP =
                     "flink_agents.integrations.media_models.dashscope_media_model.DashScopeVideoGenerationModelSetup";
 
@@ -319,8 +383,13 @@ public final class ResourceName {
     public static final class RerankModel {
         /** Python implementations of RerankModel. */
         public static final class Python {
-            public static final String DASHSCOPE =
-                    "flink_agents.integrations.rerank_models.dashscope_rerank_model.DashScopeRerankModel";
+            @Experimental(since = ApiVersions.V1_0_0)
+            public static final String DASHSCOPE_CONNECTION =
+                    "flink_agents.integrations.rerank_models.dashscope_rerank_model.DashScopeRerankModelConnection";
+
+            @Experimental(since = ApiVersions.V1_0_0)
+            public static final String DASHSCOPE_SETUP =
+                    "flink_agents.integrations.rerank_models.dashscope_rerank_model.DashScopeRerankModelSetup";
 
             private Python() {}
         }
@@ -329,5 +398,7 @@ public final class ResourceName {
     }
 
     // ==================== MCP ====================
+    /** Placeholder for the implementation selected by the MCP server annotation. */
+    @Stable(since = ApiVersions.V1_0_0)
     public static final String MCP_SERVER = "MCP_SERVER_PLACEHOLDER";
 }

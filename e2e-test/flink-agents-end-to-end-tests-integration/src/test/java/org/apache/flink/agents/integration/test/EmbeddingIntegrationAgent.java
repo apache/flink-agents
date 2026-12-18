@@ -47,13 +47,12 @@ public class EmbeddingIntegrationAgent extends Agent {
             return ResourceDescriptor.Builder.newBuilder(
                             ResourceName.EmbeddingModel.OLLAMA_CONNECTION)
                     .addInitialArgument("host", "http://localhost:11434")
-                    .addInitialArgument("timeout", 60)
                     .build();
         } else if (provider.equals("OPENAI")) {
             return ResourceDescriptor.Builder.newBuilder(
                             ResourceName.EmbeddingModel.OPENAI_CONNECTION)
                     .addInitialArgument("api_key", System.getenv().get("OPENAI_API_KEY"))
-                    .addInitialArgument("request_timeout", Duration.ofSeconds(60))
+                    .addInitialArgument("timeout", Duration.ofSeconds(60))
                     .build();
         } else {
             throw new RuntimeException(String.format("Unknown model provider %s", provider));

@@ -18,8 +18,12 @@
 
 package org.apache.flink.agents.integrations.mcp;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.tools.ToolMetadata;
+import org.apache.flink.agents.integrations.mcp.auth.ApiKeyAuth;
+import org.apache.flink.agents.integrations.mcp.auth.BasicAuth;
+import org.apache.flink.agents.integrations.mcp.auth.BearerTokenAuth;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.DisabledOnJre;
@@ -27,10 +31,12 @@ import org.junit.jupiter.api.condition.JRE;
 
 import java.time.Duration;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import static com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Tests for MCP classes serialization.
@@ -142,5 +148,88 @@ class MCPSerializationTest {
         assertThat(deserialized.getPromptArguments()).hasSize(3);
         assertThat(deserialized.getMcpServer().getHeaders()).containsEntry("Header1", "Value1");
         assertThat(deserialized.getPromptArguments()).containsKey("arg1");
+    }
+
+    @Test
+    void legacyServerJsonRoundTripsWithoutChangingPropertyNames() throws Exception {
+        ObjectMapper mapper = new ObjectMapper();
+        String json =
+                "{\"endpoint\":\"http://localhost/mcp\",\"resourceContext\":null,"
+                        + "\"timeout\":\"500 us\",\"maxRetries\":\"7\",\"initialBackoff\":0,\"maxBackoff\":0,"
+                        + "\"auth\":{\"authType\":\"api_key\",\"headerName\":\"X-Key\",\"apiKey\":\"test\"}}";
+        MCPServer restored = mapper.readValue(json, MCPServer.class);
+        assertThat(restored)
+                .isEqualTo(
+                        new MCPServer(
+                                "http://localhost/mcp",
+                                null,
+                                Duration.ofNanos(500_000),
+                                new ApiKeyAuth("X-Key", "test"),
+                                7,
+                                Duration.ZERO,
+                                Duration.ZERO));
+        String serialized = mapper.writeValueAsString(restored);
+        assertThat(serialized)
+                .contains(
+                        "\"maxRetries\":7",
+                        "\"initialBackoff\":0",
+                        "\"maxBackoff\":0",
+                        "\"authType\":\"api_key\"",
+                        "\"headerName\":\"X-Key\"",
+                        "\"apiKey\":\"test\"")
+                .doesNotContain("max_retries", "resourceContext", "retryExecutor", "client");
+        assertThat(mapper.readValue(serialized, MCPServer.class)).isEqualTo(restored);
+    }
+
+    @Test
+    void jsonCannotBypassOptionValidation() {
+        ObjectMapper mapper = createObjectMapper();
+        for (String field :
+                List.of(
+                        "\"maxRetries\":1.5",
+                        "\"max_retries\":false",
+                        "\"maxRetries\":null",
+                        "\"max_retries\":0,\"maxRetries\":2",
+                        "\"timeout\":null",
+                        "\"initialBackoff\":\"15 s\"",
+                        "\"maxBackoff\":0",
+                        "\"unknown\":1",
+                        "\"headers\":{\"X-Trace\":42}",
+                        "\"auth\":\"sensitive\"",
+                        "\"auth\":{\"authType\":\"basic\",\"username\":1,\"password\":\"sensitive\"}",
+                        "\"auth\":{\"authType\":\"bearer\",\"token\":false}",
+                        "\"auth\":{\"authType\":\"api_key\",\"headerName\":\"X-Key\"}")) {
+            String json = "{\"endpoint\":\"http://localhost/mcp\"," + field + "}";
+            assertThatThrownBy(() -> mapper.readValue(json, MCPServer.class))
+                    .isInstanceOf(JsonProcessingException.class)
+                    .hasMessageNotContaining("sensitive");
+        }
+    }
+
+    @Test
+    void builtInAuthRejectsUnknownFieldsUnderAnyMapper() throws Exception {
+        Map<String, Object> auths =
+                Map.of(
+                        "{\"authType\":\"bearer\",\"token\":\"sensitive\"",
+                        new BearerTokenAuth("sensitive"),
+                        "{\"authType\":\"basic\",\"username\":\"u\",\"password\":\"sensitive\"",
+                        new BasicAuth("u", "sensitive"),
+                        "{\"authType\":\"api_key\",\"headerName\":\"X-Key\",\"apiKey\":\"sensitive\"",
+                        new ApiKeyAuth("X-Key", "sensitive"));
+        for (ObjectMapper mapper : List.of(new ObjectMapper(), createObjectMapper())) {
+            for (Map.Entry<String, Object> auth : auths.entrySet()) {
+                String prefix = "{\"endpoint\":\"http://localhost/mcp\",\"auth\":" + auth.getKey();
+                assertThat(mapper.readValue(prefix + "}}", MCPServer.class).getAuth())
+                        .isEqualTo(auth.getValue());
+                assertThatThrownBy(
+                                () ->
+                                        mapper.readValue(
+                                                prefix + ",\"typo\":\"sensitive\"}}",
+                                                MCPServer.class))
+                        .isInstanceOf(JsonProcessingException.class)
+                        .hasMessageContaining("typo")
+                        .hasMessageNotContaining("sensitive");
+            }
+        }
     }
 }

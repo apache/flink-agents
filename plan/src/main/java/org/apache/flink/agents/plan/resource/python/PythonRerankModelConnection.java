@@ -23,7 +23,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.chat.messages.DataContentBlock;
 import org.apache.flink.agents.api.media.AsyncJobPolling;
 import org.apache.flink.agents.api.metrics.FlinkAgentsMetricGroup;
-import org.apache.flink.agents.api.rerank.BaseRerankModel;
+import org.apache.flink.agents.api.rerank.BaseRerankModelConnection;
 import org.apache.flink.agents.api.rerank.RerankResult;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
@@ -37,8 +37,13 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CancellationException;
 
-/** Java access to a Python rerank model. */
-public final class PythonRerankModel extends BaseRerankModel implements PythonResourceWrapper {
+/**
+ * Python-based implementation of {@link BaseRerankModelConnection} that wraps a Python rerank model
+ * connection object, managing its lifecycle and metric group across Pemja.
+ */
+public final class PythonRerankModelConnection extends BaseRerankModelConnection
+        implements PythonResourceWrapper {
+
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final String RERANK = "python_java_utils.call_rerank_model";
 
@@ -46,7 +51,7 @@ public final class PythonRerankModel extends BaseRerankModel implements PythonRe
     private final PyObject resource;
     private volatile boolean closed;
 
-    public PythonRerankModel(
+    public PythonRerankModelConnection(
             PythonResourceAdapter adapter,
             PyObject resource,
             ResourceDescriptor descriptor,
@@ -63,11 +68,32 @@ public final class PythonRerankModel extends BaseRerankModel implements PythonRe
 
     @Override
     public RerankResult rerank(
+            String model,
             DataContentBlock query,
             List<? extends DataContentBlock> documents,
             @Nullable Map<String, Object> modelParameters,
             @Nullable Duration timeout) {
-        checkNotClosed();
+        if (closed) {
+            throw new IllegalStateException("Rerank connection is closed");
+        }
+        return invokeRerank(
+                adapter,
+                resource,
+                Objects.requireNonNull(model, "model"),
+                query,
+                documents,
+                modelParameters,
+                timeout);
+    }
+
+    static RerankResult invokeRerank(
+            PythonResourceAdapter adapter,
+            PyObject resource,
+            @Nullable String model,
+            DataContentBlock query,
+            List<? extends DataContentBlock> documents,
+            @Nullable Map<String, Object> modelParameters,
+            @Nullable Duration timeout) {
         Objects.requireNonNull(query, "query");
         Objects.requireNonNull(documents, "documents");
         if (timeout != null) {
@@ -94,7 +120,8 @@ public final class PythonRerankModel extends BaseRerankModel implements PythonRe
                         queryJson,
                         documentsJson,
                         modelParametersJson,
-                        timeoutSeconds);
+                        timeoutSeconds,
+                        model);
         if (!(value instanceof Map)) {
             throw new IllegalStateException("Invalid RerankModel invocation outcome from Python");
         }
@@ -150,12 +177,6 @@ public final class PythonRerankModel extends BaseRerankModel implements PythonRe
         closed = true;
         try (resource) {
             adapter.callMethod(resource, "close", Map.of());
-        }
-    }
-
-    private void checkNotClosed() {
-        if (closed) {
-            throw new IllegalStateException("Rerank model is closed");
         }
     }
 }

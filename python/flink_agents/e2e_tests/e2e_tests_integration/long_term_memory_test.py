@@ -164,7 +164,9 @@ class LongTermMemoryAgent(Agent):
     @staticmethod
     def ollama_embedding_connection() -> ResourceDescriptor:
         return ResourceDescriptor(
-            clazz=ResourceName.EmbeddingModel.OLLAMA_CONNECTION, request_timeout=240.0
+            clazz=ResourceName.EmbeddingModel.OLLAMA_CONNECTION,
+            host="http://localhost:11434",
+            timeout=240.0,
         )
 
     @embedding_model_setup
@@ -174,7 +176,6 @@ class LongTermMemoryAgent(Agent):
             clazz=ResourceName.EmbeddingModel.OLLAMA_SETUP,
             connection="ollama_embedding_connection",
             model=OLLAMA_EMBEDDING_MODEL,
-            think=False,
         )
 
     @vector_store
@@ -185,7 +186,6 @@ class LongTermMemoryAgent(Agent):
             clazz=ResourceName.VectorStore.CHROMA_VECTOR_STORE,
             embedding_model="ollama_nomic_embed_text",
             persist_directory=os.environ[_CHROMADB_PATH_ENV],
-            collection="context",
         )
 
     @action(EventType.InputEvent)
@@ -264,6 +264,7 @@ def test_long_term_memory_async_execution_in_action(tmp_path: Path) -> None:
         LongTermMemoryOptions.Mem0.EMBEDDING_MODEL_SETUP, "ollama_nomic_embed_text"
     )
     agents_config.set(LongTermMemoryOptions.Mem0.VECTOR_STORE, "chroma_ltm_store")
+    agents_config.set(LongTermMemoryOptions.Mem0.COLLECTION, "context")
 
     output_datastream = (
         agents_env.from_datastream(

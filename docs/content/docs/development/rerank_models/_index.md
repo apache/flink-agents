@@ -38,25 +38,31 @@ for available implementations and provider options.
 
 ### Register a rerank model
 
-Declare a `RERANK_MODEL` resource with `@rerank_model` in Python, `@RerankModel`
-in Java, or `rerank_models` in YAML. The example below uses DashScope; replace it
-with any provider from
-[Built-in Rerank Model Providers]({{< ref "docs/development/rerank_models/providers" >}}):
+Register a `RERANK_MODEL_CONNECTION` for the service client and a
+`RERANK_MODEL` setup for the model and its default ranking parameters.
+Multiple setups can reference the same connection by name. The example uses
+[DashScope]({{< ref "docs/development/rerank_models/providers" >}}).
 
 {{< tabs "Register a rerank model" >}}
 {{< tab "Python" >}}
 ```python
 from flink_agents.api.agents.agent import Agent
-from flink_agents.api.decorators import rerank_model
+from flink_agents.api.decorators import rerank_model_connection, rerank_model_setup
 from flink_agents.api.resource import ResourceDescriptor, ResourceName
 
 
 class SearchAgent(Agent):
-    @rerank_model
+    @rerank_model_connection
+    @staticmethod
+    def server() -> ResourceDescriptor:
+        return ResourceDescriptor(clazz=ResourceName.RerankModel.DASHSCOPE_CONNECTION)
+
+    @rerank_model_setup
     @staticmethod
     def ranker() -> ResourceDescriptor:
         return ResourceDescriptor(
-            clazz=ResourceName.RerankModel.DASHSCOPE,
+            clazz=ResourceName.RerankModel.DASHSCOPE_SETUP,
+            connection="server",
             model="qwen3-vl-rerank",
         )
 ```
@@ -64,15 +70,25 @@ class SearchAgent(Agent):
 {{< tab "Java" >}}
 ```java
 import org.apache.flink.agents.api.agents.Agent;
-import org.apache.flink.agents.api.annotation.RerankModel;
+import org.apache.flink.agents.api.annotation.RerankModelConnection;
+import org.apache.flink.agents.api.annotation.RerankModelSetup;
 import org.apache.flink.agents.api.resource.PythonResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceName;
 
 public class SearchAgent extends Agent {
-    @RerankModel
+    @RerankModelConnection
+    public static ResourceDescriptor server() {
+        return PythonResourceDescriptor.Builder.newBuilder(
+                        ResourceName.RerankModel.Python.DASHSCOPE_CONNECTION)
+                .build();
+    }
+
+    @RerankModelSetup
     public static ResourceDescriptor ranker() {
-        return PythonResourceDescriptor.Builder.newBuilder(ResourceName.RerankModel.Python.DASHSCOPE)
+        return PythonResourceDescriptor.Builder.newBuilder(
+                        ResourceName.RerankModel.Python.DASHSCOPE_SETUP)
+                .addInitialArgument("connection", "server")
                 .addInitialArgument("model", "qwen3-vl-rerank")
                 .build();
     }
@@ -81,8 +97,13 @@ public class SearchAgent extends Agent {
 {{< /tab >}}
 {{< tab "YAML" >}}
 ```yaml
-rerank_models:
+rerank_model_connections:
+  - name: server
+    clazz: dashscope
+    type: python
+rerank_model_setups:
   - name: ranker
+    connection: server
     clazz: dashscope
     type: python
     model: qwen3-vl-rerank
@@ -90,9 +111,9 @@ rerank_models:
 {{< /tab >}}
 {{< /tabs >}}
 
-To register a rerank model as a shared resource through the execution
-environment instead, call `agents_env.add_resource("ranker", ResourceType.RERANK_MODEL, descriptor)`
-in Python (or `agentsEnv.addResource(...)` in Java). See
+To share resources across agents, register the connection and setups through
+the execution environment with `agents_env.add_resource(...)` in Python or
+`agentsEnv.addResource(...)` in Java. See
 [Registering Resources]({{< ref "docs/development/create-agent/resources#registering-resources" >}})
 and [YAML Resources]({{< ref "docs/development/create-agent/yaml#resources" >}}).
 
@@ -107,11 +128,11 @@ Inside an Action, retrieve the model via `ResourceType.RERANK_MODEL` and call
 from typing import cast
 
 from flink_agents.api.chat_message import ImageBlock, TextBlock, VideoBlock
-from flink_agents.api.rerank_models.rerank_model import BaseRerankModel
+from flink_agents.api.rerank_models.rerank_model import BaseRerankModelSetup
 from flink_agents.api.resource import ResourceType
 
 ranker = cast(
-    BaseRerankModel,
+    BaseRerankModelSetup,
     ctx.get_resource("ranker", ResourceType.RERANK_MODEL),
 )
 result = ranker.rerank(
@@ -135,7 +156,7 @@ import org.apache.flink.agents.api.chat.messages.DataContentBlock;
 import org.apache.flink.agents.api.chat.messages.ImageBlock;
 import org.apache.flink.agents.api.chat.messages.TextBlock;
 import org.apache.flink.agents.api.chat.messages.VideoBlock;
-import org.apache.flink.agents.api.rerank.BaseRerankModel;
+import org.apache.flink.agents.api.rerank.BaseRerankModelSetup;
 import org.apache.flink.agents.api.rerank.RerankHit;
 import org.apache.flink.agents.api.rerank.RerankResult;
 import org.apache.flink.agents.api.resource.ResourceType;
@@ -144,8 +165,8 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 
-BaseRerankModel ranker =
-        (BaseRerankModel) ctx.getResource("ranker", ResourceType.RERANK_MODEL);
+BaseRerankModelSetup ranker =
+        (BaseRerankModelSetup) ctx.getResource("ranker", ResourceType.RERANK_MODEL);
 List<DataContentBlock> candidates =
         List.of(
                 TextBlock.of("Stream processing overview."),
@@ -184,6 +205,11 @@ The custom provider APIs are experimental and unstable, subject to incompatible
 changes in future releases.
 {{< /hint >}}
 
-To integrate another reranking service, extend `BaseRerankModel`, manage the
-client in `open()` and `close()`, and implement `rerank(...)` to return a
-`RerankResult`.
+Create the shared client in `BaseRerankModelConnection.open()` and release it
+in `close()`. Implement `rerank(...)` to send the request and return a `RerankResult`.
+
+Extend `BaseRerankModelSetup` to supply model defaults through `model_kwargs`
+in Python or `getModelParameters()` in Java. The setup resolves its connection
+on open, merges the defaults with per-call overrides and passes the model name
+and effective parameters to the connection. Closing a setup only releases its
+reference to the connection.

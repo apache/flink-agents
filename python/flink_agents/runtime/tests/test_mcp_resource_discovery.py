@@ -41,7 +41,7 @@ from flink_agents.plan.agent_plan import AgentPlan
 from flink_agents.plan.configuration import AgentConfiguration
 from flink_agents.runtime.flink_runner_context import (
     FlinkRunnerContext,
-    initialize_mcp_scope,
+    initialize_resource_scope,
 )
 from flink_agents.runtime.mcp_resource_discovery import discover_mcp_resources
 from flink_agents.runtime.resource_cache import ResourceCache
@@ -96,12 +96,18 @@ class _FakeServers:
 
         def list_prompts(server: MCPServer) -> List[MCPPrompt]:
             self.listed.append(name_of(server))
-            return prompts.get(name_of(server), [])
+            result = prompts.get(name_of(server), [])
+            for prompt in result:
+                prompt.mcp_server = server
+            return result
 
         def list_tools(server: MCPServer) -> List[MCPTool]:
             if name_of(server) in failing:
                 raise failing[name_of(server)]
-            return tools.get(name_of(server), [])
+            result = tools.get(name_of(server), [])
+            for tool in result:
+                tool.mcp_server = server
+            return result
 
         def close(server: MCPServer) -> None:
             self.closed.append(name_of(server))
@@ -120,7 +126,7 @@ def _cache(agent: Agent) -> ResourceCache:
 def test_startup_discovers_and_registers_tools_and_prompts(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _FakeServers(
+    fake = _FakeServers(
         monkeypatch,
         tools={"remote": [_tool("lookup"), _tool("add")]},
         prompts={"remote": [_prompt("ask_sum")]},
@@ -135,6 +141,13 @@ def test_startup_discovers_and_registers_tools_and_prompts(
     assert cache.get_resource("add", ResourceType.TOOL).name == "add"
     assert cache.get_resource("ask_sum", ResourceType.PROMPT).name == "ask_sum"
     assert isinstance(cache.get_resource("remote", ResourceType.MCP_SERVER), MCPServer)
+
+    lookup.close()
+    cache.get_resource("ask_sum", ResourceType.PROMPT).close()
+    assert fake.closed == []
+
+    cache.close()
+    assert fake.closed == ["remote"]
 
 
 def test_server_is_closed_with_the_cache_even_when_nothing_is_discovered(
@@ -266,7 +279,8 @@ def test_runner_context_creation_fails_when_the_server_is_unreachable(
 
 
 def test_yaml_shared_and_local_servers_are_discovered_only_at_startup(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """YAML aliases reach discovery with both shared and local declarations."""
     fake = _FakeServers(monkeypatch, tools={"local": [_tool("lookup")]})
@@ -347,7 +361,7 @@ def test_failed_child_scope_discovery_closes_the_new_cache(
     j_context = Mock()
     ctx = FlinkRunnerContext(j_context, root_plan.model_dump_json(), Mock(), Mock())
     with pytest.raises(RuntimeError, match="MCP server 'child'"):
-        initialize_mcp_scope(ctx, child_plan.model_dump_json())
+        initialize_resource_scope(ctx, "child#1", child_plan.model_dump_json(), Mock())
     assert fake.closed == ["child"]
     ctx.close()
 
@@ -362,11 +376,11 @@ def test_child_mcp_is_discovered_before_the_first_action(
     ctx = FlinkRunnerContext(j_context, root_plan.model_dump_json(), Mock(), Mock())
     assert fake.listed == []
     child_json = child_plan.model_dump_json()
-    initialize_mcp_scope(ctx, child_json)
+    initialize_resource_scope(ctx, "child#1", child_json, Mock())
     assert fake.listed == ["child"]
-    j_context.getActiveScopePlanJson.return_value = child_json
+    j_context.getActiveScopeName.return_value = "child#1"
     assert ctx.get_resource("lookup", ResourceType.TOOL).name == "lookup"
-    initialize_mcp_scope(ctx, child_json)
+    initialize_resource_scope(ctx, "child#1", child_json, Mock())
     assert fake.listed == ["child"]
     ctx.close()
     assert fake.closed == ["child"]

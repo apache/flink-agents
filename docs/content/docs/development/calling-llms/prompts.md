@@ -121,7 +121,7 @@ Prompt productSuggestionPrompt = Prompt.fromText(PRODUCT_SUGGESTION_PROMPT_STR);
 
 ### Creating from Messages
 
-For more control, create prompts from a sequence of `ChatMessage` objects using `Prompt.from_messages()`:
+Use `Prompt.from_messages()` in Python or `Prompt.fromMessages()` in Java to create a prompt from one or more `ChatMessage` objects. Both methods reject an empty message list.
 
 {{< tabs "Creating from Messages" >}}
 

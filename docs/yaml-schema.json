@@ -177,11 +177,18 @@
           "title": "Prompts",
           "type": "array"
         },
-        "rerank_models": {
+        "rerank_model_connections": {
           "items": {
             "$ref": "#/$defs/DescriptorSpec"
           },
-          "title": "Rerank Models",
+          "title": "Rerank Model Connections",
+          "type": "array"
+        },
+        "rerank_model_setups": {
+          "items": {
+            "$ref": "#/$defs/DescriptorSpec"
+          },
+          "title": "Rerank Model Setups",
           "type": "array"
         },
         "skills": {
@@ -331,7 +338,7 @@
     },
     "DescriptorSpec": {
       "additionalProperties": true,
-      "description": "Schema for any ResourceDescriptor-backed resource.\n\nRequired: ``name`` and ``clazz``. ``type`` selects the implementation\nlanguage (``\"python\"`` or ``\"java\"``; ``None`` means Python). All\nremaining fields are forwarded verbatim to ``ResourceDescriptor`` as\nkwargs (or as the Java wrapper's kwargs when ``type: java``); the\nforwarding and language-aware wrapping is done by ``loader._build_descriptor``.",
+      "description": "Schema for any ResourceDescriptor-backed resource.\n\nRequired: ``name`` and ``clazz``. ``type`` selects the implementation\nlanguage (``\"python\"`` or ``\"java\"``; ``None`` means Python). All\nremaining fields are passed verbatim through the ``arguments`` mapping of\n``ResourceDescriptor`` (or of the Java wrapper when ``type: java``), so they\nmay match its constructor parameters; the forwarding and language-aware\nwrapping is done by ``loader._build_descriptor``.",
       "properties": {
         "clazz": {
           "title": "Clazz",
@@ -1108,11 +1115,18 @@
       "title": "Prompts",
       "type": "array"
     },
-    "rerank_models": {
+    "rerank_model_connections": {
       "items": {
         "$ref": "#/$defs/DescriptorSpec"
       },
-      "title": "Rerank Models",
+      "title": "Rerank Model Connections",
+      "type": "array"
+    },
+    "rerank_model_setups": {
+      "items": {
+        "$ref": "#/$defs/DescriptorSpec"
+      },
+      "title": "Rerank Model Setups",
       "type": "array"
     },
     "skills": {

@@ -308,6 +308,20 @@ class OpenAIResponsesModelConnectionTest {
     }
 
     @Test
+    void testRefusalPreservesProviderText() throws IOException {
+        Response response =
+                ObjectMappers.jsonMapper()
+                        .readValue(
+                                "{\"output\":[{\"type\":\"message\",\"role\":\"assistant\","
+                                        + "\"content\":[{\"type\":\"refusal\",\"refusal\":\"Cannot help\"}]}]}",
+                                Response.class);
+
+        ChatMessage message = OpenAIResponsesUtils.convertResponse(response);
+
+        assertThat(message.getMetadata()).containsEntry("refusal", "Cannot help");
+    }
+
+    @Test
     void testReasoningAndToolCallRoundTripPreservesOrder() throws Exception {
         ObjectMapper mapper = ObjectMappers.jsonMapper();
         ResponseReasoningItem reasoning =
@@ -315,7 +329,7 @@ class OpenAIResponsesModelConnectionTest {
                         "{\"id\":\"rs_1\",\"type\":\"reasoning\",\"summary\":[{\"type\":\"summary_text\",\"text\":\"Think first\"}],\"encrypted_content\":\"opaque\"}",
                         ResponseReasoningItem.class);
         Response response = org.mockito.Mockito.mock(Response.class);
-        org.mockito.Mockito.when(response.output())
+        org.mockito.Mockito.when(response.outputOrThrow())
                 .thenReturn(
                         List.of(
                                 ResponseOutputItem.ofReasoning(reasoning),
@@ -328,6 +342,8 @@ class OpenAIResponsesModelConnectionTest {
                                                 .build())));
         ChatMessage message = OpenAIResponsesUtils.convertResponse(response);
         assertThat(message.getBlocks().get(0)).isInstanceOf(ReasoningBlock.class);
+        assertThat(((ReasoningBlock) message.getBlocks().get(0)).getText())
+                .isEqualTo("Think first");
         assertThat(message.getToolCalls().get(0).getCallId()).isEqualTo("call_1");
         // Replay after framework JSON serialization, not just the SDK objects in memory.
         message = ChatMessage.fromMap(message.toMap());
@@ -335,7 +351,7 @@ class OpenAIResponsesModelConnectionTest {
         assertThat(items).hasSize(2);
         assertThat(mapper.valueToTree(items.get(0).asReasoning()).toString())
                 .isEqualTo(mapper.valueToTree(reasoning).toString());
-        assertThat(items.get(1).asFunctionCall().callId()).isEqualTo("call_1");
+        assertThat(items.get(1).asFunctionCall().callId()).contains("call_1");
         assertThat(items.get(1).asFunctionCall().id()).hasValue("fc_1");
     }
 }

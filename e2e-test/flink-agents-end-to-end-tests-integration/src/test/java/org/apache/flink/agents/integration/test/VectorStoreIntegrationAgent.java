@@ -48,7 +48,6 @@ public class VectorStoreIntegrationAgent extends Agent {
             return ResourceDescriptor.Builder.newBuilder(
                             ResourceName.EmbeddingModel.OLLAMA_CONNECTION)
                     .addInitialArgument("host", "http://localhost:11434")
-                    .addInitialArgument("timeout", 60)
                     .build();
         } else {
             throw new RuntimeException(String.format("Unknown model provider %s", provider));

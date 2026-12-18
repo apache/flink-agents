@@ -71,6 +71,17 @@ def test_prompt_from_text_to_messages(text_prompt: LocalPrompt) -> None:
     ]
 
 
+def test_rejects_empty_message_templates() -> None:
+    with pytest.raises(ValueError, match="at least 1"):
+        Prompt.from_messages([])
+    with pytest.raises(ValueError, match="at least 1"):
+        LocalPrompt.model_validate_json('{"template":[]}')
+
+
+def test_empty_text_template_is_valid() -> None:
+    assert Prompt.from_text("").format_string() == ""
+
+
 @pytest.fixture(scope="module")
 def messages_prompt() -> Prompt:
     template = [

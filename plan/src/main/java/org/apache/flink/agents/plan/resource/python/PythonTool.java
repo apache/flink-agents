@@ -15,71 +15,42 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+
 package org.apache.flink.agents.plan.resource.python;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.JsonNode;
 import org.apache.flink.agents.api.tools.Tool;
 import org.apache.flink.agents.api.tools.ToolMetadata;
 import org.apache.flink.agents.api.tools.ToolParameters;
 import org.apache.flink.agents.api.tools.ToolResponse;
 import org.apache.flink.agents.api.tools.ToolType;
 
-import java.util.Map;
+import java.io.IOException;
 
-/**
- * PythonTool is a subclass of Tool that that provides a method to parse a Python tool metadata from
- * a serialized map.
- */
-public class PythonTool extends Tool {
-    protected PythonTool(ToolMetadata metadata) {
-        super(metadata);
+/** Metadata for a custom tool that a Java chat model can expose and a Python action executes. */
+public final class PythonTool extends Tool {
+    public PythonTool(JsonNode metadata) throws IOException {
+        super(readMetadata(metadata));
     }
 
-    @SuppressWarnings("unchecked")
-    public static PythonTool fromSerializedMap(Map<String, Object> serialized)
-            throws JsonProcessingException {
-        if (serialized == null) {
-            throw new IllegalArgumentException("Serialized map cannot be null");
+    /** Read the model-facing metadata shared by Python function tools and custom tools. */
+    public static ToolMetadata readMetadata(JsonNode metadata) throws IOException {
+        if (metadata == null || !metadata.isObject()) {
+            throw new IOException("Python tool 'metadata' must be an object.");
         }
-
-        if (!serialized.containsKey("metadata")) {
-            throw new IllegalArgumentException("Map must contain 'metadata' key");
+        if (!metadata.path("name").isTextual()) {
+            throw new IOException("Python tool metadata 'name' must be a string.");
         }
-
-        Object metadataObj = serialized.get("metadata");
-        if (!(metadataObj instanceof Map)) {
-            throw new IllegalArgumentException("'metadata' must be a Map");
+        if (!metadata.path("description").isTextual()) {
+            throw new IOException("Python tool metadata 'description' must be a string.");
         }
-
-        Map<String, Object> metadata = (Map<String, Object>) metadataObj;
-
-        if (!metadata.containsKey("name")) {
-            throw new IllegalArgumentException("Metadata must contain 'name' key");
+        if (!metadata.path("args_schema").isObject()) {
+            throw new IOException("Python tool metadata 'args_schema' must be an object.");
         }
-
-        if (!metadata.containsKey("description")) {
-            throw new IllegalArgumentException("Metadata must contain 'description' key");
-        }
-
-        if (!metadata.containsKey("args_schema")) {
-            throw new IllegalArgumentException("Metadata must contain 'args_schema' key");
-        }
-
-        String name = (String) metadata.get("name");
-        String description = (String) metadata.get("description");
-
-        if (name == null) {
-            throw new IllegalArgumentException("'name' cannot be null");
-        }
-
-        if (description == null) {
-            throw new IllegalArgumentException("'description' cannot be null");
-        }
-
-        ObjectMapper mapper = new ObjectMapper();
-        String inputSchema = mapper.writeValueAsString(metadata.get("args_schema"));
-        return new PythonTool(new ToolMetadata(name, description, inputSchema));
+        return new ToolMetadata(
+                metadata.get("name").textValue(),
+                metadata.get("description").textValue(),
+                metadata.get("args_schema").toString());
     }
 
     @Override
@@ -89,6 +60,7 @@ public class PythonTool extends Tool {
 
     @Override
     public ToolResponse call(ToolParameters parameters) {
-        throw new UnsupportedOperationException("PythonTool does not support call method.");
+        throw new UnsupportedOperationException(
+                "Custom Python tool '" + getName() + "' must be executed by the Python runtime.");
     }
 }

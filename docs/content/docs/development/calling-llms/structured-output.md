@@ -28,7 +28,7 @@ Structured output makes a chat model return an object that matches a schema you 
 
 There are two ways to get the model to follow the schema:
 
-- **Native:** the schema is sent in the provider's own structured-output parameter (for example OpenAI `response_format` or Anthropic `output_config`). The provider constrains the model's output to the schema.
+- **Native:** the schema is sent in the provider's own structured-output parameter (for example OpenAI `response_format` or Anthropic `output_config.format`). The provider constrains the model's output to the schema.
 - **Prompt:** the model is asked in the prompt text to reply in JSON that matches the schema, and the framework parses the reply. This works with every model, but nothing enforces the shape.
 
 You choose a *strategy*, and each provider connection reports whether it can apply the schema natively. The framework combines the two for every request.
@@ -217,7 +217,7 @@ Native path:  ChatRequestEvent → model call (tool loop, no schema)
 | OpenAI Responses | Java | none | Always. Use the prompt path. |
 | Azure OpenAI | Java, Python | The model named by `model_of_azure_deployment` is one of `gpt-5.1`, `gpt-5.1-chat`, `gpt-5`, `gpt-5-mini`, `gpt-5-nano`, `o3`, `o3-mini`, `o4-mini`, `o1`, `gpt-4o-mini`, `gpt-4.1`, `gpt-4.1-mini`, `gpt-4.1-nano`. | `api_version` older than `2024-08-01`, or not a date. The schema has an open-keyed field. |
 | vLLM | Java, Python | Any model | Java only: the schema has an open-keyed field |
-| Anthropic | Java, Python | `claude-opus-4-6`, `-4-7`, `-4-8`, `-5`; `claude-sonnet-4-6`, `-5`; `claude-fable-5`; `claude-mythos-5`; `claude-mythos-preview`; and the `claude-opus-4-5`, `claude-sonnet-4-5`, `claude-haiku-4-5` aliases and their dated versions | You pass `output_config` in `additional_kwargs`. The schema has an open-keyed field. |
+| Anthropic | Java, Python | `claude-opus-4-6`, `-4-7`, `-4-8`, `-5`; `claude-sonnet-4-6`, `-5`; `claude-fable-5`; `claude-mythos-5`; `claude-mythos-preview`; and the `claude-opus-4-5`, `claude-sonnet-4-5`, `claude-haiku-4-5` aliases and their dated versions | You supply `output_config.format`. The schema has an open-keyed field. |
 | Amazon Bedrock | Java | A fixed list of Converse models (a regional or global inference-profile prefix is ignored). ARNs are never recommended. | |
 | Gemini | Java | `gemini-*` text models. Image, TTS, audio, live, transcribe, embedding and omni variants are excluded. | The request binds tools. The schema has a `JsonNode` field. |
 | Ollama | Java, Python | Any model | |
@@ -232,7 +232,7 @@ Notes:
 - **Ollama** needs a server at v0.5.0 or later. Ollama Cloud and the MLX runner accept the schema but do not enforce it.
 - **Bedrock** rejects recursive schemas, and map values are untyped.
 - **An open-keyed field blocks native output on OpenAI, Azure OpenAI, Anthropic and Java vLLM.** That is a field whose keys are not fixed in advance, at any depth: a Java `Map` or Jackson `JsonNode` field, or a Python `dict` field or a Pydantic model with `extra="allow"`. These providers need every object in the schema to list its keys. Gemini blocks only a `JsonNode` field, because it can type a `Map`'s values. Python vLLM keeps the field native, because vLLM's guided decoding enforces it. To stay native, use a nested class with named fields.
-- **A native parameter you set yourself conflicts.** Do not put `response_format` (OpenAI-compatible providers) or `output_config` (Anthropic) in `additional_kwargs` or model parameters when you use an output schema. Azure OpenAI, watsonx and DashScope raise an error when the schema would overwrite your value. Anthropic treats the request as blocked.
+- **A native parameter you set yourself conflicts.** Do not put `response_format` (OpenAI-compatible providers) or `output_config.format` (Anthropic) in `additional_kwargs` or model parameters when you use an output schema. Azure OpenAI, watsonx and DashScope raise an error when the schema would overwrite your value. For Anthropic, an explicit format blocks native schema generation. Setting only `effort` leaves the framework free to add `format` to the same `output_config`.
 - **Cross-language setups never go native.** A chat model from the other language, reached through a [cross-language resource]({{< ref "docs/development/create-agent/resources#cross-language-resources" >}}), cannot carry a schema across the bridge. `AUTO` and `PROMPT` use the prompt path, and `NATIVE` raises. To use a provider natively, declare the agent in that provider's language.
 
 For example, this Azure OpenAI setup goes native under `AUTO`, because the deployment's model is `gpt-4o-mini`. Without `model_of_azure_deployment`, the same setup would use the prompt path.

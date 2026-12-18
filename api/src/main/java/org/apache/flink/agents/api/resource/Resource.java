@@ -18,6 +18,7 @@
 
 package org.apache.flink.agents.api.resource;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import org.apache.flink.agents.api.metrics.FlinkAgentsMetricGroup;
 
 /**
@@ -49,6 +50,7 @@ public abstract class Resource {
      *
      * @return the bound resource context, or {@code null} if not bound
      */
+    @JsonIgnore
     public ResourceContext getResourceContext() {
         return resourceContext;
     }

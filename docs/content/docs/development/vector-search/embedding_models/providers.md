@@ -55,7 +55,7 @@ class MyAgent(Agent):
         return ResourceDescriptor(
             clazz=ResourceName.EmbeddingModel.DASHSCOPE_CONNECTION,
             api_key="your-api-key-here",  # Or set DASHSCOPE_API_KEY env var
-            request_timeout=30.0
+            timeout=30.0
         )
 
     @embedding_model_setup
@@ -99,10 +99,13 @@ for accepted inputs and return values.
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `api_key` | str | `$DASHSCOPE_API_KEY` | DashScope API key for authentication |
-| `region` | str | `"cn-beijing"` | Region used to select the gateway. Set this field for a different region. |
+| `region` | str | `None` | Gateway region. If unset, the SDK resolves it. |
 | `workspace` | str | `None` | Selects the workspace's gateway in `region` when `base_url` is unset. |
-| `base_url` | str | `None` | Custom HTTP API root, including the native API path (usually `/api/v1`). Overrides the gateway URL. |
-| `request_timeout` | float | `30.0` | HTTP request timeout in seconds |
+| `base_url` | str | `None` | Custom HTTP API root, including the native API path (usually `/api/v1`). Overrides the gateway URL. Must not be blank or contain credentials. |
+| `timeout` | float | `30.0` | Positive HTTP request timeout in seconds. |
+| `max_retries` | int | `0` | Maximum SDK retries per request. Must be non-negative. |
+
+Unknown connection and setup parameters are rejected.
 
 #### DashScopeEmbeddingModelSetup Parameters
 
@@ -111,9 +114,26 @@ for accepted inputs and return values.
 | `connection` | str | Required | Registered connection Resource name |
 | `api_type` | str | `"text"` | Selects the text or multimodal embedding API |
 | `model` | str | `"text-embedding-v4"` for text, `"qwen3-vl-embedding"` for multimodal | Embedding model name |
-| `text_type` | str | None | `"query"` or `"document"` for the text API |
-| `dimension` | int | None | Output vector dimensions (model-dependent) |
+| `text_type` | str | None | `"query"` or `"document"` for the text API. Rejected with `api_type="multimodal"`. |
+| `dimension` | int | None | Positive number of output vector dimensions (model-dependent) |
+| `instruct` | str | None | Task instruction for queries. The text API ignores it unless `text_type="query"`. |
 | `additional_kwargs` | dict | `{}` | Additional DashScope model parameters |
+
+Entries in `additional_kwargs` that match `model`, `api_type`, `text_type`,
+`dimension` or `instruct` override that parameter before validation. Other entries
+are not checked when the setup is created, so a misspelled name there is not reported.
+
+Keyword arguments to `embed()` apply to that call only. Overrides of `model`,
+`api_type`, `text_type`, `dimension` and `instruct` are checked by the same rules as
+when the setup is created, before any request: `model` and `api_type` must not be
+`None`, `model` must not be blank, and `text_type` is rejected if the call's effective
+`api_type` is `multimodal`. Other keyword arguments are passed through unchecked.
+When a call changes `api_type`,
+also pass a `model` for that API.
+
+Validation errors from setup and connection creation, and from these per-call checks,
+name the parameter but not its value. Errors from the DashScope SDK or service are
+outside this guarantee.
 
 #### Available Models
 
@@ -237,7 +257,7 @@ Ollama provides local embedding models that run on your machine, offering privac
 
 1. Install Ollama from [https://ollama.com/](https://ollama.com/)
 2. Start the Ollama server: `ollama serve`
-3. Download an embedding model: `ollama pull nomic-embed-text`
+3. Download each embedding model you use beforehand: `ollama pull <model>`, for example `ollama pull nomic-embed-text`. Neither the Python nor the Java connection pulls models; a request for a model that is not available on the server fails.
 
 #### OllamaEmbeddingModelConnection Parameters
 
@@ -245,22 +265,26 @@ Ollama provides local embedding models that run on your machine, offering privac
 
 {{< tab "Python" >}}
 
-| Parameter         | Type  | Default                    | Description                     |
-|-------------------|-------|----------------------------|---------------------------------|
-| `base_url`        | str   | `"http://localhost:11434"` | Ollama server URL               |
-| `request_timeout` | float | `30.0`                     | HTTP request timeout in seconds |
+| Parameter         | Type  | Default  | Description                                                                         |
+|-------------------|-------|----------|-------------------------------------------------------------------------------------|
+| `host`            | str   | Required | URL of the Ollama server, such as `http://localhost:11434`. Passed to the `ollama` client without validation; an invalid URL fails, or may be normalized by the client, when the first request is made. Must not contain credentials or other sensitive information, because it may appear in logs and error messages |
+| `timeout`         | float | `60.0`   | Request timeout in seconds; must be greater than 0                                 |
 
 {{< /tab >}}
 
 {{< tab "Java" >}}
 
-| Parameter | Type   | Default                    | Description                         |
-|-----------|--------|----------------------------|-------------------------------------|
-| `host`    | String | `"http://localhost:11434"` | Ollama server URL                   |
+| Parameter         | Type   | Default  | Description                                                                         |
+|-------------------|--------|----------|-------------------------------------------------------------------------------------|
+| `host`            | String | Required | URL of the Ollama server, such as `http://localhost:11434`. Passed to the ollama4j client without validation; an invalid URL fails, or may be normalized by the client, when the first request is made. Must not contain credentials or other sensitive information, because it may appear in logs and error messages |
+
+The Java connection has no `timeout` parameter: Java embedding requests have no client-side time limit, because ollama4j does not apply a timeout to them. Passing `timeout` is rejected as an unknown parameter.
 
 {{< /tab >}}
 
 {{< /tabs >}}
+
+Unknown parameters are rejected when the connection is created.
 
 #### OllamaEmbeddingModelSetup Parameters
 
@@ -268,26 +292,31 @@ Ollama provides local embedding models that run on your machine, offering privac
 
 {{< tab "Python" >}}
 
-| Parameter           | Type      | Default  | Description                                     |
-|---------------------|-----------|----------|-------------------------------------------------|
-| `connection`        | str       | Required | Registered connection Resource name             |
-| `model`             | str       | `"nomic-embed-text"` | Embedding model name; omitted or `None` uses this setup default |
-| `truncate`          | bool      | `True`   | Whether to truncate text exceeding model limits |
-| `keep_alive`        | str/float | `"5m"`   | How long to keep model loaded in memory         |
-| `additional_kwargs` | dict      | `{}`     | Additional Ollama API parameters |
+| Parameter           | Type | Default              | Description |
+|---------------------|------|----------------------|-------------|
+| `connection`        | str  | Required             | Registered connection Resource name; must not be blank |
+| `model`             | str  | `"nomic-embed-text"` | Embedding model name; omitted or `None` uses this setup default |
+| `truncate`          | bool | `True`               | Whether Ollama truncates inputs that exceed the model's context length; if `False`, such inputs fail |
+| `keep_alive`        | str / float | None          | How long the model stays loaded after a request: an Ollama duration such as `"5m"` or `"-1m"`, or a number of seconds; omitted or `None` uses the Ollama server's default (5 minutes unless `OLLAMA_KEEP_ALIVE` is set). Ollama validates the duration when a request is made |
+| `additional_kwargs` | dict | `{}`                 | Additional Ollama parameters sent with each request, such as `num_ctx`; entries named `model`, `truncate`, or `keep_alive` override the named parameters. Keys must be strings; `None` is rejected |
 
 {{< /tab >}}
 
 {{< tab "Java" >}}
 
-| Parameter           | Type   | Default  | Description                                                 |
-|---------------------|--------|----------|-------------------------------------------------------------|
-| `connection`        | String | Required | Registered connection Resource name                         |
-| `model`             | String | `"nomic-embed-text"` | Embedding model name; omitted or null uses this setup default |
+| Parameter           | Type    | Default              | Description |
+|---------------------|---------|----------------------|-------------|
+| `connection`        | String  | Required             | Registered connection Resource name; must not be blank |
+| `model`             | String  | `"nomic-embed-text"` | Embedding model name; omitted or null uses this setup default |
+| `truncate`          | boolean | `true`               | Whether Ollama truncates inputs that exceed the model's context length; if `false`, such inputs fail |
+| `keep_alive`        | String / Number | None         | How long the model stays loaded after a request: an Ollama duration such as `"5m"` or `"-1m"`, or a number of seconds, sent as a duration such as `"300s"`; omitted or null uses the Ollama server's default (5 minutes unless `OLLAMA_KEEP_ALIVE` is set). Ollama validates the duration when a request is made |
+| `additional_kwargs` | Map     | `{}`                 | Additional Ollama parameters sent with each request, such as `num_ctx`; entries named `model`, `truncate`, or `keep_alive` override the named parameters. Keys must be strings; null is rejected |
 
 {{< /tab >}}
 
 {{< /tabs >}}
+
+Unknown parameters are rejected when the setup is created.
 
 #### Usage Example
 {{< tabs "Ollama Usage Example" >}}
@@ -302,8 +331,8 @@ class MyAgent(Agent):
     def ollama_connection() -> ResourceDescriptor:
         return ResourceDescriptor(
             clazz=ResourceName.EmbeddingModel.OLLAMA_CONNECTION,
-            base_url="http://localhost:11434",
-            request_timeout=30.0
+            host="http://localhost:11434",
+            timeout=60.0
         )
 
     @embedding_model_setup
@@ -338,6 +367,8 @@ public class MyAgent extends Agent {
         return ResourceDescriptor.Builder.newBuilder(ResourceName.EmbeddingModel.OLLAMA_SETUP)
                 .addInitialArgument("connection", "ollamaConnection")
                 .addInitialArgument("model", "nomic-embed-text")
+                .addInitialArgument("truncate", true)
+                .addInitialArgument("keep_alive", "5m")
                 .build();
     }
     
@@ -384,7 +415,7 @@ class MyAgent(Agent):
             clazz=ResourceName.EmbeddingModel.OPENAI_CONNECTION,
             api_key="your-api-key-here",
             base_url="https://api.openai.com/v1",
-            request_timeout=30.0,
+            timeout=30.0,
             max_retries=3
         )
 
@@ -408,7 +439,7 @@ public class MyAgent extends Agent {
     public static ResourceDescriptor openaiConnection() {
         return ResourceDescriptor.Builder.newBuilder(ResourceName.EmbeddingModel.OPENAI_CONNECTION)
                 .addInitialArgument("api_key", System.getenv("OPENAI_API_KEY"))
-                .addInitialArgument("request_timeout", Duration.ofSeconds(30))
+                .addInitialArgument("timeout", Duration.ofSeconds(30))
                 .addInitialArgument("max_retries", 3)
                 .build();
     }
@@ -435,31 +466,31 @@ public class MyAgent extends Agent {
 
 {{< tab "Python" >}}
 
-| Parameter | Type | Default | Description |
-|-----------|------|---------|-------------|
-| `api_key` | str | Required | OpenAI API key for authentication; a blank key is passed through to the SDK for unauthenticated OpenAI-compatible servers (the Java connection rejects a blank key) |
-| `base_url` | str | `"https://api.openai.com/v1"` | OpenAI API base URL |
-| `request_timeout` | float | `30.0` | HTTP request timeout in seconds; `0` disables the timeout |
-| `max_retries` | int | `3` | Maximum number of retry attempts |
-| `organization` | str | None | Optional organization ID; when unset or blank the Python SDK may read `OPENAI_ORG_ID` from the environment (the Java connection sends no organization) |
-| `project` | str | None | Optional project ID; when unset or blank the Python SDK may read `OPENAI_PROJECT_ID` from the environment (the Java connection sends no project) |
+| Parameter      | Type  | Default                       | Description |
+|----------------|-------|-------------------------------|-------------|
+| `api_key`      | str   | Required                      | OpenAI API key; must be a non-blank string. For an OpenAI-compatible server without authentication, pass a placeholder such as `"unused"` |
+| `base_url`     | str   | `"https://api.openai.com/v1"` | Base URL of the OpenAI API or of an OpenAI-compatible server; blank strings are rejected. Passed to the OpenAI SDK without validation; an invalid URL fails when the connection is opened or the first request is made. Must not contain credentials or other sensitive information, because it may appear in logs and error messages |
+| `timeout`      | float | `30.0`                        | Timeout in seconds for each request attempt, from 0 to 2147483.647; `0` disables timeouts |
+| `max_retries`  | int   | `3`                           | Retries after a failed request attempt, an integer from 0 to 2147483647 |
+| `default_headers` | dict  | None                          | Extra HTTP headers for every request, such as `OpenAI-Organization` and `OpenAI-Project` (use these exact names), or headers an OpenAI-compatible gateway needs. Names and values must be strings; HTTP rules for header names and values are left to the SDK. Our validation errors never show header values. When it does not set `OpenAI-Organization` or `OpenAI-Project`, the OpenAI Python SDK may send them from `OPENAI_ORG_ID` and `OPENAI_PROJECT_ID` |
 
 {{< /tab >}}
 
 {{< tab "Java" >}}
 
-| Parameter | Type | Default | Description |
-|-----------|------|---------|-------------|
-| `api_key` | String | Required | OpenAI API key for authentication |
-| `base_url` | String | `"https://api.openai.com/v1"` | OpenAI API base URL |
-| `request_timeout` | Duration / String / Number | `Duration.ofSeconds(30)` | HTTP request timeout in [duration format]({{< ref "docs/operations/configuration#duration-values" >}}); `0` disables the timeout. Integers and unitless integer strings are interpreted as milliseconds. |
-| `max_retries` | Number | `3` | Maximum number of retry attempts, a non-negative integer |
-| `organization` | String | None | Optional organization ID |
-| `project` | String | None | Optional project ID |
+| Parameter      | Type                       | Default                       | Description |
+|----------------|----------------------------|-------------------------------|-------------|
+| `api_key`      | String                     | Required                      | OpenAI API key; must be a non-blank string. For an OpenAI-compatible server without authentication, pass a placeholder such as `"unused"` |
+| `base_url`     | String                     | `"https://api.openai.com/v1"` | Base URL of the OpenAI API or of an OpenAI-compatible server; blank strings are rejected. Passed to the OpenAI SDK without validation; an invalid URL fails when the connection is created or the first request is made. Must not contain credentials or other sensitive information, because it may appear in logs and error messages |
+| `timeout`      | Duration / String / Number | `Duration.ofSeconds(30)`      | Timeout for each request attempt in [duration format]({{< ref "docs/operations/configuration#duration-values" >}}), applied to connecting, reading, writing, and the whole request; from 0 to `Integer.MAX_VALUE` milliseconds, rounded up to whole milliseconds; `0` disables timeouts. Integers and unitless integer strings are interpreted as milliseconds |
+| `max_retries`  | Integer                    | `3`                           | Retries after a failed request attempt, an integer from 0 to 2147483647 |
+| `default_headers` | Map<String, String>       | None                          | Extra HTTP headers for every request, such as `OpenAI-Organization` and `OpenAI-Project`, or headers an OpenAI-compatible gateway needs. Names and values must be strings; HTTP rules for header names and values are left to the SDK. Our validation errors never show header values. When omitted, no extra headers are sent |
 
 {{< /tab >}}
 
 {{< /tabs >}}
+
+`null` or `None` is rejected for every parameter that has a default, and for `api_key`. Note that `timeout` is a number of seconds in Python but a duration in Java, where a bare integer means milliseconds. Unknown parameters, including `model`, `request_timeout`, `organization`, and `project`, are rejected when the connection is created. In Python, our validation errors never contain parameter values; in Java, our errors for unknown parameters and for `default_headers` name the parameter but not its value. Errors raised by the OpenAI SDK or service are outside this guarantee.
 
 #### OpenAIEmbeddingModelSetup Parameters
 
@@ -467,35 +498,35 @@ public class MyAgent extends Agent {
 
 {{< tab "Python" >}}
 
-| Parameter | Type | Default | Description |
-|-----------|------|---------|-------------|
-| `connection` | str | Required | Registered connection Resource name |
-| `model` | str | Required | OpenAI embedding model name |
-| `encoding_format` | str | `"float"` | Wire format, `"float"` or `"base64"`; base64 responses are decoded to floats |
-| `dimensions` | int | None | Output dimensions (text-embedding-3 models only) |
-| `user` | str | None | End-user identifier for monitoring |
-| `additional_kwargs` | dict | `{}` | Extra request body properties sent with every embeddings request; keys may not be `model`, `input`, `encoding_format`, `dimensions` or `user`. A per-call `additional_kwargs` replaces this map |
-
-`additional_kwargs` entries are sent to the API as request body properties; an entry that repeats a typed field fails validation (set the typed argument instead), and `dimensions` must be an integer.
+| Parameter           | Type | Default   | Description |
+|---------------------|------|-----------|-------------|
+| `connection`        | str  | Required  | Registered connection Resource name; must not be blank |
+| `model`             | str  | Required  | OpenAI embedding model name, such as `"text-embedding-3-small"`; must not be blank. May instead be given as an `additional_kwargs` entry |
+| `encoding_format`   | str  | `"float"` | `"float"` or `"base64"`; base64 responses are decoded to floats |
+| `dimensions`        | int  | None      | Number of dimensions of the output embeddings, an integer from 1 to 2147483647 (text-embedding-3 and later models only); omitted uses the model default |
+| `additional_kwargs` | dict | `{}`      | Extra request body properties sent with each request, such as `user`; entries with a `None` value are omitted. Entries named `model`, `encoding_format`, or `dimensions` override the named parameters and are validated like them; `input` is rejected. Keys must be strings; `None` is rejected when the setup is created |
 
 {{< /tab >}}
 
 {{< tab "Java" >}}
 
-| Parameter | Type | Default | Description |
-|-----------|------|---------|-------------|
-| `connection` | String | Required | Registered connection Resource name |
-| `model` | String | Required | OpenAI embedding model name |
-| `encoding_format` | String | `"float"` | Wire format, `"float"` or `"base64"`; base64 responses are decoded to floats |
-| `dimensions` | Number | None | Output dimensions, a positive integer (text-embedding-3 models only) |
-| `user` | String | None | End-user identifier for monitoring |
-| `additional_kwargs` | Map | `{}` | Extra request body properties sent with every embeddings request; keys may not be `model`, `input`, `encoding_format`, `dimensions` or `user`. A per-call `additional_kwargs` replaces this map |
+| Parameter           | Type    | Default   | Description |
+|---------------------|---------|-----------|-------------|
+| `connection`        | String  | Required  | Registered connection Resource name; must not be blank |
+| `model`             | String  | Required  | OpenAI embedding model name, such as `"text-embedding-3-small"`; must not be blank. May instead be given as an `additional_kwargs` entry |
+| `encoding_format`   | String  | `"float"` | `"float"` or `"base64"`; base64 responses are decoded to floats |
+| `dimensions`        | Integer | None      | Number of dimensions of the output embeddings, an integer from 1 to 2147483647 (text-embedding-3 and later models only); omitted uses the model default |
+| `additional_kwargs` | Map     | `{}`      | Extra request body properties sent with each request, such as `user`; entries with a null value are omitted. Entries named `model`, `encoding_format`, or `dimensions` override the named parameters and are validated like them; `input` is rejected. Keys must be strings; null is rejected when the setup is created, and every value must be convertible to JSON |
 
-
-`additional_kwargs` entries that repeat a typed field fail validation instead of overriding it (set the typed argument instead), and `dimensions` must be a positive integer.
 {{< /tab >}}
 
 {{< /tabs >}}
+
+Unknown parameters, including `user`, are rejected when the setup is created; pass `user` in `additional_kwargs`. Unknown parameters are named without their values.
+
+Parameters passed to the setup's `embed` override its parameters key by key; the setup validates them by the same rules before any request is sent, also for an empty batch. In Java, per-call values are converted as at creation, so a `Long` or `"256"` `dimensions` is accepted; in Python, per-call values must already have the declared type, so `dimensions` must be an `int`. A per-call `additional_kwargs` replaces the setup's map rather than merging with it, except that setup entries named `model`, `encoding_format`, or `dimensions` stay in effect until that parameter is overridden. A null or `None` `dimensions` sends none, while a null or `None` `encoding_format` or `additional_kwargs` is rejected; pass `"float"` or an empty map to reset them. Any other per-call parameter is rejected; pass extra request body fields, such as `user`, through `additional_kwargs` instead.
+
+Calling the connection's `embed` directly skips the setup's validation and resolution, so the caller supplies resolved parameters: `model`, `encoding_format` (`"float"` when null or omitted), `dimensions`, and `additional_kwargs`, whose non-null entries are sent as extra request body fields. The connection only rejects an `additional_kwargs` that is not a map or that repeats a request field (`input`, `model`, `encoding_format`, `dimensions`), ignores other parameters, and leaves value rules to the SDK and OpenAI. In Python, call `open()` on a connection before calling its `embed` directly and `close()` when done; an unopened or closed connection raises a `RuntimeError`.
 
 A batch of texts is embedded in a single request, so it must stay within OpenAI's per-request limits (2048 inputs at the time of writing); split larger batches before calling. Token usage reported by the API is available in the `EmbeddingResult` returned by `embed`.
 

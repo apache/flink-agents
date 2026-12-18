@@ -17,6 +17,9 @@
  */
 package org.apache.flink.agents.api.chat.model.routing;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
+
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
@@ -25,6 +28,7 @@ import java.util.Objects;
  * Factory for the quality signals an {@link Escalation} evaluates after each model round. The
  * structural checks are always on and need no declaration here.
  */
+@Experimental(since = ApiVersions.V1_0_0)
 public final class QualitySignals {
 
     private QualitySignals() {}

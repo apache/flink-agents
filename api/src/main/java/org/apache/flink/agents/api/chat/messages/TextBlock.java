@@ -21,12 +21,16 @@ package org.apache.flink.agents.api.chat.messages;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.JsonNode;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Internal;
+import org.apache.flink.agents.api.annotation.Stable;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 
 /** A plain-text, immutable part of a {@link ChatMessage}. */
+@Stable(since = ApiVersions.V1_0_0)
 public final class TextBlock extends DataContentBlock {
 
     private final String text;
@@ -70,6 +74,7 @@ public final class TextBlock extends DataContentBlock {
     }
 
     @Override
+    @Internal
     public Map<String, Object> sanitize() {
         Map<String, Object> safe = new LinkedHashMap<>();
         safe.put("type", getType());

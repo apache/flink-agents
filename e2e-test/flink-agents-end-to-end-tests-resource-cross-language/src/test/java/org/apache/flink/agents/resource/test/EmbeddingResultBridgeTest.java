@@ -26,13 +26,20 @@ import org.apache.flink.agents.api.embedding.model.BaseEmbeddingModelSetup;
 import org.apache.flink.agents.api.embedding.model.EmbeddingResult;
 import org.apache.flink.agents.api.embedding.model.EmbeddingTokenUsage;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
+import org.apache.flink.agents.api.resource.ResourceName;
+import org.apache.flink.agents.api.resource.ResourceType;
+import org.apache.flink.agents.api.resource.TestResourceContexts;
 import org.apache.flink.agents.integrations.embeddingmodels.ollama.OllamaEmbeddingModelSetup;
 import org.apache.flink.agents.plan.resource.python.PythonEmbeddingModelConnection;
 import org.apache.flink.agents.plan.resource.python.PythonEmbeddingModelSetup;
+import org.apache.flink.agents.plan.resourceprovider.JavaResourceProvider;
+import org.apache.flink.agents.runtime.ResourceCache;
 import org.apache.flink.agents.runtime.python.utils.JavaResourceAdapter;
 import org.apache.flink.agents.runtime.python.utils.PythonInterpreterManager;
 import org.apache.flink.agents.runtime.python.utils.PythonResourceAdapterImpl;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import pemja.core.PythonInterpreter;
 import pemja.core.PythonInterpreterConfig;
 import pemja.core.object.PyObject;
@@ -52,19 +59,72 @@ public class EmbeddingResultBridgeTest {
             new ResourceDescriptor(
                     "fixture", Map.of("connection", "connection", "model", "fixture"));
 
-    @Test
-    void preservesShapeAndOptionalUsageForConnectionsAndSetups() throws Exception {
+    private static PythonInterpreterConfig interpreterConfig() {
         Path root = Path.of(System.getProperty("user.dir")).toAbsolutePath();
         while (root != null && !Files.exists(root.resolve("python/flink_agents"))) {
             root = root.getParent();
         }
         assertThat(root).isNotNull();
-        PythonInterpreterConfig config =
-                PythonInterpreterConfig.newBuilder()
-                        .setExcType(PythonInterpreterConfig.ExecType.MULTI_THREAD)
-                        .setPythonExec(System.getenv().getOrDefault("PYTHON_EXECUTABLE", "python3"))
-                        .addPythonPaths(root.resolve("python").toString())
-                        .build();
+        return PythonInterpreterConfig.newBuilder()
+                .setExcType(PythonInterpreterConfig.ExecType.MULTI_THREAD)
+                .setPythonExec(System.getenv().getOrDefault("PYTHON_EXECUTABLE", "python3"))
+                .addPythonPaths(root.resolve("python").toString())
+                .build();
+    }
+
+    @ParameterizedTest(name = "inherited store, Python parent model = {0}")
+    @ValueSource(booleans = {false, true})
+    void inheritedStoreKeepsItsEmbeddingModel(boolean pythonParent) throws Exception {
+        var type = ResourceType.VECTOR_STORE;
+        var descriptor =
+                new ResourceDescriptor(
+                        ResourceName.VectorStore.MILVUS_VECTOR_STORE,
+                        Map.of("embedding_model", "emb"));
+        var store = new JavaResourceProvider("docs", type, descriptor);
+        var loader = getClass().getClassLoader();
+        var config = interpreterConfig();
+        try (var manager =
+                        new PythonInterpreterManager(
+                                new PythonInterpreter(config),
+                                () -> new PythonInterpreter(config));
+                var parent = new ResourceCache(Map.of(type, Map.of("docs", store)));
+                var child = new ResourceCache(Map.of(), loader, parent);
+                var adapter =
+                        new PythonResourceAdapterImpl(
+                                child.getResourceContext(),
+                                manager,
+                                new JavaResourceAdapter(child.getResourceContext(), loader))) {
+            adapter.open();
+            manager.exec(
+                    "from flink_agents.runtime.tests import embedding_result_bridge as bridge");
+            manager.exec("python_model = bridge.create_model(True)");
+            var pythonModel =
+                    new PythonEmbeddingModelSetup(
+                            adapter, (PyObject) manager.get("python_model"), DESCRIPTOR, null);
+            var javaModel =
+                    new OllamaEmbeddingModelSetup(
+                            DESCRIPTOR,
+                            TestResourceContexts.fromGetResource(
+                                    (name, kind) -> new ModelNameConnection()));
+            javaModel.open();
+            parent.put("emb", ResourceType.EMBEDDING_MODEL, pythonParent ? pythonModel : javaModel);
+            child.put("emb", ResourceType.EMBEDDING_MODEL, pythonParent ? javaModel : pythonModel);
+
+            try (PyObject wrapped = (PyObject) adapter.getResource("docs", type.getValue())) {
+                manager.set("store", wrapped);
+                manager.exec("uses_python = store.embedding_model is python_model");
+                assertThat(manager.get("uses_python")).isEqualTo(pythonParent);
+                manager.exec("vector = store.embedding_model.embed('abc').embeddings");
+                // Python embeds the text length. Java embeds the model name length.
+                int expected = pythonParent ? "abc".length() : javaModel.getModel().length();
+                assertThat(manager.get("vector")).isEqualTo(List.of((double) expected));
+            }
+        }
+    }
+
+    @Test
+    void preservesShapeAndOptionalUsageForConnectionsAndSetups() throws Exception {
+        PythonInterpreterConfig config = interpreterConfig();
         PythonInterpreter interpreter = new PythonInterpreter(config);
         try (PythonInterpreterManager manager =
                 new PythonInterpreterManager(interpreter, () -> new PythonInterpreter(config))) {
@@ -152,11 +212,17 @@ public class EmbeddingResultBridgeTest {
                     }
                 }
             }
+            OllamaEmbeddingModelSetup ollamaSetup =
+                    new OllamaEmbeddingModelSetup(
+                            new ResourceDescriptor(
+                                    OllamaEmbeddingModelSetup.class.getName(),
+                                    Map.of("connection", "conn")),
+                            TestResourceContexts.fromGetResource(
+                                    (name, type) -> new ModelNameConnection()));
+            ollamaSetup.open();
             assertThat(
                             interpreter.invoke(
-                                    "bridge.check_java_setup_default",
-                                    new DefaultOllamaSetup(),
-                                    javaAdapter))
+                                    "bridge.check_java_setup_default", ollamaSetup, javaAdapter))
                     .isEqualTo(true);
             assertThat(
                             interpreter.invoke(
@@ -165,12 +231,11 @@ public class EmbeddingResultBridgeTest {
                                     javaAdapter,
                                     false))
                     .isEqualTo(true);
+            FixtureSetup fixtureSetup = new FixtureSetup();
+            fixtureSetup.open();
             assertThat(
                             interpreter.invoke(
-                                    "bridge.check_java_model",
-                                    new FixtureSetup(),
-                                    javaAdapter,
-                                    true))
+                                    "bridge.check_java_model", fixtureSetup, javaAdapter, true))
                     .isEqualTo(true);
         }
     }
@@ -196,18 +261,6 @@ public class EmbeddingResultBridgeTest {
             assertThat(result.getTokenUsage().getTotalTokens()).isEqualTo(9);
         } else {
             assertThat(result.getTokenUsage()).isNull();
-        }
-    }
-
-    /** Public so Pemja can invoke it through the Java wrappers. */
-    public static class DefaultOllamaSetup extends OllamaEmbeddingModelSetup {
-        public DefaultOllamaSetup() {
-            super(
-                    new ResourceDescriptor(
-                            OllamaEmbeddingModelSetup.class.getName(),
-                            Map.of("connection", "conn")),
-                    null);
-            connection = new ModelNameConnection();
         }
     }
 
@@ -258,8 +311,9 @@ public class EmbeddingResultBridgeTest {
     /** Uses the production setup forwarding and parameter merge implementation. */
     public static class FixtureSetup extends BaseEmbeddingModelSetup {
         public FixtureSetup() {
-            super(DESCRIPTOR, null);
-            connection = new FixtureConnection();
+            super(
+                    DESCRIPTOR,
+                    TestResourceContexts.fromGetResource((name, type) -> new FixtureConnection()));
         }
 
         @Override

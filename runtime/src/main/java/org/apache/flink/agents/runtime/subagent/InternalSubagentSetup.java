@@ -44,6 +44,7 @@ import org.apache.flink.util.ExceptionUtils;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Runtime setup for an internal sub-agent: a child {@link AgentPlan} compiled from an {@code Agent}
@@ -61,10 +62,11 @@ public class InternalSubagentSetup extends SubagentSetup {
 
     /**
      * Serializes the child plan with the same configuration {@code RunnerContextImpl} uses for the
-     * active-scope plan JSON, so the eager materialization the operator runs at open and the lazy
-     * resolution a child action performs at call time key the Python scope cache by one string.
+     * root plan so child caches initialize an equivalent Python {@code AgentPlan} once at startup.
      */
     private static final ObjectMapper PLAN_MAPPER = JacksonMapperFactory.builder().build();
+
+    private static final AtomicLong NEXT_SCOPE_ID = new AtomicLong();
 
     private final String scope;
 
@@ -104,12 +106,10 @@ public class InternalSubagentSetup extends SubagentSetup {
     }
 
     /**
-     * The child plan JSON, serialized once and cached. This is the single source of the scope's
-     * plan JSON: the operator hands it to the child resource cache so the Python runtime
-     * materializes the scope's Python-owned resources against the child plan, and {@code
-     * RunnerContextImpl.getActiveScopePlanJson()} returns the same string so a child action
-     * resolves its resources against that plan. Both paths then key one Python scope cache, so a
-     * Python-owned resource of the scope is built exactly once.
+     * The child plan JSON, serialized once and cached. Sent once when initializing the child
+     * resource scope so the Python runtime builds and caches the child plan under this scope's
+     * unique key; later lookups resolve that scope by name via {@code
+     * RunnerContextImpl.getActiveScopeName()}.
      */
     public String getPlanJson() {
         if (planJson == null) {
@@ -173,22 +173,20 @@ public class InternalSubagentSetup extends SubagentSetup {
                 ctx, InternalSubagentDefinition.identity(sessionId, callId), ctx.getRecordKey());
     }
 
-    /**
-     * The environment this scope's child actions run in: the child plan, its cache and its JSON.
-     */
+    /** The environment this scope's child actions run in: the child plan and its cache. */
     public RunnerContextImpl.ResourceScope childScope(RunnerContextImpl runner) {
         ResourceCache childCache =
                 getOrCreateChildCache(
                         Thread.currentThread().getContextClassLoader(),
                         runner.currentResourceCache());
-        return new RunnerContextImpl.ResourceScope(
-                runner.getAgentMetricGroup(), plan, childCache, getPlanJson());
+        return new RunnerContextImpl.ResourceScope(runner.getAgentMetricGroup(), plan, childCache);
     }
 
     /**
      * The pooled child resource cache for this scope, inheriting resource resolution and the Python
-     * bridge from the root cache. It carries the child plan JSON so the Python runtime materializes
-     * this scope's Python-owned resources against the child plan rather than the root plan.
+     * bridge from the root cache. It receives a unique scope key so identical child plans or nested
+     * sub-agents reusing the same local scope name initialize separate Python resource caches and
+     * bind to their own child Java resource contexts.
      */
     public ResourceCache getOrCreateChildCache(
             ClassLoader userCodeClassLoader, ResourceCache rootResourceCache) {
@@ -196,14 +194,15 @@ public class InternalSubagentSetup extends SubagentSetup {
         return childCaches.computeIfAbsent(
                 scope,
                 k -> {
+                    String scopeKey = scope + "#" + NEXT_SCOPE_ID.incrementAndGet();
                     ResourceCache cache =
                             new ResourceCache(
                                     plan.getResourceProviders(),
                                     userCodeClassLoader,
                                     rootResourceCache,
-                                    planJson);
+                                    scopeKey);
                     try {
-                        cache.discoverMCPResources();
+                        cache.initializeResourceScope(planJson);
                         return cache;
                     } catch (Exception failure) {
                         try {
@@ -212,9 +211,7 @@ public class InternalSubagentSetup extends SubagentSetup {
                             failure.addSuppressed(closeFailure);
                         }
                         throw new IllegalStateException(
-                                "Failed to discover MCP resources in sub-agent scope '"
-                                        + scope
-                                        + "'",
+                                "Failed to initialize resource scope for sub-agent '" + scope + "'",
                                 failure);
                     }
                 });

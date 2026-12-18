@@ -18,11 +18,16 @@
 
 package org.apache.flink.agents.api.chat.model.routing;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
+import org.apache.flink.agents.api.annotation.Internal;
+
 /**
  * The language-neutral identity of a {@link RoutingStrategy}. Serialized into the agent plan as a
  * lower-case tag (e.g. {@code "llm_judge"}), so a non-Java runtime can dispatch to its own executor
  * for the same strategy without referencing Java class names.
  */
+@Experimental(since = ApiVersions.V1_0_0)
 public enum RoutingStrategyType {
 
     /** Built-in keyword/regex rules evaluated against the newest user message. */
@@ -32,6 +37,7 @@ public enum RoutingStrategyType {
      * Framework-managed LLM-as-judge: the engine executes the judge chat call on its durable,
      * metered, observable path and derives the decision from the verdict.
      */
+    @Experimental(inProgress = true)
     LLM_JUDGE,
 
     /**
@@ -39,17 +45,20 @@ public enum RoutingStrategyType {
      * one choice question over the candidates and routes on the returned choice and its
      * probability.
      */
+    @Experimental(inProgress = true)
     DECISION_MODEL,
 
     /** A user-provided {@link CustomRoutingExecutor} referenced by class name. */
     CUSTOM;
 
     /** The plan-serialized form of this type ({@code rule_based}, {@code llm_judge}, ...). */
+    @Internal
     public String tag() {
         return name().toLowerCase(java.util.Locale.ROOT);
     }
 
     /** Parses the plan-serialized form back into a type. */
+    @Internal
     public static RoutingStrategyType fromTag(String tag) {
         if (tag == null || tag.isEmpty()) {
             throw new IllegalArgumentException("Routing strategy type must be non-empty.");

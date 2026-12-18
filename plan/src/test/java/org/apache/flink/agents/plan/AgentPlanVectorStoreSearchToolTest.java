@@ -26,12 +26,16 @@ import org.apache.flink.agents.api.annotation.Action;
 import org.apache.flink.agents.api.annotation.Tool;
 import org.apache.flink.agents.api.context.RunnerContext;
 import org.apache.flink.agents.api.resource.ResourceContext;
+import org.apache.flink.agents.api.resource.ResourceDescriptor;
+import org.apache.flink.agents.api.resource.ResourceName;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.resource.TestResourceContexts;
 import org.apache.flink.agents.api.tools.ToolParameters;
-import org.apache.flink.agents.api.tools.VectorStoreSearchTool;
 import org.apache.flink.agents.api.vectorstores.BaseVectorStore;
 import org.apache.flink.agents.api.vectorstores.VectorStoreQueryResult;
+import org.apache.flink.agents.plan.resourceprovider.JavaResourceProvider;
+import org.apache.flink.agents.plan.resourceprovider.ResourceProvider;
+import org.apache.flink.agents.plan.tools.VectorStoreSearchTool;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -48,8 +52,8 @@ class AgentPlanVectorStoreSearchToolTest {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
-    private static VectorStoreSearchTool searchTool(String name) {
-        return VectorStoreSearchTool.builder()
+    private static ResourceDescriptor searchTool(String name) {
+        return org.apache.flink.agents.api.tools.VectorStoreSearchTool.builder()
                 .name(name)
                 .description("Search the docs.")
                 .vectorStore("knowledge_base")
@@ -59,7 +63,7 @@ class AgentPlanVectorStoreSearchToolTest {
 
     /** Declares the tool as an annotated field. */
     static class FieldAgent extends Agent {
-        @Tool private final VectorStoreSearchTool searchDocs = searchTool("searchDocs");
+        @Tool private final ResourceDescriptor searchDocs = searchTool("searchDocs");
 
         @Action(EventType.InputEvent)
         public void onInput(Event e, RunnerContext ctx) {}
@@ -79,12 +83,14 @@ class AgentPlanVectorStoreSearchToolTest {
             Agent agent, String toolName, ResourceContext context) throws Exception {
         AgentPlan plan = new AgentPlan(agent);
         AgentPlan restored = MAPPER.readValue(MAPPER.writeValueAsString(plan), AgentPlan.class);
-        VectorStoreSearchTool tool =
-                (VectorStoreSearchTool)
-                        restored.getResourceProviders()
-                                .get(ResourceType.TOOL)
-                                .get(toolName)
-                                .provide(context);
+        ResourceProvider provider =
+                restored.getResourceProviders().get(ResourceType.TOOL).get(toolName);
+        assertThat(provider).isInstanceOf(JavaResourceProvider.class);
+        ResourceDescriptor descriptor = ((JavaResourceProvider) provider).getDescriptor();
+        assertThat(descriptor.getClazz()).isEqualTo(ResourceName.Tool.VECTOR_STORE_SEARCH);
+        assertThat(descriptor.getInitialArguments())
+                .containsOnlyKeys("name", "description", "vector_store", "max_results");
+        VectorStoreSearchTool tool = (VectorStoreSearchTool) provider.provide(context);
         tool.open();
         return tool;
     }

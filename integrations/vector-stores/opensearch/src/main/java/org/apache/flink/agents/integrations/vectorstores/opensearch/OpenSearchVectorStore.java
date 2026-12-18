@@ -23,7 +23,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.apache.flink.agents.api.RetryExecutor;
-import org.apache.flink.agents.api.chat.messages.TextBlock;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.vectorstores.BaseVectorStore;
@@ -69,7 +68,7 @@ import java.util.UUID;
  * <p>Supported parameters:
  *
  * <ul>
- *   <li><b>embedding_model</b> (required): name of the embedding model resource
+ *   <li><b>embedding_model</b> (optional): resource name for embedding text
  *   <li><b>endpoint</b> (required): OpenSearch endpoint URL
  *   <li><b>index</b> (required): default index name
  *   <li><b>service_type</b> (optional): "serverless" (default) or "domain"
@@ -187,33 +186,6 @@ public class OpenSearchVectorStore extends BaseVectorStore
         this.credentialsProvider.close();
     }
 
-    /**
-     * Batch-embeds all documents in a single call, then delegates to addEmbedding.
-     *
-     * <p>TODO: This batch embedding logic is duplicated in S3VectorsVectorStore. Consider
-     * extracting to BaseVectorStore in a follow-up (would also benefit ElasticsearchVectorStore).
-     */
-    @Override
-    public List<String> add(
-            List<Document> documents, @Nullable String collection, Map<String, Object> extraArgs)
-            throws IOException {
-        List<TextBlock> texts = new ArrayList<>();
-        List<Integer> needsEmbedding = new ArrayList<>();
-        for (int i = 0; i < documents.size(); i++) {
-            if (documents.get(i).getEmbedding() == null) {
-                texts.add(new TextBlock(documents.get(i).getContent()));
-                needsEmbedding.add(i);
-            }
-        }
-        if (!texts.isEmpty()) {
-            List<float[]> embeddings = this.embeddingModel.embed(texts).getEmbeddings();
-            for (int j = 0; j < needsEmbedding.size(); j++) {
-                documents.get(needsEmbedding.get(j)).setEmbedding(embeddings.get(j));
-            }
-        }
-        return this.addEmbedding(documents, collection, extraArgs);
-    }
-
     // ---- CollectionManageableVectorStore ----
 
     /**
@@ -288,6 +260,11 @@ public class OpenSearchVectorStore extends BaseVectorStore
     }
 
     // ---- BaseVectorStore ----
+
+    @Override
+    public @Nullable String getDefaultCollection() {
+        return index;
+    }
 
     @Override
     public Map<String, Object> getStoreKwargs() {

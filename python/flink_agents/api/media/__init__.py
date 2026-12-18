@@ -33,6 +33,7 @@ from flink_agents.api.media.media_model_connection import BaseMediaModelConnecti
 from flink_agents.api.media.media_model_setup import (
     BaseImageGenerationModelSetup,
     BaseMediaModelSetup,
+    BaseMediaModelSetupConfiguration,
     BaseSpeechSynthesisModelSetup,
     BaseTranscriptionModelSetup,
     BaseVideoGenerationModelSetup,
@@ -46,6 +47,7 @@ __all__ = [
     "BaseImageGenerationModelSetup",
     "BaseMediaModelConnection",
     "BaseMediaModelSetup",
+    "BaseMediaModelSetupConfiguration",
     "BaseSpeechSynthesisModelSetup",
     "BaseTranscriptionModelSetup",
     "BaseVideoGenerationModelSetup",

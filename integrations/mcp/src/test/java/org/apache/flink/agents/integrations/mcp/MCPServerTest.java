@@ -25,6 +25,7 @@ import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceName;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.resource.TestResourceContexts;
+import org.apache.flink.agents.api.tools.ToolMetadata;
 import org.apache.flink.agents.integrations.mcp.auth.ApiKeyAuth;
 import org.apache.flink.agents.integrations.mcp.auth.BasicAuth;
 import org.apache.flink.agents.integrations.mcp.auth.BearerTokenAuth;
@@ -41,6 +42,9 @@ import java.util.Map;
 import static com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 
 /** Tests for {@link MCPServer}. */
 class MCPServerTest {
@@ -101,10 +105,10 @@ class MCPServerTest {
             assertThatThrownBy(
                             () -> MCPServer.builder(DEFAULT_ENDPOINT).initialBackoff(value).build())
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessageContaining("initialBackoff");
+                    .hasMessageContaining("initial_backoff");
             assertThatThrownBy(() -> MCPServer.builder(DEFAULT_ENDPOINT).maxBackoff(value).build())
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessageContaining("maxBackoff");
+                    .hasMessageContaining("max_backoff");
         }
     }
 
@@ -206,8 +210,8 @@ class MCPServerTest {
 
         // Null endpoint
         assertThatThrownBy(() -> new MCPServer(null))
-                .isInstanceOf(NullPointerException.class)
-                .hasMessageContaining("endpoint cannot be null");
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("endpoint");
     }
 
     @Test
@@ -321,6 +325,19 @@ class MCPServerTest {
         // Server should not be affected
         assertThat(server.getHeaders()).hasSize(1);
         assertThat(server.getHeaders()).doesNotContainKey("X-Another");
+    }
+
+    @Test
+    @DisabledOnJre(JRE.JAVA_11)
+    void closingToolsAndPromptsLeavesTheirSharedServerOpen() throws Exception {
+        MCPServer server = mock(MCPServer.class);
+        MCPTool tool = new MCPTool(new ToolMetadata("add", "Add numbers", "{}"), server);
+        MCPPrompt prompt = new MCPPrompt("ask_sum", "Ask for a sum", Map.of(), server);
+
+        tool.close();
+        prompt.close();
+
+        verify(server, never()).close();
     }
 
     @Test

@@ -169,7 +169,7 @@ class OpenAICompletionsConnectionTest {
                         params.responseFormat()
                                 .orElseThrow()
                                 .asJsonSchema()
-                                .jsonSchema()
+                                .jsonSchemaOrThrow()
                                 ._schema());
     }
 
@@ -184,7 +184,7 @@ class OpenAICompletionsConnectionTest {
         return params.responseFormat()
                 .orElseThrow()
                 .asJsonSchema()
-                .jsonSchema()
+                .jsonSchemaOrThrow()
                 ._schema()
                 .toString();
     }
@@ -463,7 +463,7 @@ class OpenAICompletionsConnectionTest {
 
         assertThat(params.responseFormat()).isPresent();
         ResponseFormatJsonSchema jsonSchema = params.responseFormat().get().asJsonSchema();
-        assertThat(jsonSchema.jsonSchema().strict()).contains(true);
+        assertThat(jsonSchema.jsonSchemaOrThrow().strict()).contains(true);
         // Asserting the members rather than only the flags: a schema declaring no properties
         // would satisfy strict() and the derived name while constraining nothing at all.
         assertThat(nativeSchemaPayload(params))
@@ -589,7 +589,7 @@ class OpenAICompletionsConnectionTest {
                     connection.buildRequest(userMessage(), List.of(), modelParams, Person.class);
 
             assertThat(queried).isNotNull();
-            assertThat(request.model()).isEqualTo(ChatModel.of(queried));
+            assertThat(request.model()).contains(ChatModel.of(queried));
         }
     }
 

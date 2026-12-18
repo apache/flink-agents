@@ -16,12 +16,14 @@
 # limitations under the License.
 #################################################################################
 from abc import ABC, abstractmethod
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, Dict, Generic, Sequence, TypeVar, cast
+from typing import Annotated, Any, ClassVar, Dict, Generic, Sequence, TypeVar, cast
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from typing_extensions import override
 
+from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.chat_message import (
     DataContentBlock,
     MediaBlock,
@@ -29,11 +31,18 @@ from flink_agents.api.chat_message import (
     UnsupportedContentBlockError,
 )
 from flink_agents.api.resource import Resource, ResourceType
+from flink_agents.api.resource_configuration import ResourceConfiguration
+from flink_agents.api.resource_option import ResourceOption
+from flink_agents.api.stability import Stable, internal, stable
 
-EmbeddingContent = str | DataContentBlock | Sequence[str | DataContentBlock]
+EmbeddingContent = Annotated[
+    str | DataContentBlock | Sequence[str | DataContentBlock],
+    Stable(since=V1_0_0),
+]
 EmbeddingValue = TypeVar("EmbeddingValue", list[float], list[list[float]])
 
 
+@internal
 def _text_embedding_input(
     content: EmbeddingContent, provider: str
 ) -> str | Sequence[str]:
@@ -60,6 +69,7 @@ def _text_embedding_input(
     return cast("Sequence[str]", content)
 
 
+@stable(since=V1_0_0)
 @dataclass(frozen=True)
 class EmbeddingTokenUsage:
     """Token usage reported by an embedding provider."""
@@ -68,6 +78,7 @@ class EmbeddingTokenUsage:
     total_tokens: int = 0
 
 
+@stable(since=V1_0_0)
 @dataclass(frozen=True)
 class EmbeddingResult(Generic[EmbeddingValue]):
     """Embedding provider result with optional token usage metadata."""
@@ -76,6 +87,7 @@ class EmbeddingResult(Generic[EmbeddingValue]):
     token_usage: EmbeddingTokenUsage | None = None
 
 
+@stable(since=V1_0_0)
 class BaseEmbeddingModelConnection(Resource, ABC):
     """Base abstract class for an embedding model connection.
 
@@ -113,6 +125,42 @@ class BaseEmbeddingModelConnection(Resource, ABC):
         """
 
 
+@stable(since=V1_0_0)
+class BaseEmbeddingModelSetupConfiguration(ResourceConfiguration):
+    """Common embedding model setup parameters.
+
+    Provider configurations inherit these declarations and add their own options
+    and ``RESOURCE_NAME``. This shared configuration does not identify a concrete
+    resource. Providers declare ``model`` themselves because its default and
+    requiredness differ per provider.
+    """
+
+    CONNECTION: ClassVar[ResourceOption[str]] = ResourceOption(
+        "connection",
+        str,
+        required=True,
+        description="Referenced embedding model connection resource name.",
+    )
+
+    def __init__(self, arguments: Mapping[str, Any]) -> None:
+        """Parse all supplied arguments, rejecting keys the configuration lacks.
+
+        Raises:
+            ValueError: If a parameter is unknown, missing, or has an invalid value.
+        """
+        # Strings would otherwise be converted from any value; a resource reference
+        # must not silently accept a number as a name.
+        connection = arguments.get(self.CONNECTION.get_key())
+        if connection is not None and not isinstance(connection, str):
+            msg = f"{self.CONNECTION.get_key()}: expected a string"
+            raise ValueError(msg)
+        super().__init__(arguments)
+        if not self.get(self.CONNECTION).strip():
+            msg = "Embedding model setup connection must not be blank."
+            raise ValueError(msg)
+
+
+@stable(since=V1_0_0)
 class BaseEmbeddingModelSetup(Resource, ABC):
     """Base abstract class for an embedding model setup.
 
@@ -128,6 +176,24 @@ class BaseEmbeddingModelSetup(Resource, ABC):
         description="The referenced connection."
     )
     model: str = Field(description="Name of the embedding model to use.")
+
+    # Provider setups that declare their parameters set this to their configuration;
+    # construction then parses and validates every argument through it.
+    _setup_configuration: ClassVar[
+        type[BaseEmbeddingModelSetupConfiguration] | None
+    ] = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _parse_setup_options(cls, values: Any) -> Any:
+        if not isinstance(values, Mapping) or cls._setup_configuration is None:
+            return values
+        arguments = dict(values)
+        runtime = {
+            key: arguments.pop(key) for key in ("resource_context",) if key in arguments
+        }
+        parsed = cls._setup_configuration.from_arguments(arguments)._as_arguments()
+        return {**parsed, **runtime}
 
     @field_validator("model")
     @classmethod
@@ -158,6 +224,7 @@ class BaseEmbeddingModelSetup(Resource, ABC):
             ),
         )
 
+    @internal
     def _get_connection(self) -> BaseEmbeddingModelConnection:
         if not isinstance(self.connection, BaseEmbeddingModelConnection):
             err_msg = f"Expect BaseEmbeddingModelConnection, but is {self.connection.__class__.__name__}"

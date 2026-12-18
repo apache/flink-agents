@@ -23,9 +23,11 @@ This project bundles the following dependencies under the Apache Software Licens
 - org.apache.kafka:kafka-clients:4.0.0
 - org.lz4:lz4-java:1.8.0
 - org.xerial.snappy:snappy-java:1.1.10.5
-- com.openai:openai-java:4.8.0
-- com.openai:openai-java-core:4.8.0
-- com.openai:openai-java-client-okhttp:4.8.0
+- com.openai:openai-java:5.7.0
+- com.openai:openai-java-core:5.7.0
+- com.openai:openai-java-client-okhttp:5.7.0
+- com.openai:openai-java-http-okhttp:5.7.0
+- com.openai:openai-java-runtime:5.7.0
 - co.elastic.clients:elasticsearch-java:8.19.0
 - com.google.guava:guava:33.5.0-jre
 - com.google.guava:failureaccess:1.0.1
@@ -33,23 +35,19 @@ This project bundles the following dependencies under the Apache Software Licens
 - com.google.errorprone:error_prone_annotations:2.38.0
 - com.google.j2objc:j2objc-annotations:2.8
 - org.jspecify:jspecify:1.0.0
-- io.swagger.core.v3:swagger-annotations:2.2.31
-- org.apache.httpcomponents.core5:httpcore5:5.2.4
-- org.apache.httpcomponents.core5:httpcore5-h2:5.2.4
-- org.apache.httpcomponents.client5:httpclient5:5.3.1
+- io.swagger.core.v3:swagger-annotations:2.2.50
 - com.github.victools:jsonschema-generator:4.38.0
 - com.github.victools:jsonschema-module-jackson:4.38.0
 - com.github.victools:jsonschema-module-swagger-2:4.38.0
 - com.squareup.okhttp3:okhttp:4.12.0
-- com.squareup.okhttp3:logging-interceptor:4.12.0
 - com.squareup.okio:okio:3.6.0
 - com.squareup.okio:okio-jvm:3.6.0
 - org.jetbrains:annotations:17.0.0
-- org.jetbrains.kotlin:kotlin-stdlib:1.9.10
-- org.jetbrains.kotlin:kotlin-stdlib-jdk8:1.8.0
+- org.jetbrains.kotlin:kotlin-stdlib:2.4.21
+- org.jetbrains.kotlin:kotlin-stdlib-jdk8:1.9.0
 - org.jetbrains.kotlin:kotlin-stdlib-jdk7:1.9.10
 - org.jetbrains.kotlin:kotlin-stdlib-common:1.9.10
-- org.jetbrains.kotlin:kotlin-reflect:1.8.10
+- org.jetbrains.kotlin:kotlin-reflect:2.4.21
 - org.yaml:snakeyaml:2.3
 - io.netty:netty-handler:4.1.130.Final
 - io.netty:netty-resolver:4.1.130.Final
@@ -117,6 +115,9 @@ This project bundles the following dependencies under the Apache Software Licens
 - software.amazon.awssdk:json-utils:2.41.22
 - software.amazon.awssdk:third-party-jackson-core:2.41.22
 - software.amazon.eventstream:eventstream:1.0.1
+- com.anthropic:anthropic-java:3.24.0
+- com.anthropic:anthropic-java-client-okhttp:3.24.0
+- com.anthropic:anthropic-java-core:3.24.0
 - com.google.genai:google-genai:1.56.0
 - com.google.auto.value:auto-value-annotations:1.11.0
 - com.google.http-client:google-http-client:1.46.2
@@ -126,14 +127,15 @@ This project bundles the following dependencies under the Apache Software Licens
 - io.opencensus:opencensus-api:0.31.1
 - io.opencensus:opencensus-contrib-http-util:0.31.1
 
+Third-party contributions to the Anthropic Java SDK before version 3.0.0
+remain under the MIT license. See licenses/LICENSE.anthropic.
+
 This project bundles the following dependencies under the MIT license.
 See bundled license files for details.
 
 - io.github.ollama4j:ollama4j:1.1.5
 - org.jsoup:jsoup:1.21.2
-- com.anthropic:anthropic-java:2.12.0
-- com.anthropic:anthropic-java-client-okhttp:2.12.0
-- com.anthropic:anthropic-java-core:2.12.0
+- com.standardwebhooks:standardwebhooks:1.2.0
 - org.reactivestreams:reactive-streams:1.0.4
 - io.modelcontextprotocol.sdk:mcp:0.16.0
 - io.modelcontextprotocol.sdk:mcp-json-jackson2:0.16.0

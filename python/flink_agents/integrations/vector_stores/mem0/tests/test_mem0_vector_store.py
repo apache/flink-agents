@@ -140,6 +140,7 @@ def test_add_lazy_creates_collection(tmp_path) -> None:
 @pytest.mark.integration
 def test_add_uses_collection_when_none(tmp_path) -> None:
     vs = _make_store(tmp_path, collection="the_default")
+    assert vs.default_collection == "the_default"
     vs.add(documents=[_doc("x", "hi")])
     assert "the_default" in vs._stores
 

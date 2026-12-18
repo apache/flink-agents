@@ -18,6 +18,8 @@
 
 package org.apache.flink.agents.api.embedding.model;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Stable;
 import org.apache.flink.agents.api.chat.messages.DataContentBlock;
 import org.apache.flink.agents.api.chat.messages.TextBlock;
 import org.apache.flink.agents.api.resource.Resource;
@@ -39,6 +41,7 @@ import java.util.Map;
  * parameters} argument of {@code embed}. Supported parameters are documented by each concrete
  * connection.
  */
+@Stable(since = ApiVersions.V1_0_0)
 public abstract class BaseEmbeddingModelConnection extends Resource {
 
     public BaseEmbeddingModelConnection(

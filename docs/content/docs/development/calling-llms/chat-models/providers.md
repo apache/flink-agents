@@ -105,21 +105,22 @@ The DashScope integration currently has a Python implementation only. To use it 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `api_key` | str | `$DASHSCOPE_API_KEY` | DashScope API key for authentication |
-| `region` | str | `"cn-beijing"` | Region used to select the gateway. Set this field for a different region. |
+| `region` | str | `None` | Gateway region. If unset, the SDK resolves it. |
 | `workspace` | str | `None` | Selects the workspace's gateway in `region` when `base_url` is unset. |
 | `base_url` | str | `None` | Custom HTTP API root, including the native API path (usually `/api/v1`). Overrides the gateway URL. |
-| `request_timeout` | float | `60.0` | HTTP request timeout in seconds |
+| `timeout` | float | `60.0` | Positive HTTP request timeout in seconds. |
+| `max_retries` | int | `0` | Maximum SDK retries per request. Must be non-negative. |
 
 #### DashScopeChatModelSetup Parameters
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `model` | str | `"qwen-plus"` | Name of the chat model to use. See [Structured Output](#dashscope-structured-output) for native `output_schema` support. |
-| `api_type` | str | `"text"` | Selects the text or multimodal chat API. Use `auto` to select by model name. See [Interface Selection](#interface-selection). |
-| `task` | str | `None` | Omit for chat and media understanding. Set `asr` for speech recognition or `image_generation` for image generation and editing. Both select the multimodal API. |
-| `temperature` | float | `0.7` | Sampling temperature (0.0 to 2.0) |
+| `api_type` | str | `"auto"` | Selects the text or multimodal API. See [Interface Selection](#interface-selection). |
+| `task` | str | `None` | Omit for chat and media understanding. Set `asr` for speech recognition or `image_generation` for image generation and editing. Both require an explicit `model` and select the multimodal API. |
+| `temperature` | float | `None` | Sampling temperature in `[0, 2)`. Defaults to the model’s setting. |
 | `extract_reasoning` | bool | `False` | Extract reasoning content from response |
-| `additional_kwargs` | dict | `{}` | Additional model parameters passed to DashScope, such as `top_p`. |
+| `additional_kwargs` | dict | `{}` | Additional model parameters such as `top_p`. Entries override matching model fields before validation. |
 
 #### Usage Example
 
@@ -132,7 +133,7 @@ class MyAgent(Agent):
         return ResourceDescriptor(
             clazz=ResourceName.ChatModel.DASHSCOPE_CONNECTION,
             api_key="your-api-key-here",  # Or set DASHSCOPE_API_KEY env var
-            request_timeout=60.0
+            timeout=60.0
         )
 
     @chat_model_setup
@@ -156,14 +157,12 @@ Adding media to a message does not automatically select the multimodal interface
 
 | Operation | Configuration |
 |---|---|
-| Chat with text, [images](#image-input), or [video](#video-input) | Leave `task` unset. Select `api_type="text"` or `"multimodal"` as required by the model, or use `"auto"` for model-name routing. |
+| Chat with text, [images](#image-input), or [video](#video-input) | Leave `task` unset. [Automatic routing](#automatic-routing) selects the interface by model name unless you specify `text` or `multimodal`. |
 | [Speech recognition](#audio-input-speech-recognition) | Set `task="asr"` and a compatible model such as `qwen-audio-3.1-asr-flash`; `api_type` can be omitted. |
 | [Image generation and editing](#synchronous-image-generation-and-editing) | Set `task="image_generation"` and a compatible model such as `qwen-image-3.0`; `api_type` can be omitted. |
 
-Chat defaults to `api_type="text"` and `model="qwen-plus"`. Image and video
-inputs require the multimodal interface and a compatible model, such as
-`qwen3.7-plus`. Select `api_type="multimodal"` explicitly, or use `auto` when
-the model name matches the [multimodal routing rules](#automatic-routing).
+Image and video inputs require the multimodal interface and a compatible model,
+such as `qwen3.7-plus`.
 
 Setting `task="asr"` or `task="image_generation"` selects the multimodal API,
 even when `api_type` is set to `text` or `auto`.
@@ -316,12 +315,18 @@ The Amazon Bedrock chat integration currently has a Java implementation only. To
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `region` | String | `"us-east-1"` | AWS region for the Bedrock service |
-| `max_retries` | int | `5` | Maximum number of API retry attempts (retries on throttling, 429, 503) |
+| `region` | String | AWS SDK region provider chain | Non-blank AWS region. If omitted, configure a region through the SDK, for example with `AWS_REGION`. |
+| `retry_mode` | String | AWS SDK setting | [SDK retry mode](https://docs.aws.amazon.com/sdk-for-java/latest/developer-guide/retry-strategy.html) for this connection. Accepted values are `standard`, `adaptive`, and `legacy`. |
+| `max_retries` | int | AWS SDK setting | Maximum retries after the initial Converse attempt. Set `0` for one attempt. Setting a limit preserves the selected retry mode. |
 
 {{< /tab >}}
 
 {{< /tabs >}}
+
+The SDK handles retries within each Converse call. The built-in Chat action can
+retry the entire call separately through
+[`model.max-retries`]({{< ref "docs/operations/configuration#model-calls-tools-and-retries" >}}).
+Account for both settings when limiting attempts.
 
 #### BedrockChatModelSetup Parameters
 
@@ -331,13 +336,21 @@ The Amazon Bedrock chat integration currently has a Java implementation only. To
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `model` | String | Required | Bedrock model ID (e.g. `"us.anthropic.claude-sonnet-4-20250514-v1:0"`) |
-| `temperature` | double | `0.1` | Sampling temperature (0.0 to 1.0) |
-| `max_tokens` | int | None | Maximum number of tokens to generate |
+| `model` | String | Required | Non-blank Bedrock model or inference profile ID (e.g. `"us.anthropic.claude-sonnet-4-20250514-v1:0"`) |
+| `temperature` | double | Model default | Sampling temperature from 0.0 to 1.0 inclusive. Omit for models that do not support it. |
+| `max_tokens` | int | Model limit | Maximum number of tokens to generate, at least 1. |
 
 {{< /tab >}}
 
 {{< /tabs >}}
+
+The setup sends only the [inference parameters](https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_InferenceConfiguration.html)
+you supply. For example, you can set `max_tokens` and omit `temperature` for
+[Claude Opus 4.7](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-opus-4-7.html).
+An explicit `temperature` of `0` still sends a value. Per-call parameters override
+the setup for that call only. Pass `null` for `temperature` or `max_tokens` to
+omit a configured value for a single call. The setup includes `model` in the
+request parameters.
 
 #### Usage Example
 
@@ -417,9 +430,11 @@ Anthropic provides cloud-based chat models featuring the Claude family, known fo
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `api_key` | str | Required | Anthropic API key for authentication |
-| `max_retries` | int | `3` | Maximum number of API retry attempts |
-| `timeout` | float | `60.0` | API request timeout in seconds; `0` disables timeouts |
+| `api_key` | str | Required | Non-blank Anthropic API key |
+| `base_url` | str | SDK default | Optional non-blank endpoint for this connection, for example a proxy URL. |
+| `default_headers` | dict[str, str] | SDK defaults | HTTP headers sent with every request on this connection. |
+| `max_retries` | int | `3` | SDK retries after the first attempt. Set to `0` to disable SDK retries. |
+| `timeout` | float | `60.0` | Non-negative timeout in seconds. Set to `0` to disable timeouts. |
 
 {{< /tab >}}
 
@@ -427,13 +442,38 @@ Anthropic provides cloud-based chat models featuring the Claude family, known fo
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `api_key` | String | Required | Anthropic API key for authentication |
-| `timeout` | Duration / String / Number | None | API request timeout in [duration format]({{< ref "docs/operations/configuration#duration-values" >}}); `0` disables timeouts. Integers and unitless integer strings are interpreted as milliseconds. |
-| `max_retries` | int | `2` | Maximum number of API retry attempts |
+| `api_key` | String | Required | Non-blank Anthropic API key |
+| `base_url` | String | SDK default | Optional non-blank endpoint for this connection, for example a proxy URL. |
+| `default_headers` | Map&lt;String, String&gt; | SDK defaults | HTTP headers sent with every request on this connection. |
+| `timeout` | Duration / String / Number | SDK default | Request timeout in [duration format]({{< ref "docs/operations/configuration#duration-values" >}}). Unitless integers are milliseconds. Use `0` to disable timeouts. |
+| `max_retries` | int | `2` | SDK retries after the first attempt. Set to `0` to disable SDK retries. |
 
 {{< /tab >}}
 
 {{< /tabs >}}
+
+Use `default_headers` on the connection for gateway routing or to override the SDK's
+`anthropic-version` header. The Java SDK 3.24.0 and the minimum supported Python SDK 2.0.0
+default to `2026-10-21`. Omit the version header to follow the SDK default.
+
+For example, to route requests through a gateway that requires an older API version, add
+these fields to the connection in YAML. Quote the version so YAML treats it as a string.
+
+```yaml
+default_headers:
+  X-Gateway-Tenant: team-a
+  anthropic-version: "2023-06-01"
+```
+
+Header names are case-insensitive and must be unique. Values must be strings without line breaks.
+Use `additional_kwargs` on the setup for request body fields.
+
+`max_retries` must be a non-negative integer. For example, `1` allows up to two HTTP attempts for a retryable error.
+Omitting it keeps the SDK default in Java (currently two retries) and the connector default in Python (three).
+The built-in Chat action can retry the entire call independently through
+[`model.max-retries`]({{< ref "docs/operations/configuration#model-calls-tools-and-retries" >}}).
+
+Java accepts timeouts up to `2147483647 ms` and rounds a positive fractional millisecond up to the next millisecond.
 
 #### AnthropicChatModelSetup Parameters
 
@@ -443,10 +483,13 @@ Anthropic provides cloud-based chat models featuring the Claude family, known fo
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `model` | str | `"claude-sonnet-4-6"` | Name of the chat model to use |
-| `max_tokens` | int | `1024` | Maximum number of tokens to generate |
-| `temperature` | float | `0.1` | Sampling temperature (0.0 to 1.0) (not sent on Claude 4.7 and later, which reject a non-default sampling parameter) |
-| `json_prefill` | bool | `False` | Prefill assistant response with "{" to enforce JSON output (applies only on models that accept assistant-message prefilling; disabled when tools are used, or when the request carries an `output_config`) |
+| `connection` | str | Required | Name of the Anthropic connection resource |
+| `model` | str | `"claude-sonnet-4-6"` | Non-blank model name. Omit or set to null to use the default. |
+| `max_tokens` | int | `1024` | Maximum output tokens. Use a positive 64-bit integer. |
+| `effort` | str | Model default | [Reasoning effort](https://platform.claude.com/docs/en/build-with-claude/effort). Choose `low`, `medium`, `high`, `xhigh` or `max` where supported by the model. |
+| `stop_sequences` | list[str] | Omitted | Stop generating when the model emits one of these strings. |
+| `strict_tools` | bool | `False` | Set `strict` on each tool to enforce its input schema. |
+| `additional_kwargs` | dict | `{}` | Extra Messages API body fields, such as `thinking` or `cache_control`. |
 
 {{< /tab >}}
 
@@ -454,16 +497,39 @@ Anthropic provides cloud-based chat models featuring the Claude family, known fo
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `model` | String | `"claude-sonnet-4-6"` | Name of the chat model to use |
-| `max_tokens` | long | `1024` | Maximum number of tokens to generate |
-| `temperature` | double | `0.1` | Sampling temperature (0.0 to 1.0) (not sent on Claude 4.7 and later, which reject a non-default sampling parameter) |
-| `json_prefill` | boolean | `false` | Prefill assistant response with "{" to enforce JSON output (applies only on models that accept assistant-message prefilling; disabled when tools are used, or when the request carries an `output_config`) |
-| `strict_tools` | boolean | `false` | Enable strict mode for tool calling schemas |
-| `additional_kwargs` | Map<String, Object> | `{}` | Additional Anthropic API parameters (`temperature`, `top_k`, `top_p`, `stop_sequences`); none of the three sampling parameters is sent on Claude 4.7 and later. A `temperature` supplied here takes precedence over the top-level one, and an `output_config` supplied here takes precedence over one derived from an output schema |
+| `connection` | String | Required | Name of the Anthropic connection resource |
+| `model` | String | `"claude-sonnet-4-6"` | Non-blank model name. Omit or set to null to use the default. |
+| `max_tokens` | long | `1024` | Maximum output tokens. Use a positive 64-bit integer. |
+| `effort` | String | Model default | [Reasoning effort](https://platform.claude.com/docs/en/build-with-claude/effort). Choose `low`, `medium`, `high`, `xhigh` or `max` where supported by the model. |
+| `stop_sequences` | List&lt;String&gt; | Omitted | Stop generating when the model emits one of these strings. |
+| `strict_tools` | boolean | `false` | Set `strict` on each tool to enforce its input schema. |
+| `additional_kwargs` | Map&lt;String, Object&gt; | `{}` | Extra Messages API body fields, such as `thinking` or `cache_control`. |
 
 {{< /tab >}}
 
 {{< /tabs >}}
+
+**Combining options.** When you supply an output schema and `effort="high"`, the request carries
+both `output_config.effort` and the generated `output_config.format`. Supplying your own
+`output_config.format` prevents the framework from generating a format.
+A dedicated `effort` or `stop_sequences` value takes precedence over the same key in `additional_kwargs`.
+For effort, both take precedence over `additional_kwargs.output_config.effort`.
+
+When `strict_tools` is enabled, use [compatible tool schemas](https://platform.claude.com/docs/en/build-with-claude/structured-outputs#json-schema-limitations)
+with `additionalProperties: false` on each object. The connector preserves the tool's input schema.
+
+**Upgrading an existing descriptor**
+
+- Remove `temperature` and `json_prefill` from the setup. In Python, also remove any fourth positional
+  argument to `AnthropicChatModelSetup`. Use an [output schema]({{< ref "docs/development/calling-llms/structured-output" >}})
+  for structured responses. The connector no longer adds an opening brace to requests or responses.
+- Remove top-level `temperature`, `top_p` and `top_k` from calls. The
+  [2026-10-21 API](https://platform.claude.com/docs/en/api/migration-2026-10-21#sampling-parameters-are-removed)
+  rejects these fields. If the target endpoint and model support sampling, pass the fields
+  through `additional_kwargs`, for example `additional_kwargs={"temperature": 0.5}`.
+- Unknown initialization options now fail when the resource is created. Move any connection-level `model`
+  to the setup. Keep `model`, `max_tokens` and `strict_tools` at the top level. Extra body fields cannot
+  replace the messages, system prompt or tools assembled for the request.
 
 #### Usage Example
 
@@ -491,7 +557,8 @@ class MyAgent(Agent):
             connection="anthropic_connection",
             model="claude-sonnet-4-6",
             max_tokens=2048,
-            temperature=0.7
+            effort="high",
+            stop_sequences=["END"]
         )
 
     ...
@@ -515,7 +582,8 @@ public class MyAgent extends Agent {
         return ResourceDescriptor.Builder.newBuilder(ResourceName.ChatModel.ANTHROPIC_SETUP)
                 .addInitialArgument("connection", "anthropicConnection")
                 .addInitialArgument("model", "claude-sonnet-4-6")
-                .addInitialArgument("temperature", 0.7d)
+                .addInitialArgument("effort", "high")
+                .addInitialArgument("stop_sequences", List.of("END"))
                 .addInitialArgument("max_tokens", 2048)
                 .build();
     }
@@ -732,12 +800,20 @@ The Gemini integration currently has a Java implementation only. To use Gemini f
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `api_key` | String | Required unless `base_url` is set or `vertex_ai` is `true` | Gemini Developer API key |
-| `base_url` | String | None | Custom endpoint, such as a proxy that injects credentials |
-| `timeout` | int | None | API request timeout in milliseconds; `0` disables it. |
-| `vertex_ai` | boolean | `false` | Use the experimental Vertex AI backend; not yet verified end to end |
-| `project` | String | None | Vertex AI project id |
-| `location` | String | None | Vertex AI location |
+| `api_key` | String | None | Developer API only. Required unless a proxy at `base_url` supplies the key. |
+| `base_url` | String | SDK endpoint | Custom endpoint for the selected backend |
+| `timeout` | int | SDK default | Non-negative integer milliseconds. Use numeric `0` to disable the timeout. |
+| `max_retries` | int | SDK default (currently 5 total attempts) | Maximum SDK retries after the initial request (experimental). Accepts `0` through `2147483646`. Set `0` to disable SDK retries. |
+| `vertex_ai` | boolean | `false` | Select Vertex AI (experimental). This setting takes precedence over SDK backend environment variables. |
+| `project` | String | SDK default | Vertex AI project ID (experimental) |
+| `location` | String | SDK default | Vertex AI location (experimental) |
+
+Use `project` and `location` only with `vertex_ai=true`. Omit `api_key` for Vertex AI and configure Google Cloud credentials. String options must be non-blank when supplied.
+
+With the default Vertex AI endpoint, the SDK can resolve `project` and `location` from the environment.
+If you set both `vertex_ai=true` and `base_url`, you must supply `project` and `location` explicitly, even when the environment defines them.
+
+`max_retries` applies to each SDK call. The built-in Chat action can retry the entire call separately through [`model.max-retries`]({{< ref "docs/operations/configuration#model-calls-tools-and-retries" >}}).
 
 {{< /tab >}}
 
@@ -751,14 +827,19 @@ The Gemini integration currently has a Java implementation only. To use Gemini f
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `model` | String | `"gemini-3.1-pro-preview"` | Name of the chat model to use |
-| `temperature` | double | `0.1` | Sampling temperature (0.0 to 2.0) |
-| `max_output_tokens` | long | `1024` | Maximum number of tokens to generate |
-| `additional_kwargs` | Map<String, Object> | `{}` | Additional Gemini parameters (`top_k`, `top_p`, `stop_sequences`) |
+| `connection` | String | Required | Name of the Gemini connection resource |
+| `model` | String | `"gemini-3.1-pro-preview"` | Non-blank model name. Omitting it or passing `null` selects the default. |
+| `temperature` | double | Model default | Sampling temperature from 0.0 to 2.0. Omit it for models that do not support sampling controls. |
+| `max_output_tokens` | long | `1024` | Positive integer that fits in the SDK's signed 32-bit field. The model may impose a lower limit. |
+| `additional_kwargs` | Map<String, Object> | `{}` | Supports `top_k`, `top_p` and `stop_sequences`. Other keys are ignored. |
 
 {{< /tab >}}
 
 {{< /tabs >}}
+
+Per-call parameters override the setup for one request. A per-call `additional_kwargs` map replaces the whole map. A `null` override clears `temperature`, `max_output_tokens` or `additional_kwargs` for that call. Direct calls to the connection must supply a model.
+
+If you previously relied on a temperature of `0.1`, set it explicitly. Move any connection-level `model` to the setup. Both resources reject unknown initialization parameters. Omit `max_output_tokens` and `additional_kwargs` in the setup to use their defaults instead of passing `null`.
 
 #### Usage Example
 
@@ -779,7 +860,6 @@ public class MyAgent extends Agent {
         return ResourceDescriptor.Builder.newBuilder(ResourceName.ChatModel.GEMINI_SETUP)
                 .addInitialArgument("connection", "geminiConnection")
                 .addInitialArgument("model", "gemini-3.1-pro-preview")
-                .addInitialArgument("temperature", 0.1d)
                 .addInitialArgument("max_output_tokens", 1024)
                 .build();
     }
@@ -946,7 +1026,9 @@ public class MyAgent extends Agent {
 
 **Multimodal input.** The `ImageBlock`s of a user message are sent as the message's `images`, in block order, next to its text; Ollama's API does not interleave images with text. The images must be Base64 data, and the model must support vision. Images given by URL, other media, and media in system, assistant or tool messages raise `UnsupportedContentBlockException` (Java) or `UnsupportedContentBlockError` (Python) before the request is sent.
 
-**Nullable tool parameters (Java).** Ollama4j takes a single type name per tool parameter, so a parameter declared with `@ToolParam(nullable = true)`, whose schema type is `[<type>, "null"]`, is sent to the model with its non-null type only. The model is not told that it may pass `null`, although the framework still accepts `null` for that parameter when it validates the tool call arguments.
+**Nullable tool parameters (Java).** Ollama4j takes a single type name per tool parameter, so a parameter declared with `@ToolParam(nullable = true)`, whose schema type is `[<type>, "null"]`, is sent to the model with its non-null type only. The `null` in its `enum`, if it has one, is left out as well. The model is not told that it may pass `null`, although the framework still accepts `null` for that parameter when it validates the tool call arguments.
+
+**Tool parameter schemas (Java).** Ollama4j describes a tool parameter by a type name, a description and string `enum` values. The Java connection sends these and leaves out the other schema keywords. In particular, the element schema (`items`) of an array parameter is not sent, and neither is an `enum` that has a value which is neither a string nor `null`.
 
 #### Available Models
 

@@ -24,11 +24,11 @@ import pytest
 from flink_agents.api.resource import Resource, ResourceType
 from flink_agents.api.resource_context import ResourceContext
 from flink_agents.api.tools.tool import Tool
+from flink_agents.integrations.common.dashscope.tests.http_fixture import (
+    record_dashscope_requests as record_dashscope_requests,
+)
 from flink_agents.integrations.media_models.dashscope_media_model import (
     DashScopeMediaModelConnection,
-)
-from flink_agents.integrations.tests.dashscope_http import (
-    record_dashscope_requests as record_dashscope_requests,
 )
 
 

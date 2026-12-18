@@ -73,7 +73,7 @@ class _FakeJavaRunnerContext:
     def checkMailboxThread(self) -> None:
         pass
 
-    def getActiveScopePlanJson(self) -> None:
+    def getActiveScopeName(self) -> None:
         return None
 
     def __init__(self) -> None:

@@ -302,6 +302,11 @@ public class ElasticsearchVectorStore extends BaseVectorStore
         this.client.indices().delete(deleteIndexRequest);
     }
 
+    @Override
+    public @Nullable String getDefaultCollection() {
+        return index;
+    }
+
     /**
      * Returns default store-level arguments collected from the descriptor.
      *

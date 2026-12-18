@@ -55,6 +55,20 @@ def test_resolves_declared_values_and_defaults() -> None:
     assert explicit.get(Options.LABEL) is None
 
 
+def test_resource_arguments_keep_context_separate_from_options() -> None:
+    context = object()
+    arguments = {"host": "demo", "count": "3", "resource_context": context}
+    parsed = Options._parse_resource_arguments(arguments)
+    assert parsed["resource_context"] is context
+    assert parsed["count"] == 3
+    assert arguments == {"host": "demo", "count": "3", "resource_context": context}
+    assert "resource_context" not in Options._parse_resource_arguments({"host": "demo"})
+    with pytest.raises(ValidationError, match="resource_context"):
+        Options.from_arguments(arguments)
+    with pytest.raises(ValidationError, match="skills_sources"):
+        Options._parse_resource_arguments({**arguments, "skills_sources": []})
+
+
 @pytest.mark.parametrize("value", [None, False, 3.0, 1.5, "3.0", 0])
 def test_rejects_invalid_values_before_reading(value: object) -> None:
     with pytest.raises(ValidationError, match="count"):

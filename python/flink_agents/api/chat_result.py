@@ -19,26 +19,30 @@ from typing import Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, Field, StrictStr, field_validator
 
+from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.chat_message import (
     ChatMessage,
     ContentBlock,
     MessageRole,
     ToolCallBlock,
 )
+from flink_agents.api.stability import internal, stable
 
-TokenCount = Annotated[int, Field(strict=True, ge=0, le=2**63 - 1)]
+_TokenCount = Annotated[int, Field(strict=True, ge=0, le=2**63 - 1)]
 
 
+@stable(since=V1_0_0)
 class TokenUsage(BaseModel):
     """Per-call usage; None means unknown and zero is a measured value."""
 
     model_config = ConfigDict(extra="forbid", frozen=True, validate_default=True)
-    prompt_tokens: TokenCount | None = None
-    completion_tokens: TokenCount | None = None
-    prompt_token_details: dict[str, TokenCount] = Field(default_factory=dict)
-    completion_token_details: dict[str, TokenCount] = Field(default_factory=dict)
+    prompt_tokens: _TokenCount | None = None
+    completion_tokens: _TokenCount | None = None
+    prompt_token_details: dict[str, _TokenCount] = Field(default_factory=dict)
+    completion_token_details: dict[str, _TokenCount] = Field(default_factory=dict)
 
 
+@stable(since=V1_0_0)
 class ChatResult(BaseModel):
     """The result of a large language model (LLM) invocation.
 
@@ -56,6 +60,7 @@ class ChatResult(BaseModel):
 
     @field_validator("message")
     @classmethod
+    @internal
     def validate_message(cls, message: ChatMessage) -> ChatMessage:
         """Require an assistant message as the model output."""
         if message.role != MessageRole.ASSISTANT:

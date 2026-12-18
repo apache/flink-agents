@@ -1,15 +1,25 @@
-rerank_models:
+rerank_model_connections:
+  - name: shared_connection
+    clazz: dashscope
+    type: python
+    timeout: 12
+rerank_model_setups:
   - name: shared_ranker
     clazz: dashscope
     type: python
+    connection: shared_connection
     model: qwen3-rerank
-    request_timeout: 12
 
 agents:
   - name: rerank_agent
-    rerank_models:
+    rerank_model_connections:
+      - name: own_connection
+        clazz: dashscope
+        type: python
+        timeout: 12
+    rerank_model_setups:
       - name: own_ranker
         clazz: dashscope
         type: python
+        connection: own_connection
         model: qwen3-rerank
-        request_timeout: 12

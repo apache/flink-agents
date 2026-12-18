@@ -194,9 +194,14 @@ CLAZZ_ALIASES: Dict[ResourceType, Dict[str, Dict[str, str]]] = {
             "dashscope": ResourceName.MediaModel.DASHSCOPE_CONNECTION,
         },
     },
+    ResourceType.RERANK_MODEL_CONNECTION: {
+        "python": {
+            "dashscope": ResourceName.RerankModel.DASHSCOPE_CONNECTION,
+        },
+    },
     ResourceType.RERANK_MODEL: {
         "python": {
-            "dashscope": ResourceName.RerankModel.DASHSCOPE,
+            "dashscope": ResourceName.RerankModel.DASHSCOPE_SETUP,
         },
     },
 }

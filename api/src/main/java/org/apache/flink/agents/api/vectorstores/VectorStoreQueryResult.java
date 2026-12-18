@@ -18,6 +18,9 @@
 
 package org.apache.flink.agents.api.vectorstores;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Stable;
+
 import java.util.List;
 
 /**
@@ -26,6 +29,7 @@ import java.util.List;
  * <p>Wraps the list of {@link Document} instances returned by a {@link BaseVectorStore} query in a
  * simple value object.
  */
+@Stable(since = ApiVersions.V1_0_0)
 public class VectorStoreQueryResult {
     /** The documents matched by the query, ordered by relevance. */
     private final List<Document> documents;

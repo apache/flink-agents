@@ -129,9 +129,13 @@ public class OpenAIResponsesModelConnection extends BaseChatModelConnection {
         return new ChatResult(
                 result,
                 modelName,
-                response.id(),
+                response.idOrThrow(),
                 response.usage()
-                        .map(usage -> new TokenUsage(usage.inputTokens(), usage.outputTokens()))
+                        .map(
+                                usage ->
+                                        new TokenUsage(
+                                                usage.inputTokensOrThrow(),
+                                                usage.outputTokensOrThrow()))
                         .orElse(null),
                 response.incompleteDetails()
                         .flatMap(details -> details.reason())

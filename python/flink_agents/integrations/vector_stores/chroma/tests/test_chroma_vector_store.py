@@ -25,7 +25,11 @@ from unittest.mock import MagicMock
 import pytest
 from chromadb.errors import NotFoundError
 
-from flink_agents.api.embedding_models.embedding_model import EmbeddingResult
+from flink_agents.api.embedding_models.embedding_model import (
+    EmbeddingContent,
+    EmbeddingResult,
+    _text_embedding_input,
+)
 from flink_agents.api.resource_context import ResourceContext
 
 try:
@@ -66,12 +70,17 @@ class MockEmbeddingModel(BaseEmbeddingModelSetup):
         return {}
 
     def embed(
-        self, text: str, **kwargs: Any
+        self, content: EmbeddingContent, **kwargs: Any
     ) -> EmbeddingResult[list[float] | list[list[float]]]:
+        texts = _text_embedding_input(content, "mock")
+        if isinstance(texts, str):
+            return EmbeddingResult(self._vector(texts))
+        return EmbeddingResult([self._vector(text) for text in texts])
+
+    def _vector(self, text: str) -> list[float]:
         if "ChromaDB" in text:
-            return EmbeddingResult([0.2, 0.3, 0.4, 0.5, 0.6])
-        else:
-            return EmbeddingResult([0.1, 0.2, 0.3, 0.4, 0.5])
+            return [0.2, 0.3, 0.4, 0.5, 0.6]
+        return [0.1, 0.2, 0.3, 0.4, 0.5]
 
 
 def _populate_test_data(
@@ -187,6 +196,7 @@ def test_collection_management() -> None:
         resource_context=mock_ctx,
     )
 
+    assert vector_store.default_collection == "test_collection"
     vector_store.open()
 
     vector_store.create_collection_if_not_exists(
@@ -316,10 +326,8 @@ class _FixedVecEmbeddingModel(MockEmbeddingModel):
     without having to pass vectors manually.
     """
 
-    def embed(
-        self, text: str, **kwargs: Any
-    ) -> EmbeddingResult[list[float] | list[list[float]]]:
-        return EmbeddingResult([1.0, 0.0, 0.0, 0.0, 0.0])
+    def _vector(self, text: str) -> list[float]:
+        return [1.0, 0.0, 0.0, 0.0, 0.0]
 
 
 @pytest.fixture(scope="module")
@@ -474,16 +482,23 @@ def test_get_limits_and_explicit_ids(tmp_path) -> None:
 
 
 @pytest.mark.skipif(not chromadb_available, reason="ChromaDB is not available")
-def test_get_ids_preserves_filter_and_missing_id_behavior(
+def test_get_by_ids_ignores_filters_and_limit_and_skips_missing_ids(
     filter_store: ChromaVectorStore,
 ) -> None:
     vs = filter_store
     got = vs.get(
-        ids=["doc1", "doc2", "doc3", "missing"],
+        ids=["doc1", "doc3", "missing"],
         filters={"category": "a"},
         limit=1,
     )
-    assert {d.id for d in got} == {"doc1", "doc2"}
+    assert {d.id for d in got} == {"doc1", "doc3"}
+
+
+@pytest.mark.skipif(not chromadb_available, reason="ChromaDB is not available")
+def test_delete_by_id_ignores_filters() -> None:
+    vs = _filter_test_store("delete_by_id")
+    vs.delete(ids="doc3", filters={"category": "a"})
+    assert {doc.id for doc in vs.get()} == {"doc1", "doc2"}
 
 
 @pytest.mark.skipif(not chromadb_available, reason="ChromaDB is not available")

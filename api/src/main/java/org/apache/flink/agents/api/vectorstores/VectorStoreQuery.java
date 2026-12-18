@@ -18,6 +18,9 @@
 
 package org.apache.flink.agents.api.vectorstores;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Stable;
+
 import javax.annotation.Nullable;
 
 import java.util.HashMap;
@@ -31,6 +34,7 @@ import java.util.Map;
  * VectorStoreQueryMode}, an optional metadata {@code filters} map (see {@link BaseVectorStore} for
  * the unified filter DSL), and an optional map of store-specific arguments.
  */
+@Stable(since = ApiVersions.V1_0_0)
 public class VectorStoreQuery {
 
     /** How the query should be executed (semantic, keyword, or hybrid). */

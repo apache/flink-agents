@@ -35,6 +35,7 @@ import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 import static org.apache.flink.agents.resource.test.CrossLanguageTestPreparationUtils.pullModel;
 import static org.apache.flink.agents.resource.test.Mem0LongTermMemoryAgent.ES_LTM_STORE;
@@ -110,6 +111,11 @@ public class Mem0LongTermMemoryTest {
                 .getConfig()
                 .set(LongTermMemoryOptions.Mem0.EMBEDDING_MODEL_SETUP, "ollamaNomicEmbedText");
         agentsEnv.getConfig().set(LongTermMemoryOptions.Mem0.VECTOR_STORE, vectorStore);
+        agentsEnv
+                .getConfig()
+                .set(
+                        LongTermMemoryOptions.Mem0.COLLECTION,
+                        "flink_agents_mem0_" + UUID.randomUUID().toString().replace("-", ""));
 
         DataStream<Object> outputStream =
                 agentsEnv

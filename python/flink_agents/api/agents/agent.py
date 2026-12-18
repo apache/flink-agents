@@ -143,13 +143,31 @@ class Agent(ABC):
         Agent
             The modified Agent instance.
         """
+        self._add_action(name, trigger_conditions, func, config)
+        return self
+
+    def _add_action(
+        self,
+        name: str,
+        trigger_conditions: List[str],
+        func: Callable | Function,
+        config: Dict[str, Any] | None,
+    ) -> None:
+        """Add an action whose config is a mapping.
+
+        Unlike the keyword arguments of ``add_action``, the config keys may match
+        its parameter names.
+        """
         if name in self._actions:
             msg = f"Action {name} already defined"
             raise ValueError(msg)
         if not isinstance(func, Function):
             func = PythonFunction.from_callable(func)
-        self._actions[name] = (trigger_conditions, func, config if config else None)
-        return self
+        self._actions[name] = (
+            trigger_conditions,
+            func,
+            dict(config) if config else None,
+        )
 
     def add_resource(
         self,

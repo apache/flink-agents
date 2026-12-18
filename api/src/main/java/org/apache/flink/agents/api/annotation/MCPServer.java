@@ -24,35 +24,21 @@ import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 
 /**
- * Annotation to mark a method as an MCP server resource that should be managed by the agent plan.
+ * Declares an MCP server using a public static method with no arguments that returns a {@link
+ * org.apache.flink.agents.api.resource.ResourceDescriptor}.
  *
- * <p>Methods annotated with @MCPServer will be scanned during agent plan creation. The agent plan
- * will automatically:
- *
- * <ul>
- *   <li>Discover all tools exposed by the MCP server via {@code listTools()}
- *   <li>Discover all prompts exposed by the MCP server via {@code listPrompts()}
- *   <li>Register each tool and prompt as individual resources
- *   <li>Close the MCP server connection after discovery
- * </ul>
- *
- * <p>Example usage:
+ * <p>Building the agent plan reads the descriptor without contacting the server. At startup, the
+ * operator discovers the server's tools and prompts and registers each as a resource. Closing a
+ * tool or prompt leaves the shared server open. The operator closes the server when it stops.
  *
  * <pre>{@code
  * public class MyAgent extends Agent {
  *     @MCPServer
- *     public static MCPServer myMcpServer() {
- *         return MCPServer.builder("http://localhost:8000/mcp")
- *             .timeout(Duration.ofSeconds(30))
- *             .build();
- *     }
- *
- *     @ChatModelSetup
- *     public static ChatModel chatModel() {
- *         return new ChatModel.Builder()
- *             .prompt("greeting")  // MCP prompt from server
- *             .tools(List.of("calculator"))  // MCP tool from server
- *             .build();
+ *     public static ResourceDescriptor myMcpServer() {
+ *         return ResourceDescriptor.Builder.newBuilder(ResourceName.MCP_SERVER)
+ *                 .addInitialArgument("endpoint", "http://localhost:8000/mcp")
+ *                 .addInitialArgument("timeout", Duration.ofSeconds(30))
+ *                 .build();
  *     }
  * }
  * }</pre>

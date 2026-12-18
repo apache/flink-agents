@@ -18,6 +18,8 @@
 
 package org.apache.flink.agents.api.rerank;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
 import org.apache.flink.agents.api.chat.messages.DataContentBlock;
 import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceContext;
@@ -30,43 +32,29 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 
-/** A model that synchronously ranks documents against one query. */
-public abstract class BaseRerankModel extends Resource {
-    protected BaseRerankModel(ResourceDescriptor descriptor, ResourceContext resourceContext) {
+/**
+ * A rerank model connection that shares connection settings and an SDK client across setups.
+ *
+ * <p>Declared {@link BaseRerankModelSetup} instances reference a connection by resource name and
+ * resolve it on {@code open()}. The setup shares this connection's lifetime and must not be used
+ * after the connection closes.
+ */
+@Experimental(since = ApiVersions.V1_0_0)
+public abstract class BaseRerankModelConnection extends Resource {
+    protected BaseRerankModelConnection(
+            ResourceDescriptor descriptor, ResourceContext resourceContext) {
         super(descriptor, resourceContext);
     }
 
     @Override
     public ResourceType getResourceType() {
-        return ResourceType.RERANK_MODEL;
+        return ResourceType.RERANK_MODEL_CONNECTION;
     }
-
-    /** Rank documents using the configured model parameters and request timeout. */
-    public RerankResult rerank(DataContentBlock query, List<? extends DataContentBlock> documents) {
-        return rerank(query, documents, Map.of());
-    }
-
-    /** Rank documents with per-call model parameters and the configured request timeout. */
-    public RerankResult rerank(
-            DataContentBlock query,
-            List<? extends DataContentBlock> documents,
-            @Nullable Map<String, Object> modelParameters) {
-        return rerank(query, documents, modelParameters, null);
-    }
-
     /**
-     * Rank documents against the query.
-     *
-     * <p>Call model parameters override matching resource configuration. If an option is absent
-     * from both, the provider default applies.
-     *
-     * @param query query to rank the documents against
-     * @param documents candidates in request order, which determines the index in each hit
-     * @param modelParameters model parameters for this call, such as {@code top_n}, {@code
-     *     return_documents}, and {@code instruct}
-     * @param timeout HTTP timeout for this request, or null to use the configured request timeout
+     * Rank documents with the specified model, effective parameters and optional request timeout.
      */
     public abstract RerankResult rerank(
+            String model,
             DataContentBlock query,
             List<? extends DataContentBlock> documents,
             @Nullable Map<String, Object> modelParameters,

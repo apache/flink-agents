@@ -17,71 +17,102 @@
 #################################################################################
 """Rerank resources survive declaration and plan serialization."""
 
-from collections.abc import Mapping, Sequence
-from typing import Any
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
-from typing_extensions import override
 
 from flink_agents.api.agents.agent import Agent
-from flink_agents.api.decorators import rerank_model
-from flink_agents.api.rerank_models.rerank_model import (
-    BaseRerankModel,
-    RerankDocument,
-    RerankQuery,
-    RerankResult,
-)
-from flink_agents.api.resource import ResourceDescriptor, ResourceType
+from flink_agents.api.chat_message import TextBlock
+from flink_agents.api.decorators import rerank_model_connection, rerank_model_setup
+from flink_agents.api.resource import ResourceDescriptor, ResourceName, ResourceType
 from flink_agents.plan.agent_plan import AgentPlan
 from flink_agents.plan.configuration import AgentConfiguration
 from flink_agents.plan.resource_provider import PythonResourceProvider
-
-
-class _DummyRerankModel(BaseRerankModel):
-    """Minimal rerank model stub for AgentPlan registration tests."""
-
-    @override
-    def rerank(
-        self,
-        query: RerankQuery,
-        documents: Sequence[RerankDocument],
-        *,
-        top_n: int | None = None,
-        return_documents: bool | None = None,
-        model_parameters: Mapping[str, Any] | None = None,
-        timeout: float | None = None,
-    ) -> RerankResult:
-        return RerankResult(results=[])
+from flink_agents.runtime.resource_cache import ResourceCache
 
 
 class _RerankAgent(Agent):
-    def __init__(self, model: str) -> None:
-        super().__init__()
-        self._model = model
+    @rerank_model_connection
+    @staticmethod
+    def server() -> ResourceDescriptor:
+        return ResourceDescriptor(
+            clazz=ResourceName.RerankModel.DASHSCOPE_CONNECTION, api_key="sk-test"
+        )
 
-    @rerank_model
-    def ranker(self) -> ResourceDescriptor:
-        clazz = f"{_DummyRerankModel.__module__}.{_DummyRerankModel.__qualname__}"
-        return ResourceDescriptor(clazz=clazz, model=self._model)
+    @rerank_model_setup
+    @staticmethod
+    def ranker() -> ResourceDescriptor:
+        return ResourceDescriptor(
+            clazz=ResourceName.RerankModel.DASHSCOPE_SETUP,
+            connection="server",
+            model="qwen3-rerank",
+            top_n=1,
+        )
 
 
 @pytest.mark.parametrize("declaration", ["decorators", "programmatic"])
-def test_rerank_model_survives_plan_round_trip(declaration: str) -> None:
-    declared = _RerankAgent(model="test-rerank")
+def test_rerank_setups_share_one_connection_after_plan_round_trip(
+    declaration: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = Mock()
+    client.rerank.create.return_value = SimpleNamespace(
+        results=[], usage=None, request_id=None
+    )
+    factory = Mock(return_value=client)
+    monkeypatch.setattr(
+        "flink_agents.integrations.common.dashscope.utils.create_client",
+        factory,
+    )
     if declaration == "decorators":
-        agent = declared
+        agent = _RerankAgent()
     else:
         agent = Agent()
-        agent.add_resource("ranker", ResourceType.RERANK_MODEL, declared.ranker())
+        agent.add_resource(
+            "server", ResourceType.RERANK_MODEL_CONNECTION, _RerankAgent.server()
+        )
+        agent.add_resource("ranker", ResourceType.RERANK_MODEL, _RerankAgent.ranker())
+    agent.add_resource(
+        "second",
+        ResourceType.RERANK_MODEL,
+        ResourceDescriptor(
+            clazz=ResourceName.RerankModel.DASHSCOPE_SETUP,
+            connection="server",
+            model="qwen3-vl-rerank",
+            top_n=2,
+        ),
+    )
 
     plan = AgentPlan.from_agent(agent, AgentConfiguration())
-    restored = AgentPlan.model_validate_json(plan.model_dump_json())
+    restored = AgentPlan.model_validate_json(
+        plan.model_dump_json(serialize_as_any=True)
+    )
+    providers = restored.resource_providers
+    for kind, name in [
+        (ResourceType.RERANK_MODEL_CONNECTION, "server"),
+        (ResourceType.RERANK_MODEL, "ranker"),
+    ]:
+        provider = providers[kind][name]
+        assert isinstance(provider, PythonResourceProvider)
+        assert provider.descriptor == plan.resource_providers[kind][name].descriptor
+    factory.assert_not_called()
 
-    provider = restored.resource_providers[ResourceType.RERANK_MODEL]["ranker"]
-    assert isinstance(provider, PythonResourceProvider)
-    assert provider.type == ResourceType.RERANK_MODEL
-    assert provider.descriptor == plan.resource_providers[ResourceType.RERANK_MODEL][
-        "ranker"
-    ].descriptor
-    assert provider.descriptor.clazz is _DummyRerankModel
-    assert provider.descriptor.arguments == {"model": "test-rerank"}
+    cache = ResourceCache(providers, AgentConfiguration())
+    try:
+        first = cache.get_resource("ranker", ResourceType.RERANK_MODEL)
+        second = cache.get_resource("second", ResourceType.RERANK_MODEL)
+        factory.assert_called_once()
+        query = TextBlock(text="query")
+        documents = [TextBlock(text="a"), TextBlock(text="b")]
+        first.rerank(query, documents)
+        first.close()
+        client.close.assert_not_called()
+        second.rerank(query, documents)
+        factory.assert_called_once()
+        assert [
+            (call.kwargs["model"], call.kwargs["top_n"])
+            for call in client.rerank.create.call_args_list
+        ] == [("qwen3-rerank", 1), ("qwen3-vl-rerank", 2)]
+    finally:
+        cache.close()
+    client.close.assert_called_once_with()

@@ -22,6 +22,9 @@ import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Internal;
+import org.apache.flink.agents.api.annotation.Stable;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -37,6 +40,7 @@ import java.util.stream.Collectors;
  * <p>The call ID associates this result with a {@link ToolCallBlock}. Its content cannot contain
  * reasoning, tool calls, or nested tool results. Execution metrics remain in ToolResponse.
  */
+@Stable(since = ApiVersions.V1_0_0)
 public final class ToolResultBlock extends ContentBlock {
     private static final String TYPE_FIELD = "type";
     private static final String CALL_ID_FIELD = "call_id";
@@ -103,6 +107,7 @@ public final class ToolResultBlock extends ContentBlock {
     }
 
     @Override
+    @Internal
     public Map<String, Object> sanitize() {
         return Map.of(
                 TYPE_FIELD,

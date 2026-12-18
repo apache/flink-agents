@@ -20,14 +20,14 @@ from __future__ import annotations
 import sys
 import types
 import uuid
-from typing import TYPE_CHECKING, Any, ClassVar, Dict, List, Literal
+from typing import TYPE_CHECKING, Any, Dict, List, Literal
 
 from mem0.embeddings.base import EmbeddingBase
 from mem0.llms.base import BaseLlmConfig, LLMBase
 from mem0.utils.factory import EmbedderFactory, LlmFactory, VectorStoreFactory
 from mem0.vector_stores.base import VectorStoreBase
 from mem0.vector_stores.configs import VectorStoreConfig
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel
 
 from flink_agents.api.chat_message import ChatMessage, MessageRole
 from flink_agents.api.vector_stores.vector_store import (
@@ -194,18 +194,15 @@ class FlinkAgentsMem0VectorStore(VectorStoreBase):
     native dialect.
     """
 
-    # Collection name used when the wrapped vector store doesn't set
-    # ``collection`` either.
-    DEFAULT_COLLECTION: ClassVar[str] = "flink_agents_mem0_ltm"
-
     def __init__(
         self,
         vector_store: CollectionManageableVectorStore,
+        memory_collection: str,
         **_: Any,
     ) -> None:
-        """Pin the adapter to ``vector_store``'s collection."""
+        """Use the collection assigned to long-term memory."""
         self._vs = vector_store
-        self._col = vector_store.collection or self.DEFAULT_COLLECTION
+        self._col = memory_collection
         self._vs.create_collection_if_not_exists(self._col)
 
     def create_col(
@@ -366,29 +363,22 @@ class FlinkAgentsMem0VectorStore(VectorStoreBase):
 
 
 class FlinkAgentsProviderConfig(BaseModel):
-    """Provider-specific config for the ``flink_agents`` Mem0 provider.
-
-    Wraps the live :class:`CollectionManageableVectorStore` so Mem0's
-    internals can attribute-access ``.collection_name`` (derived, not
-    stored) and :meth:`VectorStoreFactory.create` can ``model_dump`` us
-    into kwargs for :class:`FlinkAgentsMem0VectorStore`.
-    """
-
-    model_config = ConfigDict(arbitrary_types_allowed=True)
+    """Pass the live store and the memory collection through Mem0's factory."""
 
     vector_store: Any
+    memory_collection: str
 
     @property
     def collection_name(self) -> str:
-        """Collection the Mem0 adapter will pin; derived from the store."""
-        return (
-            self.vector_store.collection
-            or FlinkAgentsMem0VectorStore.DEFAULT_COLLECTION
-        )
+        """Keep the LTM target when Mem0 overrides collection_name for telemetry."""
+        return self.memory_collection
 
     def model_dump(self, **_: Any) -> Dict[str, Any]:
-        """Return a kwargs dict preserving the live ``vector_store`` object."""
-        return {"vector_store": self.vector_store}
+        """Keep the live vector store intact when Mem0 builds its adapter."""
+        return {
+            "vector_store": self.vector_store,
+            "memory_collection": self.memory_collection,
+        }
 
 
 def _install_flink_agents_vector_store_provider() -> None:

@@ -35,8 +35,8 @@ under the License.
         <elasticsearch.version>8.19.0</elasticsearch.version>
         <milvus.version>2.6.18</milvus.version>
         <postgresql.version>42.7.7</postgresql.version>
-        <openai.version>4.8.0</openai.version>
-        <anthropic.version>2.12.0</anthropic.version>
+        <openai.version>5.7.0</openai.version>
+        <anthropic.version>3.24.0</anthropic.version>
         <aws.sdk.version>2.41.22</aws.sdk.version>
         <google.genai.version>1.56.0</google.genai.version>
         <opentelemetry.version>1.51.0</opentelemetry.version>

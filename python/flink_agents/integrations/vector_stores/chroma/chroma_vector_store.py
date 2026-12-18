@@ -211,6 +211,11 @@ class ChromaVectorStore(CollectionManageableVectorStore):
 
     @property
     @override
+    def default_collection(self) -> str:
+        return self.collection
+
+    @property
+    @override
     def store_kwargs(self) -> Dict[str, Any]:
         return {
             "collection": self.collection,
@@ -245,10 +250,13 @@ class ChromaVectorStore(CollectionManageableVectorStore):
     ) -> List[Document]:
         if isinstance(ids, list) and not ids:
             return []
+        if ids is not None:
+            filters = None
+            limit = None
         results = self.client.get_collection(collection_name or self.collection).get(
             ids=ids,
             where=self._resolve_where(filters, kwargs),
-            limit=None if ids is not None else limit,
+            limit=limit,
             offset=kwargs.get("offset"),
             where_document=kwargs.get("where_document"),
         )
@@ -272,6 +280,8 @@ class ChromaVectorStore(CollectionManageableVectorStore):
     ) -> None:
         if isinstance(ids, list) and not ids:
             return
+        if ids is not None:
+            filters = None
         where = self._resolve_where(filters, kwargs)
         where_document = kwargs.get("where_document")
         collection = self.client.get_collection(collection_name or self.collection)

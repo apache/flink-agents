@@ -18,6 +18,7 @@
 package org.apache.flink.agents.api.memory;
 
 import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
 import org.apache.flink.agents.api.annotation.Stable;
 import org.apache.flink.agents.api.configuration.ConfigOption;
 
@@ -25,7 +26,7 @@ import org.apache.flink.agents.api.configuration.ConfigOption;
 @Stable(since = ApiVersions.V1_0_0)
 public class LongTermMemoryOptions {
 
-    /** Configure all three options to enable Mem0-based long-term memory. */
+    /** Configure the three model and store references to enable Mem0-based long-term memory. */
     public static class Mem0 {
         public static final ConfigOption<String> CHAT_MODEL_SETUP =
                 ConfigOption.builder("long-term-memory.mem0.chat-model-setup", String.class)
@@ -41,6 +42,13 @@ public class LongTermMemoryOptions {
         public static final ConfigOption<String> VECTOR_STORE =
                 ConfigOption.builder("long-term-memory.mem0.vector-store", String.class)
                         .description("Name of the vector store used by Mem0 long-term memory.")
+                        .build();
+
+        @Experimental(since = ApiVersions.V1_0_0)
+        public static final ConfigOption<String> COLLECTION =
+                ConfigOption.builder("long-term-memory.mem0.collection", String.class)
+                        .defaultValue("flink_agents_mem0_ltm")
+                        .description("Name of the collection managed by Mem0 long-term memory.")
                         .build();
     }
 }

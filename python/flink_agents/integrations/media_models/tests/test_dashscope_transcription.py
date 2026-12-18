@@ -58,8 +58,8 @@ def model_factory(
     setup_factory: Callable[..., BaseTranscriptionModelSetup],
 ) -> Callable[..., BaseTranscriptionModelSetup]:
     def create(**overrides: Any) -> BaseTranscriptionModelSetup:
-        request_timeout = overrides.pop("request_timeout", 60.0)
-        connection = connection_factory(request_timeout=request_timeout)
+        timeout = overrides.pop("timeout", 60.0)
+        connection = connection_factory(timeout=timeout)
         return setup_factory(
             DashScopeTranscriptionModelSetup,
             connection=connection,
@@ -167,7 +167,7 @@ def test_fetch_downloads_transcription_without_dashscope_credentials(
     http_calls,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    model = model_factory(request_timeout=12)
+    model = model_factory(timeout=12)
     calls, responses = http_calls
     responses.append(
         httpx.Response(

@@ -71,6 +71,7 @@ def sdk_transport(monkeypatch):
             }
         )
         connections.append(connection)
+        connection.open()
         return connection, requests, clients
 
     yield create
@@ -490,15 +491,19 @@ def test_request_errors_remain_sdk_errors(sdk_transport, status):
     assert len(requests) == 1
 
 
-def test_client_lazy_reused_closed_and_reopened(sdk_transport):
+def test_client_reused_closed_and_reopened(sdk_transport):
     connection, _, clients = sdk_transport(predicate_response())
-    connection.close()
-    assert not clients
+    assert len(clients) == 1
     connection.decide(predicate_request(), model="gpt-6-luna")
     connection.decide(predicate_request(), model="gpt-6-luna")
     assert len(clients) == 1
     connection.close()
     assert clients[0].is_closed()
+    with pytest.raises(AttributeError, match="_client"):
+        connection.decide(predicate_request(), model="gpt-6-luna")
+    assert len(clients) == 1
+    connection.open()
+    assert len(clients) == 2
     connection.decide(predicate_request(), model="gpt-6-luna")
     assert len(clients) == 2
 
@@ -513,7 +518,7 @@ def test_client_lazy_reused_closed_and_reopened(sdk_transport):
             DEFAULT_MAX_RETRIES,
         ),
         (
-            {"timeout": 12.0, "max_retries": 0},
+            {"timeout": "12.0", "max_retries": "0"},
             {"connect": 12.0, "read": 12.0, "write": 12.0, "pool": 12.0},
             0,
         ),
@@ -539,12 +544,12 @@ def test_environment_key_and_zero_timeout(sdk_transport, monkeypatch):
 
 
 @pytest.mark.parametrize("model", ["", " ", None])
-def test_blank_model_is_rejected_before_sdk_or_network(sdk_transport, model):
+def test_blank_model_is_rejected_before_request(sdk_transport, model):
     connection, requests, clients = sdk_transport(predicate_response())
     with pytest.raises(ValueError, match="model name"):
         connection.decide(predicate_request(), model=model)
     assert not requests
-    assert not clients
+    assert len(clients) == 1
 
 
 def test_open_reuses_client_without_request(sdk_transport):
@@ -615,7 +620,7 @@ def test_absent_predicate_criteria_are_not_sent(sdk_transport, criteria):
         ScoreQuestion(criteria=["Low", "High"]),
     ],
 )
-def test_missing_instructions_fail_before_sdk_or_network(sdk_transport, question):
+def test_missing_instructions_fail_before_request(sdk_transport, question):
     connection, requests, clients = sdk_transport(predicate_response())
     with pytest.raises(ValueError, match="instructions"):
         connection.decide(
@@ -623,7 +628,7 @@ def test_missing_instructions_fail_before_sdk_or_network(sdk_transport, question
             model="gpt-6-luna",
         )
     assert not requests
-    assert not clients
+    assert len(clients) == 1
 
 
 @pytest.mark.parametrize(
@@ -694,7 +699,7 @@ def test_unsupported_criterion_counts_fail_before_network(sdk_transport, questio
             model="gpt-6-luna",
         )
     assert not requests
-    assert not clients
+    assert len(clients) == 1
 
 
 @pytest.mark.parametrize(("choice_count", "level_count"), [(2, 2), (255, 10)])
@@ -796,7 +801,7 @@ def test_question_count_limit_is_checked_before_network(sdk_transport, count):
         with pytest.raises(ValueError, match="at most 200 questions"):
             connection.decide(request, model="gpt-6-luna")
         assert not requests
-        assert not clients
+        assert len(clients) == 1
     else:
         result = connection.decide(request, model="gpt-6-luna")
         assert result.answers.keys() == request.questions.keys()
@@ -891,7 +896,7 @@ def test_null_input_fails_before_network(sdk_transport):
             model="gpt-6-luna",
         )
     assert not requests
-    assert not clients
+    assert len(clients) == 1
 
 
 def test_json_looking_string_content_is_preserved_verbatim(sdk_transport):
@@ -963,4 +968,4 @@ def test_request_params_cannot_replace_framework_request_fields(sdk_transport):
             request_params={"extra_body": {"model": "replacement"}},
         )
     assert not requests
-    assert not clients
+    assert len(clients) == 1

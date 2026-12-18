@@ -23,6 +23,7 @@ import org.apache.flink.agents.api.chat.messages.ChatResult;
 import org.apache.flink.agents.api.chat.messages.DataContentBlock;
 import org.apache.flink.agents.api.chat.messages.MessageRole;
 import org.apache.flink.agents.api.chat.model.BaseChatModelSetup;
+import org.apache.flink.agents.api.embedding.model.BaseEmbeddingModelSetup;
 import org.apache.flink.agents.api.prompt.Prompt;
 import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceContext;
@@ -33,10 +34,14 @@ import org.apache.flink.agents.api.tools.ToolMetadata;
 import org.apache.flink.agents.api.tools.ToolParameterInjection;
 import org.apache.flink.agents.api.tools.ToolParameters;
 import org.apache.flink.agents.api.tools.ToolResponse;
+import org.apache.flink.agents.api.vectorstores.BaseVectorStore;
 import org.apache.flink.agents.api.vectorstores.Document;
+import org.apache.flink.agents.plan.resource.python.PythonResourceWrapper;
 import org.apache.flink.agents.plan.tools.FunctionTool;
 import org.apache.flink.agents.runtime.skill.repository.ClasspathSkillMaterializer;
 import org.apache.flink.agents.runtime.skill.repository.SkillMaterializer;
+
+import javax.annotation.Nullable;
 
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
@@ -70,6 +75,9 @@ public class JavaResourceAdapter {
     }
 
     JavaResourceAdapter withResourceContext(ResourceContext resourceContext) {
+        if (resourceContext == null || resourceContext == this.resourceContext) {
+            return this;
+        }
         return new JavaResourceAdapter(resourceContext, userCodeClassLoader);
     }
 
@@ -104,6 +112,14 @@ public class JavaResourceAdapter {
      */
     public Resource getResource(String name, String typeValue) throws Exception {
         return resourceContext.getResource(name, ResourceType.fromValue(typeValue));
+    }
+
+    /** Reuse the store's bound model, unwrapping a Python model for its original interpreter. */
+    public @Nullable Object getVectorStoreEmbeddingModel(BaseVectorStore store) {
+        BaseEmbeddingModelSetup model = store.getEmbeddingModel();
+        return model instanceof PythonResourceWrapper
+                ? ((PythonResourceWrapper) model).getPythonResource()
+                : model;
     }
 
     /**
@@ -267,8 +283,12 @@ public class JavaResourceAdapter {
             Map<String, Object> arguments)
             throws Exception {
         Method method = resolveMethod(className, methodName, parameterTypes);
-        ToolResponse response = functionTool(method, List.of()).call(new ToolParameters(arguments));
-        return toolResponseToMap(response);
+        return invokeToolInstance(functionTool(method, List.of()), arguments);
+    }
+
+    /** Invoke an already resolved tool in its original scope without another resource lookup. */
+    public Map<String, Object> invokeToolInstance(Tool tool, Map<String, Object> arguments) {
+        return toolResponseToMap(tool.call(new ToolParameters(arguments)));
     }
 
     /**
@@ -347,8 +367,8 @@ public class JavaResourceAdapter {
                                 name, ToolParameterInjection.fromSensoryMemory(name));
                     }
                     try {
-                        return new FunctionTool(
-                                null,
+                        return FunctionTool.forResource(
+                                method.getName(),
                                 new org.apache.flink.agents.plan.JavaFunction(
                                         method.getDeclaringClass(),
                                         method.getName(),

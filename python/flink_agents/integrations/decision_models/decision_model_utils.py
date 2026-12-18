@@ -20,7 +20,7 @@
 from collections.abc import Collection, Mapping
 from typing import Any
 
-from pydantic import JsonValue
+from pydantic import JsonValue, ValidationError
 
 from flink_agents.api.decision_models import (
     ChoiceAnswer,
@@ -36,6 +36,33 @@ from flink_agents.api.decision_models import (
     TokenUsage,
 )
 from flink_agents.api.decision_models.decision_model import _validate_request_params
+
+
+def validate_connection_arguments(arguments: Mapping[str, Any]) -> None:
+    """Check decision client strings before ResourceConfiguration converts them."""
+    for key in ("api_key", "base_url"):
+        value = arguments.get(key)
+        if value is None:
+            continue
+        if not isinstance(value, str):
+            msg = "Expected a string."
+        elif key == "base_url" and not value.strip():
+            msg = "Expected a non-blank string."
+        else:
+            continue
+        # A plain ValueError in a before-model validator includes the entire
+        # connection dictionary, including credentials, in the validation error.
+        raise ValidationError.from_exception_data(
+            title="Decision connection",
+            line_errors=[
+                {
+                    "type": "value_error",
+                    "loc": (key,),
+                    "input": "<redacted>",
+                    "ctx": {"error": ValueError(msg)},
+                }
+            ],
+        )
 
 
 def prepare_request_params(

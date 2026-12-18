@@ -21,6 +21,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.Event;
 import org.apache.flink.agents.api.InputEvent;
 import org.apache.flink.agents.api.agents.AgentExecutionOptions;
+import org.apache.flink.agents.api.resource.Resource;
+import org.apache.flink.agents.api.resource.ResourceContext;
+import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.plan.AgentPlan;
 import org.apache.flink.agents.plan.PythonFunction;
 import org.apache.flink.agents.runtime.python.context.PythonRunnerContextImpl;
@@ -47,6 +50,7 @@ import static org.apache.flink.agents.runtime.python.utils.PythonInterpreterTest
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.same;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doThrow;
@@ -68,6 +72,9 @@ class PythonActionExecutorTest {
             "flink_runner_context.create_flink_runner_context";
     private static final String CLOSE_FLINK_RUNNER_CONTEXT =
             "flink_runner_context.close_flink_runner_context";
+    private static final String INITIALIZE_RESOURCE_SCOPE =
+            "flink_runner_context.initialize_resource_scope";
+    private static final String EAGER_MATERIALIZE = "flink_runner_context.eager_materialize";
     private static final String CONVERT_JSON_TO_PYTHON_EVENT =
             "python_java_utils.convert_json_to_python_event";
     private static final String CALL_PYTHON_AWAITABLE = "function.call_python_awaitable";
@@ -490,6 +497,68 @@ class PythonActionExecutorTest {
         interpreterOrder.verify(interpreter).exec("del " + pythonAwaitableRef);
         verify(returnedValue).close();
         verify(pythonAwaitable).close();
+    }
+
+    @Test
+    void initializeResourceScopeBindsChildContextAndEagerMaterializePassesScopeName()
+            throws Exception {
+        PythonInterpreter interpreter = mockInterpreter();
+        PythonRunnerContextImpl runnerContext = mock(PythonRunnerContextImpl.class);
+        ResourceContext rootContext = mock(ResourceContext.class);
+        ResourceContext childContext = mock(ResourceContext.class);
+        Resource rootResource = mock(Resource.class);
+        Resource childResource = mock(Resource.class);
+        when(rootContext.getResource("conn", ResourceType.EMBEDDING_MODEL_CONNECTION))
+                .thenReturn(rootResource);
+        when(childContext.getResource("conn", ResourceType.EMBEDDING_MODEL_CONNECTION))
+                .thenReturn(childResource);
+
+        JavaResourceAdapter rootAdapter =
+                new JavaResourceAdapter(
+                        rootContext, Thread.currentThread().getContextClassLoader());
+        PyObject pythonRunnerContext = mock(PyObject.class);
+        PythonActionExecutor executor =
+                new PythonActionExecutor(
+                        newInterpreterManager(interpreter),
+                        new AgentPlan(new HashMap<>(), new HashMap<>()),
+                        rootAdapter,
+                        runnerContext,
+                        "job-1");
+        setField(executor, "pythonRunnerContext", pythonRunnerContext);
+
+        ArgumentCaptor<JavaResourceAdapter> scopeAdapterCaptor =
+                ArgumentCaptor.forClass(JavaResourceAdapter.class);
+        executor.initializeResourceScope("child#1", "child-plan-json", childContext);
+        verify(interpreter)
+                .invoke(
+                        eq(INITIALIZE_RESOURCE_SCOPE),
+                        same(pythonRunnerContext),
+                        eq("child#1"),
+                        eq("child-plan-json"),
+                        scopeAdapterCaptor.capture());
+
+        JavaResourceAdapter capturedAdapter = scopeAdapterCaptor.getValue();
+        assertThat(capturedAdapter).isNotSameAs(rootAdapter);
+        assertThat(
+                        capturedAdapter.getResource(
+                                "conn", ResourceType.EMBEDDING_MODEL_CONNECTION.getValue()))
+                .isSameAs(childResource);
+
+        executor.eagerMaterialize(ResourceType.AGENT, "child#1");
+        verify(interpreter)
+                .invoke(
+                        EAGER_MATERIALIZE,
+                        pythonRunnerContext,
+                        ResourceType.AGENT.getValue(),
+                        "child#1");
+
+        executor.eagerMaterialize(ResourceType.CHAT_MODEL, null);
+        verify(interpreter)
+                .invoke(
+                        EAGER_MATERIALIZE,
+                        pythonRunnerContext,
+                        ResourceType.CHAT_MODEL.getValue(),
+                        null);
     }
 
     private static PythonActionExecutor newExecutor(PythonInterpreter interpreter)

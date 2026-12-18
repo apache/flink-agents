@@ -44,10 +44,9 @@ class FunctionToolSetPythonAdapterTest {
             new ToolMetadata("notify", "Send a notification.", "{\"properties\":{}}");
 
     @Test
-    void replacesPlaceholderMetadataForPythonFunction() {
-        ToolMetadata placeholder = new ToolMetadata("notify", "", "{}");
+    void resolvesPythonMetadataOnceAndKeepsRegisteredName() {
         PythonFunction pf = new PythonFunction("pkg.mod", "notify");
-        FunctionTool tool = new FunctionTool(placeholder, pf);
+        FunctionTool tool = FunctionTool.forResource("send_alert", pf, Map.of());
 
         PythonResourceAdapter adapter = Mockito.mock(PythonResourceAdapter.class);
         when(adapter.getPythonToolMetadata(eq("pkg.mod"), eq("notify"), anyList()))
@@ -60,8 +59,9 @@ class FunctionToolSetPythonAdapterTest {
                                                 + "\"description\":\"recipient id\"}}}"));
 
         tool.setPythonResourceAdapter(adapter);
+        tool.setPythonResourceAdapter(adapter);
 
-        assertThat(tool.getMetadata().getName()).isEqualTo("notify");
+        assertThat(tool.getMetadata().getName()).isEqualTo("send_alert");
         assertThat(tool.getMetadata().getDescription()).isEqualTo("Send a notification.");
         assertThat(tool.getMetadata().getInputSchema()).contains("recipient id");
         verify(adapter, times(1)).getPythonToolMetadata(eq("pkg.mod"), eq("notify"), anyList());
@@ -69,11 +69,10 @@ class FunctionToolSetPythonAdapterTest {
 
     @Test
     void mergesPythonCallableInjectedArgsFromAdapter() {
-        ToolMetadata placeholder = new ToolMetadata("notify", "", "{}");
         PythonFunction pf = new PythonFunction("pkg.mod", "notify");
         FunctionTool tool =
-                new FunctionTool(
-                        placeholder,
+                FunctionTool.forResource(
+                        "notify",
                         pf,
                         Map.of(
                                 "request_id",
@@ -106,7 +105,7 @@ class FunctionToolSetPythonAdapterTest {
                         FunctionToolSetPythonAdapterTest.class,
                         "stubMethod",
                         new Class<?>[] {int.class});
-        FunctionTool tool = new FunctionTool(original, jf);
+        FunctionTool tool = FunctionTool.fromSerialized(original, jf, Map.of());
         original = tool.getMetadata();
 
         PythonResourceAdapter adapter = Mockito.mock(PythonResourceAdapter.class);
@@ -121,7 +120,7 @@ class FunctionToolSetPythonAdapterTest {
     @Test
     void preservesExplicitPythonToolFailure() {
         PythonFunction function = new PythonFunction("pkg.mod", "notify");
-        FunctionTool tool = new FunctionTool(PYTHON_TOOL_METADATA, function);
+        FunctionTool tool = FunctionTool.fromSerialized(PYTHON_TOOL_METADATA, function, Map.of());
         PythonResourceAdapter adapter = pythonAdapter();
         when(adapter.invokePythonTool(eq("pkg.mod"), eq("notify"), eq(Map.of("id", "1"))))
                 .thenReturn(
@@ -144,7 +143,7 @@ class FunctionToolSetPythonAdapterTest {
     @Test
     void preservesExplicitPythonToolSuccess() {
         PythonFunction function = new PythonFunction("pkg.mod", "notify");
-        FunctionTool tool = new FunctionTool(PYTHON_TOOL_METADATA, function);
+        FunctionTool tool = FunctionTool.fromSerialized(PYTHON_TOOL_METADATA, function, Map.of());
         PythonResourceAdapter adapter = pythonAdapter();
         when(adapter.invokePythonTool(eq("pkg.mod"), eq("notify"), eq(Map.of("id", "1"))))
                 .thenReturn(
@@ -172,7 +171,7 @@ class FunctionToolSetPythonAdapterTest {
     @Test
     void unwrapsRawPythonToolResultEnvelope() {
         PythonFunction function = new PythonFunction("pkg.mod", "notify");
-        FunctionTool tool = new FunctionTool(PYTHON_TOOL_METADATA, function);
+        FunctionTool tool = FunctionTool.fromSerialized(PYTHON_TOOL_METADATA, function, Map.of());
         PythonResourceAdapter adapter = pythonAdapter();
         Map<String, Object> rawResult =
                 Map.of("__flink_agents_tool_result__", "response", "value", "raw");

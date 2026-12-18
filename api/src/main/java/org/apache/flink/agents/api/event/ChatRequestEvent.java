@@ -171,7 +171,7 @@ public class ChatRequestEvent extends Event {
      *
      * @return this event
      */
-    @Experimental(since = ApiVersions.V1_0_0)
+    @Experimental(inProgress = true)
     public ChatRequestEvent withContextManagement(@Nullable ContextManagementPolicy policy) {
         if (policy == null) {
             getAttributes().remove(CONTEXT_MANAGEMENT);
@@ -231,7 +231,7 @@ public class ChatRequestEvent extends Event {
      */
     @JsonIgnore
     @Nullable
-    @Experimental(since = ApiVersions.V1_0_0)
+    @Experimental(inProgress = true)
     public ContextManagementPolicy getContextManagement() {
         return (ContextManagementPolicy) getAttr(CONTEXT_MANAGEMENT);
     }

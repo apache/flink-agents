@@ -160,9 +160,4 @@ public class MCPTool extends Tool implements ToolExecutionMetadataProvider {
         return String.format(
                 "MCPTool{name='%s', server='%s'}", metadata.getName(), mcpServer.getEndpoint());
     }
-
-    @Override
-    public void close() throws Exception {
-        this.mcpServer.close();
-    }
 }

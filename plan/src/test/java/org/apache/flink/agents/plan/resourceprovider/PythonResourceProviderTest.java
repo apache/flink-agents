@@ -53,6 +53,7 @@ class PythonResourceProviderTest {
                 "EMBEDDING_MODEL",
                 "EMBEDDING_MODEL_CONNECTION",
                 "MEDIA_MODEL_CONNECTION",
+                "RERANK_MODEL_CONNECTION",
                 "RERANK_MODEL",
                 "VECTOR_STORE",
                 "MCP_SERVER"
@@ -61,18 +62,17 @@ class PythonResourceProviderTest {
         PythonResourceAdapter adapter = mock(PythonResourceAdapter.class);
         PyObject pythonResource = mock(PyObject.class);
         ResourceDescriptor descriptor =
-                new PythonResourceDescriptor(
-                        "example.module",
-                        "ExampleModel",
-                        type == ResourceType.CHAT_MODEL || type == ResourceType.EMBEDDING_MODEL
-                                ? Map.of("connection", "test")
-                                : Map.of());
+                new PythonResourceDescriptor("example.module", "ExampleModel", argumentsFor(type));
         PythonResourceProvider provider = new PythonResourceProvider("model", type, descriptor);
         provider.setPythonResourceAdapter(adapter);
         ResourceContext context = mock(ResourceContext.class);
         when(adapter.initPythonResource(anyString(), anyString(), anyMap(), any()))
                 .thenReturn(pythonResource);
 
+        if (type == ResourceType.RERANK_MODEL) {
+            when(adapter.invoke("python_java_utils.inspect_rerank_model", pythonResource))
+                    .thenReturn(Map.of("connection", "test", "model", "ranker"));
+        }
         Resource resource = provider.provide(context);
 
         verify(adapter).initPythonResource(anyString(), anyString(), anyMap(), eq(context));
@@ -81,6 +81,33 @@ class PythonResourceProviderTest {
         resource.close();
         verify(adapter).callMethod(pythonResource, "close", Map.of());
         verify(pythonResource).close();
+    }
+
+    private static Map<String, Object> argumentsFor(ResourceType type) {
+        switch (type) {
+            case CHAT_MODEL:
+            case EMBEDDING_MODEL:
+                return Map.of("connection", "test");
+            default:
+                return Map.of();
+        }
+    }
+
+    @Test
+    void unsupportedToolIdentifiesTheRegistrationAndMissingMapping() {
+        PythonResourceProvider provider =
+                new PythonResourceProvider(
+                        "lookup",
+                        ResourceType.TOOL,
+                        new PythonResourceDescriptor("example", "SearchTool", Map.of()));
+
+        Throwable failure = catchThrowable(() -> provider.provide(mock(ResourceContext.class)));
+
+        assertThat(failure)
+                .isInstanceOf(UnsupportedOperationException.class)
+                .hasMessageContaining("Cannot load Python tool 'lookup' in Java")
+                .hasMessageContaining("No built-in Java tool matches 'example.SearchTool'")
+                .hasMessageContaining("FunctionTool");
     }
 
     @Test

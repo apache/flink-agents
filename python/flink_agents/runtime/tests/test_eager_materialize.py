@@ -148,16 +148,16 @@ def test_scoped_materialization_uses_the_child_plan_and_its_own_cache() -> None:
     ctx, root_cache = _context(
         {ResourceType.CHAT_MODEL: {"root": _python_provider("root")}}
     )
-    child_plan_json = '{"agent_name": "child"}'
+    child_scope = "child#1"
     child_cache = _StubResourceCache()
     child_plan = _StubAgentPlan(
         {ResourceType.CHAT_MODEL: {"child_model": _python_provider("child_model")}}
     )
     ctx._FlinkRunnerContext__scoped_resource_caches = {
-        child_plan_json: (child_plan, child_cache)
+        child_scope: (child_plan, child_cache)
     }
 
-    materialized = ctx.eager_materialize(ResourceType.CHAT_MODEL.value, child_plan_json)
+    materialized = ctx.eager_materialize(ResourceType.CHAT_MODEL.value, child_scope)
 
     assert materialized == {"child_model": "resource:child_model"}
     assert child_cache.resolved == [("child_model", ResourceType.CHAT_MODEL)]
@@ -168,7 +168,7 @@ def test_scoped_materialization_uses_the_child_plan_and_its_own_cache() -> None:
 def test_scoped_materialization_leaves_java_owned_child_resources() -> None:
     """Only the child scope's Python-owned resources are built in Python."""
     ctx, _ = _context({})
-    child_plan_json = '{"agent_name": "child"}'
+    child_scope = "child#1"
     child_cache = _StubResourceCache()
     child_plan = _StubAgentPlan(
         {
@@ -179,10 +179,10 @@ def test_scoped_materialization_leaves_java_owned_child_resources() -> None:
         }
     )
     ctx._FlinkRunnerContext__scoped_resource_caches = {
-        child_plan_json: (child_plan, child_cache)
+        child_scope: (child_plan, child_cache)
     }
 
-    materialized = ctx.eager_materialize(ResourceType.CHAT_MODEL.value, child_plan_json)
+    materialized = ctx.eager_materialize(ResourceType.CHAT_MODEL.value, child_scope)
 
     assert materialized == {"python": "resource:python"}
     assert child_cache.resolved == [("python", ResourceType.CHAT_MODEL)]
@@ -199,8 +199,8 @@ def test_close_closes_the_root_and_every_scoped_cache() -> None:
     scoped_a = _StubResourceCache()
     scoped_b = _StubResourceCache()
     ctx._FlinkRunnerContext__scoped_resource_caches = {
-        '{"agent_name": "a"}': (_StubAgentPlan({}), scoped_a),
-        '{"agent_name": "b"}': (_StubAgentPlan({}), scoped_b),
+        "a#1": (_StubAgentPlan({}), scoped_a),
+        "b#2": (_StubAgentPlan({}), scoped_b),
     }
 
     ctx.close()
@@ -215,14 +215,15 @@ def test_new_child_scopes_can_resolve_root_resources() -> None:
     """Lazy lookup and eager materialization share the root-backed child cache."""
     ctx, root_cache = _context({})
     ctx._FlinkRunnerContext__scoped_resource_caches = {}
-    ctx._FlinkRunnerContext__j_resource_adapter = None
     ctx._j_runner_context = Mock()
 
-    for name in ("child", "nested_child"):
+    for idx, name in enumerate(("child", "nested_child"), start=1):
+        scope = f"{name}#{idx}"
         plan_json = AgentPlan(actions={}, agent_name=name).model_dump_json()
+        ctx.initialize_resource_scope(scope, plan_json, None)
         # Inherited resources must not be materialized or owned by the child.
-        assert ctx.eager_materialize(ResourceType.CHAT_MODEL.value, plan_json) == {}
-        ctx._j_runner_context.getActiveScopePlanJson.return_value = plan_json
+        assert ctx.eager_materialize(ResourceType.CHAT_MODEL.value, scope) == {}
+        ctx._j_runner_context.getActiveScopeName.return_value = scope
         cache = ctx._FlinkRunnerContext__active_resource_cache()
         assert isinstance(cache, ResourceCache)
         assert cache.get_config() is root_cache.get_config()
