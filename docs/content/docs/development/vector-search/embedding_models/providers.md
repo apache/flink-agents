@@ -123,9 +123,11 @@ Entries in `additional_kwargs` that match `model`, `api_type`, `text_type`,
 `dimension` or `instruct` override that parameter before validation. Other entries
 are not checked when the setup is created, so a misspelled name there is not reported.
 
-Keyword arguments to `embed()` apply to that call only. Overrides of `model`,
-`api_type`, `text_type`, `dimension` and `instruct` are checked by the same rules as
-when the setup is created; other keyword arguments are passed through unchecked.
+Keyword arguments to `embed()` apply to that call only. Each override of `model`,
+`api_type`, `text_type`, `dimension` or `instruct` must have the parameter's type
+and allowed values or range; combinations are not rechecked, and a `None` `model`
+is not replaced by the default. Other keyword arguments are passed through
+unchecked.
 When a call changes `api_type`,
 also pass a `model` for that API.
 

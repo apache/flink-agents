@@ -422,8 +422,13 @@ def test_connection_requires_valid_model_before_request(
     with pytest.raises(ValueError, match="non-empty 'model'"):
         connection.embed("first", api_type=api_type, **model_options)
     if model_options:
-        # The setup rejects a non-string model before the connection does.
-        with pytest.raises(ValueError, match="model"):
+        # The setup rejects a non-string model; the connection rejects the rest.
+        message = (
+            "model: expected str"
+            if model_options["model"] == 42
+            else "non-empty 'model'"
+        )
+        with pytest.raises(ValueError, match=message):
             setup.embed("first", **model_options)
     assert not requests
 

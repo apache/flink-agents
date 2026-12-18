@@ -484,9 +484,10 @@ class DashScopeEmbeddingModelSetup(BaseEmbeddingModelSetup):
     ) -> EmbeddingResult[list[float] | list[list[float]]]:
         """Embed content, checking per-call overrides of declared model parameters.
 
-        Overrides of ``model``, ``api_type``, ``text_type``, ``dimension`` and
-        ``instruct`` follow the same rules as at initialization; other
-        provider-specific parameters are passed through.
+        Each override of ``model``, ``api_type``, ``text_type``, ``dimension`` or
+        ``instruct`` must have the parameter's type and allowed values or range.
+        Combinations are not rechecked; other provider-specific parameters are
+        passed through.
 
         Raises:
             ValueError: If an override of a declared model parameter is invalid.
