@@ -73,6 +73,7 @@ import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
 
 /** Tests for {@link BedrockChatModelConnection}. */
 class BedrockChatModelConnectionTest {
@@ -114,6 +115,34 @@ class BedrockChatModelConnectionTest {
                         () -> new BedrockChatModelConnection(descriptor(Map.of(key, value)), NOOP))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining(key);
+    }
+
+    @Test
+    void validationErrorsNeverEchoValuesOrCauses() {
+        String secret = "{{SECRET_2vn8r4xz}}";
+        for (Map.Entry<String, Object> invalid :
+                List.<Map.Entry<String, Object>>of(
+                        Map.entry("retry_mode", secret),
+                        Map.entry("max_retries", secret),
+                        Map.entry("region", List.of(secret)),
+                        Map.entry("retry_modee", secret))) {
+            Throwable error =
+                    catchThrowable(
+                            () ->
+                                    new BedrockChatModelConnection(
+                                            descriptor(
+                                                    Map.of(invalid.getKey(), invalid.getValue())),
+                                            NOOP));
+            assertThat(error)
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining(invalid.getKey())
+                    .hasMessageNotContaining(secret);
+            Throwable cause = error.getCause();
+            while (cause != null) {
+                assertThat(cause.getMessage()).doesNotContain(secret);
+                cause = cause.getCause();
+            }
+        }
     }
 
     /** Minimal tool carrying only metadata; never invoked in these tests. */

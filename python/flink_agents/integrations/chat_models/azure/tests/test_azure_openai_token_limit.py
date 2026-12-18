@@ -141,10 +141,11 @@ def test_max_tokens_rejected_at_construction() -> None:
 
 @pytest.mark.parametrize("limit", [0, -5])
 def test_non_positive_max_completion_tokens_rejected(limit: int) -> None:
-    with pytest.raises(ValidationError, match="max_completion_tokens"):
+    with pytest.raises(ValidationError, match="greater than 0") as error:
         AzureOpenAIChatModelSetup(
             connection="conn", model="my-deployment", max_completion_tokens=limit
         )
+    assert "max_completion_tokens" in str(error.value)
 
 
 def test_yaml_max_completion_tokens_reaches_request_body(tmp_path: Path) -> None:

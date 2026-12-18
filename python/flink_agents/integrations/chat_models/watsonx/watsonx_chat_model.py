@@ -28,7 +28,7 @@ import httpx
 from ibm_watsonx_ai import APIClient, Credentials
 from ibm_watsonx_ai.foundation_models import ModelInference
 from ibm_watsonx_ai.wml_client_error import ApiRequestFailure
-from pydantic import Field, PrivateAttr, ValidationError
+from pydantic import Field, PrivateAttr
 from typing_extensions import override
 
 from flink_agents.api.agents.types import (
@@ -242,15 +242,6 @@ class WatsonxConnectionConfiguration(ResourceConfiguration):
         description="Maximum retries after the first attempt. Zero disables transient retries.",
     )
 
-    @classmethod
-    def _invalid_option(cls, message: str, *, key: str) -> ValidationError:
-        # A model-level ValueError would include the full input, including
-        # credentials, when constructed through model_validate().
-        return ValidationError.from_exception_data(
-            cls.__name__,
-            [{"type": "value_error", "loc": (key,), "ctx": {"error": message}}],
-        )
-
     def __init__(self, arguments: Mapping[str, Any]) -> None:
         """Resolve each environment fallback before checking credentials and scope."""
         resolved = dict(arguments)
@@ -258,7 +249,7 @@ class WatsonxConnectionConfiguration(ResourceConfiguration):
             value = resolved.get(key)
             if value is not None and not isinstance(value, str):
                 msg = f"{key}: expected a string"
-                raise self._invalid_option(msg, key=key)
+                raise ValueError(msg)
             resolved[key] = _normalize(value) or _normalize(
                 os.environ.get(f"WATSONX_{key.upper()}")
             )
@@ -268,33 +259,33 @@ class WatsonxConnectionConfiguration(ResourceConfiguration):
                 "watsonx.ai url is not provided. Please pass it as an argument "
                 "or set the 'WATSONX_URL' environment variable."
             )
-            raise self._invalid_option(msg, key="url")
+            raise ValueError(msg)
         if not resolved["api_key"] and not resolved["token"]:
             msg = (
                 "watsonx.ai credentials are not provided. Please pass 'api_key' "
                 "or 'token' as an argument, or set the 'WATSONX_API_KEY' or "
                 "'WATSONX_TOKEN' environment variable."
             )
-            raise self._invalid_option(msg, key="api_key")
+            raise ValueError(msg)
         if resolved["api_key"] and resolved["token"]:
             msg = (
                 "watsonx.ai api_key and token cannot both be provided. Please configure "
                 "exactly one credential source."
             )
-            raise self._invalid_option(msg, key="api_key")
+            raise ValueError(msg)
         if not resolved["project_id"] and not resolved["space_id"]:
             msg = (
                 "watsonx.ai project or space is not provided. Please pass "
                 "'project_id' or 'space_id' as an argument, or set the "
                 "'WATSONX_PROJECT_ID' or 'WATSONX_SPACE_ID' environment variable."
             )
-            raise self._invalid_option(msg, key="project_id")
+            raise ValueError(msg)
         if resolved["project_id"] and resolved["space_id"]:
             msg = (
                 "watsonx.ai project and space cannot both be provided. Please configure "
                 "exactly one of 'project_id' or 'space_id'."
             )
-            raise self._invalid_option(msg, key="project_id")
+            raise ValueError(msg)
 
         super().__init__(resolved)
 

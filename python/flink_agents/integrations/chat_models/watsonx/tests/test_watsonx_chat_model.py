@@ -486,8 +486,8 @@ def test_environment_resolution_reaches_sdk(monkeypatch: pytest.MonkeyPatch) -> 
 
     with pytest.raises(ValidationError, match="api_key and token") as error:
         WatsonxChatModelConnection.model_validate({"api_key": "explicit-key"})
-    assert "explicit-key" not in error.value.json()
-    assert "env-token" not in error.value.json()
+    assert "explicit-key" not in str(error.value)
+    assert "env-token" not in str(error.value)
     with pytest.raises(ValueError, match="project and space"):
         WatsonxConnectionConfiguration.from_arguments(
             {"project_id": "explicit-project"}

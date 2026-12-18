@@ -80,7 +80,11 @@ class AllowedValues(Generic[T]):
         else:
             permitted = type(value) is type(self._values[0]) and value in self._values
         if not permitted:
-            msg = f"{key}: value is not in allowed values"
+            allowed = ", ".join(
+                str(choice.value if isinstance(choice, Enum) else choice)
+                for choice in self._values
+            )
+            msg = f"{key}: expected one of [{allowed}]"
             raise ValueError(msg)
 
 

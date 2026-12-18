@@ -20,7 +20,7 @@ from typing import Annotated, Any, ClassVar, Dict, Literal, Sequence, get_args
 from urllib.parse import urlsplit
 
 from dashscope.resources.embeddings import Embedding
-from pydantic import ConfigDict, Field, ValidationError
+from pydantic import Field
 
 from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.chat_message import (
@@ -57,7 +57,6 @@ from flink_agents.integrations.common.dashscope.configuration import (
     merge_model_options,
     model_kwargs,
     validate_connection_strings,
-    without_values,
 )
 from flink_agents.integrations.common.dashscope.utils import (
     DashScopeClientMixin,
@@ -181,10 +180,7 @@ class DashScopeEmbeddingConnectionConfiguration(ResourceConfiguration):
                 message does not contain the value.
         """
         validate_connection_strings(arguments)
-        try:
-            super().__init__(arguments)
-        except ValidationError as exc:
-            raise without_values(exc) from None
+        super().__init__(arguments)
 
 
 class DashScopeEmbeddingModelConnection(
@@ -393,10 +389,7 @@ class DashScopeEmbeddingSetupConfiguration(BaseEmbeddingModelSetupConfiguration)
         multimodal = merged.get("api_type") == "multimodal"
         if merged.get("model") is None:
             merged["model"] = DEFAULT_MULTIMODAL_MODEL if multimodal else DEFAULT_MODEL
-        try:
-            super().__init__(merged)
-        except ValidationError as exc:
-            raise without_values(exc) from None
+        super().__init__(merged)
         if multimodal and self.get(self.TEXT_TYPE) is not None:
             raise ValueError(_MULTIMODAL_TEXT_TYPE_ERROR)
 
@@ -430,9 +423,6 @@ class DashScopeEmbeddingModelSetup(BaseEmbeddingModelSetup):
         model, api_type, text_type, dimension, or instruct override the named
         parameters and are validated; other entries are not checked (default: empty).
     """
-
-    # Errors must not print additional_kwargs, which may contain an API key.
-    model_config = ConfigDict(hide_input_in_errors=True)
 
     _setup_configuration: ClassVar[type[DashScopeEmbeddingSetupConfiguration]] = (
         DashScopeEmbeddingSetupConfiguration

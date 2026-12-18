@@ -89,7 +89,10 @@ class Resource(BaseModel, ABC):
         resource name and the second argument is resource type.
     """
 
-    model_config = ConfigDict(arbitrary_types_allowed=True)
+    model_config = ConfigDict(
+        arbitrary_types_allowed=True,
+        hide_input_in_errors=True,
+    )
     resource_context: ResourceContext | None = Field(exclude=True, default=None)
 
     # The metric group bound to this resource, injected in RunnerContext#get_resource

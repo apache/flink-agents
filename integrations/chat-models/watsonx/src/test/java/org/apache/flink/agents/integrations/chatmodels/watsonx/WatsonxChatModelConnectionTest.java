@@ -73,6 +73,7 @@ import java.util.stream.Stream;
 import static java.util.Map.entry;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
 /**
@@ -334,6 +335,39 @@ class WatsonxChatModelConnectionTest {
         assertThatThrownBy(() -> new WatsonxChatModelConnection(desc, NOOP, NO_ENVIRONMENT))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining(option);
+    }
+
+    @Test
+    void validationErrorsNeverEchoValuesOrCauses() {
+        String secret = "{{SECRET_9wm2k7pd}}";
+        ResourceDescriptor base = descriptor("https://example.com", "test-key", "test-project");
+        for (Map.Entry<String, Object> invalid :
+                List.<Map.Entry<String, Object>>of(
+                        Map.entry("request_timeout", secret),
+                        Map.entry("max_retries", secret),
+                        Map.entry("max_retry", secret),
+                        Map.entry("api_version", List.of(secret)))) {
+            Map<String, Object> args = new HashMap<>(base.getInitialArguments());
+            args.put(invalid.getKey(), invalid.getValue());
+            Throwable error =
+                    catchThrowable(
+                            () ->
+                                    new WatsonxChatModelConnection(
+                                            new ResourceDescriptor(
+                                                    WatsonxChatModelConnection.class.getName(),
+                                                    args),
+                                            NOOP,
+                                            NO_ENVIRONMENT));
+            assertThat(error)
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining(invalid.getKey())
+                    .hasMessageNotContaining(secret);
+            Throwable cause = error.getCause();
+            while (cause != null) {
+                assertThat(cause.getMessage()).doesNotContain(secret);
+                cause = cause.getCause();
+            }
+        }
     }
 
     @Test
