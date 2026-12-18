@@ -256,8 +256,11 @@ public final class ResourceName {
                     "flink_agents.integrations.embedding_models.openai_embedding_model.OpenAIEmbeddingModelSetup";
 
             // DashScope
+            @Stable(since = ApiVersions.V1_0_0)
             public static final String DASHSCOPE_CONNECTION =
                     "flink_agents.integrations.embedding_models.dashscope_embedding_model.DashScopeEmbeddingModelConnection";
+
+            @Stable(since = ApiVersions.V1_0_0)
             public static final String DASHSCOPE_SETUP =
                     "flink_agents.integrations.embedding_models.dashscope_embedding_model.DashScopeEmbeddingModelSetup";
 

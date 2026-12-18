@@ -20,6 +20,8 @@
 from collections.abc import Mapping
 from typing import Any, ClassVar
 
+from pydantic import ValidationError
+
 from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.configuration import NumericRange
 from flink_agents.api.resource import Resource
@@ -55,14 +57,54 @@ BASE_URL_OPTION = ResourceOption(
 )
 
 
+# Messages of the shared ResourceConfiguration parsers that never contain the value.
+_VALUE_FREE_PARSER_MESSAGES = frozenset(
+    {
+        "Expected an integer or a decimal integer string",
+        "Expected true or false",
+        "Expected a number",
+    }
+)
+
+
+def without_values(exc: ValidationError) -> ValidationError:
+    """Describe the first error by parameter and rule only; a value may be a secret."""
+    error = exc.errors(include_input=False, include_url=False)[0]
+    text = str(error.get("ctx", {}).get("error", error["msg"]))
+    if error["loc"]:
+        key = str(error["loc"][0])
+        if error["type"] == "extra_forbidden":
+            text = f"Unknown resource parameter: {key}"
+        elif error["type"] == "missing":
+            text = f"{key}: required option is missing"
+        elif error["type"] != "value_error":
+            # Pydantic's own type messages name the expected type, not the input.
+            text = f"{key}: {error['msg']}"
+        elif text in _VALUE_FREE_PARSER_MESSAGES:
+            text = f"{key}: {text}"
+        elif not text.startswith(f"{key}:"):
+            # Other messages, such as int()'s, may quote the value.
+            text = f"{key}: invalid value"
+    # A model-level error (empty loc) carries a message that names no value.
+    return ValidationError.from_exception_data(
+        exc.title,
+        [{"type": "value_error", "loc": (), "input": None, "ctx": {"error": text}}],
+        hide_input=True,
+    )
+
+
 def validate_connection_strings(arguments: Mapping[str, Any]) -> None:
-    """Reject non-string credentials and gateway settings before option conversion."""
+    """Reject non-string connection settings and a blank base URL before conversion."""
     for option in (API_KEY_OPTION, REGION_OPTION, WORKSPACE_OPTION, BASE_URL_OPTION):
         key = option.get_key()
         value = arguments.get(key)
         if value is not None and not isinstance(value, str):
             msg = f"{key}: expected a string"
             raise ValueError(msg)
+    base_url = arguments.get(BASE_URL_OPTION.get_key())
+    if base_url is not None and not base_url.strip():
+        msg = "base_url must be a non-blank string."
+        raise ValueError(msg)
 
 
 @experimental(since=V1_0_0)
@@ -77,13 +119,9 @@ class DashScopeClientConfiguration(ResourceConfiguration):
     BASE_URL: ClassVar[ResourceOption[str]] = BASE_URL_OPTION
 
     def __init__(self, arguments: Mapping[str, Any]) -> None:
-        """Require a non-blank API root when the caller supplies one."""
+        """Validate credentials and gateway settings before conversion."""
         validate_connection_strings(arguments)
         super().__init__(arguments)
-        base_url = self.get(self.BASE_URL)
-        if base_url is not None and not base_url.strip():
-            msg = "base_url must be a non-blank string."
-            raise ValueError(msg)
 
 
 def merge_model_options(
