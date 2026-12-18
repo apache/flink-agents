@@ -99,7 +99,11 @@ class ResourceCache:
         """Set Java resource adapter for Java resource providers."""
         from flink_agents.runtime.java_resource_adapter import JavaResourceAdapterImpl
 
-        self._j_resource_adapter = JavaResourceAdapterImpl(j_resource_adapter)
+        self._j_resource_adapter = (
+            JavaResourceAdapterImpl(j_resource_adapter)
+            if j_resource_adapter is not None
+            else None
+        )
 
     def get_resource_providers(self, type: ResourceType) -> Dict[str, ResourceProvider]:
         """Return the providers declared for ``type``, keyed by resource name."""
@@ -155,8 +159,8 @@ class ResourceCache:
         return self._get_resource(name, type)
 
     def validate_tool_hooks(self) -> None:
-        """Check bound targets after local MCP tools have been discovered."""
-        self._tool_hook_resolver.validate_targets()
+        """Check tool bindings after local MCP tools have been discovered."""
+        self._tool_hook_resolver.validate_bindings()
 
     def _get_resource(self, name: str, type: ResourceType) -> Resource:
         """Get resource by name and type, creating it from its provider if not cached.

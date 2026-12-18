@@ -76,11 +76,11 @@ public class HookedTool extends Tool {
     protected ToolHookContext before(ToolParameters params) {
         String name = getName();
         ToolParameters arguments = pre.isEmpty() ? params : params.jsonCopy(name);
-        ToolHookContext ctx = new Context(ToolCallRequest.of(name, arguments), null, null);
+        Context ctx = new Context(ToolCallRequest.of(name, arguments), null);
         for (UnaryOperator<ToolHookContext> hook : pre) {
-            ctx = apply(hook, ctx);
-            if (ctx instanceof Context && ((Context) ctx).rejection != null) {
-                throw new CallRejectedException(((Context) ctx).rejection);
+            apply(hook, ctx);
+            if (ctx.rejection != null) {
+                throw new CallRejectedException(ctx.rejection);
             }
             if (ctx.getResult() != null) {
                 break;
@@ -89,11 +89,16 @@ public class HookedTool extends Tool {
         return ctx;
     }
 
-    protected ToolCallRequest snapshotForPostHooks(ToolHookContext ctx) {
-        return post.isEmpty() ? null : postHookRequest(ctx.getRequest());
+    /** Validate the effective arguments and retain a snapshot only for post-hooks. */
+    protected ToolCallRequest validateAndSnapshot(ToolCallRequest request) {
+        if (pre.isEmpty() && post.isEmpty()) {
+            return null;
+        }
+        ToolCallRequest snapshot = copyRequest(request);
+        return post.isEmpty() ? null : snapshot;
     }
 
-    public static ToolCallRequest postHookRequest(ToolCallRequest request) {
+    public static ToolCallRequest copyRequest(ToolCallRequest request) {
         String name = request.getToolName();
         return ToolCallRequest.of(name, request.getParameters().jsonCopy(name));
     }
@@ -101,17 +106,16 @@ public class HookedTool extends Tool {
     protected ToolResponse after(ToolCallRequest snapshot, ToolResponse result) {
         Objects.requireNonNull(result);
         for (UnaryOperator<ToolHookContext> hook : post) {
-            ToolHookContext ctx = new Context(postHookRequest(snapshot), result, null);
-            result = apply(hook, ctx).getResult();
+            ToolHookContext ctx = new Context(copyRequest(snapshot), result);
+            apply(hook, ctx);
+            result = ctx.getResult();
         }
         return result;
     }
 
-    private ToolHookContext apply(UnaryOperator<ToolHookContext> hook, ToolHookContext ctx) {
+    private void apply(UnaryOperator<ToolHookContext> hook, ToolHookContext ctx) {
         try {
-            ToolHookContext next = hook.apply(ctx);
-            validateOutput(ctx, next);
-            return next;
+            validateOutput(ctx, hook.apply(ctx));
         } catch (RuntimeException ex) {
             UncapturableException.rethrowIfPresent(ex);
             if (CancellationUtils.isCancellation(ex)) {
@@ -122,19 +126,15 @@ public class HookedTool extends Tool {
     }
 
     public static void validateOutput(ToolHookContext ctx, ToolHookContext next) {
-        if (next == null
-                || next.getRequest() == null
-                || !Objects.equals(ctx.getRequest().getToolName(), next.getRequest().getToolName())
-                || (ctx.getResult() != null
-                        && (next.getRequest() != ctx.getRequest() || next.getResult() == null))) {
-            throw new IllegalArgumentException("Invalid hook result");
+        if (next != ctx) {
+            throw new IllegalArgumentException("A tool hook must return the supplied context");
         }
     }
 
     @Override
     public ToolResponse call(ToolParameters params) {
         ToolHookContext ctx = before(params);
-        ToolCallRequest snapshot = snapshotForPostHooks(ctx);
+        ToolCallRequest snapshot = validateAndSnapshot(ctx.getRequest());
         ToolResponse result = ctx.getResult();
         if (result == null) {
             ToolParameters parameters = ctx.getRequest().getParameters();
@@ -144,18 +144,23 @@ public class HookedTool extends Tool {
     }
 
     public static final class Context implements ToolHookContext {
-        private final ToolCallRequest request;
-        private final ToolResponse result;
-        private final String rejection;
+        private ToolCallRequest request;
+        private ToolResponse result;
+        private String rejection;
 
         public String getRejection() {
             return rejection;
         }
 
-        public Context(ToolCallRequest request, ToolResponse result, String rejection) {
+        public Context(ToolCallRequest request, ToolResponse result) {
             this.request = request;
             this.result = result;
-            this.rejection = rejection;
+        }
+
+        private void checkNotRejected() {
+            if (rejection != null) {
+                throw new IllegalStateException("Tool call has already been rejected");
+            }
         }
 
         @Override
@@ -169,25 +174,31 @@ public class HookedTool extends Tool {
         }
 
         @Override
-        public ToolHookContext withArguments(ToolParameters arguments) {
+        public ToolHookContext replaceArguments(ToolParameters arguments) {
+            checkNotRejected();
             if (result != null) {
                 throw new IllegalArgumentException(
                         "Can only replace arguments before calling the tool");
             }
-            return new Context(ToolCallRequest.of(request.getToolName(), arguments), null, null);
+            request = ToolCallRequest.of(request.getToolName(), arguments);
+            return this;
         }
 
         @Override
-        public ToolHookContext withResult(ToolResponse next) {
-            return new Context(request, Objects.requireNonNull(next), null);
+        public ToolHookContext setResult(ToolResponse next) {
+            checkNotRejected();
+            result = Objects.requireNonNull(next);
+            return this;
         }
 
         @Override
-        public ToolHookContext reject(String reason) {
+        public ToolHookContext rejectToolCall(String reason) {
+            checkNotRejected();
             if (result != null) {
                 throw new IllegalStateException("Cannot reject a completed tool call");
             }
-            return new Context(request, null, Objects.requireNonNull(reason));
+            rejection = Objects.requireNonNull(reason);
+            return this;
         }
     }
 }

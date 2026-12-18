@@ -31,6 +31,8 @@ Flink Agents currently supports hooks before and after tool calls.
 
 Use `ToolHookContext` to access the tool request and result. Tools support
 two hook points, `ToolHookPoint.PRE_CALL` and `ToolHookPoint.POST_CALL`.
+Return the context you receive. Its update methods modify it in place and
+return the same context for chaining.
 
 For YAML registration and binding, see
 [Hook declarations]({{< ref "docs/development/create-agent/yaml#hook-declarations" >}}).
@@ -62,13 +64,16 @@ class SearchAgent(Agent):
     def prepare(ctx: ToolHookContext) -> ToolHookContext:
         query = ctx.request.kwargs["query"].strip()
         if not query:
-            return ctx.reject("Empty query")
-        return ctx.with_arguments(kwargs={"query": query})
+            return ctx.reject_tool_call("Empty query")
+        ctx.replace_arguments(
+            args=ctx.request.args, kwargs={**ctx.request.kwargs, "query": query}
+        )
+        return ctx
 
     @hook
     @staticmethod
     def format_result(ctx: ToolHookContext) -> ToolHookContext:
-        return ctx.with_result(ToolResponse.text(f"Result: {ctx.result.get_text()}"))
+        return ctx.set_result(ToolResponse.text(f"Result: {ctx.result.get_text()}"))
 
     @tool(pre_hooks=["prepare"], post_hooks=["format_result"])
     @staticmethod
@@ -102,14 +107,15 @@ public class SearchAgent extends Agent {
         ToolParameters args = ctx.getRequest().getParameters();
         String query = args.getParameter("query", String.class).strip();
         if (query.isEmpty()) {
-            return ctx.reject("Empty query");
+            return ctx.rejectToolCall("Empty query");
         }
-        return ctx.withArguments(new ToolParameters(Map.of("query", query)));
+        args.addParameter("query", query);
+        return ctx;
     }
 
     @Hook
     public static ToolHookContext formatResult(ToolHookContext ctx) {
-        return ctx.withResult(ToolResponse.text("Result: " + ctx.getResult().getText()));
+        return ctx.setResult(ToolResponse.text("Result: " + ctx.getResult().getText()));
     }
 
     @Tool(
@@ -186,11 +192,12 @@ agent.addHooks(ResourceType.TOOL, "search", ToolHookPoint.POST_CALL, List.of("fo
 
 - Hooks run in binding order within each stage, with inherited hooks first.
 - Tools with hooks require JSON-compatible arguments. Pre-hooks share a deep
-  copy of the arguments. A pre-hook can replace the arguments passed to
-  subsequent pre-hooks and the tool.
+  copy of the arguments. `replaceArguments()` (Java) and `replace_arguments()`
+  (Python) replace all arguments, including those injected before pre-hooks run.
 - Supplying a result in a pre-hook skips the remaining pre-hooks and the tool.
-  Post-hooks still run. Rejecting a call stops the chain, and the built-in
-  tool action reports the failure in `ToolResponseEvent`.
+  Post-hooks still run. A pre-hook can reject a call before setting a result.
+  Rejection is final and stops the chain. The built-in tool action reports
+  the failure in `ToolResponseEvent`.
 - Each post-hook receives an independent snapshot of the effective request
   and can only replace the result.
 - In Python, calling `tool.call()` directly returns a `ToolResponse` if a

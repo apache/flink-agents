@@ -82,7 +82,7 @@ class ToolHookRecoveryTest {
                         List.of(
                                 ctx -> {
                                     after.incrementAndGet();
-                                    return ctx.withResult(
+                                    return ctx.setResult(
                                             ToolResponse.text(ctx.getResult().getText() + "-post"));
                                 }));
         BaseChatModelSetup model = mock(BaseChatModelSetup.class);

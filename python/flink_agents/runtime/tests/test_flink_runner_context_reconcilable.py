@@ -713,7 +713,7 @@ def test_async_tool_replays_internal_result_and_reruns_hooks() -> None:
         if events.count("post") == 1:
             msg = "failure after durable completion"
             raise RuntimeError(msg)
-        return ctx.with_result(ToolResponse.text(ctx.result.get_text() + "-post"))
+        return ctx.set_result(ToolResponse.text(ctx.result.get_text() + "-post"))
 
     def attempt(store: _FakeJavaRunnerContext) -> str:
         ctx = _create_runner_context(store)

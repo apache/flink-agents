@@ -33,7 +33,7 @@ from flink_agents.api.metric_group import MetricGroup
 from flink_agents.api.tools.tool import Tool, ToolType
 from flink_agents.plan.actions.tool_result_utils import to_tool_response
 from flink_agents.plan.exceptions import raise_if_framework_fault_or_cancellation
-from flink_agents.plan.hooks import _ToolHookContext
+from flink_agents.plan.hooks import _ToolHookContext, _validate_hook_output
 
 _JSON_ARGUMENTS = TypeAdapter(
     dict[str, JsonValue],
@@ -82,9 +82,9 @@ class HookedTool(Tool):
         return self._delegate
 
     @staticmethod
-    def _apply(hook: Callable, context: ToolHookContext) -> ToolHookContext:
+    def _apply(hook: Callable, context: ToolHookContext) -> None:
         try:
-            return hook(context)
+            _validate_hook_output(context, hook(context))
         except HookExecutionError:
             raise
         except Exception as error:
@@ -99,17 +99,21 @@ class HookedTool(Tool):
             self._copy_request(request) if self._pre else request
         )
         for hook in self._pre:
-            context = self._apply(hook, context)
+            self._apply(hook, context)
             if context._rejection is not None:
                 raise CallRejectedError(context._rejection)
             if context.result is not None:
                 break
         return context
 
-    def _snapshot_for_post_hooks(
+    def _validate_and_snapshot(
         self, request: ToolCallRequest
     ) -> ToolCallRequest | None:
-        return self._copy_request(request) if self._post else None
+        """Validate effective arguments and keep a snapshot only for post-hooks."""
+        if not self._pre and not self._post:
+            return None
+        snapshot = self._copy_request(request)
+        return snapshot if self._post else None
 
     @staticmethod
     def _copy_request(request: ToolCallRequest) -> ToolCallRequest:
@@ -131,14 +135,15 @@ class HookedTool(Tool):
             return result
         result = to_tool_response(result)
         for hook in self._post:
-            context = _ToolHookContext(deepcopy(snapshot)).with_result(result)
-            result = self._apply(hook, context).result
+            context = _ToolHookContext(deepcopy(snapshot)).set_result(result)
+            self._apply(hook, context)
+            result = context.result
         return result
 
     @override
     def call(self, *args: Any, **kwargs: Any) -> Any:
         context = self._before(args, kwargs)
-        snapshot = self._snapshot_for_post_hooks(context.request)
+        snapshot = self._validate_and_snapshot(context.request)
         result = context.result
         if result is None:
             result = self._delegate.call(

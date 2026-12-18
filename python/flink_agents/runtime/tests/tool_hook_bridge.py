@@ -65,18 +65,17 @@ def prepare_python(ctx: ToolHookContext) -> ToolHookContext:
     kwargs = ctx.request.kwargs
     value = kwargs["value"]
     if value == "deny":
-        return ctx.reject("blocked")
+        ctx.reject_tool_call("blocked")
+        return ctx
     if value == "none":
-        return ctx.with_result(ToolResponse.text("null"))
+        return ctx.set_result(ToolResponse.text("null"))
     if value != "skip":
         kwargs["value"] = "updated"
         kwargs["options"]["label"] = "edited"
-        return (
-            ctx.with_result(ToolResponse.text("cached")) if value == "cached" else ctx
-        )
-    return ctx.with_arguments(
+        return ctx.set_result(ToolResponse.text("cached")) if value == "cached" else ctx
+    return ctx.replace_arguments(
         args=ctx.request.args, kwargs={"value": "updated"}
-    ).with_result(ToolResponse.text("cached"))
+    ).set_result(ToolResponse.text("cached"))
 
 
 def append_python(ctx: ToolHookContext) -> ToolHookContext:
@@ -84,7 +83,7 @@ def append_python(ctx: ToolHookContext) -> ToolHookContext:
     ctx.request.kwargs["value"] = "changed"
     if "options" in ctx.request.kwargs:
         ctx.request.kwargs["options"]["label"] = "first"
-    return ctx.with_result(
+    return ctx.set_result(
         ToolResponse.text(ctx.result.get_text() + "-" + value + "-python")
     )
 
@@ -115,6 +114,21 @@ def call_java_plan(payload: str, adapter: Any) -> str:
         return tool.call(value="ok", options={"label": "original"}).metadata["java"]
     finally:
         cache.close()
+
+
+def invalid_java_hook_plan(class_name: str) -> str:
+    agent = Agent().add_resource("echo", ResourceType.TOOL, Tool.from_callable(echo))
+    fn = ApiJavaFunction(
+        qualname=class_name,
+        method_name="missing",
+        parameter_types=[_JAVA_TOOL_HOOK_CONTEXT],
+    )
+    agent.add_resource("bad", ResourceType.HOOK, Hook(func=fn))
+    agent.add_hooks(
+        ResourceType.TOOL, "echo", hook_point=ToolHookPoint.POST_CALL, hooks=["bad"]
+    )
+    plan = AgentPlan.from_agent(agent, AgentConfiguration())
+    return plan.model_dump_json(serialize_as_any=True)
 
 
 def run_java_tool_hooks(adapter, class_name: str, value: str) -> str:

@@ -127,7 +127,7 @@ def test_generation_change_reloads_bridge_tool_and_hook(
             "from flink_agents.api.hooks import ToolHookContext\n"
             f"def lookup() -> str:\n    return {version!r}\n"
             "def audit(ctx: ToolHookContext) -> ToolHookContext:\n"
-            f"    return ctx.reject({version!r})\n"
+            f"    return ctx.reject_tool_call({version!r})\n"
         )
         _python_dependency.ensure_python_dependency_generation(
             "job-bridge", str(directory), str(path)

@@ -52,12 +52,17 @@ class ToolHookResolver:
                 raise ValueError(msg)
             self._tool_bindings.setdefault(binding.target_name, []).append(binding)
 
-    def validate_targets(self) -> None:
-        """Validate targets after dynamic tools are available."""
-        for target in self._tool_bindings:
+    def validate_bindings(self) -> None:
+        """Validate bound hooks without opening their target tools."""
+        names: list[str] = []
+        for target, bindings in self._tool_bindings.items():
             if not self._cache.has_resource(target, ResourceType.TOOL):
                 msg = f"Unknown tool hook target: {target}"
                 raise ValueError(msg)
+            for binding in bindings:
+                names.extend(binding.hooks)
+        for name in dict.fromkeys(names):
+            self._cache.get_resource(name, ResourceType.HOOK).validate_for_tool()
 
     def resolve(self, name: str) -> Resource:
         """Return the tool as seen from the calling scope."""
