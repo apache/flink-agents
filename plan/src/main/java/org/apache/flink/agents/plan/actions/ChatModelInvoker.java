@@ -32,6 +32,7 @@ import org.apache.flink.agents.api.trace.ExecutionReporter;
 import org.apache.flink.agents.api.trace.ExecutionReporters;
 import org.apache.flink.agents.api.trace.LLMExecutionMetadataKeys;
 import org.apache.flink.agents.plan.resource.python.PythonChatModelSetup;
+import org.apache.flink.agents.plan.routing.ModelRoutingExecutionException;
 import org.apache.flink.agents.plan.routing.ModelRoutingResolver;
 import org.apache.flink.agents.plan.utils.CancellationUtils;
 import org.slf4j.Logger;
@@ -480,6 +481,12 @@ public final class ChatModelInvoker {
                         Thread.currentThread().interrupt();
                     }
                     throw e;
+                }
+                if (caught instanceof InvalidDefinitionException) {
+                    // Another answer cannot fix the request's target type.
+                    ChatRetryStats.recordAttempt(
+                            ctx, initialRequestId, model, actualRetryCount, totalWaitTimeMs);
+                    throw new ModelRoutingExecutionException(caught);
                 }
                 if (attempt < numRetries) {
                     actualRetryCount = attempt + 1;

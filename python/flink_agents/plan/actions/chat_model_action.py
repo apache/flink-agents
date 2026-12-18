@@ -31,7 +31,7 @@ from pyflink.common import Row
 from pyflink.common.typeinfo import RowTypeInfo
 
 from flink_agents.api.agents.agent import STRUCTURED_OUTPUT
-from flink_agents.api.agents.react_agent import OutputSchema
+from flink_agents.api.agents.types import OutputSchema, native_output_model
 from flink_agents.api.chat_message import ChatMessage, ToolCallBlock
 from flink_agents.api.chat_result import ChatResult
 from flink_agents.api.core_options import (
@@ -985,6 +985,18 @@ async def chat(
     reason = budget_utils.try_start_turn(ctx, initial_request_id)
     if _handle_hard_limit_exceeded(initial_request_id, reason, ctx, user_context):
         return
+    # Resolve forward references before a provider can turn a schema definition
+    # error into a retryable call failure. Complete models are left unchanged.
+    schema = native_output_model(output_schema)
+    if schema is not None:
+        try:
+            # The action's local variables are not schema types.
+            schema.model_rebuild(_parent_namespace_depth=0)
+        except (CancelledError, InterruptedError):
+            raise
+        except Exception as error:
+            _send_failure(initial_request_id, error, ctx, user_context)
+            return
     try:
         selection = await resolve(initial_request_id, model, messages, prompt_args, ctx)
     except RoutingFailure as failure:

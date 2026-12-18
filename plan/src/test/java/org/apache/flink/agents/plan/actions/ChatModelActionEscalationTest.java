@@ -844,6 +844,46 @@ class ChatModelActionEscalationTest {
                                         event.getDecisionSource()));
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void invalidSchemaAfterFallbackStopsBeforeAnotherCandidate(boolean unsupported)
+            throws Exception {
+        ModelRouter router =
+                new ModelRouter(
+                        of("small", "big", "spare")
+                                .defaultModel("big")
+                                .escalation(Escalation.tiers("small", "big"))
+                                .fallback(true)
+                                .build(),
+                        null);
+        FakeChatModel small = new FakeChatModel(ChatFixtures.response("{\"answer\":\"42\"}"));
+        FakeRunnerContext ctx =
+                new FakeRunnerContext(router)
+                        .withRetryBudget(1, 0)
+                        .register(
+                                "big",
+                                new FakeChatModel(
+                                        new RuntimeException("down"), new RuntimeException("down")))
+                        .register("small", small)
+                        .register(
+                                "spare",
+                                new ToolingChatModel(ChatFixtures.response("", LOOKUP_CALL)));
+
+        ChatModelAction.processChatRequestOrToolResponse(
+                new ChatRequestEvent("router", List.of(ChatMessage.user("hello")))
+                        .withPromptArgs(Map.of())
+                        .withOutputSchema(unsupported ? "not a schema" : Runnable.class),
+                ctx);
+
+        assertThat(small.callCount).isOne();
+        assertThat(ctx.resolvedChatModels).containsExactly("big", "small");
+        assertThat(ctx.toolRequestEvent()).isNull();
+        assertThat(ctx.chatResponse().isFailed()).isTrue();
+        assertThat(ctx.chatResponse().getError())
+                .contains(unsupported ? "Unsupported output schema" : "InvalidDefinitionException");
+        assertThat(ctx.chatResponse().getRetryCount()).isOne();
+    }
+
     /** A schema whose setter raises a cancellation while the answer is parsed. */
     public static final class CancellingTarget {
         public void setValue(String value) {

@@ -491,11 +491,9 @@ Java awaits require the runtime configuration described in
 {{< /tab >}}
 {{< /tabs >}}
 
-Both paths handle the selected model's tool calls automatically. The model that
-answers the initial call remains selected throughout the tool-call loop.
-To bypass routing, call a candidate by its registered name. See
-[Chat with Models]({{< ref "docs/development/calling-llms/chat" >}}) for message
-construction, structured output, and response handling.
+Both paths handle tool calls automatically. Tool results go back to the model that requested them. Its next answer can still trigger [escalation](#quality-triggered-escalation) to a stronger tier.
+
+To bypass routing, call a candidate by its registered name. See [Chat with Models]({{< ref "docs/development/calling-llms/chat" >}}) for message construction, structured output, and response handling.
 
 ## Default Model and Fallback
 
@@ -609,9 +607,9 @@ Custom signals also evaluate responses containing tool calls.
 | `strategy(...)` | Optional with escalation. Selects the starting model; otherwise use `defaultModel`, or the first tier when no default is set. |
 | `maxEscalations(n)` | Maximum upgrades across the whole request, including tool calls. Defaults to the number of tiers minus one. |
 
-After an upgrade, subsequent tool-call responses use the stronger model and can
-escalate further. If an answer cannot satisfy the requested output schema, it
-can also trigger escalation. Invalid schema configuration still fails the request.
+After an upgrade, subsequent tool results go to the stronger model, which can escalate further. An answer that fails schema validation can also trigger escalation.
+
+An invalid schema definition fails the request as soon as the framework detects it. Python checks unresolved Pydantic references before routing. Java can discover an invalid target type when parsing an answer. Neither failure triggers another model call.
 
 | Situation | Result |
 |-----------|--------|
