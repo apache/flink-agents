@@ -40,7 +40,7 @@ For which providers and models enforce an `output_schema` natively, see [Structu
 
 ### Model Parameter Overrides
 
-These rules apply to DashScope and Ollama.
+These rules apply to Amazon Bedrock, DashScope, and Ollama.
 
 - Use `additional_kwargs` only when creating a setup. Its values override matching
   top-level model parameters before validation.
@@ -349,6 +349,7 @@ Account for both settings when limiting attempts.
 | `model` | String | Required | Non-blank Bedrock model or inference profile ID (e.g. `"us.anthropic.claude-sonnet-4-20250514-v1:0"`) |
 | `temperature` | double | Model default | Sampling temperature from 0.0 to 1.0 inclusive. Omit for models that do not support it. |
 | `max_tokens` | int | Model limit | Maximum number of tokens to generate, at least 1. |
+| `additional_kwargs` | Map<String, Object> | `{}` | Use for `top_p`, `stop_sequences`, and model-specific options such as `top_k`. |
 
 {{< /tab >}}
 
@@ -357,10 +358,8 @@ Account for both settings when limiting attempts.
 The setup sends only the [inference parameters](https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_InferenceConfiguration.html)
 you supply. For example, you can set `max_tokens` and omit `temperature` for
 [Claude Opus 4.7](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-opus-4-7.html).
-An explicit `temperature` of `0` still sends a value. Per-call parameters override
-the setup for that call only. Pass `null` for `temperature` or `max_tokens` to
-omit a configured value for a single call. The setup includes `model` in the
-request parameters.
+An explicit `temperature` of `0` still sends a value. Pass `null` for `temperature`
+or `max_tokens` to omit a configured value for one call.
 
 #### Usage Example
 
