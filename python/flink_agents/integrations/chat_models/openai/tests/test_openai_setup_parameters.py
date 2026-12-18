@@ -376,6 +376,24 @@ def test_named_overrides_and_extra_parameters_reach_sdk() -> None:
     assert extras["max_completion_tokens"] == "42"
 
 
+def test_additional_kwargs_are_only_allowed_at_setup_initialization() -> None:
+    extras = {"temperature": "0.5", "metadata": {"tag": "setup"}}
+    arguments = {"temperature": 3, "additional_kwargs": extras}
+    setup = _opened(**arguments)
+    assert setup.model_kwargs["temperature"] == 0.5
+    assert setup.model_kwargs["metadata"] == {"tag": "setup"}
+    assert "additional_kwargs" not in setup.model_kwargs
+    request = _call_request(arguments, temperature=0.7)
+    assert request["temperature"] == 0.7
+    assert request["metadata"] == {"tag": "setup"}
+    assert "additional_kwargs" not in request
+    with pytest.raises(ValueError, match="additional_kwargs"):
+        _opened(additional_kwargs=arguments)
+    for value in (extras, {}, None):
+        with pytest.raises(ValueError, match="additional_kwargs"):
+            _call_request(arguments, additional_kwargs=value)
+
+
 def test_call_overrides_use_the_same_constraints() -> None:
     with pytest.raises(ValueError, match="max_completion_tokens"):
         _call_request({}, max_completion_tokens=3.5)
@@ -385,7 +403,8 @@ def test_call_overrides_use_the_same_constraints() -> None:
 def test_call_overrides_apply_before_reasoning_default() -> None:
     request = _call_request(
         {"model": "other", "tools": ["add"]},
-        additional_kwargs={"model": "gpt-6-luna", "max_completion_tokens": "12"},
+        model="gpt-6-luna",
+        max_completion_tokens="12",
     )
     assert request["model"] == "gpt-6-luna"
     assert request["max_completion_tokens"] == 12
@@ -411,6 +430,8 @@ def test_openai_request_defaults_and_call_overrides() -> None:
     assert "parallel_tool_calls" not in _call_request(arguments, tools=[])
     with pytest.raises(ValueError, match="top_p"):
         _call_request(arguments, top_p=1.1)
+    with pytest.raises(ValueError, match="parallel_tool_calls"):
+        _call_request(arguments, tools=[], parallel_tool_calls="maybe")
 
 
 def test_logprobs_are_only_available_as_provider_extras() -> None:

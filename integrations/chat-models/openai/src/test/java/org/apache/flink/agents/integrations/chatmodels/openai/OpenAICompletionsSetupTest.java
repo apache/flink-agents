@@ -272,12 +272,9 @@ class OpenAICompletionsSetupTest {
         assertThat(body.has("reasoning_effort")).isFalse();
     }
 
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
+    @Test
     @DisplayName("A call that switches to a model in the list gets none")
-    void testCallModelInTheListGetsNone(boolean nested) throws Exception {
-        Map<String, Object> model = Map.of("model", "gpt-6-luna");
-        Map<String, Object> overrides = nested ? Map.of("additional_kwargs", model) : model;
+    void testCallModelInTheListGetsNone() throws Exception {
         JsonNode body =
                 requestBody(
                         withTool().addInitialArgument("model", "gpt-4o-mini").build(),
@@ -285,7 +282,7 @@ class OpenAICompletionsSetupTest {
                                 setup.chat(
                                         List.of(new ChatMessage(MessageRole.USER, "hi")),
                                         Map.of(),
-                                        overrides));
+                                        Map.of("model", "gpt-6-luna")));
 
         assertThat(body.path("model").asText()).isEqualTo("gpt-6-luna");
         assertThat(body.path("reasoning_effort").asText()).isEqualTo("none");

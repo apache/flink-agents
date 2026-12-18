@@ -562,6 +562,9 @@ class OpenAICompatibleSetupConfiguration(BaseChatModelSetupConfiguration):
         raw = merged.get("additional_kwargs")
         if isinstance(raw, Mapping):
             extras = dict(raw)
+            if "additional_kwargs" in extras:
+                msg = "additional_kwargs cannot contain another additional_kwargs."
+                raise ValueError(msg)
             for key in self._MODEL_KEYS:
                 if key in extras:
                     merged[key] = extras.pop(key)
@@ -649,13 +652,8 @@ class OpenAICompatibleChatModelSetup(BaseChatModelSetup):
     ) -> ChatResult:
         """Apply overrides before choosing the model's tool-call reasoning default."""
         if "additional_kwargs" in kwargs:
-            extras = kwargs.pop("additional_kwargs")
-            if not isinstance(extras, Mapping) or any(
-                not isinstance(key, str) for key in extras
-            ):
-                msg = "additional_kwargs: expected a mapping with string keys"
-                raise ValueError(msg)
-            kwargs.update(extras)
+            msg = "additional_kwargs is only allowed during setup initialization."
+            raise ValueError(msg)
         if "model" in kwargs and kwargs["model"] is None:
             msg = "model: expected a non-blank string for the request"
             raise ValueError(msg)

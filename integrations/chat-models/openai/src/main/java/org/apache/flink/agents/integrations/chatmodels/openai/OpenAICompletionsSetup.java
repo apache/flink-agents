@@ -24,7 +24,6 @@ import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.tools.Tool;
 
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -114,31 +113,16 @@ public class OpenAICompletionsSetup extends BaseChatModelSetup {
             List<Tool> tools,
             Map<String, Object> modelParams,
             Object outputSchema) {
-        return super.chat(
-                messages, tools, withDefaultReasoningEffort(tools, modelParams), outputSchema);
-    }
-
-    /** {@code modelParams}, or a copy with the default added when the request needs it. */
-    private Map<String, Object> withDefaultReasoningEffort(
-            List<Tool> tools, Map<String, Object> modelParams) {
-        Map<String, Object> request = getParameters();
-        if (modelParams != null) {
-            request.putAll(modelParams);
+        Map<String, Object> overrides = configuration.parseOverrides(modelParams);
+        String requestModel = (String) overrides.getOrDefault("model", model);
+        if (!tools.isEmpty()
+                && requiresNoReasoningForTools(requestModel)
+                && !overrides.containsKey(REASONING_EFFORT_KEY)
+                && configuration.get(OpenAICompletionsSetupConfiguration.REASONING_EFFORT)
+                        == null) {
+            overrides.put(REASONING_EFFORT_KEY, NO_REASONING_EFFORT);
         }
-        Object model = OpenAICompatibleSetupConfiguration.requestModel(request);
-        Object additional = request.get("additional_kwargs");
-        if (request.containsKey(REASONING_EFFORT_KEY)
-                || (additional instanceof Map
-                        && ((Map<?, ?>) additional).containsKey(REASONING_EFFORT_KEY))
-                || tools.isEmpty()
-                || !(model instanceof String)
-                || !requiresNoReasoningForTools((String) model)) {
-            return modelParams;
-        }
-        Map<String, Object> withDefault =
-                modelParams != null ? new HashMap<>(modelParams) : new HashMap<>();
-        withDefault.put(REASONING_EFFORT_KEY, NO_REASONING_EFFORT);
-        return withDefault;
+        return super.chat(messages, tools, overrides, outputSchema);
     }
 
     boolean requiresNoReasoningForTools(String model) {

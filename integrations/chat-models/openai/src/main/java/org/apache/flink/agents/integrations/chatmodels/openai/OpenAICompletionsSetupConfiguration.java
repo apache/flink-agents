@@ -46,7 +46,7 @@ public final class OpenAICompletionsSetupConfiguration extends OpenAISetupConfig
                     .description("Reasoning effort for models that support it.")
                     .build();
 
-    static final List<ResourceOption<?>> MODEL_OPTIONS =
+    private static final List<ResourceOption<?>> MODEL_OPTIONS =
             modelOptions(MODEL, TOP_P, STORE, MAX_COMPLETION_TOKENS, REASONING_EFFORT);
 
     OpenAICompletionsSetupConfiguration(Map<String, Object> arguments) {

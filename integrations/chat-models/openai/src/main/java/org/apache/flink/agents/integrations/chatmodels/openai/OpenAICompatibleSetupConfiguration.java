@@ -24,6 +24,7 @@ import org.apache.flink.agents.api.chat.model.BaseChatModelSetupConfiguration;
 import org.apache.flink.agents.api.configuration.NumericRange;
 import org.apache.flink.agents.api.configuration.ResourceConfiguration;
 import org.apache.flink.agents.api.configuration.ResourceOption;
+import org.apache.flink.agents.api.utils.StringValidationUtils;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -93,48 +94,11 @@ public abstract class OpenAICompatibleSetupConfiguration extends BaseChatModelSe
             Map<String, Object> arguments,
             ResourceOption<String> modelOption,
             List<ResourceOption<?>> modelOptions) {
-        Map<String, Object> merged = mergeModelParameters(arguments, modelOptions);
-        Object model = merged.get(modelOption.getKey());
-        if (model == null) {
-            merged.remove(modelOption.getKey());
-        } else if (!(model instanceof String)) {
-            throw new IllegalArgumentException("model: expected a string");
-        }
-        return merged;
-    }
-
-    static Object requestModel(Map<String, Object> arguments) {
-        if (arguments == null) {
-            return null;
-        }
-        Object extras = arguments.get(ADDITIONAL_KWARGS.getKey());
-        if (extras instanceof Map && ((Map<?, ?>) extras).containsKey("model")) {
-            return ((Map<?, ?>) extras).get("model");
-        }
-        return arguments.get("model");
-    }
-
-    // Per-call parameters bypass setup construction. Validate only the supplied request fields.
-    static Map<String, Object> requestParameters(
-            Map<String, Object> arguments, List<ResourceOption<?>> modelOptions) {
-        Map<String, Object> merged =
-                mergeModelParameters(arguments == null ? Map.of() : arguments, modelOptions);
-        for (ResourceOption<?> option : modelOptions) {
-            String key = option.getKey();
-            if (!key.equals("model") && merged.containsKey(key)) {
-                merged.put(key, ResourceConfiguration.parse(option, merged.get(key)));
-            }
-        }
-        return merged;
-    }
-
-    // Extract named options before validation so the SDK receives each parameter only once.
-    private static Map<String, Object> mergeModelParameters(
-            Map<String, Object> arguments, List<ResourceOption<?>> modelOptions) {
         Map<String, Object> merged = new HashMap<>(arguments);
         Object raw = merged.get(ADDITIONAL_KWARGS.getKey());
         if (raw != null) {
             Map<?, ?> extras = new HashMap<>(ResourceConfiguration.parse(ADDITIONAL_KWARGS, raw));
+            requireFlatParameters(extras);
             for (ResourceOption<?> option : modelOptions) {
                 String key = option.getKey();
                 if (extras.containsKey(key)) {
@@ -148,19 +112,51 @@ public abstract class OpenAICompatibleSetupConfiguration extends BaseChatModelSe
             }
             merged.put(ADDITIONAL_KWARGS.getKey(), extras);
         }
+        Object model = merged.get(modelOption.getKey());
+        if (model == null) {
+            merged.remove(modelOption.getKey());
+        } else if (!(model instanceof String)) {
+            throw new IllegalArgumentException("model: expected a string");
+        }
         return merged;
     }
 
+    private static void requireFlatParameters(Map<?, ?> parameters) {
+        if (parameters.containsKey(ADDITIONAL_KWARGS.getKey())) {
+            throw new IllegalArgumentException(
+                    "additional_kwargs is only allowed during setup initialization.");
+        }
+    }
+
+    /** Parse only the overrides supplied for this call, without applying setup defaults. */
+    Map<String, Object> parseOverrides(Map<String, Object> arguments) {
+        if (arguments == null || arguments.isEmpty()) {
+            return new HashMap<>();
+        }
+        requireFlatParameters(arguments);
+        Map<String, Object> overrides = new HashMap<>(arguments);
+        for (ResourceOption<?> option : modelOptions) {
+            String key = option.getKey();
+            if (!arguments.containsKey(key)) {
+                continue;
+            }
+            Object value = arguments.get(key);
+            overrides.put(
+                    key,
+                    option == modelOption
+                            ? StringValidationUtils.requireNonBlank(value, key)
+                            : ResourceConfiguration.parse(option, value));
+        }
+        return overrides;
+    }
+
     Map<String, Object> modelParameters() {
-        Map<String, Object> parameters = new HashMap<>();
+        Map<String, Object> parameters = new HashMap<>(get(ADDITIONAL_KWARGS));
         for (ResourceOption<?> option : modelOptions) {
             Object value = get(option);
             if (value != null && (option != STRICT || Boolean.TRUE.equals(value))) {
                 parameters.put(option.getKey(), value);
             }
-        }
-        if (!get(ADDITIONAL_KWARGS).isEmpty()) {
-            parameters.put(ADDITIONAL_KWARGS.getKey(), new HashMap<>(get(ADDITIONAL_KWARGS)));
         }
         return parameters;
     }

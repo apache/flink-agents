@@ -33,6 +33,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 
@@ -213,6 +214,35 @@ class OpenAISetupRequestParametersTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
+    void additionalKwargsAreOnlyAllowedAtSetupInitialization(boolean responses) throws Exception {
+        Map<String, Object> extras =
+                Map.of("temperature", "0.5", "metadata", Map.of("tag", "setup"));
+        Map<String, Object> arguments = Map.of("temperature", 3, "additional_kwargs", extras);
+        assertThat(setup(responses, arguments).getParameters())
+                .containsEntry("temperature", 0.5)
+                .containsEntry("metadata", Map.of("tag", "setup"))
+                .doesNotContainKey("additional_kwargs");
+        JsonNode body = request(responses, arguments, Map.of("temperature", 0.7));
+        assertTemperature(body, 0.7);
+        assertThat(body.path("metadata").path("tag").textValue()).isEqualTo("setup");
+        assertThat(body.has("additional_kwargs")).isFalse();
+        assertThatThrownBy(() -> setup(responses, Map.of("additional_kwargs", arguments)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("additional_kwargs");
+        for (Object value : new Object[] {extras, Map.of(), null}) {
+            assertThatThrownBy(
+                            () ->
+                                    request(
+                                            responses,
+                                            arguments,
+                                            Collections.singletonMap("additional_kwargs", value)))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("additional_kwargs");
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
     void explicitStoreReachesRequest(boolean responses) throws Exception {
         for (boolean store : List.of(true, false)) {
             assertStore(request(responses, Map.of("store", store)), store);
@@ -263,6 +293,9 @@ class OpenAISetupRequestParametersTest {
                                     setup(
                                             responses,
                                             Map.of("additional_kwargs", Map.of(name, "maybe"))))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining(name);
+            assertThatThrownBy(() -> request(responses, Map.of(), Map.of(name, "maybe")))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining(name);
         }
@@ -351,6 +384,15 @@ class OpenAISetupRequestParametersTest {
                         Map.of("additional_kwargs", Map.of("logprobs", true, "top_logprobs", 3)));
         assertThat(body.path("logprobs").booleanValue()).isTrue();
         assertThat(body.path("top_logprobs").intValue()).isEqualTo(3);
+
+        JsonNode perCall =
+                request(
+                        false,
+                        Map.of("additional_kwargs", Map.of("seed", 7, "top_logprobs", 1)),
+                        Map.of("logprobs", true, "top_logprobs", 3));
+        assertThat(perCall.path("logprobs").booleanValue()).isTrue();
+        assertThat(perCall.path("top_logprobs").intValue()).isEqualTo(3);
+        assertThat(perCall.path("seed").intValue()).isEqualTo(7);
     }
 
     @Test
@@ -422,6 +464,16 @@ class OpenAISetupRequestParametersTest {
         assertThat(body.path("reasoning").path("effort").textValue()).isEqualTo("low");
         assertThat(body.path("reasoning").has("summary")).isFalse();
         assertStore(body, true);
+
+        Map<String, Object> extras =
+                Map.of("metadata", Map.of("tag", "setup"), "truncation", "auto");
+        JsonNode perCall =
+                request(
+                        true,
+                        Map.of("additional_kwargs", extras),
+                        Map.of("metadata", Map.of("tag", "call")));
+        assertThat(perCall.path("metadata").path("tag").textValue()).isEqualTo("call");
+        assertThat(perCall.path("truncation").textValue()).isEqualTo("auto");
     }
 
     private static void assertStore(JsonNode body, boolean expected) {

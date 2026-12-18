@@ -20,8 +20,6 @@ package org.apache.flink.agents.integrations.chatmodels.openai;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 
-import java.util.Map;
-
 /**
  * Chat model connection for a <a href="https://docs.vllm.ai">vLLM</a> server.
  *
@@ -82,11 +80,5 @@ public class VLLMChatModelConnection extends OpenAICompletionsConnection {
     @Override
     protected boolean modelSupportsNativeStructuredOutput(String effectiveModel) {
         return effectiveModel != null && !effectiveModel.isBlank();
-    }
-
-    @Override
-    Map<String, Object> requestParameters(Map<String, Object> arguments) {
-        return OpenAICompatibleSetupConfiguration.requestParameters(
-                arguments, VLLMSetupConfiguration.MODEL_OPTIONS);
     }
 }

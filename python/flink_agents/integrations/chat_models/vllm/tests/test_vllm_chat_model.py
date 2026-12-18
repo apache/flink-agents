@@ -258,6 +258,8 @@ def test_vllm_omits_openai_defaults_and_validates_overrides() -> None:
     assert sent["top_p"] == 1.0
     with pytest.raises(ValueError, match="top_p"):
         setup.chat([ChatMessage.user("hi")], tools=[], top_p=0)
+    with pytest.raises(ValueError, match="additional_kwargs"):
+        setup.chat([ChatMessage.user("hi")], tools=[], additional_kwargs={"top_p": 1})
     assert (
         VLLMChatModelSetup.model_validate(setup.model_dump()).model_kwargs
         == setup.model_kwargs

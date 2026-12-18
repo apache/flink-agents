@@ -150,17 +150,26 @@ class VLLMChatModelSetupTest {
                 setup.chat(
                         messages,
                         List.of(new OpenAICompletionsSetupTest.StubTool("echo")),
-                        Map.of(),
+                        Map.of("top_k", 8),
                         null);
                 JsonNode body = ObjectMappers.jsonMapper().readTree(endpoint.lastRequestBody());
                 assertThat(body.has("store")).isFalse();
                 assertThat(body.has("reasoning_effort")).isFalse();
                 assertThat(body.path("top_p").doubleValue()).isEqualTo(0.7);
+                assertThat(body.path("top_k").intValue()).isEqualTo(8);
                 assertThat(body.path("parallel_tool_calls").isBoolean()).isTrue();
                 assertThat(body.path("parallel_tool_calls").booleanValue()).isFalse();
                 assertThatThrownBy(() -> setup.chat(messages, List.of(), Map.of("top_p", 0), null))
                         .isInstanceOf(IllegalArgumentException.class)
                         .hasMessageContaining("top_p");
+                assertThatThrownBy(
+                                () ->
+                                        setup.chat(
+                                                messages,
+                                                Map.of(),
+                                                Map.of("additional_kwargs", Map.of("top_p", 1))))
+                        .isInstanceOf(IllegalArgumentException.class)
+                        .hasMessageContaining("additional_kwargs");
             } finally {
                 connection.close();
             }

@@ -52,7 +52,7 @@ public final class VLLMSetupConfiguration extends OpenAICompatibleSetupConfigura
     public static final ResourceOption<String> REASONING_EFFORT =
             OpenAICompletionsSetupConfiguration.REASONING_EFFORT;
 
-    static final List<ResourceOption<?>> MODEL_OPTIONS =
+    private static final List<ResourceOption<?>> MODEL_OPTIONS =
             modelOptions(MODEL, TOP_P, MAX_COMPLETION_TOKENS, REASONING_EFFORT);
 
     VLLMSetupConfiguration(Map<String, Object> arguments) {

@@ -51,7 +51,7 @@ public final class OpenAIResponsesSetupConfiguration extends OpenAISetupConfigur
                     .description("Responses reasoning options, including effort and summary.")
                     .build();
 
-    static final List<ResourceOption<?>> MODEL_OPTIONS =
+    private static final List<ResourceOption<?>> MODEL_OPTIONS =
             modelOptions(MODEL, TOP_P, STORE, MAX_OUTPUT_TOKENS, INSTRUCTIONS, REASONING);
 
     OpenAIResponsesSetupConfiguration(Map<String, Object> arguments) {
@@ -59,7 +59,14 @@ public final class OpenAIResponsesSetupConfiguration extends OpenAISetupConfigur
         validateReasoning(get(REASONING));
     }
 
-    static void validateReasoning(Map<?, ?> reasoning) {
+    @Override
+    Map<String, Object> parseOverrides(Map<String, Object> arguments) {
+        Map<String, Object> overrides = super.parseOverrides(arguments);
+        validateReasoning((Map<?, ?>) overrides.get(REASONING.getKey()));
+        return overrides;
+    }
+
+    private static void validateReasoning(Map<?, ?> reasoning) {
         if (reasoning == null) {
             return;
         }
