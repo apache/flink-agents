@@ -35,6 +35,7 @@ from flink_agents.integrations.chat_models import (
 )
 from flink_agents.integrations.chat_models.anthropic import anthropic_chat_model
 from flink_agents.integrations.chat_models.azure import azure_openai_chat_model
+from flink_agents.integrations.chat_models.litellm import litellm_chat_model
 from flink_agents.integrations.chat_models.openai import openai_chat_model
 from flink_agents.integrations.chat_models.watsonx import watsonx_chat_model
 from flink_agents.plan.resource.java import java_chat_model
@@ -46,6 +47,7 @@ _MODULES_DEFINING_CONNECTIONS = (
     anthropic_chat_model,
     java_chat_model,
     azure_openai_chat_model,
+    litellm_chat_model,
     mock_chat_model_agent,
     model_routing_agent,
     ollama_chat_model,

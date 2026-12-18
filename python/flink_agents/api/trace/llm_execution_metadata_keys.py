@@ -28,3 +28,7 @@ class LLMExecutionMetadataKeys:
 
     MODEL = "model"
     USAGE = "usage"
+    PROVIDER_ROUTING = "providerRouting"
+    REQUESTED_GROUP = "requestedGroup"
+    REPORTED_GROUP = "reportedGroup"
+    FALLBACK = "fallback"

@@ -352,6 +352,13 @@ class ResourceName:
             "flink_agents.integrations.chat_models.dashscope_chat_model.DashScopeChatModelSetup"
         )
 
+        LITELLM_ROUTER_CONNECTION: Annotated[str, Experimental(since=V1_0_0)] = (
+            "flink_agents.integrations.chat_models.litellm.litellm_chat_model.LiteLLMRouterChatModelConnection"
+        )
+        LITELLM_ROUTER_SETUP: Annotated[str, Experimental(since=V1_0_0)] = (
+            "flink_agents.integrations.chat_models.litellm.litellm_chat_model.LiteLLMRouterChatModelSetup"
+        )
+
         # vLLM (OpenAI-compatible)
         VLLM_CONNECTION = "flink_agents.integrations.chat_models.vllm.vllm_chat_model.VLLMChatModelConnection"
         VLLM_SETUP = "flink_agents.integrations.chat_models.vllm.vllm_chat_model.VLLMChatModelSetup"

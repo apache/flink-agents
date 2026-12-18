@@ -33,7 +33,7 @@ from pyflink.common.typeinfo import RowTypeInfo
 from flink_agents.api.agents.agent import STRUCTURED_OUTPUT
 from flink_agents.api.agents.react_agent import OutputSchema
 from flink_agents.api.chat_message import ChatMessage, ToolCallBlock
-from flink_agents.api.chat_result import ChatResult
+from flink_agents.api.chat_result import ChatResult, ChatResultMetadataKeys
 from flink_agents.api.core_options import (
     AgentExecutionOptions,
 )
@@ -125,6 +125,22 @@ def _report_successful_response(
     metadata = dict(llm_metadata)
     if usage:
         metadata[LLMExecutionMetadataKeys.USAGE] = usage
+    routing: dict[str, str | bool] = {}
+    for source, target in (
+        (ChatResultMetadataKeys.MODEL_GROUP, LLMExecutionMetadataKeys.REQUESTED_GROUP),
+        (
+            ChatResultMetadataKeys.REPORTED_MODEL_GROUP,
+            LLMExecutionMetadataKeys.REPORTED_GROUP,
+        ),
+    ):
+        group = response.metadata.get(source)
+        if isinstance(group, str) and group.strip():
+            routing[target] = group
+    fallback = response.metadata.get(ChatResultMetadataKeys.PROVIDER_FALLBACK)
+    if isinstance(fallback, bool):
+        routing[LLMExecutionMetadataKeys.FALLBACK] = fallback
+    if routing:
+        metadata[LLMExecutionMetadataKeys.PROVIDER_ROUTING] = routing
     ExecutionReporters.succeeded(
         ctx,
         execution_id,
