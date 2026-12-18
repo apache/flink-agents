@@ -34,7 +34,12 @@ from py4j.java_collections import JavaList, JavaMap
 from py4j.java_gateway import JavaObject
 from py4j.protocol import Py4JJavaError
 
-from flink_agents.api.configuration import AllowedValues, ConfigOption, NumericRange
+from flink_agents.api.configuration import (
+    AllowedValues,
+    ConfigOption,
+    NonBlank,
+    NumericRange,
+)
 from flink_agents.api.core_options import (
     AgentConfigOptions,
     AgentExecutionOptions,
@@ -527,6 +532,19 @@ def assert_option_contracts_match_java(jvm: Any) -> None:
         ConfigOption("required", int, 1, required=True)
     with _expect_option_error(Py4JJavaError, "required"):
         api.ConfigOption.builder("required", integer).required().defaultValue(1).build()
+
+    string = jvm.java.lang.Class.forName("java.lang.String")
+    option = ConfigOption("name", str, constraint=NonBlank())
+    java_option = (
+        api.ConfigOption.builder("name", string).constraint(api.NonBlank()).build()
+    )
+    assert_python_option_matches_java("name", option, java_option)
+    assert option.validate("  x  ") == java_option.validate("  x  ") == "  x  "
+    for blank in ("", " \t\n", "\u3000"):
+        with _expect_option_error(ValueError, "name"):
+            option.validate(blank)
+        with _expect_option_error(Py4JJavaError, "name"):
+            java_option.validate(blank)
 
     java_level = jvm.org.apache.flink.agents.api.logger.TraceLogLevel
     levels = jvm.java.util.HashSet()
