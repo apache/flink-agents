@@ -430,9 +430,11 @@ Anthropic provides cloud-based chat models featuring the Claude family, known fo
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `api_key` | str | Required | Anthropic API key for authentication |
-| `max_retries` | int | `3` | Maximum number of API retry attempts |
-| `timeout` | float | `60.0` | API request timeout in seconds; `0` disables timeouts |
+| `api_key` | str | Required | Non-blank Anthropic API key |
+| `base_url` | str | SDK default | Optional non-blank endpoint for this connection, for example a proxy URL. |
+| `default_headers` | dict[str, str] | SDK defaults | HTTP headers sent with every request on this connection. |
+| `max_retries` | int | `3` | SDK retries after the first attempt. Set to `0` to disable SDK retries. |
+| `timeout` | float | `60.0` | Non-negative timeout in seconds. Set to `0` to disable timeouts. |
 
 {{< /tab >}}
 
@@ -440,13 +442,38 @@ Anthropic provides cloud-based chat models featuring the Claude family, known fo
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `api_key` | String | Required | Anthropic API key for authentication |
-| `timeout` | Duration / String / Number | None | API request timeout in [duration format]({{< ref "docs/operations/configuration#duration-values" >}}); `0` disables timeouts. Integers and unitless integer strings are interpreted as milliseconds. |
-| `max_retries` | int | `2` | Maximum number of API retry attempts |
+| `api_key` | String | Required | Non-blank Anthropic API key |
+| `base_url` | String | SDK default | Optional non-blank endpoint for this connection, for example a proxy URL. |
+| `default_headers` | Map&lt;String, String&gt; | SDK defaults | HTTP headers sent with every request on this connection. |
+| `timeout` | Duration / String / Number | SDK default | Request timeout in [duration format]({{< ref "docs/operations/configuration#duration-values" >}}). Unitless integers are milliseconds. Use `0` to disable timeouts. |
+| `max_retries` | int | `2` | SDK retries after the first attempt. Set to `0` to disable SDK retries. |
 
 {{< /tab >}}
 
 {{< /tabs >}}
+
+Use `default_headers` on the connection for gateway routing or to override the SDK's
+`anthropic-version` header. The Java SDK 3.24.0 and the minimum supported Python SDK 2.0.0
+default to `2026-10-21`. Omit the version header to follow the SDK default.
+
+For example, to route requests through a gateway that requires an older API version, add
+these fields to the connection in YAML. Quote the version so YAML treats it as a string.
+
+```yaml
+default_headers:
+  X-Gateway-Tenant: team-a
+  anthropic-version: "2023-06-01"
+```
+
+Header names are case-insensitive and must be unique. Values must be strings without line breaks.
+Use `additional_kwargs` on the setup for request body fields.
+
+`max_retries` must be a non-negative integer. For example, `1` allows up to two HTTP attempts for a retryable error.
+Omitting it keeps the SDK default in Java (currently two retries) and the connector default in Python (three).
+The built-in Chat action can retry the entire call independently through
+[`model.max-retries`]({{< ref "docs/operations/configuration#model-calls-tools-and-retries" >}}).
+
+Java accepts timeouts up to `2147483647 ms` and rounds a positive fractional millisecond up to the next millisecond.
 
 #### AnthropicChatModelSetup Parameters
 
@@ -456,10 +483,13 @@ Anthropic provides cloud-based chat models featuring the Claude family, known fo
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `model` | str | `"claude-sonnet-4-6"` | Name of the chat model to use |
-| `max_tokens` | int | `1024` | Maximum number of tokens to generate |
-| `temperature` | float | `0.1` | Sampling temperature (0.0 to 1.0) (not sent on Claude 4.7 and later, which reject a non-default sampling parameter) |
-| `json_prefill` | bool | `False` | Prefill assistant response with "{" to enforce JSON output (applies only on models that accept assistant-message prefilling; disabled when tools are used, or when the request carries an `output_config`) |
+| `connection` | str | Required | Name of the Anthropic connection resource |
+| `model` | str | `"claude-sonnet-4-6"` | Non-blank model name. Omit or set to null to use the default. |
+| `max_tokens` | int | `1024` | Maximum output tokens. Use a positive 64-bit integer. |
+| `effort` | str | Model default | [Reasoning effort](https://platform.claude.com/docs/en/build-with-claude/effort). Choose `low`, `medium`, `high`, `xhigh` or `max` where supported by the model. |
+| `stop_sequences` | list[str] | Omitted | Stop generating when the model emits one of these strings. |
+| `strict_tools` | bool | `False` | Set `strict` on each tool to enforce its input schema. |
+| `additional_kwargs` | dict | `{}` | Extra Messages API body fields, such as `thinking` or `cache_control`. |
 
 {{< /tab >}}
 
@@ -467,16 +497,39 @@ Anthropic provides cloud-based chat models featuring the Claude family, known fo
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `model` | String | `"claude-sonnet-4-6"` | Name of the chat model to use |
-| `max_tokens` | long | `1024` | Maximum number of tokens to generate |
-| `temperature` | double | `0.1` | Sampling temperature (0.0 to 1.0) (not sent on Claude 4.7 and later, which reject a non-default sampling parameter) |
-| `json_prefill` | boolean | `false` | Prefill assistant response with "{" to enforce JSON output (applies only on models that accept assistant-message prefilling; disabled when tools are used, or when the request carries an `output_config`) |
-| `strict_tools` | boolean | `false` | Enable strict mode for tool calling schemas |
-| `additional_kwargs` | Map<String, Object> | `{}` | Additional Anthropic API parameters (`temperature`, `top_k`, `top_p`, `stop_sequences`); none of the three sampling parameters is sent on Claude 4.7 and later. A `temperature` supplied here takes precedence over the top-level one, and an `output_config` supplied here takes precedence over one derived from an output schema |
+| `connection` | String | Required | Name of the Anthropic connection resource |
+| `model` | String | `"claude-sonnet-4-6"` | Non-blank model name. Omit or set to null to use the default. |
+| `max_tokens` | long | `1024` | Maximum output tokens. Use a positive 64-bit integer. |
+| `effort` | String | Model default | [Reasoning effort](https://platform.claude.com/docs/en/build-with-claude/effort). Choose `low`, `medium`, `high`, `xhigh` or `max` where supported by the model. |
+| `stop_sequences` | List&lt;String&gt; | Omitted | Stop generating when the model emits one of these strings. |
+| `strict_tools` | boolean | `false` | Set `strict` on each tool to enforce its input schema. |
+| `additional_kwargs` | Map&lt;String, Object&gt; | `{}` | Extra Messages API body fields, such as `thinking` or `cache_control`. |
 
 {{< /tab >}}
 
 {{< /tabs >}}
+
+**Combining options.** When you supply an output schema and `effort="high"`, the request carries
+both `output_config.effort` and the generated `output_config.format`. Supplying your own
+`output_config.format` prevents the framework from generating a format.
+A dedicated `effort` or `stop_sequences` value takes precedence over the same key in `additional_kwargs`.
+For effort, both take precedence over `additional_kwargs.output_config.effort`.
+
+When `strict_tools` is enabled, use [compatible tool schemas](https://platform.claude.com/docs/en/build-with-claude/structured-outputs#json-schema-limitations)
+with `additionalProperties: false` on each object. The connector preserves the tool's input schema.
+
+**Upgrading an existing descriptor**
+
+- Remove `temperature` and `json_prefill` from the setup. In Python, also remove any fourth positional
+  argument to `AnthropicChatModelSetup`. Use an [output schema]({{< ref "docs/development/calling-llms/structured-output" >}})
+  for structured responses. The connector no longer adds an opening brace to requests or responses.
+- Remove top-level `temperature`, `top_p` and `top_k` from calls. The
+  [2026-10-21 API](https://platform.claude.com/docs/en/api/migration-2026-10-21#sampling-parameters-are-removed)
+  rejects these fields. If the target endpoint and model support sampling, pass the fields
+  through `additional_kwargs`, for example `additional_kwargs={"temperature": 0.5}`.
+- Unknown initialization options now fail when the resource is created. Move any connection-level `model`
+  to the setup. Keep `model`, `max_tokens` and `strict_tools` at the top level. Extra body fields cannot
+  replace the messages, system prompt or tools assembled for the request.
 
 #### Usage Example
 
@@ -504,7 +557,8 @@ class MyAgent(Agent):
             connection="anthropic_connection",
             model="claude-sonnet-4-6",
             max_tokens=2048,
-            temperature=0.7
+            effort="high",
+            stop_sequences=["END"]
         )
 
     ...
@@ -528,7 +582,8 @@ public class MyAgent extends Agent {
         return ResourceDescriptor.Builder.newBuilder(ResourceName.ChatModel.ANTHROPIC_SETUP)
                 .addInitialArgument("connection", "anthropicConnection")
                 .addInitialArgument("model", "claude-sonnet-4-6")
-                .addInitialArgument("temperature", 0.7d)
+                .addInitialArgument("effort", "high")
+                .addInitialArgument("stop_sequences", List.of("END"))
                 .addInitialArgument("max_tokens", 2048)
                 .build();
     }

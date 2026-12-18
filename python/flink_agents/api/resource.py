@@ -325,8 +325,12 @@ class ResourceName:
         """ChatModel resource names."""
 
         # Anthropic
-        ANTHROPIC_CONNECTION = "flink_agents.integrations.chat_models.anthropic.anthropic_chat_model.AnthropicChatModelConnection"
-        ANTHROPIC_SETUP = "flink_agents.integrations.chat_models.anthropic.anthropic_chat_model.AnthropicChatModelSetup"
+        ANTHROPIC_CONNECTION: Annotated[str, Stable(since=V1_0_0)] = (
+            "flink_agents.integrations.chat_models.anthropic.anthropic_chat_model.AnthropicChatModelConnection"
+        )
+        ANTHROPIC_SETUP: Annotated[str, Stable(since=V1_0_0)] = (
+            "flink_agents.integrations.chat_models.anthropic.anthropic_chat_model.AnthropicChatModelSetup"
+        )
 
         # Azure OpenAI
         AZURE_OPENAI_CONNECTION = "flink_agents.integrations.chat_models.azure.azure_openai_chat_model.AzureOpenAIChatModelConnection"
@@ -364,8 +368,12 @@ class ResourceName:
             """Java implementations of ChatModel."""
 
             # Anthropic
-            ANTHROPIC_CONNECTION = "org.apache.flink.agents.integrations.chatmodels.anthropic.AnthropicChatModelConnection"
-            ANTHROPIC_SETUP = "org.apache.flink.agents.integrations.chatmodels.anthropic.AnthropicChatModelSetup"
+            ANTHROPIC_CONNECTION: Annotated[str, Stable(since=V1_0_0)] = (
+                "org.apache.flink.agents.integrations.chatmodels.anthropic.AnthropicChatModelConnection"
+            )
+            ANTHROPIC_SETUP: Annotated[str, Stable(since=V1_0_0)] = (
+                "org.apache.flink.agents.integrations.chatmodels.anthropic.AnthropicChatModelSetup"
+            )
 
             # Bedrock
             BEDROCK_CONNECTION: Annotated[str, Stable(since=V1_0_0)] = (

@@ -52,8 +52,11 @@ public final class ResourceName {
     public static final class ChatModel {
 
         // Anthropic
+        @Stable(since = ApiVersions.V1_0_0)
         public static final String ANTHROPIC_CONNECTION =
                 "org.apache.flink.agents.integrations.chatmodels.anthropic.AnthropicChatModelConnection";
+
+        @Stable(since = ApiVersions.V1_0_0)
         public static final String ANTHROPIC_SETUP =
                 "org.apache.flink.agents.integrations.chatmodels.anthropic.AnthropicChatModelSetup";
 
@@ -118,8 +121,11 @@ public final class ResourceName {
         public static final class Python {
 
             // Anthropic
+            @Stable(since = ApiVersions.V1_0_0)
             public static final String ANTHROPIC_CONNECTION =
                     "flink_agents.integrations.chat_models.anthropic.anthropic_chat_model.AnthropicChatModelConnection";
+
+            @Stable(since = ApiVersions.V1_0_0)
             public static final String ANTHROPIC_SETUP =
                     "flink_agents.integrations.chat_models.anthropic.anthropic_chat_model.AnthropicChatModelSetup";
 
