@@ -20,6 +20,7 @@ from typing import List, Mapping, Sequence
 
 from typing_extensions import override
 
+from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.chat_message import (
     ChatMessage,
     ContentBlock,
@@ -30,8 +31,10 @@ from flink_agents.api.chat_message import (
 )
 from flink_agents.api.prompts.utils import format_string
 from flink_agents.api.resource import ResourceType, SerializableResource
+from flink_agents.api.stability import stable
 
 
+@stable(since=V1_0_0)
 class Prompt(SerializableResource, ABC):
     """Base prompt abstract."""
 
@@ -73,6 +76,7 @@ class Prompt(SerializableResource, ABC):
         return ResourceType.PROMPT
 
 
+@stable(since=V1_0_0)
 class LocalPrompt(Prompt):
     """Prompt for a language model.
 

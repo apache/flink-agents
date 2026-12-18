@@ -18,10 +18,13 @@
 
 package org.apache.flink.agents.api.function;
 
+import org.apache.flink.agents.api.annotation.Internal;
+
 import java.lang.reflect.Method;
 import java.util.List;
 
 /** Utilities for resolving pure-data Java function descriptors. */
+@Internal
 public final class JavaFunctionUtils {
 
     private JavaFunctionUtils() {}

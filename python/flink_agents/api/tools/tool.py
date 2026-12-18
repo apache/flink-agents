@@ -19,12 +19,14 @@ import typing
 from abc import ABC, abstractmethod
 from copy import deepcopy
 from enum import Enum
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Annotated, Any
 
 from pydantic import BaseModel, field_validator
 from typing_extensions import override
 
+from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.resource import ResourceType, SerializableResource
+from flink_agents.api.stability import Experimental, stable
 from flink_agents.api.tools.tool_parameter_injection import (
     InjectedArg,
     merge_injected_args,
@@ -36,6 +38,7 @@ if TYPE_CHECKING:
     from flink_agents.api.tools.function_tool import FunctionTool
 
 
+@stable(since=V1_0_0)
 class ToolType(Enum):
     """Tool type enum.
 
@@ -59,6 +62,7 @@ class ToolType(Enum):
     MCP = "mcp"
 
 
+@stable(since=V1_0_0)
 class ToolMetadata(BaseModel):
     """Metadata of a tools which describes what the tools does and
      how to call the tools.
@@ -89,6 +93,7 @@ class ToolMetadata(BaseModel):
         return deepcopy(self.args_schema)
 
 
+@stable(since=V1_0_0)
 class Tool(SerializableResource, ABC):
     """Base abstract class of all kinds of tools."""
 
@@ -98,7 +103,9 @@ class Tool(SerializableResource, ABC):
     def from_callable(
         func: typing.Callable,
         *,
-        injected_args: dict[str, InjectedArg | dict] | None = None,
+        injected_args: Annotated[
+            dict[str, InjectedArg | dict] | None, Experimental(since=V1_0_0)
+        ] = None,
     ) -> "FunctionTool":
         """Wrap a Python callable as a declarative ``FunctionTool``."""
         from flink_agents.api.function import PythonFunction
