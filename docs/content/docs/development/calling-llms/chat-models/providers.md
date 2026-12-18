@@ -40,7 +40,7 @@ For which providers and models enforce an `output_schema` natively, see [Structu
 
 ### Model Parameter Overrides
 
-These rules apply to Ollama.
+These rules apply to DashScope and Ollama.
 
 - Use `additional_kwargs` only when creating a setup. Its values override matching
   top-level model parameters before validation.
@@ -130,7 +130,7 @@ The DashScope integration currently has a Python implementation only. To use it 
 | `task` | str | `None` | Omit for chat and media understanding. Set `asr` for speech recognition or `image_generation` for image generation and editing. Both require an explicit `model` and select the multimodal API. |
 | `temperature` | float | `None` | Sampling temperature in `[0, 2)`. Defaults to the model’s setting. |
 | `extract_reasoning` | bool | `False` | Extract reasoning content from response |
-| `additional_kwargs` | dict | `{}` | Additional model parameters such as `top_p`. Entries override matching model fields before validation. |
+| `additional_kwargs` | dict | `{}` | Additional model parameters such as `top_p`. |
 
 #### Usage Example
 
