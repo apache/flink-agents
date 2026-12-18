@@ -438,8 +438,12 @@ class ResourceName:
         )
 
         # OpenAI
-        OPENAI_CONNECTION = "flink_agents.integrations.embedding_models.openai_embedding_model.OpenAIEmbeddingModelConnection"
-        OPENAI_SETUP = "flink_agents.integrations.embedding_models.openai_embedding_model.OpenAIEmbeddingModelSetup"
+        OPENAI_CONNECTION: Annotated[str, Stable(since=V1_0_0)] = (
+            "flink_agents.integrations.embedding_models.openai_embedding_model.OpenAIEmbeddingModelConnection"
+        )
+        OPENAI_SETUP: Annotated[str, Stable(since=V1_0_0)] = (
+            "flink_agents.integrations.embedding_models.openai_embedding_model.OpenAIEmbeddingModelSetup"
+        )
 
         # DashScope
         DASHSCOPE_CONNECTION = "flink_agents.integrations.embedding_models.dashscope_embedding_model.DashScopeEmbeddingModelConnection"
@@ -465,8 +469,12 @@ class ResourceName:
             )
 
             # OpenAI
-            OPENAI_CONNECTION = "org.apache.flink.agents.integrations.embeddingmodels.openai.OpenAIEmbeddingModelConnection"
-            OPENAI_SETUP = "org.apache.flink.agents.integrations.embeddingmodels.openai.OpenAIEmbeddingModelSetup"
+            OPENAI_CONNECTION: Annotated[str, Stable(since=V1_0_0)] = (
+                "org.apache.flink.agents.integrations.embeddingmodels.openai.OpenAIEmbeddingModelConnection"
+            )
+            OPENAI_SETUP: Annotated[str, Stable(since=V1_0_0)] = (
+                "org.apache.flink.agents.integrations.embeddingmodels.openai.OpenAIEmbeddingModelSetup"
+            )
 
     @experimental(since=V1_0_0)
     class Tool:

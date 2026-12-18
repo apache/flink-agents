@@ -396,7 +396,7 @@ class MyAgent(Agent):
             clazz=ResourceName.EmbeddingModel.OPENAI_CONNECTION,
             api_key="your-api-key-here",
             base_url="https://api.openai.com/v1",
-            request_timeout=30.0,
+            timeout=30.0,
             max_retries=3
         )
 
@@ -420,7 +420,7 @@ public class MyAgent extends Agent {
     public static ResourceDescriptor openaiConnection() {
         return ResourceDescriptor.Builder.newBuilder(ResourceName.EmbeddingModel.OPENAI_CONNECTION)
                 .addInitialArgument("api_key", System.getenv("OPENAI_API_KEY"))
-                .addInitialArgument("request_timeout", Duration.ofSeconds(30))
+                .addInitialArgument("timeout", Duration.ofSeconds(30))
                 .addInitialArgument("max_retries", 3)
                 .build();
     }
@@ -447,31 +447,31 @@ public class MyAgent extends Agent {
 
 {{< tab "Python" >}}
 
-| Parameter | Type | Default | Description |
-|-----------|------|---------|-------------|
-| `api_key` | str | Required | OpenAI API key for authentication; a blank key is passed through to the SDK for unauthenticated OpenAI-compatible servers (the Java connection rejects a blank key) |
-| `base_url` | str | `"https://api.openai.com/v1"` | OpenAI API base URL |
-| `request_timeout` | float | `30.0` | HTTP request timeout in seconds; `0` disables the timeout |
-| `max_retries` | int | `3` | Maximum number of retry attempts |
-| `organization` | str | None | Optional organization ID; when unset or blank the Python SDK may read `OPENAI_ORG_ID` from the environment (the Java connection sends no organization) |
-| `project` | str | None | Optional project ID; when unset or blank the Python SDK may read `OPENAI_PROJECT_ID` from the environment (the Java connection sends no project) |
+| Parameter      | Type  | Default                       | Description |
+|----------------|-------|-------------------------------|-------------|
+| `api_key`      | str   | Required                      | OpenAI API key; must be a non-blank string. For an OpenAI-compatible server without authentication, pass a placeholder such as `"unused"` |
+| `base_url`     | str   | `"https://api.openai.com/v1"` | Base URL of the OpenAI API or of an OpenAI-compatible server; blank strings are rejected. Passed to the OpenAI SDK without validation; an invalid URL fails when the connection is opened or the first request is made. Must not contain credentials or other sensitive information, because it may appear in logs and error messages |
+| `timeout`      | float | `30.0`                        | Timeout in seconds for each request attempt, from 0 to 2147483.647; `0` disables timeouts |
+| `max_retries`  | int   | `3`                           | Retries after a failed request attempt, an integer from 0 to 2147483647 |
+| `default_headers` | dict  | None                          | Extra HTTP headers for every request, such as `OpenAI-Organization` and `OpenAI-Project` (use these exact names), or headers an OpenAI-compatible gateway needs. Names and values must be strings; HTTP rules for header names and values are left to the SDK. Our validation errors never show header values. When it does not set `OpenAI-Organization` or `OpenAI-Project`, the OpenAI Python SDK may send them from `OPENAI_ORG_ID` and `OPENAI_PROJECT_ID` |
 
 {{< /tab >}}
 
 {{< tab "Java" >}}
 
-| Parameter | Type | Default | Description |
-|-----------|------|---------|-------------|
-| `api_key` | String | Required | OpenAI API key for authentication |
-| `base_url` | String | `"https://api.openai.com/v1"` | OpenAI API base URL |
-| `request_timeout` | Duration / String / Number | `Duration.ofSeconds(30)` | HTTP request timeout in [duration format]({{< ref "docs/operations/configuration#duration-values" >}}); `0` disables the timeout. Integers and unitless integer strings are interpreted as milliseconds. |
-| `max_retries` | Number | `3` | Maximum number of retry attempts, a non-negative integer |
-| `organization` | String | None | Optional organization ID |
-| `project` | String | None | Optional project ID |
+| Parameter      | Type                       | Default                       | Description |
+|----------------|----------------------------|-------------------------------|-------------|
+| `api_key`      | String                     | Required                      | OpenAI API key; must be a non-blank string. For an OpenAI-compatible server without authentication, pass a placeholder such as `"unused"` |
+| `base_url`     | String                     | `"https://api.openai.com/v1"` | Base URL of the OpenAI API or of an OpenAI-compatible server; blank strings are rejected. Passed to the OpenAI SDK without validation; an invalid URL fails when the connection is created or the first request is made. Must not contain credentials or other sensitive information, because it may appear in logs and error messages |
+| `timeout`      | Duration / String / Number | `Duration.ofSeconds(30)`      | Timeout for each request attempt in [duration format]({{< ref "docs/operations/configuration#duration-values" >}}), applied to connecting, reading, writing, and the whole request; from 0 to `Integer.MAX_VALUE` milliseconds, rounded up to whole milliseconds; `0` disables timeouts. Integers and unitless integer strings are interpreted as milliseconds |
+| `max_retries`  | Integer                    | `3`                           | Retries after a failed request attempt, an integer from 0 to 2147483647 |
+| `default_headers` | Map<String, String>       | None                          | Extra HTTP headers for every request, such as `OpenAI-Organization` and `OpenAI-Project`, or headers an OpenAI-compatible gateway needs. Names and values must be strings; HTTP rules for header names and values are left to the SDK. Our validation errors never show header values. When omitted, no extra headers are sent |
 
 {{< /tab >}}
 
 {{< /tabs >}}
+
+`null` or `None` is rejected for every parameter that has a default, and for `api_key`. Note that `timeout` is a number of seconds in Python but a duration in Java, where a bare integer means milliseconds. Unknown parameters, including `model`, `request_timeout`, `organization`, and `project`, are rejected when the connection is created. In Python, our validation errors never contain parameter values; in Java, our errors for unknown parameters and for `default_headers` name the parameter but not its value. Errors raised by the OpenAI SDK or service are outside this guarantee.
 
 #### OpenAIEmbeddingModelSetup Parameters
 
@@ -479,35 +479,35 @@ public class MyAgent extends Agent {
 
 {{< tab "Python" >}}
 
-| Parameter | Type | Default | Description |
-|-----------|------|---------|-------------|
-| `connection` | str | Required | Registered connection Resource name |
-| `model` | str | Required | OpenAI embedding model name |
-| `encoding_format` | str | `"float"` | Wire format, `"float"` or `"base64"`; base64 responses are decoded to floats |
-| `dimensions` | int | None | Output dimensions (text-embedding-3 models only) |
-| `user` | str | None | End-user identifier for monitoring |
-| `additional_kwargs` | dict | `{}` | Extra request body properties sent with every embeddings request; keys may not be `model`, `input`, `encoding_format`, `dimensions` or `user`. A per-call `additional_kwargs` replaces this map |
-
-`additional_kwargs` entries are sent to the API as request body properties; an entry that repeats a typed field fails validation (set the typed argument instead), and `dimensions` must be an integer.
+| Parameter           | Type | Default   | Description |
+|---------------------|------|-----------|-------------|
+| `connection`        | str  | Required  | Registered connection Resource name; must not be blank |
+| `model`             | str  | Required  | OpenAI embedding model name, such as `"text-embedding-3-small"`; must not be blank. May instead be given as an `additional_kwargs` entry |
+| `encoding_format`   | str  | `"float"` | `"float"` or `"base64"`; base64 responses are decoded to floats |
+| `dimensions`        | int  | None      | Number of dimensions of the output embeddings, an integer from 1 to 2147483647 (text-embedding-3 and later models only); omitted uses the model default |
+| `additional_kwargs` | dict | `{}`      | Extra request body properties sent with each request, such as `user`; entries with a `None` value are omitted. Entries named `model`, `encoding_format`, or `dimensions` override the named parameters and are validated like them; `input` is rejected. Keys must be strings; `None` is rejected when the setup is created |
 
 {{< /tab >}}
 
 {{< tab "Java" >}}
 
-| Parameter | Type | Default | Description |
-|-----------|------|---------|-------------|
-| `connection` | String | Required | Registered connection Resource name |
-| `model` | String | Required | OpenAI embedding model name |
-| `encoding_format` | String | `"float"` | Wire format, `"float"` or `"base64"`; base64 responses are decoded to floats |
-| `dimensions` | Number | None | Output dimensions, a positive integer (text-embedding-3 models only) |
-| `user` | String | None | End-user identifier for monitoring |
-| `additional_kwargs` | Map | `{}` | Extra request body properties sent with every embeddings request; keys may not be `model`, `input`, `encoding_format`, `dimensions` or `user`. A per-call `additional_kwargs` replaces this map |
+| Parameter           | Type    | Default   | Description |
+|---------------------|---------|-----------|-------------|
+| `connection`        | String  | Required  | Registered connection Resource name; must not be blank |
+| `model`             | String  | Required  | OpenAI embedding model name, such as `"text-embedding-3-small"`; must not be blank. May instead be given as an `additional_kwargs` entry |
+| `encoding_format`   | String  | `"float"` | `"float"` or `"base64"`; base64 responses are decoded to floats |
+| `dimensions`        | Integer | None      | Number of dimensions of the output embeddings, an integer from 1 to 2147483647 (text-embedding-3 and later models only); omitted uses the model default |
+| `additional_kwargs` | Map     | `{}`      | Extra request body properties sent with each request, such as `user`; entries with a null value are omitted. Entries named `model`, `encoding_format`, or `dimensions` override the named parameters and are validated like them; `input` is rejected. Keys must be strings; null is rejected when the setup is created, and every value must be convertible to JSON |
 
-
-`additional_kwargs` entries that repeat a typed field fail validation instead of overriding it (set the typed argument instead), and `dimensions` must be a positive integer.
 {{< /tab >}}
 
 {{< /tabs >}}
+
+Unknown parameters, including `user`, are rejected when the setup is created; pass `user` in `additional_kwargs`. Unknown parameters are named without their values.
+
+Parameters passed to the setup's `embed` override its parameters key by key; the setup validates them by the same rules before any request is sent, also for an empty batch. In Java, per-call values are converted as at creation, so a `Long` or `"256"` `dimensions` is accepted; in Python, per-call values must already have the declared type, so `dimensions` must be an `int`. A per-call `additional_kwargs` replaces the setup's map rather than merging with it, except that setup entries named `model`, `encoding_format`, or `dimensions` stay in effect until that parameter is overridden. A null or `None` `dimensions` sends none, while a null or `None` `encoding_format` or `additional_kwargs` is rejected; pass `"float"` or an empty map to reset them. Any other per-call parameter is rejected; pass extra request body fields, such as `user`, through `additional_kwargs` instead.
+
+Calling the connection's `embed` directly skips the setup's validation and resolution, so the caller supplies resolved parameters: `model`, `encoding_format` (`"float"` when null or omitted), `dimensions`, and `additional_kwargs`, whose non-null entries are sent as extra request body fields. The connection only rejects an `additional_kwargs` that is not a map or that repeats a request field (`input`, `model`, `encoding_format`, `dimensions`), ignores other parameters, and leaves value rules to the SDK and OpenAI. In Python, call `open()` on a connection before calling its `embed` directly and `close()` when done; an unopened or closed connection raises a `RuntimeError`.
 
 A batch of texts is embedded in a single request, so it must stay within OpenAI's per-request limits (2048 inputs at the time of writing); split larger batches before calling. Token usage reported by the API is available in the `EmbeddingResult` returned by `embed`.
 

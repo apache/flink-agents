@@ -67,8 +67,8 @@ from flink_agents.integrations.embedding_models.local import ollama_embedding_mo
         (
             openai_embedding_model.OpenAIEmbeddingModelConnection,
             {"api_key": "fake-key"},
-            "request_timeout",
-            openai_embedding_model.DEFAULT_REQUEST_TIMEOUT,
+            "timeout",
+            openai_embedding_model.DEFAULT_TIMEOUT,
         ),
     ],
 )

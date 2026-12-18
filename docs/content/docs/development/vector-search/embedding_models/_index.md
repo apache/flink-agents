@@ -133,7 +133,7 @@ class MyAgent(Agent):
             clazz=ResourceName.EmbeddingModel.OPENAI_CONNECTION,
             api_key="your-api-key-here",
             base_url="https://api.openai.com/v1",
-            request_timeout=30.0
+            timeout=30.0
         )
 
     @embedding_model_setup
