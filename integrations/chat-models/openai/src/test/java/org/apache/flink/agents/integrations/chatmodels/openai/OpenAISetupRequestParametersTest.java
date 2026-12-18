@@ -34,6 +34,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -130,6 +131,40 @@ class OpenAISetupRequestParametersTest {
         assertStore(body, false);
         assertThat(body.has("top_p")).isFalse();
         assertThat(body.has("parallel_tool_calls")).isFalse();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void explicitNullOverridesReachTheSdk(boolean responses) throws Exception {
+        Map<String, Object> overrides = new HashMap<>();
+        overrides.put("temperature", null);
+        overrides.put("top_p", null);
+        overrides.put("parallel_tool_calls", null);
+        if (responses) {
+            overrides.put("max_output_tokens", null);
+            overrides.put("reasoning", null);
+            overrides.put("instructions", null);
+        } else {
+            overrides.put("max_completion_tokens", null);
+            overrides.put("reasoning_effort", null);
+        }
+
+        // The default model normally gets reasoning_effort="none" when tools are present.
+        JsonNode body = request(responses, Map.of("temperature", 0.7), overrides, true);
+        for (String key : overrides.keySet()) {
+            assertThat(body.path(key).isNull()).as(key).isTrue();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void rejectsNullOverridesForModelAndDefaultedOptions(boolean responses) {
+        for (String key : List.of("model", "strict", "store")) {
+            assertThatThrownBy(
+                            () -> request(responses, Map.of(), Collections.singletonMap(key, null)))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining(key);
+        }
     }
 
     @ParameterizedTest

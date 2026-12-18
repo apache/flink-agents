@@ -21,6 +21,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.openai.client.OpenAIClient;
+import com.openai.core.JsonField;
 import com.openai.core.JsonValue;
 import com.openai.models.ChatModel;
 import com.openai.models.FunctionDefinition;
@@ -286,13 +287,15 @@ public class OpenAICompletionsConnection extends BaseChatModelConnection {
                         .model(ChatModel.of(modelName))
                         .messages(OpenAIChatCompletionsUtils.convertToOpenAIMessages(messages));
 
-        Boolean parallelToolCalls = (Boolean) modelParams.remove("parallel_tool_calls");
         if (tools != null && !tools.isEmpty()) {
             modelParams.remove("tools");
             builder.tools(convertTools(tools, strictMode));
-            if (parallelToolCalls != null) {
-                builder.parallelToolCalls(parallelToolCalls);
+            if (modelParams.containsKey("parallel_tool_calls")) {
+                builder.parallelToolCalls(
+                        JsonField.ofNullable((Boolean) modelParams.remove("parallel_tool_calls")));
             }
+        } else {
+            modelParams.remove("parallel_tool_calls");
         }
 
         // Native structured output applies only for a POJO Class schema; a RowTypeInfo (wrapped in
@@ -307,28 +310,28 @@ public class OpenAICompletionsConnection extends BaseChatModelConnection {
                     OpenAIChatCompletionsUtils.toNativeResponseFormat((Class<?>) outputSchema));
         }
 
-        Object temperature = modelParams.remove("temperature");
-        if (temperature != null) {
-            builder.temperature(((Number) temperature).doubleValue());
+        if (modelParams.containsKey("temperature")) {
+            Number temperature = (Number) modelParams.remove("temperature");
+            builder.temperature(temperature == null ? null : temperature.doubleValue());
         }
 
-        Object maxCompletionTokens = modelParams.remove("max_completion_tokens");
-        if (maxCompletionTokens instanceof Number) {
-            builder.maxCompletionTokens(((Number) maxCompletionTokens).longValue());
+        if (modelParams.containsKey("max_completion_tokens")) {
+            Number limit = (Number) modelParams.remove("max_completion_tokens");
+            builder.maxCompletionTokens(limit == null ? null : limit.longValue());
         }
 
-        Number topP = (Number) modelParams.remove("top_p");
-        if (topP != null) {
-            builder.topP(topP.doubleValue());
-        }
-        Boolean store = (Boolean) modelParams.remove("store");
-        if (store != null) {
-            builder.store(store);
+        if (modelParams.containsKey("top_p")) {
+            Number topP = (Number) modelParams.remove("top_p");
+            builder.topP(topP == null ? null : topP.doubleValue());
         }
 
-        Object reasoningEffort = modelParams.remove("reasoning_effort");
-        if (reasoningEffort instanceof String) {
-            builder.reasoningEffort(ReasoningEffort.of((String) reasoningEffort));
+        if (modelParams.containsKey("store")) {
+            builder.store((Boolean) modelParams.remove("store"));
+        }
+
+        if (modelParams.containsKey("reasoning_effort")) {
+            String effort = (String) modelParams.remove("reasoning_effort");
+            builder.reasoningEffort(effort == null ? null : ReasoningEffort.of(effort));
         }
 
         modelParams.forEach(

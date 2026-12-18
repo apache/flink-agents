@@ -141,43 +141,43 @@ public class OpenAIResponsesModelConnection extends BaseChatModelConnection {
                         .model(ChatModel.of(modelName))
                         .inputOfResponse(inputItems);
 
-        Boolean parallelToolCalls = (Boolean) modelParams.remove("parallel_tool_calls");
         if (tools != null && !tools.isEmpty()) {
             modelParams.remove("tools");
             builder.tools(OpenAIResponsesUtils.convertTools(tools, strictMode));
-            if (parallelToolCalls != null) {
-                builder.parallelToolCalls(parallelToolCalls);
+            if (modelParams.containsKey("parallel_tool_calls")) {
+                builder.parallelToolCalls((Boolean) modelParams.remove("parallel_tool_calls"));
             }
+        } else {
+            modelParams.remove("parallel_tool_calls");
         }
 
-        Object temperature = modelParams.remove("temperature");
-        if (temperature != null) {
-            builder.temperature(((Number) temperature).doubleValue());
+        if (modelParams.containsKey("temperature")) {
+            Number temperature = (Number) modelParams.remove("temperature");
+            builder.temperature(temperature == null ? null : temperature.doubleValue());
         }
 
-        Number topP = (Number) modelParams.remove("top_p");
-        if (topP != null) {
-            builder.topP(topP.doubleValue());
+        if (modelParams.containsKey("top_p")) {
+            Number topP = (Number) modelParams.remove("top_p");
+            builder.topP(topP == null ? null : topP.doubleValue());
         }
 
-        Object maxOutputTokens = modelParams.remove("max_output_tokens");
-        if (maxOutputTokens != null) {
-            builder.maxOutputTokens(((Number) maxOutputTokens).longValue());
+        if (modelParams.containsKey("max_output_tokens")) {
+            Number limit = (Number) modelParams.remove("max_output_tokens");
+            builder.maxOutputTokens(limit == null ? null : limit.longValue());
         }
 
-        Map<?, ?> reasoning = (Map<?, ?>) modelParams.remove("reasoning");
-        if (reasoning != null) {
-            builder.reasoning(ObjectMappers.jsonMapper().convertValue(reasoning, Reasoning.class));
+        if (modelParams.containsKey("reasoning")) {
+            builder.reasoning(
+                    ObjectMappers.jsonMapper()
+                            .convertValue(modelParams.remove("reasoning"), Reasoning.class));
         }
 
-        Object store = modelParams.remove("store");
-        if (store != null) {
-            builder.store((Boolean) store);
+        if (modelParams.containsKey("store")) {
+            builder.store((Boolean) modelParams.remove("store"));
         }
 
-        Object instructions = modelParams.remove("instructions");
-        if (instructions instanceof String) {
-            builder.instructions((String) instructions);
+        if (modelParams.containsKey("instructions")) {
+            builder.instructions((String) modelParams.remove("instructions"));
         }
 
         modelParams.forEach(

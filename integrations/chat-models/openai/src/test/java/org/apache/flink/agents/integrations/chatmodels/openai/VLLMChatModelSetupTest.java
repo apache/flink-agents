@@ -28,6 +28,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 
@@ -159,6 +160,10 @@ class VLLMChatModelSetupTest {
                 assertThat(body.path("top_k").intValue()).isEqualTo(8);
                 assertThat(body.path("parallel_tool_calls").isBoolean()).isTrue();
                 assertThat(body.path("parallel_tool_calls").booleanValue()).isFalse();
+                setup.chat(messages, List.of(), Collections.singletonMap("top_p", null), null);
+                body = ObjectMappers.jsonMapper().readTree(endpoint.lastRequestBody());
+                assertThat(body.path("top_p").isNull()).isTrue();
+                assertThat(setup.getParameters()).containsEntry("top_p", 0.7);
                 assertThatThrownBy(() -> setup.chat(messages, List.of(), Map.of("top_p", 0), null))
                         .isInstanceOf(IllegalArgumentException.class)
                         .hasMessageContaining("top_p");
