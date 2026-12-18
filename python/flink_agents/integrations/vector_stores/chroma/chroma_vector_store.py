@@ -211,6 +211,11 @@ class ChromaVectorStore(CollectionManageableVectorStore):
 
     @property
     @override
+    def default_collection(self) -> str:
+        return self.collection
+
+    @property
+    @override
     def store_kwargs(self) -> Dict[str, Any]:
         return {
             "collection": self.collection,

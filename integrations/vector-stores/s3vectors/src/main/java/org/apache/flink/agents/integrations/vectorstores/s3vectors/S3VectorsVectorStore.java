@@ -58,7 +58,7 @@ import java.util.UUID;
  * <p>Supported parameters:
  *
  * <ul>
- *   <li><b>embedding_model</b> (required): name of the embedding model resource
+ *   <li><b>embedding_model</b> (optional): resource name for embedding text
  *   <li><b>vector_bucket</b> (required): S3 Vectors bucket name
  *   <li><b>vector_index</b> (required): S3 Vectors index name
  *   <li><b>region</b> (optional): AWS region (default: us-east-1)

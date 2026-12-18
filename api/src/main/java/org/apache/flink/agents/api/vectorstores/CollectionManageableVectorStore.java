@@ -18,13 +18,22 @@
 package org.apache.flink.agents.api.vectorstores;
 
 import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
 import org.apache.flink.agents.api.annotation.Stable;
+
+import javax.annotation.Nullable;
 
 import java.util.Map;
 
 /** Base interface for vector store which supports collection management. */
 @Stable(since = ApiVersions.V1_0_0)
 public interface CollectionManageableVectorStore {
+
+    /** Returns the default collection for document operations, or null if none is configured. */
+    @Experimental(since = ApiVersions.V1_0_0)
+    default @Nullable String getDefaultCollection() {
+        return null;
+    }
 
     /**
      * Create the collection if it doesn't already exist; no-op otherwise.

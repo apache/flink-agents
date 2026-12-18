@@ -90,6 +90,14 @@ public class PythonCollectionManageableVectorStoreTest {
     }
 
     @Test
+    void readsDefaultCollectionFromPython() {
+        when(mockAdapter.invoke("python_java_utils.get_default_collection", mockVectorStore))
+                .thenReturn("articles");
+
+        assertThat(vectorStore.getDefaultCollection()).isEqualTo("articles");
+    }
+
+    @Test
     void testCreateCollectionIfNotExistsWithMetadata() throws Exception {
         String collectionName = "test_collection";
         Map<String, Object> metadata = new HashMap<>();

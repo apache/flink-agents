@@ -80,6 +80,7 @@ public class MilvusVectorStoreTest {
         Map<String, Object> kwargs = store.getStoreKwargs();
         assertThat(store).isInstanceOf(BaseVectorStore.class);
         assertThat(store).isInstanceOf(CollectionManageableVectorStore.class);
+        assertThat(store.getDefaultCollection()).isEqualTo("test_collection");
         assertThat(kwargs).containsEntry("collection", "test_collection");
         assertThat(kwargs).containsEntry("index", "test_collection");
         assertThat(kwargs).containsEntry("dims", 5);

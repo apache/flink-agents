@@ -26,7 +26,7 @@ from typing_extensions import Self, override
 from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.embedding_models.embedding_model import BaseEmbeddingModelSetup
 from flink_agents.api.resource import Resource, ResourceType
-from flink_agents.api.stability import internal, stable
+from flink_agents.api.stability import experimental, internal, stable
 
 
 @stable(since=V1_0_0)
@@ -210,14 +210,6 @@ class BaseVectorStore(Resource, ABC):
             "integration)."
         ),
     )
-    collection: str | None = Field(
-        default=None,
-        description=(
-            "Default collection this store operates on when a caller does "
-            "not specify one. Implementations may override the default "
-            "value; ``None`` means the backend's own fallback applies."
-        ),
-    )
 
     @classmethod
     @override
@@ -236,7 +228,7 @@ class BaseVectorStore(Resource, ABC):
 
     @override
     def open(self) -> None:
-        if self.embedding_model is not None:
+        if isinstance(self.embedding_model, str):
             self.embedding_model = cast(
                 "BaseEmbeddingModelSetup",
                 self.resource_context.get_resource(
@@ -485,6 +477,12 @@ class BaseVectorStore(Resource, ABC):
 @stable(since=V1_0_0)
 class CollectionManageableVectorStore(BaseVectorStore, ABC):
     """Base abstract class for vector store which support collection management."""
+
+    @property
+    @experimental(since=V1_0_0)
+    def default_collection(self) -> str | None:
+        """Return the default collection for document operations, if any."""
+        return None
 
     @abstractmethod
     def create_collection_if_not_exists(self, name: str, **kwargs: Any) -> None:

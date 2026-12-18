@@ -16,6 +16,7 @@
 # limitations under the License.
 #################################################################################
 import tempfile
+from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, create_autospec
 
@@ -25,6 +26,7 @@ from flink_agents.api.chat_message import ChatMessage, MessageRole, TextBlock
 from flink_agents.api.chat_result import ChatResult, TokenUsage
 from flink_agents.api.embedding_models.embedding_model import EmbeddingResult
 from flink_agents.api.memory.long_term_memory import (
+    LongTermMemoryOptions,
     MemorySet,
     MemorySetItem,
 )
@@ -40,6 +42,8 @@ from flink_agents.integrations.vector_stores.chroma.chroma_vector_store import (
 from flink_agents.integrations.vector_stores.mem0.mem0_vector_store import (
     Mem0VectorStore,
 )
+from flink_agents.plan.configuration import AgentConfiguration
+from flink_agents.runtime.flink_runner_context import _init_long_term_memory
 from flink_agents.runtime.memory.mem0.mem0_long_term_memory import Mem0LongTermMemory
 
 
@@ -145,14 +149,24 @@ def _build_vector_store(backend: str, tmpdir: str) -> CollectionManageableVector
 
 
 @pytest.fixture(scope="module", params=["chroma", "mem0"])
-def mock_ctx(request):
+def mock_ctx(request, tmp_path_factory):
+    path = tmp_path_factory.mktemp("mem0")
+    return _context_for_store(_build_vector_store(request.param, str(path)))
+
+
+def _context_for_store(vector_store: CollectionManageableVectorStore) -> MagicMock:
     ctx = create_autospec(RunnerContext, instance=True)
-    ctx.config = MagicMock()
-    ctx.config.get = MagicMock(side_effect=lambda opt: None)
+    ctx._j_runner_context = MagicMock()
+    ctx.config = AgentConfiguration(
+        {
+            "long-term-memory.mem0.chat-model-setup": "test_chat_model",
+            "long-term-memory.mem0.embedding-model-setup": "test_embedding_model",
+            "long-term-memory.mem0.vector-store": "test_vector_store",
+        }
+    )
 
     chat_model = MockChatModelSetup()
     embedding_model = MockEmbeddingModelSetup()
-    vector_store = _build_vector_store(request.param, tempfile.mkdtemp())
 
     def get_resource(name: str, resource_type: Any, **kwargs: Any) -> Any:
         if resource_type == ResourceType.CHAT_MODEL and name == "test_chat_model":
@@ -172,18 +186,69 @@ def mock_ctx(request):
 
 @pytest.fixture(scope="module")
 def ltm(mock_ctx):
-    mem0_ltm = Mem0LongTermMemory(
-        ctx=mock_ctx,
-        job_id="test_job_001",
-        chat_model_name="test_chat_model",
-        embedding_model_name="test_embedding_model",
-        vector_store_name="test_vector_store",
-        mailbox_thread_checker=lambda: None,
-    )
+    mem0_ltm = _init_long_term_memory(mock_ctx, "test_job_001")
     # Operations refuse an absent or empty key, so the fixture runs under the key an
     # action would have switched to.
     mem0_ltm.switch_context("test_key", observation_id="test-action")
     return mem0_ltm
+
+
+@pytest.mark.parametrize("collection", [None, "agent_memory"])
+def test_mem0_reset_preserves_retrieval_documents(
+    tmp_path: Path, collection: str | None
+) -> None:
+    store = _build_vector_store("chroma", str(tmp_path))
+    store.add(
+        Document(
+            id="doc", content="keep", metadata={"kind": "doc"}, embedding=[1.0, 0.0]
+        )
+    )
+    ctx = _context_for_store(store)
+    if collection is not None:
+        ctx.config.set(LongTermMemoryOptions.Mem0.COLLECTION, collection)
+    memory = _init_long_term_memory(ctx, "job")
+    memory.switch_context("key", observation_id="test")
+    driver = memory._mem0_instance.vector_store
+    driver.insert([[1.0, 0.0]], [{"data": "forget"}], ["memory"])
+    assert driver.get("memory") is not None
+    assert store.get(ids="doc")
+
+    driver.reset()
+
+    assert [doc.id for doc in store.get()] == ["doc"]
+    assert driver.get("memory") is None
+    assert driver.list_cols() == [collection or "flink_agents_mem0_ltm"]
+
+
+def test_telemetry_does_not_create_a_separate_collection(monkeypatch) -> None:
+    from mem0.memory import main
+
+    monkeypatch.setattr(main, "MEM0_TELEMETRY", True)
+    monkeypatch.setattr(main, "capture_event", MagicMock())
+    store = create_autospec(CollectionManageableVectorStore, instance=True)
+    ctx = _context_for_store(store)
+    ctx.config.set(LongTermMemoryOptions.Mem0.COLLECTION, "agent_memory")
+    memory = _init_long_term_memory(ctx, "job")
+    memory.switch_context("key", observation_id="test")
+
+    calls = store.create_collection_if_not_exists.call_args_list
+    assert {call.args[0] for call in calls} == {"agent_memory"}
+    config = memory._mem0_instance.config.vector_store.config
+    assert config.collection_name == "agent_memory"
+    with pytest.raises(AttributeError):
+        config.collection_name = "other"
+
+
+def test_mem0_rejects_blank_collection() -> None:
+    store = create_autospec(CollectionManageableVectorStore, instance=True)
+    ctx = _context_for_store(store)
+    ctx.config.set(LongTermMemoryOptions.Mem0.COLLECTION, "  ")
+    memory = _init_long_term_memory(ctx, "job")
+
+    with pytest.raises(ValueError, match="long-term-memory.mem0.collection"):
+        memory.switch_context("key", observation_id="test")
+
+    store.create_collection_if_not_exists.assert_not_called()
 
 
 def test_search_threshold_uses_the_vector_query_score(ltm) -> None:
@@ -415,14 +480,7 @@ def test_delete_batch_stops_at_missing_id_without_rollback(ltm) -> None:
 @pytest.mark.parametrize("scope", ["job", "key", "set"])
 def test_explicit_ids_address_records_outside_memory_set(mock_ctx, scope) -> None:
     def get_set(job: str, key: str, name: str) -> MemorySet:
-        memory = Mem0LongTermMemory(
-            ctx=mock_ctx,
-            job_id=job,
-            chat_model_name="test_chat_model",
-            embedding_model_name="test_embedding_model",
-            vector_store_name="test_vector_store",
-            mailbox_thread_checker=lambda: None,
-        )
+        memory = _init_long_term_memory(mock_ctx, job)
         memory.switch_context(key, observation_id="id-scope-action")
         return memory.get_memory_set(name)
 
@@ -565,8 +623,7 @@ def test_token_usage_reported_on_switch_context() -> None:
     metric_group = MockMetricGroup()
 
     ctx = create_autospec(RunnerContext, instance=True)
-    ctx.config = MagicMock()
-    ctx.config.get = MagicMock(side_effect=lambda opt: None)
+    ctx.config = AgentConfiguration()
     ctx.agent_metric_group = metric_group
 
     chat_model = MockChatModelWithTokenUsage()
@@ -626,8 +683,7 @@ def test_token_usage_flushed_on_close() -> None:
     metric_group = MockMetricGroup()
 
     ctx = create_autospec(RunnerContext, instance=True)
-    ctx.config = MagicMock()
-    ctx.config.get = MagicMock(side_effect=lambda opt: None)
+    ctx.config = AgentConfiguration()
     ctx.agent_metric_group = metric_group
 
     chat_model = MockChatModelWithTokenUsage()

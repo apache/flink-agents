@@ -68,7 +68,7 @@ import java.util.UUID;
  * <p>Supported parameters:
  *
  * <ul>
- *   <li><b>embedding_model</b> (required): name of the embedding model resource
+ *   <li><b>embedding_model</b> (optional): resource name for embedding text
  *   <li><b>endpoint</b> (required): OpenSearch endpoint URL
  *   <li><b>index</b> (required): default index name
  *   <li><b>service_type</b> (optional): "serverless" (default) or "domain"
@@ -260,6 +260,11 @@ public class OpenSearchVectorStore extends BaseVectorStore
     }
 
     // ---- BaseVectorStore ----
+
+    @Override
+    public @Nullable String getDefaultCollection() {
+        return index;
+    }
 
     @Override
     public Map<String, Object> getStoreKwargs() {

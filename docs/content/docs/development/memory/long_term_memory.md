@@ -44,15 +44,14 @@ Mem0 Long-Term Memory uses the Python runtime with both the Java and Python APIs
 
 ## Configuration
 
-Mem0 Long-Term Memory is enabled by setting three configuration options:
+Set the chat model, embedding model, and vector store to enable Mem0 Long-Term Memory on the `RunnerContext`.
 
-| Key                                        | Type   | Description                      |
-|--------------------------------------------|--------|----------------------------------|
-| `long-term-memory.mem0.chat-model-setup`   | String | Resource name of the chat model  |
-| `long-term-memory.mem0.embedding-model-setup` | String | Resource name of the embedding model |
-| `long-term-memory.mem0.vector-store`       | String | Resource name of the vector store |
-
-When all three options are configured, the framework automatically creates a Mem0-based Long-Term Memory instance and attaches it to the `RunnerContext`.
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `long-term-memory.mem0.chat-model-setup` | String | Required | Chat model resource name |
+| `long-term-memory.mem0.embedding-model-setup` | String | Required | Embedding model resource name |
+| `long-term-memory.mem0.vector-store` | String | Required | Vector store resource name |
+| `long-term-memory.mem0.collection` | String | `flink_agents_mem0_ltm` | Reserve this collection for memory. Mem0 deletes and recreates it on reset. |
 
 ### Configuration Example
 
