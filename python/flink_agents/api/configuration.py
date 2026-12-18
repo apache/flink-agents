@@ -25,6 +25,10 @@ from typing import Any, ClassVar, Generic, Iterable, Type, TypeGuard, TypeVar, f
 T = TypeVar("T")
 
 
+class _ValueFreeError(ValueError):
+    """Validation failure whose message never includes the input value."""
+
+
 def _matches_type(value: Any, config_type: type[T]) -> TypeGuard[T]:
     return isinstance(value, config_type) and not (
         config_type in {int, float} and isinstance(value, bool)
@@ -77,8 +81,12 @@ class AllowedValues(Generic[T]):
         else:
             permitted = type(value) is type(self._values[0]) and value in self._values
         if not permitted:
-            msg = f"{key}: value is not in allowed values"
-            raise ValueError(msg)
+            allowed = ", ".join(
+                str(choice.value if isinstance(choice, Enum) else choice)
+                for choice in self._values
+            )
+            msg = f"{key}: expected one of [{allowed}]"
+            raise _ValueFreeError(msg)
 
 
 @dataclass(frozen=True)
@@ -195,22 +203,22 @@ class NumericRange(Generic[T]):
     def _check_finite(key: str, value: T) -> None:
         if isinstance(value, float) and not math.isfinite(value):
             msg = f"{key}: bounded values must be finite"
-            raise ValueError(msg)
+            raise _ValueFreeError(msg)
 
     def _validate(self, key: str, value: T) -> None:
         self._check_finite(key, value)
         if self.minimum is not None and value < self.minimum:
             msg = f"{key}: value is below minimum {self.minimum}"
-            raise ValueError(msg)
+            raise _ValueFreeError(msg)
         if not self.minimum_inclusive and value == self.minimum:
             msg = f"{key}: value equals excluded minimum {self.minimum}"
-            raise ValueError(msg)
+            raise _ValueFreeError(msg)
         if self.maximum is not None and value > self.maximum:
             msg = f"{key}: value is above maximum {self.maximum}"
-            raise ValueError(msg)
+            raise _ValueFreeError(msg)
         if not self.maximum_inclusive and value == self.maximum:
             msg = f"{key}: value equals excluded maximum {self.maximum}"
-            raise ValueError(msg)
+            raise _ValueFreeError(msg)
 
 
 class ConfigOption(Generic[T]):
@@ -285,11 +293,11 @@ class ConfigOption(Generic[T]):
         if value is None:
             if self._required:
                 msg = f"{self._key}: required option is missing"
-                raise ValueError(msg)
+                raise _ValueFreeError(msg)
             return None
         if not _matches_type(value, self._type):
             msg = f"{self._key}: expected {self._type.__name__}"
-            raise ValueError(msg)
+            raise _ValueFreeError(msg)
         if self._constraint is not None:
             self._constraint._validate(self._key, value)
         return value

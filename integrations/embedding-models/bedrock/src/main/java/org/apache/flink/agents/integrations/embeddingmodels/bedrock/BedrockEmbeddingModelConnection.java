@@ -178,7 +178,7 @@ public class BedrockEmbeddingModelConnection extends BaseEmbeddingModelConnectio
                 return RetryMode.LEGACY;
             default:
                 throw new IllegalArgumentException(
-                        RETRY_MODE.getKey() + ": unsupported retry mode " + retryMode);
+                        RETRY_MODE.getKey() + ": expected one of [standard, adaptive, legacy]");
         }
     }
 

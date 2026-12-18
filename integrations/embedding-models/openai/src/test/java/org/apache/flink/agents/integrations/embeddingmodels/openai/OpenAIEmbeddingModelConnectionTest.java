@@ -37,6 +37,7 @@ import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
 
 /** Tests for the parameters of {@link OpenAIEmbeddingModelConnection}. */
 class OpenAIEmbeddingModelConnectionTest {
@@ -160,10 +161,47 @@ class OpenAIEmbeddingModelConnectionTest {
         Map<String, Object> arguments = new HashMap<>();
         arguments.put("api_key", SECRET);
         arguments.put(key, value);
-        assertThatThrownBy(() -> connection(arguments))
+        assertValueFree(catchThrowable(() -> connection(arguments)), key, message);
+    }
+
+    @Test
+    @DisplayName("Nested header values and misspelled keys never leak in errors or causes")
+    void testNestedHeadersAndUnknownKeysNeverLeakValues() {
+        Map<String, Object> nestedHeader = new HashMap<>();
+        nestedHeader.put("api_key", SECRET);
+        nestedHeader.put("default_headers", Map.of("X-Key", Map.of("secret", SECRET)));
+        assertValueFree(
+                catchThrowable(() -> connection(nestedHeader)),
+                "default_headers",
+                "default_headers: expected string names and values");
+
+        Map<String, Object> misspelled = new HashMap<>();
+        misspelled.put("api_key", SECRET);
+        misspelled.put("api_keey", SECRET);
+        assertValueFree(
+                catchThrowable(() -> connection(misspelled)),
+                "api_keey",
+                "Unknown resource parameter: api_keey");
+
+        Map<String, Object> wrongType = new HashMap<>();
+        wrongType.put("api_key", SECRET);
+        wrongType.put("timeout", SECRET);
+        assertValueFree(
+                catchThrowable(() -> connection(wrongType)),
+                "timeout",
+                "timeout: expected a duration");
+    }
+
+    private static void assertValueFree(Throwable error, String key, String message) {
+        assertThat(error)
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining(message)
                 .hasMessageNotContaining(SECRET);
+        Throwable cause = error.getCause();
+        while (cause != null) {
+            assertThat(cause.getMessage()).doesNotContain(SECRET);
+            cause = cause.getCause();
+        }
     }
 
     @Test

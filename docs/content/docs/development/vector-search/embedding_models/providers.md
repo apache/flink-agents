@@ -490,7 +490,7 @@ public class MyAgent extends Agent {
 
 {{< /tabs >}}
 
-`null` or `None` is rejected for every parameter that has a default, and for `api_key`. Note that `timeout` is a number of seconds in Python but a duration in Java, where a bare integer means milliseconds. Unknown parameters, including `model`, `request_timeout`, `organization`, and `project`, are rejected when the connection is created. In Python, our validation errors never contain parameter values; in Java, our errors for unknown parameters and for `default_headers` name the parameter but not its value. Errors raised by the OpenAI SDK or service are outside this guarantee.
+`null` or `None` is rejected for every parameter that has a default, and for `api_key`. Note that `timeout` is a number of seconds in Python but a duration in Java, where a bare integer means milliseconds. Unknown parameters, including `model`, `request_timeout`, `organization`, and `project`, are rejected when the connection is created. Our validation errors never contain parameter values in either language. Errors raised by the OpenAI SDK or service are outside this guarantee.
 
 #### OpenAIEmbeddingModelSetup Parameters
 

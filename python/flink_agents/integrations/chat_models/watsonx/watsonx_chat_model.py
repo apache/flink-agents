@@ -55,7 +55,10 @@ from flink_agents.api.chat_models.chat_model import (
 from flink_agents.api.chat_result import ChatResult, TokenUsage
 from flink_agents.api.configuration import NumericRange
 from flink_agents.api.resource import ResourceName
-from flink_agents.api.resource_configuration import ResourceConfiguration
+from flink_agents.api.resource_configuration import (
+    ResourceConfiguration,
+    _validation_error,
+)
 from flink_agents.api.resource_option import ResourceOption
 from flink_agents.api.stability import Experimental, stable
 from flink_agents.api.tools.tool import Tool
@@ -259,10 +262,7 @@ class WatsonxConnectionConfiguration(ResourceConfiguration):
     def _invalid_option(cls, message: str, *, key: str) -> ValidationError:
         # A model-level ValueError would include the full input, including
         # credentials, when constructed through model_validate().
-        return ValidationError.from_exception_data(
-            cls.__name__,
-            [{"type": "value_error", "loc": (key,), "ctx": {"error": message}}],
-        )
+        return _validation_error(cls.__name__, (key,), message)
 
     def __init__(self, arguments: Mapping[str, Any]) -> None:
         """Resolve each environment fallback before checking credentials and scope."""

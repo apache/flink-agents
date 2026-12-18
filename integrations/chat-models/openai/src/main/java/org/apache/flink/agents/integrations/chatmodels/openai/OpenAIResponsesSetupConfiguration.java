@@ -84,7 +84,7 @@ public final class OpenAIResponsesSetupConfiguration extends OpenAISetupConfigur
         if (reasoning.containsKey(field)
                 && (!(value instanceof String) || !allowed.contains(value))) {
             throw new IllegalArgumentException(
-                    "reasoning." + field + ": expected one of " + allowed + ", got " + value);
+                    "reasoning." + field + ": expected one of " + allowed);
         }
     }
 }

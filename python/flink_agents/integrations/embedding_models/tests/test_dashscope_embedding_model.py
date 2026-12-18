@@ -290,12 +290,12 @@ def test_setup_rejects_invalid_per_call_overrides(
         (
             DashScopeEmbeddingModelSetup,
             {"connection": "dashscope", "dimension": "sk-SECRET"},
-            "dimension: invalid value",
+            "dimension: Expected an integer",
         ),
         (
             DashScopeEmbeddingModelConnection,
             {"api_key": "key", "max_retries": "sk-SECRET"},
-            "max_retries: invalid value",
+            "max_retries: Expected an integer",
         ),
         (
             DashScopeEmbeddingModelConnection,

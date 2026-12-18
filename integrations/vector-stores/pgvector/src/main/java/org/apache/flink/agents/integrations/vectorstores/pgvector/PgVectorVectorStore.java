@@ -1166,9 +1166,7 @@ public class PgVectorVectorStore extends BaseVectorStore
     private static void checkIndexedDimensions(int dims, IndexType index) {
         if (index != IndexType.NONE && dims > MAX_INDEXED_DIMENSIONS) {
             throw new IllegalArgumentException(
-                    "dims "
-                            + dims
-                            + " exceeds the "
+                    "dims exceeds the "
                             + MAX_INDEXED_DIMENSIONS
                             + "-dimension limit of pgvector "
                             + index
@@ -1402,8 +1400,7 @@ public class PgVectorVectorStore extends BaseVectorStore
         String hash = String.format("%08x", table.hashCode());
         int keep = MAX_IDENTIFIER_LENGTH - suffix.length() - hash.length() - 1;
         if (keep < 1) {
-            throw new IllegalArgumentException(
-                    "Column name too long to derive an index name: " + column);
+            throw new IllegalArgumentException("Column name too long to derive an index name.");
         }
         return table.substring(0, keep) + "_" + hash + suffix;
     }
@@ -1495,10 +1492,7 @@ public class PgVectorVectorStore extends BaseVectorStore
                         || Double.isInfinite(number)
                         || number != Math.rint(number)) {
                     throw new IllegalArgumentException(
-                            "index_params value for '"
-                                    + key
-                                    + "' must be an integer, got: "
-                                    + value);
+                            "index_params value for '" + key + "' must be an integer");
                 }
                 params.put(key, ((Number) value).longValue());
                 continue;
@@ -1506,10 +1500,7 @@ public class PgVectorVectorStore extends BaseVectorStore
             String text = String.valueOf(value);
             if (value == null || !INDEX_PARAM_VALUE.matcher(text).matches()) {
                 throw new IllegalArgumentException(
-                        "index_params value for '"
-                                + key
-                                + "' must be an integer or a plain word, got: "
-                                + text);
+                        "index_params value for '" + key + "' must be an integer or a plain word");
             }
             params.put(key, text);
         }
@@ -1523,8 +1514,7 @@ public class PgVectorVectorStore extends BaseVectorStore
         if (uri != null && !uri.isEmpty()) {
             if (!uri.startsWith("jdbc:postgresql:")) {
                 throw new IllegalArgumentException(
-                        "uri must be a PostgreSQL JDBC URL starting with jdbc:postgresql:, got: "
-                                + redactUri(uri));
+                        "uri must be a PostgreSQL JDBC URL starting with jdbc:postgresql:");
             }
             for (String conflicting : new String[] {"host", "port", "database"}) {
                 if (descriptor.getArgument(conflicting) != null) {
@@ -1579,10 +1569,7 @@ public class PgVectorVectorStore extends BaseVectorStore
                             + " must be at most "
                             + MAX_INDEXED_COLUMN_LENGTH
                             + " characters so that its index name fits the PostgreSQL identifier"
-                            + " limit, got "
-                            + value.length()
-                            + ": "
-                            + value);
+                            + " limit");
         }
         return value;
     }
@@ -1597,19 +1584,14 @@ public class PgVectorVectorStore extends BaseVectorStore
         if (value == null || !IDENTIFIER.matcher(value).matches()) {
             throw new IllegalArgumentException(
                     argumentName
-                            + " must match [A-Za-z_][A-Za-z0-9_]* (letters, digits, underscores),"
-                            + " got: "
-                            + value);
+                            + " must match [A-Za-z_][A-Za-z0-9_]* (letters, digits, underscores)");
         }
         if (value.length() > MAX_IDENTIFIER_LENGTH) {
             throw new IllegalArgumentException(
                     argumentName
                             + " must be at most "
                             + MAX_IDENTIFIER_LENGTH
-                            + " characters (PostgreSQL identifier limit), got "
-                            + value.length()
-                            + ": "
-                            + value);
+                            + " characters (PostgreSQL identifier limit)");
         }
         return value;
     }
@@ -1620,15 +1602,14 @@ public class PgVectorVectorStore extends BaseVectorStore
         }
         int value = intArg(descriptor, key, 0);
         if (value < 0) {
-            throw new IllegalArgumentException(key + " must be zero or positive, got: " + value);
+            throw new IllegalArgumentException(key + " must be zero or positive");
         }
         return value;
     }
 
     private static int positive(String argumentName, int value) {
         if (value <= 0) {
-            throw new IllegalArgumentException(
-                    argumentName + " must be a positive integer, got: " + value);
+            throw new IllegalArgumentException(argumentName + " must be a positive integer");
         }
         return value;
     }
@@ -1672,14 +1653,15 @@ public class PgVectorVectorStore extends BaseVectorStore
             if (number != Math.rint(number)
                     || number < Integer.MIN_VALUE
                     || number > Integer.MAX_VALUE) {
-                throw new IllegalArgumentException(key + " must be an integer, got: " + value);
+                throw new IllegalArgumentException(key + " must be an integer");
             }
             return (int) number;
         }
         try {
             return Integer.parseInt(String.valueOf(value).trim());
         } catch (NumberFormatException e) {
-            throw new IllegalArgumentException(key + " must be an integer, got: " + value, e);
+            // Do not chain the conversion failure: its message can contain the value.
+            throw new IllegalArgumentException(key + " must be an integer");
         }
     }
 
@@ -1696,7 +1678,7 @@ public class PgVectorVectorStore extends BaseVectorStore
         if (text.equals("true") || text.equals("false")) {
             return Boolean.parseBoolean(text);
         }
-        throw new IllegalArgumentException(key + " must be true or false, got: " + value);
+        throw new IllegalArgumentException(key + " must be true or false");
     }
 
     private static <E extends Enum<E>> E enumFromMap(
@@ -1710,12 +1692,7 @@ public class PgVectorVectorStore extends BaseVectorStore
             return Enum.valueOf(enumClass, value.trim().replace('-', '_').toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException e) {
             throw new IllegalArgumentException(
-                    key
-                            + " must be one of "
-                            + List.of(enumClass.getEnumConstants())
-                            + ", got: "
-                            + value,
-                    e);
+                    key + " must be one of " + List.of(enumClass.getEnumConstants()));
         }
     }
 }

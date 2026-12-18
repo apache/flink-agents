@@ -47,6 +47,7 @@ import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
 
 /** Counterpart to the Python MCP declaration and parsing tests. */
 class MCPServerConfigurationTest {
@@ -275,10 +276,27 @@ class MCPServerConfigurationTest {
     }
 
     private void rejectArguments(String key, Map<String, Object> args) {
-        assertThatThrownBy(() -> server(args))
+        Throwable error = catchThrowable(() -> server(args));
+        assertThat(error)
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining(key)
                 .hasMessageNotContaining("sensitive");
+        Throwable cause = error.getCause();
+        while (cause != null) {
+            assertThat(cause.getMessage()).doesNotContain("sensitive");
+            cause = cause.getCause();
+        }
+    }
+
+    @Test
+    void misspelledKeysAndNestedHeadersNeverEchoValues() {
+        rejectArguments("api_keey", Map.of("endpoint", ENDPOINT, "api_keey", "sensitive"));
+        rejectArguments(
+                "headers",
+                Map.of("endpoint", ENDPOINT, "headers", Map.of("X-Key", List.of("sensitive"))));
+        rejectArguments("timeout", Map.of("endpoint", ENDPOINT, "timeout", "sensitive"));
+        rejectArguments(
+                "initial_backoff", Map.of("endpoint", ENDPOINT, "initial_backoff", "sensitive"));
     }
 
     @Test

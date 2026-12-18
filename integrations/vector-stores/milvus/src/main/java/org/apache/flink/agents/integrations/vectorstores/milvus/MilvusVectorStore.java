@@ -238,10 +238,12 @@ public class MilvusVectorStore extends BaseVectorStore implements CollectionMana
         this.metricType =
                 enumArg(
                         IndexParam.MetricType.class,
+                        "metric_type",
                         stringArg(descriptor, "metric_type", IndexParam.MetricType.COSINE.name()));
         this.indexType =
                 enumArg(
                         IndexParam.IndexType.class,
+                        "index_type",
                         stringArg(descriptor, "index_type", IndexParam.IndexType.AUTOINDEX.name()));
         this.indexParams = mapArg(descriptor, "index_params");
         this.metadataIndexCastTypes = metadataIndexCastTypesArg(descriptor);
@@ -250,6 +252,7 @@ public class MilvusVectorStore extends BaseVectorStore implements CollectionMana
         this.consistencyLevel =
                 enumArg(
                         ConsistencyLevel.class,
+                        "consistency_level",
                         stringArg(
                                 descriptor, "consistency_level", ConsistencyLevel.BOUNDED.name()));
         this.loadTimeoutMs = longArg(descriptor, "load_timeout_ms", DEFAULT_LOAD_TIMEOUT_MS);
@@ -619,7 +622,10 @@ public class MilvusVectorStore extends BaseVectorStore implements CollectionMana
                 metricOverride == null
                         ? enumFromMap(
                                 IndexParam.MetricType.class, args, "metric_type", this.metricType)
-                        : enumArg(IndexParam.MetricType.class, String.valueOf(metricOverride));
+                        : enumArg(
+                                IndexParam.MetricType.class,
+                                "metric_type",
+                                String.valueOf(metricOverride));
         SearchReq.SearchReqBuilder builder =
                 SearchReq.builder()
                         .collectionName(targetCollection)
@@ -1093,12 +1099,12 @@ public class MilvusVectorStore extends BaseVectorStore implements CollectionMana
         }
         if (!isIdentifierStart(trimmed.charAt(0))) {
             throw new IllegalArgumentException(
-                    "metadata_index_keys must contain only JSON-safe identifiers: " + key);
+                    "metadata_index_keys must contain only JSON-safe identifiers");
         }
         for (int i = 1; i < trimmed.length(); i++) {
             if (!isIdentifierPart(trimmed.charAt(i))) {
                 throw new IllegalArgumentException(
-                        "metadata_index_keys must contain only JSON-safe identifiers: " + key);
+                        "metadata_index_keys must contain only JSON-safe identifiers");
             }
         }
         return trimmed;
@@ -1121,7 +1127,9 @@ public class MilvusVectorStore extends BaseVectorStore implements CollectionMana
                 return type;
             default:
                 throw new IllegalArgumentException(
-                        "Unsupported Milvus metadata JSON index cast type: " + value);
+                        "Unsupported Milvus metadata JSON index cast type: expected one of"
+                                + " BOOL, DOUBLE, VARCHAR, ARRAY_BOOL, ARRAY_DOUBLE,"
+                                + " ARRAY_VARCHAR, or JSON");
         }
     }
 
@@ -1142,50 +1150,50 @@ public class MilvusVectorStore extends BaseVectorStore implements CollectionMana
 
     /** Reads a descriptor argument as an integer, accepting both numeric and string values. */
     private static int intArg(ResourceDescriptor descriptor, String key, int defaultValue) {
-        Object value = descriptor.getArgument(key);
-        if (value instanceof Number) {
-            return ((Number) value).intValue();
-        }
-        if (value != null) {
-            return Integer.parseInt(String.valueOf(value));
-        }
-        return defaultValue;
+        return parseInt(key, descriptor.getArgument(key), defaultValue);
     }
 
     /** Reads a descriptor argument as a long, accepting both numeric and string values. */
     private static long longArg(ResourceDescriptor descriptor, String key, long defaultValue) {
-        Object value = descriptor.getArgument(key);
-        if (value instanceof Number) {
-            return ((Number) value).longValue();
-        }
-        if (value != null) {
-            return Long.parseLong(String.valueOf(value));
-        }
-        return defaultValue;
+        return parseLong(key, descriptor.getArgument(key), defaultValue);
     }
 
     /** Reads a per-call argument as an integer, accepting both numeric and string values. */
     private static int intFromMap(Map<String, Object> args, String key, int defaultValue) {
-        Object value = args.get(key);
-        if (value instanceof Number) {
-            return ((Number) value).intValue();
-        }
-        if (value != null) {
-            return Integer.parseInt(String.valueOf(value));
-        }
-        return defaultValue;
+        return parseInt(key, args.get(key), defaultValue);
     }
 
     /** Reads a per-call argument as a long, accepting both numeric and string values. */
     private static long longFromMap(Map<String, Object> args, String key, long defaultValue) {
-        Object value = args.get(key);
+        return parseLong(key, args.get(key), defaultValue);
+    }
+
+    private static int parseInt(String key, @Nullable Object value, int defaultValue) {
+        if (value instanceof Number) {
+            return ((Number) value).intValue();
+        }
+        if (value == null) {
+            return defaultValue;
+        }
+        try {
+            return Integer.parseInt(String.valueOf(value));
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException(key + ": expected an integer");
+        }
+    }
+
+    private static long parseLong(String key, @Nullable Object value, long defaultValue) {
         if (value instanceof Number) {
             return ((Number) value).longValue();
         }
-        if (value != null) {
-            return Long.parseLong(String.valueOf(value));
+        if (value == null) {
+            return defaultValue;
         }
-        return defaultValue;
+        try {
+            return Long.parseLong(String.valueOf(value));
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException(key + ": expected an integer");
+        }
     }
 
     /** Reads a descriptor argument as a boolean. */
@@ -1205,12 +1213,17 @@ public class MilvusVectorStore extends BaseVectorStore implements CollectionMana
     private static <E extends Enum<E>> E enumFromMap(
             Class<E> enumClass, Map<String, Object> args, String key, E defaultValue) {
         Object value = args.get(key);
-        return value == null ? defaultValue : enumArg(enumClass, String.valueOf(value));
+        return value == null ? defaultValue : enumArg(enumClass, key, String.valueOf(value));
     }
 
     /** Parses enum names case-insensitively and accepts dash-separated names. */
-    private static <E extends Enum<E>> E enumArg(Class<E> enumClass, String value) {
-        return Enum.valueOf(enumClass, value.trim().replace('-', '_').toUpperCase(Locale.ROOT));
+    private static <E extends Enum<E>> E enumArg(Class<E> enumClass, String key, String value) {
+        try {
+            return Enum.valueOf(enumClass, value.trim().replace('-', '_').toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException(
+                    key + ": expected one of " + List.of(enumClass.getEnumConstants()));
+        }
     }
 
     /** Escapes string content embedded in Milvus expression literals. */

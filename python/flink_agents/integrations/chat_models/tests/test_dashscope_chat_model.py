@@ -937,7 +937,7 @@ def test_dashscope_task_rejects_output_schema_in_chat_event(
     assert isinstance(response, ChatResponseEvent)
     assert response.request_id == request.id
     assert response.status == ChatResponseEvent.FAILED
-    assert f"task {task!r} does not support output_schema" in response.error
+    assert "task does not support output_schema" in response.error
     assert not http_calls[0]
 
 

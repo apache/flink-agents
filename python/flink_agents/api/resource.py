@@ -20,9 +20,18 @@ from abc import ABC, abstractmethod
 from enum import Enum
 from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Dict, Literal, Type
 
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PrivateAttr,
+    ValidationError,
+    model_validator,
+)
+from typing_extensions import Self
 
 from flink_agents.api.api_versions import V1_0_0
+from flink_agents.api.resource_configuration import _sanitize_validation_error
 from flink_agents.api.resource_context import ResourceContext
 from flink_agents.api.stability import Experimental, Stable, experimental
 
@@ -94,6 +103,48 @@ class Resource(BaseModel, ABC):
 
     # The metric group bound to this resource, injected in RunnerContext#get_resource
     _metric_group: "MetricGroup | None" = PrivateAttr(default=None)
+
+    def __init__(self, /, **data: Any) -> None:
+        """Validate resource arguments without retaining values in errors."""
+        error = None
+        try:
+            super().__init__(**data)
+        except ValidationError as exc:
+            error = _sanitize_validation_error(exc)
+        if error is not None:
+            raise error from None
+
+    @classmethod
+    def model_validate(cls, obj: Any, **kwargs: Any) -> Self:
+        """Validate a resource without retaining values in errors."""
+        error = None
+        try:
+            return super().model_validate(obj, **kwargs)
+        except ValidationError as exc:
+            error = _sanitize_validation_error(exc)
+        raise error from None
+
+    @classmethod
+    def model_validate_json(
+        cls, json_data: str | bytes | bytearray, **kwargs: Any
+    ) -> Self:
+        """Validate resource JSON without retaining values in errors."""
+        error = None
+        try:
+            return super().model_validate_json(json_data, **kwargs)
+        except ValidationError as exc:
+            error = _sanitize_validation_error(exc)
+        raise error from None
+
+    @classmethod
+    def model_validate_strings(cls, obj: Any, **kwargs: Any) -> Self:
+        """Validate resource strings without retaining values in errors."""
+        error = None
+        try:
+            return super().model_validate_strings(obj, **kwargs)
+        except ValidationError as exc:
+            error = _sanitize_validation_error(exc)
+        raise error from None
 
     @classmethod
     @abstractmethod

@@ -96,9 +96,7 @@ public final class VectorStoreSearchTool {
             Objects.requireNonNull(vectorStore, "VectorStoreSearchTool requires vectorStore.");
             if (maxResults <= 0) {
                 throw new IllegalArgumentException(
-                        "VectorStoreSearchTool requires a positive maxResults, got "
-                                + maxResults
-                                + ".");
+                        "VectorStoreSearchTool requires a positive maxResults.");
             }
             return new ResourceDescriptor(
                     ResourceName.Tool.VECTOR_STORE_SEARCH,

@@ -42,7 +42,10 @@ from flink_agents.api.chat_result import ChatResult
 from flink_agents.api.metric_group import MetricGroup
 from flink_agents.api.prompts.prompt import Prompt
 from flink_agents.api.resource import Resource, ResourceType
-from flink_agents.api.resource_configuration import ResourceConfiguration
+from flink_agents.api.resource_configuration import (
+    ResourceConfiguration,
+    _sanitize_validation_error,
+)
 from flink_agents.api.resource_option import ResourceOption
 from flink_agents.api.skills import LOAD_SKILL_TOOL, SkillSourceSpec
 from flink_agents.api.stability import (
@@ -502,18 +505,17 @@ class BaseChatModelSetupConfiguration(ResourceConfiguration):
         }
         for key, value_type in value_types.items():
             if key in normalized and normalized[key] is not None:
+                error = None
                 try:
                     normalized[key] = TypeAdapter(
                         value_type, config=ConfigDict(arbitrary_types_allowed=True)
                     ).validate_python(normalized[key])
-                except ValidationError as error:
-                    raise ValidationError.from_exception_data(
-                        type(self).__name__,
-                        [
-                            {**detail, "loc": (key, *detail["loc"])}
-                            for detail in error.errors(include_url=False)
-                        ],
-                    ) from error
+                except ValidationError as exc:
+                    error = _sanitize_validation_error(
+                        exc, title=type(self).__name__, loc_prefix=(key,)
+                    )
+                if error is not None:
+                    raise error from None
         super().__init__(normalized)
         if not self.get(self.CONNECTION).strip():
             msg = "Chat model setup connection must not be blank."

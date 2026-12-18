@@ -474,6 +474,11 @@ class OpenAISetupRequestParametersTest {
             assertThatThrownBy(() -> request(true, Map.of(), options))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("reasoning");
+            // Validation errors must identify the option without echoing caller values.
+            assertThatThrownBy(() -> setup(true, options))
+                    .hasMessageNotContaining("invalid")
+                    .hasMessageNotContaining("summary=")
+                    .hasMessageNotContaining("effort=");
         }
     }
 

@@ -281,13 +281,9 @@ public class OpenAIEmbeddingModelConnection extends BaseEmbeddingModelConnection
         try {
             return JsonValue.from(value);
         } catch (RuntimeException e) {
+            // Do not chain the conversion failure: its message can contain the value.
             throw new IllegalArgumentException(
-                    "additional_kwargs"
-                            + " value for key '"
-                            + key
-                            + "' cannot be sent as JSON: "
-                            + e.getMessage(),
-                    e);
+                    "additional_kwargs value for key '" + key + "' cannot be sent as JSON");
         }
     }
 

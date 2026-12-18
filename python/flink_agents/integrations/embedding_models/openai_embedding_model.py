@@ -22,7 +22,7 @@ from collections.abc import Mapping
 from typing import Any, ClassVar, Dict, Sequence, cast
 
 from openai import NOT_GIVEN, OpenAI
-from pydantic import Field, PrivateAttr, ValidationError
+from pydantic import Field, PrivateAttr
 from typing_extensions import override
 
 from flink_agents.api.api_versions import V1_0_0
@@ -52,42 +52,6 @@ MAX_INT = 2_147_483_647
 _UNSET = object()
 # Request fields the connection sets itself; extra_body must not repeat them.
 _REQUEST_FIELDS = frozenset({"input", "model", "encoding_format", "dimensions"})
-
-
-# Messages of the shared ResourceConfiguration parsers that never contain the value.
-_VALUE_FREE_PARSER_MESSAGES = frozenset(
-    {
-        "Expected an integer or a decimal integer string",
-        "Expected true or false",
-        "Expected a number",
-    }
-)
-
-
-def _without_values(exc: ValidationError) -> ValidationError:
-    """Describe the first error by parameter and rule only; a value may be a secret."""
-    error = exc.errors(include_input=False, include_url=False)[0]
-    text = str(error.get("ctx", {}).get("error", error["msg"]))
-    if error["loc"]:
-        key = str(error["loc"][0])
-        if error["type"] == "extra_forbidden":
-            text = f"Unknown resource parameter: {key}"
-        elif error["type"] == "missing":
-            text = f"{key}: required option is missing"
-        elif error["type"] != "value_error":
-            # Pydantic's own type messages name the expected type, not the input.
-            text = f"{key}: {error['msg']}"
-        elif text in _VALUE_FREE_PARSER_MESSAGES:
-            text = f"{key}: {text}"
-        elif not text.startswith(f"{key}:"):
-            # Other messages, such as int()'s, may quote the value.
-            text = f"{key}: invalid value"
-    # A model-level error (empty loc) carries a message that names no value.
-    return ValidationError.from_exception_data(
-        exc.title,
-        [{"type": "value_error", "loc": (), "input": None, "ctx": {"error": text}}],
-        hide_input=True,
-    )
 
 
 def _check_strings(arguments: Mapping[str, Any], *options: ResourceOption) -> None:
@@ -160,10 +124,7 @@ class OpenAIEmbeddingConnectionConfiguration(ResourceConfiguration):
             ValueError: If a parameter is unknown, missing, or has an invalid value.
         """
         _check_strings(arguments, self.API_KEY, self.BASE_URL)
-        try:
-            super().__init__(arguments)
-        except ValidationError as exc:
-            raise _without_values(exc) from None
+        super().__init__(arguments)
         headers = self.get(self.DEFAULT_HEADERS)
         if headers is None:
             return
@@ -238,10 +199,7 @@ class OpenAIEmbeddingSetupConfiguration(BaseEmbeddingModelSetupConfiguration):
         if model is not None and not isinstance(model, str):
             msg = f"{self.MODEL.get_key()}: expected a string"
             raise ValueError(msg)
-        try:
-            super().__init__(merged)
-        except ValidationError as exc:
-            raise _without_values(exc) from None
+        super().__init__(merged)
         if not self.get(self.MODEL).strip():
             msg = "Embedding model setup model must not be blank."
             raise ValueError(msg)
@@ -296,7 +254,9 @@ class OpenAIEmbeddingSetupConfiguration(BaseEmbeddingModelSetupConfiguration):
             msg = "additional_kwargs: expected string keys"
             raise ValueError(msg)
         if "input" in extras:
-            msg = "additional_kwargs: 'input' is set by embed() and cannot be overridden"
+            msg = (
+                "additional_kwargs: 'input' is set by embed() and cannot be overridden"
+            )
             raise ValueError(msg)
 
     @classmethod
@@ -696,17 +656,13 @@ class OpenAIEmbeddingModelSetup(BaseEmbeddingModelSetup):
         """
         if additional_kwargs is not _UNSET:
             kwargs["additional_kwargs"] = additional_kwargs
-        try:
-            super().__init__(
-                connection=connection,
-                model=model,
-                encoding_format=encoding_format,
-                dimensions=dimensions,
-                **kwargs,
-            )
-        except ValidationError as exc:
-            # Pydantic attaches all arguments to errors raised while parsing them.
-            raise _without_values(exc) from None
+        super().__init__(
+            connection=connection,
+            model=model,
+            encoding_format=encoding_format,
+            dimensions=dimensions,
+            **kwargs,
+        )
 
     @override
     def embed(
