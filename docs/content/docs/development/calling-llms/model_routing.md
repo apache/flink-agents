@@ -115,7 +115,7 @@ execution environment.
 | `of(String... candidates)` | Required | At least one registered chat model name. Names must be non-empty and unique. Candidate order determines the fallback order. |
 | `strategy(RoutingStrategy)` | Unless escalation is configured | One of the `Strategies` factories described below. |
 | `describe(candidate, description)` | Optional | Describes when to choose a candidate, particularly for an LLM judge. The name must be a candidate. |
-| `defaultModel(String)` | Optional | Candidate to use when the strategy abstains. Defaults to the first candidate. |
+| `defaultModel(String)` | Optional | Model used when the strategy abstains or is omitted. Defaults to the first tier if escalation is configured, otherwise the first candidate. |
 | `fallback(boolean)` | Optional | Try remaining candidates after the selected model fails. Defaults to `false`. |
 | `escalation(Escalation)` | Optional | Upgrade to a stronger model when an answer fails a [quality check](#quality-triggered-escalation). |
 | `build()` | Required | Validate the declaration and produce the descriptor. |
@@ -132,11 +132,14 @@ following fields configure its routing behavior.
 | Field | Required | Description |
 |-------|----------|-------------|
 | `candidates` | Required | Chat model setup names. Names must be non-empty and unique. Order is the fallback order. |
-| `strategy_type` | Unless `escalation_tiers` is configured (Java) | `rule_based`, `custom`, or, on Java, `llm_judge` or `decision_model`. |
+| `strategy_type` | Unless `escalation_tiers` is configured | `rule_based`, `custom`, or, on Java, `llm_judge` or `decision_model`. |
+| `escalation_tiers` | Unless `strategy_type` is configured | At least two distinct candidates ordered from cheapest to strongest. |
+| `escalation_signals` | Optional with tiers | Additional [quality signals](#quality-signals) to run after the built-in checks, in declaration order. |
+| `escalation_max` | Optional with tiers | Maximum upgrades per request, including tool rounds. Defaults to the number of tiers minus one. |
 | `strategy_args` | Depends on the strategy | Rule map, judge or decision-model settings, or custom executor arguments. |
 | `strategy_executor_class` | Custom only | Fully qualified custom executor class. |
 | `candidate_descriptions` | Optional | Map of candidate name to description. |
-| `default_model` | Optional | Candidate used when the strategy abstains. When omitted, the first candidate is used. |
+| `default_model` | Optional | Model used when the strategy abstains or is omitted. Defaults to the first tier if `escalation_tiers` is configured, otherwise the first candidate. |
 | `fallback` | Optional | Try the remaining candidates after the selected model fails. Defaults to `false`. |
 
 A declaration is checked when the agent plan is built. An invalid candidate list,
@@ -496,20 +499,18 @@ construction, structured output, and response handling.
 
 ## Default Model and Fallback
 
-The default model handles requests the strategy cannot select a model for.
-Fallback handles failures while calling a selected candidate. These are separate
-behaviors:
+The router uses the default model when the strategy abstains or is omitted. If you omit the default, the router uses the first escalation tier when tiers are configured and the first candidate otherwise. Fallback applies when a model call fails.
 
 | Situation | Result |
 |-----------|--------|
 | Strategy selects a candidate | Call that candidate. |
-| Strategy abstains, or returns a name outside the candidates | Call `defaultModel`, or the first candidate if no default is configured. |
+| Strategy abstains, or returns a name outside the candidates | Call the default model. |
 | Declaration has an invalid pattern, non-candidate rule target or default, or duplicate/empty candidates | Reject the configuration before processing requests. |
 | Custom strategy throws, or the judge or decision call exhausts retries | Fail the request; do not treat it as abstention or try candidate fallback. |
-| Decision model refuses, answers something other than a choice, or its chosen candidate is below `withMinProbability` or has no reported probability while `withMinProbability` is set | Call `defaultModel`, or the first candidate if no default is configured. |
+| Decision model refuses, answers something other than a choice, or its chosen candidate is below `withMinProbability` or has no reported probability while `withMinProbability` is set | Call the default model. |
 | Decision model's chosen candidate has no reported probability and no `withMinProbability` is set | Call the chosen candidate; the routing event carries no `score`. |
 | Candidate call fails with fallback disabled | Fail the request after applicable retries. |
-| Candidate call fails with fallback enabled | Try the remaining candidates in declaration order, stopping at the first successful response. |
+| Candidate call fails with fallback enabled | Try the remaining candidates in declaration order, skipping any already attempted. An answer can still trigger [escalation](#quality-triggered-escalation). |
 | All attempted candidates fail | Fail the request. Java reports the last candidate's error and keeps earlier errors as suppressed exceptions; Python reports every attempted candidate's error in one message. |
 
 For candidates `[small, medium, big]`, selecting `big` with fallback enabled tries
@@ -518,11 +519,9 @@ For candidates `[small, medium, big]`, selecting `big` with fallback enabled tri
 Failures before the call, such as an unresolved model resource, can proceed
 directly to the next candidate without retries.
 
-Candidate failures include call exceptions, an unresolved model resource, a null
-response, a response reported as truncated or content-filtered, and failure to
-produce the requested structured output. A valid response containing tool calls
-counts as a successful initial response. Once the tool-call loop starts, later failures do
-not switch to another candidate.
+Candidate failures include call exceptions, an unresolved model resource, a null response, and a response reported as truncated or content-filtered. If an answer fails schema validation, the router can escalate while an upgrade remains. Otherwise, normal retries and fallback apply.
+
+An accepted response containing tool calls starts the tool loop. Later rounds can still escalate, but a failed model call ends the request without fallback.
 
 For event-based requests, failures arrive as failed `ChatResponseEvent` instances.
 For `ctx.chat`, awaiting a failed call throws. See
@@ -553,10 +552,9 @@ that its answer satisfies the request, the router asks `big` instead.
 
 ### Quality signals
 
-Built-in checks require no configuration. They detect empty answers, unknown
-tools, invalid tool arguments, and identical tool calls repeated in consecutive
-responses to the same user turn. For Python-declared candidate models, checks
-for tool availability and argument validity are skipped.
+Built-in checks require no configuration. They detect empty answers, unknown tools, invalid tool arguments, and identical tool calls repeated in consecutive responses to the same user turn.
+
+Both Java and Python agents check tool availability and argument validity for chat models declared in the same language. A Java agent using a Python-declared chat model or a Python agent using a Java-declared chat model skips only these two checks.
 
 Add application-specific checks with either kind of signal below. Built-in checks
 run first, then signals in declaration order, stopping at the first rejection.
@@ -568,6 +566,8 @@ Checks run only while the current model can escalate to a higher tier.
 the answer correctly and completely addresses the request. A probability below
 `minProbability` triggers escalation. To use your own evaluation criteria, pass
 instructions as the third argument.
+
+Register the verifier as a decision model. Java checks the registration when building the agent plan. Python resolves the verifier when the signal runs.
 
 The verifier receives the conversation and answer. It skips responses containing
 only tool calls and evaluates the answer after the tools return. A verifier
@@ -624,12 +624,7 @@ Escalation skips models already tried in the same request, including earlier too
 
 ## Observability
 
-The router emits a `ModelRoutingEvent` after selecting a model, including when
-abstention selects the default. If a later candidate successfully answers the
-initial call, it emits another event with `decision_source: fallback`. Each
-escalation emits an event with `decision_source: escalation` whose
-`selected_model` is the tier the request moved to. Failed candidate attempts do
-not each emit a routing event.
+The router emits a `ModelRoutingEvent` for the initial selection, including when it uses the default model. Each upgrade emits an event with `decision_source: escalation` and the target tier in `selected_model`. A fallback candidate produces a `decision_source: fallback` event only if the router accepts its answer. Failed attempts do not emit individual routing events.
 
 For event-based requests, subscribe an Action to `EventType.ModelRoutingEvent`
 or inspect [Trace Log]({{< ref "docs/operations/monitoring#trace-log" >}}).
