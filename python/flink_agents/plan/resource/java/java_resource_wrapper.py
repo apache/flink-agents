@@ -26,6 +26,10 @@ from flink_agents.api.prompts.prompt import Prompt
 from flink_agents.api.resource import Resource, ResourceType
 from flink_agents.api.resource_context import ResourceContext
 from flink_agents.api.tools import ToolExecutionMetadataProvider, ToolResponse
+from flink_agents.api.tools._argument_binding import (
+    _BoundToolArguments,
+    _extract_dict_arguments,
+)
 from flink_agents.api.tools.tool import Tool, ToolMetadata, ToolType
 from flink_agents.plan.resource.java.java_resource_adapter import JavaResourceAdapter
 
@@ -80,7 +84,7 @@ class CallableJavaTool(JavaTool):
             raise TypeError(msg)
         return self._invoke(kwargs)
 
-    def _invoke(self, arguments: dict[str, Any]) -> Any:
+    def _invoke(self, arguments: Mapping[str, Any]) -> Any:
         from flink_agents.plan.function import _decode_java_tool_result
 
         return _decode_java_tool_result(
@@ -99,8 +103,14 @@ class CallableJavaMCPTool(CallableJavaTool, ToolExecutionMetadataProvider):
         return ToolType.MCP
 
     @override
+    def _bind_arguments(
+        self, args: tuple, kwargs: Mapping[str, Any]
+    ) -> _BoundToolArguments:
+        return _BoundToolArguments.from_dict(args, kwargs)
+
+    @override
     def call(self, *args: Any, **kwargs: Any) -> ToolResponse:
-        arguments = kwargs if kwargs else (args[0] if args else {})
+        arguments = _extract_dict_arguments(args, kwargs)
         return self._invoke(arguments)
 
     @override

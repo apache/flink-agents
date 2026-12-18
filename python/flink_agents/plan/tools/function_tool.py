@@ -16,11 +16,13 @@
 # limitations under the License.
 #################################################################################
 import json
+from collections.abc import Mapping
 from typing import Any
 
 from pydantic import Field, PrivateAttr, field_validator, model_validator
 from typing_extensions import override
 
+from flink_agents.api.tools._argument_binding import _BoundToolArguments
 from flink_agents.api.tools.tool import Tool, ToolMetadata, ToolType
 from flink_agents.api.tools.tool_parameter_injection import (
     InjectedArg,
@@ -148,13 +150,27 @@ class FunctionTool(Tool):
         return ToolType.FUNCTION
 
     @override
+    def _bind_arguments(
+        self, args: tuple, kwargs: Mapping[str, Any]
+    ) -> _BoundToolArguments:
+        # The schema accepts named values even for positional-only parameters.
+        return _BoundToolArguments.from_positional(
+            self._named_arguments(args, {}), kwargs
+        )
+
+    def _named_arguments(self, args: tuple, kwargs: dict) -> dict:
+        """Name the supplied arguments without validating or filling defaults."""
+        if not args:
+            return kwargs
+        if self._schema is None:
+            msg = "Java tools require named arguments"
+            raise TypeError(msg)
+        return self._schema.signature.bind_partial(*args, **kwargs).arguments
+
+    @override
     def call(self, *args: Any, **kwargs: Any) -> Any:
         """Validate and execute the complete arguments supplied by the caller."""
-        if args:
-            if self._schema is None:
-                msg = "Java tools require named arguments"
-                raise TypeError(msg)
-            kwargs = self._schema.signature.bind_partial(*args, **kwargs).arguments
+        kwargs = self._named_arguments(args, kwargs)
         if self._schema is not None:
             values = self._schema.bind(kwargs)
             positional = []

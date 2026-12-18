@@ -45,17 +45,24 @@ from flink_agents.api.yaml.loader import build_agents
 from flink_agents.plan.actions.tool_call_action import process_tool_request
 from flink_agents.plan.agent_plan import AgentPlan
 from flink_agents.plan.configuration import AgentConfiguration
-from flink_agents.plan.function import JavaFunction
+from flink_agents.plan.function import JavaFunction, PythonFunction
 from flink_agents.plan.hook import Hook as PlanHook
+from flink_agents.plan.resource.java.java_resource_wrapper import CallableJavaMCPTool
 from flink_agents.plan.subagent_constants import TOOL_NAME_PREFIX
 from flink_agents.plan.tests.actions.test_tool_call_action import _Context, _request
 from flink_agents.plan.tests.actions.test_tool_call_action_subagent import (
     _RecordingSubagentSetup,
 )
+from flink_agents.plan.tests.tools.test_vector_store_search_tool_execution import (
+    _make_tool as _make_vector_tool,
+)
 from flink_agents.plan.tools.async_tool import AsyncTool, ToolCallContext
+from flink_agents.plan.tools.bash import bash_tool
+from flink_agents.plan.tools.function_tool import FunctionTool
 from flink_agents.plan.tools.hooked_tool import HookedTool
 from flink_agents.runtime.async_future import SchedulableFuture
 from flink_agents.runtime.resource_cache import ResourceCache
+from flink_agents.runtime.skill.skill_tools import LoadSkillTool
 
 
 class HookAgent(Agent):
@@ -86,8 +93,9 @@ class HookAgent(Agent):
 
 
 def _java_tool_hook(
-    adapter, fn, delegate
+    adapter, delegate, method="check"
 ) -> Callable[[ToolHookContext], ToolHookContext]:
+    fn = JavaFunction(qualname="Hooks", method_name=method, parameter_types=["Context"])
     hook = PlanHook(function=fn)
     hook.set_java_resource_adapter(adapter)
     return hook.for_tool(delegate)
@@ -336,12 +344,139 @@ def test_java_hook_rewrites_optional_positional_only_arguments(
     delegate = OptionalTool()
     adapter = MagicMock()
     adapter.invokeJavaToolHook.return_value = {"name": None, "kwargs": updated}
-    fn = JavaFunction(
-        qualname="Hooks", method_name="rewrite", parameter_types=["Context"]
-    )
-    pre = _java_tool_hook(adapter, fn, delegate)
+    pre = _java_tool_hook(adapter, delegate, "rewrite")
     tool = HookedTool(delegate, (pre,), ())
     assert tool.call(*original) == "ok"
+
+
+def _search(query: str, /) -> str:
+    return query
+
+
+@pytest.mark.parametrize("positional", [False, True], ids=["keyword", "positional"])
+@pytest.mark.parametrize("vector", [False, True], ids=["function", "vector"])
+def test_java_hooks_preserve_tool_argument_form(positional, vector):
+    if vector:
+        delegate, store, _ = _make_vector_tool([])
+    else:
+        delegate = FunctionTool(func=PythonFunction.from_callable(_search))
+    adapter = MagicMock()
+
+    def invoke(_cls, _method, _types, data: dict) -> dict:
+        if "result" not in data:
+            assert data["kwargs"] == {"query": "flink"}
+            data["kwargs"]["query"] = "FLINK"
+        else:
+            assert data["kwargs"] == {"query": "FLINK"}
+        return data
+
+    def check(ctx: ToolHookContext) -> ToolHookContext:
+        assert ctx.request.args == (("FLINK",) if positional else ())
+        assert ctx.request.kwargs == ({} if positional else {"query": "FLINK"})
+        return ctx
+
+    adapter.invokeJavaToolHook.side_effect = invoke
+    java = _java_tool_hook(adapter, delegate)
+    tool = HookedTool(delegate, (java, check), (java, check))
+    result = tool.call("flink") if positional else tool.call(query="flink")
+    assert adapter.invokeJavaToolHook.call_count == 2
+    if vector:
+        assert store.query.call_args.args[0].query_text == "FLINK"
+    else:
+        assert result.get_text() == "FLINK"
+
+
+@pytest.mark.parametrize(
+    ("args", "kwargs", "updated", "expected_args", "expected_kwargs"),
+    [
+        (({"x": 0},), {"x": 1}, {"x": 2}, ({"x": 0},), {"x": 2}),
+        (({"x": 0},), {"x": 1}, {}, (), {}),
+        (({"x": 1}, {"x": 0}), {}, {"x": 2}, ({"x": 2}, {"x": 0}), {}),
+    ],
+)
+def test_java_hook_binds_effective_mcp_arguments(
+    args, kwargs, updated, expected_args, expected_kwargs
+):
+    adapter = MagicMock()
+    delegate = CallableJavaMCPTool(
+        metadata=ToolMetadata(name="echo", description="Echo", args_schema={}),
+        j_tool=object(),
+        adapter=adapter,
+        execution_metadata={},
+    )
+    adapter.invokeToolInstance.return_value = ToolResponse.text("ok")
+    delegate.call(*args, **kwargs)
+    adapter.invokeToolInstance.assert_called_once_with(delegate.j_tool, {"x": 1})
+
+    def invoke(_cls, _method, _types, data: dict) -> dict:
+        assert data["kwargs"] == {"x": 1}
+        return {**data, "kwargs": updated}
+
+    def check(ctx: ToolHookContext) -> ToolHookContext:
+        assert ctx.request.args == expected_args
+        assert ctx.request.kwargs == expected_kwargs
+        return ctx
+
+    adapter.invokeJavaToolHook.side_effect = invoke
+    java = _java_tool_hook(adapter, delegate)
+    HookedTool(delegate, (java, check), ()).call(*args, **kwargs)
+    adapter.invokeToolInstance.assert_called_with(delegate.j_tool, updated)
+
+
+@pytest.mark.parametrize("key", ["command", "name", "query"])
+@pytest.mark.parametrize("with_pre", [False, True], ids=["post_only", "pre_and_post"])
+def test_java_hooks_ignore_extra_builtin_arguments(key, with_pre, monkeypatch):
+    if key == "command":
+        delegate = bash_tool.BashTool()
+        operation = MagicMock(return_value="blocked")
+        monkeypatch.setattr(bash_tool, "validate_command", operation)
+    elif key == "name":
+        delegate = LoadSkillTool()
+        manager = MagicMock()
+        manager.get_skill.return_value.content = "skill"
+        manager.get_skill_dir.return_value = None
+        monkeypatch.setattr(LoadSkillTool, "_get_skill_manager", lambda self: manager)
+        operation = manager.get_skill
+    else:
+        delegate, store, _ = _make_vector_tool([])
+        operation = store.query
+
+    adapter = MagicMock()
+    effective = "updated" if with_pre else "example"
+
+    def invoke(_cls, _method, _types, data: dict) -> dict:
+        assert data["kwargs"] == {key: effective if "result" in data else "example"}
+        if "result" not in data:
+            data["kwargs"][key] = "updated"
+        return data
+
+    def check(ctx: ToolHookContext) -> ToolHookContext:
+        assert ctx.request.args == (effective, "ignored")
+        assert not ctx.request.kwargs
+        return ctx
+
+    adapter.invokeJavaToolHook.side_effect = invoke
+    java = _java_tool_hook(adapter, delegate)
+    tool = HookedTool(delegate, (java, check) if with_pre else (), (java, check))
+    tool.call("example", "ignored")
+    operation.assert_called_once()
+    argument = operation.call_args.args[0]
+    assert (argument.query_text if key == "query" else argument) == effective
+    assert adapter.invokeJavaToolHook.call_count == (2 if with_pre else 1)
+
+
+def test_removing_first_builtin_argument_does_not_promote_ignored_value():
+    delegate, store, _ = _make_vector_tool([])
+    adapter = MagicMock()
+    adapter.invokeJavaToolHook.side_effect = lambda *args: {**args[-1], "kwargs": {}}
+    java = _java_tool_hook(adapter, delegate)
+
+    def replace(ctx: ToolHookContext) -> ToolHookContext:
+        assert ctx.request.args == ()
+        return ctx.with_arguments(kwargs={"query": "replacement"})
+
+    HookedTool(delegate, (java, replace), ()).call("example", "ignored")
+    assert store.query.call_args.args[0].query_text == "replacement"
 
 
 class QueryOrderTool(Tool):
@@ -390,31 +525,27 @@ def test_java_pre_hooks_can_exchange_an_extra_keyword(args, kwargs) -> None:
     adapter = MagicMock()
     adapter.invokeJavaToolHook.side_effect = invoke
     hooks = tuple(
-        _java_tool_hook(
-            adapter,
-            JavaFunction(
-                qualname="Hooks", method_name=name, parameter_types=["Context"]
-            ),
-            delegate,
-        )
-        for name in ("addNote", "consumeNote")
+        _java_tool_hook(adapter, delegate, name) for name in ("addNote", "consumeNote")
     )
     wrapped = HookedTool(delegate, hooks, ())
     assert wrapped.call(*args, **kwargs) == "A"
     assert adapter.invokeJavaToolHook.call_count == 2
 
 
-def test_java_pre_hook_rejects_duplicate_argument_before_crossing_bridge() -> None:
-    delegate = QueryOrderTool()
+@pytest.mark.parametrize(
+    ("factory", "key"),
+    [(QueryOrderTool, "order_id"), (LoadSkillTool, "name")],
+)
+def test_java_pre_hook_rejects_duplicate_argument_before_crossing_bridge(
+    factory, key
+) -> None:
+    delegate = factory()
     adapter = MagicMock()
-    fn = JavaFunction(
-        qualname="Hooks", method_name="check", parameter_types=["Context"]
-    )
-    pre = _java_tool_hook(adapter, fn, delegate)
+    pre = _java_tool_hook(adapter, delegate)
     with pytest.raises(HookExecutionError) as caught:
-        HookedTool(delegate, (pre,), ()).call("A", order_id="B")
+        HookedTool(delegate, (pre,), ()).call("A", **{key: "B"})
     assert isinstance(caught.value.__cause__, TypeError)
-    assert "multiple values for argument 'order_id'" in str(caught.value.__cause__)
+    assert f"multiple values for argument {key!r}" in str(caught.value.__cause__)
     adapter.invokeJavaToolHook.assert_not_called()
 
 
@@ -436,10 +567,7 @@ def test_java_hook_rejects_keyword_named_after_positional_only_parameter(
 
     delegate = ExtraTool()
     adapter = MagicMock()
-    fn = JavaFunction(
-        qualname="Hooks", method_name="check", parameter_types=["Context"]
-    )
-    hooks = (_java_tool_hook(adapter, fn, delegate),)
+    hooks = (_java_tool_hook(adapter, delegate),)
     tool = HookedTool(
         delegate,
         hooks if stage == "pre" else (),
@@ -451,9 +579,9 @@ def test_java_hook_rejects_keyword_named_after_positional_only_parameter(
 
     cause = caught.value.__cause__
     assert isinstance(cause, ValueError)
-    assert str(cause) == (
-        "Cannot pass tool arguments to a Java hook: keyword argument 'value' "
-        "conflicts with the positional-only parameter of the same name."
+    assert (
+        "keyword argument 'value' conflicts with the positional-only parameter"
+        in str(cause)
     )
     adapter.invokeJavaToolHook.assert_not_called()
     original_value = args[0] if args else "default"
