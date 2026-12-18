@@ -150,11 +150,6 @@ def test_connection_options_reach_sdk(
         ("default_headers", "x"),
         ("default_headers", {"X-Key": 5}),
         ("default_headers", {5: "x"}),
-        ("default_headers", {"X-Key": SECRET + "\n"}),
-        ("default_headers", {"X-Key": "caf\u00e9-" + SECRET}),
-        ("default_headers", {"X-Key": " " + SECRET}),
-        ("default_headers", {"X-Key": SECRET + "\t"}),
-        ("default_headers", {"X-Key": SECRET + " "}),
         ("extra_headers", {"X-Api-Key": SECRET}),
         ("organization", "org-1"),
         ("project", "proj-1"),
@@ -401,12 +396,13 @@ def _open_connection() -> Resource:
             {"model": MODEL, "encoding_format": None},
             {"model": MODEL, "dimensions": NOT_GIVEN},
         ),
+        # Unknown keyword arguments are ignored on direct calls.
         (
-            {"model": "m1", "additional_kwargs": {"model": "m2", "user": "u"}},
-            {"model": "m2", "dimensions": NOT_GIVEN, "extra_body": {"user": "u"}},
+            {"model": MODEL, "user": "u", "additional_kwargs": {"user": "u"}},
+            {"model": MODEL, "dimensions": NOT_GIVEN, "extra_body": {"user": "u"}},
         ),
     ],
-    ids=["zero-dimensions", "null-format", "model-in-additional-kwargs"],
+    ids=["zero-dimensions", "null-format", "extras-and-unknown"],
 )
 def test_direct_connection_call_builds_request(
     sdk: MagicMock, arguments: dict[str, Any], sent: dict[str, Any]
@@ -421,17 +417,15 @@ def test_direct_connection_call_builds_request(
 @pytest.mark.parametrize(
     ("arguments", "message"),
     [
-        ({"dimensions": 4}, "non-blank 'model' parameter"),
-        ({"model": MODEL, "dimensions": "4"}, "dimensions: expected an integer"),
-        ({"model": MODEL, "encoding_format": "hex"}, "encoding_format: "),
         (
             {"model": MODEL, "additional_kwargs": {"input": "x"}},
-            "additional_kwargs: 'input' is set by",
+            "additional_kwargs: .'input'. duplicate request fields",
         ),
         (
-            {"model": MODEL, "api_key": SECRET},
-            "Unknown embedding parameters: .'api_key'",
+            {"model": "m1", "additional_kwargs": {"model": SECRET}},
+            "additional_kwargs: .'model'. duplicate request fields",
         ),
+        ({"model": MODEL, "additional_kwargs": SECRET}, "expected a mapping"),
     ],
 )
 def test_invalid_direct_call_sends_no_request(

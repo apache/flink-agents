@@ -305,10 +305,6 @@ class OpenAIEmbeddingModelTest {
                                         Map.of("model", "text-embedding-3-small")))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("embedding blocks");
-        // A null parameter map is treated as empty, so the missing model is the reported error.
-        assertThatThrownBy(() -> conn.embed("hello", null))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("model");
         assertThatThrownBy(
                         () ->
                                 conn.embed(
@@ -316,10 +312,10 @@ class OpenAIEmbeddingModelTest {
                                         Map.of(
                                                 "model",
                                                 "text-embedding-3-small",
-                                                "encoding_format",
-                                                "bogus")))
+                                                "dimensions",
+                                                "4")))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("encoding_format");
+                .hasMessageContaining("dimensions");
         verify(service, never()).create(any(EmbeddingCreateParams.class));
     }
 

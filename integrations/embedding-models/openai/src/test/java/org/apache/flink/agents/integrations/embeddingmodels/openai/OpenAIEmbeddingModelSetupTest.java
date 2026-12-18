@@ -250,43 +250,43 @@ class OpenAIEmbeddingModelSetupTest {
     }
 
     @Test
-    @DisplayName("A model in additional_kwargs of a direct call replaces the model, sent once")
+    @DisplayName("A direct call sends extras once and ignores unknown parameters")
     void testDirectConnectionCallSendsOneModel() throws Exception {
         EmbeddingCreateParams request =
                 directRequest(
                         Map.of(
                                 "model",
                                 "m1",
+                                "user",
+                                "ignored",
                                 "additional_kwargs",
-                                Map.of("model", "m2", "user", "u")));
-        assertThat(request.modelOrThrow().asString()).isEqualTo("m2");
+                                Map.of("user", "u")));
         JsonNode body = ObjectMappers.jsonMapper().valueToTree(request._body());
         assertThat(ObjectMappers.jsonMapper().writeValueAsString(request._body()))
-                .containsOnlyOnce("\"model\"");
-        assertThat(body.get("model").asText()).isEqualTo("m2");
+                .containsOnlyOnce("\"model\"")
+                .containsOnlyOnce("\"user\"");
+        assertThat(body.get("model").asText()).isEqualTo("m1");
         assertThat(body.get("user").asText()).isEqualTo("u");
     }
 
     static Stream<Arguments> invalidDirectParameters() {
         return Stream.of(
-                Arguments.of(map("dimensions", 4), "non-blank 'model' parameter"),
                 Arguments.of(
                         map("model", MODEL, "dimensions", "4"), "dimensions: expected an integer"),
-                Arguments.of(map("model", MODEL, "encoding_format", "hex"), "encoding_format: "),
                 Arguments.of(
                         map("model", MODEL, "additional_kwargs", Map.of("input", "x")),
-                        "additional_kwargs: 'input' is set by embed()"),
-                Arguments.of(map("model", MODEL, "user", "u"), "Unknown embedding parameter: user"),
-                // A HashMap admits a null key, which Set.of(...).contains rejects.
-                Arguments.of(map("model", MODEL, null, "x"), "Unknown embedding parameter: null"),
+                        "additional_kwargs: 'input' duplicates a request field"),
                 Arguments.of(
-                        map("model", MODEL, "api_key", "secret-value"),
-                        "Unknown embedding parameter: api_key"));
+                        map("model", MODEL, "additional_kwargs", Map.of("model", "secret-value")),
+                        "additional_kwargs: 'model' duplicates a request field"),
+                Arguments.of(
+                        map("model", MODEL, "additional_kwargs", "secret-value"),
+                        "additional_kwargs: expected a map"));
     }
 
     @ParameterizedTest
     @MethodSource("invalidDirectParameters")
-    @DisplayName("A direct connection call checks what the request needs before any request")
+    @DisplayName("A direct connection call rejects what it cannot convert before any request")
     void testInvalidDirectCallSendsNoRequest(Map<String, Object> parameters, String message) {
         for (List<TextBlock> blocks : List.of(List.of(new TextBlock("a")), List.<TextBlock>of())) {
             assertThatThrownBy(() -> connection.embed(blocks, parameters))

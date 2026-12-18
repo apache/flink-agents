@@ -79,6 +79,14 @@ public final class OpenAIEmbeddingSetupConfiguration extends BaseEmbeddingModelS
     static final List<ResourceOption<?>> MODEL_OPTIONS =
             List.of(MODEL, ENCODING_FORMAT, DIMENSIONS);
 
+    /** Parameters one request accepts. */
+    private static final Set<String> REQUEST_KEYS =
+            Set.of(
+                    MODEL.getKey(),
+                    ENCODING_FORMAT.getKey(),
+                    DIMENSIONS.getKey(),
+                    ADDITIONAL_KWARGS.getKey());
+
     private OpenAIEmbeddingSetupConfiguration(Map<String, Object> arguments) {
         super(checkModel(mergeModelParameters(arguments)));
         if (get(MODEL).isBlank()) {
@@ -95,11 +103,17 @@ public final class OpenAIEmbeddingSetupConfiguration extends BaseEmbeddingModelS
      * Validates per-call overrides by the rules of the setup's parameters, without the setup's own
      * values. Entries of {@code additional_kwargs} named like a request parameter are lifted out of
      * it, and values are returned converted, such as a {@code Long} {@code dimensions} to an {@code
-     * Integer}. Undeclared keys are returned unchanged for the connection to reject.
+     * Integer}. Unknown keys are rejected, naming the key but not its value.
      */
     static Map<String, Object> checkOverrides(Map<String, Object> parameters) {
         if (parameters == null || parameters.isEmpty()) {
             return Map.of();
+        }
+        for (String key : parameters.keySet()) {
+            if (key == null || !REQUEST_KEYS.contains(key)) {
+                // Name only the key; a value may be a credential.
+                throw new IllegalArgumentException("Unknown embedding parameter: " + key);
+            }
         }
         Map<String, Object> overrides = new HashMap<>(parameters);
         String extrasKey = ADDITIONAL_KWARGS.getKey();

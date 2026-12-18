@@ -17,7 +17,6 @@
 ################################################################################
 import array
 import base64
-import re
 import sys
 from collections.abc import Mapping
 from typing import Any, ClassVar, Dict, Sequence, cast
@@ -51,13 +50,8 @@ MAX_TIMEOUT_SECONDS = 2_147_483.647
 # Integer options share the range of the Java int options.
 MAX_INT = 2_147_483_647
 _UNSET = object()
-# Header text the HTTP clients would reject when sending, echoing the value.
-_INVALID_HEADER_CHARACTER = re.compile(r"[^\t\x20-\x7e]")
-_HEADER_RULE = (
-    "default_headers: HTTP header names and values must contain only printable"
-    " ASCII characters or tabs, and values must not start or end with a space or"
-    " tab."
-)
+# Request fields the connection sets itself; extra_body must not repeat them.
+_REQUEST_FIELDS = frozenset({"input", "model", "encoding_format", "dimensions"})
 
 
 # Messages of the shared ResourceConfiguration parsers that never contain the value.
@@ -173,14 +167,9 @@ class OpenAIEmbeddingConnectionConfiguration(ResourceConfiguration):
         headers = self.get(self.DEFAULT_HEADERS)
         if headers is None:
             return
-        texts = [text for item in headers.items() for text in item]
-        if any(not isinstance(text, str) for text in texts):
+        if any(not isinstance(text, str) for item in headers.items() for text in item):
             msg = "default_headers: expected string names and values"
             raise ValueError(msg)
-        if any(_INVALID_HEADER_CHARACTER.search(text) for text in texts) or any(
-            value != value.strip(" \t") for value in headers.values()
-        ):
-            raise ValueError(_HEADER_RULE)
 
 
 @stable(since=V1_0_0)
@@ -263,9 +252,15 @@ class OpenAIEmbeddingSetupConfiguration(BaseEmbeddingModelSetupConfiguration):
         """Validate per-call overrides by the rules of the setup's parameters.
 
         Entries of ``additional_kwargs`` named like a request parameter are lifted
-        out of it. Values must already have the declared type. Undeclared keys are
-        returned unchanged for the connection to reject.
+        out of it. Values must already have the declared type. Unknown keys are
+        rejected, naming the keys but not their values.
         """
+        named = {option.get_key() for option in cls._MODEL_OPTIONS}
+        unknown = parameters.keys() - {*named, cls.ADDITIONAL_KWARGS.get_key()}
+        if unknown:
+            # Name only the keys; a value may be a credential.
+            msg = f"Unknown embedding parameters: {sorted(unknown)}"
+            raise ValueError(msg)
         overrides = dict(parameters)
         extras_key = cls.ADDITIONAL_KWARGS.get_key()
         if extras_key in overrides:
@@ -433,9 +428,8 @@ class OpenAIEmbeddingModelConnection(BaseEmbeddingModelConnection):
     default_headers : Optional[Dict[str, str]]
         Extra HTTP headers sent with every request, such as ``OpenAI-Organization``
         and ``OpenAI-Project``, or headers an OpenAI-compatible gateway needs.
-        Names and values must be strings of printable ASCII characters or tabs,
-        and values must not start or end with a space or tab. Values may be
-        credentials and never appear in error messages. When it does
+        Names and values must be strings; HTTP rules for them are left to the
+        SDK. Our validation errors never show header values. When it does
         not set ``OpenAI-Organization`` or ``OpenAI-Project``, the OpenAI Python
         SDK may send them from ``OPENAI_ORG_ID`` and ``OPENAI_PROJECT_ID``.
     """
@@ -522,30 +516,20 @@ class OpenAIEmbeddingModelConnection(BaseEmbeddingModelConnection):
     ) -> EmbeddingResult[list[float] | list[list[float]]]:
         """Generate embeddings and return OpenAI token usage when available.
 
-        The setup supplies its parameters and validates per-call overrides before
-        calling this method. A direct call is checked only as far as building the
-        request needs:
-
-        - ``model``: required non-blank string.
-        - ``encoding_format``: ``"float"`` or ``"base64"``; ``None`` or omitted uses
-          ``"float"``; base64 responses are decoded.
-        - ``dimensions``: integer; ``None`` or omitted sends none.
-        - ``additional_kwargs``: mapping with string keys whose entries are sent as
-          extra request body properties, entries with a ``None`` value omitted.
-          Entries named ``model``, ``encoding_format``, or ``dimensions`` override
-          those arguments, and ``input`` is rejected; ``None`` or omitted sends
-          none.
-
-        Other keyword arguments are rejected; pass provider-specific request fields
-        such as ``user`` in ``additional_kwargs``. Other value rules, such as the
-        range of ``dimensions``, are left to OpenAI. Arguments are checked before
-        any request, also for an empty batch, which returns no embeddings without a
-        request. Vectors are returned in input order.
+        The setup validates and resolves its parameters, including per-call
+        overrides, before calling this method. A direct caller supplies resolved
+        arguments: ``model``, ``encoding_format`` (``"float"`` when ``None`` or
+        omitted; base64 responses are decoded), ``dimensions`` (``None`` or omitted
+        sends none), and ``additional_kwargs``, whose non-``None`` entries are sent
+        as extra request body properties. Other keyword arguments are ignored, and
+        value rules are left to the SDK and OpenAI. The connection must be open;
+        an empty batch returns no embeddings without a request. Vectors are
+        returned in input order.
 
         Raises:
             RuntimeError: If the connection is not open.
-            ValueError: If a keyword argument is unknown, missing, or has an invalid
-                value, or ``content`` contains media.
+            ValueError: If ``additional_kwargs`` is not a mapping or repeats a
+                request field, or ``content`` contains media.
             TypeError: If ``content`` is neither text nor media.
         """
         # Read the client once, so a concurrent close() cannot remove it mid-call.
@@ -557,35 +541,19 @@ class OpenAIEmbeddingModelConnection(BaseEmbeddingModelConnection):
             )
             raise RuntimeError(msg)
         text = _text_embedding_input(content, "OpenAI")
-        options = OpenAIEmbeddingSetupConfiguration
-        extras_key = options.ADDITIONAL_KWARGS.get_key()
-        named = {option.get_key() for option in options._MODEL_OPTIONS}
-        unknown = kwargs.keys() - {*named, extras_key}
-        if unknown:
-            # Name only the keys; a value may be a credential.
-            msg = f"Unknown embedding parameters: {sorted(unknown)}"
+        model = kwargs.get("model")
+        encoding_format = kwargs.get("encoding_format") or DEFAULT_ENCODING_FORMAT
+        dimensions = kwargs.get("dimensions")
+        extras = kwargs.get("additional_kwargs")
+        if extras is not None and not isinstance(extras, Mapping):
+            msg = "additional_kwargs: expected a mapping"
             raise ValueError(msg)
-        if kwargs.get(extras_key) is not None:
-            if not isinstance(kwargs[extras_key], Mapping):
-                msg = f"{extras_key}: expected a mapping"
-                raise ValueError(msg)
-            options._check_additional_kwargs_keys(kwargs[extras_key])
-        request = options._merge_model_parameters(kwargs)
-        model = request.get(options.MODEL.get_key())
-        if not isinstance(model, str) or not model.strip():
-            msg = "OpenAI embedding requires a non-blank 'model' parameter."
+        extras = extras or {}
+        duplicates = _REQUEST_FIELDS.intersection(extras)
+        if duplicates:
+            # The extra body would silently replace these request fields.
+            msg = f"additional_kwargs: {sorted(duplicates)} duplicate request fields"
             raise ValueError(msg)
-        encoding_format = request.get(options.ENCODING_FORMAT.get_key())
-        if encoding_format is None:
-            encoding_format = DEFAULT_ENCODING_FORMAT
-        options.ENCODING_FORMAT.validate(encoding_format)
-        dimensions = request.get(options.DIMENSIONS.get_key())
-        if dimensions is not None and (
-            not isinstance(dimensions, int) or isinstance(dimensions, bool)
-        ):
-            msg = "dimensions: expected an integer"
-            raise ValueError(msg)
-        extras = request.get(extras_key) or {}
         extra_body = {k: v for k, v in extras.items() if v is not None}
 
         if text is None:
