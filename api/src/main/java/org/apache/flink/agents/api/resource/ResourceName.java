@@ -109,8 +109,11 @@ public final class ResourceName {
                 "org.apache.flink.agents.integrations.chatmodels.openai.VLLMChatModelSetup";
 
         // IBM watsonx.ai
+        @Stable(since = ApiVersions.V1_0_0)
         public static final String WATSONX_CONNECTION =
                 "org.apache.flink.agents.integrations.chatmodels.watsonx.WatsonxChatModelConnection";
+
+        @Stable(since = ApiVersions.V1_0_0)
         public static final String WATSONX_SETUP =
                 "org.apache.flink.agents.integrations.chatmodels.watsonx.WatsonxChatModelSetup";
 
@@ -160,8 +163,11 @@ public final class ResourceName {
                     "flink_agents.integrations.chat_models.vllm.vllm_chat_model.VLLMChatModelSetup";
 
             // IBM watsonx.ai
+            @Stable(since = ApiVersions.V1_0_0)
             public static final String WATSONX_CONNECTION =
                     "flink_agents.integrations.chat_models.watsonx.watsonx_chat_model.WatsonxChatModelConnection";
+
+            @Stable(since = ApiVersions.V1_0_0)
             public static final String WATSONX_SETUP =
                     "flink_agents.integrations.chat_models.watsonx.watsonx_chat_model.WatsonxChatModelSetup";
 

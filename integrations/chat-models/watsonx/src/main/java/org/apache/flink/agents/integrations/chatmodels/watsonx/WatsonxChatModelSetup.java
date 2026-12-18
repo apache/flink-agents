@@ -21,8 +21,16 @@ import org.apache.flink.agents.api.chat.model.BaseChatModelSetup;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+
+import static org.apache.flink.agents.integrations.chatmodels.watsonx.WatsonxSetupConfiguration.ADDITIONAL_KWARGS;
+import static org.apache.flink.agents.integrations.chatmodels.watsonx.WatsonxSetupConfiguration.EXTRACT_REASONING;
+import static org.apache.flink.agents.integrations.chatmodels.watsonx.WatsonxSetupConfiguration.MAX_TOKENS;
+import static org.apache.flink.agents.integrations.chatmodels.watsonx.WatsonxSetupConfiguration.MODEL;
+import static org.apache.flink.agents.integrations.chatmodels.watsonx.WatsonxSetupConfiguration.TEMPERATURE;
 
 /** Chat model setup for IBM watsonx.ai. */
 public class WatsonxChatModelSetup extends BaseChatModelSetup {
@@ -36,39 +44,56 @@ public class WatsonxChatModelSetup extends BaseChatModelSetup {
     private final Map<String, Object> additionalKwargs;
 
     public WatsonxChatModelSetup(ResourceDescriptor descriptor, ResourceContext resourceContext) {
-        super(descriptor, resourceContext);
-        if (this.model == null) {
-            this.model = DEFAULT_MODEL;
+        this(
+                descriptor,
+                resourceContext,
+                WatsonxSetupConfiguration.fromArguments(
+                        descriptor.getInitialArguments() == null
+                                ? Map.of()
+                                : configurationArguments(descriptor)));
+    }
+
+    private WatsonxChatModelSetup(
+            ResourceDescriptor descriptor,
+            ResourceContext resourceContext,
+            WatsonxSetupConfiguration configuration) {
+        super(descriptor, resourceContext, configuration);
+        this.model = configuration.get(MODEL);
+        this.temperature = configuration.get(TEMPERATURE);
+        this.maxTokens = configuration.get(MAX_TOKENS);
+        this.extractReasoning = configuration.get(EXTRACT_REASONING);
+        this.additionalKwargs = copyAdditionalKwargs(configuration.get(ADDITIONAL_KWARGS));
+    }
+
+    private static <K> Map<K, Object> copyAdditionalKwargs(Map<K, ?> kwargs) {
+        Map<K, Object> copy = new HashMap<>();
+        kwargs.forEach((key, value) -> copy.put(key, copyValue(value)));
+        return copy;
+    }
+
+    private static Object copyValue(Object value) {
+        if (value instanceof Map) {
+            return copyAdditionalKwargs((Map<?, ?>) value);
         }
-        Number temperature = descriptor.getArgument("temperature");
-        this.temperature = temperature != null ? temperature.doubleValue() : DEFAULT_TEMPERATURE;
-        if (!Double.isFinite(this.temperature)
-                || this.temperature < 0.0
-                || this.temperature > 2.0) {
-            throw new IllegalArgumentException(
-                    "temperature must be a finite number between 0.0 and 2.0");
+        if (value instanceof List) {
+            List<Object> copy = new ArrayList<>();
+            ((List<?>) value).forEach(item -> copy.add(copyValue(item)));
+            return copy;
         }
-        Number maxTokens = descriptor.getArgument("max_tokens");
-        this.maxTokens =
-                maxTokens != null
-                        ? WatsonxChatModelConnection.requireInteger(maxTokens, "max_tokens", 1)
-                        : null;
-        this.extractReasoning = Boolean.TRUE.equals(descriptor.getArgument("extract_reasoning"));
-        Map<String, Object> additionalKwargs = descriptor.getArgument("additional_kwargs");
-        this.additionalKwargs = additionalKwargs != null ? additionalKwargs : Map.of();
+        return value;
     }
 
     @Override
     public Map<String, Object> getParameters() {
         Map<String, Object> params = new HashMap<>();
-        params.put("model", model);
-        params.put("temperature", temperature);
-        params.put("extract_reasoning", extractReasoning);
+        params.put(MODEL.getKey(), model);
+        params.put(TEMPERATURE.getKey(), temperature);
+        params.put(EXTRACT_REASONING.getKey(), extractReasoning);
         if (maxTokens != null) {
-            params.put("max_tokens", maxTokens);
+            params.put(MAX_TOKENS.getKey(), maxTokens);
         }
         if (!additionalKwargs.isEmpty()) {
-            params.put("additional_kwargs", additionalKwargs);
+            params.put(ADDITIONAL_KWARGS.getKey(), copyAdditionalKwargs(additionalKwargs));
         }
         return params;
     }

@@ -17,9 +17,10 @@
 #################################################################################
 import os
 from typing import Any, Dict
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, create_autospec
 
 import pytest
+from pydantic import ValidationError
 
 from flink_agents.api.chat_message import (
     ChatMessage,
@@ -28,12 +29,15 @@ from flink_agents.api.chat_message import (
     ToolCallBlock,
     ToolResultBlock,
 )
-from flink_agents.api.resource import Resource, ResourceType
+from flink_agents.api.resource import Resource, ResourceName, ResourceType
 from flink_agents.api.resource_context import ResourceContext
+from flink_agents.integrations.chat_models.watsonx import watsonx_chat_model
 from flink_agents.integrations.chat_models.watsonx.watsonx_chat_model import (
     DEFAULT_MODEL,
     WatsonxChatModelConnection,
     WatsonxChatModelSetup,
+    WatsonxConnectionConfiguration,
+    WatsonxSetupConfiguration,
     convert_to_watsonx_messages,
 )
 
@@ -42,6 +46,22 @@ credentials_available = (
     "WATSONX_URL" in os.environ
     and ("WATSONX_API_KEY" in os.environ or "WATSONX_TOKEN" in os.environ)
 ) and ("WATSONX_PROJECT_ID" in os.environ or "WATSONX_SPACE_ID" in os.environ)
+
+
+@pytest.fixture(autouse=True)
+def _isolate_offline_credentials(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if request.node.get_closest_marker("integration"):
+        return
+    for var in (
+        "WATSONX_URL",
+        "WATSONX_API_KEY",
+        "WATSONX_TOKEN",
+        "WATSONX_PROJECT_ID",
+        "WATSONX_SPACE_ID",
+    ):
+        monkeypatch.delenv(var, raising=False)
 
 
 def _fake_connection(**kwargs: Any) -> WatsonxChatModelConnection:
@@ -145,7 +165,7 @@ def test_watsonx_chat_mocked(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _setup_llm(
-    mock_model: MagicMock, monkeypatch: pytest.MonkeyPatch
+    mock_model: MagicMock, monkeypatch: pytest.MonkeyPatch, **kwargs: Any
 ) -> WatsonxChatModelSetup:
     model_inference = MagicMock(return_value=mock_model)
     monkeypatch.setattr(
@@ -166,6 +186,7 @@ def _setup_llm(
         model=test_model,
         connection="watsonx",
         resource_context=mock_ctx,
+        **kwargs,
     )
     llm.open()
     return llm
@@ -272,6 +293,16 @@ def test_chat_retries_transient_failures(monkeypatch: pytest.MonkeyPatch) -> Non
     assert mock_model.chat.call_count == 3
     assert [call.args[0] for call in sleep.call_args_list] == [5, 5]
 
+    mock_model.chat.side_effect = [rate_limited]
+    mock_model.chat.reset_mock()
+    sleep.reset_mock()
+    with pytest.raises(ApiRequestFailure):
+        _fake_connection(max_retries="0").chat(
+            [ChatMessage.of(MessageRole.USER, "Hello!")], model=test_model
+        )
+    assert mock_model.chat.call_count == 1
+    sleep.assert_not_called()
+
     # Non-retryable failures propagate immediately.
     unauthorized = ApiRequestFailure(
         "bad key", httpx.Response(401, text="unauthorized", request=request)
@@ -354,17 +385,8 @@ def test_convert_to_watsonx_messages_round_trip() -> None:
     }
 
 
-def test_configuration_contract(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_configuration_contract() -> None:
     """Validate required connection fields, scoping, timeout, and defaults."""
-    for var in (
-        "WATSONX_URL",
-        "WATSONX_API_KEY",
-        "WATSONX_TOKEN",
-        "WATSONX_PROJECT_ID",
-        "WATSONX_SPACE_ID",
-    ):
-        monkeypatch.delenv(var, raising=False)
-
     with pytest.raises(ValueError, match="url"):
         WatsonxChatModelConnection()
 
@@ -408,7 +430,24 @@ def test_configuration_contract(monkeypatch: pytest.MonkeyPatch) -> None:
         with pytest.raises(ValueError, match="request_timeout"):
             _fake_connection(request_timeout=request_timeout)
 
-    assert WatsonxChatModelSetup(connection="conn").model == DEFAULT_MODEL
+    assert connection.request_timeout == 120.0
+    assert connection.max_retries == 3
+    assert (
+        WatsonxConnectionConfiguration.RESOURCE_NAME
+        == ResourceName.ChatModel.WATSONX_CONNECTION
+    )
+    assert (
+        WatsonxSetupConfiguration.RESOURCE_NAME == ResourceName.ChatModel.WATSONX_SETUP
+    )
+    setup = WatsonxChatModelSetup(connection="conn")
+    assert setup.model_kwargs == {
+        "model": DEFAULT_MODEL,
+        "temperature": 0.1,
+        "extract_reasoning": False,
+    }
+    assert WatsonxChatModelSetup(connection="conn", model=None).model == DEFAULT_MODEL
+    setup.additional_kwargs["seed"] = 42
+    assert WatsonxChatModelSetup(connection="conn").additional_kwargs == {}
 
     with pytest.raises(ValueError, match="additional_kwargs"):
         _fake_connection().chat(
@@ -424,6 +463,10 @@ def test_configuration_contract(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_additional_kwargs_reject_request_owned_fields(reserved_key: str) -> None:
     """Framework-owned request fields cannot be replaced by static configuration."""
     with pytest.raises(ValueError, match=reserved_key):
+        WatsonxChatModelSetup(
+            connection="conn", additional_kwargs={reserved_key: "override"}
+        )
+    with pytest.raises(ValueError, match=reserved_key):
         _fake_connection().chat(
             [ChatMessage.of(MessageRole.USER, "Hello!")],
             model=test_model,
@@ -436,3 +479,151 @@ def test_additional_kwargs_reject_request_owned_fields(reserved_key: str) -> Non
                 model=test_model,
                 **{reserved_key: "override"},
             )
+
+
+def test_environment_resolution_reaches_sdk(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Explicit values win independently and blank values use their environment."""
+    monkeypatch.setenv("WATSONX_URL", " https://env.invalid ")
+    monkeypatch.setenv("WATSONX_TOKEN", " env-token ")
+    monkeypatch.setenv("WATSONX_SPACE_ID", " env-space ")
+    credentials = create_autospec(watsonx_chat_model.Credentials)
+    client = create_autospec(watsonx_chat_model.APIClient)
+    http_client = create_autospec(watsonx_chat_model.httpx.Client)
+    monkeypatch.setattr(watsonx_chat_model, "Credentials", credentials)
+    monkeypatch.setattr(watsonx_chat_model, "APIClient", client)
+    monkeypatch.setattr(watsonx_chat_model.httpx, "Client", http_client)
+    connection = WatsonxChatModelConnection(
+        url=" ",
+        token=" explicit-token ",
+        request_timeout="2.5",
+    )
+    assert connection.client is client.return_value
+    credentials.assert_called_once_with(
+        url="https://env.invalid", token="explicit-token"
+    )
+    http_client.assert_called_once_with(timeout=2.5)
+    client.assert_called_once_with(
+        credentials=credentials.return_value,
+        project_id=None,
+        space_id="env-space",
+        httpx_client=http_client.return_value,
+    )
+
+    with pytest.raises(ValidationError, match="api_key and token") as error:
+        WatsonxChatModelConnection.model_validate({"api_key": "explicit-key"})
+    assert "explicit-key" not in error.value.json()
+    assert "env-token" not in error.value.json()
+    with pytest.raises(ValueError, match="project and space"):
+        WatsonxConnectionConfiguration.from_arguments(
+            {"project_id": "explicit-project"}
+        )
+
+
+def test_slash_only_endpoint(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("WATSONX_URL", "https://env.invalid")
+    with pytest.raises(ValueError, match="url"):
+        _fake_connection(url=" / ")
+    monkeypatch.setenv("WATSONX_URL", " /// ")
+    with pytest.raises(ValueError, match="url"):
+        _fake_connection(url=None)
+
+
+@pytest.mark.parametrize("value", [-1, 2_147_483_648, 1.0, True, None])
+def test_invalid_max_retries(value: Any) -> None:
+    with pytest.raises(ValueError, match="max_retries"):
+        _fake_connection(max_retries=value)
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("model", " "),
+        ("model", 1),
+        ("temperature", -0.1),
+        ("temperature", 2.1),
+        ("temperature", float("nan")),
+        ("temperature", None),
+        ("max_tokens", 0),
+        ("max_tokens", 2_147_483_648),
+        ("max_tokens", True),
+        ("max_tokens", 1.0),
+        ("extract_reasoning", "yes"),
+        ("extract_reasoning", None),
+        ("additional_kwargs", None),
+        ("additional_kwargs", []),
+        ("additional_kwargs", {1: "value"}),
+        ("additional_kwargs", {"max_tokens": 1}),
+        ("additional_kwargs", {"tool_choice": "none"}),
+    ],
+)
+def test_invalid_setup_and_request_options(
+    key: str,
+    value: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Reject invalid overrides before asking the SDK to build a model."""
+    arguments = {"model": test_model, key: value}
+    with pytest.raises(ValueError, match=key):
+        WatsonxChatModelSetup(connection="conn", **arguments)
+    get_model = MagicMock()
+    monkeypatch.setattr(WatsonxChatModelConnection, "_get_model", get_model)
+    with pytest.raises(ValueError, match=key):
+        _fake_connection().chat(
+            [ChatMessage.of(MessageRole.USER, "Hello!")], **arguments
+        )
+    get_model.assert_not_called()
+
+
+def test_unknown_constructor_options() -> None:
+    with pytest.raises(ValueError, match="max_retry"):
+        _fake_connection(max_retry=2)
+    with pytest.raises(ValueError, match="max_token"):
+        WatsonxChatModelSetup(connection="conn", max_token=32)
+
+
+def test_request_overrides_are_isolated(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An override replaces the extra parameter map for one request only."""
+    model = MagicMock()
+    content = "<think>reason</think>answer"
+    model.chat.return_value = _mock_chat_response(
+        {"role": "assistant", "content": content}
+    )
+    extras = {"stop": ["end"], "top_p": 0.4}
+    llm = _setup_llm(
+        model,
+        monkeypatch,
+        temperature="0",
+        max_tokens="2147483647",
+        extract_reasoning="true",
+        additional_kwargs=extras,
+    )
+    extras["stop"].append("changed")
+    llm.model_kwargs["additional_kwargs"]["stop"].append("changed")
+    messages = [ChatMessage.of(MessageRole.USER, "Hello!")]
+    override = {"stop": ["!"]}
+    first = llm.chat(
+        messages,
+        temperature="2",
+        max_tokens=None,
+        extract_reasoning="false",
+        additional_kwargs=override,
+    )
+    assert first.text == content
+    params = model.chat.call_args.kwargs["params"]
+    assert params == {"temperature": 2.0, "stop": ["!"]}
+    params["stop"].append("changed")
+    assert override == {"stop": ["!"]}
+
+    llm.chat(messages, max_tokens="1", additional_kwargs={})
+    assert model.chat.call_args.kwargs["params"] == {
+        "temperature": 0.0,
+        "max_tokens": 1,
+    }
+
+    assert llm.chat(messages).text == "answer"
+    assert model.chat.call_args.kwargs["params"] == {
+        "temperature": 0.0,
+        "max_tokens": 2_147_483_647,
+        "stop": ["end"],
+        "top_p": 0.4,
+    }

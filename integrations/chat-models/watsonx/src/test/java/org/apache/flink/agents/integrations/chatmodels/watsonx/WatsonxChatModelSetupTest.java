@@ -25,6 +25,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.util.HashMap;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -50,6 +51,66 @@ class WatsonxChatModelSetupTest {
         assertThat(params.get("model")).isEqualTo(WatsonxChatModelSetup.DEFAULT_MODEL);
         assertThat(params.get("temperature")).isEqualTo(WatsonxChatModelSetup.DEFAULT_TEMPERATURE);
         assertThat(params).doesNotContainKey("max_tokens");
+    }
+
+    @Test
+    void nullModelUsesDefaultAndExtrasAreIsolated() {
+        Map<String, Object> seed = new HashMap<>(Map.of("value", 7));
+        WatsonxChatModelSetup setup =
+                new WatsonxChatModelSetup(
+                        ResourceDescriptor.Builder.newBuilder(WatsonxChatModelSetup.class.getName())
+                                .addInitialArgument("connection", "watsonx")
+                                .addInitialArgument("model", null)
+                                .addInitialArgument("additional_kwargs", Map.of("metadata", seed))
+                                .build(),
+                        NOOP);
+
+        seed.clear();
+        Map<String, Object> first = setup.getParameters();
+        assertThat(first.get("model")).isEqualTo(WatsonxChatModelSetup.DEFAULT_MODEL);
+        assertThat(first.get("additional_kwargs"))
+                .isEqualTo(Map.of("metadata", Map.of("value", 7)));
+        Map<?, ?> extras = (Map<?, ?>) first.get("additional_kwargs");
+        ((Map<?, ?>) extras.get("metadata")).clear();
+        assertThat(setup.getParameters().get("additional_kwargs"))
+                .isEqualTo(Map.of("metadata", Map.of("value", 7)));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"temperature", "extract_reasoning", "additional_kwargs"})
+    void rejectsNullForDefaultedOptions(String option) {
+        ResourceDescriptor desc =
+                ResourceDescriptor.Builder.newBuilder(WatsonxChatModelSetup.class.getName())
+                        .addInitialArgument("connection", "watsonx")
+                        .addInitialArgument(option, null)
+                        .build();
+        assertThatThrownBy(() -> new WatsonxChatModelSetup(desc, NOOP))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining(option);
+    }
+
+    @Test
+    void rejectsUnknownOrConflictingSetupOptions() {
+        for (Map.Entry<String, Object> option :
+                Map.<String, Object>of(
+                                "max_token",
+                                10,
+                                "model",
+                                42,
+                                "extract_reasoning",
+                                "yes",
+                                "additional_kwargs",
+                                Map.of("max_tokens", 3))
+                        .entrySet()) {
+            ResourceDescriptor desc =
+                    ResourceDescriptor.Builder.newBuilder(WatsonxChatModelSetup.class.getName())
+                            .addInitialArgument("connection", "watsonx")
+                            .addInitialArgument(option.getKey(), option.getValue())
+                            .build();
+            assertThatThrownBy(() -> new WatsonxChatModelSetup(desc, NOOP))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining(option.getKey());
+        }
     }
 
     @ParameterizedTest
@@ -115,7 +176,7 @@ class WatsonxChatModelSetupTest {
     @DisplayName("max_tokens must be a positive integer")
     void testMaxTokensValidation() {
         for (Number invalidMaxTokens :
-                new Number[] {0, -1, 1.5, Double.NaN, Double.POSITIVE_INFINITY}) {
+                new Number[] {0, -1, 1.5, 2147483648L, Double.NaN, Double.POSITIVE_INFINITY}) {
             assertThatThrownBy(
                             () ->
                                     new WatsonxChatModelSetup(

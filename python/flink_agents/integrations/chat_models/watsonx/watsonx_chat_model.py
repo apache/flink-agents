@@ -22,13 +22,14 @@ import logging
 import os
 import time
 import uuid
-from typing import Any, Dict, List, Mapping, Sequence
+from copy import deepcopy
+from typing import Annotated, Any, ClassVar, Dict, List, Mapping, Sequence
 
 import httpx
 from ibm_watsonx_ai import APIClient, Credentials
 from ibm_watsonx_ai.foundation_models import ModelInference
 from ibm_watsonx_ai.wml_client_error import ApiRequestFailure
-from pydantic import Field, PrivateAttr
+from pydantic import Field, PrivateAttr, ValidationError
 from typing_extensions import override
 
 from flink_agents.api.agents.types import (
@@ -36,6 +37,7 @@ from flink_agents.api.agents.types import (
     native_output_model,
     render_output_schema,
 )
+from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.chat_message import (
     ChatMessage,
     MessageRole,
@@ -47,15 +49,22 @@ from flink_agents.api.chat_message import (
 from flink_agents.api.chat_models.chat_model import (
     BaseChatModelConnection,
     BaseChatModelSetup,
+    BaseChatModelSetupConfiguration,
     NativeStructuredOutputSupport,
 )
 from flink_agents.api.chat_result import ChatResult, TokenUsage
+from flink_agents.api.configuration import NumericRange
+from flink_agents.api.resource import ResourceName
+from flink_agents.api.resource_configuration import ResourceConfiguration
+from flink_agents.api.resource_option import ResourceOption
+from flink_agents.api.stability import Experimental, stable
 from flink_agents.api.tools.tool import Tool
 from flink_agents.integrations.chat_models.chat_model_utils import to_openai_tool
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_MODEL = "ibm/granite-4-h-small"
+DEFAULT_TEMPERATURE = 0.1
 DEFAULT_REQUEST_TIMEOUT = 120.0
 DEFAULT_MAX_RETRIES = 3
 RETRYABLE_STATUS_CODES = frozenset({408, 429, 500, 502, 503, 504})
@@ -195,30 +204,143 @@ def _native_response_format(
     }
 
 
+@stable(since=V1_0_0)
+class WatsonxConnectionConfiguration(ResourceConfiguration):
+    """Initialization parameters for the IBM watsonx.ai chat connection."""
+
+    RESOURCE_NAME: ClassVar[str] = ResourceName.ChatModel.WATSONX_CONNECTION
+
+    URL: ClassVar[ResourceOption[str]] = ResourceOption(
+        "url",
+        str,
+        required=True,
+        description="watsonx.ai service endpoint. Falls back to WATSONX_URL.",
+    )
+    API_KEY: ClassVar[ResourceOption[str]] = ResourceOption(
+        "api_key",
+        str,
+        description="IBM Cloud API key or WATSONX_API_KEY. Use either api_key or token.",
+    )
+    TOKEN: ClassVar[ResourceOption[str]] = ResourceOption(
+        "token",
+        str,
+        description="Bearer token or WATSONX_TOKEN. Use either token or api_key.",
+    )
+    PROJECT_ID: ClassVar[ResourceOption[str]] = ResourceOption(
+        "project_id",
+        str,
+        description="Project ID or WATSONX_PROJECT_ID. Use either project_id or space_id.",
+    )
+    SPACE_ID: ClassVar[ResourceOption[str]] = ResourceOption(
+        "space_id",
+        str,
+        description="Deployment space ID or WATSONX_SPACE_ID. Use either space_id or project_id.",
+    )
+    REQUEST_TIMEOUT: ClassVar[ResourceOption[float]] = ResourceOption(
+        "request_timeout",
+        float,
+        DEFAULT_REQUEST_TIMEOUT,
+        constraint=NumericRange.greater_than(0.0),
+        description="Timeout in seconds for chat requests to watsonx.ai.",
+    )
+    MAX_RETRIES: ClassVar[ResourceOption[int]] = ResourceOption(
+        "max_retries",
+        int,
+        DEFAULT_MAX_RETRIES,
+        constraint=NumericRange.closed(0, 2_147_483_647),
+        description="Maximum retries after the first attempt. Zero disables transient retries.",
+    )
+
+    @classmethod
+    def _invalid_option(cls, message: str, *, key: str) -> ValidationError:
+        # A model-level ValueError would include the full input, including
+        # credentials, when constructed through model_validate().
+        return ValidationError.from_exception_data(
+            cls.__name__,
+            [{"type": "value_error", "loc": (key,), "ctx": {"error": message}}],
+        )
+
+    def __init__(self, arguments: Mapping[str, Any]) -> None:
+        """Resolve each environment fallback before checking credentials and scope."""
+        resolved = dict(arguments)
+        for key in ("url", "api_key", "token", "project_id", "space_id"):
+            value = resolved.get(key)
+            if value is not None and not isinstance(value, str):
+                msg = f"{key}: expected a string"
+                raise self._invalid_option(msg, key=key)
+            resolved[key] = _normalize(value) or _normalize(
+                os.environ.get(f"WATSONX_{key.upper()}")
+            )
+
+        if not resolved["url"] or not resolved["url"].rstrip("/"):
+            msg = (
+                "watsonx.ai url is not provided. Please pass it as an argument "
+                "or set the 'WATSONX_URL' environment variable."
+            )
+            raise self._invalid_option(msg, key="url")
+        if not resolved["api_key"] and not resolved["token"]:
+            msg = (
+                "watsonx.ai credentials are not provided. Please pass 'api_key' "
+                "or 'token' as an argument, or set the 'WATSONX_API_KEY' or "
+                "'WATSONX_TOKEN' environment variable."
+            )
+            raise self._invalid_option(msg, key="api_key")
+        if resolved["api_key"] and resolved["token"]:
+            msg = (
+                "watsonx.ai api_key and token cannot both be provided. Please configure "
+                "exactly one credential source."
+            )
+            raise self._invalid_option(msg, key="api_key")
+        if not resolved["project_id"] and not resolved["space_id"]:
+            msg = (
+                "watsonx.ai project or space is not provided. Please pass "
+                "'project_id' or 'space_id' as an argument, or set the "
+                "'WATSONX_PROJECT_ID' or 'WATSONX_SPACE_ID' environment variable."
+            )
+            raise self._invalid_option(msg, key="project_id")
+        if resolved["project_id"] and resolved["space_id"]:
+            msg = (
+                "watsonx.ai project and space cannot both be provided. Please configure "
+                "exactly one of 'project_id' or 'space_id'."
+            )
+            raise self._invalid_option(msg, key="project_id")
+
+        super().__init__(resolved)
+
+
 class WatsonxChatModelConnection(BaseChatModelConnection):
     """Connection to the IBM watsonx.ai chat API."""
 
-    url: str = Field(description="The watsonx.ai service endpoint.")
-    api_key: str | None = Field(default=None, description="The IBM Cloud API key.")
+    _configuration: ClassVar[type[WatsonxConnectionConfiguration]] = (
+        WatsonxConnectionConfiguration
+    )
+
+    url: str = Field(description=WatsonxConnectionConfiguration.URL.get_description())
+    api_key: str | None = Field(
+        default=None,
+        repr=False,
+        description=WatsonxConnectionConfiguration.API_KEY.get_description(),
+    )
     token: str | None = Field(
-        default=None, description="A bearer token, as an alternative to api_key."
+        default=None,
+        repr=False,
+        description=WatsonxConnectionConfiguration.TOKEN.get_description(),
     )
     project_id: str | None = Field(
-        default=None, description="The watsonx.ai project id."
+        default=None,
+        description=WatsonxConnectionConfiguration.PROJECT_ID.get_description(),
     )
     space_id: str | None = Field(
-        default=None, description="The watsonx.ai deployment space id."
+        default=None,
+        description=WatsonxConnectionConfiguration.SPACE_ID.get_description(),
     )
     request_timeout: float = Field(
-        default=DEFAULT_REQUEST_TIMEOUT,
-        description="The timeout, in seconds, for chat requests to watsonx.ai.",
-        gt=0,
-        allow_inf_nan=False,
+        default=WatsonxConnectionConfiguration.REQUEST_TIMEOUT.get_default_value(),
+        description=WatsonxConnectionConfiguration.REQUEST_TIMEOUT.get_description(),
     )
     max_retries: int = Field(
-        default=DEFAULT_MAX_RETRIES,
-        description="Maximum number of retries for transient failures.",
-        ge=0,
+        default=WatsonxConnectionConfiguration.MAX_RETRIES.get_default_value(),
+        description=WatsonxConnectionConfiguration.MAX_RETRIES.get_description(),
     )
 
     _client: APIClient | None = PrivateAttr(default=None)
@@ -233,68 +355,21 @@ class WatsonxChatModelConnection(BaseChatModelConnection):
         token: str | None = None,
         project_id: str | None = None,
         space_id: str | None = None,
-        request_timeout: float = DEFAULT_REQUEST_TIMEOUT,
-        max_retries: int = DEFAULT_MAX_RETRIES,
+        request_timeout: float = WatsonxConnectionConfiguration.REQUEST_TIMEOUT.get_default_value(),
+        max_retries: int = WatsonxConnectionConfiguration.MAX_RETRIES.get_default_value(),
         **kwargs: Any,
     ) -> None:
         """Initialize the connection."""
-        resolved_url = _normalize(url) or _normalize(os.environ.get("WATSONX_URL"))
-        resolved_api_key = _normalize(api_key) or _normalize(
-            os.environ.get("WATSONX_API_KEY")
-        )
-        resolved_token = _normalize(token) or _normalize(
-            os.environ.get("WATSONX_TOKEN")
-        )
-        resolved_project_id = _normalize(project_id) or _normalize(
-            os.environ.get("WATSONX_PROJECT_ID")
-        )
-        resolved_space_id = _normalize(space_id) or _normalize(
-            os.environ.get("WATSONX_SPACE_ID")
-        )
-
-        if not resolved_url:
-            msg = (
-                "watsonx.ai url is not provided. Please pass it as an argument "
-                "or set the 'WATSONX_URL' environment variable."
-            )
-            raise ValueError(msg)
-        if not resolved_api_key and not resolved_token:
-            msg = (
-                "watsonx.ai credentials are not provided. Please pass 'api_key' "
-                "or 'token' as an argument, or set the 'WATSONX_API_KEY' or "
-                "'WATSONX_TOKEN' environment variable."
-            )
-            raise ValueError(msg)
-        if resolved_api_key and resolved_token:
-            msg = (
-                "watsonx.ai api_key and token cannot both be provided. Please configure "
-                "exactly one credential source."
-            )
-            raise ValueError(msg)
-        if not resolved_project_id and not resolved_space_id:
-            msg = (
-                "watsonx.ai project or space is not provided. Please pass "
-                "'project_id' or 'space_id' as an argument, or set the "
-                "'WATSONX_PROJECT_ID' or 'WATSONX_SPACE_ID' environment variable."
-            )
-            raise ValueError(msg)
-        if resolved_project_id and resolved_space_id:
-            msg = (
-                "watsonx.ai project and space cannot both be provided. Please configure "
-                "exactly one of 'project_id' or 'space_id'."
-            )
-            raise ValueError(msg)
-
-        super().__init__(
-            url=resolved_url,
-            api_key=resolved_api_key,
-            token=resolved_token,
-            project_id=resolved_project_id,
-            space_id=resolved_space_id,
+        kwargs.update(
+            url=url,
+            api_key=api_key,
+            token=token,
+            project_id=project_id,
+            space_id=space_id,
             request_timeout=request_timeout,
             max_retries=max_retries,
-            **kwargs,
         )
+        super().__init__(**self._configuration._parse_resource_arguments(kwargs))
 
     @property
     def client(self) -> APIClient:
@@ -472,19 +547,26 @@ class WatsonxChatModelConnection(BaseChatModelConnection):
         if not isinstance(model_name, str) or not model_name.strip():
             msg = "'model' must be a non-blank string."
             raise ValueError(msg)
-        extract_reasoning = bool(kwargs.pop("extract_reasoning", False))
         tool_choice = kwargs.pop("tool_choice", None)
         tool_choice_option = kwargs.pop("tool_choice_option", None)
-        additional_kwargs = kwargs.pop("additional_kwargs", None) or {}
-        collisions = RESERVED_ADDITIONAL_KWARGS & additional_kwargs.keys()
-        if collisions:
-            msg = (
-                "additional_kwargs must not contain reserved typed fields: "
-                f"{sorted(collisions)}. Set these via the corresponding Setup field instead."
+        overrides = {
+            key: kwargs.pop(key)
+            for key in (
+                "temperature",
+                "max_tokens",
+                "additional_kwargs",
+                "extract_reasoning",
             )
-            raise ValueError(msg)
-
-        request_params = {**additional_kwargs, **kwargs}
+            if key in kwargs
+        }
+        _prepare_additional_kwargs(overrides)
+        options = _WatsonxRequestOptions.from_arguments(overrides)
+        extract_reasoning = options.get(options.EXTRACT_REASONING)
+        request_params = {**options.get(options.ADDITIONAL_KWARGS), **kwargs}
+        if "temperature" in overrides:
+            request_params["temperature"] = options.get(options.TEMPERATURE)
+        if (max_tokens := options.get(options.MAX_TOKENS)) is not None:
+            request_params["max_tokens"] = max_tokens
         collisions = REQUEST_OWNED_PARAMS & request_params.keys()
         if collisions:
             msg = (
@@ -579,53 +661,115 @@ class WatsonxChatModelConnection(BaseChatModelConnection):
         )
 
 
-DEFAULT_TEMPERATURE = 0.1
+@stable(since=V1_0_0)
+class WatsonxSetupConfiguration(BaseChatModelSetupConfiguration):
+    """Initialization parameters for the IBM watsonx.ai chat setup."""
+
+    RESOURCE_NAME: ClassVar[str] = ResourceName.ChatModel.WATSONX_SETUP
+
+    MODEL: ClassVar[ResourceOption[str]] = ResourceOption(
+        "model",
+        str,
+        DEFAULT_MODEL,
+        description="watsonx.ai model ID. Omit or set to null to use the default.",
+    )
+    TEMPERATURE: ClassVar[ResourceOption[float]] = ResourceOption(
+        "temperature",
+        float,
+        DEFAULT_TEMPERATURE,
+        constraint=NumericRange.closed(0.0, 2.0),
+        description="Sampling temperature between 0 and 2 inclusive.",
+    )
+    MAX_TOKENS: ClassVar[ResourceOption[int]] = ResourceOption(
+        "max_tokens",
+        int,
+        constraint=NumericRange.closed(1, 2_147_483_647),
+        description="Maximum number of tokens to generate. Omit to use the provider default.",
+    )
+    ADDITIONAL_KWARGS: ClassVar[ResourceOption[dict]] = ResourceOption(
+        "additional_kwargs",
+        dict,
+        {},
+        description="Additional watsonx.ai chat parameters such as top_p and seed.",
+    )
+    EXTRACT_REASONING: Annotated[ResourceOption[bool], Experimental(since=V1_0_0)] = (
+        ResourceOption(
+            "extract_reasoning",
+            bool,
+            False,
+            description="Extract reasoning blocks from the response text.",
+        )
+    )
+
+    def __init__(self, arguments: Mapping[str, Any]) -> None:
+        """Keep the default model for omitted or null model identifiers."""
+        normalized = dict(arguments)
+        model = normalized.get("model")
+        if model is None:
+            normalized.pop("model", None)
+        elif not isinstance(model, str):
+            msg = "model: expected a string"
+            raise ValueError(msg)
+        elif not model.strip():
+            msg = "Chat model setup model must not be blank."
+            raise ValueError(msg)
+        _prepare_additional_kwargs(normalized)
+        super().__init__(normalized)
+
+
+def _prepare_additional_kwargs(arguments: Dict[str, Any]) -> None:
+    """Validate and isolate provider parameters before setup or a single request."""
+    additional_kwargs = arguments.get("additional_kwargs")
+    if isinstance(additional_kwargs, Mapping):
+        if any(not isinstance(key, str) for key in additional_kwargs):
+            msg = "additional_kwargs: expected string keys"
+            raise ValueError(msg)
+        collisions = RESERVED_ADDITIONAL_KWARGS & additional_kwargs.keys()
+        if collisions:
+            msg = (
+                "additional_kwargs must not contain reserved typed fields: "
+                f"{sorted(collisions)}. Set these via the corresponding Setup field instead."
+            )
+            raise ValueError(msg)
+
+        arguments["additional_kwargs"] = deepcopy(dict(additional_kwargs))
+
+
+class _WatsonxRequestOptions(ResourceConfiguration):
+    """Parse per-call overrides with the same constraints as setup options."""
+
+    TEMPERATURE = WatsonxSetupConfiguration.TEMPERATURE
+    MAX_TOKENS = WatsonxSetupConfiguration.MAX_TOKENS
+    ADDITIONAL_KWARGS = WatsonxSetupConfiguration.ADDITIONAL_KWARGS
+    EXTRACT_REASONING = WatsonxSetupConfiguration.EXTRACT_REASONING
 
 
 class WatsonxChatModelSetup(BaseChatModelSetup):
     """Chat model configuration for IBM watsonx.ai."""
 
+    _setup_configuration: ClassVar[type[WatsonxSetupConfiguration]] = (
+        WatsonxSetupConfiguration
+    )
+    model: str = Field(
+        default=WatsonxSetupConfiguration.MODEL.get_default_value(),
+        description=WatsonxSetupConfiguration.MODEL.get_description(),
+    )
     temperature: float = Field(
-        default=DEFAULT_TEMPERATURE,
-        description="The temperature to use for sampling.",
-        ge=0.0,
-        le=2.0,
+        default=WatsonxSetupConfiguration.TEMPERATURE.get_default_value(),
+        description=WatsonxSetupConfiguration.TEMPERATURE.get_description(),
     )
     max_tokens: int | None = Field(
-        default=None,
-        description="The maximum number of tokens to generate.",
-        gt=0,
+        default=WatsonxSetupConfiguration.MAX_TOKENS.get_default_value(),
+        description=WatsonxSetupConfiguration.MAX_TOKENS.get_description(),
     )
     additional_kwargs: Dict[str, Any] = Field(
-        default_factory=dict,
-        description="Additional chat parameters for the watsonx.ai API.",
+        default_factory=WatsonxSetupConfiguration.ADDITIONAL_KWARGS.get_default_value,
+        description=WatsonxSetupConfiguration.ADDITIONAL_KWARGS.get_description(),
     )
     extract_reasoning: bool = Field(
-        default=False,
-        description="If True, extracts reasoning content from the response and stores it.",
+        default=WatsonxSetupConfiguration.EXTRACT_REASONING.get_default_value(),
+        description=WatsonxSetupConfiguration.EXTRACT_REASONING.get_description(),
     )
-
-    def __init__(
-        self,
-        *,
-        model: str | None = DEFAULT_MODEL,
-        temperature: float = DEFAULT_TEMPERATURE,
-        max_tokens: int | None = None,
-        additional_kwargs: Dict[str, Any] | None = None,
-        extract_reasoning: bool = False,
-        **kwargs: Any,
-    ) -> None:
-        """Initialize the model configuration."""
-        if additional_kwargs is None:
-            additional_kwargs = {}
-        super().__init__(
-            model=DEFAULT_MODEL if model is None else model,
-            temperature=temperature,
-            max_tokens=max_tokens,
-            additional_kwargs=additional_kwargs,
-            extract_reasoning=extract_reasoning,
-            **kwargs,
-        )
 
     @property
     def model_kwargs(self) -> Dict[str, Any]:
@@ -638,5 +782,5 @@ class WatsonxChatModelSetup(BaseChatModelSetup):
         if self.max_tokens is not None:
             base_kwargs["max_tokens"] = self.max_tokens
         if self.additional_kwargs:
-            base_kwargs["additional_kwargs"] = self.additional_kwargs
+            base_kwargs["additional_kwargs"] = deepcopy(self.additional_kwargs)
         return base_kwargs

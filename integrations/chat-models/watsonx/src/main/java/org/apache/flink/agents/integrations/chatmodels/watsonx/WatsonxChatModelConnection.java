@@ -62,15 +62,21 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
+import static org.apache.flink.agents.integrations.chatmodels.watsonx.WatsonxConnectionConfiguration.API_KEY;
+import static org.apache.flink.agents.integrations.chatmodels.watsonx.WatsonxConnectionConfiguration.API_VERSION;
+import static org.apache.flink.agents.integrations.chatmodels.watsonx.WatsonxConnectionConfiguration.IAM_URL;
+import static org.apache.flink.agents.integrations.chatmodels.watsonx.WatsonxConnectionConfiguration.MAX_RETRIES;
+import static org.apache.flink.agents.integrations.chatmodels.watsonx.WatsonxConnectionConfiguration.PROJECT_ID;
+import static org.apache.flink.agents.integrations.chatmodels.watsonx.WatsonxConnectionConfiguration.REQUEST_TIMEOUT;
+import static org.apache.flink.agents.integrations.chatmodels.watsonx.WatsonxConnectionConfiguration.SPACE_ID;
+import static org.apache.flink.agents.integrations.chatmodels.watsonx.WatsonxConnectionConfiguration.TOKEN;
+import static org.apache.flink.agents.integrations.chatmodels.watsonx.WatsonxConnectionConfiguration.URL;
+
 /** Chat model connection for the IBM watsonx.ai text chat REST API. */
 public class WatsonxChatModelConnection extends BaseChatModelConnection {
 
     private static final Logger LOG = LoggerFactory.getLogger(WatsonxChatModelConnection.class);
 
-    static final String DEFAULT_IAM_URL = "https://iam.cloud.ibm.com";
-    static final String DEFAULT_API_VERSION = "2025-04-23";
-    static final long DEFAULT_REQUEST_TIMEOUT_SEC = 120;
-    static final int DEFAULT_MAX_RETRIES = 3;
     private static final Set<Integer> RETRYABLE_STATUS_CODES = Set.of(408, 429, 500, 502, 503, 504);
 
     private static final Set<String> CONTROL_PARAMS =
@@ -82,19 +88,6 @@ public class WatsonxChatModelConnection extends BaseChatModelConnection {
                     "additional_kwargs");
     private static final Set<String> REQUEST_OWNED_PARAMS =
             Set.of("model_id", "messages", "tools", "project_id", "space_id");
-    private static final Set<String> RESERVED_ADDITIONAL_KWARGS =
-            Set.of(
-                    "model",
-                    "model_id",
-                    "messages",
-                    "tools",
-                    "project_id",
-                    "space_id",
-                    "temperature",
-                    "max_tokens",
-                    "extract_reasoning",
-                    "tool_choice",
-                    "tool_choice_option");
 
     private static final Pattern[] REASONING_PATTERNS = {
         Pattern.compile("<think>(.*?)</think>", Pattern.DOTALL | Pattern.CASE_INSENSITIVE),
@@ -143,106 +136,19 @@ public class WatsonxChatModelConnection extends BaseChatModelConnection {
             Function<String, String> environmentLookup) {
         super(descriptor, resourceContext);
 
-        this.url =
-                trimTrailingSlash(
-                        argumentOrEnv(descriptor, "url", "WATSONX_URL", environmentLookup));
-        this.apiKey = argumentOrEnv(descriptor, "api_key", "WATSONX_API_KEY", environmentLookup);
-        this.staticToken = argumentOrEnv(descriptor, "token", "WATSONX_TOKEN", environmentLookup);
-        this.projectId =
-                argumentOrEnv(descriptor, "project_id", "WATSONX_PROJECT_ID", environmentLookup);
-        this.spaceId = argumentOrEnv(descriptor, "space_id", "WATSONX_SPACE_ID", environmentLookup);
-
-        String apiVersion = normalize(descriptor.getArgument("api_version"));
-        this.apiVersion = apiVersion != null ? apiVersion : DEFAULT_API_VERSION;
-        String iamUrl = normalize(descriptor.getArgument("iam_url"));
-        this.iamUrl = trimTrailingSlash(iamUrl != null ? iamUrl : DEFAULT_IAM_URL);
-        this.requestTimeout =
-                descriptor.getDurationArgument(
-                        "request_timeout", Duration.ofSeconds(DEFAULT_REQUEST_TIMEOUT_SEC));
-        if (requestTimeout.isZero() || requestTimeout.isNegative()) {
-            throw new IllegalArgumentException("request_timeout must be a positive duration.");
-        }
-        Number maxRetries = descriptor.getArgument("max_retries");
-        this.maxRetries =
-                maxRetries != null
-                        ? requireInteger(maxRetries, "max_retries", 0)
-                        : DEFAULT_MAX_RETRIES;
-
-        if (this.url == null || this.url.isEmpty()) {
-            throw new IllegalArgumentException(
-                    "watsonx.ai url is not provided. Please pass the 'url' argument or set the"
-                            + " 'WATSONX_URL' environment variable.");
-        }
-        if ((this.apiKey == null || this.apiKey.isEmpty())
-                && (this.staticToken == null || this.staticToken.isEmpty())) {
-            throw new IllegalArgumentException(
-                    "watsonx.ai credentials are not provided. Please pass the 'api_key' or 'token'"
-                            + " argument, or set the 'WATSONX_API_KEY' or 'WATSONX_TOKEN'"
-                            + " environment variable.");
-        }
-        if (this.apiKey != null && this.staticToken != null) {
-            throw new IllegalArgumentException(
-                    "watsonx.ai api_key and token cannot both be provided. Please configure"
-                            + " exactly one credential source.");
-        }
-        if ((this.projectId == null || this.projectId.isEmpty())
-                && (this.spaceId == null || this.spaceId.isEmpty())) {
-            throw new IllegalArgumentException(
-                    "watsonx.ai project or space is not provided. Please pass the 'project_id' or"
-                            + " 'space_id' argument, or set the 'WATSONX_PROJECT_ID' or"
-                            + " 'WATSONX_SPACE_ID' environment variable.");
-        }
-        if (this.projectId != null
-                && !this.projectId.isEmpty()
-                && this.spaceId != null
-                && !this.spaceId.isEmpty()) {
-            throw new IllegalArgumentException(
-                    "watsonx.ai project and space cannot both be provided. Please configure"
-                            + " exactly one of 'project_id' or 'space_id'.");
-        }
-
+        WatsonxConnectionConfiguration configuration =
+                WatsonxConnectionConfiguration.fromArguments(
+                        descriptor.getInitialArguments(), environmentLookup);
+        this.url = configuration.get(URL);
+        this.apiKey = configuration.get(API_KEY);
+        this.staticToken = configuration.get(TOKEN);
+        this.projectId = configuration.get(PROJECT_ID);
+        this.spaceId = configuration.get(SPACE_ID);
+        this.apiVersion = configuration.get(API_VERSION);
+        this.iamUrl = configuration.get(IAM_URL);
+        this.requestTimeout = configuration.get(REQUEST_TIMEOUT);
+        this.maxRetries = configuration.get(MAX_RETRIES);
         this.httpClient = HttpClient.newBuilder().connectTimeout(requestTimeout).build();
-    }
-
-    static int requireInteger(Number value, String argumentName, int minimum) {
-        double numericValue = value.doubleValue();
-        if (!Double.isFinite(numericValue)
-                || numericValue != Math.rint(numericValue)
-                || numericValue < minimum
-                || numericValue > Integer.MAX_VALUE) {
-            throw new IllegalArgumentException(
-                    argumentName
-                            + " must be "
-                            + (minimum == 0 ? "a non-negative" : "a positive")
-                            + " integer.");
-        }
-        return (int) numericValue;
-    }
-
-    private static String argumentOrEnv(
-            ResourceDescriptor descriptor,
-            String argumentName,
-            String envName,
-            Function<String, String> environmentLookup) {
-        String value = normalize(descriptor.getArgument(argumentName));
-        if (value == null) {
-            value = normalize(environmentLookup.apply(envName));
-        }
-        return value;
-    }
-
-    private static String normalize(String value) {
-        if (value == null || value.isBlank()) {
-            return null;
-        }
-        return value.trim();
-    }
-
-    private static String trimTrailingSlash(String value) {
-        if (value != null && value.endsWith("/")) {
-            return value.substring(0, value.length() - 1);
-        }
-        return value;
     }
 
     /**
@@ -323,7 +229,11 @@ public class WatsonxChatModelConnection extends BaseChatModelConnection {
             Object outputSchema) {
         // Media blocks are not sent yet; fail rather than drop them (#1059).
         UnsupportedContentBlockException.rejectMedia("IBM watsonx.ai", messages);
-        return doChat(messages, tools, modelParams, outputSchema);
+        return doChat(
+                messages,
+                tools,
+                WatsonxSetupConfiguration.requestParameters(modelParams),
+                outputSchema);
     }
 
     private ChatResult doChat(
@@ -336,7 +246,7 @@ public class WatsonxChatModelConnection extends BaseChatModelConnection {
             final boolean extractReasoning =
                     Boolean.TRUE.equals(modelParams.get("extract_reasoning"));
             final ObjectNode payload = buildPayload(messages, tools, modelParams, outputSchema);
-            if (projectId != null && !projectId.isEmpty()) {
+            if (projectId != null) {
                 payload.put("project_id", projectId);
             } else {
                 payload.put("space_id", spaceId);
@@ -555,14 +465,7 @@ public class WatsonxChatModelConnection extends BaseChatModelConnection {
         }
 
         if (additionalKwargs != null) {
-            final Set<String> collisions = new java.util.HashSet<>(additionalKwargs.keySet());
-            collisions.retainAll(RESERVED_ADDITIONAL_KWARGS);
-            if (!collisions.isEmpty()) {
-                throw new IllegalArgumentException(
-                        "additional_kwargs must not contain reserved typed fields: "
-                                + collisions
-                                + ". Set these via the corresponding Setup field instead.");
-            }
+            WatsonxSetupConfiguration.validateAdditionalKwargs(additionalKwargs);
             additionalKwargs.forEach(
                     (key, value) -> {
                         if (value != null) {

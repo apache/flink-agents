@@ -1385,12 +1385,17 @@ IBM watsonx.ai provides cloud-based chat models, including the IBM Granite serie
 
 #### Prerequisites
 
-1. Create an account on [IBM Cloud](https://cloud.ibm.com/) and provision a [watsonx.ai](https://www.ibm.com/products/watsonx-ai) instance
-2. Create a watsonx.ai project or deployment space
-2. On Developer access, select your Project ID and create API Key
-4. Note the generated API Key, Project ID and watsonx.ai URL for configuring your connection
+1. Provision [watsonx.ai](https://www.ibm.com/products/watsonx-ai) on [IBM Cloud](https://cloud.ibm.com/) and note the service URL for your region.
+2. Create a project or deployment space and copy its ID.
+3. Create an IBM Cloud API key or supply a bearer token.
 
 #### WatsonxChatModelConnection Parameters
+
+For each of `url`, `api_key`, `token`, `project_id` and `space_id`, a non-blank
+argument takes precedence over the corresponding environment variable.
+The connection needs a URL, exactly one credential and exactly one project or space.
+For example, if you pass `space_id` while `WATSONX_PROJECT_ID` is set, the connection
+rejects the combination. Unset `WATSONX_PROJECT_ID` to use the space.
 
 {{< tabs "WatsonxChatModelConnection Parameters" >}}
 
@@ -1399,12 +1404,12 @@ IBM watsonx.ai provides cloud-based chat models, including the IBM Granite serie
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `url` | str | `$WATSONX_URL` | watsonx.ai service endpoint of your region |
-| `api_key` | str | `$WATSONX_API_KEY` | IBM Cloud API key; configure exactly one of `api_key` and `token` |
-| `token` | str | `$WATSONX_TOKEN` | Caller-provided bearer token; it is not refreshed automatically and must remain valid for the job lifetime; configure exactly one of `api_key` and `token` |
+| `api_key` | str | `$WATSONX_API_KEY` | IBM Cloud API key |
+| `token` | str | `$WATSONX_TOKEN` | Bearer token. It must remain valid for the job lifetime because the connection does not refresh it. |
 | `project_id` | str | `$WATSONX_PROJECT_ID` | watsonx.ai project id (or use `space_id`) |
 | `space_id` | str | `$WATSONX_SPACE_ID` | Deployment space id, as an alternative to `project_id` |
-| `request_timeout` | float | `120.0` | HTTP request timeout in seconds |
-| `max_retries` | int | `3` | Maximum retries for transport failures and HTTP 408, 429, 500, 502, 503, and 504 responses |
+| `request_timeout` | float | `120.0` | Positive, finite HTTP request timeout in seconds |
+| `max_retries` | int | `3` | Retries after the first attempt (0 to 2147483647) |
 
 {{< /tab >}}
 
@@ -1413,18 +1418,23 @@ IBM watsonx.ai provides cloud-based chat models, including the IBM Granite serie
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `url` | String | `$WATSONX_URL` | watsonx.ai service endpoint of your region |
-| `api_key` | String | `$WATSONX_API_KEY` | IBM Cloud API key; configure exactly one of `api_key` and `token` |
-| `token` | String | `$WATSONX_TOKEN` | Caller-provided bearer token; it is not refreshed automatically and must remain valid for the job lifetime; configure exactly one of `api_key` and `token` |
+| `api_key` | String | `$WATSONX_API_KEY` | IBM Cloud API key |
+| `token` | String | `$WATSONX_TOKEN` | Bearer token. It must remain valid for the job lifetime because the connection does not refresh it. |
 | `project_id` | String | `$WATSONX_PROJECT_ID` | watsonx.ai project id (or use `space_id`) |
 | `space_id` | String | `$WATSONX_SPACE_ID` | Deployment space id, as an alternative to `project_id` |
 | `api_version` | String | `"2025-04-23"` | watsonx.ai REST API version date |
 | `iam_url` | String | `"https://iam.cloud.ibm.com"` | IAM endpoint used to exchange the API key for a token |
-| `request_timeout` | Duration / String / Number | `Duration.ofSeconds(120)` | HTTP request timeout in [duration format]({{< ref "docs/operations/configuration#duration-values" >}}); must be positive. Integers and unitless integer strings are interpreted as milliseconds. |
-| `max_retries` | int | `3` | Maximum retries for transport failures and HTTP 408, 429, 500, 502, 503, and 504 responses |
+| `request_timeout` | Duration / String / Integer | `Duration.ofSeconds(120)` | Positive HTTP request timeout in [duration format]({{< ref "docs/operations/configuration#duration-values" >}}). Integers and unitless integer strings are interpreted as milliseconds. |
+| `max_retries` | int | `3` | Retries after the first attempt (0 to 2147483647) |
 
 {{< /tab >}}
 
 {{< /tabs >}}
+
+Set `max_retries=0` to disable connection retries for transport failures and
+HTTP 408, 429, 500, 502, 503 and 504 responses. The Chat action has a separate
+retry budget (`model.max-retries`). In Java, a 401 or 403 can still trigger
+one IAM token refresh and a second request when using an API key.
 
 #### WatsonxChatModelSetup Parameters
 
@@ -1434,9 +1444,9 @@ IBM watsonx.ai provides cloud-based chat models, including the IBM Granite serie
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `model` | str | `"ibm/granite-4-h-small"` | watsonx.ai model id to use |
-| `temperature` | float | `0.1` | Sampling temperature (0.0 to 2.0) |
-| `max_tokens` | int | None | Maximum number of tokens to generate |
+| `model` | str | `"ibm/granite-4-h-small"` | Non-blank model ID. An omitted or null model selects the default. |
+| `temperature` | float | `0.1` | Finite sampling temperature from 0.0 to 2.0 inclusive |
+| `max_tokens` | int | None | Maximum number of tokens to generate (1 to 2147483647) |
 | `extract_reasoning` | bool | `False` | Extract reasoning content (e.g. `<think>` blocks) from response |
 | `additional_kwargs` | dict | `{}` | Additional watsonx.ai chat parameters (e.g. `top_p`, `time_limit`, `seed`) |
 
@@ -1446,9 +1456,9 @@ IBM watsonx.ai provides cloud-based chat models, including the IBM Granite serie
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `model` | String | `"ibm/granite-4-h-small"` | watsonx.ai model id to use |
-| `temperature` | Double | `0.1` | Sampling temperature (0.0 to 2.0) |
-| `max_tokens` | Integer | None | Maximum number of tokens to generate |
+| `model` | String | `"ibm/granite-4-h-small"` | Non-blank model ID. An omitted or null model selects the default. |
+| `temperature` | Double | `0.1` | Finite sampling temperature from 0.0 to 2.0 inclusive |
+| `max_tokens` | Integer | None | Maximum number of tokens to generate (1 to 2147483647) |
 | `extract_reasoning` | Boolean | `false` | Extract reasoning content (e.g. `<think>` blocks) from response |
 | `additional_kwargs` | Map | `{}` | Additional watsonx.ai chat parameters (e.g. `top_p`, `time_limit`, `seed`) |
 
@@ -1456,7 +1466,17 @@ IBM watsonx.ai provides cloud-based chat models, including the IBM Granite serie
 
 {{< /tabs >}}
 
+Set `temperature` and `max_tokens` directly on the setup. Reserve `additional_kwargs`
+for provider options such as `top_p` and `seed`. Overrides apply to one call.
+For example, passing `additional_kwargs={"top_p": 0.8}` replaces the whole map
+for that call, so a `seed` in the setup map only returns on the next call.
+An empty map clears all extra parameters for one call. Pass a null
+`max_tokens` to omit the limit for one call.
+
 #### Usage Example
+
+The examples read `WATSONX_URL`, `WATSONX_API_KEY` and `WATSONX_PROJECT_ID`
+from the environment.
 
 {{< tabs "Watsonx Usage Example" >}}
 
@@ -1469,9 +1489,7 @@ class MyAgent(Agent):
     def watsonx_connection() -> ResourceDescriptor:
         return ResourceDescriptor(
             clazz=ResourceName.ChatModel.WATSONX_CONNECTION,
-            url="https://us-south.ml.cloud.ibm.com",  # set WATSONX_URL env var
-            api_key="your-api-key-here",  # set WATSONX_API_KEY env var
-            project_id="your-project-id",  # set WATSONX_PROJECT_ID env var
+            max_retries=0,
         )
 
     @chat_model_setup
@@ -1481,8 +1499,7 @@ class MyAgent(Agent):
             clazz=ResourceName.ChatModel.WATSONX_SETUP,
             connection="watsonx_connection",
             model="ibm/granite-4-h-small",
-            temperature=0.1,
-            max_tokens=1024
+            max_tokens=1024,
         )
 
     ...
@@ -1495,9 +1512,7 @@ public class MyAgent extends Agent {
     @ChatModelConnection
     public static ResourceDescriptor watsonxConnection() {
         return ResourceDescriptor.Builder.newBuilder(ResourceName.ChatModel.WATSONX_CONNECTION)
-                .addInitialArgument("url", "https://us-south.ml.cloud.ibm.com")
-                .addInitialArgument("api_key", "your-api-key-here")
-                .addInitialArgument("project_id", "your-project-id")
+                .addInitialArgument("max_retries", 0)
                 .build();
     }
 
@@ -1506,7 +1521,7 @@ public class MyAgent extends Agent {
         return ResourceDescriptor.Builder.newBuilder(ResourceName.ChatModel.WATSONX_SETUP)
                 .addInitialArgument("connection", "watsonxConnection")
                 .addInitialArgument("model", "ibm/granite-4-h-small")
-                .addInitialArgument("temperature", 0.1)
+                .addInitialArgument("max_tokens", 1024)
                 .build();
     }
 
