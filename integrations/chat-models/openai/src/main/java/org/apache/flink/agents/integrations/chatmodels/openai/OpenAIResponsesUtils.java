@@ -271,8 +271,8 @@ final class OpenAIResponsesUtils {
     }
 
     static ChatMessage convertResponse(Response response) {
-        List<ResponseOutputItem> output = response.output();
-        if (output == null || output.isEmpty()) {
+        List<ResponseOutputItem> output = response.outputOrThrow();
+        if (output.isEmpty()) {
             throw new IllegalStateException("OpenAI Responses API did not return any output.");
         }
 
@@ -280,18 +280,18 @@ final class OpenAIResponsesUtils {
         StringBuilder refusal = new StringBuilder();
         for (ResponseOutputItem item : output) {
             if (item.isMessage()) {
-                for (ResponseOutputMessage.Content content : item.asMessage().content()) {
+                for (ResponseOutputMessage.Content content : item.asMessage().contentOrThrow()) {
                     if (content.isOutputText()) {
-                        blocks.add(new TextBlock(content.asOutputText().text()));
+                        blocks.add(new TextBlock(content.asOutputText().textOrThrow()));
                     } else if (content.isRefusal()) {
-                        refusal.append(content.asRefusal().refusal());
+                        refusal.append(content.asRefusal().refusalOrThrow());
                     }
                 }
             } else if (item.isReasoning()) {
                 ResponseReasoningItem reasoning = item.asReasoning();
                 String text =
-                        reasoning.summary().stream()
-                                .map(ResponseReasoningItem.Summary::text)
+                        reasoning.summaryOrThrow().stream()
+                                .map(ResponseReasoningItem.Summary::textOrThrow)
                                 .collect(Collectors.joining());
                 blocks.add(
                         new ReasoningBlock(
@@ -305,9 +305,9 @@ final class OpenAIResponsesUtils {
                 call.id().ifPresent(id -> metadata.put(ITEM_ID, id));
                 blocks.add(
                         new ToolCallBlock(
-                                call.callId(),
-                                call.name(),
-                                parseArguments(call.arguments()),
+                                call.callIdOrThrow(),
+                                call.nameOrThrow(),
+                                parseArguments(call.argumentsOrThrow()),
                                 metadata));
             }
         }

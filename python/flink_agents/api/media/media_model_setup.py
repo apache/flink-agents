@@ -27,6 +27,7 @@ from pydantic import (
     Field,
     PrivateAttr,
     field_validator,
+    model_validator,
 )
 from typing_extensions import override
 
@@ -41,6 +42,8 @@ from flink_agents.api.chat_message import (
 from flink_agents.api.media.media_model_connection import BaseMediaModelConnection
 from flink_agents.api.media.media_result import MediaResult
 from flink_agents.api.resource import Resource, ResourceType
+from flink_agents.api.resource_configuration import ResourceConfiguration
+from flink_agents.api.resource_option import ResourceOption
 from flink_agents.api.stability import experimental, internal
 
 
@@ -52,6 +55,31 @@ class _MediaTask(str, Enum):
     TRANSCRIPTION = "transcription"
     IMAGE_GENERATION = "image_generation"
     VIDEO_GENERATION = "video_generation"
+
+
+@experimental(since=V1_0_0)
+class BaseMediaModelSetupConfiguration(ResourceConfiguration):
+    """Common media setup options inherited by provider configurations."""
+
+    CONNECTION: ResourceOption[str] = ResourceOption(
+        "connection",
+        str,
+        required=True,
+        description="Registered media model connection name.",
+    )
+    MODEL: ResourceOption[str] = ResourceOption(
+        "model", str, required=True, description="Media model identifier."
+    )
+
+    def __init__(self, arguments: Mapping[str, Any]) -> None:
+        """Require explicit names without coercing other types to strings."""
+        for option in (self.CONNECTION, self.MODEL):
+            key = option.get_key()
+            value = arguments.get(key)
+            if value is not None and (not isinstance(value, str) or not value.strip()):
+                msg = f"{key} must be a non-blank string."
+                raise ValueError(msg)
+        super().__init__(arguments)
 
 
 @experimental(since=V1_0_0)
@@ -75,11 +103,22 @@ class BaseMediaModelSetup(Resource, ABC):
 
     _task: ClassVar[_MediaTask]
 
+    _setup_configuration: ClassVar[type[BaseMediaModelSetupConfiguration] | None] = None
+
     connection: str = Field(
-        description="Name of the MEDIA_MODEL_CONNECTION resource.",
+        description=BaseMediaModelSetupConfiguration.CONNECTION.get_description()
     )
-    model: str = Field(description="Target media model identifier.")
+    model: str = Field(
+        description=BaseMediaModelSetupConfiguration.MODEL.get_description()
+    )
     _resolved_connection: BaseMediaModelConnection | None = PrivateAttr(default=None)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _parse_setup_options(cls, values: Any) -> Any:
+        if cls._setup_configuration is None:
+            return values
+        return cls._setup_configuration._parse_resource_arguments(values)
 
     @field_validator("connection")
     @classmethod

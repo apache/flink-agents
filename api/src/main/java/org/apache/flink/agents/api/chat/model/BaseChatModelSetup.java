@@ -19,6 +19,10 @@
 package org.apache.flink.agents.api.chat.model;
 
 import org.apache.flink.agents.api.agents.OutputSchema;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
+import org.apache.flink.agents.api.annotation.Internal;
+import org.apache.flink.agents.api.annotation.Stable;
 import org.apache.flink.agents.api.chat.messages.ChatMessage;
 import org.apache.flink.agents.api.chat.messages.ChatResult;
 import org.apache.flink.agents.api.chat.messages.MessageRole;
@@ -43,6 +47,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+@Stable(since = ApiVersions.V1_0_0)
 public abstract class BaseChatModelSetup extends Resource {
 
     // Providers reject these parameters on a request that defines no tools.
@@ -55,19 +60,25 @@ public abstract class BaseChatModelSetup extends Resource {
     protected String model;
     protected Object prompt;
     protected final List<String> toolNames = new ArrayList<>();
+
+    @Experimental(since = ApiVersions.V1_0_0)
     protected final List<String> subagentNames;
+
     @Nullable protected List<String> skills;
-    @Nullable protected String skillDiscoveryPrompt;
+    @Internal @Nullable protected String skillDiscoveryPrompt;
     protected List<String> allowedCommands;
     protected List<String> allowedScriptDirs;
+
+    @Experimental(since = ApiVersions.V1_0_0)
     protected StructuredOutputStrategy structuredOutputStrategy;
 
-    @Nullable protected BaseChatModelConnection connection;
+    @Internal @Nullable protected BaseChatModelConnection connection;
     protected final List<Tool> tools = new ArrayList<>();
     private final List<SkillSourceSpec> skillsSources;
 
     // TODO: Remove this entry point after provider and cross-language subclasses migrate to
     // parsed configurations.
+    @Internal
     public BaseChatModelSetup(ResourceDescriptor descriptor, ResourceContext resourceContext) {
         this(descriptor, resourceContext, extractCommonConfiguration(descriptor));
         Object value = descriptor.getInitialArguments().get("model");
@@ -81,6 +92,7 @@ public abstract class BaseChatModelSetup extends Resource {
     }
 
     /** Parse shared options without interpreting the provider's model declaration. */
+    @Internal
     protected static BaseChatModelSetupConfiguration extractCommonConfiguration(
             ResourceDescriptor descriptor) {
         return BaseChatModelSetupConfiguration.extractCommonConfiguration(
@@ -88,6 +100,7 @@ public abstract class BaseChatModelSetup extends Resource {
     }
 
     /** Exclude the internal ReActAgent marker from strict provider option parsing. */
+    @Experimental(since = ApiVersions.V1_0_0)
     protected static Map<String, Object> configurationArguments(ResourceDescriptor descriptor) {
         Map<String, Object> arguments = descriptor.getInitialArguments();
         if (!arguments.containsKey(SKILLS_SOURCES_ARGUMENT)) {
@@ -182,6 +195,7 @@ public abstract class BaseChatModelSetup extends Resource {
      * this setup's {@link ResourceContext}, so resolving here yields the same list the delegated
      * setup computed — with no bridge round trip.
      */
+    @Internal
     protected void resolveSkillsFromSources() throws Exception {
         if (skillsSources.isEmpty()) {
             return;
@@ -244,6 +258,7 @@ public abstract class BaseChatModelSetup extends Resource {
      * @param promptTokens the number of prompt tokens
      * @param completionTokens the number of completion tokens
      */
+    @Internal
     public void recordTokenMetrics(
             FlinkAgentsMetricGroup metricGroup,
             String modelName,
@@ -263,6 +278,7 @@ public abstract class BaseChatModelSetup extends Resource {
      * then injects the skill-discovery prompt (if any). Returns the input unchanged when neither is
      * configured.
      */
+    @Internal
     public List<ChatMessage> prepareRequestMessages(
             List<ChatMessage> messages, Map<String, Object> promptArgs) {
         // Format input messages if set prompt. Read via the accessor so subclasses that override
@@ -330,6 +346,7 @@ public abstract class BaseChatModelSetup extends Resource {
      * @return the connection's result for this request
      * @throws NullPointerException if {@link #open()} has not bound the connection yet
      */
+    @Internal
     public ChatResult chat(
             List<ChatMessage> messages,
             List<Tool> tools,
@@ -391,6 +408,7 @@ public abstract class BaseChatModelSetup extends Resource {
      * @throws IllegalArgumentException if the strategy is {@link StructuredOutputStrategy#NATIVE}
      *     and the connection cannot apply this schema to such a request
      */
+    @Internal
     public boolean willApplyNativeStructuredOutput(@Nullable Object outputSchema) {
         if (outputSchema == null) {
             return false;
@@ -452,6 +470,7 @@ public abstract class BaseChatModelSetup extends Resource {
     }
 
     /** Names of the {@code AGENT} resources this setup declares as delegable. */
+    @Experimental(since = ApiVersions.V1_0_0)
     public List<String> getSubagentNames() {
         return subagentNames;
     }
@@ -467,6 +486,7 @@ public abstract class BaseChatModelSetup extends Resource {
     }
 
     @Nullable
+    @Internal
     public String getSkillDiscoveryPrompt() {
         return skillDiscoveryPrompt;
     }
@@ -487,6 +507,7 @@ public abstract class BaseChatModelSetup extends Resource {
      *
      * @return the structured output strategy
      */
+    @Experimental(since = ApiVersions.V1_0_0)
     public StructuredOutputStrategy getStructuredOutputStrategy() {
         return structuredOutputStrategy;
     }

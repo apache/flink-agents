@@ -39,8 +39,8 @@ from flink_agents.api.embedding_models.embedding_model import (
     EmbeddingTokenUsage,
     _text_embedding_input,
 )
-from flink_agents.integrations.dashscope_utils import (
-    DEFAULT_MAX_RETRIES,
+from flink_agents.integrations.common.dashscope.configuration import DEFAULT_MAX_RETRIES
+from flink_agents.integrations.common.dashscope.utils import (
     DashScopeClientMixin,
     DashScopeTimeout,
     dashscope_request_errors,
@@ -215,7 +215,7 @@ class DashScopeEmbeddingModelConnection(
         expected = 1 if single else len(sdk_input)
         if expected == 0:
             return EmbeddingResult(embeddings=[])
-        client = self._get_client()
+        client = self._sdk_client
         api = client.multimodal.embeddings if multimodal else client.embeddings
         with dashscope_request_errors(f"{provider} call failed"):
             response = api.create(

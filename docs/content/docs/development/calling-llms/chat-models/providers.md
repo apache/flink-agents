@@ -349,8 +349,8 @@ you supply. For example, you can set `max_tokens` and omit `temperature` for
 [Claude Opus 4.7](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-opus-4-7.html).
 An explicit `temperature` of `0` still sends a value. Per-call parameters override
 the setup for that call only. Pass `null` for `temperature` or `max_tokens` to
-omit a configured value for a single call. When calling the connection directly, include
-`model` in the request parameters.
+omit a configured value for a single call. The setup includes `model` in the
+request parameters.
 
 #### Usage Example
 

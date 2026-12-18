@@ -42,7 +42,8 @@ public final class YamlAgentsDocument {
     private final List<DescriptorSpec> vectorStores;
     private final List<DescriptorSpec> mediaModelConnections;
     private final List<DescriptorSpec> mediaModelSetups;
-    private final List<DescriptorSpec> rerankModels;
+    private final List<DescriptorSpec> rerankModelConnections;
+    private final List<DescriptorSpec> rerankModelSetups;
     private final List<DescriptorSpec> mcpServers;
     private final List<DescriptorSpec> modelRouters;
     private final List<DescriptorSpec> subagents;
@@ -65,7 +66,8 @@ public final class YamlAgentsDocument {
             @JsonProperty("vector_stores") List<DescriptorSpec> vectorStores,
             @JsonProperty("media_model_connections") List<DescriptorSpec> mediaModelConnections,
             @JsonProperty("media_model_setups") List<DescriptorSpec> mediaModelSetups,
-            @JsonProperty("rerank_models") List<DescriptorSpec> rerankModels,
+            @JsonProperty("rerank_model_connections") List<DescriptorSpec> rerankModelConnections,
+            @JsonProperty("rerank_model_setups") List<DescriptorSpec> rerankModelSetups,
             @JsonProperty("mcp_servers") List<DescriptorSpec> mcpServers,
             @JsonProperty("model_routers") List<DescriptorSpec> modelRouters,
             @JsonProperty("subagents") List<DescriptorSpec> subagents) {
@@ -83,7 +85,8 @@ public final class YamlAgentsDocument {
         this.vectorStores = orEmpty(vectorStores);
         this.mediaModelConnections = orEmpty(mediaModelConnections);
         this.mediaModelSetups = orEmpty(mediaModelSetups);
-        this.rerankModels = orEmpty(rerankModels);
+        this.rerankModelConnections = orEmpty(rerankModelConnections);
+        this.rerankModelSetups = orEmpty(rerankModelSetups);
         this.mcpServers = orEmpty(mcpServers);
         this.modelRouters = orEmpty(modelRouters);
         this.subagents = orEmpty(subagents);
@@ -149,8 +152,12 @@ public final class YamlAgentsDocument {
         return mediaModelSetups;
     }
 
-    public List<DescriptorSpec> getRerankModels() {
-        return rerankModels;
+    public List<DescriptorSpec> getRerankModelConnections() {
+        return rerankModelConnections;
+    }
+
+    public List<DescriptorSpec> getRerankModelSetups() {
+        return rerankModelSetups;
     }
 
     public List<DescriptorSpec> getMcpServers() {

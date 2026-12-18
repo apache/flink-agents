@@ -24,7 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
 from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.resource_context import ResourceContext
-from flink_agents.api.stability import Stable, experimental
+from flink_agents.api.stability import Experimental, Stable, experimental
 
 if TYPE_CHECKING:
     from flink_agents.api.metric_group import MetricGroup
@@ -34,8 +34,8 @@ class ResourceType(Enum):
     """Type enum of resource.
 
     Currently, support chat_model, decision_model, tool, embedding_model,
-    vector_store, media_model, media_model_connection, rerank_model, prompt,
-    mcp_server, skills, model_router, agent.
+    vector_store, media_model, media_model_connection, rerank_model,
+    rerank_model_connection, prompt, mcp_server, skills, model_router, agent.
     """
 
     CHAT_MODEL = "chat_model"
@@ -49,11 +49,17 @@ class ResourceType(Enum):
     MEDIA_MODEL = "media_model"
     MEDIA_MODEL_CONNECTION = "media_model_connection"
     RERANK_MODEL = "rerank_model"
+    RERANK_MODEL_CONNECTION = "rerank_model_connection"
     PROMPT = "prompt"
     MCP_SERVER = "mcp_server"
     SKILLS = "skills"
     MODEL_ROUTER = "model_router"
     AGENT = "agent"
+
+    # Keep enum assignments unannotated so type checkers infer their literal values.
+    if not TYPE_CHECKING:
+        RERANK_MODEL: Annotated[str, Experimental(since=V1_0_0)]
+        RERANK_MODEL_CONNECTION: Annotated[str, Experimental(since=V1_0_0)]
 
 
 def check_model_name_collision(
@@ -415,17 +421,29 @@ class ResourceName:
     class DecisionModel:
         """Python implementations of DecisionModel."""
 
-        TYPESAFE_CONNECTION = "flink_agents.integrations.decision_models.typesafe_decision_model.TypeSafeDecisionModelConnection"
-        TYPESAFE_SETUP = "flink_agents.integrations.decision_models.typesafe_decision_model.TypeSafeDecisionModelSetup"
-        OPENAI_CONNECTION = "flink_agents.integrations.decision_models.openai_decision_model.OpenAIDecisionModelConnection"
-        OPENAI_SETUP = "flink_agents.integrations.decision_models.openai_decision_model.OpenAIDecisionModelSetup"
+        TYPESAFE_CONNECTION: Annotated[str, Experimental(since=V1_0_0)] = (
+            "flink_agents.integrations.decision_models.typesafe_decision_model.TypeSafeDecisionModelConnection"
+        )
+        TYPESAFE_SETUP: Annotated[str, Experimental(since=V1_0_0)] = (
+            "flink_agents.integrations.decision_models.typesafe_decision_model.TypeSafeDecisionModelSetup"
+        )
+        OPENAI_CONNECTION: Annotated[str, Experimental(since=V1_0_0)] = (
+            "flink_agents.integrations.decision_models.openai_decision_model.OpenAIDecisionModelConnection"
+        )
+        OPENAI_SETUP: Annotated[str, Experimental(since=V1_0_0)] = (
+            "flink_agents.integrations.decision_models.openai_decision_model.OpenAIDecisionModelSetup"
+        )
 
     class EmbeddingModel:
         """EmbeddingModel resource names."""
 
         # Ollama
-        OLLAMA_CONNECTION = "flink_agents.integrations.embedding_models.local.ollama_embedding_model.OllamaEmbeddingModelConnection"
-        OLLAMA_SETUP = "flink_agents.integrations.embedding_models.local.ollama_embedding_model.OllamaEmbeddingModelSetup"
+        OLLAMA_CONNECTION: Annotated[str, Stable(since=V1_0_0)] = (
+            "flink_agents.integrations.embedding_models.local.ollama_embedding_model.OllamaEmbeddingModelConnection"
+        )
+        OLLAMA_SETUP: Annotated[str, Stable(since=V1_0_0)] = (
+            "flink_agents.integrations.embedding_models.local.ollama_embedding_model.OllamaEmbeddingModelSetup"
+        )
 
         # OpenAI
         OPENAI_CONNECTION = "flink_agents.integrations.embedding_models.openai_embedding_model.OpenAIEmbeddingModelConnection"
@@ -439,8 +457,12 @@ class ResourceName:
             """Java implementations of EmbeddingModel."""
 
             # Ollama
-            OLLAMA_CONNECTION = "org.apache.flink.agents.integrations.embeddingmodels.ollama.OllamaEmbeddingModelConnection"
-            OLLAMA_SETUP = "org.apache.flink.agents.integrations.embeddingmodels.ollama.OllamaEmbeddingModelSetup"
+            OLLAMA_CONNECTION: Annotated[str, Stable(since=V1_0_0)] = (
+                "org.apache.flink.agents.integrations.embeddingmodels.ollama.OllamaEmbeddingModelConnection"
+            )
+            OLLAMA_SETUP: Annotated[str, Stable(since=V1_0_0)] = (
+                "org.apache.flink.agents.integrations.embeddingmodels.ollama.OllamaEmbeddingModelSetup"
+            )
 
             # Bedrock
             BEDROCK_CONNECTION: Annotated[str, Stable(since=V1_0_0)] = (
@@ -508,23 +530,23 @@ class ResourceName:
         """MediaModel resource names."""
 
         # DashScope
-        DASHSCOPE_CONNECTION = (
+        DASHSCOPE_CONNECTION: Annotated[str, Experimental(since=V1_0_0)] = (
             "flink_agents.integrations.media_models."
             "dashscope_media_model.DashScopeMediaModelConnection"
         )
-        DASHSCOPE_SPEECH_SYNTHESIS_SETUP = (
+        DASHSCOPE_SPEECH_SYNTHESIS_SETUP: Annotated[str, Experimental(since=V1_0_0)] = (
             "flink_agents.integrations.media_models."
             "dashscope_media_model.DashScopeSpeechSynthesisModelSetup"
         )
-        DASHSCOPE_TRANSCRIPTION_SETUP = (
+        DASHSCOPE_TRANSCRIPTION_SETUP: Annotated[str, Experimental(since=V1_0_0)] = (
             "flink_agents.integrations.media_models."
             "dashscope_media_model.DashScopeTranscriptionModelSetup"
         )
-        DASHSCOPE_IMAGE_GENERATION_SETUP = (
+        DASHSCOPE_IMAGE_GENERATION_SETUP: Annotated[str, Experimental(since=V1_0_0)] = (
             "flink_agents.integrations.media_models."
             "dashscope_media_model.DashScopeImageGenerationModelSetup"
         )
-        DASHSCOPE_VIDEO_GENERATION_SETUP = (
+        DASHSCOPE_VIDEO_GENERATION_SETUP: Annotated[str, Experimental(since=V1_0_0)] = (
             "flink_agents.integrations.media_models."
             "dashscope_media_model.DashScopeVideoGenerationModelSetup"
         )
@@ -533,7 +555,12 @@ class ResourceName:
         """RerankModel resource names."""
 
         # DashScope
-        DASHSCOPE = "flink_agents.integrations.rerank_models.dashscope_rerank_model.DashScopeRerankModel"
+        DASHSCOPE_CONNECTION: Annotated[str, Experimental(since=V1_0_0)] = (
+            "flink_agents.integrations.rerank_models.dashscope_rerank_model.DashScopeRerankModelConnection"
+        )
+        DASHSCOPE_SETUP: Annotated[str, Experimental(since=V1_0_0)] = (
+            "flink_agents.integrations.rerank_models.dashscope_rerank_model.DashScopeRerankModelSetup"
+        )
 
     # MCP resource names
     MCP_SERVER: Annotated[str, Stable(since=V1_0_0)] = (

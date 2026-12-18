@@ -22,25 +22,62 @@ import org.apache.flink.agents.api.embedding.model.BaseEmbeddingModelSetup;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 
-import java.util.HashMap;
 import java.util.Map;
 
-/** An embedding model setup for Ollama powered by the ollama4j client. */
-public class OllamaEmbeddingModelSetup extends BaseEmbeddingModelSetup {
-    private static final String DEFAULT_MODEL = "nomic-embed-text";
+import static org.apache.flink.agents.integrations.embeddingmodels.ollama.OllamaEmbeddingSetupConfiguration.MODEL;
 
+/**
+ * An embedding model setup for Ollama.
+ *
+ * <p>Parameters are declared in {@link OllamaEmbeddingSetupConfiguration}, which inherits {@code
+ * connection} from {@link
+ * org.apache.flink.agents.api.embedding.model.BaseEmbeddingModelSetupConfiguration}:
+ *
+ * <ul>
+ *   <li><b>connection</b> (required): name of the OllamaEmbeddingModelConnection resource
+ *   <li><b>model</b> (optional): embedding model name (default: nomic-embed-text)
+ *   <li><b>truncate</b> (optional): whether Ollama truncates inputs that exceed the model's context
+ *       length; if false, such inputs fail (default: true)
+ *   <li><b>keep_alive</b> (optional): how long the model stays loaded after a request, as an Ollama
+ *       duration string such as {@code "5m"} or {@code "-1m"} or a finite number of seconds;
+ *       omitted or null uses the Ollama server default
+ *   <li><b>additional_kwargs</b> (optional): additional Ollama parameters sent with each request,
+ *       such as {@code num_ctx}; entries named {@code model}, {@code truncate}, or {@code
+ *       keep_alive} override the named parameters (default: empty)
+ * </ul>
+ *
+ * <p>Unknown parameters are rejected.
+ */
+public class OllamaEmbeddingModelSetup extends BaseEmbeddingModelSetup {
+    private final OllamaEmbeddingSetupConfiguration configuration;
+
+    /**
+     * Creates a setup from its declared initialization parameters.
+     *
+     * @throws IllegalArgumentException if a parameter is unknown, missing, or has an invalid value
+     */
     public OllamaEmbeddingModelSetup(
             ResourceDescriptor descriptor, ResourceContext resourceContext) {
-        super(descriptor, resourceContext);
-        if (model == null) {
-            model = DEFAULT_MODEL;
-        }
+        this(
+                OllamaEmbeddingSetupConfiguration.fromArguments(descriptor.getInitialArguments()),
+                resourceContext);
     }
 
+    private OllamaEmbeddingModelSetup(
+            OllamaEmbeddingSetupConfiguration configuration, ResourceContext resourceContext) {
+        super(configuration, resourceContext);
+        this.model = configuration.get(MODEL);
+        this.configuration = configuration;
+    }
+
+    /**
+     * Returns the Ollama request parameters of this setup: the {@code additional_kwargs} entries
+     * with {@code model}, {@code truncate}, and {@code keep_alive} when it is set.
+     */
     @Override
     public Map<String, Object> getParameters() {
-        Map<String, Object> parameters = new HashMap<>();
-        parameters.put("model", model);
+        Map<String, Object> parameters = configuration.modelParameters();
+        parameters.put(MODEL.getKey(), model);
         return parameters;
     }
 }

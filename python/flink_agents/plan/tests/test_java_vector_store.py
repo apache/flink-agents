@@ -15,17 +15,54 @@
 #  See the License for the specific language governing permissions and
 # limitations under the License.
 #################################################################################
-"""Document selection across the Python-to-Java vector store bridge."""
+"""Java vector store initialization and document selection."""
 
+from typing import Any
 from unittest.mock import Mock
 
+import pytest
+
+from flink_agents.api.resource_context import ResourceContext
 from flink_agents.plan.resource.java.java_vector_store import JavaVectorStore
+
+
+def _store_without_model(resource: Mock, **kwargs: Any) -> JavaVectorStore:
+    adapter = Mock()
+    adapter.getVectorStoreEmbeddingModel.return_value = None
+    return JavaVectorStore(resource, adapter, **kwargs)
+
+
+@pytest.mark.parametrize("arguments", [{}, {"embedding_model": None}])
+def test_no_model_skips_lookup(arguments: dict) -> None:
+    resource = Mock()
+    context = Mock(spec=ResourceContext)
+    store = _store_without_model(resource, resource_context=context, **arguments)
+
+    store.open()
+
+    assert store.embedding_model is None
+    context.get_resource.assert_not_called()
+    resource.open.assert_not_called()
+
+
+def test_default_collection_comes_from_the_java_store() -> None:
+    resource = Mock()
+    resource.getDefaultCollection.return_value = "articles"
+    store = _store_without_model(resource, index="backup")
+
+    assert store.default_collection == "articles"
+    with pytest.raises(AttributeError):
+        store.default_collection = "other"
+
+
+def test_store_without_collection_management_has_no_default() -> None:
+    assert _store_without_model(Mock(spec=[])).default_collection is None
 
 
 def test_ids_override_filters_and_limit() -> None:
     resource = Mock()
     resource.get.return_value = []
-    store = JavaVectorStore(resource, Mock())
+    store = _store_without_model(resource)
     filters = {"category": "a"}
 
     store.get(ids=["a", "b"], collection_name="docs", filters=filters, limit=1)
@@ -37,7 +74,7 @@ def test_ids_override_filters_and_limit() -> None:
 
 def test_empty_ids_skip_java_store() -> None:
     resource = Mock()
-    store = JavaVectorStore(resource, Mock())
+    store = _store_without_model(resource)
     filters = {"category": "a"}
 
     assert store.get(ids=[], filters=filters) == []
@@ -50,7 +87,7 @@ def test_empty_ids_skip_java_store() -> None:
 def test_omitted_ids_forward_filters_and_limit() -> None:
     resource = Mock()
     resource.get.return_value = []
-    store = JavaVectorStore(resource, Mock())
+    store = _store_without_model(resource)
     filters = {"category": "a"}
 
     store.get(filters=filters, limit=1)

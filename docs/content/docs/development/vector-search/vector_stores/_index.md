@@ -174,7 +174,11 @@ VectorStoreQueryResult result = vectorStore.query(query);
 
 ### Manage collections
 
-For vector stores that implement `CollectionManageableVectorStore`, you can create or delete collections during agent execution:
+For stores that implement `CollectionManageableVectorStore`, use `default_collection`
+in Python or `getDefaultCollection()` in Java to read the default for document
+operations. Stores without a default return `None` or `null`, respectively.
+Creating and deleting collections requires an explicit name.
+
 * `create_collection_if_not_exists` / `createCollectionIfNotExists`: Create the collection if it doesn't already exist; no-op otherwise. Backend-specific options (e.g. Chroma's `metadata`, Pinecone's `dimension` / `metric`) can be passed via `**kwargs` / `kwargs`. Unknown keys are ignored.
 * `delete_collection` / `deleteCollection`: Delete a collection by name.
 

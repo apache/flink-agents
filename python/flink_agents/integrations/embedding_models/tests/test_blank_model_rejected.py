@@ -96,7 +96,7 @@ def test_openai_has_no_default_model(model_options: dict) -> None:
 )
 def test_ollama_setup_model_reaches_client(model_options: dict) -> None:
     """Exercise setup resolution and the production connection without a server."""
-    connection = OllamaEmbeddingModelConnection()
+    connection = OllamaEmbeddingModelConnection(host="http://localhost:11434")
     context = MagicMock(spec=ResourceContext)
     context.get_resource.return_value = connection
     setup = OllamaEmbeddingModelSetup(
@@ -122,7 +122,7 @@ def test_ollama_setup_model_reaches_client(model_options: dict) -> None:
 )
 def test_ollama_requires_valid_model_before_client_access(model_options: dict) -> None:
     """Both direct requests and invalid overrides fail before creating a client."""
-    connection = OllamaEmbeddingModelConnection()
+    connection = OllamaEmbeddingModelConnection(host="http://localhost:11434")
     context = MagicMock(spec=ResourceContext)
     context.get_resource.return_value = connection
     setup = OllamaEmbeddingModelSetup(connection="conn", resource_context=context)

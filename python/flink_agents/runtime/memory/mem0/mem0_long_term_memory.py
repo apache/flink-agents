@@ -30,6 +30,7 @@ from pydantic import ConfigDict, Field, PrivateAttr, field_validator
 from typing_extensions import override
 
 from flink_agents.api.memory.long_term_memory import (
+    LongTermMemoryOptions,
     MemorySet,
     MemorySetItem,
 )
@@ -288,6 +289,11 @@ class Mem0LongTermMemory(InternalBaseLongTermMemory):
 
         _LlmConfig, _EmbedderConfig = _create_flink_agents_config_classes()
 
+        collection = self.ctx.config.get(LongTermMemoryOptions.Mem0.COLLECTION)
+        if not collection.strip():
+            msg = "long-term-memory.mem0.collection must not be blank."
+            raise ValueError(msg)
+
         # Resolve Flink-Agents resources.
         chat_model = self.ctx.get_resource(
             self.chat_model_name, ResourceType.CHAT_MODEL
@@ -313,7 +319,7 @@ class Mem0LongTermMemory(InternalBaseLongTermMemory):
             ),
             vector_store=VectorStoreConfig(
                 provider=_PROVIDER_NAME,
-                config={"vector_store": vector_store},
+                config={"vector_store": vector_store, "memory_collection": collection},
             ),
         )
 

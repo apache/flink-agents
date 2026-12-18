@@ -93,7 +93,7 @@ public class JavaMCPResourceDiscoveryTest {
         private final List<FakeMCPTool> tools;
         private final List<FakeMCPPrompt> prompts;
         private final boolean supportsPrompts;
-        private boolean closed;
+        private int closeCalls;
         private RuntimeException listToolsFailure;
 
         FakeMCPServer(
@@ -120,7 +120,7 @@ public class JavaMCPResourceDiscoveryTest {
 
         @Override
         public void close() {
-            closed = true;
+            closeCalls++;
         }
 
         @Override
@@ -177,6 +177,8 @@ public class JavaMCPResourceDiscoveryTest {
         assertThat(cache.getResource("add", TOOL)).isInstanceOf(FakeMCPTool.class);
         assertThat(cache.getResource("subtract", TOOL)).isInstanceOf(FakeMCPTool.class);
         assertThat(cache.getResource("ask_sum", PROMPT)).isInstanceOf(FakeMCPPrompt.class);
+        cache.close();
+        assertThat(server.closeCalls).isEqualTo(1);
     }
 
     @Test
@@ -276,9 +278,9 @@ public class JavaMCPResourceDiscoveryTest {
                 cache);
 
         assertThat(cache.getResource("myServer", MCP_SERVER)).isSameAs(server);
-        assertThat(server.closed).isFalse();
+        assertThat(server.closeCalls).isZero();
         cache.close();
-        assertThat(server.closed).isTrue();
+        assertThat(server.closeCalls).isEqualTo(1);
     }
 
     @Test
@@ -313,7 +315,7 @@ public class JavaMCPResourceDiscoveryTest {
 
         // The half-initialized server is still owned by the cache, so it gets closed.
         cache.close();
-        assertThat(server.closed).isTrue();
+        assertThat(server.closeCalls).isEqualTo(1);
     }
 
     @Test

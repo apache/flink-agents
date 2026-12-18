@@ -196,6 +196,7 @@ def test_collection_management() -> None:
         resource_context=mock_ctx,
     )
 
+    assert vector_store.default_collection == "test_collection"
     vector_store.open()
 
     vector_store.create_collection_if_not_exists(

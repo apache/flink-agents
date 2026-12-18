@@ -182,12 +182,19 @@ public final class ResourceName {
 
         /** Python implementations of DecisionModel. */
         public static final class Python {
+            @Experimental(since = ApiVersions.V1_0_0)
             public static final String TYPESAFE_CONNECTION =
                     "flink_agents.integrations.decision_models.typesafe_decision_model.TypeSafeDecisionModelConnection";
+
+            @Experimental(since = ApiVersions.V1_0_0)
             public static final String TYPESAFE_SETUP =
                     "flink_agents.integrations.decision_models.typesafe_decision_model.TypeSafeDecisionModelSetup";
+
+            @Experimental(since = ApiVersions.V1_0_0)
             public static final String OPENAI_CONNECTION =
                     "flink_agents.integrations.decision_models.openai_decision_model.OpenAIDecisionModelConnection";
+
+            @Experimental(since = ApiVersions.V1_0_0)
             public static final String OPENAI_SETUP =
                     "flink_agents.integrations.decision_models.openai_decision_model.OpenAIDecisionModelSetup";
 
@@ -201,8 +208,11 @@ public final class ResourceName {
     public static final class EmbeddingModel {
 
         // Ollama
+        @Stable(since = ApiVersions.V1_0_0)
         public static final String OLLAMA_CONNECTION =
                 "org.apache.flink.agents.integrations.embeddingmodels.ollama.OllamaEmbeddingModelConnection";
+
+        @Stable(since = ApiVersions.V1_0_0)
         public static final String OLLAMA_SETUP =
                 "org.apache.flink.agents.integrations.embeddingmodels.ollama.OllamaEmbeddingModelSetup";
 
@@ -224,8 +234,11 @@ public final class ResourceName {
         public static final class Python {
 
             // Ollama
+            @Stable(since = ApiVersions.V1_0_0)
             public static final String OLLAMA_CONNECTION =
                     "flink_agents.integrations.embedding_models.local.ollama_embedding_model.OllamaEmbeddingModelConnection";
+
+            @Stable(since = ApiVersions.V1_0_0)
             public static final String OLLAMA_SETUP =
                     "flink_agents.integrations.embedding_models.local.ollama_embedding_model.OllamaEmbeddingModelSetup";
 
@@ -330,14 +343,23 @@ public final class ResourceName {
         /** Python implementations of MediaModel and MediaModelConnection. */
         public static final class Python {
             // DashScope
+            @Experimental(since = ApiVersions.V1_0_0)
             public static final String DASHSCOPE_CONNECTION =
                     "flink_agents.integrations.media_models.dashscope_media_model.DashScopeMediaModelConnection";
+
+            @Experimental(since = ApiVersions.V1_0_0)
             public static final String DASHSCOPE_SPEECH_SYNTHESIS_SETUP =
                     "flink_agents.integrations.media_models.dashscope_media_model.DashScopeSpeechSynthesisModelSetup";
+
+            @Experimental(since = ApiVersions.V1_0_0)
             public static final String DASHSCOPE_TRANSCRIPTION_SETUP =
                     "flink_agents.integrations.media_models.dashscope_media_model.DashScopeTranscriptionModelSetup";
+
+            @Experimental(since = ApiVersions.V1_0_0)
             public static final String DASHSCOPE_IMAGE_GENERATION_SETUP =
                     "flink_agents.integrations.media_models.dashscope_media_model.DashScopeImageGenerationModelSetup";
+
+            @Experimental(since = ApiVersions.V1_0_0)
             public static final String DASHSCOPE_VIDEO_GENERATION_SETUP =
                     "flink_agents.integrations.media_models.dashscope_media_model.DashScopeVideoGenerationModelSetup";
 
@@ -351,8 +373,13 @@ public final class ResourceName {
     public static final class RerankModel {
         /** Python implementations of RerankModel. */
         public static final class Python {
-            public static final String DASHSCOPE =
-                    "flink_agents.integrations.rerank_models.dashscope_rerank_model.DashScopeRerankModel";
+            @Experimental(since = ApiVersions.V1_0_0)
+            public static final String DASHSCOPE_CONNECTION =
+                    "flink_agents.integrations.rerank_models.dashscope_rerank_model.DashScopeRerankModelConnection";
+
+            @Experimental(since = ApiVersions.V1_0_0)
+            public static final String DASHSCOPE_SETUP =
+                    "flink_agents.integrations.rerank_models.dashscope_rerank_model.DashScopeRerankModelSetup";
 
             private Python() {}
         }

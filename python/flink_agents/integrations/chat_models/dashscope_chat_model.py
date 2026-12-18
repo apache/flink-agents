@@ -66,16 +66,24 @@ from flink_agents.api.resource_configuration import ResourceConfiguration
 from flink_agents.api.resource_option import ResourceOption
 from flink_agents.api.stability import Experimental, stable
 from flink_agents.api.tools.tool import Tool, ToolMetadata
-from flink_agents.integrations.dashscope_utils import (
+from flink_agents.integrations.common.dashscope.configuration import (
+    API_KEY_OPTION,
+    BASE_URL_OPTION,
     DEFAULT_MAX_RETRIES,
+    DEFAULT_TIMEOUT,
+    MAX_RETRIES_OPTION,
+    REGION_OPTION,
+    TIMEOUT_OPTION,
+    WORKSPACE_OPTION,
+    validate_connection_strings,
+)
+from flink_agents.integrations.common.dashscope.utils import (
     DashScopeClientMixin,
-    DashScopeTimeout,
     dashscope_request_errors,
     split_request_options,
     usage_counters,
 )
 
-DEFAULT_TIMEOUT = 60.0
 DEFAULT_MODEL = "qwen-plus"
 _UNSET = object()
 _DashScopeApiType = Literal["auto", "text", "multimodal"]
@@ -394,49 +402,24 @@ class DashScopeConnectionConfiguration(ResourceConfiguration):
 
     RESOURCE_NAME: ClassVar[str] = ResourceName.ChatModel.DASHSCOPE_CONNECTION
 
-    API_KEY: ClassVar[ResourceOption[str]] = ResourceOption(
-        "api_key", str, description="DashScope API key. Defaults to DASHSCOPE_API_KEY."
-    )
-    TIMEOUT: ClassVar[ResourceOption[float]] = ResourceOption(
-        "timeout",
-        float,
-        DEFAULT_TIMEOUT,
-        constraint=NumericRange.greater_than(0.0),
-        description="HTTP request timeout in seconds.",
-    )
-    MAX_RETRIES: ClassVar[ResourceOption[int]] = ResourceOption(
-        "max_retries",
-        int,
-        DEFAULT_MAX_RETRIES,
-        constraint=NumericRange.at_least(0),
-        description="Maximum SDK retries per request.",
-    )
-    REGION: ClassVar[ResourceOption[str]] = ResourceOption(
-        "region", str, description="DashScope gateway region."
-    )
-    WORKSPACE: ClassVar[ResourceOption[str]] = ResourceOption(
-        "workspace", str, description="Bailian workspace ID."
-    )
-    BASE_URL: ClassVar[ResourceOption[str]] = ResourceOption(
-        "base_url", str, description="Custom HTTP API root overriding the gateway URL."
-    )
+    API_KEY: ClassVar[ResourceOption[str]] = API_KEY_OPTION
+    TIMEOUT: ClassVar[ResourceOption[float]] = TIMEOUT_OPTION
+    MAX_RETRIES: ClassVar[ResourceOption[int]] = MAX_RETRIES_OPTION
+    REGION: ClassVar[ResourceOption[str]] = REGION_OPTION
+    WORKSPACE: ClassVar[ResourceOption[str]] = WORKSPACE_OPTION
+    BASE_URL: ClassVar[ResourceOption[str]] = BASE_URL_OPTION
 
     def __init__(self, arguments: Mapping[str, Any]) -> None:
-        """Keep non-string credentials and gateway settings out of the SDK."""
-        for option in (self.API_KEY, self.REGION, self.WORKSPACE, self.BASE_URL):
-            key = option.get_key()
-            value = arguments.get(key)
-            if value is not None and not isinstance(value, str):
-                msg = f"{key}: expected a string"
-                raise ValueError(msg)
+        """Validate credentials and gateway settings before conversion."""
+        validate_connection_strings(arguments)
         super().__init__(arguments)
 
 
 class DashScopeChatModelConnection(DashScopeClientMixin, BaseChatModelConnection):
     """Manage the connection to the DashScope API server.
 
-    Direct callers can issue requests immediately and should call ``close()``
-    after the last request. The FA runtime manages registered connections.
+    The runtime opens the connection when a setup first resolves it and
+    closes it during cleanup.
 
     Attributes:
     ----------
@@ -448,7 +431,9 @@ class DashScopeChatModelConnection(DashScopeClientMixin, BaseChatModelConnection
         Maximum SDK retries per request. Defaults to zero.
     """
 
-    timeout: DashScopeTimeout = DEFAULT_TIMEOUT
+    _configuration: ClassVar[type[DashScopeConnectionConfiguration]] = (
+        DashScopeConnectionConfiguration
+    )
 
     def __init__(
         self,
@@ -458,16 +443,8 @@ class DashScopeChatModelConnection(DashScopeClientMixin, BaseChatModelConnection
         **kwargs: Any,
     ) -> None:
         """Create a connection with the configured timeout and SDK retry limit."""
-        context = kwargs.pop("resource_context", None)
-        config = DashScopeConnectionConfiguration.from_arguments(
-            {
-                "api_key": api_key,
-                "timeout": timeout,
-                "max_retries": max_retries,
-                **kwargs,
-            }
-        )
-        super().__init__(resource_context=context, **config._as_arguments())
+        kwargs.update(api_key=api_key, timeout=timeout, max_retries=max_retries)
+        super().__init__(**self._configuration._parse_resource_arguments(kwargs))
 
     @override
     def supports_native_structured_output(
@@ -687,7 +664,7 @@ class DashScopeChatModelConnection(DashScopeClientMixin, BaseChatModelConnection
         kwargs: dict[str, Any],
     ) -> ChatCompletion:
         options = split_request_options(kwargs, default_timeout=self.timeout)
-        client = self._get_client()
+        client = self._sdk_client
         resource = (
             client.multimodal.chat
             if api_type == "multimodal"

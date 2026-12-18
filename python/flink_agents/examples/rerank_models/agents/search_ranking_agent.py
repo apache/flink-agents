@@ -29,7 +29,7 @@ from flink_agents.api.resource import ResourceType
 from flink_agents.api.runner_context import RunnerContext
 
 if TYPE_CHECKING:
-    from flink_agents.api.rerank_models.rerank_model import BaseRerankModel
+    from flink_agents.api.rerank_models.rerank_model import BaseRerankModelSetup
 
 _IMAGE = (
     "https://img.alicdn.com/imgextra/i3/"
@@ -68,7 +68,7 @@ class SearchRankingAgent(Agent):
         """Rank the shared result list and emit the top hit."""
         question = SearchQuestion.model_validate(InputEvent.from_event(event).input)
         model = cast(
-            "BaseRerankModel",
+            "BaseRerankModelSetup",
             ctx.get_resource("ranker", ResourceType.RERANK_MODEL),
         )
         result = await ctx.durable_execute_async(

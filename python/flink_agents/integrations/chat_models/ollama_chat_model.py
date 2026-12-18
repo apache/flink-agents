@@ -159,6 +159,10 @@ class OllamaChatModelConnection(BaseChatModelConnection):
         The timeout for making http request to Ollama API server.
     """
 
+    _configuration: ClassVar[type[OllamaConnectionConfiguration]] = (
+        OllamaConnectionConfiguration
+    )
+
     host: str = Field(
         min_length=1,
         description=OllamaConnectionConfiguration.HOST.get_description(),
@@ -176,19 +180,9 @@ class OllamaChatModelConnection(BaseChatModelConnection):
         timeout: float = OllamaConnectionConfiguration.TIMEOUT.get_default_value(),
         **kwargs: Any,
     ) -> None:
-        """Init method."""
-        options = OllamaConnectionConfiguration
-        config = options.from_arguments(
-            {
-                options.HOST.get_key(): host,
-                options.TIMEOUT.get_key(): timeout,
-            }
-        )
-        super().__init__(
-            host=config.get(options.HOST),
-            timeout=config.get(options.TIMEOUT),
-            **kwargs,
-        )
+        """Parse connection options declared by the concrete configuration."""
+        kwargs.update(host=host, timeout=timeout)
+        super().__init__(**self._configuration._parse_resource_arguments(kwargs))
 
     @property
     def client(self) -> Client:

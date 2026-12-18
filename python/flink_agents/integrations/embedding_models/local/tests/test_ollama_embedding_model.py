@@ -36,9 +36,7 @@ test_model = os.environ.get("OLLAMA_EMBEDDING_MODEL", "all-minilm:22m")
 def test_ollama_embedding_setup() -> None:
     """Test embedding functionality with OllamaEmbeddingModelSetup."""
     require_ollama_model(test_model)
-    connection = OllamaEmbeddingModelConnection(
-        name="ollama_embed", base_url="http://localhost:11434"
-    )
+    connection = OllamaEmbeddingModelConnection(host="http://localhost:11434")
 
     def get_resource(name: str, type: ResourceType) -> Resource:
         return connection
@@ -47,7 +45,6 @@ def test_ollama_embedding_setup() -> None:
     mock_ctx.get_resource = get_resource
 
     setup = OllamaEmbeddingModelSetup(
-        name="embeddings",
         connection="ollama_embed",
         model=test_model,
         truncate=True,

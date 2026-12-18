@@ -119,10 +119,11 @@ public class FileTraceLogger implements TraceLogger {
                                         Collections.emptyMap());
 
         String baseLogDir =
-                (String)
-                        agentConfig.getOrDefault(
-                                AgentConfigOptions.TRACE_LOG_OUTPUT_BASE_DIR.getKey(),
-                                DEFAULT_BASE_LOG_DIR);
+                (String) agentConfig.get(AgentConfigOptions.TRACE_LOG_OUTPUT_BASE_DIR.getKey());
+        // A blank directory counts as unset, as in TraceLogWriter's output type selection.
+        if (baseLogDir == null || baseLogDir.trim().isEmpty()) {
+            baseLogDir = DEFAULT_BASE_LOG_DIR;
+        }
         String logFilePath = generateSubTaskLogFilePath(params, baseLogDir);
         // Create base directory if it doesn't exist
         Path logPath = Paths.get(logFilePath).getParent();

@@ -18,9 +18,11 @@
 
 package org.apache.flink.agents.api.chat.contextmanagement;
 
+import org.apache.flink.agents.api.annotation.Experimental;
 import org.apache.flink.agents.api.configuration.ConfigOption;
 
 /** Options that declare the default {@link ContextManagementPolicy} of an agent. */
+@Experimental(inProgress = true)
 public final class ContextManagementOptions {
     private ContextManagementOptions() {}
 

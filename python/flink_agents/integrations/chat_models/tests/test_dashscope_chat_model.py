@@ -18,6 +18,8 @@
 import asyncio
 import json
 import os
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
@@ -46,7 +48,7 @@ from flink_agents.integrations.chat_models.dashscope_chat_model import (
     DashScopeChatModelConnection,
     DashScopeChatModelSetup,
 )
-from flink_agents.integrations.tests.dashscope_http import (
+from flink_agents.integrations.common.dashscope.tests.http_fixture import (
     record_dashscope_requests as record_dashscope_requests,
 )
 from flink_agents.plan.actions.chat_model_action import (
@@ -70,9 +72,11 @@ _IMAGE_URL = "https://example.invalid/image.png"
 
 @pytest.mark.integration
 @pytest.mark.skipif(not api_key_available, reason="DashScope API key is not set")
-def test_dashscope_chat() -> None:
+def test_dashscope_chat(request: pytest.FixtureRequest) -> None:
     """Test basic chat functionality of DashScopeChatModelConnection."""
     connection = DashScopeChatModelConnection()
+    request.addfinalizer(connection.close)
+    connection.open()
     response = connection.chat(
         [ChatMessage.of(MessageRole.USER, "Hello!")], model=test_model
     )
@@ -107,9 +111,11 @@ def get_tool(name: str, type: ResourceType) -> FunctionTool:
 
 @pytest.mark.integration
 @pytest.mark.skipif(not api_key_available, reason="DashScope API key is not set")
-def test_dashscope_chat_with_tools() -> None:
+def test_dashscope_chat_with_tools(request: pytest.FixtureRequest) -> None:
     """Test chat functionality with tool calling."""
     connection = DashScopeChatModelConnection()
+    request.addfinalizer(connection.close)
+    connection.open()
 
     def get_resource(name: str, type: ResourceType) -> Resource:
         if type == ResourceType.TOOL:
@@ -144,7 +150,9 @@ def test_dashscope_chat_with_tools() -> None:
     assert add(**tool_call.input) == 3
 
 
-def test_dashscope_chat_with_extract_reasoning(http_calls) -> None:
+def test_dashscope_chat_with_extract_reasoning(
+    request: pytest.FixtureRequest, http_calls
+) -> None:
     """Test that extract_reasoning functionality works correctly (mock DashScope)."""
     content = "The meaning of life is often considered to be 42, according to the Hitchhiker's Guide to the Galaxy."
     reasoning_content = (
@@ -174,6 +182,8 @@ def test_dashscope_chat_with_extract_reasoning(http_calls) -> None:
     connection = DashScopeChatModelConnection(
         api_key=os.environ.get("DASHSCOPE_API_KEY", "fake-key"),
     )
+    request.addfinalizer(connection.close)
+    connection.open()
 
     def get_resource(name: str, type: ResourceType) -> Resource:
         return connection
@@ -233,7 +243,7 @@ def test_setup_defaults() -> None:
     }
 
 
-def test_effective_setup_roundtrip_and_request(http_calls) -> None:
+def test_effective_setup_roundtrip_and_request(open_setup, http_calls) -> None:
     requests, responses = http_calls
     responses.append(_response(_assistant_output("ok")))
     overrides = {
@@ -243,7 +253,7 @@ def test_effective_setup_roundtrip_and_request(http_calls) -> None:
         "extract_reasoning": "true",
         "top_p": 0.8,
     }
-    setup = _open_setup(
+    setup = open_setup(
         model="other", temperature=-1, api_type="text", additional_kwargs=overrides
     )
     assert setup.model == "qwen-vl-plus"
@@ -296,7 +306,9 @@ def test_invalid_setup_options(options: dict, key: str) -> None:
 @pytest.mark.parametrize(
     ("api_type", "model"), [("text", test_model), ("multimodal", "qwen3-vl-plus")]
 )
-def test_tool_call_ids_round_trip(http_calls, api_type: str, model: str) -> None:
+def test_tool_call_ids_round_trip(
+    request: pytest.FixtureRequest, http_calls, api_type: str, model: str
+) -> None:
     """The DashScope call ID reaches both the assistant call and the tool result."""
     requests, responses = http_calls
     tool_call_response = _response(
@@ -326,6 +338,8 @@ def test_tool_call_ids_round_trip(http_calls, api_type: str, model: str) -> None
     )
     responses.extend([tool_call_response, _response(_assistant_output("Done."))])
     connection = DashScopeChatModelConnection(api_key="fake-key")
+    request.addfinalizer(connection.close)
+    connection.open()
     prompt = "What is 1 + 2?"
     message = ChatMessage.user(prompt)
     if api_type == "multimodal":
@@ -363,14 +377,16 @@ def test_tool_call_ids_round_trip(http_calls, api_type: str, model: str) -> None
         pytest.param({"arguments": "{}"}, id="no-parameters"),
     ],
 )
-def test_tool_arguments_require_an_explicit_json_object(http_calls, arguments) -> None:
+def test_tool_arguments_require_an_explicit_json_object(
+    open_setup, http_calls, arguments
+) -> None:
     _, responses = http_calls
     output = _assistant_output("")
     output["choices"][0]["message"]["tool_calls"] = [
         {"id": "call_1", "function": {"name": "now", **arguments}}
     ]
     responses.append(_response(output))
-    setup = _open_setup()
+    setup = open_setup()
     messages = [ChatMessage.user("What time is it?")]
     if arguments.get("arguments") == "{}":
         assert setup.chat(messages).tool_calls[0].input == {}
@@ -379,14 +395,24 @@ def test_tool_arguments_require_an_explicit_json_object(http_calls, arguments) -
             setup.chat(messages)
 
 
-def _open_setup(**options: Any) -> DashScopeChatModelSetup:
-    ctx = MagicMock(spec=ResourceContext)
-    ctx.get_resource.return_value = DashScopeChatModelConnection(api_key="fake-key")
-    setup = DashScopeChatModelSetup(
-        connection="dashscope", resource_context=ctx, **options
-    )
-    setup.open()
-    return setup
+@pytest.fixture
+def open_setup() -> Iterator[Callable[..., DashScopeChatModelSetup]]:
+    with ExitStack() as resources:
+        connection = DashScopeChatModelConnection(api_key="fake-key")
+        connection.open()
+        resources.callback(connection.close)
+        ctx = MagicMock(spec=ResourceContext)
+        ctx.get_resource.return_value = connection
+
+        def create(**options: Any) -> DashScopeChatModelSetup:
+            setup = DashScopeChatModelSetup(
+                connection="dashscope", resource_context=ctx, **options
+            )
+            setup.open()
+            resources.callback(setup.close)
+            return setup
+
+        yield create
 
 
 def _response(
@@ -413,6 +439,7 @@ def _assistant_output(content: str | list[dict[str, str]]) -> dict[str, Any]:
     ],
 )
 def test_dashscope_chat_selects_interface(
+    open_setup,
     http_calls,
     model: str,
     options: dict[str, str],
@@ -420,7 +447,7 @@ def test_dashscope_chat_selects_interface(
 ) -> None:
     requests, responses = http_calls
     responses.append(_response(_assistant_output("ok")))
-    setup = _open_setup(model=model, **options)
+    setup = open_setup(model=model, **options)
 
     result = setup.chat([ChatMessage.user("Hello")])
 
@@ -431,7 +458,7 @@ def test_dashscope_chat_selects_interface(
 
 
 @pytest.mark.parametrize("task", [None, "asr"])
-def test_result_format_text_applies_only_to_asr(http_calls, task) -> None:
+def test_result_format_text_applies_only_to_asr(open_setup, http_calls, task) -> None:
     requests, responses = http_calls
     if task == "asr":
         message = ChatMessage.user([AudioBlock.from_url("audio/mpeg", _AUDIO_URL)])
@@ -441,7 +468,7 @@ def test_result_format_text_applies_only_to_asr(http_calls, task) -> None:
         output = _assistant_output("Hello")
     responses.append(_response(output))
 
-    result = _open_setup(task=task, model=_TASK_MODELS[task]).chat(
+    result = open_setup(task=task, model=_TASK_MODELS[task]).chat(
         [message], result_format="text"
     )
 
@@ -450,7 +477,7 @@ def test_result_format_text_applies_only_to_asr(http_calls, task) -> None:
     assert json.loads(requests[0].content)["parameters"]["result_format"] == expected
 
 
-def test_text_chat_sends_the_full_conversation_in_order(http_calls) -> None:
+def test_text_chat_sends_the_full_conversation_in_order(open_setup, http_calls) -> None:
     requests, responses = http_calls
     responses.append(_response(_assistant_output("Blue")))
     messages = [
@@ -459,7 +486,7 @@ def test_text_chat_sends_the_full_conversation_in_order(http_calls) -> None:
         ChatMessage.user("Which color?"),
     ]
 
-    _open_setup().chat(messages)
+    open_setup().chat(messages)
 
     assert json.loads(requests[0].content)["input"] == {
         "messages": [
@@ -470,11 +497,11 @@ def test_text_chat_sends_the_full_conversation_in_order(http_calls) -> None:
     }
 
 
-def test_multimodal_chat_forwards_model_parameters(http_calls) -> None:
+def test_multimodal_chat_forwards_model_parameters(open_setup, http_calls) -> None:
     requests, responses = http_calls
     responses.append(_response(_assistant_output("ok")))
     parameters = {"voice": "Cherry", "text": "spoken text", "language_type": "Chinese"}
-    setup = _open_setup(api_type="multimodal", additional_kwargs=parameters)
+    setup = open_setup(api_type="multimodal", additional_kwargs=parameters)
 
     setup.chat([ChatMessage.user("Hello")])
 
@@ -494,21 +521,24 @@ def test_multimodal_chat_forwards_model_parameters(http_calls) -> None:
         ),
     ],
 )
-def test_chat_usage_reports_only_measured_tokens(http_calls, usage, expected) -> None:
+def test_chat_usage_reports_only_measured_tokens(
+    open_setup, http_calls, usage, expected
+) -> None:
     _, responses = http_calls
     responses.append(_response(_assistant_output("hello"), usage))
-    result = _open_setup().chat([ChatMessage.user("Hello")])
+    result = open_setup().chat([ChatMessage.user("Hello")])
     assert result.usage == expected
 
 
 def test_dashscope_multimodal_chat_preserves_user_content_order(
+    open_setup,
     http_calls,
 ) -> None:
     requests, responses = http_calls
     responses.append(
         _response(_assistant_output([{"text": "multimodal "}, {"text": "response"}]))
     )
-    setup = _open_setup(model="qwen3-vl-plus")
+    setup = open_setup(model="qwen3-vl-plus")
     image = ImageBlock.from_url("image/png", _IMAGE_URL)
     video = VideoBlock.from_base64("video/mp4", "dmlkZW8=")
 
@@ -531,13 +561,13 @@ def test_dashscope_multimodal_chat_preserves_user_content_order(
 
 
 def test_dashscope_multimodal_chat_keeps_local_path_text_at_sdk_boundary(
-    http_calls, tmp_path: Path
+    open_setup, http_calls, tmp_path: Path
 ) -> None:
     local_file = tmp_path / "fixture.txt"
     local_file.write_text("This file must stay local.", encoding="utf-8")
     requests, responses = http_calls
     responses.append(_response(_assistant_output([{"text": "response"}])))
-    setup = _open_setup(model="qwen3-vl-plus", api_type="multimodal")
+    setup = open_setup(model="qwen3-vl-plus", api_type="multimodal")
     image = ImageBlock.from_url("image/png", _IMAGE_URL)
 
     result = setup.chat([ChatMessage.user([image, TextBlock(text=str(local_file))])])
@@ -565,10 +595,10 @@ def test_dashscope_multimodal_chat_keeps_local_path_text_at_sdk_boundary(
     ],
 )
 def test_dashscope_chat_rejects_unsupported_media_before_request(
-    http_calls, role: MessageRole, api_type: str, error: str
+    open_setup, http_calls, role: MessageRole, api_type: str, error: str
 ) -> None:
     model = "qwen-plus" if api_type == "auto" else "qwen3-vl-plus"
-    setup = _open_setup(model=model, api_type=api_type)
+    setup = open_setup(model=model, api_type=api_type)
     image = ImageBlock.from_url("image/png", _IMAGE_URL)
     message = (
         ChatMessage.tool(ToolResultBlock(call_id="call", blocks=[image]))
@@ -602,6 +632,7 @@ def test_dashscope_chat_rejects_unsupported_media_before_request(
     ],
 )
 def test_dashscope_asr_transcribes_one_recording(
+    open_setup,
     http_calls,
     model: str,
     audio: AudioBlock,
@@ -609,7 +640,7 @@ def test_dashscope_asr_transcribes_one_recording(
     usage: dict[str, int],
     expected_usage: TokenUsage | None,
 ) -> None:
-    setup = _open_setup(task="asr", api_type="text", additional_kwargs={"model": model})
+    setup = open_setup(task="asr", api_type="text", additional_kwargs={"model": model})
     assert setup.model == model
     requests, responses = http_calls
     responses.append(_response({"text": "Hello."}, usage))
@@ -645,11 +676,11 @@ def test_dashscope_asr_transcribes_one_recording(
     ],
 )
 def test_asr_preserves_silence_and_rejects_a_missing_transcript(
-    http_calls, output, has_transcript
+    open_setup, http_calls, output, has_transcript
 ) -> None:
     requests, responses = http_calls
     responses.append(_response(output, {"input_tokens": 0, "output_tokens": 0}))
-    setup = _open_setup(model="qwen-audio-3.1-asr-flash", task="asr")
+    setup = open_setup(model="qwen-audio-3.1-asr-flash", task="asr")
     messages = [ChatMessage.user([AudioBlock.from_url("audio/mpeg", _AUDIO_URL)])]
     if not has_transcript:
         with pytest.raises(RuntimeError, match="transcript"):
@@ -662,9 +693,10 @@ def test_asr_preserves_silence_and_rejects_a_missing_transcript(
 
 
 def test_dashscope_image_generation_can_edit_returned_image(
+    open_setup,
     http_calls,
 ) -> None:
-    setup = _open_setup(
+    setup = open_setup(
         model="qwen-image-3.0",
         task="image_generation",
         additional_kwargs={"size": "1024*1024", "n": 2},
@@ -726,7 +758,7 @@ def test_dashscope_image_generation_can_edit_returned_image(
 
 @pytest.mark.parametrize("caption", [None, "same-part", "separate-part"])
 def test_image_generation_requires_and_preserves_ordered_images(
-    http_calls, caption
+    open_setup, http_calls, caption
 ) -> None:
     first = "https://example.invalid/first.png"
     second = "http://example.invalid/second.png"
@@ -746,7 +778,7 @@ def test_image_generation_requires_and_preserves_ordered_images(
     requests, responses = http_calls
     responses.append(_response(output, usage))
 
-    setup = _open_setup(model="qwen-image-3.0", task="image_generation")
+    setup = open_setup(model="qwen-image-3.0", task="image_generation")
     messages = [ChatMessage.user("Generate two pictures.")]
     if caption is not None:
         with pytest.raises(RuntimeError, match=r"HTTP\(S\) image URLs"):
@@ -785,13 +817,14 @@ def test_image_generation_requires_and_preserves_ordered_images(
     ],
 )
 def test_dashscope_chat_reports_invalid_multimodal_response(
+    open_setup,
     http_calls,
     model: str,
     task: str | None,
     content: list[dict[str, str]],
     error: str,
 ) -> None:
-    setup = _open_setup(model=model, task=task, api_type="multimodal")
+    setup = open_setup(model=model, task=task, api_type="multimodal")
     requests, responses = http_calls
     responses.append(_response(_assistant_output(content)))
 
@@ -810,7 +843,7 @@ def test_dashscope_chat_reports_invalid_multimodal_response(
     ],
 )
 def test_chat_service_errors_preserve_message_and_cause(
-    http_calls, task, user_message
+    open_setup, http_calls, task, user_message
 ) -> None:
     requests, responses = http_calls
     responses.append(
@@ -820,7 +853,7 @@ def test_chat_service_errors_preserve_message_and_cause(
         )
     )
     with pytest.raises(RuntimeError, match="DashScope call failed: .*Slow down") as err:
-        _open_setup(task=task, model=_TASK_MODELS[task]).chat([user_message])
+        open_setup(task=task, model=_TASK_MODELS[task]).chat([user_message])
     assert err.value.__cause__.status_code == 429
     assert err.value.__cause__.request_id == "req-1"
     assert len(requests) == 1
@@ -861,9 +894,9 @@ class _StructuredResponse(BaseModel):
     ],
 )
 def test_dashscope_task_rejects_invalid_input_before_request(
-    http_calls, task: str, message: ChatMessage, error: str
+    open_setup, http_calls, task: str, message: ChatMessage, error: str
 ) -> None:
-    setup = _open_setup(task=task, model=_TASK_MODELS[task])
+    setup = open_setup(task=task, model=_TASK_MODELS[task])
 
     with pytest.raises(ValueError, match=error):
         setup.chat([message])
@@ -883,9 +916,9 @@ def test_dashscope_task_rejects_invalid_input_before_request(
     ],
 )
 def test_dashscope_task_rejects_output_schema_in_chat_event(
-    http_calls, model: str, task: str, message: ChatMessage
+    open_setup, http_calls, model: str, task: str, message: ChatMessage
 ) -> None:
-    setup = _open_setup(model=model, task=task)
+    setup = open_setup(model=model, task=task)
     ctx = MagicMock()
     ctx.config = AgentConfiguration()
     ctx.has_resource.return_value = False
@@ -925,6 +958,7 @@ def test_timeout_reaches_sdk_transport(
     expected: float,
 ) -> None:
     connection = DashScopeChatModelConnection(api_key="fake-key", **connection_options)
+    connection.open()
     requests, responses = http_calls
     responses.append(_response(_assistant_output("ok")))
     connection.chat(
@@ -940,8 +974,8 @@ def test_timeout_reaches_sdk_transport(
     connection.close()
 
 
-def test_call_can_clear_or_override_setup_temperature(http_calls) -> None:
-    setup = _open_setup(temperature=1.9)
+def test_call_can_clear_or_override_setup_temperature(open_setup, http_calls) -> None:
+    setup = open_setup(temperature=1.9)
     requests, responses = http_calls
     for temperature in (None, 0):
         responses.append(_response(_assistant_output("ok")))

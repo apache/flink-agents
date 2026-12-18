@@ -71,6 +71,12 @@ public class PythonChatModelConnectionTest {
     }
 
     @Test
+    void testOpenForwardsToPythonConnection() {
+        pythonChatModelConnection.open();
+        verify(mockAdapter).callMethod(mockChatModel, "open", Map.of());
+    }
+
+    @Test
     void testConstructor() {
         assertThat(pythonChatModelConnection).isNotNull();
         assertThat(pythonChatModelConnection.getPythonResource()).isEqualTo(mockChatModel);

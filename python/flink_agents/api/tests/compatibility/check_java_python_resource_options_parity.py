@@ -21,6 +21,9 @@ from pathlib import Path
 from typing import Any
 
 from flink_agents.api.chat_models.chat_model import BaseChatModelSetupConfiguration
+from flink_agents.api.embedding_models.embedding_model import (
+    BaseEmbeddingModelSetupConfiguration,
+)
 from flink_agents.api.resource_option import ResourceOption
 from flink_agents.api.tests.compatibility.check_java_python_config_options_parity import (
     assert_python_option_matches_java,
@@ -60,6 +63,14 @@ def main() -> None:
         BaseChatModelSetupConfiguration,
         class_loader.loadClass(
             "org.apache.flink.agents.api.chat.model.BaseChatModelSetupConfiguration"
+        ),
+        jvm,
+    )
+    assert_resource_options_match_java(
+        BaseEmbeddingModelSetupConfiguration,
+        class_loader.loadClass(
+            "org.apache.flink.agents.api.embedding.model."
+            "BaseEmbeddingModelSetupConfiguration"
         ),
         jvm,
     )

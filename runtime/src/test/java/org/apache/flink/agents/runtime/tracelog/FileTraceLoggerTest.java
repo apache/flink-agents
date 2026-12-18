@@ -283,6 +283,28 @@ class FileTraceLoggerTest {
         assertEquals(text, objectMapper.readTree(line).at("/attributes/customData").asText());
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"", "  "})
+    void testBlankBaseDirUsesDefaultDirectory(String baseLogDir) throws Exception {
+        logger =
+                new FileTraceLogger(
+                        buildConfig(
+                                Map.of(
+                                        AgentConfigOptions.TRACE_LOG_OUTPUT_BASE_DIR.getKey(),
+                                        baseLogDir)));
+        Path logFile =
+                Path.of(System.getProperty("java.io.tmpdir"), "flink-agents")
+                        .resolve(getExpectedLogFilePath().getFileName());
+
+        try {
+            logger.open(openParams);
+            assertTrue(Files.exists(logFile));
+        } finally {
+            logger.close();
+            Files.deleteIfExists(logFile);
+        }
+    }
+
     @Test
     void testAppendInAppendMode() throws Exception {
         // Given - first session

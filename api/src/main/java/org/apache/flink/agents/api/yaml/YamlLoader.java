@@ -135,6 +135,7 @@ public final class YamlLoader {
                             ResourceType.VECTOR_STORE,
                             ResourceType.MEDIA_MODEL,
                             ResourceType.MEDIA_MODEL_CONNECTION,
+                            ResourceType.RERANK_MODEL_CONNECTION,
                             ResourceType.RERANK_MODEL,
                             ResourceType.MCP_SERVER)
                     .contains(resourceType)) {
@@ -378,7 +379,12 @@ public final class YamlLoader {
         addSharedDescriptors(
                 sharedResources, ResourceType.MEDIA_MODEL, doc.getMediaModelSetups(), path);
         addSharedDescriptors(
-                sharedResources, ResourceType.RERANK_MODEL, doc.getRerankModels(), path);
+                sharedResources,
+                ResourceType.RERANK_MODEL_CONNECTION,
+                doc.getRerankModelConnections(),
+                path);
+        addSharedDescriptors(
+                sharedResources, ResourceType.RERANK_MODEL, doc.getRerankModelSetups(), path);
         addSharedDescriptors(sharedResources, ResourceType.MCP_SERVER, doc.getMcpServers(), path);
         addSharedDescriptors(
                 sharedResources, ResourceType.MODEL_ROUTER, doc.getModelRouters(), path);
@@ -519,7 +525,9 @@ public final class YamlLoader {
         addAgentDescriptors(
                 agent, ResourceType.MEDIA_MODEL_CONNECTION, spec.getMediaModelConnections());
         addAgentDescriptors(agent, ResourceType.MEDIA_MODEL, spec.getMediaModelSetups());
-        addAgentDescriptors(agent, ResourceType.RERANK_MODEL, spec.getRerankModels());
+        addAgentDescriptors(
+                agent, ResourceType.RERANK_MODEL_CONNECTION, spec.getRerankModelConnections());
+        addAgentDescriptors(agent, ResourceType.RERANK_MODEL, spec.getRerankModelSetups());
         addAgentDescriptors(agent, ResourceType.MCP_SERVER, spec.getMcpServers());
         addAgentDescriptors(agent, ResourceType.MODEL_ROUTER, spec.getModelRouters());
 

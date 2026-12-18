@@ -86,6 +86,11 @@ class Mem0VectorStore(CollectionManageableVectorStore):
 
     @property
     @override
+    def default_collection(self) -> str:
+        return self.collection
+
+    @property
+    @override
     def store_kwargs(self) -> Dict[str, Any]:
         return {}
 

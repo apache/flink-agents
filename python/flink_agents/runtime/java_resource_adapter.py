@@ -36,6 +36,10 @@ class JavaResourceAdapterImpl:
         """Resolve a resource from the Java resource context."""
         return self._bridge.getResource(name, resource_type)
 
+    def getVectorStoreEmbeddingModel(self, store: Any) -> Any:
+        """Return the embedding model bound by the Java store."""
+        return self._bridge.getVectorStoreEmbeddingModel(store)
+
     def formatPromptMessages(
         self, prompt: Any, role_value: str, variables: dict[str, str]
     ) -> list[dict]:

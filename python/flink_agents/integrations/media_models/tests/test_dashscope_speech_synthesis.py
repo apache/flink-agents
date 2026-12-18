@@ -48,14 +48,15 @@ def model_factory(
     return create
 
 
-def _install(model: BaseSpeechSynthesisModelSetup) -> list[httpx.Request]:
+def _install(
+    model: BaseSpeechSynthesisModelSetup, audio_url: str = _AUDIO
+) -> list[httpx.Request]:
     seen: list[httpx.Request] = []
 
     def send(request: httpx.Request, *_args: Any, **_kwargs: Any) -> httpx.Response:
         seen.append(request)
         payload = json.loads(request.content)
         input_payload = payload["input"]
-        audio_format = input_payload.get("format") or "mp3"
         return httpx.Response(
             200,
             json={
@@ -63,7 +64,7 @@ def _install(model: BaseSpeechSynthesisModelSetup) -> list[httpx.Request]:
                 "usage": {"characters": len(input_payload["text"])},
                 "output": {
                     "audio": {
-                        "url": _AUDIO.replace(".wav", f".{audio_format}"),
+                        "url": audio_url,
                         "expires_at": 1_700_000_000,
                     }
                 },
@@ -131,7 +132,11 @@ def test_synthesize_sends_text_voice_and_format(
 def test_qwen3_tts_serializes_controls_into_input(
     model_factory: Callable[..., BaseSpeechSynthesisModelSetup],
 ) -> None:
-    model = model_factory(model="qwen3-tts-flash", voice="Cherry")
+    model = model_factory(
+        voice="Cherry", additional_kwargs={"model": "qwen3-tts-flash"}
+    )
+    assert model.model == "qwen3-tts-flash"
+    assert model.additional_kwargs == {}
     seen = _install(model)
 
     model.synthesize(
@@ -212,13 +217,12 @@ def test_call_voice_overrides_the_configured_setup_voice(
     model = model_factory()
     seen = _install(model)
 
-    result = model.synthesize("Hello.", voice="longanyang")
+    model.synthesize("Hello.", voice="longanyang")
 
     assert json.loads(seen[0].content) == {
         "model": "qwen-audio-3.0-tts-flash",
         "input": {"text": "Hello.", "voice": "longanyang"},
     }
-    assert result.content[0].media_type == "audio/mpeg"
 
 
 @pytest.mark.parametrize(
@@ -256,8 +260,31 @@ def test_voice_follows_setup_and_call_precedence(
 
 
 @pytest.mark.parametrize(
+    ("audio_url", "media_type"),
+    [
+        (_AUDIO, "audio/wav"),
+        ("https://oss.example/out.MP3?name=out.wav", "audio/mpeg"),
+        ("https://oss.example/out?name=out.mp3", "application/octet-stream"),
+    ],
+)
+def test_synthesize_infers_media_type_from_url_when_format_is_omitted(
+    model_factory: Callable[..., BaseSpeechSynthesisModelSetup],
+    audio_url: str,
+    media_type: str,
+) -> None:
+    model = model_factory()
+    seen = _install(model, audio_url)
+
+    result = model.synthesize("Hello.")
+
+    assert "format" not in json.loads(seen[0].content)["input"]
+    assert result.content[0].source.url == audio_url
+    assert result.content[0].media_type == media_type
+
+
+@pytest.mark.parametrize(
     ("audio_format", "media_type"),
-    [("opus", "audio/ogg"), ("pcm", "audio/pcm")],
+    [("mp3", "audio/mpeg"), ("opus", "audio/ogg"), ("pcm", "audio/pcm")],
 )
 def test_format_maps_to_media_type(
     model_factory: Callable[..., BaseSpeechSynthesisModelSetup],
@@ -270,6 +297,16 @@ def test_format_maps_to_media_type(
     result = model.synthesize("Hello.", model_parameters={"format": audio_format})
 
     assert result.content[0].media_type == media_type
+
+
+def test_synthesize_rejects_per_call_model_before_request(
+    model_factory: Callable[..., BaseSpeechSynthesisModelSetup],
+) -> None:
+    model = model_factory()
+    seen = _install(model)
+    with pytest.raises(ValueError, match="model"):
+        model.synthesize("Hello.", model_parameters={"model": "other"})
+    assert not seen
 
 
 def test_synthesize_requires_a_voice(

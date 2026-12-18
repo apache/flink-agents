@@ -45,7 +45,6 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 
 /**
  * E2E test agent that mirrors the Python {@code long_term_memory_test.py}: streams {@link
@@ -126,7 +125,6 @@ public class Mem0LongTermMemoryAgent extends Agent {
     public static ResourceDescriptor ollamaEmbeddingConnection() {
         return ResourceDescriptor.Builder.newBuilder(ResourceName.EmbeddingModel.OLLAMA_CONNECTION)
                 .addInitialArgument("host", "http://localhost:11434")
-                .addInitialArgument("timeout", 240)
                 .build();
     }
 
@@ -143,13 +141,9 @@ public class Mem0LongTermMemoryAgent extends Agent {
         ResourceDescriptor.Builder builder =
                 ResourceDescriptor.Builder.newBuilder(
                                 ResourceName.VectorStore.ELASTICSEARCH_VECTOR_STORE)
-                        .addInitialArgument("embedding_model", "ollamaNomicEmbedText")
                         .addInitialArgument(
                                 "host",
-                                System.getenv().getOrDefault("ES_HOST", "http://localhost:9200"))
-                        .addInitialArgument(
-                                "collection",
-                                UUID.randomUUID().toString().substring(0, 8) + "-context");
+                                System.getenv().getOrDefault("ES_HOST", "http://localhost:9200"));
         String username = System.getenv("ES_USERNAME");
         String password = System.getenv("ES_PASSWORD");
         if (username != null && password != null) {
@@ -162,12 +156,8 @@ public class Mem0LongTermMemoryAgent extends Agent {
     @VectorStore
     public static ResourceDescriptor milvusLtmStore() {
         return ResourceDescriptor.Builder.newBuilder(ResourceName.VectorStore.MILVUS_VECTOR_STORE)
-                .addInitialArgument("embedding_model", "ollamaNomicEmbedText")
                 .addInitialArgument(
                         "uri", System.getenv().getOrDefault("MILVUS_URI", "http://localhost:19530"))
-                .addInitialArgument(
-                        "collection",
-                        "flink_agents_mem0_" + UUID.randomUUID().toString().replace("-", ""))
                 .addInitialArgument("dims", 768)
                 // Test-only: Mem0 e2e reads immediately after writes. Production should use the
                 // default BOUNDED consistency unless immediate read-after-write visibility is

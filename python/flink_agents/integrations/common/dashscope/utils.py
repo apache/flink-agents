@@ -15,13 +15,12 @@
 #  See the License for the specific language governing permissions and
 # limitations under the License.
 #################################################################################
-"""Shared DashScope utility functions."""
+"""Shared DashScope client and request utilities."""
 
 import math
 import os
-from collections.abc import Collection, Iterator, Mapping
+from collections.abc import Collection, Iterator
 from contextlib import contextmanager
-from threading import Lock
 from typing import Annotated, Any
 from urllib.parse import urlsplit
 
@@ -35,20 +34,12 @@ from flink_agents.api.chat_message import (
     UnsupportedContentBlockError,
     UrlSource,
 )
+from flink_agents.integrations.common.dashscope.configuration import (
+    DEFAULT_MAX_RETRIES,
+    DEFAULT_TIMEOUT,
+)
 
-DEFAULT_MAX_RETRIES = 0
 _HTTP_SCHEMES = frozenset({"http", "https"})
-
-
-def merge_model_kwargs(
-    explicit_fields: Mapping[str, Any],
-    additional_kwargs: Mapping[str, Any],
-) -> dict[str, Any]:
-    """Merge non-None explicit setup fields with ``additional_kwargs`` overrides."""
-    return {
-        **{key: value for key, value in explicit_fields.items() if value is not None},
-        **additional_kwargs,
-    }
 
 
 def media_source_url(
@@ -121,12 +112,12 @@ def _api_key_from_env() -> str:
 
 
 class DashScopeClientMixin(BaseModel):
-    """Own one native client per Chat or Embedding connection, including direct use."""
+    """Own a shared native SDK client between open() and close()."""
 
     api_key: str = Field(
         default_factory=_api_key_from_env, repr=False, description="DashScope API key."
     )
-    timeout: DashScopeTimeout
+    timeout: DashScopeTimeout = DEFAULT_TIMEOUT
     max_retries: Annotated[
         int, BeforeValidator(lambda v: int(v) if isinstance(v, str) else v)
     ] = Field(
@@ -138,8 +129,7 @@ class DashScopeClientMixin(BaseModel):
     region: str | None = Field(default=None, description="DashScope gateway region.")
     workspace: str | None = Field(default=None, description="Bailian workspace ID.")
     base_url: str | None = Field(default=None, description="DashScope HTTP API root.")
-    _sdk_client: dashscope.Client | None = PrivateAttr(default=None)
-    _client_lock: Any = PrivateAttr(default_factory=Lock)
+    _sdk_client: dashscope.Client = PrivateAttr()
 
     def __init__(self, api_key: str | None = None, **kwargs: Any) -> None:
         """Resolve an omitted API key when the connection is constructed."""
@@ -147,28 +137,27 @@ class DashScopeClientMixin(BaseModel):
             kwargs["api_key"] = api_key
         super().__init__(**kwargs)
 
-    def _get_client(self) -> dashscope.Client:
-        with self._client_lock:
-            if self._sdk_client is None:
-                self._sdk_client = create_client(
-                    api_key=self.api_key,
-                    base_url=self.base_url,
-                    workspace=self.workspace,
-                    region=self.region,
-                    timeout=self.timeout,
-                    max_retries=self.max_retries,
-                    protocol="native",
-                )
-            return self._sdk_client
+    def open(self) -> None:
+        """Create the shared client before requests can run on worker threads."""
+        if hasattr(self, "_sdk_client"):
+            return
+        self._sdk_client = create_client(
+            api_key=self.api_key,
+            base_url=self.base_url,
+            workspace=self.workspace,
+            region=self.region,
+            timeout=self.timeout,
+            max_retries=self.max_retries,
+            protocol="native",
+        )
 
     def close(self) -> None:
-        """Release the connection pool after the last request."""
-        with self._client_lock:
-            if self._sdk_client is not None:
-                try:
-                    self._sdk_client.close()
-                finally:
-                    self._sdk_client = None
+        """Release the shared SDK client."""
+        if hasattr(self, "_sdk_client"):
+            try:
+                self._sdk_client.close()
+            finally:
+                del self._sdk_client
 
 
 def split_request_options(

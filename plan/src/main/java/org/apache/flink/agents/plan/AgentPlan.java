@@ -32,7 +32,8 @@ import org.apache.flink.agents.api.annotation.MCPServer;
 import org.apache.flink.agents.api.annotation.MediaModelConnection;
 import org.apache.flink.agents.api.annotation.MediaModelSetup;
 import org.apache.flink.agents.api.annotation.Prompt;
-import org.apache.flink.agents.api.annotation.RerankModel;
+import org.apache.flink.agents.api.annotation.RerankModelConnection;
+import org.apache.flink.agents.api.annotation.RerankModelSetup;
 import org.apache.flink.agents.api.annotation.Tool;
 import org.apache.flink.agents.api.annotation.VectorStore;
 import org.apache.flink.agents.api.chat.model.routing.CustomRoutingExecutor;
@@ -519,7 +520,9 @@ public class AgentPlan implements Serializable {
                 extractResource(ResourceType.MEDIA_MODEL_CONNECTION, method);
             } else if (method.isAnnotationPresent(MediaModelSetup.class)) {
                 extractResource(ResourceType.MEDIA_MODEL, method);
-            } else if (method.isAnnotationPresent(RerankModel.class)) {
+            } else if (method.isAnnotationPresent(RerankModelConnection.class)) {
+                extractResource(ResourceType.RERANK_MODEL_CONNECTION, method);
+            } else if (method.isAnnotationPresent(RerankModelSetup.class)) {
                 extractResource(ResourceType.RERANK_MODEL, method);
             } else if (method.isAnnotationPresent(
                             org.apache.flink.agents.api.annotation.Skills.class)

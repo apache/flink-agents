@@ -72,14 +72,14 @@ def test_media_model_connection_plan_and_shared_client_lifecycle(
     )
     client_factory = Mock(return_value=client)
     monkeypatch.setattr(
-        "flink_agents.integrations.media_models.dashscope_media_model.create_client",
+        "flink_agents.integrations.common.dashscope.utils.create_client",
         client_factory,
     )
     monkeypatch.setenv("DASHSCOPE_API_KEY", "submitter-key")
     descriptor = ResourceDescriptor(
         clazz=ResourceName.MediaModel.DASHSCOPE_CONNECTION,
         workspace="workspace-1",
-        request_timeout=12,
+        timeout=12,
     )
     if registration == "decorator":
         agent = _MediaAgent(descriptor)
@@ -120,7 +120,7 @@ def test_media_model_connection_plan_and_shared_client_lifecycle(
     assert connections["media"].descriptor.clazz is DashScopeMediaModelConnection
     assert connections["media"].descriptor.arguments == {
         "workspace": "workspace-1",
-        "request_timeout": 12,
+        "timeout": 12,
     }
 
     monkeypatch.setenv("DASHSCOPE_API_KEY", "worker-key")
@@ -130,7 +130,7 @@ def test_media_model_connection_plan_and_shared_client_lifecycle(
         assert isinstance(connection, DashScopeMediaModelConnection)
         assert connection.resource_context is cache.get_resource_context()
         assert connection.workspace == "workspace-1"
-        assert connection.request_timeout == 12
+        assert connection.timeout == 12
         assert (
             cache.get_resource("media", ResourceType.MEDIA_MODEL_CONNECTION)
             is connection
@@ -156,13 +156,7 @@ def test_media_model_connection_plan_and_shared_client_lifecycle(
         )
         for model in (speech, video, other_video):
             model.open()
-        client_factory.assert_called_once_with(
-            api_key="worker-key",
-            base_url=None,
-            workspace="workspace-1",
-            region="cn-beijing",
-            timeout=12,
-        )
+        client_factory.assert_called_once()
 
         monkeypatch.setenv("DASHSCOPE_API_KEY", "changed-after-open")
         result = speech.synthesize("Hello", model_parameters={"format": "wav"})
@@ -175,8 +169,10 @@ def test_media_model_connection_plan_and_shared_client_lifecycle(
             api_key="worker-key",
             base_url=None,
             workspace="workspace-1",
-            region="cn-beijing",
+            region=None,
+            max_retries=0,
             timeout=12,
+            protocol="native",
         )
         calls = client.videos.jobs.create.call_args_list
         assert [call.kwargs["model"] for call in calls] == [
@@ -205,7 +201,7 @@ class _MediaWithSetupsAgent(Agent):
         return ResourceDescriptor(
             clazz=ResourceName.MediaModel.DASHSCOPE_CONNECTION,
             workspace="workspace-1",
-            request_timeout=12,
+            timeout=12,
         )
 
     @media_model_setup
@@ -237,7 +233,7 @@ def test_media_model_setups_plan_resolution_and_shared_connection_lifecycle(
     client.videos.jobs.create.return_value = SimpleNamespace(task_id="vid-job-1")
     client_factory = Mock(return_value=client)
     monkeypatch.setattr(
-        "flink_agents.integrations.media_models.dashscope_media_model.create_client",
+        "flink_agents.integrations.common.dashscope.utils.create_client",
         client_factory,
     )
     monkeypatch.setenv("DASHSCOPE_API_KEY", "worker-key")
@@ -298,6 +294,7 @@ def test_media_model_setups_plan_resolution_and_shared_connection_lifecycle(
 
         client_factory.assert_called_once()
         speech_result = narrator.synthesize("Hello")
+        client_factory.assert_called_once()
         assert speech_result.content[0].source.url == "https://example.test/speech.wav"
         poster.submit("A notebook")
         promo.submit("A video")

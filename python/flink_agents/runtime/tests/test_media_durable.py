@@ -24,7 +24,7 @@ import pytest
 from flink_agents.api.chat_message import VideoBlock
 from flink_agents.api.media import MediaJob, MediaResult
 from flink_agents.api.resource import ResourceDescriptor, ResourceName, ResourceType
-from flink_agents.integrations.dashscope_utils import create_client
+from flink_agents.integrations.common.dashscope.utils import create_client
 from flink_agents.plan.configuration import AgentConfiguration
 from flink_agents.plan.exceptions import is_cancellation
 from flink_agents.plan.resource_provider import PythonResourceProvider
@@ -90,7 +90,7 @@ def service(monkeypatch: pytest.MonkeyPatch) -> _Service:
 
     monkeypatch.setattr(httpx.HTTPTransport, "handle_request", send)
     monkeypatch.setattr(
-        "flink_agents.integrations.media_models.dashscope_media_model.create_client",
+        "flink_agents.integrations.common.dashscope.utils.create_client",
         service.create_client,
     )
     return service

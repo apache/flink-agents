@@ -90,28 +90,25 @@ def async_model(request: pytest.FixtureRequest, setup_factory) -> AsyncJobModel:
     return setup_factory(setup_cls, model=model)
 
 
-def test_api_key_is_resolved_when_the_resource_opens(
+def test_api_key_is_resolved_at_construction(
     connection_factory: Callable[..., DashScopeMediaModelConnection],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.delenv("DASHSCOPE_API_KEY", raising=False)
-    connection = connection_factory(api_key=None)
     monkeypatch.setenv("DASHSCOPE_API_KEY", "sk-env")
+    connection = connection_factory(api_key=None)
+    monkeypatch.setenv("DASHSCOPE_API_KEY", "changed-after-construction")
+
     connection.open()
-    monkeypatch.setenv("DASHSCOPE_API_KEY", "changed-after-open")
-
-    assert connection._client().config.api_key == "sk-env"
+    assert connection._sdk_client.config.api_key == "sk-env"
 
 
-def test_missing_api_key_is_rejected_when_the_resource_opens(
+def test_missing_api_key_is_rejected_at_construction(
     connection_factory: Callable[..., DashScopeMediaModelConnection],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.delenv("DASHSCOPE_API_KEY", raising=False)
-    connection = connection_factory(api_key=None)
-
     with pytest.raises(ValueError, match="DASHSCOPE_API_KEY"):
-        connection.open()
+        connection_factory(api_key=None)
 
 
 def test_defaults(
@@ -119,35 +116,41 @@ def test_defaults(
 ) -> None:
     connection = connection_factory()
 
-    assert connection.region == "cn-beijing"
-    assert connection.request_timeout == 60.0
+    assert connection.region is None
+    assert connection.max_retries == 0
+    assert connection.timeout == 60.0
     assert DashScopeTranscriptionModelSetup(
         connection="dashscope", model="fun-asr"
     ).model_kwargs == {"model": "fun-asr"}
     assert connection.base_url is None
 
 
-def test_workspace_gateway_and_request_timeout(
+def test_workspace_gateway_and_timeout(
     connection_factory: Callable[..., DashScopeMediaModelConnection],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.delenv("DASHSCOPE_BASE_URL", raising=False)
     monkeypatch.delenv("DASHSCOPE_HTTP_BASE_URL", raising=False)
-    connection = connection_factory(region="ap-southeast-1", request_timeout=12)
+    monkeypatch.setenv("DASHSCOPE_REGION", "cn-beijing")
+    connection = connection_factory(
+        region="ap-southeast-1", timeout="12", max_retries="2"
+    )
 
     connection.open()
-    client = connection._client()
+    client = connection._sdk_client
 
     assert (
         client.config.base_url == "https://ws-1.ap-southeast-1.maas.aliyuncs.com/api/v1"
     )
     assert client.config.timeout == 12
+    assert client.config.max_retries == 2
 
 
 def test_missing_workspace_uses_the_legacy_gateway(
     connection_factory: Callable[..., DashScopeMediaModelConnection],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.delenv("DASHSCOPE_REGION", raising=False)
     monkeypatch.delenv("DASHSCOPE_WORKSPACE", raising=False)
     monkeypatch.delenv("DASHSCOPE_BASE_URL", raising=False)
     monkeypatch.delenv("DASHSCOPE_HTTP_BASE_URL", raising=False)
@@ -155,7 +158,7 @@ def test_missing_workspace_uses_the_legacy_gateway(
 
     with pytest.warns(UserWarning, match="no workspace configured"):
         connection.open()
-    base_url = connection._client().config.base_url
+    base_url = connection._sdk_client.config.base_url
 
     assert base_url == "https://dashscope.aliyuncs.com/api/v1"
 
@@ -166,13 +169,14 @@ def test_workspace_environment_is_used_when_the_field_is_unset(
 ) -> None:
     monkeypatch.delenv("DASHSCOPE_BASE_URL", raising=False)
     monkeypatch.delenv("DASHSCOPE_HTTP_BASE_URL", raising=False)
+    monkeypatch.setenv("DASHSCOPE_REGION", "ap-southeast-1")
     monkeypatch.setenv("DASHSCOPE_WORKSPACE", "ws-env")
     connection = connection_factory(workspace=None)
     connection.open()
 
     assert (
-        connection._client().config.base_url
-        == "https://ws-env.cn-beijing.maas.aliyuncs.com/api/v1"
+        connection._sdk_client.config.base_url
+        == "https://ws-env.ap-southeast-1.maas.aliyuncs.com/api/v1"
     )
 
 
@@ -182,7 +186,7 @@ def test_explicit_base_url_replaces_the_derived_address(
     connection = connection_factory(base_url="https://example.test/custom")
     connection.open()
 
-    assert connection._client().config.base_url == "https://example.test/custom"
+    assert connection._sdk_client.config.base_url == "https://example.test/custom"
 
 
 def test_invalid_region_is_rejected(
@@ -481,7 +485,7 @@ def test_client_does_not_take_max_retries_from_the_environment(
     connection = connection_factory()
     connection.open()
 
-    assert connection._client().config.max_retries == 0
+    assert connection._sdk_client.config.max_retries == 0
 
 
 def test_connection_descriptor_and_setups_resolve_without_opening_a_client(
@@ -493,7 +497,7 @@ def test_connection_descriptor_and_setups_resolve_without_opening_a_client(
         raise AssertionError(msg)
 
     monkeypatch.setattr(
-        "flink_agents.integrations.media_models.dashscope_media_model.create_client",
+        "flink_agents.integrations.common.dashscope.utils.create_client",
         reject_client_creation,
     )
     descriptor = ResourceDescriptor(
@@ -566,8 +570,9 @@ def test_setups_shallow_copy_additional_kwargs() -> None:
 
     assert first.model == "model-a"
     assert second.model == "model-b"
-    assert first.additional_kwargs == {"n": 1, "style": "watercolor", "seed": 11}
-    assert second.additional_kwargs == {"n": 1, "style": "watercolor"}
+    assert first.n == second.n == 1
+    assert first.additional_kwargs == {"style": "watercolor", "seed": 11}
+    assert second.additional_kwargs == {"style": "watercolor"}
 
 
 def test_setup_additional_kwargs_override_explicit_fields() -> None:
@@ -680,7 +685,7 @@ def test_dashscope_config_validation() -> None:
     )
     assert setup.additional_kwargs == {}
     with pytest.raises(ValidationError):
-        DashScopeMediaModelConnection(request_timeout=0)
+        DashScopeMediaModelConnection(timeout=0)
     with pytest.raises(ValidationError):
         DashScopeImageGenerationModelSetup(
             connection="dashscope",
@@ -729,7 +734,7 @@ def test_connection_owns_and_closes_the_shared_client(
         ),
     ]
     connection.open()
-    client = connection._client()
+    client = connection._sdk_client
     assert all(model._client() is client for model in models)
     closed = []
     close_client = client.close
@@ -743,48 +748,30 @@ def test_connection_owns_and_closes_the_shared_client(
     connection.close()
 
     assert closed == [client]
-    assert connection._sdk_client is None
+    assert not hasattr(connection, "_sdk_client")
     assert client.transport.http_client.is_closed
-    for model in models:
-        with pytest.raises(RuntimeError, match=r"Call open\(\)"):
-            model._client()
-
     connection.open()
-    reopened_client = connection._client()
+    reopened_client = connection._sdk_client
     assert reopened_client is not client
     assert all(model._client() is reopened_client for model in models)
     connection.close()
-    assert connection._sdk_client is None
+    assert not hasattr(connection, "_sdk_client")
 
 
-def test_closing_unused_connection_does_not_create_client_and_unopened_model_fails(
+def test_closing_unopened_connection_does_not_create_client(
     connection_factory: Callable[..., DashScopeMediaModelConnection],
-    setup_factory: Callable[..., DashScopeSpeechSynthesisModelSetup],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    def reject_client_creation(**_kwargs: Any) -> None:
-        msg = "Closing or using an unopened connection must not create a client"
-        raise AssertionError(msg)
-
+    factory = Mock()
     monkeypatch.setattr(
-        "flink_agents.integrations.media_models.dashscope_media_model.create_client",
-        reject_client_creation,
+        "flink_agents.integrations.common.dashscope.utils.create_client", factory
     )
     connection = connection_factory()
-    existing_model = setup_factory(
-        DashScopeSpeechSynthesisModelSetup,
-        connection=connection,
-        open_connection=False,
-        model="qwen-audio-3.0-tts-flash",
-        voice="longanhuan",
-    )
     connection.close()
-
-    with pytest.raises(RuntimeError, match=r"Call open\(\)"):
-        existing_model.synthesize("Hello.")
+    factory.assert_not_called()
 
 
-def test_concurrent_calls_share_the_client_created_during_open(
+def test_concurrent_calls_share_client_created_in_open(
     connection_factory: Callable[..., DashScopeMediaModelConnection],
     setup_factory: Callable[..., Any],
     monkeypatch: pytest.MonkeyPatch,
@@ -808,11 +795,12 @@ def test_concurrent_calls_share_the_client_created_during_open(
     client = Mock()
     factory = Mock(return_value=client)
     monkeypatch.setattr(
-        "flink_agents.integrations.media_models.dashscope_media_model.create_client",
+        "flink_agents.integrations.common.dashscope.utils.create_client",
         factory,
     )
     factory.assert_not_called()
     connection.open()
+    factory.assert_called_once()
     connection.open()
     factory.assert_called_once()
     start = Barrier(2)
@@ -832,26 +820,27 @@ def test_concurrent_calls_share_the_client_created_during_open(
     client.close.assert_called_once_with()
 
 
-def test_setup_requires_an_open_connection(
+def test_unopened_setup_rejects_requests(
     setup_factory: Callable[..., DashScopeSpeechSynthesisModelSetup],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     factory = Mock()
     monkeypatch.setattr(
-        "flink_agents.integrations.media_models.dashscope_media_model.create_client",
+        "flink_agents.integrations.common.dashscope.utils.create_client",
         factory,
     )
     speech = setup_factory(
         DashScopeSpeechSynthesisModelSetup,
         model="tts",
         voice="voice",
-        open_connection=False,
+        open_setup=False,
     )
 
-    with pytest.raises(RuntimeError, match=r"Call open\(\)"):
+    with pytest.raises(TypeError, match=r"Call open\(\)"):
         speech.synthesize("Hello")
 
-    factory.assert_not_called()
+    factory.assert_called_once()
+    factory.return_value.audio.tts.http.synthesize.assert_not_called()
 
 
 def test_declarative_dashscope_setups_resolve_and_preserve_connection_lifetime(
@@ -873,7 +862,7 @@ def test_declarative_dashscope_setups_resolve_and_preserve_connection_lifetime(
     )
     factory = Mock(return_value=client)
     monkeypatch.setattr(
-        "flink_agents.integrations.media_models.dashscope_media_model.create_client",
+        "flink_agents.integrations.common.dashscope.utils.create_client",
         factory,
     )
 

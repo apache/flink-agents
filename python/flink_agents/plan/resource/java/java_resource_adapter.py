@@ -34,6 +34,10 @@ class JavaResourceAdapter(Protocol):
         """Resolve a resource through its owning runtime."""
         ...
 
+    def getVectorStoreEmbeddingModel(self, store: Any) -> Any:
+        """Return the already bound Java or Python model, or None."""
+        ...
+
     def formatPromptMessages(
         self, prompt: Any, role_value: str, variables: dict[str, str]
     ) -> list[dict]:

@@ -29,6 +29,7 @@ from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.decision_models import (
     BaseDecisionModelConnection,
     BaseDecisionModelSetup,
+    BaseDecisionModelSetupConfiguration,
     ChoiceAnswer,
     ChoiceQuestion,
     DecisionAnswer,
@@ -490,3 +491,24 @@ def test_setup_lifecycle_does_not_manage_shared_connection(monkeypatch):
 def test_blank_setup_configuration_is_rejected(kwargs):
     with pytest.raises(ValidationError):
         BaseDecisionModelSetup(**kwargs)
+
+
+def test_decision_setup_options() -> None:
+    arguments = {"connection": "server", "model": "example"}
+    configuration = BaseDecisionModelSetupConfiguration.from_arguments(arguments)
+    assert configuration.get(BaseDecisionModelSetupConfiguration.CONNECTION) == "server"
+    assert configuration.get(BaseDecisionModelSetupConfiguration.MODEL) == "example"
+    for key in arguments:
+        with pytest.raises(ValidationError, match=key):
+            BaseDecisionModelSetupConfiguration.from_arguments(
+                {k: v for k, v in arguments.items() if k != key}
+            )
+        for invalid in (None, 42, " "):
+            with pytest.raises(ValueError, match=key):
+                BaseDecisionModelSetupConfiguration.from_arguments(
+                    {**arguments, key: invalid}
+                )
+    with pytest.raises(ValidationError, match="api_key"):
+        BaseDecisionModelSetupConfiguration.from_arguments(
+            {**arguments, "api_key": "other"}
+        )

@@ -349,7 +349,7 @@ class OpenAIEmbeddingModelTest {
                 ArgumentCaptor.forClass(EmbeddingCreateParams.class);
         verify(service).create(captor.capture());
         EmbeddingCreateParams params = captor.getValue();
-        assertThat(params.model().toString()).isEqualTo("text-embedding-3-large");
+        assertThat(params.modelOrThrow().toString()).isEqualTo("text-embedding-3-large");
         assertThat(params.encodingFormat()).contains(EmbeddingCreateParams.EncodingFormat.BASE64);
         assertThat(params.dimensions()).contains(512L);
         assertThat(params.user()).contains("u1");

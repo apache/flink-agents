@@ -26,6 +26,9 @@ from flink_agents.api.chat_message import ChatMessage
 from flink_agents.api.resource import ResourceType
 from flink_agents.api.resource_context import ResourceContext
 from flink_agents.api.skills import SkillSourceSpec
+from flink_agents.e2e_tests.e2e_tests_integration.react_agent_native_structured_output import (
+    RecordingOllamaChatModelConnection,
+)
 from flink_agents.integrations.chat_models.ollama_chat_model import (
     OllamaChatModelConnection,
     OllamaChatModelSetup,
@@ -33,7 +36,31 @@ from flink_agents.integrations.chat_models.ollama_chat_model import (
 )
 
 
-def test_separates_internal_skill_sources_from_provider_options():
+def test_connection_parses_inherited_and_subclass_options():
+    context = MagicMock(spec=ResourceContext)
+    connection = RecordingOllamaChatModelConnection(
+        "http://localhost:11434",
+        "2.5",
+        resource_context=context,
+        record_file="requests.jsonl",
+    )
+    assert connection.host == "http://localhost:11434"
+    assert connection.timeout == 2.5
+    assert connection.resource_context is context
+    assert connection.record_file == "requests.jsonl"
+    with pytest.raises(ValueError, match="record_file"):
+        RecordingOllamaChatModelConnection("http://localhost:11434")
+
+
+def test_connection_rejects_subclass_fields_without_resource_options():
+    class UndeclaredConnection(OllamaChatModelConnection):
+        record_file: str
+
+    with pytest.raises(ValueError, match="record_file"):
+        UndeclaredConnection("http://localhost:11434", record_file="requests.jsonl")
+
+
+def test_separates_runtime_fields_from_provider_options():
     source = SkillSourceSpec(scheme="local", params={"path": "/skills"})
     arguments = {
         "connection": "server",
@@ -43,9 +70,18 @@ def test_separates_internal_skill_sources_from_provider_options():
     with pytest.raises(ValueError, match="skills_sources"):
         OllamaSetupConfiguration.from_arguments(arguments)
 
-    setup = OllamaChatModelSetup(**arguments)
+    context = MagicMock(spec=ResourceContext)
+    setup = OllamaChatModelSetup(
+        **arguments, resource_context=context, skill_discovery_prompt="Available skills"
+    )
+    assert setup.resource_context is context
+    assert setup.skill_discovery_prompt == "Available skills"
     assert setup.skills_sources == [source]
-    assert "skills_sources" not in setup.model_kwargs
+    assert not {
+        "resource_context",
+        "skill_discovery_prompt",
+        "skills_sources",
+    }.intersection(setup.model_kwargs)
 
 
 def test_defaults_and_independent_extra_options():

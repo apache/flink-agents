@@ -373,20 +373,21 @@ public class AzureOpenAIChatModelConnection extends BaseChatModelConnection {
         String modelOfAzureDeployment =
                 modelParams != null ? (String) modelParams.get("model_of_azure_deployment") : null;
 
-        ChatCompletion.Choice choice = completion.choices().get(0);
+        ChatCompletion.Choice choice = completion.choicesOrThrow().get(0);
         ChatMessage response =
-                OpenAIChatCompletionsUtils.convertFromOpenAIMessage(choice.message());
+                OpenAIChatCompletionsUtils.convertFromOpenAIMessage(choice.messageOrThrow());
 
         return new ChatResult(
                 response,
                 modelOfAzureDeployment,
-                completion.id(),
+                completion.idOrThrow(),
                 completion
                         .usage()
                         .map(
                                 usage ->
                                         new TokenUsage(
-                                                usage.promptTokens(), usage.completionTokens()))
+                                                usage.promptTokensOrThrow(),
+                                                usage.completionTokensOrThrow()))
                         .orElse(null),
                 choice._finishReason().asKnown().map(reason -> reason.asString()).orElse(null),
                 null);
