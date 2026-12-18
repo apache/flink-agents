@@ -123,13 +123,17 @@ Entries in `additional_kwargs` that match `model`, `api_type`, `text_type`,
 `dimension` or `instruct` override that parameter before validation. Other entries
 are not checked when the setup is created, so a misspelled name there is not reported.
 
-Keyword arguments to `embed()` apply to that call only. Each override of `model`,
-`api_type`, `text_type`, `dimension` or `instruct` must have the parameter's type
-and allowed values or range; combinations are not rechecked, and a `None` `model`
-is not replaced by the default. Other keyword arguments are passed through
-unchecked.
+Keyword arguments to `embed()` apply to that call only. Overrides of `model`,
+`api_type`, `text_type`, `dimension` and `instruct` are checked by the same rules as
+when the setup is created, before any request: `model` and `api_type` must not be
+`None`, `model` must not be blank, and `text_type` is rejected if the call's effective
+`api_type` is `multimodal`. Other keyword arguments are passed through unchecked.
 When a call changes `api_type`,
 also pass a `model` for that API.
+
+Validation errors from setup and connection creation, and from these per-call checks,
+name the parameter but not its value. Errors from the DashScope SDK or service are
+outside this guarantee.
 
 #### Available Models
 

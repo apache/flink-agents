@@ -20,7 +20,7 @@ from typing import Annotated, Any, ClassVar, Dict, Literal, Sequence, get_args
 from urllib.parse import urlsplit
 
 from dashscope.resources.embeddings import Embedding
-from pydantic import ConfigDict, Field
+from pydantic import ConfigDict, Field, ValidationError
 
 from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.chat_message import (
@@ -57,6 +57,7 @@ from flink_agents.integrations.common.dashscope.configuration import (
     merge_model_options,
     model_kwargs,
     validate_connection_strings,
+    without_values,
 )
 from flink_agents.integrations.common.dashscope.utils import (
     DashScopeClientMixin,
@@ -71,6 +72,10 @@ DEFAULT_MODEL = "text-embedding-v4"
 DEFAULT_MULTIMODAL_MODEL = "qwen3-vl-embedding"
 _DashScopeApiType = Literal["text", "multimodal"]
 _DEFAULT_API_TYPE = "text"
+_MULTIMODAL_TEXT_TYPE_ERROR = (
+    "text_type is not supported with api_type='multimodal'. "
+    "Remove text_type or set api_type='text'."
+)
 _TEXT_PARAMETERS = ("text_type", "dimension", "output_type", "instruct")
 _MULTIMODAL_PARAMETERS = (
     "dimension",
@@ -169,9 +174,17 @@ class DashScopeEmbeddingConnectionConfiguration(ResourceConfiguration):
     BASE_URL: ClassVar[ResourceOption[str]] = BASE_URL_OPTION
 
     def __init__(self, arguments: Mapping[str, Any]) -> None:
-        """Validate credentials and gateway settings before conversion."""
+        """Validate credentials and gateway settings before conversion.
+
+        Raises:
+            ValueError: If a parameter is unknown or has an invalid value. The
+                message does not contain the value.
+        """
         validate_connection_strings(arguments)
-        super().__init__(arguments)
+        try:
+            super().__init__(arguments)
+        except ValidationError as exc:
+            raise without_values(exc) from None
 
 
 class DashScopeEmbeddingModelConnection(
@@ -380,13 +393,12 @@ class DashScopeEmbeddingSetupConfiguration(BaseEmbeddingModelSetupConfiguration)
         multimodal = merged.get("api_type") == "multimodal"
         if merged.get("model") is None:
             merged["model"] = DEFAULT_MULTIMODAL_MODEL if multimodal else DEFAULT_MODEL
-        super().__init__(merged)
+        try:
+            super().__init__(merged)
+        except ValidationError as exc:
+            raise without_values(exc) from None
         if multimodal and self.get(self.TEXT_TYPE) is not None:
-            msg = (
-                "text_type is not supported with api_type='multimodal'. "
-                "Remove text_type or set api_type='text'."
-            )
-            raise ValueError(msg)
+            raise ValueError(_MULTIMODAL_TEXT_TYPE_ERROR)
 
 
 class DashScopeEmbeddingModelSetup(BaseEmbeddingModelSetup):
@@ -484,18 +496,33 @@ class DashScopeEmbeddingModelSetup(BaseEmbeddingModelSetup):
     ) -> EmbeddingResult[list[float] | list[list[float]]]:
         """Embed content, checking per-call overrides of declared model parameters.
 
-        Each override of ``model``, ``api_type``, ``text_type``, ``dimension`` or
-        ``instruct`` must have the parameter's type and allowed values or range.
-        Combinations are not rechecked; other provider-specific parameters are
-        passed through.
+        Overrides of ``model``, ``api_type``, ``text_type``, ``dimension`` and
+        ``instruct`` are checked by the rules used at initialization, before any
+        request: ``model`` and ``api_type`` must not be ``None``, ``model`` must not
+        be blank, and the effective ``api_type`` and ``text_type`` must be
+        compatible. Other provider-specific parameters are passed through.
 
         Raises:
             ValueError: If an override of a declared model parameter is invalid.
         """
         options = self._setup_configuration
         for option in (options.MODEL, *options._MODEL_OPTIONS):
-            if option.get_key() in kwargs:
-                option.validate(kwargs[option.get_key()])
+            key = option.get_key()
+            if key not in kwargs:
+                continue
+            value = kwargs[key]
+            if value is None and option.get_default_value() is not None:
+                msg = f"{key}: explicit null is not allowed"
+                raise ValueError(msg)
+            option.validate(value)
+        model = kwargs.get(options.MODEL.get_key())
+        if model is not None and not model.strip():
+            msg = "Embedding model setup model must not be blank."
+            raise ValueError(msg)
+        api_type = kwargs.get(options.API_TYPE.get_key(), self.api_type)
+        text_type = kwargs.get(options.TEXT_TYPE.get_key(), self.text_type)
+        if api_type == "multimodal" and text_type is not None:
+            raise ValueError(_MULTIMODAL_TEXT_TYPE_ERROR)
         return super().embed(content, **kwargs)
 
     @property

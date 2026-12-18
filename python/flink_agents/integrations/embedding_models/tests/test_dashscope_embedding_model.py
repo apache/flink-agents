@@ -251,24 +251,63 @@ def test_setup_rejects_invalid_options(options: dict, error: str) -> None:
 
 
 @pytest.mark.parametrize(
-    ("overrides", "error"),
+    ("named", "overrides", "error"),
     [
-        ({"dimension": 0}, "dimension"),
-        ({"text_type": "queries"}, "text_type"),
-        ({"api_type": "x"}, "api_type"),
+        ({}, {"dimension": 0}, "dimension"),
+        ({}, {"text_type": "queries"}, "text_type"),
+        ({}, {"api_type": "x"}, "api_type"),
+        ({}, {"api_type": None}, "api_type: explicit null"),
+        ({}, {"model": None}, "model: explicit null"),
+        ({}, {"model": "   "}, "must not be blank"),
+        ({}, {"model": 42}, "model: expected str"),
+        ({}, {"api_type": "multimodal", "text_type": "query"}, "text_type is not"),
+        ({"text_type": "query"}, {"api_type": "multimodal"}, "text_type is not"),
+        ({"api_type": "multimodal"}, {"text_type": "query"}, "text_type is not"),
     ],
 )
 def test_setup_rejects_invalid_per_call_overrides(
-    connection: DashScopeEmbeddingModelConnection, http_calls, overrides, error
+    connection: DashScopeEmbeddingModelConnection,
+    http_calls,
+    named,
+    overrides,
+    error,
 ) -> None:
     requests, _ = http_calls
     setup = DashScopeEmbeddingModelSetup(
-        connection="dashscope", resource_context=_make_ctx(lambda *_: connection)
+        connection="dashscope",
+        resource_context=_make_ctx(lambda *_: connection),
+        **named,
     )
     setup.open()
     with pytest.raises(ValueError, match=error):
         setup.embed("a river", **overrides)
     assert requests == []
+
+
+@pytest.mark.parametrize(
+    ("resource", "arguments", "error"),
+    [
+        (
+            DashScopeEmbeddingModelSetup,
+            {"connection": "dashscope", "dimension": "sk-SECRET"},
+            "dimension: invalid value",
+        ),
+        (
+            DashScopeEmbeddingModelConnection,
+            {"api_key": "key", "max_retries": "sk-SECRET"},
+            "max_retries: invalid value",
+        ),
+        (
+            DashScopeEmbeddingModelConnection,
+            {"api_key": "key", "unknown": "sk-SECRET"},
+            "Unknown resource parameter: unknown",
+        ),
+    ],
+)
+def test_creation_errors_hide_values(resource, arguments, error) -> None:
+    with pytest.raises(ValueError, match=error) as raised:
+        resource(**arguments)
+    assert "sk-SECRET" not in str(raised.value)
 
 
 def test_setup_error_hides_additional_kwargs() -> None:
@@ -413,23 +452,8 @@ def test_connection_requires_valid_model_before_request(
     model_options: dict,
 ) -> None:
     requests, _ = http_calls
-    setup = DashScopeEmbeddingModelSetup(
-        connection="conn",
-        resource_context=_make_ctx(lambda *_: connection),
-        api_type=api_type,
-    )
-    setup.open()
     with pytest.raises(ValueError, match="non-empty 'model'"):
         connection.embed("first", api_type=api_type, **model_options)
-    if model_options:
-        # The setup rejects a non-string model; the connection rejects the rest.
-        message = (
-            "model: expected str"
-            if model_options["model"] == 42
-            else "non-empty 'model'"
-        )
-        with pytest.raises(ValueError, match=message):
-            setup.embed("first", **model_options)
     assert not requests
 
 
