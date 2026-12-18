@@ -20,8 +20,8 @@
 
 package org.apache.flink.agents.api.tools;
 
+import org.apache.flink.agents.api.annotation.Internal;
 import org.apache.flink.agents.api.utils.JsonValueCopy;
-import org.apache.flink.annotation.Internal;
 
 import java.util.HashMap;
 import java.util.List;

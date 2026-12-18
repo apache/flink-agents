@@ -43,7 +43,7 @@ class ResourceType(Enum):
     CHAT_MODEL_CONNECTION = "chat_model_connection"
     DECISION_MODEL = "decision_model"
     DECISION_MODEL_CONNECTION = "decision_model_connection"
-    HOOK: Annotated[str, Experimental(since=V1_0_0)] = "hook"
+    HOOK = "hook"
     TOOL = "tool"
     EMBEDDING_MODEL = "embedding_model"
     EMBEDDING_MODEL_CONNECTION = "embedding_model_connection"
@@ -64,6 +64,7 @@ class ResourceType(Enum):
         DECISION_MODEL_CONNECTION: Annotated[str, Experimental(since=V1_0_0)]
         MEDIA_MODEL: Annotated[str, Experimental(since=V1_0_0)]
         MEDIA_MODEL_CONNECTION: Annotated[str, Experimental(since=V1_0_0)]
+        HOOK: Annotated[str, Experimental(since=V1_0_0)]
         RERANK_MODEL: Annotated[str, Experimental(since=V1_0_0)]
         RERANK_MODEL_CONNECTION: Annotated[str, Experimental(since=V1_0_0)]
         MODEL_ROUTER: Annotated[str, Experimental(since=V1_0_0)]

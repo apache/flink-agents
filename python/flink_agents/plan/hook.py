@@ -31,7 +31,7 @@ from flink_agents.api.hooks import (
     ToolHookContext,
 )
 from flink_agents.api.resource import ResourceType, SerializableResource
-from flink_agents.api.tools.tool import Tool, ToolType
+from flink_agents.api.tools.tool import Tool
 from flink_agents.api.tools.tool_response import ToolResponse
 from flink_agents.plan.function import (
     JavaFunction,
@@ -40,9 +40,6 @@ from flink_agents.plan.function import (
     _encode_python_tool_result,
 )
 from flink_agents.plan.hooks import _ToolHookContext
-from flink_agents.plan.tools.function_tool import FunctionTool
-
-_NAMED_PARAMETERS_REQUIRED = "Java tool hooks require named tool parameters"
 
 
 class Hook(SerializableResource):
@@ -85,25 +82,10 @@ class Hook(SerializableResource):
             self._validate_tool_context()
             return self.call
         self._require_java_resource_adapter()
-        if tool.tool_type() == ToolType.MCP:
-            return partial(self.call, is_mcp=True)
-        func = (
-            tool.func.as_callable()
-            if isinstance(tool, FunctionTool) and isinstance(tool.func, PythonFunction)
-            else tool.call
-        )
-        try:
-            signature = inspect.signature(func)
-        except (TypeError, ValueError):
-            signature = None
-        return partial(self.call, signature=signature)
+        return partial(self.call, tool=tool)
 
     def call(
-        self,
-        ctx: ToolHookContext,
-        *,
-        signature: inspect.Signature | None = None,
-        is_mcp: bool = False,
+        self, ctx: ToolHookContext, *, tool: Tool | None = None
     ) -> ToolHookContext:
         """Execute one hook on the supplied context."""
         if isinstance(self.function, PythonFunction):
@@ -113,78 +95,20 @@ class Hook(SerializableResource):
             return updated
         adapter = self._require_java_resource_adapter()
         fn = self.function
-        positional_only = (
-            tuple(
-                p for p in signature.parameters.values() if p.kind is p.POSITIONAL_ONLY
-            )
-            if signature is not None
-            else ()
-        )
-        kwargs = dict(ctx.request.kwargs)
-        # The Java parameter map reserves these names for positional values.
-        for param in positional_only:
-            if param.name in kwargs:
-                msg = (
-                    "Cannot pass tool arguments to a Java hook: "
-                    f"keyword argument {param.name!r} conflicts with the "
-                    "positional-only parameter of the same name."
-                )
-                raise ValueError(msg)
-        positional_names = ()
-        call_args = ctx.request.args
-        is_mcp_dict = is_mcp and bool(call_args)
-        if is_mcp_dict:
-            if kwargs or len(call_args) != 1 or not isinstance(call_args[0], dict):
-                raise ValueError(_NAMED_PARAMETERS_REQUIRED)
-            kwargs = call_args[0]
-        elif call_args:
-            if signature is None:
-                raise ValueError(_NAMED_PARAMETERS_REQUIRED)
-            # Bind only positional values: later pre-hooks can consume extra keywords.
-            bound = signature.bind_partial(*call_args)
-            positional_names = tuple(bound.arguments)
-            for name, value in bound.arguments.items():
-                if signature.parameters[name].kind is inspect.Parameter.VAR_POSITIONAL:
-                    raise ValueError(_NAMED_PARAMETERS_REQUIRED)
-                if name in kwargs:
-                    msg = f"multiple values for argument {name!r}"
-                    raise TypeError(msg)
-                kwargs[name] = value
+        if tool is None:
+            msg = "Java tool hooks must be bound to a tool"
+            raise RuntimeError(msg)
+        bound = tool._bind_arguments(ctx.request.args, ctx.request.kwargs)
         data = adapter.invokeJavaToolHook(
             fn.qualname,
             fn.method_name,
             fn.parameter_types,
-            encode_tool_hook_context(ctx, kwargs),
+            encode_tool_hook_context(ctx, bound.arguments),
         )
-        updated = dict(data["kwargs"])
-        # Supply defaults only for gaps before a later positional-only argument.
-        args = []
-        for param in reversed(positional_only):
-            if param.name in updated:
-                args.append(updated.pop(param.name))
-            elif args:
-                if param.default is param.empty:
-                    msg = f"Missing required positional-only argument: {param.name}"
-                    raise TypeError(msg)
-                args.append(param.default)
-        args.reverse()
-        # Restore the original positional prefix when its arguments are still present.
-        for name in positional_names[len(args) :]:
-            if (
-                name not in updated
-                or signature.parameters[name].kind
-                is not inspect.Parameter.POSITIONAL_OR_KEYWORD
-            ):
-                break
-            args.append(updated.pop(name))
-        if is_mcp_dict:
-            # Keep MCP payload keys separate from the server method's parameters.
-            args.append(updated)
-            updated = {}
-        next_context = decode_tool_hook_context(data, tuple(args), updated)
         if ctx.result is not None:
-            return ctx.with_result(next_context.result)
-        return next_context
+            return ctx.with_result(_decode_java_tool_result(data["result"]))
+        args, kwargs = bound.restore(data["kwargs"])
+        return decode_tool_hook_context(data, args, kwargs)
 
 
 def _context_type(func: Callable) -> type[HookContext]:

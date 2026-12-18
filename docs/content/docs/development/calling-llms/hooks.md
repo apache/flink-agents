@@ -193,3 +193,10 @@ agent.addHooks(ResourceType.TOOL, "search", ToolHookPoint.POST_CALL, List.of("fo
   tool action reports the failure in `ToolResponseEvent`.
 - Each post-hook receives an independent snapshot of the effective request
   and can only replace the result.
+- In Python, calling `tool.call()` directly returns a `ToolResponse` if a
+  pre-hook supplies the result or any post-hook runs. Otherwise, it returns
+  the tool's original value.
+- During recovery, hooks are skipped when the saved result of the entire
+  tool call is reused. Otherwise, hooks may run again. See
+  [Consistency]({{< ref "docs/operations/consistency#recovery-guarantees-and-user-responsibilities" >}})
+  for handling external side effects.

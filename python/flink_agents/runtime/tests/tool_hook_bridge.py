@@ -218,7 +218,10 @@ def call_mcp_with_java_hooks(adapter, class_name: str, positional: bool) -> str:
         remote.assert_awaited_once_with("echo", expected, read_timeout_seconds=ANY)
         if positional:
             post_only = HookedTool(delegate, (), (post,))
-            assert post_only.call({"value": "raw"}).get_text() == "remote-raw-java"
+            raw, ignored = {"value": "raw"}, {"value": "ignored"}
+            for args, kwargs in [((raw,), {}), ((ignored,), raw), ((raw, ignored), {})]:
+                assert post_only.call(*args, **kwargs).get_text() == "remote-raw-java"
+                remote.assert_awaited_with("echo", raw, read_timeout_seconds=ANY)
     return result.get_text()
 
 

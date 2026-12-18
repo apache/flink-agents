@@ -27,11 +27,15 @@ from __future__ import annotations
 
 import logging
 import subprocess
-from typing import Any, List
+from typing import TYPE_CHECKING, Any, List
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 from pydantic import BaseModel, Field
 from typing_extensions import override
 
+from flink_agents.api.tools._argument_binding import _BoundToolArguments
 from flink_agents.api.tools.tool import Tool, ToolMetadata, ToolType
 from flink_agents.plan.tools.bash.bash_validator import (
     is_under_allowed_dirs,
@@ -95,6 +99,12 @@ class BashTool(Tool):
         return ToolType.FUNCTION
 
     @override
+    def _bind_arguments(
+        self, args: tuple, kwargs: Mapping[str, Any]
+    ) -> _BoundToolArguments:
+        return _BoundToolArguments.single("command", args, kwargs)
+
+    @override
     def call(self, *args: Any, **kwargs: Any) -> str:
         """Execute the command after validation.
 
@@ -105,9 +115,8 @@ class BashTool(Tool):
         allowed_script_dirs: List[str] = kwargs.pop("allowed_script_dirs", None) or []
 
         if args:
-            parsed_args = BashArgs(command=args[0], **kwargs)
-        else:
-            parsed_args = BashArgs(**kwargs)
+            kwargs = self._bind_arguments(args, kwargs).arguments
+        parsed_args = BashArgs(**kwargs)
 
         command = parsed_args.command
         timeout = parsed_args.timeout
