@@ -134,7 +134,7 @@ class OpenAIEmbeddingModelSetupTest {
         assertThat(setup.getParameters())
                 .isEqualTo(map("model", MODEL, "encoding_format", "float"));
         EmbeddingCreateParams request = request(setup, Map.of());
-        assertThat(request.model().asString()).isEqualTo(MODEL);
+        assertThat(request.modelOrThrow().asString()).isEqualTo(MODEL);
         assertThat(request.encodingFormat()).contains(EncodingFormat.FLOAT);
         assertThat(request.dimensions()).isEmpty();
         assertThat(request.user()).isEmpty();
@@ -166,7 +166,7 @@ class OpenAIEmbeddingModelSetupTest {
                                 null));
         assertThat(setup.getModel()).isEqualTo("override-model");
         EmbeddingCreateParams request = request(setup, Map.of());
-        assertThat(request.model().asString()).isEqualTo("override-model");
+        assertThat(request.modelOrThrow().asString()).isEqualTo("override-model");
         assertThat(request.encodingFormat()).contains(EncodingFormat.FLOAT);
         assertThat(request.dimensions()).contains(64L);
         assertThat(request.user()).isEmpty();
@@ -197,7 +197,7 @@ class OpenAIEmbeddingModelSetupTest {
                                 "256",
                                 "additional_kwargs",
                                 Map.of("per_call", 2, "user", "u2")));
-        assertThat(request.model().asString()).isEqualTo("per-call-model");
+        assertThat(request.modelOrThrow().asString()).isEqualTo("per-call-model");
         assertThat(request.encodingFormat()).contains(EncodingFormat.BASE64);
         assertThat(request.dimensions()).contains(256L);
         assertThat(request.user()).isEmpty();
@@ -259,7 +259,7 @@ class OpenAIEmbeddingModelSetupTest {
                                 "m1",
                                 "additional_kwargs",
                                 Map.of("model", "m2", "user", "u")));
-        assertThat(request.model().asString()).isEqualTo("m2");
+        assertThat(request.modelOrThrow().asString()).isEqualTo("m2");
         JsonNode body = ObjectMappers.jsonMapper().valueToTree(request._body());
         assertThat(ObjectMappers.jsonMapper().writeValueAsString(request._body()))
                 .containsOnlyOnce("\"model\"");
@@ -277,6 +277,8 @@ class OpenAIEmbeddingModelSetupTest {
                         map("model", MODEL, "additional_kwargs", Map.of("input", "x")),
                         "additional_kwargs: 'input' is set by embed()"),
                 Arguments.of(map("model", MODEL, "user", "u"), "Unknown embedding parameter: user"),
+                // A HashMap admits a null key, which Set.of(...).contains rejects.
+                Arguments.of(map("model", MODEL, null, "x"), "Unknown embedding parameter: null"),
                 Arguments.of(
                         map("model", MODEL, "api_key", "secret-value"),
                         "Unknown embedding parameter: api_key"));
@@ -347,6 +349,8 @@ class OpenAIEmbeddingModelSetupTest {
                         Map.of("input", "x"),
                         "additional_kwargs: 'input' is set by embed()"),
                 Arguments.of("connection", "other", "Unknown embedding parameter: connection"),
+                // The setup passes a null key through for the connection to reject.
+                Arguments.of(null, "x", "Unknown embedding parameter: null"),
                 Arguments.of("api_key", "secret-value", "Unknown embedding parameter: api_key"));
     }
 

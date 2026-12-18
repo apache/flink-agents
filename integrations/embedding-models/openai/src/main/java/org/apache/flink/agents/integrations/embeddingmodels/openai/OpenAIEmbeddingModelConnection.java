@@ -311,7 +311,8 @@ public class OpenAIEmbeddingModelConnection extends BaseEmbeddingModelConnection
 
     static EmbeddingCreateParams buildParams(List<String> texts, Map<String, Object> parameters) {
         for (String key : parameters.keySet()) {
-            if (!REQUEST_KEYS.contains(key)) {
+            // Set.of rejects a null lookup; a null key is unknown too.
+            if (key == null || !REQUEST_KEYS.contains(key)) {
                 // Name only the key; a value may be a credential.
                 throw new IllegalArgumentException("Unknown embedding parameter: " + key);
             }

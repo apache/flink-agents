@@ -70,7 +70,7 @@ class OpenAIEmbeddingModelConnectionTest {
     @DisplayName("Omitted options use the declared defaults")
     void testDefaultsReachClient() throws Exception {
         ClientOptions options = clientOptions(Map.of("api_key", "test-key"));
-        assertThat(options.headers().values("Authorization")).containsExactly("Bearer test-key");
+        assertThat(options.apiKey()).contains("test-key");
         assertThat(options.baseUrl()).isEqualTo("https://api.openai.com/v1");
         assertThat(options.timeout().request()).isEqualTo(Duration.ofSeconds(30));
         assertThat(options.maxRetries()).isEqualTo(3);
