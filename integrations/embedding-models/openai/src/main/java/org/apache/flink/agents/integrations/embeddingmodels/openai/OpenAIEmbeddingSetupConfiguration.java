@@ -25,7 +25,6 @@ import org.apache.flink.agents.api.configuration.NumericRange;
 import org.apache.flink.agents.api.configuration.ResourceOption;
 import org.apache.flink.agents.api.embedding.model.BaseEmbeddingModelSetupConfiguration;
 import org.apache.flink.agents.api.resource.ResourceName;
-import org.apache.flink.agents.api.utils.StringValidationUtils;
 
 import java.util.HashMap;
 import java.util.List;
@@ -35,8 +34,9 @@ import java.util.Set;
 /**
  * Initialization parameters for {@link OpenAIEmbeddingModelSetup}. The {@code connection} option is
  * inherited from {@link BaseEmbeddingModelSetupConfiguration}. Entries of {@code additional_kwargs}
- * named {@code model}, {@code encoding_format}, {@code dimensions}, or {@code user} override the
- * named parameters and are validated like them; an {@code input} entry is rejected.
+ * named {@code model}, {@code encoding_format}, or {@code dimensions} override the named parameters
+ * and are validated like them; an {@code input} entry is rejected. Other entries, such as {@code
+ * user}, are sent as request body properties.
  */
 @Stable(since = ApiVersions.V1_0_0)
 public final class OpenAIEmbeddingSetupConfiguration extends BaseEmbeddingModelSetupConfiguration {
@@ -65,11 +65,6 @@ public final class OpenAIEmbeddingSetupConfiguration extends BaseEmbeddingModelS
                                     + " model default.")
                     .build();
 
-    public static final ResourceOption<String> USER =
-            ResourceOption.builder("user", String.class)
-                    .description("End-user identifier sent to OpenAI; omitted sends none.")
-                    .build();
-
     @SuppressWarnings("unchecked")
     public static final ResourceOption<Map<String, Object>> ADDITIONAL_KWARGS =
             ResourceOption.builder(
@@ -82,14 +77,53 @@ public final class OpenAIEmbeddingSetupConfiguration extends BaseEmbeddingModelS
 
     /** Named request parameters; {@code additional_kwargs} entries override them. */
     static final List<ResourceOption<?>> MODEL_OPTIONS =
-            List.of(MODEL, ENCODING_FORMAT, DIMENSIONS, USER);
+            List.of(MODEL, ENCODING_FORMAT, DIMENSIONS);
 
     private OpenAIEmbeddingSetupConfiguration(Map<String, Object> arguments) {
-        super(validateStrings(mergeModelParameters(arguments)));
+        super(checkModel(mergeModelParameters(arguments)));
         if (get(MODEL).isBlank()) {
             throw new IllegalArgumentException("Embedding model setup model must not be blank.");
         }
-        for (Object key : get(ADDITIONAL_KWARGS).keySet()) {
+        checkAdditionalKwargsKeys(get(ADDITIONAL_KWARGS));
+    }
+
+    static OpenAIEmbeddingSetupConfiguration fromArguments(Map<String, Object> arguments) {
+        return new OpenAIEmbeddingSetupConfiguration(arguments == null ? Map.of() : arguments);
+    }
+
+    /**
+     * Validates per-call overrides by the rules of the setup's parameters, without the setup's own
+     * values. Entries of {@code additional_kwargs} named like a request parameter are lifted out of
+     * it, and values are returned converted, such as a {@code Long} {@code dimensions} to an {@code
+     * Integer}. Undeclared keys are returned unchanged for the connection to reject.
+     */
+    static Map<String, Object> checkOverrides(Map<String, Object> parameters) {
+        if (parameters == null || parameters.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, Object> overrides = new HashMap<>(parameters);
+        String extrasKey = ADDITIONAL_KWARGS.getKey();
+        if (overrides.containsKey(extrasKey)) {
+            Map<String, Object> extras = parse(ADDITIONAL_KWARGS, overrides.get(extrasKey));
+            checkAdditionalKwargsKeys(extras);
+        }
+        overrides = checkModel(mergeModelParameters(overrides));
+        for (ResourceOption<?> option : MODEL_OPTIONS) {
+            String key = option.getKey();
+            if (overrides.containsKey(key)) {
+                overrides.put(key, parse(option, overrides.get(key)));
+            }
+        }
+        Object model = overrides.get(MODEL.getKey());
+        if (model != null && ((String) model).isBlank()) {
+            throw new IllegalArgumentException("Embedding model setup model must not be blank.");
+        }
+        return overrides;
+    }
+
+    /** Rejects {@code additional_kwargs} keys that are not strings or that name the input. */
+    static void checkAdditionalKwargsKeys(Map<?, ?> extras) {
+        for (Object key : extras.keySet()) {
             if (!(key instanceof String)) {
                 throw new IllegalArgumentException("additional_kwargs: expected string keys");
             }
@@ -100,24 +134,9 @@ public final class OpenAIEmbeddingSetupConfiguration extends BaseEmbeddingModelS
         }
     }
 
-    static OpenAIEmbeddingSetupConfiguration fromArguments(Map<String, Object> arguments) {
-        return new OpenAIEmbeddingSetupConfiguration(arguments == null ? Map.of() : arguments);
-    }
-
-    /** Parses the parameters of one request by the same rules as the setup's. */
-    static OpenAIEmbeddingSetupConfiguration forRequest(Map<String, Object> parameters) {
-        if (parameters.containsKey(CONNECTION.getKey())) {
-            throw new IllegalArgumentException("connection: cannot be set for one request");
-        }
-        Map<String, Object> arguments = new HashMap<>(parameters);
-        arguments.put(CONNECTION.getKey(), "request");
-        return new OpenAIEmbeddingSetupConfiguration(arguments);
-    }
-
     /**
      * Returns the request parameters of the setup: {@code model} and {@code encoding_format},
-     * {@code dimensions} and {@code user} when set, and a copy of {@code additional_kwargs} when it
-     * is not empty.
+     * {@code dimensions} when set, and a copy of {@code additional_kwargs} when it is not empty.
      */
     Map<String, Object> modelParameters() {
         Map<String, Object> parameters = new HashMap<>();
@@ -134,17 +153,20 @@ public final class OpenAIEmbeddingSetupConfiguration extends BaseEmbeddingModelS
         return parameters;
     }
 
-    private static Map<String, Object> validateStrings(Map<String, Object> arguments) {
-        // ResourceConfiguration converts values to strings; these must already be strings.
+    private static Map<String, Object> checkModel(Map<String, Object> arguments) {
+        // ResourceConfiguration converts values to strings; the model must already be one.
         Object model = arguments.get(MODEL.getKey());
         if (model != null && !(model instanceof String)) {
             throw new IllegalArgumentException(MODEL.getKey() + ": expected a string");
         }
-        StringValidationUtils.optionalNonBlank(arguments.get(USER.getKey()), USER.getKey());
         return arguments;
     }
 
-    private static Map<String, Object> mergeModelParameters(Map<String, Object> arguments) {
+    /**
+     * Lifts {@code additional_kwargs} entries named like a request parameter out of the map, so
+     * they override that parameter.
+     */
+    static Map<String, Object> mergeModelParameters(Map<String, Object> arguments) {
         Object raw = arguments.get(ADDITIONAL_KWARGS.getKey());
         if (!(raw instanceof Map)) {
             return arguments;

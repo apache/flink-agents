@@ -28,6 +28,7 @@ import com.openai.models.embeddings.Embedding;
 import com.openai.models.embeddings.EmbeddingCreateParams;
 import com.openai.models.embeddings.EmbeddingValue;
 import org.apache.flink.agents.api.chat.messages.DataContentBlock;
+import org.apache.flink.agents.api.configuration.ResourceConfiguration;
 import org.apache.flink.agents.api.embedding.model.BaseEmbeddingModelConnection;
 import org.apache.flink.agents.api.embedding.model.EmbeddingModelUtils;
 import org.apache.flink.agents.api.embedding.model.EmbeddingResult;
@@ -44,6 +45,12 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+
+import static org.apache.flink.agents.integrations.embeddingmodels.openai.OpenAIEmbeddingSetupConfiguration.ADDITIONAL_KWARGS;
+import static org.apache.flink.agents.integrations.embeddingmodels.openai.OpenAIEmbeddingSetupConfiguration.DIMENSIONS;
+import static org.apache.flink.agents.integrations.embeddingmodels.openai.OpenAIEmbeddingSetupConfiguration.ENCODING_FORMAT;
+import static org.apache.flink.agents.integrations.embeddingmodels.openai.OpenAIEmbeddingSetupConfiguration.MODEL;
 
 /**
  * Embedding model connection backed by the OpenAI Embeddings API or an OpenAI-compatible server.
@@ -64,13 +71,24 @@ import java.util.Optional;
  *       milliseconds and rounded up to whole milliseconds; 0 disables timeouts (default: 30 s)
  *   <li><b>max_retries</b> (optional): retries after a failed request attempt, at least 0 (default:
  *       3)
- *   <li><b>organization</b>, <b>project</b> (optional): non-blank OpenAI organization and project
- *       IDs sent with each request; omitted sends none
+ *   <li><b>default_headers</b> (optional): map of extra HTTP headers sent with every request, such
+ *       as {@code OpenAI-Organization} and {@code OpenAI-Project}, or headers an OpenAI-compatible
+ *       gateway needs. Names and values must be strings of printable ASCII characters or tabs, and
+ *       values must not start or end with a space or tab. Values may be credentials and never
+ *       appear in error messages; omitted sends no extra headers
  * </ul>
  *
- * <p>Unknown parameters are rejected.
+ * <p>Unknown parameters are rejected, naming the parameter but not its value.
  */
 public class OpenAIEmbeddingModelConnection extends BaseEmbeddingModelConnection {
+
+    /** Parameters a request accepts. */
+    private static final Set<String> REQUEST_KEYS =
+            Set.of(
+                    MODEL.getKey(),
+                    ENCODING_FORMAT.getKey(),
+                    DIMENSIONS.getKey(),
+                    ADDITIONAL_KWARGS.getKey());
 
     private final OpenAIClient client;
 
@@ -117,13 +135,10 @@ public class OpenAIEmbeddingModelConnection extends BaseEmbeddingModelConnection
                                         .request(timeout)
                                         .build())
                         .maxRetries(config.get(OpenAIEmbeddingConnectionConfiguration.MAX_RETRIES));
-        String organization = config.get(OpenAIEmbeddingConnectionConfiguration.ORGANIZATION);
-        if (organization != null) {
-            builder.organization(organization);
-        }
-        String project = config.get(OpenAIEmbeddingConnectionConfiguration.PROJECT);
-        if (project != null) {
-            builder.project(project);
+        Map<String, String> headers =
+                config.get(OpenAIEmbeddingConnectionConfiguration.DEFAULT_HEADERS);
+        if (headers != null) {
+            headers.forEach(builder::putHeader);
         }
         return builder.build();
     }
@@ -140,25 +155,24 @@ public class OpenAIEmbeddingModelConnection extends BaseEmbeddingModelConnection
     /**
      * {@inheritDoc}
      *
-     * <p>Accepted parameters are those of {@link OpenAIEmbeddingSetupConfiguration}, which the
-     * setup supplies and per-call parameters override key by key:
+     * <p>The setup supplies its parameters and validates per-call overrides before calling this
+     * method. A direct call is checked only as far as building the request needs:
      *
      * <ul>
      *   <li>{@code model}: required non-blank string
-     *   <li>{@code encoding_format}: {@code "float"} or {@code "base64"}; omitted uses {@code
-     *       "float"} and null is rejected; base64 responses are decoded
-     *   <li>{@code dimensions}: integer of at least 1; null or omitted sends none
-     *   <li>{@code user}: non-blank string; null or omitted sends none
+     *   <li>{@code encoding_format}: {@code "float"} or {@code "base64"}; null or omitted uses
+     *       {@code "float"}; base64 responses are decoded
+     *   <li>{@code dimensions}: integer; null or omitted sends none
      *   <li>{@code additional_kwargs}: map with string keys whose entries are sent as extra request
      *       body properties, entries with a null value omitted; entries named {@code model}, {@code
-     *       encoding_format}, {@code dimensions}, or {@code user} override those parameters, and
-     *       {@code input} is rejected. A per-call map replaces the setup's other entries; null is
-     *       rejected.
+     *       encoding_format}, or {@code dimensions} override those parameters, and {@code input} is
+     *       rejected; null or omitted sends none
      * </ul>
      *
-     * <p>Other parameters are rejected; pass provider-specific request fields in {@code
-     * additional_kwargs}. Parameters are validated before any request, also for an empty batch,
-     * which returns no embeddings without a request.
+     * <p>Other parameters are rejected; pass provider-specific request fields such as {@code user}
+     * in {@code additional_kwargs}. Other value rules, such as the range of {@code dimensions}, are
+     * left to OpenAI. Parameters are checked before any request, also for an empty batch, which
+     * returns no embeddings without a request.
      *
      * @throws IllegalArgumentException if a parameter is unknown, missing, or has an invalid value
      */
@@ -296,30 +310,54 @@ public class OpenAIEmbeddingModelConnection extends BaseEmbeddingModelConnection
     }
 
     static EmbeddingCreateParams buildParams(List<String> texts, Map<String, Object> parameters) {
-        OpenAIEmbeddingSetupConfiguration request =
-                OpenAIEmbeddingSetupConfiguration.forRequest(parameters);
+        for (String key : parameters.keySet()) {
+            if (!REQUEST_KEYS.contains(key)) {
+                // Name only the key; a value may be a credential.
+                throw new IllegalArgumentException("Unknown embedding parameter: " + key);
+            }
+        }
+        Object rawExtras = parameters.get(ADDITIONAL_KWARGS.getKey());
+        if (rawExtras != null) {
+            if (!(rawExtras instanceof Map)) {
+                throw new IllegalArgumentException(ADDITIONAL_KWARGS.getKey() + ": expected a map");
+            }
+            OpenAIEmbeddingSetupConfiguration.checkAdditionalKwargsKeys((Map<?, ?>) rawExtras);
+        }
+        Map<String, Object> request =
+                OpenAIEmbeddingSetupConfiguration.mergeModelParameters(parameters);
+
+        Object model = request.get(MODEL.getKey());
+        if (!(model instanceof String) || ((String) model).isBlank()) {
+            throw new IllegalArgumentException(
+                    "OpenAI embedding requires a non-blank 'model' parameter.");
+        }
+        Object rawFormat = request.get(ENCODING_FORMAT.getKey());
+        String encodingFormat =
+                rawFormat == null
+                        ? ENCODING_FORMAT.getDefaultValue()
+                        : ResourceConfiguration.parse(ENCODING_FORMAT, rawFormat);
         EmbeddingCreateParams.Builder builder =
                 EmbeddingCreateParams.builder()
-                        .model(request.get(OpenAIEmbeddingSetupConfiguration.MODEL))
+                        .model((String) model)
                         .inputOfArrayOfStrings(texts)
-                        .encodingFormat(
-                                EmbeddingCreateParams.EncodingFormat.of(
-                                        request.get(
-                                                OpenAIEmbeddingSetupConfiguration
-                                                        .ENCODING_FORMAT)));
-        Integer dimensions = request.get(OpenAIEmbeddingSetupConfiguration.DIMENSIONS);
+                        .encodingFormat(EmbeddingCreateParams.EncodingFormat.of(encodingFormat));
+        Object dimensions = request.get(DIMENSIONS.getKey());
         if (dimensions != null) {
-            builder.dimensions(dimensions);
+            if (!(dimensions instanceof Integer
+                    || dimensions instanceof Long
+                    || dimensions instanceof Short
+                    || dimensions instanceof Byte)) {
+                throw new IllegalArgumentException(DIMENSIONS.getKey() + ": expected an integer");
+            }
+            builder.dimensions(((Number) dimensions).longValue());
         }
-        String user = request.get(OpenAIEmbeddingSetupConfiguration.USER);
-        if (user != null) {
-            builder.user(user);
-        }
-        for (Map.Entry<String, Object> entry :
-                request.get(OpenAIEmbeddingSetupConfiguration.ADDITIONAL_KWARGS).entrySet()) {
-            if (entry.getValue() != null) {
-                builder.putAdditionalBodyProperty(
-                        entry.getKey(), toJsonValue(entry.getKey(), entry.getValue()));
+        Object extras = request.get(ADDITIONAL_KWARGS.getKey());
+        if (extras != null) {
+            for (Map.Entry<?, ?> entry : ((Map<?, ?>) extras).entrySet()) {
+                if (entry.getValue() != null) {
+                    String key = (String) entry.getKey();
+                    builder.putAdditionalBodyProperty(key, toJsonValue(key, entry.getValue()));
+                }
             }
         }
         return builder.build();

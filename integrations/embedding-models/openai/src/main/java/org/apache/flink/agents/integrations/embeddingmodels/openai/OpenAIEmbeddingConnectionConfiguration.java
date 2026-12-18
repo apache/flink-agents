@@ -35,7 +35,9 @@ import java.util.Map;
  *
  * <p>{@code timeout} accepts a {@link Duration}, a duration string such as {@code "30 s"} or {@code
  * "PT30S"}, or an integer number of milliseconds; it must be between 0 and {@code
- * Integer.MAX_VALUE} milliseconds, and 0 disables timeouts.
+ * Integer.MAX_VALUE} milliseconds, and 0 disables timeouts. {@code default_headers} must map string
+ * names to string values made of printable ASCII characters or tabs; values must not start or end
+ * with a space or tab.
  */
 @Stable(since = ApiVersions.V1_0_0)
 public final class OpenAIEmbeddingConnectionConfiguration extends ResourceConfiguration {
@@ -76,14 +78,13 @@ public final class OpenAIEmbeddingConnectionConfiguration extends ResourceConfig
                     .description("Retries the OpenAI SDK makes after a failed request attempt.")
                     .build();
 
-    public static final ResourceOption<String> ORGANIZATION =
-            ResourceOption.builder("organization", String.class)
-                    .description("OpenAI organization ID sent with each request.")
-                    .build();
-
-    public static final ResourceOption<String> PROJECT =
-            ResourceOption.builder("project", String.class)
-                    .description("OpenAI project ID sent with each request.")
+    @SuppressWarnings("unchecked")
+    public static final ResourceOption<Map<String, String>> DEFAULT_HEADERS =
+            ResourceOption.builder(
+                            "default_headers", (Class<Map<String, String>>) (Class<?>) Map.class)
+                    .description(
+                            "Extra HTTP headers for every request, such as OpenAI-Organization"
+                                    + " and OpenAI-Project.")
                     .build();
 
     private OpenAIEmbeddingConnectionConfiguration(Map<String, Object> arguments) {
@@ -94,17 +95,56 @@ public final class OpenAIEmbeddingConnectionConfiguration extends ResourceConfig
                     TIMEOUT.getKey()
                             + ": expected a duration from 0 ms to "
                             + Integer.MAX_VALUE
-                            + " ms, got '"
-                            + timeout
-                            + "'");
+                            + " ms");
         }
+        Map<?, ?> headers = get(DEFAULT_HEADERS);
+        if (headers != null) {
+            headers.forEach(
+                    (name, value) -> {
+                        if (!(name instanceof String) || !(value instanceof String)) {
+                            throw new IllegalArgumentException(
+                                    "default_headers: expected string names and values");
+                        }
+                        String text = (String) value;
+                        if (!text.isEmpty()
+                                && (isSpaceOrTab(text.charAt(0))
+                                        || isSpaceOrTab(text.charAt(text.length() - 1)))) {
+                            throw invalidHeaders();
+                        }
+                        checkHeaderText((String) name);
+                        checkHeaderText(text);
+                    });
+        }
+    }
+
+    // The HTTP client rejects other characters on first use and echoes the header value.
+    private static void checkHeaderText(String text) {
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c != '\t' && (c < ' ' || c > '~')) {
+                throw invalidHeaders();
+            }
+        }
+    }
+
+    // The HTTP clients trim (Java) or reject (Python) such values; reject them in both.
+    private static boolean isSpaceOrTab(char c) {
+        return c == ' ' || c == '\t';
+    }
+
+    private static IllegalArgumentException invalidHeaders() {
+        return new IllegalArgumentException(
+                DEFAULT_HEADERS.getKey()
+                        + ": HTTP header names and values must contain only printable ASCII"
+                        + " characters or tabs, and values must not start or end with a space or"
+                        + " tab.");
     }
 
     static OpenAIEmbeddingConnectionConfiguration fromArguments(Map<String, Object> arguments) {
         if (arguments == null) {
             arguments = Map.of();
         }
-        for (ResourceOption<String> option : List.of(API_KEY, BASE_URL, ORGANIZATION, PROJECT)) {
+        for (ResourceOption<String> option : List.of(API_KEY, BASE_URL)) {
             StringValidationUtils.optionalNonBlank(arguments.get(option.getKey()), option.getKey());
         }
         return new OpenAIEmbeddingConnectionConfiguration(arguments);

@@ -137,6 +137,7 @@ def test_openai_embedding_additional_kwargs_sent_as_extra_body() -> None:
 
 def test_openai_embedding_rejects_non_text_input() -> None:
     connection = OpenAIEmbeddingModelConnection(api_key="fake-key")
+    connection._client = MagicMock()
     with pytest.raises(TypeError, match="got: None"):
         connection.embed(None, model=test_model)
     with pytest.raises(TypeError, match="got: dict"):

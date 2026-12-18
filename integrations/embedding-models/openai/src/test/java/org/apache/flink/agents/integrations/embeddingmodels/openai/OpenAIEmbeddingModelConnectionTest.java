@@ -74,8 +74,8 @@ class OpenAIEmbeddingModelConnectionTest {
         assertThat(options.baseUrl()).isEqualTo("https://api.openai.com/v1");
         assertThat(options.timeout().request()).isEqualTo(Duration.ofSeconds(30));
         assertThat(options.maxRetries()).isEqualTo(3);
-        assertThat(options.organization()).isEmpty();
-        assertThat(options.project()).isEmpty();
+        assertThat(options.headers().values("OpenAI-Organization")).isEmpty();
+        assertThat(options.headers().values("OpenAI-Project")).isEmpty();
     }
 
     @Test
@@ -84,15 +84,28 @@ class OpenAIEmbeddingModelConnectionTest {
         ClientOptions options =
                 clientOptions(
                         Map.of(
-                                "api_key", "test-key",
-                                "base_url", "http://host/v1#f",
-                                "max_retries", 0,
-                                "organization", "org-1",
-                                "project", "proj-1"));
+                                "api_key",
+                                "test-key",
+                                "base_url",
+                                "http://host/v1#f",
+                                "max_retries",
+                                0,
+                                "default_headers",
+                                Map.of(
+                                        "OpenAI-Organization",
+                                        "org-1",
+                                        "X-Space",
+                                        "a b",
+                                        "X-Tab",
+                                        "a\tb",
+                                        "X-Empty",
+                                        "")));
         assertThat(options.baseUrl()).isEqualTo("http://host/v1#f");
         assertThat(options.maxRetries()).isZero();
-        assertThat(options.organization()).contains("org-1");
-        assertThat(options.project()).contains("proj-1");
+        assertThat(options.headers().values("OpenAI-Organization")).containsExactly("org-1");
+        assertThat(options.headers().values("X-Space")).containsExactly("a b");
+        assertThat(options.headers().values("X-Tab")).containsExactly("a\tb");
+        assertThat(options.headers().values("X-Empty")).containsExactly("");
     }
 
     static Stream<Arguments> validTimeouts() {
@@ -117,6 +130,8 @@ class OpenAIEmbeddingModelConnectionTest {
 
     static Stream<Arguments> invalidParameters() {
         String nonBlank = "' must be a non-blank string";
+        String stringHeaders = "default_headers: expected string names and values";
+        String asciiHeaders = "default_headers: HTTP header names and values must contain only";
         return Stream.of(
                 Arguments.of("api_key", null, "api_key: required option is missing"),
                 Arguments.of("api_key", " ", "'api_key" + nonBlank),
@@ -124,14 +139,19 @@ class OpenAIEmbeddingModelConnectionTest {
                 Arguments.of("base_url", null, "base_url: explicit null"),
                 Arguments.of("base_url", " ", "'base_url" + nonBlank),
                 Arguments.of("base_url", 8080, "'base_url" + nonBlank),
-                Arguments.of("organization", " ", "'organization" + nonBlank),
-                Arguments.of("project", 5, "'project" + nonBlank),
+                Arguments.of("default_headers", "x", "default_headers: "),
+                Arguments.of("default_headers", Map.of("X-Key", 5), stringHeaders),
+                Arguments.of("default_headers", Map.of(5, "x"), stringHeaders),
+                Arguments.of("default_headers", Map.of("X-Key", SECRET + "\n"), asciiHeaders),
+                Arguments.of("default_headers", Map.of("X-Key", " " + SECRET), asciiHeaders),
+                Arguments.of("default_headers", Map.of("X-Key", SECRET + "\t"), asciiHeaders),
+                Arguments.of("default_headers", Map.of("X-Key", SECRET + " "), asciiHeaders),
+                Arguments.of(
+                        "default_headers", Map.of("X-Key", "caf\u00e9-" + SECRET), asciiHeaders),
+                Arguments.of("organization", "org-1", "Unknown resource parameter: organization"),
+                Arguments.of("project", "proj-1", "Unknown resource parameter: project"),
                 Arguments.of("timeout", null, "timeout: explicit null"),
                 Arguments.of("timeout", -1, "timeout: "),
-                Arguments.of(
-                        "timeout",
-                        Duration.ofMillis(Integer.MAX_VALUE).plusNanos(1_000),
-                        "timeout: expected a duration from 0 ms to 2147483647 ms"),
                 Arguments.of("timeout", "soon", "timeout: "),
                 Arguments.of("max_retries", null, "max_retries: explicit null"),
                 Arguments.of("max_retries", -1, "max_retries: value is below"),
@@ -151,5 +171,21 @@ class OpenAIEmbeddingModelConnectionTest {
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining(message)
                 .hasMessageNotContaining(SECRET);
+    }
+
+    @Test
+    @DisplayName("An oversized timeout is rejected without showing the value")
+    void testOversizedTimeoutRejectedWithoutValue() {
+        assertThatThrownBy(
+                        () ->
+                                connection(
+                                        Map.of(
+                                                "api_key",
+                                                "test-key",
+                                                "timeout",
+                                                Duration.ofMillis(Integer.MAX_VALUE)
+                                                        .plusNanos(1_000))))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("timeout: expected a duration from 0 ms to 2147483647 ms");
     }
 }

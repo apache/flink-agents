@@ -17,13 +17,14 @@
 ################################################################################
 import array
 import base64
+import re
 import sys
 from collections.abc import Mapping
 from typing import Any, ClassVar, Dict, Sequence, cast
 
 from openai import NOT_GIVEN, OpenAI
-from pydantic import Field, PrivateAttr
-from typing_extensions import Self, override
+from pydantic import Field, PrivateAttr, ValidationError
+from typing_extensions import override
 
 from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.configuration import AllowedValues, NumericRange
@@ -50,6 +51,49 @@ MAX_TIMEOUT_SECONDS = 2_147_483.647
 # Integer options share the range of the Java int options.
 MAX_INT = 2_147_483_647
 _UNSET = object()
+# Header text the HTTP clients would reject when sending, echoing the value.
+_INVALID_HEADER_CHARACTER = re.compile(r"[^\t\x20-\x7e]")
+_HEADER_RULE = (
+    "default_headers: HTTP header names and values must contain only printable"
+    " ASCII characters or tabs, and values must not start or end with a space or"
+    " tab."
+)
+
+
+# Messages of the shared ResourceConfiguration parsers that never contain the value.
+_VALUE_FREE_PARSER_MESSAGES = frozenset(
+    {
+        "Expected an integer or a decimal integer string",
+        "Expected true or false",
+        "Expected a number",
+    }
+)
+
+
+def _without_values(exc: ValidationError) -> ValidationError:
+    """Describe the first error by parameter and rule only; a value may be a secret."""
+    error = exc.errors(include_input=False, include_url=False)[0]
+    text = str(error.get("ctx", {}).get("error", error["msg"]))
+    if error["loc"]:
+        key = str(error["loc"][0])
+        if error["type"] == "extra_forbidden":
+            text = f"Unknown resource parameter: {key}"
+        elif error["type"] == "missing":
+            text = f"{key}: required option is missing"
+        elif error["type"] != "value_error":
+            # Pydantic's own type messages name the expected type, not the input.
+            text = f"{key}: {error['msg']}"
+        elif text in _VALUE_FREE_PARSER_MESSAGES:
+            text = f"{key}: {text}"
+        elif not text.startswith(f"{key}:"):
+            # Other messages, such as int()'s, may quote the value.
+            text = f"{key}: invalid value"
+    # A model-level error (empty loc) carries a message that names no value.
+    return ValidationError.from_exception_data(
+        exc.title,
+        [{"type": "value_error", "loc": (), "input": None, "ctx": {"error": text}}],
+        hide_input=True,
+    )
 
 
 def _check_strings(arguments: Mapping[str, Any], *options: ResourceOption) -> None:
@@ -106,15 +150,13 @@ class OpenAIEmbeddingConnectionConfiguration(ResourceConfiguration):
         constraint=NumericRange.closed(0, MAX_INT),
         description="Retries the OpenAI SDK makes after a failed request attempt.",
     )
-    ORGANIZATION: ClassVar[ResourceOption[str]] = ResourceOption(
-        "organization",
-        str,
-        description="OpenAI organization ID sent with each request.",
-    )
-    PROJECT: ClassVar[ResourceOption[str]] = ResourceOption(
-        "project",
-        str,
-        description="OpenAI project ID sent with each request.",
+    DEFAULT_HEADERS: ClassVar[ResourceOption[dict]] = ResourceOption(
+        "default_headers",
+        dict,
+        description=(
+            "Extra HTTP headers for every request, such as OpenAI-Organization"
+            " and OpenAI-Project."
+        ),
     )
 
     def __init__(self, arguments: Mapping[str, Any]) -> None:
@@ -123,10 +165,22 @@ class OpenAIEmbeddingConnectionConfiguration(ResourceConfiguration):
         Raises:
             ValueError: If a parameter is unknown, missing, or has an invalid value.
         """
-        _check_strings(
-            arguments, self.API_KEY, self.BASE_URL, self.ORGANIZATION, self.PROJECT
-        )
-        super().__init__(arguments)
+        _check_strings(arguments, self.API_KEY, self.BASE_URL)
+        try:
+            super().__init__(arguments)
+        except ValidationError as exc:
+            raise _without_values(exc) from None
+        headers = self.get(self.DEFAULT_HEADERS)
+        if headers is None:
+            return
+        texts = [text for item in headers.items() for text in item]
+        if any(not isinstance(text, str) for text in texts):
+            msg = "default_headers: expected string names and values"
+            raise ValueError(msg)
+        if any(_INVALID_HEADER_CHARACTER.search(text) for text in texts) or any(
+            value != value.strip(" \t") for value in headers.values()
+        ):
+            raise ValueError(_HEADER_RULE)
 
 
 @stable(since=V1_0_0)
@@ -135,8 +189,9 @@ class OpenAIEmbeddingSetupConfiguration(BaseEmbeddingModelSetupConfiguration):
 
     The ``connection`` option is inherited from
     ``BaseEmbeddingModelSetupConfiguration``. Entries of ``additional_kwargs``
-    named ``model``, ``encoding_format``, ``dimensions``, or ``user`` override the
+    named ``model``, ``encoding_format``, or ``dimensions`` override the
     named parameters and are validated like them; an ``input`` entry is rejected.
+    Other entries, such as ``user``, are sent as request body properties.
     """
 
     RESOURCE_NAME: ClassVar[str] = ResourceName.EmbeddingModel.OPENAI_SETUP
@@ -166,11 +221,6 @@ class OpenAIEmbeddingSetupConfiguration(BaseEmbeddingModelSetupConfiguration):
             " model default."
         ),
     )
-    USER: ClassVar[ResourceOption[str]] = ResourceOption(
-        "user",
-        str,
-        description="End-user identifier sent to OpenAI; omitted sends none.",
-    )
     ADDITIONAL_KWARGS: ClassVar[ResourceOption[dict]] = ResourceOption(
         "additional_kwargs",
         dict,
@@ -182,7 +232,11 @@ class OpenAIEmbeddingSetupConfiguration(BaseEmbeddingModelSetupConfiguration):
     )
 
     # Named request parameters; additional_kwargs entries override them.
-    _MODEL_KEYS = ("model", "encoding_format", "dimensions", "user")
+    _MODEL_OPTIONS: ClassVar[tuple[ResourceOption, ...]] = (
+        MODEL,
+        ENCODING_FORMAT,
+        DIMENSIONS,
+    )
 
     def __init__(self, arguments: Mapping[str, Any]) -> None:
         """Validate the effective parameters after applying OpenAI overrides.
@@ -195,12 +249,54 @@ class OpenAIEmbeddingSetupConfiguration(BaseEmbeddingModelSetupConfiguration):
         if model is not None and not isinstance(model, str):
             msg = f"{self.MODEL.get_key()}: expected a string"
             raise ValueError(msg)
-        _check_strings(merged, self.USER)
-        super().__init__(merged)
+        try:
+            super().__init__(merged)
+        except ValidationError as exc:
+            raise _without_values(exc) from None
         if not self.get(self.MODEL).strip():
             msg = "Embedding model setup model must not be blank."
             raise ValueError(msg)
-        extras = self.get(self.ADDITIONAL_KWARGS)
+        self._check_additional_kwargs_keys(self.get(self.ADDITIONAL_KWARGS))
+
+    @classmethod
+    def _check_overrides(cls, parameters: Mapping[str, Any]) -> dict[str, Any]:
+        """Validate per-call overrides by the rules of the setup's parameters.
+
+        Entries of ``additional_kwargs`` named like a request parameter are lifted
+        out of it. Values must already have the declared type. Undeclared keys are
+        returned unchanged for the connection to reject.
+        """
+        overrides = dict(parameters)
+        extras_key = cls.ADDITIONAL_KWARGS.get_key()
+        if extras_key in overrides:
+            extras = overrides[extras_key]
+            if extras is None:
+                msg = f"{extras_key}: explicit null is not allowed"
+                raise ValueError(msg)
+            if not isinstance(extras, Mapping):
+                msg = f"{extras_key}: expected a mapping"
+                raise ValueError(msg)
+            cls._check_additional_kwargs_keys(extras)
+            overrides[extras_key] = dict(extras)
+        overrides = dict(cls._merge_model_parameters(overrides))
+        for option in cls._MODEL_OPTIONS:
+            if option.get_key() in overrides:
+                cls._check_override(option, overrides[option.get_key()])
+        model = overrides.get(cls.MODEL.get_key())
+        if model is not None and not model.strip():
+            msg = "Embedding model setup model must not be blank."
+            raise ValueError(msg)
+        return overrides
+
+    @staticmethod
+    def _check_override(option: ResourceOption, value: Any) -> None:
+        if value is None and option.get_default_value() is not None:
+            msg = f"{option.get_key()}: explicit null is not allowed"
+            raise ValueError(msg)
+        option.validate(value)
+
+    @staticmethod
+    def _check_additional_kwargs_keys(extras: Mapping[Any, Any]) -> None:
         if any(not isinstance(key, str) for key in extras):
             msg = "additional_kwargs: expected string keys"
             raise ValueError(msg)
@@ -209,23 +305,14 @@ class OpenAIEmbeddingSetupConfiguration(BaseEmbeddingModelSetupConfiguration):
             raise ValueError(msg)
 
     @classmethod
-    def _for_request(cls, parameters: Mapping[str, Any]) -> Self:
-        """Parse the parameters of one request by the same rules as the setup's."""
-        unknown = parameters.keys() - {*cls._MODEL_KEYS, "additional_kwargs"}
-        if unknown:
-            # Name only the keys; a value may be a credential.
-            msg = f"Unknown embedding parameters: {sorted(unknown)}"
-            raise ValueError(msg)
-        return cls({**parameters, cls.CONNECTION.get_key(): "request"})
-
-    @classmethod
     def _merge_model_parameters(cls, arguments: Mapping[str, Any]) -> Mapping[str, Any]:
         raw = arguments.get(cls.ADDITIONAL_KWARGS.get_key())
         if not isinstance(raw, Mapping):
             return arguments
         extras = dict(raw)
         merged = dict(arguments)
-        for key in cls._MODEL_KEYS:
+        for option in cls._MODEL_OPTIONS:
+            key = option.get_key()
             if key in extras:
                 merged[key] = extras.pop(key)
         merged[cls.ADDITIONAL_KWARGS.get_key()] = extras
@@ -321,7 +408,11 @@ class OpenAIEmbeddingModelConnection(BaseEmbeddingModelConnection):
     Visit https://platform.openai.com/ to get your API key.
 
     Parameters are declared in ``OpenAIEmbeddingConnectionConfiguration``.
-    Unknown parameters are rejected.
+    Unknown parameters are rejected; error messages name the parameter, not its
+    value.
+
+    The framework opens declared connections. When using the connection directly,
+    call ``open()`` before ``embed()`` and ``close()`` when done.
 
     Attributes:
     ----------
@@ -339,12 +430,14 @@ class OpenAIEmbeddingModelConnection(BaseEmbeddingModelConnection):
         disables timeouts (default: 30).
     max_retries : int
         Retries after a failed request attempt, from 0 to 2147483647 (default: 3).
-    organization : Optional[str]
-        Non-blank OpenAI organization ID sent with each request. When omitted, the
-        OpenAI SDK reads ``OPENAI_ORG_ID`` from the environment.
-    project : Optional[str]
-        Non-blank OpenAI project ID sent with each request. When omitted, the
-        OpenAI SDK reads ``OPENAI_PROJECT_ID`` from the environment.
+    default_headers : Optional[Dict[str, str]]
+        Extra HTTP headers sent with every request, such as ``OpenAI-Organization``
+        and ``OpenAI-Project``, or headers an OpenAI-compatible gateway needs.
+        Names and values must be strings of printable ASCII characters or tabs,
+        and values must not start or end with a space or tab. Values may be
+        credentials and never appear in error messages. When it does
+        not set ``OpenAI-Organization`` or ``OpenAI-Project``, the OpenAI Python
+        SDK may send them from ``OPENAI_ORG_ID`` and ``OPENAI_PROJECT_ID``.
     """
 
     api_key: str = Field(
@@ -365,15 +458,12 @@ class OpenAIEmbeddingModelConnection(BaseEmbeddingModelConnection):
             OpenAIEmbeddingConnectionConfiguration.MAX_RETRIES.get_description()
         ),
     )
-    organization: str | None = Field(
+    default_headers: Dict[str, str] | None = Field(
         default=None,
+        repr=False,
         description=(
-            OpenAIEmbeddingConnectionConfiguration.ORGANIZATION.get_description()
+            OpenAIEmbeddingConnectionConfiguration.DEFAULT_HEADERS.get_description()
         ),
-    )
-    project: str | None = Field(
-        default=None,
-        description=OpenAIEmbeddingConnectionConfiguration.PROJECT.get_description(),
     )
 
     def __init__(
@@ -382,8 +472,7 @@ class OpenAIEmbeddingModelConnection(BaseEmbeddingModelConnection):
         base_url: str = DEFAULT_BASE_URL,
         timeout: float = DEFAULT_TIMEOUT,
         max_retries: int = DEFAULT_MAX_RETRIES,
-        organization: str | None = None,
-        project: str | None = None,
+        default_headers: Dict[str, str] | None = None,
         **kwargs: Any,
     ) -> None:
         """Create a connection from its declared initialization parameters.
@@ -400,8 +489,7 @@ class OpenAIEmbeddingModelConnection(BaseEmbeddingModelConnection):
                 options.BASE_URL.get_key(): base_url,
                 options.TIMEOUT.get_key(): timeout,
                 options.MAX_RETRIES.get_key(): max_retries,
-                options.ORGANIZATION.get_key(): organization,
-                options.PROJECT.get_key(): project,
+                options.DEFAULT_HEADERS.get_key(): default_headers,
                 **kwargs,
             }
         )
@@ -410,8 +498,7 @@ class OpenAIEmbeddingModelConnection(BaseEmbeddingModelConnection):
             base_url=config.get(options.BASE_URL),
             timeout=config.get(options.TIMEOUT),
             max_retries=config.get(options.MAX_RETRIES),
-            organization=config.get(options.ORGANIZATION),
-            project=config.get(options.PROJECT),
+            default_headers=config.get(options.DEFAULT_HEADERS),
             resource_context=resource_context,
         )
 
@@ -426,9 +513,7 @@ class OpenAIEmbeddingModelConnection(BaseEmbeddingModelConnection):
             api_key=self.api_key,
             base_url=self.base_url,
             timeout=None if self.timeout == 0 else self.timeout,
-            # When unset, the SDK may read OPENAI_ORG_ID / OPENAI_PROJECT_ID.
-            organization=self.organization,
-            project=self.project,
+            default_headers=self.default_headers,
             max_retries=self.max_retries,
         )
 
@@ -437,38 +522,70 @@ class OpenAIEmbeddingModelConnection(BaseEmbeddingModelConnection):
     ) -> EmbeddingResult[list[float] | list[list[float]]]:
         """Generate embeddings and return OpenAI token usage when available.
 
-        Accepted keyword arguments are those of ``OpenAIEmbeddingSetupConfiguration``,
-        which the setup supplies and per-call arguments override key by key:
+        The setup supplies its parameters and validates per-call overrides before
+        calling this method. A direct call is checked only as far as building the
+        request needs:
 
         - ``model``: required non-blank string.
-        - ``encoding_format``: ``"float"`` or ``"base64"``; omitted uses ``"float"``
-          and ``None`` is rejected; base64 responses are decoded.
-        - ``dimensions``: integer from 1 to 2147483647; ``None`` or omitted sends
-          none.
-        - ``user``: non-blank string; ``None`` or omitted sends none.
+        - ``encoding_format``: ``"float"`` or ``"base64"``; ``None`` or omitted uses
+          ``"float"``; base64 responses are decoded.
+        - ``dimensions``: integer; ``None`` or omitted sends none.
         - ``additional_kwargs``: mapping with string keys whose entries are sent as
           extra request body properties, entries with a ``None`` value omitted.
-          Entries named ``model``, ``encoding_format``, ``dimensions``, or ``user``
-          override those arguments, and ``input`` is rejected. A per-call mapping
-          replaces the setup's other entries; ``None`` is rejected.
+          Entries named ``model``, ``encoding_format``, or ``dimensions`` override
+          those arguments, and ``input`` is rejected; ``None`` or omitted sends
+          none.
 
         Other keyword arguments are rejected; pass provider-specific request fields
-        in ``additional_kwargs``. Arguments are validated before any request, also
-        for an empty batch, which returns no embeddings without a request. Vectors
-        are returned in input order.
+        such as ``user`` in ``additional_kwargs``. Other value rules, such as the
+        range of ``dimensions``, are left to OpenAI. Arguments are checked before
+        any request, also for an empty batch, which returns no embeddings without a
+        request. Vectors are returned in input order.
 
         Raises:
+            RuntimeError: If the connection is not open.
             ValueError: If a keyword argument is unknown, missing, or has an invalid
                 value, or ``content`` contains media.
             TypeError: If ``content`` is neither text nor media.
         """
+        # Read the client once, so a concurrent close() cannot remove it mid-call.
+        client = getattr(self, "_client", None)
+        if client is None:
+            msg = (
+                "OpenAIEmbeddingModelConnection is not open."
+                " Call open() before embed()."
+            )
+            raise RuntimeError(msg)
         text = _text_embedding_input(content, "OpenAI")
         options = OpenAIEmbeddingSetupConfiguration
-        config = options._for_request(kwargs)
-        encoding_format = config.get(options.ENCODING_FORMAT)
-        dimensions = config.get(options.DIMENSIONS)
-        user = config.get(options.USER)
-        extras = config.get(options.ADDITIONAL_KWARGS)
+        extras_key = options.ADDITIONAL_KWARGS.get_key()
+        named = {option.get_key() for option in options._MODEL_OPTIONS}
+        unknown = kwargs.keys() - {*named, extras_key}
+        if unknown:
+            # Name only the keys; a value may be a credential.
+            msg = f"Unknown embedding parameters: {sorted(unknown)}"
+            raise ValueError(msg)
+        if kwargs.get(extras_key) is not None:
+            if not isinstance(kwargs[extras_key], Mapping):
+                msg = f"{extras_key}: expected a mapping"
+                raise ValueError(msg)
+            options._check_additional_kwargs_keys(kwargs[extras_key])
+        request = options._merge_model_parameters(kwargs)
+        model = request.get(options.MODEL.get_key())
+        if not isinstance(model, str) or not model.strip():
+            msg = "OpenAI embedding requires a non-blank 'model' parameter."
+            raise ValueError(msg)
+        encoding_format = request.get(options.ENCODING_FORMAT.get_key())
+        if encoding_format is None:
+            encoding_format = DEFAULT_ENCODING_FORMAT
+        options.ENCODING_FORMAT.validate(encoding_format)
+        dimensions = request.get(options.DIMENSIONS.get_key())
+        if dimensions is not None and (
+            not isinstance(dimensions, int) or isinstance(dimensions, bool)
+        ):
+            msg = "dimensions: expected an integer"
+            raise ValueError(msg)
+        extras = request.get(extras_key) or {}
         extra_body = {k: v for k, v in extras.items() if v is not None}
 
         if text is None:
@@ -489,12 +606,11 @@ class OpenAIEmbeddingModelConnection(BaseEmbeddingModelConnection):
         # Create the embedding request
         # The resolved format is always sent, as the Java connection does; a "base64"
         # response is decoded below.
-        response = self._client.embeddings.create(
-            model=config.get(options.MODEL),
+        response = client.embeddings.create(
+            model=model,
             input=text,
             encoding_format=encoding_format,
             dimensions=dimensions if dimensions is not None else NOT_GIVEN,
-            user=user if user is not None else NOT_GIVEN,
             extra_body=extra_body or None,
         )
 
@@ -541,10 +657,12 @@ class OpenAIEmbeddingModelSetup(BaseEmbeddingModelSetup):
     """Embedding model setup for the OpenAI Embeddings API or a compatible server.
 
     Parameters are declared in ``OpenAIEmbeddingSetupConfiguration``.
-    Unknown parameters are rejected. Per-call keyword arguments override these
-    key by key, so a per-call ``additional_kwargs`` mapping replaces the setup's
-    mapping, except that entries which set a named parameter stay in effect until
-    that parameter is overridden.
+    Unknown parameters are rejected; error messages name the parameter, not its
+    value. Per-call keyword arguments override these key by key and are validated
+    by the same rules before any request, but must already have the declared type.
+    A per-call ``additional_kwargs`` mapping replaces the setup's mapping, except
+    that entries which set a named parameter stay in effect until that parameter
+    is overridden.
 
     Attributes:
     ----------
@@ -560,13 +678,11 @@ class OpenAIEmbeddingModelSetup(BaseEmbeddingModelSetup):
         Number of dimensions of the output embeddings, from 1 to 2147483647. Only
         text-embedding-3 and later models support it; omitted uses the model
         default.
-    user : Optional[str]
-        Non-blank end-user identifier sent to OpenAI; omitted sends none.
     additional_kwargs : Dict[str, Any]
         Mapping with string keys whose entries are sent as extra request body
-        properties, entries with a ``None`` value omitted. Entries named model,
-        encoding_format, dimensions, or user override the named parameters, and
-        ``input`` is rejected (default: empty).
+        properties, such as ``user``, entries with a ``None`` value omitted. Entries
+        named model, encoding_format, or dimensions override the named parameters,
+        and ``input`` is rejected (default: empty).
     """
 
     _setup_configuration: ClassVar[type[OpenAIEmbeddingSetupConfiguration]] = (
@@ -584,10 +700,6 @@ class OpenAIEmbeddingModelSetup(BaseEmbeddingModelSetup):
         default=None,
         description=OpenAIEmbeddingSetupConfiguration.DIMENSIONS.get_description(),
     )
-    user: str | None = Field(
-        default=None,
-        description=OpenAIEmbeddingSetupConfiguration.USER.get_description(),
-    )
     additional_kwargs: Dict[str, Any] = Field(
         default_factory=OpenAIEmbeddingSetupConfiguration.ADDITIONAL_KWARGS.get_default_value,
         description=OpenAIEmbeddingSetupConfiguration.ADDITIONAL_KWARGS.get_description(),
@@ -600,7 +712,6 @@ class OpenAIEmbeddingModelSetup(BaseEmbeddingModelSetup):
         model: str | None = None,
         encoding_format: str = DEFAULT_ENCODING_FORMAT,
         dimensions: int | None = None,
-        user: str | None = None,
         additional_kwargs: Dict[str, Any] | object = _UNSET,
         **kwargs: Any,
     ) -> None:
@@ -617,24 +728,43 @@ class OpenAIEmbeddingModelSetup(BaseEmbeddingModelSetup):
         """
         if additional_kwargs is not _UNSET:
             kwargs["additional_kwargs"] = additional_kwargs
-        super().__init__(
-            connection=connection,
-            model=model,
-            encoding_format=encoding_format,
-            dimensions=dimensions,
-            user=user,
-            **kwargs,
-        )
+        try:
+            super().__init__(
+                connection=connection,
+                model=model,
+                encoding_format=encoding_format,
+                dimensions=dimensions,
+                **kwargs,
+            )
+        except ValidationError as exc:
+            # Pydantic attaches all arguments to errors raised while parsing them.
+            raise _without_values(exc) from None
+
+    @override
+    def embed(
+        self, content: EmbeddingContent, **kwargs: Any
+    ) -> EmbeddingResult[list[float] | list[list[float]]]:
+        """Generate a vector per input using this setup.
+
+        Per-call keyword arguments are validated by the rules of this setup's
+        parameters before any request, also for an empty batch.
+
+        Raises:
+            ValueError: If a keyword argument has an invalid value.
+        """
+        overrides = OpenAIEmbeddingSetupConfiguration._check_overrides(kwargs)
+        return super().embed(content, **overrides)
 
     @property
     def model_kwargs(self) -> Dict[str, Any]:
         """Return the OpenAI request parameters of this setup.
 
-        ``model`` and ``encoding_format``, ``dimensions`` and ``user`` when set, and
-        a copy of ``additional_kwargs`` when it is not empty.
+        ``model`` and ``encoding_format``, ``dimensions`` when set, and a copy of
+        ``additional_kwargs`` when it is not empty.
         """
         parameters: Dict[str, Any] = {}
-        for key in OpenAIEmbeddingSetupConfiguration._MODEL_KEYS:
+        for option in OpenAIEmbeddingSetupConfiguration._MODEL_OPTIONS:
+            key = option.get_key()
             value = getattr(self, key)
             if value is not None:
                 parameters[key] = value
