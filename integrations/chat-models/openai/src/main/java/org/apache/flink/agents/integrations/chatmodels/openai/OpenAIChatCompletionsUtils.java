@@ -409,11 +409,13 @@ final class OpenAIChatCompletionsUtils {
                 throw new IllegalArgumentException("Unsupported OpenAI tool call type");
             }
             ChatCompletionMessageFunctionToolCall functionCall = call.asFunction();
+            ChatCompletionMessageFunctionToolCall.Function function =
+                    functionCall.functionOrThrow();
             blocks.add(
                     new ToolCallBlock(
-                            functionCall.id(),
-                            functionCall.function().name(),
-                            parseArguments(functionCall.function().arguments())));
+                            functionCall.idOrThrow(),
+                            function.nameOrThrow(),
+                            parseArguments(function.argumentsOrThrow())));
         }
         Map<String, Object> metadata = new LinkedHashMap<>();
         message.refusal().ifPresent(refusal -> metadata.put("refusal", refusal));
