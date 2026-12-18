@@ -620,7 +620,10 @@ can also trigger escalation. Invalid schema configuration still fails the reques
 | A verifier exhausts its retries, or a custom signal throws | Fail the request. |
 | The upgraded model fails | Apply [fallback](#default-model-and-fallback) during the initial call if enabled, skipping candidates whose answers failed a quality check. During the tool-call loop, or with no candidate left, fail the request. |
 
-Escalation skips models already tried in the same request, including earlier tool-call rounds. For example, if `medium` exhausts its retries and fallback reaches `small`, a rejected answer from `small` escalates directly to `big`. This counts as one upgrade. If `big` has also failed, the router skips the verifier and keeps the answer from `small` if it passes schema validation.
+Escalation skips models already tried in the same request, including earlier tool-call rounds. Consider three tiers, `small`, `medium`, and `big`, with fallback enabled and `medium` selected first.
+
+- If `medium` fails and fallback reaches `small`, a rejected answer from `small` escalates directly to `big`. This counts as one upgrade. If `big` then fails, the request fails because the router has already discarded the answer from `small` and no candidates remain.
+- If both `medium` and `big` fail before fallback reaches `small`, no upgrade is available. The router skips the verifier and keeps the answer from `small` if it passes schema validation.
 
 ## Observability
 
