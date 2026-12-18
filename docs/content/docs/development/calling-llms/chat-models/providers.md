@@ -971,7 +971,9 @@ public class MyAgent extends Agent {
 
 **Multimodal input.** The `ImageBlock`s of a user message are sent as the message's `images`, in block order, next to its text; Ollama's API does not interleave images with text. The images must be Base64 data, and the model must support vision. Images given by URL, other media, and media in system, assistant or tool messages raise `UnsupportedContentBlockException` (Java) or `UnsupportedContentBlockError` (Python) before the request is sent.
 
-**Nullable tool parameters (Java).** Ollama4j takes a single type name per tool parameter, so a parameter declared with `@ToolParam(nullable = true)`, whose schema type is `[<type>, "null"]`, is sent to the model with its non-null type only. The model is not told that it may pass `null`, although the framework still accepts `null` for that parameter when it validates the tool call arguments.
+**Nullable tool parameters (Java).** Ollama4j takes a single type name per tool parameter, so a parameter declared with `@ToolParam(nullable = true)`, whose schema type is `[<type>, "null"]`, is sent to the model with its non-null type only. The `null` in its `enum`, if it has one, is left out as well. The model is not told that it may pass `null`, although the framework still accepts `null` for that parameter when it validates the tool call arguments.
+
+**Tool parameter schemas (Java).** Ollama4j describes a tool parameter by a type name, a description and string `enum` values. The Java connection sends these and leaves out the other schema keywords. In particular, the element schema (`items`) of an array parameter is not sent, and neither is an `enum` that has a value which is neither a string nor `null`.
 
 #### Available Models
 
