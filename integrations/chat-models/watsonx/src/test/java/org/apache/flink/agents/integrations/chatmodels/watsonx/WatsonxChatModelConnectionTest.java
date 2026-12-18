@@ -499,22 +499,10 @@ class WatsonxChatModelConnectionTest {
         assertThat(payload.has("extract_reasoning")).isFalse();
         assertThat(payload.has("tools")).isFalse();
 
-        for (String requestOwnedField :
-                List.of(
-                        "model_id",
-                        "messages",
-                        "tools",
-                        "project_id",
-                        "space_id",
-                        "output_schema",
-                        "additional_kwargs")) {
-            assertThatThrownBy(
-                            () ->
-                                    payloadFor(
-                                            Map.of("model", MODEL, requestOwnedField, "override"),
-                                            null))
+        for (String key : List.of("model_id", "project_id", "space_id")) {
+            assertThatThrownBy(() -> payloadFor(Map.of("model", MODEL, key, "override"), null))
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessageContaining(requestOwnedField);
+                    .hasMessageContaining(key);
         }
     }
 
@@ -779,10 +767,13 @@ class WatsonxChatModelConnectionTest {
             setup.open();
             List<ChatMessage> messages = List.of(new ChatMessage(MessageRole.USER, "Hello!"));
             Map<String, Object> overrides = new HashMap<>();
+            overrides.put("model", 42);
             overrides.put("max_completion_tokens", "25");
             overrides.put("temperature", "0");
             overrides.put("metadata", Map.of("call", 2));
             setup.chat(messages, Map.of(), overrides);
+            overrides.remove("model");
+            overrides.put("max_tokens", 10);
             overrides.put("temperature", null);
             overrides.put("max_completion_tokens", null);
             setup.chat(messages, List.of(), overrides, null);
@@ -790,6 +781,7 @@ class WatsonxChatModelConnectionTest {
 
             JsonNode first = requests.get(0);
             assertThat(first.path("project_id").asText()).isEqualTo("explicit");
+            assertThat(first.path("model_id").textValue()).isEqualTo("42");
             assertThat(first.path("max_completion_tokens").isInt()).isTrue();
             assertThat(first.path("max_completion_tokens").intValue()).isEqualTo(25);
             assertThat(first.path("temperature").isNumber()).isTrue();
@@ -799,6 +791,7 @@ class WatsonxChatModelConnectionTest {
 
             JsonNode cleared = requests.get(1);
             assertThat(cleared.has("max_completion_tokens")).isFalse();
+            assertThat(cleared.path("max_tokens").intValue()).isEqualTo(10);
             assertThat(cleared.has("temperature")).isFalse();
 
             JsonNode restored = requests.get(2);
@@ -814,7 +807,6 @@ class WatsonxChatModelConnectionTest {
                     List.of(
                             entry("temperature", 2.1),
                             entry("max_completion_tokens", 2147483648L),
-                            entry("max_tokens", 10),
                             entry("model", " "),
                             entry("extract_reasoning", "yes"),
                             entry("additional_kwargs", Map.of()),

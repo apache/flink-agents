@@ -40,7 +40,8 @@ For which providers and models enforce an `output_schema` natively, see [Structu
 
 ### Model Parameter Overrides
 
-These rules apply to Amazon Bedrock, Anthropic, DashScope, Gemini, and Ollama.
+These rules apply to Amazon Bedrock, Anthropic, DashScope, Gemini, IBM watsonx.ai,
+and Ollama.
 
 - Use `additional_kwargs` only when creating a setup. Its values override matching
   top-level model parameters before validation.
@@ -1515,7 +1516,7 @@ one IAM token refresh and a second request when using an API key.
 | `temperature` | float | Unset | Optional sampling temperature. Must be finite and between 0 and 2 inclusive. |
 | `max_completion_tokens` | int | Unset | Maximum generated tokens (0 to 2147483647). Use `0` for the model's configured maximum. |
 | `extract_reasoning` | bool | `False` | Extract reasoning content (e.g. `<think>` blocks) from response |
-| `additional_kwargs` | dict | `{}` | Setup options such as `top_p` and `seed`. Values here override matching model parameters on the setup. |
+| `additional_kwargs` | dict | `{}` | Additional model parameters such as `top_p` and `seed`. |
 
 {{< /tab >}}
 
@@ -1527,30 +1528,14 @@ one IAM token refresh and a second request when using an API key.
 | `temperature` | Double | Unset | Optional sampling temperature. Must be finite and between 0 and 2 inclusive. |
 | `max_completion_tokens` | Integer | Unset | Maximum generated tokens (0 to 2147483647). Use `0` for the model's configured maximum. |
 | `extract_reasoning` | Boolean | `false` | Extract reasoning content (e.g. `<think>` blocks) from response |
-| `additional_kwargs` | Map | `{}` | Setup options such as `top_p` and `seed`. Values here override matching model parameters on the setup. |
+| `additional_kwargs` | Map | `{}` | Additional model parameters such as `top_p` and `seed`. |
 
 {{< /tab >}}
 
 {{< /tabs >}}
 
-Replace `max_tokens` with `max_completion_tokens` in Java, Python and YAML.
-[IBM's chat API](https://cloud.ibm.com/docs/apis/watsonx-ai#text-chat) deprecated
-the old name. To keep the previous sampling behavior, set `temperature` to
-`0.1` explicitly. Otherwise the model chooses its own default.
-
-At initialization, the setup merges `additional_kwargs` with the top-level
-model parameters before validating the result. For example, if the setup
-sets `max_completion_tokens` to `1024` and `additional_kwargs` sets it to
-`512`, the request uses `512`.
-
-Pass overrides directly to `WatsonxChatModelSetup.chat()`. The `additional_kwargs` map is only
-accepted at initialization. Each override replaces one value for that call.
-Passing null for `temperature` or `max_completion_tokens` omits that field
-from the request. The next call uses the setup values again.
-
-If you call `WatsonxChatModelConnection.chat()` directly, supply a model
-and valid, flat parameters. The connection skips the setup's type conversion
-and range checks. For example, pass a boolean for `extract_reasoning`.
+Omit `temperature` to use the model default. Pass `null` for `temperature` or
+`max_completion_tokens` to omit it for one call.
 
 #### Usage Example
 

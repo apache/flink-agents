@@ -87,15 +87,7 @@ public class WatsonxChatModelConnection extends BaseChatModelConnection {
 
     private static final Set<String> CONTROL_PARAMS =
             Set.of("model", "tool_choice", "tool_choice_option", "extract_reasoning");
-    static final Set<String> REQUEST_OWNED_PARAMS =
-            Set.of(
-                    "model_id",
-                    "messages",
-                    "tools",
-                    "project_id",
-                    "space_id",
-                    "output_schema",
-                    "additional_kwargs");
+    private static final Set<String> RESERVED_PARAMS = Set.of("model_id", "project_id", "space_id");
 
     private static final Pattern[] REASONING_PATTERNS = {
         Pattern.compile("<think>(.*?)</think>", Pattern.DOTALL | Pattern.CASE_INSENSITIVE),
@@ -457,18 +449,21 @@ public class WatsonxChatModelConnection extends BaseChatModelConnection {
             payload.set("response_format", toNativeResponseFormat((Class<?>) outputSchema));
         }
 
-        final Set<String> collisions = new java.util.HashSet<>(modelParams.keySet());
-        collisions.retainAll(REQUEST_OWNED_PARAMS);
-        if (!collisions.isEmpty()) {
-            throw new IllegalArgumentException(
-                    "model parameters must not contain framework-owned fields: " + collisions);
-        }
+        checkRequestParameters(modelParams);
         for (Map.Entry<String, Object> entry : modelParams.entrySet()) {
             if (!CONTROL_PARAMS.contains(entry.getKey()) && entry.getValue() != null) {
                 payload.set(entry.getKey(), MAPPER.valueToTree(entry.getValue()));
             }
         }
         return payload;
+    }
+
+    static void checkRequestParameters(Map<String, Object> parameters) {
+        for (String key : RESERVED_PARAMS) {
+            if (parameters.containsKey(key)) {
+                throw new IllegalArgumentException("Model parameters must not contain " + key);
+            }
+        }
     }
 
     // Derives the response_format value watsonx.ai expects from a POJO class. The schema inside it
