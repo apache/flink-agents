@@ -83,15 +83,6 @@ public final class AnthropicSetupConfiguration extends BaseChatModelSetupConfigu
                     .description("Enforce the declared input schemas for tool calls.")
                     .build();
 
-    @SuppressWarnings("unchecked")
-    public static final ResourceOption<Map<String, Object>> ADDITIONAL_KWARGS =
-            ResourceOption.builder(
-                            "additional_kwargs", (Class<Map<String, Object>>) (Class<?>) Map.class)
-                    .defaultValue(Map.of())
-                    .description(
-                            "Additional Messages API parameters. Set model and max_tokens at the top level.")
-                    .build();
-
     private AnthropicSetupConfiguration(Map<String, Object> arguments) {
         super(arguments);
         if (get(MODEL).isBlank()) {

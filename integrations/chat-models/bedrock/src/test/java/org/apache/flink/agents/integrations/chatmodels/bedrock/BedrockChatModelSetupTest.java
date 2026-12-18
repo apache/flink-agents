@@ -109,6 +109,7 @@ class BedrockChatModelSetupTest {
                 Arguments.of("max_tokens", 1.5),
                 Arguments.of("max_tokens", (long) Integer.MAX_VALUE + 1),
                 Arguments.of("max_token", 20),
+                Arguments.of("additional_kwargs", Map.of("top_k", 2)),
                 Arguments.of("region", "us-east-1"));
     }
 

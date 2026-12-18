@@ -54,14 +54,6 @@ public final class GeminiSetupConfiguration extends BaseChatModelSetupConfigurat
                     .description("Maximum number of tokens to generate.")
                     .build();
 
-    @SuppressWarnings("unchecked")
-    public static final ResourceOption<Map<String, Object>> ADDITIONAL_KWARGS =
-            ResourceOption.builder(
-                            "additional_kwargs", (Class<Map<String, Object>>) (Class<?>) Map.class)
-                    .defaultValue(Map.of())
-                    .description("Additional Gemini parameters: top_k, top_p and stop_sequences.")
-                    .build();
-
     private GeminiSetupConfiguration(Map<String, Object> arguments) {
         super(arguments);
         if (get(MODEL).isBlank()) {

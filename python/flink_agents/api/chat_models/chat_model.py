@@ -39,6 +39,7 @@ from flink_agents.api.chat_message import (
     find_first_system_message,
 )
 from flink_agents.api.chat_result import ChatResult
+from flink_agents.api.configuration import NonBlank
 from flink_agents.api.metric_group import MetricGroup
 from flink_agents.api.prompts.prompt import Prompt
 from flink_agents.api.resource import Resource, ResourceType
@@ -411,11 +412,11 @@ _TOOL_ONLY_PARAMS = frozenset(
 
 def _without_tool_only_params(kwargs: Mapping[str, Any]) -> Dict[str, Any]:
     stripped = {k: v for k, v in kwargs.items() if k not in _TOOL_ONLY_PARAMS}
-    nested = stripped.get("additional_kwargs")
+    # TODO: Drop nested filtering once all setups pass flat parameters.
+    key = BaseChatModelSetupConfiguration.ADDITIONAL_KWARGS.get_key()
+    nested = stripped.get(key)
     if isinstance(nested, Mapping):
-        stripped["additional_kwargs"] = {
-            k: v for k, v in nested.items() if k not in _TOOL_ONLY_PARAMS
-        }
+        stripped[key] = {k: v for k, v in nested.items() if k not in _TOOL_ONLY_PARAMS}
     return stripped
 
 
@@ -437,6 +438,7 @@ class BaseChatModelSetupConfiguration(ResourceConfiguration):
         "connection",
         str,
         required=True,
+        constraint=NonBlank(),
         description="Referenced connection resource name.",
     )
 
@@ -488,9 +490,59 @@ class BaseChatModelSetupConfiguration(ResourceConfiguration):
         description="Policy for applying an output schema.",
     )
 
+    ADDITIONAL_KWARGS: ResourceOption[dict] = ResourceOption(
+        "additional_kwargs",
+        dict,
+        {},
+        description="Additional model parameters supplied at setup initialization.",
+    )
+
+    # TODO: Once all providers declare request options, remove the empty-tuple default
+    # and the opt-in checks in _apply_additional_kwargs, model_kwargs and chat.
+    OPTIONS: Annotated[ClassVar[tuple[str, ...]], Experimental(since=V1_0_0)] = ()
+    """Keys of the model options that can be overridden for each call."""
+
+    @classmethod
+    def _apply_additional_kwargs(cls, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        merged = dict(arguments)
+        extras_key = cls.ADDITIONAL_KWARGS.get_key()
+        if cls.OPTIONS and extras_key in merged:
+            raw = merged[extras_key]
+            if not isinstance(raw, Mapping) or any(not isinstance(k, str) for k in raw):
+                msg = f"{extras_key}: expected a mapping with string keys"
+                raise ValueError(msg)
+            if extras_key in raw:
+                msg = f"{extras_key} cannot contain {extras_key}"
+                raise ValueError(msg)
+            extras = dict(raw)
+            for key in cls.OPTIONS:
+                if key in extras:
+                    merged[key] = extras.pop(key)
+            merged[extras_key] = extras
+
+        # Only the effective setup model can select its default with an explicit None.
+        if "model" in cls.OPTIONS and merged.get("model") is None:
+            model = getattr(cls, "MODEL", None)
+            if model is not None and model.get_default_value() is not None:
+                merged.pop("model", None)
+        return merged
+
+    @classmethod
+    @experimental(since=V1_0_0)
+    def parse_parameters(cls, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        """Validate supplied model options and keep provider-specific extras intact."""
+        extras_key = cls.ADDITIONAL_KWARGS.get_key()
+        if extras_key in arguments:
+            msg = f"{extras_key} is only allowed during setup initialization."
+            raise ValueError(msg)
+        named = {key: arguments[key] for key in cls.OPTIONS if key in arguments}
+        if not named:
+            return dict(arguments)
+        return {**arguments, **cls._parse_partial_arguments(named)}
+
     def __init__(self, arguments: Mapping[str, Any]) -> None:
         """Parse shared and inherited options without coercing resource names."""
-        normalized = dict(arguments)
+        normalized = self._apply_additional_kwargs(arguments)
         value_types = {
             "connection": str,
             "prompt": Prompt | str,
@@ -515,14 +567,11 @@ class BaseChatModelSetupConfiguration(ResourceConfiguration):
                         ],
                     ) from error
         super().__init__(normalized)
-        if not self.get(self.CONNECTION).strip():
-            msg = "Chat model setup connection must not be blank."
-            raise ValueError(msg)
 
     @staticmethod
     def _common_arguments(arguments: Mapping[str, Any]) -> Dict[str, Any]:
-        # Parse only the base-owned slice while providers migrate independently.
-        # Full concrete configurations still reject unknown keys.
+        # TODO: Remove this helper and the fallback in _parse_setup_options once all
+        # providers and cross-language wrappers supply a concrete setup configuration.
         options = [
             value
             for value in vars(BaseChatModelSetupConfiguration).values()
@@ -561,6 +610,10 @@ class BaseChatModelSetup(Resource):
 
     connection: str = Field(description="The referenced connection name.")
     model: str = Field(description="Name of the chat model to use.")
+    additional_kwargs: Dict[str, Any] = Field(
+        default_factory=BaseChatModelSetupConfiguration.ADDITIONAL_KWARGS.get_default_value,
+        description=BaseChatModelSetupConfiguration.ADDITIONAL_KWARGS.get_description(),
+    )
     _resolved_connection: BaseChatModelConnection | None = PrivateAttr(default=None)
     _subagent_tools: list[Tool] = PrivateAttr(default_factory=list)
     prompt: Prompt | str | None = Field(
@@ -598,9 +651,12 @@ class BaseChatModelSetup(Resource):
 
     _setup_configuration: ClassVar[type[BaseChatModelSetupConfiguration] | None] = None
 
+    # TODO: Remove this validator once all setups parse model through a ResourceOption.
     @field_validator("model")
     @classmethod
-    def _validate_model(cls, model: str) -> str:
+    def _validate_legacy_model(cls, model: str) -> str:
+        if cls._setup_configuration is not None and cls._setup_configuration.OPTIONS:
+            return model
         if not model.strip():
             msg = "Chat model setup model must not be blank."
             raise ValueError(msg)
@@ -621,9 +677,17 @@ class BaseChatModelSetup(Resource):
         }
 
     @property
-    @abstractmethod
     def model_kwargs(self) -> Dict[str, Any]:
-        """Return chat model settings."""
+        """Return a fresh map of effective setup parameters for the connection."""
+        config = self._setup_configuration
+        if config is None or not config.OPTIONS:
+            raise NotImplementedError
+        parameters = self.additional_kwargs.copy()
+        for key in config.OPTIONS:
+            value = getattr(self, key)
+            if value is not None:
+                parameters[key] = value
+        return parameters
 
     @classmethod
     @override
@@ -774,6 +838,9 @@ class BaseChatModelSetup(Resource):
             output_schema: The schema the provider applies natively, or ``None``
                 for an unconstrained request.
             **kwargs: Model parameters for this call, merged over ``model_kwargs``.
+                Providers declaring request options validate only supplied overrides.
+                For these providers, ``additional_kwargs`` is accepted only at setup
+                initialization and explicit ``None`` overrides a nullable option.
 
         Returns:
             The connection's result for this request.
@@ -793,7 +860,10 @@ class BaseChatModelSetup(Resource):
         if tools is None:
             messages = self.prepare_request_messages(messages, prompt_args)
             tools = self._get_tools()
-        merged_kwargs = self.model_kwargs.copy()
+        config = self._setup_configuration
+        if kwargs and config is not None and config.OPTIONS:
+            kwargs = config.parse_parameters(kwargs)
+        merged_kwargs = self.model_kwargs
         merged_kwargs.update(kwargs)
         connection = self._get_connection()
         if not tools:

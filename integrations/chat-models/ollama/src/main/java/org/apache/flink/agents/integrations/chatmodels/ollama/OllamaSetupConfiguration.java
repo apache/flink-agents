@@ -53,14 +53,6 @@ public final class OllamaSetupConfiguration extends BaseChatModelSetupConfigurat
                     .description("The maximum number of context tokens for the model.")
                     .build();
 
-    @SuppressWarnings("unchecked")
-    public static final ResourceOption<Map<String, Object>> ADDITIONAL_KWARGS =
-            ResourceOption.builder(
-                            "additional_kwargs", (Class<Map<String, Object>>) (Class<?>) Map.class)
-                    .defaultValue(Map.of())
-                    .description("Additional Ollama parameters overriding named setup parameters.")
-                    .build();
-
     public static final ResourceOption<Object> KEEP_ALIVE =
             ResourceOption.builder("keep_alive", Object.class)
                     .description(

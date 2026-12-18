@@ -471,12 +471,6 @@ class OllamaSetupConfiguration(BaseChatModelSetupConfiguration):
         constraint=NumericRange.greater_than(0),
         description="The maximum number of context tokens for the model.",
     )
-    ADDITIONAL_KWARGS: ClassVar[ResourceOption[dict]] = ResourceOption(
-        "additional_kwargs",
-        dict,
-        {},
-        description="Additional Ollama parameters overriding named setup parameters.",
-    )
     KEEP_ALIVE: ClassVar[ResourceOption[object]] = ResourceOption(
         "keep_alive",
         object,
@@ -590,10 +584,6 @@ class OllamaChatModelSetup(BaseChatModelSetup):
     num_ctx: int | None = Field(
         default=OllamaSetupConfiguration.NUM_CTX.get_default_value(),
         description=OllamaSetupConfiguration.NUM_CTX.get_description(),
-    )
-    additional_kwargs: Dict[str, Any] = Field(
-        default_factory=OllamaSetupConfiguration.ADDITIONAL_KWARGS.get_default_value,
-        description=OllamaSetupConfiguration.ADDITIONAL_KWARGS.get_description(),
     )
     keep_alive: float | str | None = Field(
         default=OllamaSetupConfiguration.KEEP_ALIVE.get_default_value(),

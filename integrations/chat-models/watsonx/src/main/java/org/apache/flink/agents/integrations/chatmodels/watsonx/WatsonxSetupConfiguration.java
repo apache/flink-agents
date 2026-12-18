@@ -64,15 +64,6 @@ public final class WatsonxSetupConfiguration extends BaseChatModelSetupConfigura
                     .description("Extract reasoning blocks from the response text.")
                     .build();
 
-    @SuppressWarnings("unchecked")
-    public static final ResourceOption<Map<String, Object>> ADDITIONAL_KWARGS =
-            ResourceOption.builder(
-                            "additional_kwargs", (Class<Map<String, Object>>) (Class<?>) Map.class)
-                    .defaultValue(Map.of())
-                    .description(
-                            "Additional watsonx.ai parameters overriding named setup parameters.")
-                    .build();
-
     private static final List<ResourceOption<?>> MODEL_OPTIONS =
             List.of(MODEL, TEMPERATURE, MAX_COMPLETION_TOKENS, EXTRACT_REASONING);
 

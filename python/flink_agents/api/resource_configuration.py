@@ -82,6 +82,8 @@ def _reject_boolean_number(value: Any) -> Any:
 @cache
 def _argument_model(
     cls: type,
+    *,
+    allow_partial: bool = False,
 ) -> tuple[type[BaseModel], dict[ResourceOption, str]]:
     fields = {}
     names = {}
@@ -118,9 +120,10 @@ def _argument_model(
             # Aliases allow descriptor keys that aren't valid Python field names.
             name = f"option_{len(fields)}"
             names[option] = name
+            field_default = ... if option.is_required() else default
             fields[name] = (
                 Annotated[value_type, AfterValidator(option.validate)],
-                Field(default=... if option.is_required() else default, alias=key),
+                Field(default=None if allow_partial else field_default, alias=key),
             )
     model = create_model(
         cls.__name__,
@@ -150,6 +153,17 @@ class ResourceConfiguration:
     def from_arguments(cls, arguments: Mapping[str, Any]) -> Self:
         """Build the concrete configuration from Resource initialization arguments."""
         return cls(arguments)
+
+    @classmethod
+    def _parse_partial_arguments(cls, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        """Validate only supplied options, without filling in any missing fields."""
+        model, names = _argument_model(cls, allow_partial=True)
+        parsed = model.model_validate(dict(arguments))
+        return {
+            option.get_key(): getattr(parsed, name)
+            for option, name in names.items()
+            if name in parsed.model_fields_set
+        }
 
     @classmethod
     def _parse_resource_arguments(

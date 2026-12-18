@@ -26,6 +26,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -42,7 +43,7 @@ class BaseChatModelSetupConfigurationTest {
                 ResourceOption.builder("temperature", Double.class).defaultValue(0.5).build();
 
         private ProviderConfiguration(Map<String, Object> arguments) {
-            super(arguments);
+            super(arguments, List.of(TEMPERATURE));
         }
 
         public static ProviderConfiguration fromArguments(Map<String, Object> arguments) {
@@ -58,11 +59,40 @@ class BaseChatModelSetupConfigurationTest {
         Setup(BaseChatModelSetupConfiguration configuration, ResourceContext context) {
             super(new ResourceDescriptor("test", Map.of()), context, configuration);
         }
+    }
 
-        @Override
-        public Map<String, Object> getParameters() {
-            return Map.of();
-        }
+    @Test
+    void separatesSetupOptionsFromFlatOverrides() {
+        Map<String, Object> extras = Map.of("temperature", "0.7", "seed", 7);
+        var config =
+                ProviderConfiguration.fromArguments(
+                        Map.of(
+                                "connection",
+                                "server",
+                                "temperature",
+                                "bad",
+                                "additional_kwargs",
+                                extras));
+        Setup setup = new Setup(config, null);
+        assertThat(setup.getParameters()).isEqualTo(Map.of("temperature", 0.7, "seed", 7));
+        assertThat(extras).containsEntry("temperature", "0.7");
+        assertThat(config.parseParameters(Map.of("seed", 8))).isEqualTo(Map.of("seed", 8));
+        assertThat(config.parseParameters(Map.of("temperature", "0")))
+                .containsEntry("temperature", 0.0);
+        assertThatThrownBy(
+                        () -> config.parseParameters(Collections.singletonMap("temperature", null)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("temperature");
+        assertThatThrownBy(
+                        () ->
+                                ProviderConfiguration.fromArguments(
+                                        Map.of(
+                                                "connection",
+                                                "server",
+                                                "additional_kwargs",
+                                                Map.of("additional_kwargs", Map.of()))))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("additional_kwargs");
     }
 
     @Test
@@ -242,9 +272,9 @@ class BaseChatModelSetupConfigurationTest {
         Map<String, Object> arguments = Map.of("connection", blank);
         assertThatThrownBy(() -> BaseChatModelSetupConfiguration.fromArguments(arguments))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("connection must not be blank");
+                .hasMessageContaining("connection: value must not be blank");
         assertThatThrownBy(() -> new Setup(arguments))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("connection must not be blank");
+                .hasMessageContaining("connection: value must not be blank");
     }
 }

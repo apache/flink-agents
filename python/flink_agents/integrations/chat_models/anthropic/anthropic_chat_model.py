@@ -373,14 +373,6 @@ class AnthropicSetupConfiguration(BaseChatModelSetupConfiguration):
             description="Enforce the input schema for each tool.",
         )
     )
-    ADDITIONAL_KWARGS: Annotated[ResourceOption[dict], Experimental(since=V1_0_0)] = (
-        ResourceOption(
-            "additional_kwargs",
-            dict,
-            {},
-            description="Additional Anthropic Messages API body parameters.",
-        )
-    )
 
     def __init__(self, arguments: Mapping[str, Any]) -> None:
         """An omitted or null model selects the setup default."""
@@ -751,10 +743,6 @@ class AnthropicChatModelSetup(BaseChatModelSetup):
     strict_tools: bool = Field(
         default=AnthropicSetupConfiguration.STRICT_TOOLS.get_default_value(),
         description=AnthropicSetupConfiguration.STRICT_TOOLS.get_description(),
-    )
-    additional_kwargs: Dict[str, Any] = Field(
-        default_factory=AnthropicSetupConfiguration.ADDITIONAL_KWARGS.get_default_value,
-        description=AnthropicSetupConfiguration.ADDITIONAL_KWARGS.get_description(),
     )
 
     def __init__(
