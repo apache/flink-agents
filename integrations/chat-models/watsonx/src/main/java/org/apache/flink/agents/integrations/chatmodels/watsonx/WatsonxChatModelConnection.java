@@ -40,6 +40,7 @@ import org.apache.flink.agents.api.chat.model.NativeStructuredOutputSupport;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.tools.Tool;
+import org.apache.flink.agents.api.utils.StringValidationUtils;
 import org.apache.flink.agents.integrations.chatmodels.common.PojoJsonSchemaGenerator;
 import org.apache.flink.annotation.VisibleForTesting;
 import org.slf4j.Logger;
@@ -80,14 +81,16 @@ public class WatsonxChatModelConnection extends BaseChatModelConnection {
     private static final Set<Integer> RETRYABLE_STATUS_CODES = Set.of(408, 429, 500, 502, 503, 504);
 
     private static final Set<String> CONTROL_PARAMS =
+            Set.of("model", "tool_choice", "tool_choice_option", "extract_reasoning");
+    static final Set<String> REQUEST_OWNED_PARAMS =
             Set.of(
-                    "model",
-                    "tool_choice",
-                    "tool_choice_option",
-                    "extract_reasoning",
+                    "model_id",
+                    "messages",
+                    "tools",
+                    "project_id",
+                    "space_id",
+                    "output_schema",
                     "additional_kwargs");
-    private static final Set<String> REQUEST_OWNED_PARAMS =
-            Set.of("model_id", "messages", "tools", "project_id", "space_id");
 
     private static final Pattern[] REASONING_PATTERNS = {
         Pattern.compile("<think>(.*?)</think>", Pattern.DOTALL | Pattern.CASE_INSENSITIVE),
@@ -229,11 +232,9 @@ public class WatsonxChatModelConnection extends BaseChatModelConnection {
             Object outputSchema) {
         // Media blocks are not sent yet; fail rather than drop them (#1059).
         UnsupportedContentBlockException.rejectMedia("IBM watsonx.ai", messages);
-        return doChat(
-                messages,
-                tools,
-                WatsonxSetupConfiguration.requestParameters(modelParams),
-                outputSchema);
+        StringValidationUtils.requireNonBlank(
+                modelParams == null ? null : modelParams.get("model"), "model");
+        return doChat(messages, tools, modelParams, outputSchema);
     }
 
     private ChatResult doChat(
@@ -431,10 +432,6 @@ public class WatsonxChatModelConnection extends BaseChatModelConnection {
             payload.put("tool_choice_option", toolChoiceOption.toString());
         }
 
-        @SuppressWarnings("unchecked")
-        final Map<String, Object> additionalKwargs =
-                (Map<String, Object>) modelParams.get("additional_kwargs");
-
         // Native structured output applies only for a POJO Class schema; any other schema form,
         // such as a RowTypeInfo wrapped in OutputSchema, keeps the prompt-engineering fallback.
         // The derived schema is a request field of its own rather than a sampling option, so it is
@@ -444,34 +441,15 @@ public class WatsonxChatModelConnection extends BaseChatModelConnection {
         // The feasibility check is asked rather than restated, so a caller asking the same question
         // gets the answer this branch acts on.
         if (canApplyNativeStructuredOutput(outputSchema, tools, modelParams)) {
-            // A caller reaches the same payload field through either channel. Only the branch that
-            // actually sends a derived schema may reject the caller's value; every path that skips
-            // it leaves that value untouched. A null is not a conflict, because both write loops
-            // below skip null values and it therefore never reaches the payload.
-            final boolean callerSuppliedResponseFormat =
-                    modelParams.get("response_format") != null
-                            || (additionalKwargs != null
-                                    && additionalKwargs.get("response_format") != null);
-            if (callerSuppliedResponseFormat) {
+            if (modelParams.get("response_format") != null) {
                 throw new IllegalArgumentException(
                         "The "
                                 + ((Class<?>) outputSchema).getSimpleName()
                                 + " output schema is sent as response_format, so response_format"
-                                + " must not also be set in the model parameters or in"
-                                + " additional_kwargs. Remove that value, or omit the output"
-                                + " schema to set response_format directly.");
+                                + " must not also be set in the model parameters. Remove that value,"
+                                + " or omit the output schema to set response_format directly.");
             }
             payload.set("response_format", toNativeResponseFormat((Class<?>) outputSchema));
-        }
-
-        if (additionalKwargs != null) {
-            WatsonxSetupConfiguration.validateAdditionalKwargs(additionalKwargs);
-            additionalKwargs.forEach(
-                    (key, value) -> {
-                        if (value != null) {
-                            payload.set(key, MAPPER.valueToTree(value));
-                        }
-                    });
         }
 
         final Set<String> collisions = new java.util.HashSet<>(modelParams.keySet());

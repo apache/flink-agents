@@ -86,7 +86,7 @@ class WatsonxChatModelLiveTest {
                                                 MessageRole.USER,
                                                 "Say hello in one short sentence.")),
                                 List.of(),
-                                Map.of("model", model(), "max_tokens", 100));
+                                Map.of("model", model(), "max_completion_tokens", 100));
 
         assertThat(response.getMessage().getRole()).isEqualTo(MessageRole.ASSISTANT);
         assertThat(response.getText()).isNotBlank();
@@ -106,7 +106,7 @@ class WatsonxChatModelLiveTest {
                                                 "Rate the sentence \"the build is green\" and"
                                                         + " report a verdict and a score.")),
                                 List.of(),
-                                Map.of("model", model(), "max_tokens", 200),
+                                Map.of("model", model(), "max_completion_tokens", 200),
                                 Answer.class);
 
         // This is the only check that the schema was applied rather than answered with prose. A

@@ -1445,10 +1445,10 @@ one IAM token refresh and a second request when using an API key.
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `model` | str | `"ibm/granite-4-h-small"` | Non-blank model ID. An omitted or null model selects the default. |
-| `temperature` | float | `0.1` | Finite sampling temperature from 0.0 to 2.0 inclusive |
-| `max_tokens` | int | None | Maximum number of tokens to generate (1 to 2147483647) |
+| `temperature` | float | Unset | Optional sampling temperature. Must be finite and between 0 and 2 inclusive. |
+| `max_completion_tokens` | int | Unset | Maximum generated tokens (0 to 2147483647). Use `0` for the model's configured maximum. |
 | `extract_reasoning` | bool | `False` | Extract reasoning content (e.g. `<think>` blocks) from response |
-| `additional_kwargs` | dict | `{}` | Additional watsonx.ai chat parameters (e.g. `top_p`, `time_limit`, `seed`) |
+| `additional_kwargs` | dict | `{}` | Setup options such as `top_p` and `seed`. Values here override matching model parameters on the setup. |
 
 {{< /tab >}}
 
@@ -1457,26 +1457,34 @@ one IAM token refresh and a second request when using an API key.
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `model` | String | `"ibm/granite-4-h-small"` | Non-blank model ID. An omitted or null model selects the default. |
-| `temperature` | Double | `0.1` | Finite sampling temperature from 0.0 to 2.0 inclusive |
-| `max_tokens` | Integer | None | Maximum number of tokens to generate (1 to 2147483647) |
+| `temperature` | Double | Unset | Optional sampling temperature. Must be finite and between 0 and 2 inclusive. |
+| `max_completion_tokens` | Integer | Unset | Maximum generated tokens (0 to 2147483647). Use `0` for the model's configured maximum. |
 | `extract_reasoning` | Boolean | `false` | Extract reasoning content (e.g. `<think>` blocks) from response |
-| `additional_kwargs` | Map | `{}` | Additional watsonx.ai chat parameters (e.g. `top_p`, `time_limit`, `seed`) |
+| `additional_kwargs` | Map | `{}` | Setup options such as `top_p` and `seed`. Values here override matching model parameters on the setup. |
 
 {{< /tab >}}
 
 {{< /tabs >}}
 
-Set `temperature` and `max_tokens` directly on the setup. Reserve `additional_kwargs`
-for provider options such as `top_p` and `seed`. Overrides apply to one call.
-For example, passing `additional_kwargs={"top_p": 0.8}` replaces the whole map
-for that call, so a `seed` in the setup map only returns on the next call.
-An empty map clears all extra parameters for one call. Pass a null
-`max_tokens` to omit the limit for one call.
+Replace `max_tokens` with `max_completion_tokens` in Java, Python and YAML.
+[IBM's chat API](https://cloud.ibm.com/docs/apis/watsonx-ai#text-chat) deprecated
+the old name. To keep the previous sampling behavior, set `temperature` to
+`0.1` explicitly. Otherwise the model chooses its own default.
+
+At initialization, the setup merges `additional_kwargs` with the top-level
+model parameters before validating the result. For example, if the setup
+sets `max_completion_tokens` to `1024` and `additional_kwargs` sets it to
+`512`, the request uses `512`.
+
+Pass overrides directly to `chat()`. The `additional_kwargs` map is only
+accepted at initialization. Each override replaces one value for that call.
+Passing null for `temperature` or `max_completion_tokens` omits that field
+from the request. The next call uses the setup values again.
 
 #### Usage Example
 
 The examples read `WATSONX_URL`, `WATSONX_API_KEY` and `WATSONX_PROJECT_ID`
-from the environment.
+from the environment. They set `top_p` without sending a temperature.
 
 {{< tabs "Watsonx Usage Example" >}}
 
@@ -1499,7 +1507,8 @@ class MyAgent(Agent):
             clazz=ResourceName.ChatModel.WATSONX_SETUP,
             connection="watsonx_connection",
             model="ibm/granite-4-h-small",
-            max_tokens=1024,
+            max_completion_tokens=1024,
+            additional_kwargs={"top_p": 0.9},
         )
 
     ...
@@ -1521,7 +1530,8 @@ public class MyAgent extends Agent {
         return ResourceDescriptor.Builder.newBuilder(ResourceName.ChatModel.WATSONX_SETUP)
                 .addInitialArgument("connection", "watsonxConnection")
                 .addInitialArgument("model", "ibm/granite-4-h-small")
-                .addInitialArgument("max_tokens", 1024)
+                .addInitialArgument("max_completion_tokens", 1024)
+                .addInitialArgument("additional_kwargs", Map.of("top_p", 0.9))
                 .build();
     }
 

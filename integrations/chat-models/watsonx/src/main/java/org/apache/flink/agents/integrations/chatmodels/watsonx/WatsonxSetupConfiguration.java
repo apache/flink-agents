@@ -26,10 +26,11 @@ import org.apache.flink.agents.api.configuration.ResourceOption;
 import org.apache.flink.agents.api.resource.ResourceName;
 import org.apache.flink.agents.api.utils.StringValidationUtils;
 
+import javax.annotation.Nullable;
+
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 /** Initialization parameters for {@link WatsonxChatModelSetup}. */
 @Stable(since = ApiVersions.V1_0_0)
@@ -44,16 +45,16 @@ public final class WatsonxSetupConfiguration extends BaseChatModelSetupConfigura
 
     public static final ResourceOption<Double> TEMPERATURE =
             ResourceOption.builder("temperature", Double.class)
-                    .defaultValue(WatsonxChatModelSetup.DEFAULT_TEMPERATURE)
                     .constraint(NumericRange.closed(0.0, 2.0))
-                    .description("Sampling temperature between 0 and 2 inclusive.")
+                    .description(
+                            "Sampling temperature between 0 and 2 inclusive. Omit to use the model default.")
                     .build();
 
-    public static final ResourceOption<Integer> MAX_TOKENS =
-            ResourceOption.builder("max_tokens", Integer.class)
-                    .constraint(NumericRange.closed(1, Integer.MAX_VALUE))
+    public static final ResourceOption<Integer> MAX_COMPLETION_TOKENS =
+            ResourceOption.builder("max_completion_tokens", Integer.class)
+                    .constraint(NumericRange.closed(0, Integer.MAX_VALUE))
                     .description(
-                            "Maximum number of tokens to generate. Omit to use the provider default.")
+                            "Maximum completion tokens. Zero uses the model's configured maximum.")
                     .build();
 
     @Experimental(since = ApiVersions.V1_0_0)
@@ -68,65 +69,91 @@ public final class WatsonxSetupConfiguration extends BaseChatModelSetupConfigura
             ResourceOption.builder(
                             "additional_kwargs", (Class<Map<String, Object>>) (Class<?>) Map.class)
                     .defaultValue(Map.of())
-                    .description("Additional watsonx.ai chat parameters such as top_p and seed.")
+                    .description(
+                            "Additional watsonx.ai parameters overriding named setup parameters.")
                     .build();
 
-    private static final Set<String> RESERVED_ADDITIONAL_KWARGS =
-            Set.of(
-                    "model",
-                    "model_id",
-                    "messages",
-                    "tools",
-                    "project_id",
-                    "space_id",
-                    "temperature",
-                    "max_tokens",
-                    "extract_reasoning",
-                    "tool_choice",
-                    "tool_choice_option");
+    private static final List<ResourceOption<?>> MODEL_OPTIONS =
+            List.of(MODEL, TEMPERATURE, MAX_COMPLETION_TOKENS, EXTRACT_REASONING);
 
     private WatsonxSetupConfiguration(Map<String, Object> arguments) {
         super(arguments);
         if (get(MODEL).isBlank()) {
             throw new IllegalArgumentException("Chat model setup model must not be blank.");
         }
-        validateAdditionalKwargs(get(ADDITIONAL_KWARGS));
     }
 
     static WatsonxSetupConfiguration fromArguments(Map<String, Object> arguments) {
-        Object model = arguments.get(MODEL.getKey());
-        if (model != null && !(model instanceof String)) {
+        rejectLegacyTokenLimit(arguments);
+        Map<String, Object> merged = new HashMap<>(arguments);
+        Object raw = merged.get(ADDITIONAL_KWARGS.getKey());
+        if (raw instanceof Map) {
+            // Pull declared options out of the extras before parsing. Only the effective
+            // values should be validated, including when they explicitly clear a setting.
+            Map<?, ?> extras = new HashMap<>((Map<?, ?>) raw);
+            rejectLegacyTokenLimit(extras);
+            for (Object key : extras.keySet()) {
+                if (!(key instanceof String)) {
+                    throw new IllegalArgumentException("additional_kwargs: expected string keys");
+                }
+                if (WatsonxChatModelConnection.REQUEST_OWNED_PARAMS.contains(key)) {
+                    throw new IllegalArgumentException("additional_kwargs must not contain " + key);
+                }
+            }
+            for (ResourceOption<?> option : MODEL_OPTIONS) {
+                String key = option.getKey();
+                if (extras.containsKey(key)) {
+                    merged.put(key, extras.remove(key));
+                }
+            }
+            merged.put(ADDITIONAL_KWARGS.getKey(), extras);
+        }
+        Object model = merged.get(MODEL.getKey());
+        if (model == null) {
+            merged.remove(MODEL.getKey());
+        } else if (!(model instanceof String)) {
             throw new IllegalArgumentException("model: expected a string");
         }
-        if (model == null && arguments.containsKey(MODEL.getKey())) {
-            arguments = new HashMap<>(arguments);
-            arguments.remove(MODEL.getKey());
-        }
-        return new WatsonxSetupConfiguration(arguments);
+        return new WatsonxSetupConfiguration(merged);
     }
 
-    static void validateAdditionalKwargs(Map<?, ?> kwargs) {
-        for (Object key : kwargs.keySet()) {
-            if (!(key instanceof String)) {
-                throw new IllegalArgumentException("additional_kwargs: expected string keys");
-            }
-            if (RESERVED_ADDITIONAL_KWARGS.contains(key)) {
-                throw new IllegalArgumentException(
-                        "additional_kwargs must not contain reserved typed field: " + key);
-            }
+    private static void rejectLegacyTokenLimit(Map<?, ?> parameters) {
+        if (parameters.containsKey("max_tokens")) {
+            throw new IllegalArgumentException("Use max_completion_tokens instead of max_tokens.");
         }
     }
 
-    // Direct calls and overrides bypass setup construction. Only parse supplied options.
-    static Map<String, Object> requestParameters(Map<String, Object> arguments) {
-        StringValidationUtils.requireNonBlank(
-                arguments == null ? null : arguments.get(MODEL.getKey()), MODEL.getKey());
-        Map<String, Object> params = new HashMap<>(arguments);
-        for (ResourceOption<?> option :
-                List.of(TEMPERATURE, MAX_TOKENS, EXTRACT_REASONING, ADDITIONAL_KWARGS)) {
+    /** Parse only declared options supplied for this call, without applying setup defaults. */
+    static Map<String, Object> parseOverrides(@Nullable Map<String, Object> arguments) {
+        if (arguments == null || arguments.isEmpty()) {
+            return Map.of();
+        }
+        rejectLegacyTokenLimit(arguments);
+        if (arguments.containsKey(ADDITIONAL_KWARGS.getKey())) {
+            throw new IllegalArgumentException(
+                    "additional_kwargs is only allowed during setup initialization.");
+        }
+        Map<String, Object> overrides = new HashMap<>(arguments);
+        for (ResourceOption<?> option : MODEL_OPTIONS) {
             String key = option.getKey();
-            if (params.containsKey(key)) {
-                params.put(key, parse(option, params.get(key)));
+            if (overrides.containsKey(key)) {
+                Object value = overrides.get(key);
+                overrides.put(
+                        key,
+                        option == MODEL
+                                ? StringValidationUtils.requireNonBlank(value, key)
+                                : parse(option, value));
+            }
+        }
+        return overrides;
+    }
+
+    Map<String, Object> modelParameters() {
+        Map<String, Object> params = new HashMap<>(get(ADDITIONAL_KWARGS));
+        for (ResourceOption<?> option : MODEL_OPTIONS) {
+            Object value = get(option);
+            if (value != null) {
+                params.put(option.getKey(), value);
             }
         }
         return params;

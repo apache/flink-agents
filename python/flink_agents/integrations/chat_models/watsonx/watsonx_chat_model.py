@@ -64,26 +64,30 @@ from flink_agents.integrations.chat_models.chat_model_utils import to_openai_too
 logger = logging.getLogger(__name__)
 
 DEFAULT_MODEL = "ibm/granite-4-h-small"
-DEFAULT_TEMPERATURE = 0.1
 DEFAULT_REQUEST_TIMEOUT = 120.0
 DEFAULT_MAX_RETRIES = 3
 RETRYABLE_STATUS_CODES = frozenset({408, 429, 500, 502, 503, 504})
 REQUEST_OWNED_PARAMS = frozenset(
-    {"model_id", "messages", "tools", "project_id", "space_id"}
+    {"model_id", "messages", "tools", "output_schema", "project_id", "space_id"}
 )
-RESERVED_ADDITIONAL_KWARGS = (
-    frozenset(
-        {
-            "model",
-            "temperature",
-            "max_tokens",
-            "extract_reasoning",
-            "tool_choice",
-            "tool_choice_option",
-        }
-    )
-    | REQUEST_OWNED_PARAMS
-)
+
+
+def _check_flat_parameters(parameters: Mapping[str, Any]) -> None:
+    """Reject nested or framework-owned parameters in a flat request."""
+    if "additional_kwargs" in parameters:
+        msg = "additional_kwargs is only allowed during setup initialization."
+        raise ValueError(msg)
+    collisions = REQUEST_OWNED_PARAMS & parameters.keys()
+    if collisions:
+        msg = f"Request parameters must not contain framework-owned fields: {sorted(collisions)}."
+        raise ValueError(msg)
+
+
+def _require_model(model: Any) -> str:
+    if not isinstance(model, str) or not model.strip():
+        msg = "'model' must be a non-blank string."
+        raise ValueError(msg)
+    return model
 
 
 def _normalize(value: str | None) -> str | None:
@@ -543,37 +547,14 @@ class WatsonxChatModelConnection(BaseChatModelConnection):
         # being built.
         raw_kwargs = dict(kwargs)
 
-        model_name = kwargs.pop("model", None)
-        if not isinstance(model_name, str) or not model_name.strip():
-            msg = "'model' must be a non-blank string."
-            raise ValueError(msg)
+        model_name = _require_model(kwargs.pop("model", None))
         tool_choice = kwargs.pop("tool_choice", None)
         tool_choice_option = kwargs.pop("tool_choice_option", None)
-        overrides = {
-            key: kwargs.pop(key)
-            for key in (
-                "temperature",
-                "max_tokens",
-                "additional_kwargs",
-                "extract_reasoning",
-            )
-            if key in kwargs
+        extract_reasoning = kwargs.pop("extract_reasoning", False)
+        _check_flat_parameters(kwargs)
+        request_params = {
+            key: value for key, value in kwargs.items() if value is not None
         }
-        _prepare_additional_kwargs(overrides)
-        options = _WatsonxRequestOptions.from_arguments(overrides)
-        extract_reasoning = options.get(options.EXTRACT_REASONING)
-        request_params = {**options.get(options.ADDITIONAL_KWARGS), **kwargs}
-        if "temperature" in overrides:
-            request_params["temperature"] = options.get(options.TEMPERATURE)
-        if (max_tokens := options.get(options.MAX_TOKENS)) is not None:
-            request_params["max_tokens"] = max_tokens
-        collisions = REQUEST_OWNED_PARAMS & request_params.keys()
-        if collisions:
-            msg = (
-                "request parameters must not contain framework-owned fields: "
-                f"{sorted(collisions)}."
-            )
-            raise ValueError(msg)
 
         # Native structured output applies only for a BaseModel schema; any other
         # schema form, such as a RowTypeInfo wrapped in OutputSchema, keeps the
@@ -583,19 +564,10 @@ class WatsonxChatModelConnection(BaseChatModelConnection):
         # question gets the answer this branch acts on.
         if self._can_apply_native_structured_output(output_schema, tools, raw_kwargs):
             native_model = native_output_model(output_schema)
-            # A caller reaches the same request field through either channel, and both
-            # have already merged into request_params. Only the branch that sends a
-            # derived schema may reject the caller's value; every path that skips it
-            # leaves that value untouched. A None is not a conflict, because the
-            # assignment below replaces it before the request is built. Tested before
-            # the schema is rendered, so a caller who supplied both is told about the
-            # conflict rather than about a render failure; the name is read off the
-            # model class and needs no rendered document.
-            if request_params.get("response_format") is not None:
+            if "response_format" in request_params:
                 msg = (
                     f"The {native_model.__name__} output schema is sent as"
-                    " response_format, so response_format must not also be passed as"
-                    " a kwarg or in additional_kwargs. Remove that value, or omit"
+                    " response_format. Remove the caller's response_format or omit"
                     " output_schema to set response_format directly."
                 )
                 raise ValueError(msg)
@@ -676,21 +648,20 @@ class WatsonxSetupConfiguration(BaseChatModelSetupConfiguration):
     TEMPERATURE: ClassVar[ResourceOption[float]] = ResourceOption(
         "temperature",
         float,
-        DEFAULT_TEMPERATURE,
         constraint=NumericRange.closed(0.0, 2.0),
-        description="Sampling temperature between 0 and 2 inclusive.",
+        description="Sampling temperature between 0 and 2 inclusive. Omit to use the model default.",
     )
-    MAX_TOKENS: ClassVar[ResourceOption[int]] = ResourceOption(
-        "max_tokens",
+    MAX_COMPLETION_TOKENS: ClassVar[ResourceOption[int]] = ResourceOption(
+        "max_completion_tokens",
         int,
-        constraint=NumericRange.closed(1, 2_147_483_647),
-        description="Maximum number of tokens to generate. Omit to use the provider default.",
+        constraint=NumericRange.closed(0, 2_147_483_647),
+        description="Maximum completion tokens. Zero uses the model's configured maximum.",
     )
     ADDITIONAL_KWARGS: ClassVar[ResourceOption[dict]] = ResourceOption(
         "additional_kwargs",
         dict,
         {},
-        description="Additional watsonx.ai chat parameters such as top_p and seed.",
+        description="Additional watsonx.ai parameters overriding named setup parameters.",
     )
     EXTRACT_REASONING: Annotated[ResourceOption[bool], Experimental(since=V1_0_0)] = (
         ResourceOption(
@@ -701,46 +672,49 @@ class WatsonxSetupConfiguration(BaseChatModelSetupConfiguration):
         )
     )
 
+    _MODEL_KEYS = ("model", "temperature", "max_completion_tokens", "extract_reasoning")
+
     def __init__(self, arguments: Mapping[str, Any]) -> None:
-        """Keep the default model for omitted or null model identifiers."""
-        normalized = dict(arguments)
-        model = normalized.get("model")
+        """Merge named parameters before validating their effective values."""
+        _reject_max_tokens(arguments)
+        merged = dict(arguments)
+        raw = merged.get("additional_kwargs")
+        if isinstance(raw, Mapping):
+            extras = dict(raw)
+            _reject_max_tokens(extras)
+            if any(not isinstance(key, str) for key in extras):
+                msg = "additional_kwargs: expected string keys"
+                raise ValueError(msg)
+            _check_flat_parameters(extras)
+            for key in self._MODEL_KEYS:
+                if key in extras:
+                    merged[key] = extras.pop(key)
+            merged["additional_kwargs"] = deepcopy(extras)
+
+        model = merged.get("model")
         if model is None:
-            normalized.pop("model", None)
+            merged.pop("model", None)
         elif not isinstance(model, str):
             msg = "model: expected a string"
             raise ValueError(msg)
         elif not model.strip():
             msg = "Chat model setup model must not be blank."
             raise ValueError(msg)
-        _prepare_additional_kwargs(normalized)
-        super().__init__(normalized)
+        super().__init__(merged)
 
 
-def _prepare_additional_kwargs(arguments: Dict[str, Any]) -> None:
-    """Validate and isolate provider parameters before setup or a single request."""
-    additional_kwargs = arguments.get("additional_kwargs")
-    if isinstance(additional_kwargs, Mapping):
-        if any(not isinstance(key, str) for key in additional_kwargs):
-            msg = "additional_kwargs: expected string keys"
-            raise ValueError(msg)
-        collisions = RESERVED_ADDITIONAL_KWARGS & additional_kwargs.keys()
-        if collisions:
-            msg = (
-                "additional_kwargs must not contain reserved typed fields: "
-                f"{sorted(collisions)}. Set these via the corresponding Setup field instead."
-            )
-            raise ValueError(msg)
-
-        arguments["additional_kwargs"] = deepcopy(dict(additional_kwargs))
+def _reject_max_tokens(parameters: Mapping[str, Any]) -> None:
+    if "max_tokens" in parameters:
+        msg = "Use max_completion_tokens instead of max_tokens."
+        raise ValueError(msg)
 
 
 class _WatsonxRequestOptions(ResourceConfiguration):
-    """Parse per-call overrides with the same constraints as setup options."""
+    """Parse just the supplied overrides, without revalidating the setup."""
 
+    MODEL = WatsonxSetupConfiguration.MODEL
     TEMPERATURE = WatsonxSetupConfiguration.TEMPERATURE
-    MAX_TOKENS = WatsonxSetupConfiguration.MAX_TOKENS
-    ADDITIONAL_KWARGS = WatsonxSetupConfiguration.ADDITIONAL_KWARGS
+    MAX_COMPLETION_TOKENS = WatsonxSetupConfiguration.MAX_COMPLETION_TOKENS
     EXTRACT_REASONING = WatsonxSetupConfiguration.EXTRACT_REASONING
 
 
@@ -754,13 +728,13 @@ class WatsonxChatModelSetup(BaseChatModelSetup):
         default=WatsonxSetupConfiguration.MODEL.get_default_value(),
         description=WatsonxSetupConfiguration.MODEL.get_description(),
     )
-    temperature: float = Field(
+    temperature: float | None = Field(
         default=WatsonxSetupConfiguration.TEMPERATURE.get_default_value(),
         description=WatsonxSetupConfiguration.TEMPERATURE.get_description(),
     )
-    max_tokens: int | None = Field(
-        default=WatsonxSetupConfiguration.MAX_TOKENS.get_default_value(),
-        description=WatsonxSetupConfiguration.MAX_TOKENS.get_description(),
+    max_completion_tokens: int | None = Field(
+        default=WatsonxSetupConfiguration.MAX_COMPLETION_TOKENS.get_default_value(),
+        description=WatsonxSetupConfiguration.MAX_COMPLETION_TOKENS.get_description(),
     )
     additional_kwargs: Dict[str, Any] = Field(
         default_factory=WatsonxSetupConfiguration.ADDITIONAL_KWARGS.get_default_value,
@@ -771,16 +745,37 @@ class WatsonxChatModelSetup(BaseChatModelSetup):
         description=WatsonxSetupConfiguration.EXTRACT_REASONING.get_description(),
     )
 
+    @override
+    def chat(
+        self,
+        messages: Sequence[ChatMessage],
+        prompt_args: Mapping[str, Any] | None = None,
+        *,
+        tools: List[Tool] | None = None,
+        output_schema: OutputSchema | None = None,
+        **kwargs: Any,
+    ) -> ChatResult:
+        """Apply validated flat overrides for one request."""
+        _reject_max_tokens(kwargs)
+        _check_flat_parameters(kwargs)
+        if "model" in kwargs:
+            _require_model(kwargs["model"])
+        overrides = kwargs.keys() & self._setup_configuration._MODEL_KEYS
+        if overrides:
+            parsed = _WatsonxRequestOptions.from_arguments(
+                {key: kwargs[key] for key in overrides}
+            )._as_arguments()
+            kwargs.update({key: parsed[key] for key in overrides})
+        return super().chat(
+            messages, prompt_args, tools=tools, output_schema=output_schema, **kwargs
+        )
+
     @property
     def model_kwargs(self) -> Dict[str, Any]:
-        """Return watsonx.ai model configuration."""
-        base_kwargs: Dict[str, Any] = {
-            "model": self.model,
-            "temperature": self.temperature,
-            "extract_reasoning": self.extract_reasoning,
-        }
-        if self.max_tokens is not None:
-            base_kwargs["max_tokens"] = self.max_tokens
-        if self.additional_kwargs:
-            base_kwargs["additional_kwargs"] = deepcopy(self.additional_kwargs)
-        return base_kwargs
+        """Return the flat, validated model parameters for a new request."""
+        parameters = deepcopy(self.additional_kwargs)
+        for key in self._setup_configuration._MODEL_KEYS:
+            value = getattr(self, key)
+            if value is not None:
+                parameters[key] = value
+        return parameters

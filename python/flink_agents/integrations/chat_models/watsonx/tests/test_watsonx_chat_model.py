@@ -131,7 +131,7 @@ def test_watsonx_chat_mocked(monkeypatch: pytest.MonkeyPatch) -> None:
         model=test_model,
         connection="watsonx",
         temperature=0.5,
-        max_tokens=256,
+        max_completion_tokens=256,
         additional_kwargs={"top_p": 0.9},
         resource_context=mock_ctx,
     )
@@ -145,7 +145,7 @@ def test_watsonx_chat_mocked(monkeypatch: pytest.MonkeyPatch) -> None:
     assert call_kwargs["messages"] == [{"role": "user", "content": "Hello!"}]
     assert call_kwargs["params"] == {
         "temperature": 0.5,
-        "max_tokens": 256,
+        "max_completion_tokens": 256,
         "top_p": 0.5,
     }
 
@@ -440,25 +440,15 @@ def test_configuration_contract() -> None:
         WatsonxSetupConfiguration.RESOURCE_NAME == ResourceName.ChatModel.WATSONX_SETUP
     )
     setup = WatsonxChatModelSetup(connection="conn")
-    assert setup.model_kwargs == {
-        "model": DEFAULT_MODEL,
-        "temperature": 0.1,
-        "extract_reasoning": False,
-    }
+    assert setup.model_kwargs == {"model": DEFAULT_MODEL, "extract_reasoning": False}
     assert WatsonxChatModelSetup(connection="conn", model=None).model == DEFAULT_MODEL
     setup.additional_kwargs["seed"] = 42
     assert WatsonxChatModelSetup(connection="conn").additional_kwargs == {}
 
-    with pytest.raises(ValueError, match="additional_kwargs"):
-        _fake_connection().chat(
-            [ChatMessage.of(MessageRole.USER, "Hello!")],
-            model=test_model,
-            additional_kwargs={"temperature": 5.0},
-        )
-
 
 @pytest.mark.parametrize(
-    "reserved_key", ["model_id", "messages", "tools", "project_id", "space_id"]
+    "reserved_key",
+    ["model_id", "messages", "tools", "output_schema", "project_id", "space_id"],
 )
 def test_additional_kwargs_reject_request_owned_fields(reserved_key: str) -> None:
     """Framework-owned request fields cannot be replaced by static configuration."""
@@ -466,16 +456,10 @@ def test_additional_kwargs_reject_request_owned_fields(reserved_key: str) -> Non
         WatsonxChatModelSetup(
             connection="conn", additional_kwargs={reserved_key: "override"}
         )
-    with pytest.raises(ValueError, match=reserved_key):
-        _fake_connection().chat(
-            [ChatMessage.of(MessageRole.USER, "Hello!")],
-            model=test_model,
-            additional_kwargs={reserved_key: "override"},
-        )
-    if reserved_key not in {"messages", "tools"}:
+    if reserved_key not in {"messages", "tools", "output_schema"}:
         with pytest.raises(ValueError, match=reserved_key):
             _fake_connection().chat(
-                [ChatMessage.of(MessageRole.USER, "Hello!")],
+                [ChatMessage.user("Hello!")],
                 model=test_model,
                 **{reserved_key: "override"},
             )
@@ -542,36 +526,53 @@ def test_invalid_max_retries(value: Any) -> None:
         ("temperature", -0.1),
         ("temperature", 2.1),
         ("temperature", float("nan")),
-        ("temperature", None),
-        ("max_tokens", 0),
-        ("max_tokens", 2_147_483_648),
-        ("max_tokens", True),
-        ("max_tokens", 1.0),
+        ("max_completion_tokens", -1),
+        ("max_completion_tokens", 2_147_483_648),
+        ("max_completion_tokens", True),
+        ("max_completion_tokens", 1.0),
         ("extract_reasoning", "yes"),
         ("extract_reasoning", None),
-        ("additional_kwargs", None),
-        ("additional_kwargs", []),
-        ("additional_kwargs", {1: "value"}),
-        ("additional_kwargs", {"max_tokens": 1}),
-        ("additional_kwargs", {"tool_choice": "none"}),
     ],
 )
-def test_invalid_setup_and_request_options(
-    key: str,
-    value: Any,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Reject invalid overrides before asking the SDK to build a model."""
-    arguments = {"model": test_model, key: value}
+def test_invalid_setup_and_request_options(key: str, value: Any) -> None:
+    """All three sources of a named option use the same constraints."""
+    arguments = {key: value}
     with pytest.raises(ValueError, match=key):
         WatsonxChatModelSetup(connection="conn", **arguments)
-    get_model = MagicMock()
-    monkeypatch.setattr(WatsonxChatModelConnection, "_get_model", get_model)
     with pytest.raises(ValueError, match=key):
-        _fake_connection().chat(
-            [ChatMessage.of(MessageRole.USER, "Hello!")], **arguments
-        )
-    get_model.assert_not_called()
+        WatsonxChatModelSetup(connection="conn", additional_kwargs=arguments)
+    setup = WatsonxChatModelSetup(connection="conn")
+    setup._resolved_connection = MagicMock()
+    with pytest.raises(ValueError, match=key):
+        setup.chat([ChatMessage.user("hello")], tools=[], **arguments)
+    setup._resolved_connection.chat.assert_not_called()
+
+
+@pytest.mark.parametrize("extras", [None, [], {1: "value"}, {"additional_kwargs": {}}])
+def test_invalid_additional_kwargs(extras: Any) -> None:
+    with pytest.raises(ValueError, match="additional_kwargs"):
+        WatsonxChatModelSetup(connection="conn", additional_kwargs=extras)
+
+
+@pytest.mark.parametrize("extras", [None, {}, {"top_p": 0.5}])
+def test_additional_kwargs_are_only_for_initialization(extras: Any) -> None:
+    messages = [ChatMessage.user("hello")]
+    setup = WatsonxChatModelSetup(connection="conn")
+    setup._resolved_connection = MagicMock()
+    with pytest.raises(ValueError, match="additional_kwargs"):
+        setup.chat(messages, tools=[], additional_kwargs=extras)
+    setup._resolved_connection.chat.assert_not_called()
+    with pytest.raises(ValueError, match="additional_kwargs"):
+        _fake_connection().chat(messages, model=test_model, additional_kwargs=extras)
+
+
+def test_max_tokens_points_to_replacement() -> None:
+    with pytest.raises(ValueError, match="max_completion_tokens"):
+        WatsonxChatModelSetup(connection="conn", max_tokens=5)
+    with pytest.raises(ValueError, match="max_completion_tokens"):
+        WatsonxChatModelSetup(connection="conn", additional_kwargs={"max_tokens": 5})
+    with pytest.raises(ValueError, match="max_completion_tokens"):
+        WatsonxChatModelSetup(connection="conn").chat([], max_tokens=5)
 
 
 def test_unknown_constructor_options() -> None:
@@ -581,49 +582,118 @@ def test_unknown_constructor_options() -> None:
         WatsonxChatModelSetup(connection="conn", max_token=32)
 
 
+def test_top_p_does_not_set_temperature(monkeypatch: pytest.MonkeyPatch) -> None:
+    model = MagicMock()
+    model.chat.return_value = _mock_chat_response(
+        {"role": "assistant", "content": "ok"}
+    )
+    llm = _setup_llm(model, monkeypatch, additional_kwargs={"top_p": 0.6})
+    llm.chat([ChatMessage.user("hello")])
+    assert model.chat.call_args.kwargs["params"] == {"top_p": 0.6}
+
+
+def test_merge_before_validation_and_forward_flat_parameters() -> None:
+    """Convert the winning values and preserve provider-specific parameters."""
+    extras = {
+        "model": "override",
+        "max_completion_tokens": "0",
+        "temperature": "0",
+        "extract_reasoning": "true",
+        "seed": "7",
+    }
+    setup = WatsonxChatModelSetup(
+        connection="conn",
+        model=" ",
+        max_completion_tokens=-1,
+        temperature=5,
+        extract_reasoning="invalid",
+        additional_kwargs=extras,
+    )
+    assert setup.model_kwargs == {
+        "model": "override",
+        "temperature": 0.0,
+        "max_completion_tokens": 0,
+        "extract_reasoning": True,
+        "seed": "7",
+    }
+    setup._resolved_connection = MagicMock()
+    setup.chat(
+        [ChatMessage.user("hello")],
+        tools=[],
+        temperature="2",
+        max_completion_tokens="10",
+    )
+    params = setup._resolved_connection.chat.call_args.kwargs
+    assert params == {
+        **setup.model_kwargs,
+        "tools": [],
+        "temperature": 2.0,
+        "max_completion_tokens": 10,
+    }
+    assert extras["temperature"] == "0"
+
+
+def test_additional_kwargs_can_clear_optional_parameters() -> None:
+    setup = WatsonxChatModelSetup(
+        connection="conn",
+        temperature=0.5,
+        max_completion_tokens=20,
+        additional_kwargs={"temperature": None, "max_completion_tokens": None},
+    )
+    assert setup.model_kwargs == {"model": DEFAULT_MODEL, "extract_reasoning": False}
+    with pytest.raises(ValueError, match="model"):
+        setup.chat([], model=None)
+
+
 def test_request_overrides_are_isolated(monkeypatch: pytest.MonkeyPatch) -> None:
-    """An override replaces the extra parameter map for one request only."""
+    """Null clears a value for one call. A map replaces its whole setup value."""
     model = MagicMock()
     content = "<think>reason</think>answer"
     model.chat.return_value = _mock_chat_response(
         {"role": "assistant", "content": content}
     )
-    extras = {"stop": ["end"], "top_p": 0.4}
+    extras = {
+        "stop": ["end"],
+        "top_p": 0.4,
+        "response_format": {"type": "text", "other": 1},
+    }
     llm = _setup_llm(
         model,
         monkeypatch,
         temperature="0",
-        max_tokens="2147483647",
+        max_completion_tokens="2147483647",
         extract_reasoning="true",
         additional_kwargs=extras,
     )
     extras["stop"].append("changed")
-    llm.model_kwargs["additional_kwargs"]["stop"].append("changed")
-    messages = [ChatMessage.of(MessageRole.USER, "Hello!")]
-    override = {"stop": ["!"]}
+    llm.model_kwargs["stop"].append("changed")
+    messages = [ChatMessage.user("Hello!")]
     first = llm.chat(
         messages,
-        temperature="2",
-        max_tokens=None,
+        temperature=None,
+        max_completion_tokens=None,
         extract_reasoning="false",
-        additional_kwargs=override,
+        response_format={"type": "json_object"},
     )
     assert first.text == content
     params = model.chat.call_args.kwargs["params"]
-    assert params == {"temperature": 2.0, "stop": ["!"]}
-    params["stop"].append("changed")
-    assert override == {"stop": ["!"]}
-
-    llm.chat(messages, max_tokens="1", additional_kwargs={})
-    assert model.chat.call_args.kwargs["params"] == {
-        "temperature": 0.0,
-        "max_tokens": 1,
+    assert params == {
+        "stop": ["end"],
+        "top_p": 0.4,
+        "response_format": {"type": "json_object"},
     }
+    params["stop"].append("changed")
+
+    llm.chat(messages, max_completion_tokens="0", temperature="2")
+    params = model.chat.call_args.kwargs["params"]
+    assert params["max_completion_tokens"] == 0
+    assert params["temperature"] == 2.0
 
     assert llm.chat(messages).text == "answer"
     assert model.chat.call_args.kwargs["params"] == {
         "temperature": 0.0,
-        "max_tokens": 2_147_483_647,
+        "max_completion_tokens": 2_147_483_647,
         "stop": ["end"],
         "top_p": 0.4,
+        "response_format": {"type": "text", "other": 1},
     }

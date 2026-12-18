@@ -70,6 +70,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.stream.Stream;
 
+import static java.util.Map.entry;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
@@ -480,19 +481,17 @@ class WatsonxChatModelConnectionTest {
                                 MODEL,
                                 "temperature",
                                 0.5,
-                                "max_tokens",
+                                "max_completion_tokens",
                                 256,
                                 "top_p",
                                 0.5,
                                 "extract_reasoning",
-                                true,
-                                "additional_kwargs",
-                                Map.of("top_p", 0.9)),
+                                true),
                         null);
 
         assertThat(payload.get("model_id").asText()).isEqualTo(MODEL);
         assertThat(payload.get("temperature").asDouble()).isEqualTo(0.5);
-        assertThat(payload.get("max_tokens").asInt()).isEqualTo(256);
+        assertThat(payload.get("max_completion_tokens").asInt()).isEqualTo(256);
         assertThat(payload.get("top_p").asDouble()).isEqualTo(0.5);
         assertThat(payload.get("messages")).hasSize(1);
         // framework control params must not leak into the request
@@ -500,21 +499,15 @@ class WatsonxChatModelConnectionTest {
         assertThat(payload.has("extract_reasoning")).isFalse();
         assertThat(payload.has("tools")).isFalse();
 
-        assertThatThrownBy(
-                        () ->
-                                payloadFor(
-                                        Map.of(
-                                                "model",
-                                                MODEL,
-                                                "additional_kwargs",
-                                                Map.of("temperature", 5.0)),
-                                        null))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("additional_kwargs")
-                .hasMessageContaining("temperature");
-
         for (String requestOwnedField :
-                List.of("model_id", "messages", "tools", "project_id", "space_id")) {
+                List.of(
+                        "model_id",
+                        "messages",
+                        "tools",
+                        "project_id",
+                        "space_id",
+                        "output_schema",
+                        "additional_kwargs")) {
             assertThatThrownBy(
                             () ->
                                     payloadFor(
@@ -768,68 +761,77 @@ class WatsonxChatModelConnectionTest {
                                             "WATSONX_PROJECT_ID",
                                             "environment")
                                     ::get);
+            Map<String, Object> extras =
+                    Map.ofEntries(
+                            entry("max_completion_tokens", "0"),
+                            entry("top_p", 0.8),
+                            entry("seed", 7),
+                            entry("metadata", Map.of("setup", 1)));
             WatsonxChatModelSetup setup =
                     new WatsonxChatModelSetup(
                             ResourceDescriptor.Builder.newBuilder(
                                             WatsonxChatModelSetup.class.getName())
                                     .addInitialArgument("connection", "conn")
-                                    .addInitialArgument("max_tokens", 25)
-                                    .addInitialArgument("additional_kwargs", Map.of("seed", 7))
+                                    .addInitialArgument("max_completion_tokens", -1)
+                                    .addInitialArgument("additional_kwargs", extras)
                                     .build(),
                             TestResourceContexts.fromGetResource((name, type) -> connection));
             setup.open();
             List<ChatMessage> messages = List.of(new ChatMessage(MessageRole.USER, "Hello!"));
             Map<String, Object> overrides = new HashMap<>();
-            overrides.put("max_tokens", null);
+            overrides.put("max_completion_tokens", "25");
             overrides.put("temperature", "0");
-            overrides.put("additional_kwargs", Map.of("top_p", 0.8));
+            overrides.put("metadata", Map.of("call", 2));
+            setup.chat(messages, Map.of(), overrides);
+            overrides.put("temperature", null);
+            overrides.put("max_completion_tokens", null);
             setup.chat(messages, List.of(), overrides, null);
-            setup.chat(messages, List.of(), Map.of(), null);
+            setup.chat(messages, List.of(), null, null);
 
             JsonNode first = requests.get(0);
             assertThat(first.path("project_id").asText()).isEqualTo("explicit");
-            assertThat(first.has("max_tokens")).isFalse();
-            assertThat(first.has("seed")).isFalse();
-            assertThat(first.path("top_p").doubleValue()).isEqualTo(0.8);
+            assertThat(first.path("max_completion_tokens").isInt()).isTrue();
+            assertThat(first.path("max_completion_tokens").intValue()).isEqualTo(25);
             assertThat(first.path("temperature").isNumber()).isTrue();
             assertThat(first.path("temperature").doubleValue()).isZero();
-            JsonNode second = requests.get(1);
-            assertThat(second.path("max_tokens").intValue()).isEqualTo(25);
-            assertThat(second.path("seed").intValue()).isEqualTo(7);
-            assertThat(second.has("top_p")).isFalse();
-            assertThat(second.path("temperature").doubleValue()).isEqualTo(0.1);
+            assertThat(first.path("seed").intValue()).isEqualTo(7);
+            assertThat(first.path("metadata")).isEqualTo(MAPPER.valueToTree(Map.of("call", 2)));
 
-            for (Map.Entry<String, Object> invalid :
-                    Map.<String, Object>of(
-                                    "temperature",
-                                    2.1,
-                                    "max_tokens",
-                                    2147483648L,
-                                    "model",
-                                    " ",
-                                    "extract_reasoning",
-                                    "yes",
-                                    "additional_kwargs",
-                                    Map.of(1, "x"))
-                            .entrySet()) {
-                assertThatThrownBy(
-                                () ->
-                                        setup.chat(
-                                                messages,
-                                                List.of(),
-                                                Map.of(invalid.getKey(), invalid.getValue()),
-                                                null))
+            JsonNode cleared = requests.get(1);
+            assertThat(cleared.has("max_completion_tokens")).isFalse();
+            assertThat(cleared.has("temperature")).isFalse();
+
+            JsonNode restored = requests.get(2);
+            assertThat(restored.path("max_completion_tokens").isInt()).isTrue();
+            assertThat(restored.path("max_completion_tokens").intValue()).isZero();
+            assertThat(restored.path("top_p").doubleValue()).isEqualTo(0.8);
+            assertThat(restored.has("temperature")).isFalse();
+            assertThat(restored.has("max_tokens")).isFalse();
+            assertThat(restored.has("additional_kwargs")).isFalse();
+            assertThat(restored.path("metadata")).isEqualTo(MAPPER.valueToTree(Map.of("setup", 1)));
+
+            for (Map.Entry<String, ?> invalid :
+                    List.of(
+                            entry("temperature", 2.1),
+                            entry("max_completion_tokens", 2147483648L),
+                            entry("max_tokens", 10),
+                            entry("model", " "),
+                            entry("extract_reasoning", "yes"),
+                            entry("additional_kwargs", Map.of()),
+                            entry("additional_kwargs", Map.of("seed", 1)))) {
+                Map<String, Object> params = Map.of(invalid.getKey(), invalid.getValue());
+                assertThatThrownBy(() -> setup.chat(messages, List.of(), params, null))
                         .isInstanceOf(IllegalArgumentException.class)
                         .hasMessageContaining(invalid.getKey());
             }
-            for (String option : List.of("temperature", "extract_reasoning", "additional_kwargs")) {
+            for (String option : List.of("model", "extract_reasoning", "additional_kwargs")) {
                 overrides.clear();
                 overrides.put(option, null);
                 assertThatThrownBy(() -> setup.chat(messages, List.of(), overrides, null))
                         .isInstanceOf(IllegalArgumentException.class)
                         .hasMessageContaining(option);
             }
-            assertThat(requests).hasSize(2);
+            assertThat(requests).hasSize(3);
         } finally {
             server.stop(0);
         }
@@ -1205,8 +1207,16 @@ class WatsonxChatModelConnectionTest {
     }
 
     private static Map<String, Object> callerFormatInAdditionalKwargs() {
-        return Map.of(
-                "model", MODEL, "additional_kwargs", Map.of("response_format", CALLER_FORMAT));
+        return new WatsonxChatModelSetup(
+                        ResourceDescriptor.Builder.newBuilder(WatsonxChatModelSetup.class.getName())
+                                .addInitialArgument("connection", "conn")
+                                .addInitialArgument("model", MODEL)
+                                .addInitialArgument(
+                                        "additional_kwargs",
+                                        Map.of("response_format", CALLER_FORMAT))
+                                .build(),
+                        NOOP)
+                .getParameters();
     }
 
     @ParameterizedTest(name = "{0}")
