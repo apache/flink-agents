@@ -34,7 +34,9 @@ from flink_agents.integrations.chat_models.azure.azure_openai_chat_model import 
     AzureOpenAIChatModelConnection,
     AzureOpenAIChatModelSetup,
 )
+from flink_agents.plan.configuration import AgentConfiguration
 from flink_agents.plan.function import PythonFunction
+from flink_agents.plan.resource_provider import PythonResourceProvider
 from flink_agents.plan.tools.function_tool import FunctionTool
 
 CONNECTION_OPTIONS = {
@@ -179,7 +181,9 @@ def test_yaml_connection_sends_one_request_with_retries_disabled(
     )
     agents, _, _ = build_agents(path)
     descriptor = agents["a"].resources[ResourceType.CHAT_MODEL_CONNECTION]["conn"]
-    conn = descriptor.clazz(**descriptor.arguments)
+    conn = PythonResourceProvider.get("conn", descriptor).provide(
+        MagicMock(spec=ResourceContext), AgentConfiguration()
+    )
     with (
         conn.client,
         patch.object(

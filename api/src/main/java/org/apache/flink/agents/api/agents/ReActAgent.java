@@ -257,10 +257,7 @@ public class ReActAgent extends Agent {
         if (skills == null || skills.getSources().isEmpty()) {
             return descriptor;
         }
-        Map<String, Object> arguments =
-                descriptor.getInitialArguments() == null
-                        ? new HashMap<>()
-                        : new HashMap<>(descriptor.getInitialArguments());
+        Map<String, Object> arguments = new HashMap<>(descriptor.getInitialArguments());
         arguments.put(SKILLS_SOURCES_ARGUMENT, skills.getSources());
         // Rebuilt through the language dispatch so a Python chat model stays a Python declaration.
         return ResourceDescriptor.fromJson(
@@ -272,10 +269,7 @@ public class ReActAgent extends Agent {
         if (skills == null || skills.isEmpty()) {
             return descriptor;
         }
-        Map<String, Object> arguments =
-                descriptor.getInitialArguments() == null
-                        ? new HashMap<>()
-                        : new HashMap<>(descriptor.getInitialArguments());
+        Map<String, Object> arguments = new HashMap<>(descriptor.getInitialArguments());
         @SuppressWarnings("unchecked")
         List<String> declared = (List<String>) arguments.get(SKILLS_ARGUMENT);
         Set<String> merged = new LinkedHashSet<>(declared == null ? List.of() : declared);

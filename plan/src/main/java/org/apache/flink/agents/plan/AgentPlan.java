@@ -859,9 +859,7 @@ public class AgentPlan implements Serializable {
             if (descriptor == null) {
                 continue;
             }
-            if (descriptor.getInitialArguments() == null) {
-                // The router resource reads its arguments without checks of its own, so a
-                // descriptor with none has to fail here, named, rather than per routed request.
+            if (descriptor.getInitialArguments().isEmpty()) {
                 throw new IllegalArgumentException(
                         String.format(
                                 "Model router '%s' declares no arguments; it needs at least '%s'.",
@@ -1076,9 +1074,7 @@ public class AgentPlan implements Serializable {
         // setups do), so absence is not an error.
         ResourceDescriptor setupDescriptor = descriptorOf(setupProvider);
         Object connection =
-                setupDescriptor == null || setupDescriptor.getInitialArguments() == null
-                        ? null
-                        : setupDescriptor.getArgument("connection");
+                setupDescriptor == null ? null : setupDescriptor.getArgument("connection");
         if (connection != null && !(connection instanceof String)) {
             throw new IllegalArgumentException(
                     String.format(
@@ -1102,10 +1098,7 @@ public class AgentPlan implements Serializable {
                                 decisionModel, routerName, connection));
             }
         }
-        Object model =
-                setupDescriptor == null || setupDescriptor.getInitialArguments() == null
-                        ? null
-                        : setupDescriptor.getArgument("model");
+        Object model = setupDescriptor == null ? null : setupDescriptor.getArgument("model");
         if (model != null && (!(model instanceof String) || ((String) model).isBlank())) {
             throw new IllegalArgumentException(
                     String.format(
@@ -1186,7 +1179,7 @@ public class AgentPlan implements Serializable {
         // Python-backed setups (declared with PythonResourceDescriptor) carry the
         // same 'prompt'/'tools'/'skills' arguments, so both descriptors are checked.
         ResourceDescriptor judgeDescriptor = descriptorOf(judgeProvider);
-        if (judgeDescriptor == null || judgeDescriptor.getInitialArguments() == null) {
+        if (judgeDescriptor == null) {
             return;
         }
         for (String binding : new String[] {"prompt", "tools", "skills"}) {

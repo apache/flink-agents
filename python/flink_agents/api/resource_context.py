@@ -35,11 +35,18 @@ class ResourceContext(ABC):
 
     @abstractmethod
     def get_subagent_tool(self, name: str) -> "Tool":
-        """Build the executable tool for a registered subagent."""
+        """Get a tool view of a subagent in this scope.
+
+        Across languages, the view may expose only metadata while the owning
+        runtime executes the tool.
+        """
 
     @abstractmethod
     def get_resource(self, name: str, resource_type: "ResourceType") -> "Resource":
-        """Get another resource declared in the same Agent."""
+        """Get a resource visible in the current scope, including inherited resources.
+
+        Raises an exception if the resource cannot be found or initialized.
+        """
 
     @abstractmethod
     def generate_available_skills_prompt(self, *skill_names: str) -> str:

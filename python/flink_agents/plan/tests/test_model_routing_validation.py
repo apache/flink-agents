@@ -132,7 +132,6 @@ def test_plan_provides_declarations_as_the_plan_resource():
         ModelRouter.of("small").strategy(Strategies.rules({})).build()
     )
     provider = plan.resource_providers[ResourceType.MODEL_ROUTER]["router"]
-    assert provider.descriptor.clazz is RouterResource
     assert isinstance(provider.provide(None, AgentConfiguration()), RouterResource)
 
 
@@ -150,7 +149,7 @@ def test_restored_python_router_is_always_provided_as_the_resource(module, clazz
     router["target_module"], router["target_clazz"] = module, clazz
     restored = AgentPlan.model_validate(plan)
     provider = restored.resource_providers[ResourceType.MODEL_ROUTER]["router"]
-    assert provider.descriptor.clazz is RouterResource
+    assert isinstance(provider.provide(None, AgentConfiguration()), RouterResource)
     assert provider.descriptor.arguments == descriptor().arguments
 
 
@@ -159,7 +158,7 @@ def test_custom_router_class_is_provided_as_the_resource():
         ResourceDescriptor(clazz="my.routers.CustomRouter", **descriptor().arguments)
     )
     provider = plan.resource_providers[ResourceType.MODEL_ROUTER]["router"]
-    assert provider.descriptor.clazz is RouterResource
+    assert isinstance(provider.provide(None, AgentConfiguration()), RouterResource)
 
 
 def test_restored_plan_with_an_invalid_router_fails():

@@ -49,19 +49,43 @@ def test_java_descriptor_round_trip_without_importing_target():
     restored = ResourceDescriptor.model_validate_json(wire)
     assert isinstance(restored, JavaResourceDescriptor)
     assert restored == descriptor
-    with pytest.raises(TypeError, match="Java provider"):
-        _ = restored.clazz
+    with pytest.raises(ValueError, match="requires a Python descriptor"):
+        PythonResourceProvider.get("chat", restored)
 
 
-def test_python_descriptor_uses_real_module_and_class():
-    descriptor = ResourceDescriptor(clazz="custom.vendor.Chat", model="demo")
-    assert descriptor.language == "python"
-    assert descriptor.target_module == "custom.vendor"
-    assert descriptor.target_clazz == "Chat"
-    assert (
-        ResourceDescriptor.model_validate_json(descriptor.model_dump_json())
-        == descriptor
+def test_java_descriptor_restores_null_arguments_as_an_empty_object():
+    descriptor = ResourceDescriptor.model_validate_json(
+        '{"language":"java","target_module":"",'
+        '"target_clazz":"custom.vendor.Chat","arguments":null}'
     )
+    assert isinstance(descriptor, JavaResourceDescriptor)
+    assert json.loads(descriptor.model_dump_json())["arguments"] == {}
+
+
+def test_python_descriptor_round_trip_preserves_nested_arguments():
+    descriptor = ResourceDescriptor(
+        clazz="custom.vendor.Chat", options={"tools": ["search"]}
+    )
+    wire = descriptor.model_dump_json()
+    assert json.loads(wire) == {
+        "language": "python",
+        "target_module": "custom.vendor",
+        "target_clazz": "Chat",
+        "arguments": {"options": {"tools": ["search"]}},
+    }
+    restored = ResourceDescriptor.model_validate_json(wire)
+    assert restored == descriptor
+    restored.arguments["options"]["tools"].append("calculator")
+    assert restored != descriptor
+
+
+@pytest.mark.parametrize(
+    "descriptor_type", [ResourceDescriptor, JavaResourceDescriptor]
+)
+def test_mutable_descriptors_are_unhashable(descriptor_type):
+    descriptor = descriptor_type(clazz="custom.vendor.Chat", model="demo")
+    with pytest.raises(TypeError, match="unhashable type"):
+        hash(descriptor)
 
 
 @pytest.mark.parametrize("clazz", ["", "Chat", "module.", ".Chat"])

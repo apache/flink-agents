@@ -17,6 +17,7 @@
  */
 package org.apache.flink.agents.plan.resourceprovider;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.prompt.Prompt;
 import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceContext;
@@ -45,9 +46,16 @@ class JavaSerializableResourceProviderTest {
 
     @Test
     void provideBindsResourceContextToDeserializedInstance() throws Exception {
+        Prompt prompt = Prompt.fromText("Hello {name}");
+        prompt.setResourceContext(mock(ResourceContext.class));
         JavaSerializableResourceProvider registered =
                 JavaSerializableResourceProvider.createResourceProvider(
-                        "greeting", ResourceType.PROMPT, Prompt.fromText("Hello {name}"));
+                        "greeting", ResourceType.PROMPT, prompt);
+        assertThat(
+                        new ObjectMapper()
+                                .readTree(registered.getSerializedResource())
+                                .has("resourceContext"))
+                .isFalse();
         JavaSerializableResourceProvider restored =
                 new JavaSerializableResourceProvider(
                         registered.getName(),

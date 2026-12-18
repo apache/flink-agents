@@ -134,9 +134,9 @@ class JavaResourceContextWrapper(ResourceContext):
         self._j_resource_adapter = j_resource_adapter
 
     @override
-    def get_resource(self, name: str, type: ResourceType) -> Resource:
+    def get_resource(self, name: str, resource_type: ResourceType) -> Resource:
         """Get a resource by name and type."""
-        return self._j_resource_adapter.getResource(name, type.value)
+        return self._j_resource_adapter.getResource(name, resource_type.value)
 
     @override
     def get_subagent_tool(self, name: str) -> Tool:

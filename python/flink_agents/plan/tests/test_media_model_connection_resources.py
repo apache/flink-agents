@@ -117,7 +117,6 @@ def test_media_model_connection_plan_and_shared_client_lifecycle(
     connections = restored.resource_providers[ResourceType.MEDIA_MODEL_CONNECTION]
     assert set(connections) == {"media"}
     assert isinstance(connections["media"], PythonResourceProvider)
-    assert connections["media"].descriptor.clazz is DashScopeMediaModelConnection
     assert connections["media"].descriptor.arguments == {
         "workspace": "workspace-1",
         "timeout": 12,

@@ -31,11 +31,16 @@ import java.util.List;
  */
 public interface ResourceContext {
 
-    /** Get another resource declared in the same Agent. */
+    /**
+     * Gets a resource visible in the current scope, including inherited resources.
+     *
+     * @throws Exception if the resource cannot be found or initialized
+     */
     Resource getResource(String name, ResourceType type) throws Exception;
 
     /**
-     * Get an executable tool view of a subagent declared in this resource scope.
+     * Gets a tool view of a subagent in this scope. Across languages, the view may expose only
+     * metadata while the owning runtime executes the tool.
      *
      * @param subagentName the AGENT resource name, without the callable prefix
      * @throws UnsupportedOperationException if this context does not support subagent tools

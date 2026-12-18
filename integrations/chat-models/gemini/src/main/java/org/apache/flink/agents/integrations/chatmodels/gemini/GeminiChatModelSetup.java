@@ -21,8 +21,6 @@ import org.apache.flink.agents.api.chat.model.BaseChatModelSetup;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 
-import java.util.Map;
-
 import static org.apache.flink.agents.integrations.chatmodels.gemini.GeminiSetupConfiguration.MODEL;
 
 /**
@@ -50,10 +48,7 @@ public class GeminiChatModelSetup extends BaseChatModelSetup {
         this(
                 descriptor,
                 resourceContext,
-                GeminiSetupConfiguration.fromArguments(
-                        descriptor.getInitialArguments() == null
-                                ? Map.of()
-                                : configurationArguments(descriptor)));
+                GeminiSetupConfiguration.fromArguments(configurationArguments(descriptor)));
     }
 
     private GeminiChatModelSetup(

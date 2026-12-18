@@ -22,8 +22,6 @@ import org.apache.flink.agents.api.chat.model.BaseChatModelSetup;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 
-import java.util.Map;
-
 import static org.apache.flink.agents.integrations.chatmodels.bedrock.BedrockSetupConfiguration.MODEL;
 
 /**
@@ -53,10 +51,7 @@ public class BedrockChatModelSetup extends BaseChatModelSetup {
         this(
                 descriptor,
                 resourceContext,
-                BedrockSetupConfiguration.fromArguments(
-                        descriptor.getInitialArguments() == null
-                                ? Map.of()
-                                : configurationArguments(descriptor)));
+                BedrockSetupConfiguration.fromArguments(configurationArguments(descriptor)));
     }
 
     private BedrockChatModelSetup(

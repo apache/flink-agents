@@ -21,12 +21,7 @@ package org.apache.flink.agents.api.resource;
 import org.apache.flink.agents.api.annotation.ApiVersions;
 import org.apache.flink.agents.api.annotation.Experimental;
 
-/**
- * Type enum of resource.
- *
- * <p>Currently, support chat models, decision models, embedding models, media models, media model
- * connections, rerank models and connections, vector stores, tools, and prompts.
- */
+/** Resource categories used to register and look up resources by name. */
 public enum ResourceType {
     CHAT_MODEL("chat_model"),
     CHAT_MODEL_CONNECTION("chat_model_connection"),

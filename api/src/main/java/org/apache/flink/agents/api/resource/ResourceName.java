@@ -23,15 +23,8 @@ import org.apache.flink.agents.api.annotation.Experimental;
 import org.apache.flink.agents.api.annotation.Stable;
 
 /**
- * Hierarchical resource class names for pointing a resource implementation in {@link
- * ResourceDescriptor}.
- *
- * <p>Structure:
- *
- * <ul>
- *   <li>Java implementation: ResourceType.PROVIDER_RESOURCEKIND
- *   <li>Python implementation: ResourceType.Python.PROVIDER_RESOURCEKIND
- * </ul>
+ * Resource implementation names for use in {@link ResourceDescriptor}. Within a resource group,
+ * Java names are declared directly and Python names in a nested {@code Python} class.
  *
  * <p>Example usage:
  *
