@@ -342,6 +342,7 @@ class DashScopeEmbeddingSetupConfiguration(BaseEmbeddingModelSetupConfiguration)
     TEXT_TYPE: ClassVar[ResourceOption[str]] = ResourceOption(
         "text_type",
         str,
+        constraint=AllowedValues(("query", "document")),
         description='Input type for the text API: "query" or "document".',
     )
     DIMENSION: ClassVar[ResourceOption[int]] = ResourceOption(
@@ -477,6 +478,24 @@ class DashScopeEmbeddingModelSetup(BaseEmbeddingModelSetup):
             additional_kwargs=additional_kwargs,
             **kwargs,
         )
+
+    def embed(
+        self, content: EmbeddingContent, **kwargs: Any
+    ) -> EmbeddingResult[list[float] | list[list[float]]]:
+        """Embed content, checking per-call overrides of declared model parameters.
+
+        Overrides of ``model``, ``api_type``, ``text_type``, ``dimension`` and
+        ``instruct`` follow the same rules as at initialization; other
+        provider-specific parameters are passed through.
+
+        Raises:
+            ValueError: If an override of a declared model parameter is invalid.
+        """
+        options = self._setup_configuration
+        for option in (options.MODEL, *options._MODEL_OPTIONS):
+            if option.get_key() in kwargs:
+                option.validate(kwargs[option.get_key()])
+        return super().embed(content, **kwargs)
 
     @property
     def model_kwargs(self) -> Dict[str, Any]:

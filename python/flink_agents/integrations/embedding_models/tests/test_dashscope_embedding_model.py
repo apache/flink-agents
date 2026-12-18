@@ -236,6 +236,7 @@ def test_setup_reports_the_overrides_it_sends(
     [
         ({"dimensions": 256}, "dimensions"),
         ({"dimension": 0}, "dimension"),
+        ({"text_type": "queries"}, "text_type"),
         ({"additional_kwargs": {"api_type": "x"}}, "api_type"),
         ({"api_type": "multimodal", "text_type": "query"}, "text_type is not"),
         (
@@ -247,6 +248,27 @@ def test_setup_reports_the_overrides_it_sends(
 def test_setup_rejects_invalid_options(options: dict, error: str) -> None:
     with pytest.raises(ValueError, match=error):
         DashScopeEmbeddingModelSetup(connection="dashscope", **options)
+
+
+@pytest.mark.parametrize(
+    ("overrides", "error"),
+    [
+        ({"dimension": 0}, "dimension"),
+        ({"text_type": "queries"}, "text_type"),
+        ({"api_type": "x"}, "api_type"),
+    ],
+)
+def test_setup_rejects_invalid_per_call_overrides(
+    connection: DashScopeEmbeddingModelConnection, http_calls, overrides, error
+) -> None:
+    requests, _ = http_calls
+    setup = DashScopeEmbeddingModelSetup(
+        connection="dashscope", resource_context=_make_ctx(lambda *_: connection)
+    )
+    setup.open()
+    with pytest.raises(ValueError, match=error):
+        setup.embed("a river", **overrides)
+    assert requests == []
 
 
 def test_setup_error_hides_additional_kwargs() -> None:
@@ -400,7 +422,8 @@ def test_connection_requires_valid_model_before_request(
     with pytest.raises(ValueError, match="non-empty 'model'"):
         connection.embed("first", api_type=api_type, **model_options)
     if model_options:
-        with pytest.raises(ValueError, match="non-empty 'model'"):
+        # The setup rejects a non-string model before the connection does.
+        with pytest.raises(ValueError, match="model"):
             setup.embed("first", **model_options)
     assert not requests
 
