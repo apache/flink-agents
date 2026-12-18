@@ -17,6 +17,7 @@
 #################################################################################
 import base64
 import binascii
+import re
 import uuid
 from copy import deepcopy
 from types import MappingProxyType
@@ -305,6 +306,13 @@ class AnthropicConnectionConfiguration(ResourceConfiguration):
             "base_url", str, description="Optional base URL for the Anthropic client."
         )
     )
+    DEFAULT_HEADERS: Annotated[ResourceOption[dict], Experimental(since=V1_0_0)] = (
+        ResourceOption(
+            "default_headers",
+            dict,
+            description="HTTP headers sent with every Anthropic request.",
+        )
+    )
     MAX_RETRIES: ClassVar[ResourceOption[int]] = ResourceOption(
         "max_retries",
         int,
@@ -321,10 +329,12 @@ class AnthropicConnectionConfiguration(ResourceConfiguration):
     )
 
     def __init__(self, arguments: Mapping[str, Any]) -> None:
-        """Check the key before resource string conversion."""
+        """Validate connection arguments before resource conversion."""
         _require_non_blank("api_key", arguments.get("api_key"))
         if arguments.get("base_url") is not None:
             _require_non_blank("base_url", arguments["base_url"])
+        if arguments.get("default_headers") is not None:
+            _validate_default_headers(arguments["default_headers"])
         super().__init__(arguments)
 
 
@@ -403,6 +413,22 @@ def _require_string_keys(key: str, value: Any) -> None:
         raise ValueError(msg)
 
 
+def _validate_default_headers(headers: Any) -> None:
+    _require_string_keys("default_headers", headers)
+    seen = set()
+    for name, value in headers.items():
+        if not re.fullmatch(r"[A-Za-z0-9!#$%&'*+.^_`|~-]+", name):
+            msg = "default_headers: invalid HTTP header name"
+            raise ValueError(msg)
+        if name.lower() in seen:
+            msg = "default_headers: duplicate HTTP header name"
+            raise ValueError(msg)
+        seen.add(name.lower())
+        if not isinstance(value, str) or "\r" in value or "\n" in value:
+            msg = "default_headers: expected string values without line breaks"
+            raise ValueError(msg)
+
+
 def _validate_extra_body(name: str, body: Mapping[str, Any]) -> None:
     _require_string_keys(name, body)
     for key in (
@@ -473,15 +499,7 @@ def _request_options(options: Mapping[str, Any]) -> Dict[str, Any]:
     config = kwargs.pop("output_config", {})
     _require_string_keys("output_config", config)
 
-    # SDK 2.x no longer accepts sampling keywords. Use them as fallbacks for
-    # older endpoints, preserving explicit body fields and the SDK's merge order.
-    extra_body = {}
-    for key in ("temperature", "top_p", "top_k"):
-        if key in kwargs:
-            extra_body[key] = kwargs.pop(key)
-    extra_body.update(
-        (key, value) for key, value in extras.items() if key not in kwargs
-    )
+    extra_body = {key: value for key, value in extras.items() if key not in kwargs}
     if body:
         extra_body.update(body)
 
@@ -522,6 +540,11 @@ class AnthropicChatModelConnection(BaseChatModelConnection):
         default=None,
         description=AnthropicConnectionConfiguration.BASE_URL.get_description(),
     )
+    default_headers: Dict[str, str] | None = Field(
+        default=None,
+        description=AnthropicConnectionConfiguration.DEFAULT_HEADERS.get_description(),
+        repr=False,
+    )
     max_retries: int = Field(
         default=AnthropicConnectionConfiguration.MAX_RETRIES.get_default_value(),
         description=AnthropicConnectionConfiguration.MAX_RETRIES.get_description(),
@@ -538,6 +561,7 @@ class AnthropicChatModelConnection(BaseChatModelConnection):
         timeout: float = AnthropicConnectionConfiguration.TIMEOUT.get_default_value(),
         *,
         base_url: str | None = None,
+        default_headers: Mapping[str, str] | None = None,
         **kwargs: Any,
     ) -> None:
         """Initialize the Anthropic chat model connection."""
@@ -546,6 +570,7 @@ class AnthropicChatModelConnection(BaseChatModelConnection):
             {
                 "api_key": api_key,
                 "base_url": base_url,
+                "default_headers": default_headers,
                 "max_retries": max_retries,
                 "timeout": timeout,
                 **kwargs,
@@ -562,6 +587,7 @@ class AnthropicChatModelConnection(BaseChatModelConnection):
             self._client = Anthropic(
                 api_key=self.api_key,
                 base_url=self.base_url,
+                default_headers=self.default_headers,
                 max_retries=self.max_retries,
                 timeout=None if self.timeout == 0 else self.timeout,
             )

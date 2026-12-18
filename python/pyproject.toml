@@ -57,7 +57,7 @@ dependencies = [
     "dashscope>=2.1.0,<3",
     "openai>=3.26.0,<4",
     "typesafe-sdk>=0.7.4,<0.8",
-    "anthropic>=0.77.0",
+    "anthropic>=2.0.0",
     "httpx>=0.27,<0.29",
     "ibm-watsonx-ai>=1.3.42,<1.6.0;python_version<'3.11'",
     "ibm-watsonx-ai>=1.6.0,<2;python_version>='3.11'",

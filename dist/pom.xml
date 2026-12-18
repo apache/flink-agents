@@ -55,6 +55,13 @@ under the License.
                 <artifactId>checker-qual</artifactId>
                 <version>3.49.3</version>
             </dependency>
+            <!-- Anthropic requests 1.9.0 and jackson-module-kotlin requests 1.8.10.
+                 Keep the bundled version independent of dependency order. -->
+            <dependency>
+                <groupId>org.jetbrains.kotlin</groupId>
+                <artifactId>kotlin-reflect</artifactId>
+                <version>1.9.0</version>
+            </dependency>
         </dependencies>
     </dependencyManagement>
 

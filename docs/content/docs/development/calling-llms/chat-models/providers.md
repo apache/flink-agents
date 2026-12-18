@@ -432,6 +432,7 @@ Anthropic provides cloud-based chat models featuring the Claude family, known fo
 |-----------|------|---------|-------------|
 | `api_key` | str | Required | Non-blank Anthropic API key |
 | `base_url` | str | SDK default | Optional non-blank endpoint for this connection, for example a proxy URL. |
+| `default_headers` | dict[str, str] | SDK defaults | HTTP headers sent with every request on this connection. |
 | `max_retries` | int | `3` | SDK retries after the first attempt. Set to `0` to disable SDK retries. |
 | `timeout` | float | `60.0` | Non-negative timeout in seconds. Set to `0` to disable timeouts. |
 
@@ -443,12 +444,29 @@ Anthropic provides cloud-based chat models featuring the Claude family, known fo
 |-----------|------|---------|-------------|
 | `api_key` | String | Required | Non-blank Anthropic API key |
 | `base_url` | String | SDK default | Optional non-blank endpoint for this connection, for example a proxy URL. |
+| `default_headers` | Map&lt;String, String&gt; | SDK defaults | HTTP headers sent with every request on this connection. |
 | `timeout` | Duration / String / Number | SDK default | Request timeout in [duration format]({{< ref "docs/operations/configuration#duration-values" >}}). Unitless integers are milliseconds. Use `0` to disable timeouts. |
 | `max_retries` | int | `2` | SDK retries after the first attempt. Set to `0` to disable SDK retries. |
 
 {{< /tab >}}
 
 {{< /tabs >}}
+
+Use `default_headers` on the connection for gateway routing or to override the SDK's
+`anthropic-version` header. The Java SDK 3.24.0 and the minimum supported Python SDK 2.0.0
+default to `2026-10-21`. Omit the version header to follow the SDK default.
+
+For example, to route requests through a gateway that requires an older API version, add
+these fields to the connection in YAML. Quote the version so YAML treats it as a string.
+
+```yaml
+default_headers:
+  X-Gateway-Tenant: team-a
+  anthropic-version: "2023-06-01"
+```
+
+Header names are case-insensitive and must be unique. Values must be strings without line breaks.
+Use `additional_kwargs` on the setup for request body fields.
 
 `max_retries` must be a non-negative integer. For example, `1` allows up to two HTTP attempts for a retryable error.
 Omitting it keeps the SDK default in Java (currently two retries) and the connector default in Python (three).
@@ -505,12 +523,10 @@ with `additionalProperties: false` on each object. The connector preserves the t
 - Remove `temperature` and `json_prefill` from the setup. In Python, also remove any fourth positional
   argument to `AnthropicChatModelSetup`. Use an [output schema]({{< ref "docs/development/calling-llms/structured-output" >}})
   for structured responses. The connector no longer adds an opening brace to requests or responses.
-- No sampling fields are sent by default. For a model and API version that still accept them, pass
-  `temperature`, `top_p` or `top_k` in `additional_kwargs`. These fields take precedence over legacy
-  top-level sampling arguments. Python's per-call `extra_body` takes precedence over both.
-  The connector leaves version selection to the SDK.
-  The [2026-10-21 API](https://platform.claude.com/docs/en/api/migration-2026-10-21#sampling-parameters-are-removed)
-  rejects these fields.
+- Remove top-level `temperature`, `top_p` and `top_k` from calls. The
+  [2026-10-21 API](https://platform.claude.com/docs/en/api/migration-2026-10-21#sampling-parameters-are-removed)
+  rejects these fields. If the target endpoint and model support sampling, pass the fields
+  through `additional_kwargs`, for example `additional_kwargs={"temperature": 0.5}`.
 - Unknown initialization options now fail when the resource is created. Move any connection-level `model`
   to the setup. Keep `model`, `max_tokens` and `strict_tools` at the top level. Extra body fields cannot
   replace the messages, system prompt or tools assembled for the request.

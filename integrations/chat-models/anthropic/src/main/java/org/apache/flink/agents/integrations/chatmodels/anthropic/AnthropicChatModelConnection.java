@@ -53,6 +53,7 @@ import java.util.stream.Collectors;
 
 import static org.apache.flink.agents.integrations.chatmodels.anthropic.AnthropicConnectionConfiguration.API_KEY;
 import static org.apache.flink.agents.integrations.chatmodels.anthropic.AnthropicConnectionConfiguration.BASE_URL;
+import static org.apache.flink.agents.integrations.chatmodels.anthropic.AnthropicConnectionConfiguration.DEFAULT_HEADERS;
 import static org.apache.flink.agents.integrations.chatmodels.anthropic.AnthropicConnectionConfiguration.MAX_RETRIES;
 import static org.apache.flink.agents.integrations.chatmodels.anthropic.AnthropicConnectionConfiguration.TIMEOUT;
 import static org.apache.flink.agents.integrations.chatmodels.anthropic.AnthropicSetupConfiguration.ADDITIONAL_KWARGS;
@@ -65,7 +66,8 @@ import static org.apache.flink.agents.integrations.chatmodels.anthropic.Anthropi
 /**
  * A chat model integration for the Anthropic Chat service using the official Java SDK.
  *
- * <p>See {@link AnthropicConnectionConfiguration} for credentials, timeouts and SDK retries.
+ * <p>See {@link AnthropicConnectionConfiguration} for credentials, headers, timeouts and SDK
+ * retries.
  *
  * <p>Example usage:
  *
@@ -97,6 +99,10 @@ public class AnthropicChatModelConnection extends BaseChatModelConnection {
         String baseUrl = config.get(BASE_URL);
         if (baseUrl != null) {
             builder.baseUrl(baseUrl);
+        }
+        Map<String, String> headers = config.get(DEFAULT_HEADERS);
+        if (headers != null) {
+            headers.forEach(builder::replaceHeaders);
         }
         Duration timeout = config.get(TIMEOUT);
         if (timeout != null) {
@@ -365,12 +371,6 @@ public class AnthropicChatModelConnection extends BaseChatModelConnection {
         applyOutputConfig(builder, outputSchema, outputConfig, effort);
         extras.remove("output_config");
 
-        // Legacy sampling arguments only fill fields absent from the explicit request body.
-        for (String key : List.of("temperature", "top_p", "top_k")) {
-            if (!extras.containsKey(key) && modelParams.containsKey(key)) {
-                extras.put(key, modelParams.get(key));
-            }
-        }
         extras.forEach(
                 (key, value) ->
                         builder.putAdditionalBodyProperty(
@@ -394,12 +394,15 @@ public class AnthropicChatModelConnection extends BaseChatModelConnection {
         if (deriveFormat) {
             config.format(toNativeFormat((Class<?>) outputSchema));
         }
-        supplied.forEach(
-                (key, value) ->
-                        config.putAdditionalProperty(key, AnthropicChatUtils.toJsonValue(value)));
         if (effort != null) {
-            config.putAdditionalProperty(EFFORT.getKey(), JsonValue.from(effort));
+            config.effort(OutputConfig.Effort.of(effort));
         }
+        supplied.forEach(
+                (key, value) -> {
+                    if (effort == null || !EFFORT.getKey().equals(key)) {
+                        config.putAdditionalProperty(key, AnthropicChatUtils.toJsonValue(value));
+                    }
+                });
         builder.outputConfig(config.build());
     }
 }

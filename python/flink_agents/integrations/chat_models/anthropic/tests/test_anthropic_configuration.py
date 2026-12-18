@@ -23,6 +23,7 @@ from threading import Thread
 from unittest.mock import MagicMock
 
 import pytest
+from anthropic import Anthropic
 from pydantic import BaseModel
 
 from flink_agents.api.agents.types import OutputSchema
@@ -46,6 +47,14 @@ from flink_agents.plan.tools.function_tool import FunctionTool
         ("api_key", 42),
         ("base_url", "  "),
         ("base_url", 42),
+        ("default_headers", "foo"),
+        ("default_headers", {1: "foo"}),
+        ("default_headers", {"": "foo"}),
+        ("default_headers", {"x space": "foo"}),
+        ("default_headers", {"x": 1}),
+        ("default_headers", {"x": "one\rtwo"}),
+        ("default_headers", {"x": "one\ntwo"}),
+        ("default_headers", {"x": "one", "X": "two"}),
         ("max_retries", None),
         ("max_retries", -1),
         ("max_retries", 1.5),
@@ -163,9 +172,18 @@ def test_rejects_invalid_additional_kwargs(extra):
         )
 
 
-def test_temperature_is_no_longer_a_setup_option():
-    with pytest.raises(ValueError, match="temperature"):
-        AnthropicChatModelSetup("server", temperature=0.1)
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("temperature", 0.1),
+        ("top_k", 3),
+        ("top_p", 0.8),
+        ("default_headers", {"X-Gateway-Tenant": "tenant-a"}),
+    ],
+)
+def test_setup_rejects_unknown_options(key, value):
+    with pytest.raises(ValueError, match=key):
+        AnthropicChatModelSetup("server", **{key: value})
 
 
 def test_setup_copies_nested_arguments_and_stop_sequences():
@@ -205,6 +223,7 @@ def endpoint(monkeypatch):
             )
 
     with HTTPServer(("127.0.0.1", 0), Handler) as server:
+        monkeypatch.delenv("ANTHROPIC_CUSTOM_HEADERS", raising=False)
         monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:1")
         monkeypatch.setenv("NO_PROXY", "127.0.0.1")
         thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05})
@@ -235,13 +254,15 @@ chat_model_connections:
     clazz: anthropic
     api_key: test-key
     base_url: {url}
+    default_headers:
+      X-Gateway-Tenant: tenant-a
     max_retries: 0
     timeout: 1.5
 chat_model_setups:
   - name: chat
     clazz: anthropic
     connection: server
-    model: claude-sonnet-4-5
+    model: claude-opus-4-6
     max_tokens: "256"
     strict_tools: true
     effort: high
@@ -285,6 +306,9 @@ chat_model_setups:
     finally:
         connection.close()
 
+    for headers, body in sent:
+        assert headers.get_all("X-Gateway-Tenant") == ["tenant-a"]
+        assert "default_headers" not in body
     (_, first), (_, second) = sent
     assert first["model"] == "claude-sonnet-4-6"
     assert first["max_tokens"] == 1
@@ -292,7 +316,7 @@ chat_model_setups:
     assert first["thinking"] == {"type": "disabled"}
     assert first["output_config"] == {"effort": "xhigh"}
     assert "strict" not in first["tools"][0]
-    assert second["model"] == "claude-sonnet-4-5"
+    assert second["model"] == "claude-opus-4-6"
     assert second["max_tokens"] == 256
     assert second["stop_sequences"] == ["END"]
     assert second["tools"][0]["strict"] is True
@@ -332,26 +356,25 @@ def test_passthrough_and_generated_format_share_output_config(endpoint):
     assert extras == before
 
 
-def test_sdk_defaults_and_explicit_legacy_sampling(endpoint, monkeypatch):
+@pytest.mark.parametrize("options", [{}, {"default_headers": {}}])
+def test_sdk_defaults(endpoint, monkeypatch, options):
     url, sent = endpoint
     monkeypatch.setenv("ANTHROPIC_BASE_URL", url)
-    connection = AnthropicChatModelConnection("test-key", max_retries=0)
+    connection = AnthropicChatModelConnection("test-key", max_retries=0, **options)
     context = MagicMock(spec=ResourceContext)
     context.get_resource.return_value = connection
     setup = AnthropicChatModelSetup("server", resource_context=context)
     setup.open()
-    messages = [ChatMessage.user("hi")]
-    connection_version = connection.client.default_headers["anthropic-version"]
-    extras = {"temperature": 0.5, "top_k": 3}
-    headers = {"Anthropic-Version": "2023-06-01"}
     try:
-        setup.chat(messages)
-        setup.chat(messages, additional_kwargs=extras, top_p=0.8, extra_headers=headers)
+        setup.chat([ChatMessage.user("hi")])
     finally:
         connection.close()
 
-    (defaults, first), (explicit, second) = sent
-    assert defaults["anthropic-version"] == connection_version
+    headers, body = sent[0]
+    with Anthropic(api_key="test-key") as client:
+        assert headers.get_all("anthropic-version") == [
+            client.default_headers["anthropic-version"]
+        ]
     assert (
         not {
             "temperature",
@@ -362,38 +385,39 @@ def test_sdk_defaults_and_explicit_legacy_sampling(endpoint, monkeypatch):
             "output_config",
             "json_prefill",
         }
-        & first.keys()
+        & body.keys()
     )
-    assert len(first["messages"]) == 1
-    assert explicit.get_all("anthropic-version") == ["2023-06-01"]
-    assert second["temperature"] == 0.5
-    assert second["top_k"] == 3
-    assert second["top_p"] == 0.8
-    assert extras == {"temperature": 0.5, "top_k": 3}
-    assert headers == {"Anthropic-Version": "2023-06-01"}
+    assert len(body["messages"]) == 1
 
 
-def test_explicit_sampling_body_fields_win_over_legacy_call_arguments(endpoint):
+def test_default_headers_and_legacy_body_parameters(endpoint):
     url, sent = endpoint
-    connection = AnthropicChatModelConnection("test-key", base_url=url, max_retries=0)
-    body = {"temperature": 0.0}
+    headers = {"Anthropic-Version": "2023-06-01", "X-Gateway-Tenant": "tenant-a"}
+    connection = AnthropicChatModelConnection(
+        "test-key", base_url=url, max_retries=0, default_headers=headers
+    )
+    headers.clear()
+    extras = {"temperature": 0.5, "top_k": 3, "top_p": 0.8}
+    messages = [ChatMessage.user("hi")]
+    options = {"model": "claude-sonnet-4-6", "max_tokens": 32}
     try:
         connection.chat(
-            [ChatMessage.user("hi")],
-            model="claude-sonnet-4-6",
-            max_tokens=32,
-            temperature=0.1,
-            top_p=None,
-            top_k=4,
-            additional_kwargs={"temperature": 0.5, "top_p": 0.8},
-            extra_body=body,
-            extra_headers={"anthropic-version": "2023-06-01"},
+            messages,
+            **options,
+            additional_kwargs=extras,
+            extra_headers={"X-Gateway-Tenant": "tenant-b"},
         )
+        connection.chat(messages, **options)
     finally:
         connection.close()
 
-    _, request = sent[0]
-    assert request["temperature"] == 0.0
-    assert request["top_p"] == 0.8
-    assert request["top_k"] == 4
-    assert body == {"temperature": 0.0}
+    (first_headers, first), (second_headers, second) = sent
+    for request_headers in (first_headers, second_headers):
+        assert request_headers.get_all("anthropic-version") == ["2023-06-01"]
+    assert first_headers.get_all("X-Gateway-Tenant") == ["tenant-b"]
+    assert second_headers.get_all("X-Gateway-Tenant") == ["tenant-a"]
+    assert first["temperature"] == 0.5
+    assert first["top_k"] == 3
+    assert first["top_p"] == 0.8
+    assert extras == {"temperature": 0.5, "top_k": 3, "top_p": 0.8}
+    assert not extras.keys() & second.keys()

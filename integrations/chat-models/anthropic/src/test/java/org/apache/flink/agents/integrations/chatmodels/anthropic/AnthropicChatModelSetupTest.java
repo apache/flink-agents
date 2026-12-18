@@ -19,6 +19,7 @@
 package org.apache.flink.agents.integrations.chatmodels.anthropic;
 
 import com.anthropic.models.messages.MessageCreateParams;
+import com.anthropic.models.messages.OutputConfig;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import org.apache.flink.agents.api.chat.messages.ChatMessage;
@@ -74,7 +75,15 @@ class AnthropicChatModelSetupTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"temperature", "json_prefill", "max_retries"})
+    @ValueSource(
+            strings = {
+                "temperature",
+                "top_p",
+                "top_k",
+                "json_prefill",
+                "max_retries",
+                "default_headers"
+            })
     void rejectsUnknownSetupOptions(String key) {
         ResourceDescriptor input = base().addInitialArgument(key, 1).build();
         assertThatThrownBy(() -> new AnthropicChatModelSetup(input, NOOP))
@@ -192,8 +201,8 @@ class AnthropicChatModelSetupTest {
                     connection.buildRequest(
                             List.of(ChatMessage.user("hi")), null, setup.getParameters(), null);
             assertThat(params.maxTokens()).isEqualTo(2147483648L);
-            assertThat(params.outputConfig().orElseThrow()._additionalProperties())
-                    .containsKey("effort");
+            assertThat(params.outputConfig().orElseThrow().effort())
+                    .hasValue(OutputConfig.Effort.HIGH);
             assertThat(params._additionalBodyProperties()).containsKey("cache_control");
             assertThat(params.stopSequences().orElseThrow()).containsExactly("END");
             assertThat(setup.getParameters())

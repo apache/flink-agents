@@ -28,10 +28,15 @@ import org.apache.flink.agents.api.utils.StringValidationUtils;
 
 import java.time.Duration;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.regex.Pattern;
 
 /** Initialization parameters for {@link AnthropicChatModelConnection}. */
 @Stable(since = ApiVersions.V1_0_0)
 public final class AnthropicConnectionConfiguration extends ResourceConfiguration {
+    private static final Pattern HEADER_NAME = Pattern.compile("[A-Za-z0-9!#$%&'*+.^_`|~-]+");
+
     public static final String RESOURCE_NAME = ResourceName.ChatModel.ANTHROPIC_CONNECTION;
 
     public static final ResourceOption<String> API_KEY =
@@ -44,6 +49,14 @@ public final class AnthropicConnectionConfiguration extends ResourceConfiguratio
     public static final ResourceOption<String> BASE_URL =
             ResourceOption.builder("base_url", String.class)
                     .description("Base URL for this Anthropic client. Omit to use the SDK default.")
+                    .build();
+
+    @Experimental(since = ApiVersions.V1_0_0)
+    @SuppressWarnings("unchecked")
+    public static final ResourceOption<Map<String, String>> DEFAULT_HEADERS =
+            ResourceOption.builder(
+                            "default_headers", (Class<Map<String, String>>) (Class<?>) Map.class)
+                    .description("HTTP headers sent with every Anthropic request.")
                     .build();
 
     public static final ResourceOption<Duration> TIMEOUT =
@@ -61,12 +74,36 @@ public final class AnthropicConnectionConfiguration extends ResourceConfiguratio
 
     private AnthropicConnectionConfiguration(Map<String, Object> arguments) {
         super(arguments);
+        Map<?, ?> headers = get(DEFAULT_HEADERS);
+        if (headers != null) {
+            validateDefaultHeaders(headers);
+        }
         Duration timeout = get(TIMEOUT);
         if (timeout != null
                 && (timeout.isNegative()
                         || timeout.compareTo(Duration.ofMillis(Integer.MAX_VALUE)) > 0)) {
             throw new IllegalArgumentException(
                     "timeout must be between Duration.ZERO and Duration.ofMillis(Integer.MAX_VALUE).");
+        }
+    }
+
+    private static void validateDefaultHeaders(Map<?, ?> headers) {
+        Set<String> names = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        for (Map.Entry<?, ?> entry : headers.entrySet()) {
+            Object name = entry.getKey();
+            if (!(name instanceof String) || !HEADER_NAME.matcher((String) name).matches()) {
+                throw new IllegalArgumentException("default_headers: invalid HTTP header name");
+            }
+            if (!names.add((String) name)) {
+                throw new IllegalArgumentException("default_headers: duplicate HTTP header name");
+            }
+            Object value = entry.getValue();
+            if (!(value instanceof String)
+                    || ((String) value).contains("\r")
+                    || ((String) value).contains("\n")) {
+                throw new IllegalArgumentException(
+                        "default_headers: expected string values without line breaks");
+            }
         }
     }
 

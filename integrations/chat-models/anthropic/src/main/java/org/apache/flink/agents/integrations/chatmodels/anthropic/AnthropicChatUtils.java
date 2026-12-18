@@ -137,13 +137,9 @@ final class AnthropicChatUtils {
                         "Anthropic cannot send block type " + block.getType());
             }
         }
-        return MessageParam.builder()
-                .role(
-                        message.getRole() == MessageRole.ASSISTANT
-                                ? MessageParam.Role.ASSISTANT
-                                : MessageParam.Role.USER)
-                .contentOfBlockParams(blocks)
-                .build();
+        return message.getRole() == MessageRole.ASSISTANT
+                ? MessageParam.ofAssistantOfContentBlockParams(blocks)
+                : MessageParam.ofUserOfContentBlockParams(blocks);
     }
 
     private static ContentBlockParam toMediaBlockParam(MediaBlock block) {
@@ -249,10 +245,8 @@ final class AnthropicChatUtils {
             }
             param.contentOfBlocks(content);
         }
-        return MessageParam.builder()
-                .role(MessageParam.Role.USER)
-                .contentOfBlockParams(List.of(ContentBlockParam.ofToolResult(param.build())))
-                .build();
+        return MessageParam.ofUserOfContentBlockParams(
+                List.of(ContentBlockParam.ofToolResult(param.build())));
     }
 
     private static ToolResultBlockParam.Content.Block toToolResultContent(DataContentBlock block) {
@@ -416,7 +410,7 @@ final class AnthropicChatUtils {
             }
 
             if (strictToolsEnabled) {
-                toolBuilder.putAdditionalProperty("strict", JsonValue.from(true));
+                toolBuilder.strict(true);
             }
 
             anthropicTools.add(toolBuilder.build());

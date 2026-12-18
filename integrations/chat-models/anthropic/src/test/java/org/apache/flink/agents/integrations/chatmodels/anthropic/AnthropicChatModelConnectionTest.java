@@ -38,6 +38,8 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
+import com.sun.net.httpserver.Headers;
+import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;
 import org.apache.flink.agents.api.chat.messages.ChatMessage;
 import org.apache.flink.agents.api.chat.messages.ChatResult;
@@ -62,6 +64,7 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.NullSource;
 
+import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
@@ -186,6 +189,12 @@ class AnthropicChatModelConnectionTest {
         }
         assertInvalidConnectionOption("base_url", " ");
         assertInvalidConnectionOption("base_url", 42);
+        assertInvalidConnectionOption("default_headers", "X-Gateway: test");
+        assertInvalidConnectionOption("default_headers", Map.of(1, "test"));
+        assertInvalidConnectionOption("default_headers", Map.of("X-Gateway", 42));
+        assertInvalidConnectionOption("default_headers", Map.of("bad name", "test"));
+        assertInvalidConnectionOption("default_headers", Map.of("X-Gateway", "a\r\nb"));
+        assertInvalidConnectionOption("default_headers", Map.of("X-Id", "a", "x-id", "b"));
         assertInvalidConnectionOption("api_key", " ");
         assertInvalidConnectionOption("api_key", 42);
         assertInvalidConnectionOption("model", CAPABLE_MODEL);
@@ -203,14 +212,12 @@ class AnthropicChatModelConnectionTest {
                 .hasMessageContaining(key);
     }
 
-    @Test
-    void sendsOneOutputConfigAndStrictToolsToTheConfiguredEndpoint() throws Exception {
+    private static HttpServer messagesServer(HttpHandler capture) throws IOException {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        AtomicReference<byte[]> body = new AtomicReference<>();
         server.createContext(
                 "/proxy/v1/messages",
                 exchange -> {
-                    body.set(exchange.getRequestBody().readAllBytes());
+                    capture.handle(exchange);
                     byte[] response =
                             ("{\"id\":\"msg_test\",\"type\":\"message\",\"role\":\"assistant\","
                                             + "\"model\":\"claude-sonnet-4-6\",\"content\":[{\"type\":\"text\",\"text\":\"ok\"}],"
@@ -223,6 +230,19 @@ class AnthropicChatModelConnectionTest {
                         stream.write(response);
                     }
                 });
+        return server;
+    }
+
+    @Test
+    void sendsOneOutputConfigAndStrictToolsToTheConfiguredEndpoint() throws Exception {
+        AtomicReference<byte[]> body = new AtomicReference<>();
+        AtomicReference<Headers> headers = new AtomicReference<>();
+        HttpServer server =
+                messagesServer(
+                        exchange -> {
+                            headers.set(exchange.getRequestHeaders());
+                            body.set(exchange.getRequestBody().readAllBytes());
+                        });
         String url = "http://127.0.0.1:" + server.getAddress().getPort() + "/proxy";
         ResourceDescriptor input =
                 new ResourceDescriptor(
@@ -242,6 +262,7 @@ class AnthropicChatModelConnectionTest {
             connection.close();
             server.stop(0);
         }
+        assertThat(headers.get().get("anthropic-version")).containsExactly("2026-10-21");
         JsonNode json =
                 MAPPER.reader()
                         .with(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
@@ -253,7 +274,54 @@ class AnthropicChatModelConnectionTest {
         assertThat(json.at("/tools/0/input_schema/additionalProperties").asBoolean(true)).isFalse();
         assertThat(json.at("/cache_control/type").asText()).isEqualTo("ephemeral");
         assertThat(json.has("temperature")).isFalse();
+        assertThat(json.has("top_p")).isFalse();
+        assertThat(json.has("top_k")).isFalse();
         assertThat(json.has("effort")).isFalse();
+    }
+
+    @Test
+    void sendsConnectionHeadersOncePerRequestAndPassesThroughLegacyBodyFields() throws Exception {
+        AtomicReference<Headers> headers = new AtomicReference<>();
+        AtomicReference<JsonNode> body = new AtomicReference<>();
+        HttpServer server =
+                messagesServer(
+                        exchange -> {
+                            headers.set(exchange.getRequestHeaders());
+                            body.set(MAPPER.readTree(exchange.getRequestBody()));
+                        });
+        String yaml =
+                "name: conn\nclazz: anthropic\ntype: java\napi_key: test-key\nmax_retries: 0\n"
+                        + "base_url: http://127.0.0.1:"
+                        + server.getAddress().getPort()
+                        + "/proxy\n"
+                        + "default_headers:\n  X-Gateway: test\n  Anthropic-Version: '2023-06-01'\n";
+        DescriptorSpec spec =
+                new ObjectMapper(new YAMLFactory()).readValue(yaml, DescriptorSpec.class);
+        ResourceDescriptor input =
+                YamlLoader.buildDescriptor(spec, ResourceType.CHAT_MODEL_CONNECTION);
+        AnthropicChatModelConnection connection = new AnthropicChatModelConnection(input, NOOP);
+        server.start();
+        try {
+            Map<String, Object> params = params();
+            params.put("additional_kwargs", Map.of("temperature", 0.3, "top_p", 0.9, "top_k", 10));
+            connection.chat(userMessage(), List.of(), params);
+            assertThat(headers.get().get("anthropic-version")).containsExactly("2023-06-01");
+            assertThat(headers.get().get("X-Gateway")).containsExactly("test");
+            assertThat(body.get().has("default_headers")).isFalse();
+            assertThat(body.get().path("temperature").asDouble()).isEqualTo(0.3);
+            assertThat(body.get().path("top_p").asDouble()).isEqualTo(0.9);
+            assertThat(body.get().path("top_k").asInt()).isEqualTo(10);
+
+            connection.chat(userMessage(), List.of(), params());
+            assertThat(headers.get().get("anthropic-version")).containsExactly("2023-06-01");
+            assertThat(headers.get().get("X-Gateway")).containsExactly("test");
+            assertThat(body.get().has("temperature")).isFalse();
+            assertThat(body.get().has("top_p")).isFalse();
+            assertThat(body.get().has("top_k")).isFalse();
+        } finally {
+            connection.close();
+            server.stop(0);
+        }
     }
 
     @Test
@@ -308,6 +376,9 @@ class AnthropicChatModelConnectionTest {
                         .cacheCreation(Optional.empty())
                         .cacheCreationInputTokens(Optional.empty())
                         .cacheReadInputTokens(Optional.empty())
+                        .inferenceGeo(Optional.empty())
+                        .outputTokensDetails(Optional.empty())
+                        .speed(Optional.empty())
                         .serverToolUse(Optional.empty())
                         .serviceTier(Optional.empty())
                         .build();
@@ -315,6 +386,9 @@ class AnthropicChatModelConnectionTest {
                 .id("msg_test")
                 .model(Model.of("claude-sonnet-4-20250514"))
                 .addContent(TextBlock.builder().text(text).citations(Optional.empty()).build())
+                .container(Optional.empty())
+                .diagnostics(Optional.empty())
+                .stopDetails(Optional.empty())
                 .stopReason(stopReason)
                 .stopSequence(Optional.empty())
                 .usage(usage)
@@ -774,37 +848,6 @@ class AnthropicChatModelConnectionTest {
     }
 
     @Test
-    void onlyExplicitSamplingOptionsReachTheRequest() {
-        MessageCreateParams defaults = build(CAPABLE_MODEL, null);
-        assertThat(defaults.temperature()).isEmpty();
-        assertThat(defaults._additionalBodyProperties()).isEmpty();
-        Map<String, Object> params = paramsWithModel("claude-opus-4-7");
-        params.put("additional_kwargs", Map.of("temperature", 0.0, "top_p", 0.9, "top_k", 2));
-        MessageCreateParams request =
-                connection().buildRequest(userMessage(), List.of(), params, null);
-        JsonNode body = ObjectMappers.jsonMapper().valueToTree(request._additionalBodyProperties());
-        assertThat(body.get("temperature").doubleValue()).isZero();
-        assertThat(body.get("top_p").doubleValue()).isEqualTo(0.9);
-        assertThat(body.get("top_k").intValue()).isEqualTo(2);
-    }
-
-    @Test
-    void explicitSamplingBodyFieldsWinOverLegacyCallArguments() {
-        Map<String, Object> params = paramsWithModel(CAPABLE_MODEL);
-        params.put("temperature", 0.1);
-        params.put("top_p", null);
-        params.put("top_k", 4);
-        params.put("additional_kwargs", Map.of("temperature", 0.0, "top_p", 0.8));
-
-        MessageCreateParams request =
-                connection().buildRequest(userMessage(), List.of(), params, null);
-        JsonNode body = ObjectMappers.jsonMapper().valueToTree(request._additionalBodyProperties());
-        assertThat(body.get("temperature").doubleValue()).isZero();
-        assertThat(body.get("top_p").doubleValue()).isEqualTo(0.8);
-        assertThat(body.get("top_k").intValue()).isEqualTo(4);
-    }
-
-    @Test
     void dedicatedStopsOverrideLegacyPassThrough() {
         Map<String, Object> params = params();
         params.put("additional_kwargs", Map.of("stop_sequences", List.of("A")));
@@ -1022,7 +1065,7 @@ class AnthropicChatModelConnectionTest {
                         .messages()
                         .get(0)
                         .content()
-                        .asBlockParams();
+                        .asContentBlockParams();
         assertThat(blocks).hasSize(3);
         assertThat(blocks.get(0).asThinking().thinking()).isEqualTo("think");
         assertThat(blocks.get(0).asThinking().signature()).isEqualTo("signed");
