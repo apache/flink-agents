@@ -342,6 +342,14 @@ class TestChatModelActionRetry:
         [
             ({"model_group": "primary"}, {"requestedGroup": "primary"}),
             ({"provider_fallback": False}, {"fallback": False}),
+            (
+                {
+                    "model_group": "\u00a0",
+                    "reported_model_group": "\u202f\u0085",
+                    "provider_fallback": True,
+                },
+                {"fallback": True},
+            ),
             ({"model_group": " ", "provider_fallback": "true"}, {}),
         ],
     )

@@ -696,6 +696,15 @@ class ChatModelActionRetryTest {
                                 true)),
                 Arguments.of(Map.of("model_group", "primary"), Map.of("requestedGroup", "primary")),
                 Arguments.of(Map.of("provider_fallback", false), Map.of("fallback", false)),
+                Arguments.of(
+                        Map.of(
+                                "model_group",
+                                "\u00a0",
+                                "reported_model_group",
+                                "\u202f\u0085",
+                                "provider_fallback",
+                                true),
+                        Map.of("fallback", true)),
                 Arguments.of(Map.of("model_group", " ", "provider_fallback", "true"), Map.of()));
     }
 

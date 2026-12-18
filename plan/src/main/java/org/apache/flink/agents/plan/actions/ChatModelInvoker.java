@@ -739,11 +739,11 @@ public final class ChatModelInvoker {
         }
         Map<String, Object> routing = new HashMap<>();
         Object requested = response.getMetadata().get(ChatResultMetadataKeys.MODEL_GROUP);
-        if (requested instanceof String && !((String) requested).isBlank()) {
+        if (isNonBlankGroup(requested)) {
             routing.put(LLMExecutionMetadataKeys.REQUESTED_GROUP, requested);
         }
         Object reported = response.getMetadata().get(ChatResultMetadataKeys.REPORTED_MODEL_GROUP);
-        if (reported instanceof String && !((String) reported).isBlank()) {
+        if (isNonBlankGroup(reported)) {
             routing.put(LLMExecutionMetadataKeys.REPORTED_GROUP, reported);
         }
         Object fallback = response.getMetadata().get(ChatResultMetadataKeys.PROVIDER_FALLBACK);
@@ -762,5 +762,17 @@ public final class ChatModelInvoker {
             chatModel.recordTokenMetrics(
                     requestMetricGroup, response.getModel(), prompt, completion);
         }
+    }
+
+    private static boolean isNonBlankGroup(Object value) {
+        // Python str.strip() also treats nonbreaking spaces and NEXT LINE as whitespace.
+        return value instanceof String
+                && ((String) value)
+                        .codePoints()
+                        .anyMatch(
+                                c ->
+                                        !Character.isWhitespace(c)
+                                                && !Character.isSpaceChar(c)
+                                                && c != 0x85);
     }
 }
