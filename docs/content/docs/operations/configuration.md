@@ -33,7 +33,8 @@ to jobs that load the same file.
 
 ### Setting via the AgentsExecutionEnvironment
 
-Users can explicitly modify the configuration when defining the `AgentsExecutionEnvironment`:
+Use `get` and `set` with a `ConfigOption` for typed configuration.
+For dynamic keys, use `get_str` and `set_str` in Python or `getString` and `setString` in Java.
 
 {{< tabs>}}
 {{< tab "python" >}}
@@ -46,12 +47,12 @@ agents_env = AgentsExecutionEnvironment.get_execution_environment(env)
 # Get configuration object from the environment
 config = agents_env.get_config()
 
-# Set an option using its string key
-config.set_int("action-state-store.kafka.num-partitions", 128)
-
-# Set framework-level configuration using a predefined ConfigOption class
-# This ensures type safety and better integration with the framework.
+config.set(ActionStateStoreOptions.KAFKA_NUM_PARTITIONS, 128)
 config.set(AgentExecutionOptions.MODEL_MAX_RETRIES, 3)
+retries = config.get(AgentExecutionOptions.MODEL_MAX_RETRIES)
+
+config.set_str("tenant_id", "tenant-a")
+tenant = config.get_str("tenant_id", "default")
 ```
 
 {{< /tab >}}
@@ -65,14 +66,13 @@ AgentsExecutionEnvironment agentsEnv = AgentsExecutionEnvironment.getExecutionEn
 // Get configuration object
 Configuration config = agentsEnv.getConfig();
 
-// Set an option using its string key
-config.setInt("action-state-store.kafka.num-partitions", 128);  // Kafka topic partitions count
-
-// Set the list of event listeners
+config.set(ActionStateStoreOptions.KAFKA_NUM_PARTITIONS, 128);
 config.set(AgentExecutionOptions.EVENT_LISTENERS, List.of(MyCustomListener.class.getName()));
-
-// Set framework configuration using ConfigOption (predefined option class)
 config.set(AgentExecutionOptions.MODEL_MAX_RETRIES, 3);
+int retries = config.get(AgentExecutionOptions.MODEL_MAX_RETRIES);
+
+config.setString("tenant_id", "tenant-a");
+String tenant = config.getString("tenant_id", "default");
 ```
 
 {{< /tab >}}

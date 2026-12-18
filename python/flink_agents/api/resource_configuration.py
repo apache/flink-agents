@@ -33,22 +33,11 @@ from pydantic import (
 )
 from typing_extensions import Self
 
+from flink_agents.api.configuration import _parse_integer
 from flink_agents.api.duration import parse_duration
 from flink_agents.api.resource_option import ResourceOption
 
 T = TypeVar("T")
-
-
-def _parse_integer(value: Any) -> int:
-    if isinstance(value, int) and not isinstance(value, bool):
-        return value
-    if isinstance(value, str):
-        try:
-            return int(value)
-        except ValueError:
-            pass
-    msg = "Expected an integer or a decimal integer string"
-    raise ValueError(msg)
 
 
 def _parse_string(value: Any) -> str | None:

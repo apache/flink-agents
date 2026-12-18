@@ -63,32 +63,7 @@ public class AgentConfiguration implements Configuration {
     }
 
     @Override
-    public void setStr(String key, String value) {
-        confData.put(key, value);
-    }
-
-    @Override
-    public void setInt(String key, int value) {
-        confData.put(key, value);
-    }
-
-    @Override
-    public void setLong(String key, long value) {
-        confData.put(key, value);
-    }
-
-    @Override
-    public void setFloat(String key, float value) {
-        confData.put(key, value);
-    }
-
-    @Override
-    public void setDouble(String key, double value) {
-        confData.put(key, value);
-    }
-
-    @Override
-    public void setBool(String key, boolean value) {
+    public void setString(String key, String value) {
         confData.put(key, value);
     }
 
@@ -115,51 +90,13 @@ public class AgentConfiguration implements Configuration {
     }
 
     @Override
-    public Integer getInt(String key, Integer defaultValue) {
-        return Optional.ofNullable(confData.get(key))
-                .map(Object::toString)
-                .map(Integer::parseInt)
-                .orElse(defaultValue);
-    }
-
-    @Override
-    public Long getLong(String key, Long defaultValue) {
-        return Optional.ofNullable(confData.get(key))
-                .map(Object::toString)
-                .map(Long::parseLong)
-                .orElse(defaultValue);
-    }
-
-    @Override
-    public Float getFloat(String key, Float defaultValue) {
-        return Optional.ofNullable(confData.get(key))
-                .map(Object::toString)
-                .map(Float::parseFloat)
-                .orElse(defaultValue);
-    }
-
-    @Override
-    public Double getDouble(String key, Double defaultValue) {
-        return Optional.ofNullable(confData.get(key))
-                .map(Object::toString)
-                .map(Double::parseDouble)
-                .orElse(defaultValue);
-    }
-
-    @Override
-    public Boolean getBool(String key, Boolean defaultValue) {
-        return Optional.ofNullable(confData.get(key))
-                .map(Object::toString)
-                .map(Boolean::valueOf)
-                .orElse(defaultValue);
-    }
-
-    @Override
-    public String getStr(String key, String defaultValue) {
+    @Nullable
+    public String getString(String key, @Nullable String defaultValue) {
         return Optional.ofNullable(confData.get(key)).map(Object::toString).orElse(defaultValue);
     }
 
     @Override
+    @Nullable
     public <T> T get(ConfigOption<T> option) {
         return option.validate(readValue(option));
     }

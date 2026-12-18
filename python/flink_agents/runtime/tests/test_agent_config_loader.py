@@ -23,6 +23,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from flink_agents.api.configuration import ConfigOption
 from flink_agents.api.core_options import (
     ActionStateStoreOptions,
     AgentExecutionOptions,
@@ -268,7 +269,7 @@ def test_config_yaml_uses_file_order(
 
     assert conf.get(TraceLogOptions.PRETTY_PRINT) is flat_first
     assert conf.get_str("job-identifier") == "demo"
-    assert conf.get_int("model.max-retries") == 3
+    assert conf.get(AgentExecutionOptions.MODEL_MAX_RETRIES) == 3
 
 
 @pytest.mark.parametrize("flink_version", [FLINK_1_20, FLINK_2_3])
@@ -422,12 +423,12 @@ def test_load_configuration_from_file() -> None:
 
         # Test that nested configuration is properly flattened
         assert config.get_str("database.host") == "localhost"
-        assert config.get_int("database.port") == 5432
+        assert config.get(ConfigOption("database.port", int)) == 5432
         assert config.get_str("database.credentials.username") == "admin"
         assert config.get_str("database.credentials.password") == "secret"
         assert config.get_str("api.endpoint") == "/api/v1"
-        assert config.get_float("api.timeout") == 30.0
-        assert config.get_bool("debug") is True
+        assert config.get(ConfigOption("api.timeout", float)) == 30.0
+        assert config.get(ConfigOption("debug", bool)) is True
     finally:
         config_file = Path(config_file)
         config_file.unlink()
@@ -483,7 +484,7 @@ def test_agent_keys_follow_file_order(tmp_path: Path, flat_first: bool) -> None:
     config = _load_yaml_config(config_file)
 
     assert config.get_str("job-identifier") == ("nested" if flat_first else "flat")
-    assert config.get_bool("debug") is True
+    assert config.get(ConfigOption("debug", bool)) is True
 
 
 def test_load_empty_configuration_file(tmp_path: Path) -> None:

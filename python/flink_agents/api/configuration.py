@@ -28,6 +28,18 @@ from flink_agents.api.stability import stable
 T = TypeVar("T")
 
 
+def _parse_integer(value: Any) -> int:
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        try:
+            return int(value)
+        except ValueError:
+            pass
+    msg = "Expected an integer or a decimal integer string"
+    raise ValueError(msg)
+
+
 def _matches_type(value: Any, config_type: type[T]) -> TypeGuard[T]:
     return isinstance(value, config_type) and not (
         config_type in {int, float} and isinstance(value, bool)
@@ -319,124 +331,34 @@ class ConfigOption(Generic[T]):
 
 
 class WritableConfiguration(ABC):
-    """Abstract base class providing write access to a configuration object.
+    """Write access to a configuration object."""
 
-    This class enables modification of configuration settings.
-    """
+    @abstractmethod
+    def set(self, option: ConfigOption[T], value: T) -> None:
+        """Set a typed value. Option constraints are checked on read."""
 
     @abstractmethod
     def set_str(self, key: str, value: str) -> None:
-        """Set the string configuration value using the key.
-
-        Args:
-            key: The configuration key to set
-            value: The string value to set for the key
-        """
-
-    @abstractmethod
-    def set_int(self, key: str, value: int) -> None:
-        """Set the int configuration value using the key.
-
-        Args:
-            key: The configuration key to set
-            value: The integer value to set for the key
-        """
-
-    @abstractmethod
-    def set_float(self, key: str, value: float) -> None:
-        """Set the float configuration value using the key.
-
-        Args:
-            key: The configuration key to set
-            value: The float value to set for the key
-        """
-
-    @abstractmethod
-    def set_bool(self, key: str, value: bool) -> None:  # noqa: FBT001
-        """Set the boolean configuration value using the key.
-
-        Args:
-            key: The configuration key to set
-            value: The boolean value to set for the key
-        """
-
-    @abstractmethod
-    def set(self, option: ConfigOption, value: Any) -> None:
-        """Set the configuration value using the ConfigOption.
-
-        Args:
-            option: The config option to set
-            value: The value to set for the key
-        """
+        """Store a string by key without applying option constraints."""
 
 
 class ReadableConfiguration(ABC):
-    """Abstract base class providing read access to a configuration object.
-
-    This class enables retrieval of configuration settings.
-    """
+    """Read access to a configuration object."""
 
     @abstractmethod
-    def get_int(self, key: str, default: int | None = None) -> int:
-        """Get the int configuration value by key.
+    def get(self, option: ConfigOption[T]) -> T | None:
+        """Return the converted and validated value or the option's default.
 
-        Args:
-            key: The configuration key to retrieve
-            default: The default value to return if key is not found
-
-        Returns:
-            The integer value associated with the key or the default value
+        Return None if the option is unset, has no default and is not required.
         """
 
     @abstractmethod
-    def get_float(self, key: str, default: float | None = None) -> float:
-        """Get the float configuration value by key.
+    def get_str(self, key: str, default: str | None = None) -> str | None:
+        """Return the stored value as text, or default if absent or None.
 
-        Args:
-            key: The configuration key to retrieve
-            default: The default value to return if key is not found
-
-        Returns:
-            The float value associated with the key or the default value
-        """
-
-    @abstractmethod
-    def get_bool(self, key: str, default: bool | None = None) -> bool:
-        """Get the boolean configuration value by key.
-
-        Args:
-            key: The configuration key to retrieve
-            default: The default value to return if key is not found
-
-        Returns:
-            The boolean value associated with the key or the default value
-        """
-
-    @abstractmethod
-    def get_str(self, key: str, default: str | None = None) -> str:
-        """Get the string configuration value by key.
-
-        Args:
-            key: The configuration key to retrieve
-            default: The default value to return if key is not found
-
-        Returns:
-            The string value associated with the key or the default value
-        """
-
-    @abstractmethod
-    def get(self, option: ConfigOption) -> Any:
-        """Get the configuration value by ConfigOption.
-
-        Args:
-            option: The metadata of the option to read
-
-        Returns:
-            The value of the given option
+        This lookup does not apply option defaults or constraints.
         """
 
 
 class Configuration(WritableConfiguration, ReadableConfiguration, ABC):
-    """A configuration object that provides both read and write access to a
-    configuration object.
-    """
+    """Read and write access to a configuration object."""

@@ -273,7 +273,7 @@ which covers the configuration shape, defaults, and examples.
 
 For the following example, set `tenant_id` on the agent execution environment
 with `agents_env.get_config().set_str("tenant_id", "tenant-a")` in Python or
-`agentsEnv.getConfig().setStr("tenant_id", "tenant-a")` in Java.
+`agentsEnv.getConfig().setString("tenant_id", "tenant-a")` in Java.
 
 {{< tabs "Inject Tool Parameters" >}}
 

@@ -50,13 +50,21 @@ def test_get_validates_converted_and_absent_values() -> None:
     mode = ConfigOption("mode", int, required=True, constraint=AllowedValues([1, 3]))
     config = AgentConfiguration()
     assert config.get(count) == 1
+    assert config.get_str("count", "fallback") == "fallback"
     with pytest.raises(ValueError, match="mode: required"):
         config.get(mode)
+
+    config.set(count, 0)
+    assert config.get_str("count") == "0"
+    with pytest.raises(ValueError, match="count: value is below minimum"):
+        config.get(count)
+
     config.set_str("count", "3")
     assert config.get(count) == 3
     config.set_str("count", "0")
     with pytest.raises(ValueError, match="count: value is below minimum"):
         config.get(count)
+
     config.set_str("mode", "2")
     with pytest.raises(ValueError, match="mode: expected one of"):
         config.get(mode)
@@ -79,106 +87,46 @@ def test_map_values_remain_intact_through_plan_json() -> None:
 def test_get_bool_converts_string_values() -> None:
     """String booleans convert on read, including values loaded from legacy files."""
     config = AgentConfiguration({"enabled": "true", "disabled": "false"})
-    assert config.get_bool("enabled") is True
-    assert config.get_bool("disabled") is False
+    assert config.get(ConfigOption("enabled", bool)) is True
+    assert config.get(ConfigOption("disabled", bool)) is False
 
 
-def test_get_int() -> None:
-    """Test get_int method with various inputs."""
-    config = AgentConfiguration(
-        {"int_key": 42, "str_key": "123", "invalid_key": "not_an_int"}
-    )
-
-    # Test normal integer value
-    assert config.get_int("int_key") == 42
-
-    # Test string that can be converted to int
-    assert config.get_int("str_key") == 123
-
-    # Test default value when key is not found
-    assert config.get_int("missing_key", 999) == 999
-
-    # Test default value when no default specified
-    assert config.get_int("missing_key") is None
-
-    # Test invalid value that cannot be converted to int
-    with pytest.raises(ValueError, match="Invalid value for invalid_key: not_an_int"):
-        config.get_int("invalid_key")
+@pytest.mark.parametrize("value_type", [int, float])
+def test_rejects_invalid_numeric_strings(value_type: type) -> None:
+    config = AgentConfiguration()
+    config.set_str("number", "invalid")
+    with pytest.raises(ValueError, match="Invalid value for number"):
+        config.get(ConfigOption("number", value_type))
 
 
-def test_get_float() -> None:
-    """Test get_float method with various inputs."""
-    config = AgentConfiguration(
-        {
-            "float_key": 3.14,
-            "int_key": 42,
-            "str_key": "2.5",
-            "invalid_key": "not_a_float",
-        }
-    )
-
-    # Test normal float value
-    assert config.get_float("float_key") == 3.14
-
-    # Test int value converted to float
-    assert config.get_float("int_key") == 42.0
-
-    # Test string that can be converted to float
-    assert config.get_float("str_key") == 2.5
-
-    # Test default value when key is not found
-    assert config.get_float("missing_key", 1.23) == 1.23
-
-    # Test default value when no default specified
-    assert config.get_float("missing_key") is None
-
-    # Test invalid value that cannot be converted to float
-    with pytest.raises(ValueError, match="Invalid value for invalid_key: not_a_float"):
-        config.get_float("invalid_key")
+@pytest.mark.parametrize("value", [True, False, 1.0, 1.9, "1.0"])
+def test_integer_option_rejects_invalid_input_before_range_check(value: object) -> None:
+    option = ConfigOption("count", int, constraint=NumericRange.at_least(0))
+    config = AgentConfiguration({"count": value})
+    with pytest.raises(
+        ValueError, match="Invalid value for count: Expected an integer"
+    ) as exc:
+        config.get(option)
+    assert str(value) not in str(exc.value)
 
 
-def test_get_bool() -> None:
-    """Test get_bool method with various inputs."""
-    config = AgentConfiguration(
-        {"bool_key": True, "false_key": False, "str_key": "true"}
-    )
-
-    # Test normal boolean values
-    assert config.get_bool("bool_key") is True
-    assert config.get_bool("false_key") is False
-
-    # Test default value when key is not found
-    assert config.get_bool("missing_key", True) is True
-
-    # Test default value when no default specified
-    assert config.get_bool("missing_key") is None
-
-    # Note: bool() in Python behaves differently than might be expected
-    # bool('true') is True, but that's Python behavior, not a bug in our code
-    assert config.get_bool("str_key") is True
+@pytest.mark.parametrize(("value", "expected"), [(" 3 ", 3), ("1_000", 1000)])
+def test_integer_option_accepts_python_integer_strings(
+    value: str, expected: int
+) -> None:
+    config = AgentConfiguration()
+    config.set_str("count", value)
+    assert config.get(ConfigOption("count", int)) == expected
 
 
 def test_get_str() -> None:
-    """Test get_str method with various inputs."""
     config = AgentConfiguration({"str_key": "hello", "int_key": 42, "float_key": 3.14})
 
-    # Test normal string value
     assert config.get_str("str_key") == "hello"
-
-    # Test int value converted to string
     assert config.get_str("int_key") == "42"
-
-    # Test float value converted to string
     assert config.get_str("float_key") == "3.14"
-
-    # Test default value when key is not found
-    assert config.get_str("missing_key", "default") == "default"
-
-    # Test default value when no default specified
     assert config.get_str("missing_key") is None
-
-    # Test None value
-    assert config.get_str("none_key") is None
+    assert config.get_str("missing_key", "default") == "default"
 
 
 def test_get_with_config_option() -> None:
@@ -235,10 +183,10 @@ def test_get_with_default_value() -> None:
 def test_get_with_null_and_default() -> None:
     nullable_str = ConfigOption("nullable.str", str, "default")
 
-    config = AgentConfiguration()
-    config.set_str("nullable.str", None)
+    config = AgentConfiguration({"nullable.str": None})
 
     assert config.get(nullable_str) == "default"
+    assert config.get_str("nullable.str", "fallback") == "fallback"
 
 
 @pytest.mark.parametrize("value", ["unknown", "", 123])
@@ -396,8 +344,8 @@ def test_duration_options_round_trip_through_plan_json() -> None:
     assert is_positive(config.get(AgentExecutionOptions.ASYNC_BATCH_TIMEOUT)) is False
 
     config.set(AgentExecutionOptions.MODEL_RETRY_WAIT_INTERVAL, timedelta(seconds=30))
-    config.set(AgentExecutionOptions.ASYNC_BATCH_TIMEOUT, "5 min")
-    config.set(ShortTermMemoryOptions.SHORT_TERM_MEMORY_STATE_TTL, "0 ms")
+    config.set(AgentExecutionOptions.ASYNC_BATCH_TIMEOUT, timedelta(minutes=5))
+    config.set(ShortTermMemoryOptions.SHORT_TERM_MEMORY_STATE_TTL, timedelta(0))
     assert config.get_conf_data()["model.retry-wait-interval"] == "30 s"
     assert config.get_conf_data()["async.batch.timeout"] == "5 min"
     assert config.get_conf_data()["short-term-memory.state-ttl"] == "0 ms"
@@ -462,7 +410,9 @@ def test_duration_options_keep_microseconds_on_read_and_write() -> None:
         ShortTermMemoryOptions.SHORT_TERM_MEMORY_STATE_TTL
     ) == timedelta(milliseconds=1)
     stored = AgentConfiguration()
-    stored.set(AgentExecutionOptions.MODEL_RETRY_WAIT_INTERVAL, "1500 us")
+    stored.set(
+        AgentExecutionOptions.MODEL_RETRY_WAIT_INTERVAL, timedelta(microseconds=1500)
+    )
     assert stored.get_conf_data()["model.retry-wait-interval"] == "1500 us"
 
 
