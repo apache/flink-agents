@@ -21,6 +21,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from flink_agents.api.chat_message import ChatMessage, MessageRole
 from flink_agents.api.prompts.prompt import LocalPrompt
 from flink_agents.api.resource import (
     JavaResourceDescriptor,
@@ -98,7 +99,7 @@ def test_serializable_provider_binds_context_before_open(deserialize: bool) -> N
             type=ResourceType.PROMPT,
             module="org.apache.flink.agents.api.prompt",
             clazz="org.apache.flink.agents.api.prompt.Prompt$LocalPrompt",
-            serializedResource='{"template":{"content":"Hello"}}',
+            serializedResource='{"template":"Hello"}',
         ),
     ],
     ids=["python", "java"],
@@ -119,6 +120,35 @@ def test_serializable_provider_reuses_resource_with_current_context(
     assert provided.resource_context is current_context
     assert provider.model_dump_json() == serialized
     assert "resource" not in provider.model_dump()
+
+
+def test_java_message_prompt_preserves_role_and_formats_variables() -> None:
+    clazz = "org.apache.flink.agents.api.prompt.Prompt$LocalPrompt"
+    provider = JavaSerializableResourceProvider(
+        name="greeting",
+        type=ResourceType.PROMPT,
+        module="org.apache.flink.agents.api.prompt",
+        clazz=clazz,
+        serializedResource=json.dumps(
+            {
+                "@class": clazz,
+                "template": [
+                    {
+                        "role": "user",
+                        "blocks": [{"type": "text", "text": "Hello {name}"}],
+                        "metadata": {},
+                    }
+                ],
+            }
+        ),
+    )
+
+    prompt = provider.provide(Mock(spec=ResourceContext), AgentConfiguration())
+
+    assert isinstance(prompt, LocalPrompt)
+    assert prompt.format_messages(variables={"name": "Ada"}) == [
+        ChatMessage.of(MessageRole.USER, "Hello Ada")
+    ]
 
 
 class MockChatModelImpl(Resource):

@@ -35,9 +35,14 @@ server. This also applies to MCP servers declared in YAML.
 Discovery fails startup if a server cannot respond within its configured
 timeout (and retry policy), or if it advertises a duplicate tool/prompt
 name. Tool names beginning with `_subagent_` are reserved and are rejected.
-The operator closes discovered servers when it stops, even when a server has
-no tools or prompts. Changes to a server's advertised resources are picked up
-on the next operator start; they are not refreshed while the operator runs.
+
+Tools and prompts share their MCP server. Closing a tool or prompt leaves the
+server open. The operator closes each registered server when it stops, even
+when the server has no tools or prompts. If you create an `MCPServer` directly
+outside the operator, call `server.close()` when you finish using it.
+
+The operator picks up changes to a server's advertised resources the next
+time it starts.
 
 ## Declare MCP Server in Agent
 

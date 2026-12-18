@@ -96,12 +96,18 @@ class _FakeServers:
 
         def list_prompts(server: MCPServer) -> List[MCPPrompt]:
             self.listed.append(name_of(server))
-            return prompts.get(name_of(server), [])
+            result = prompts.get(name_of(server), [])
+            for prompt in result:
+                prompt.mcp_server = server
+            return result
 
         def list_tools(server: MCPServer) -> List[MCPTool]:
             if name_of(server) in failing:
                 raise failing[name_of(server)]
-            return tools.get(name_of(server), [])
+            result = tools.get(name_of(server), [])
+            for tool in result:
+                tool.mcp_server = server
+            return result
 
         def close(server: MCPServer) -> None:
             self.closed.append(name_of(server))
@@ -120,7 +126,7 @@ def _cache(agent: Agent) -> ResourceCache:
 def test_startup_discovers_and_registers_tools_and_prompts(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _FakeServers(
+    fake = _FakeServers(
         monkeypatch,
         tools={"remote": [_tool("lookup"), _tool("add")]},
         prompts={"remote": [_prompt("ask_sum")]},
@@ -135,6 +141,13 @@ def test_startup_discovers_and_registers_tools_and_prompts(
     assert cache.get_resource("add", ResourceType.TOOL).name == "add"
     assert cache.get_resource("ask_sum", ResourceType.PROMPT).name == "ask_sum"
     assert isinstance(cache.get_resource("remote", ResourceType.MCP_SERVER), MCPServer)
+
+    lookup.close()
+    cache.get_resource("ask_sum", ResourceType.PROMPT).close()
+    assert fake.closed == []
+
+    cache.close()
+    assert fake.closed == ["remote"]
 
 
 def test_server_is_closed_with_the_cache_even_when_nothing_is_discovered(

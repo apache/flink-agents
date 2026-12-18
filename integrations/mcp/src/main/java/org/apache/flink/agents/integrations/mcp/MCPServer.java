@@ -83,7 +83,6 @@ import java.util.stream.Collectors;
  * <p>Reference: <a href="https://modelcontextprotocol.io/sdk/java/mcp-client">MCP Java Client</a>
  */
 @JsonDeserialize(builder = MCPServer.Builder.class)
-@JsonIgnoreProperties("resourceContext")
 public class MCPServer extends Resource {
 
     private static final String FIELD_ENDPOINT = "endpoint";

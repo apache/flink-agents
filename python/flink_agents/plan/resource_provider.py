@@ -332,12 +332,7 @@ class JavaSerializableResourceProvider(SerializableResourceProvider):
         ):
             from flink_agents.api.prompts.prompt import LocalPrompt
 
-            template = json.loads(self.serialized_resource)["template"]
-            return LocalPrompt(
-                template=template["content"]
-                if "content" in template
-                else template["messages"]
-            )
+            return LocalPrompt.model_validate_json(self.serialized_resource)
         msg = f"Unsupported Java serializable resource: {self.clazz}"
         raise NotImplementedError(msg)
 
