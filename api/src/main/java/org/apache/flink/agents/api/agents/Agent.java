@@ -26,6 +26,7 @@ import org.apache.flink.agents.api.function.Function;
 import org.apache.flink.agents.api.function.JavaFunction;
 import org.apache.flink.agents.api.hooks.Hook;
 import org.apache.flink.agents.api.hooks.HookBinding;
+import org.apache.flink.agents.api.hooks.HookTarget;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.resource.SerializableResource;
@@ -195,14 +196,17 @@ public class Agent {
 
     /** Append named hooks to a resource's hook point in this scope. Empty lists are ignored. */
     @Experimental(since = ApiVersions.V1_0_0)
-    public Agent addHooks(
-            ResourceType resourceType, String targetName, String hookPoint, List<String> hooks) {
-        HookBinding binding =
-                new HookBinding(resourceType.getValue(), targetName, hookPoint, hooks);
+    public Agent addHooks(HookTarget target, String hookPoint, List<String> hooks) {
+        addHookBinding(new HookBinding(target, hookPoint, hooks));
+        return this;
+    }
+
+    /** Register an already validated binding, preserving declaration order. */
+    @Internal
+    public void addHookBinding(HookBinding binding) {
         if (!binding.getHooks().isEmpty()) {
             hookBindings.add(binding);
         }
-        return this;
     }
 
     /**

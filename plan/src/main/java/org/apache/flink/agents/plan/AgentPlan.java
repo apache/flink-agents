@@ -46,6 +46,7 @@ import org.apache.flink.agents.api.chat.model.routing.RoutingStrategyType;
 import org.apache.flink.agents.api.chat.model.routing.Strategies;
 import org.apache.flink.agents.api.function.JavaFunctionUtils;
 import org.apache.flink.agents.api.hooks.HookBinding;
+import org.apache.flink.agents.api.hooks.HookTarget;
 import org.apache.flink.agents.api.hooks.ToolHookPoint;
 import org.apache.flink.agents.api.resource.PythonResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
@@ -807,16 +808,14 @@ public class AgentPlan implements Serializable {
         if (declaration.preHooks().length > 0) {
             hookBindings.add(
                     new HookBinding(
-                            TOOL.getValue(),
-                            name,
+                            HookTarget.tools(List.of(name)),
                             ToolHookPoint.PRE_CALL,
                             List.of(declaration.preHooks())));
         }
         if (declaration.postHooks().length > 0) {
             hookBindings.add(
                     new HookBinding(
-                            TOOL.getValue(),
-                            name,
+                            HookTarget.tools(List.of(name)),
                             ToolHookPoint.POST_CALL,
                             List.of(declaration.postHooks())));
         }

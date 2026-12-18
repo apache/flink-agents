@@ -21,54 +21,44 @@ package org.apache.flink.agents.api.hooks;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import org.apache.flink.agents.api.annotation.Internal;
-import org.apache.flink.agents.api.resource.ResourceType;
 
 import java.io.Serializable;
 import java.util.List;
 
+import static org.apache.flink.agents.api.utils.StringValidationUtils.requireNonBlank;
+import static org.apache.flink.agents.api.utils.StringValidationUtils.requireNonBlankStrings;
+
 /** One local binding declaration, in registration order. */
 @Internal
 public final class HookBinding implements Serializable {
-    @JsonProperty("resource_type")
-    private final String resourceType;
+    private static final String FIELD_TARGET = "target";
+    private static final String FIELD_HOOK_POINT = "hook_point";
+    private static final String FIELD_HOOKS = "hooks";
 
-    @JsonProperty("target_name")
-    private final String targetName;
+    @JsonProperty(FIELD_TARGET)
+    private final HookTarget target;
 
-    @JsonProperty("hook_point")
+    @JsonProperty(FIELD_HOOK_POINT)
     private final String hookPoint;
 
-    @JsonProperty("hooks")
+    @JsonProperty(FIELD_HOOKS)
     private final List<String> hooks;
 
     @JsonCreator
     public HookBinding(
-            @JsonProperty("resource_type") String resourceType,
-            @JsonProperty("target_name") String targetName,
-            @JsonProperty("hook_point") String hookPoint,
-            @JsonProperty("hooks") List<String> hooks) {
-        ResourceType.fromValue(resourceType);
-        if (targetName == null
-                || targetName.isBlank()
-                || hookPoint == null
-                || hookPoint.isBlank()
-                || hooks == null
-                || hooks.stream().anyMatch(name -> name == null || name.isBlank())) {
-            throw new IllegalArgumentException(
-                    "Hook bindings require a target, hook point and non-blank hook names");
+            @JsonProperty(FIELD_TARGET) HookTarget target,
+            @JsonProperty(FIELD_HOOK_POINT) String hookPoint,
+            @JsonProperty(FIELD_HOOKS) List<String> hooks) {
+        if (target == null) {
+            throw new IllegalArgumentException("A hook binding requires a target");
         }
-        this.resourceType = resourceType;
-        this.targetName = targetName;
-        this.hookPoint = hookPoint;
-        this.hooks = List.copyOf(hooks);
+        this.target = target;
+        this.hookPoint = requireNonBlank(hookPoint, FIELD_HOOK_POINT);
+        this.hooks = requireNonBlankStrings(hooks, FIELD_HOOKS);
     }
 
-    public String getResourceType() {
-        return resourceType;
-    }
-
-    public String getTargetName() {
-        return targetName;
+    public HookTarget getTarget() {
+        return target;
     }
 
     public String getHookPoint() {

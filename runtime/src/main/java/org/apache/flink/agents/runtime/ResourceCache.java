@@ -70,6 +70,7 @@ public class ResourceCache implements AutoCloseable {
     private volatile PythonActionExecutor pythonActionExecutor;
     private final ResourceContextImpl resourceContext;
     private final ResourceCache parent;
+    private final Map<String, String> mcpToolOwners = new ConcurrentHashMap<>();
     private final ToolHookResolver toolHookResolver;
     private final ClassLoader userClassLoader;
 
@@ -420,8 +421,31 @@ public class ResourceCache implements AutoCloseable {
         initializeHook(resource);
         cache.computeIfAbsent(type, k -> new ConcurrentHashMap<>()).put(name, resource);
         if (type == ResourceType.TOOL) {
+            mcpToolOwners.remove(name);
             toolHookResolver.invalidate(name);
         }
+    }
+
+    void putMcpTool(String name, Resource tool, String serverName) {
+        put(name, ResourceType.TOOL, tool);
+        mcpToolOwners.put(name, serverName);
+    }
+
+    @Nullable
+    String localMcpServerForTool(String name) {
+        return mcpToolOwners.get(name);
+    }
+
+    @Nullable
+    String mcpServerForTool(String name) {
+        if (parent != null && !hasLocalResource(name, ResourceType.TOOL)) {
+            String serverName = parent.mcpServerForTool(name);
+            // A local server with the same name did not discover this inherited tool.
+            return serverName != null && hasLocalResource(serverName, ResourceType.MCP_SERVER)
+                    ? null
+                    : serverName;
+        }
+        return localMcpServerForTool(name);
     }
 
     private void initializeHook(Resource resource) {
@@ -506,6 +530,7 @@ public class ResourceCache implements AutoCloseable {
                 }
             }
         }
+        mcpToolOwners.clear();
         toolHookResolver.clear();
         cache.clear();
         subagentExecutors.clear();

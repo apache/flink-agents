@@ -30,7 +30,7 @@ from flink_agents.api.chat_message import (
 from flink_agents.api.chat_models.chat_model import BaseChatModelConnection
 from flink_agents.api.chat_result import ChatResult
 from flink_agents.api.function import JavaFunction as ApiJavaFunction
-from flink_agents.api.hooks import Hook, ToolHookContext, ToolHookPoint
+from flink_agents.api.hooks import Hook, HookTarget, ToolHookContext, ToolHookPoint
 from flink_agents.api.prompts.prompt import Prompt
 from flink_agents.api.resource import (
     JavaResourceDescriptor,
@@ -231,8 +231,7 @@ def custom_tool_plan(model_class: str) -> str:
     agent.add_resource("tag_query", ResourceType.HOOK, Hook.from_callable(tag_query))
     for name in ("lookup", "search"):
         agent.add_hooks(
-            ResourceType.TOOL,
-            name,
+            HookTarget.tools([name]),
             hook_point=ToolHookPoint.PRE_CALL,
             hooks=["tag_query"],
         )

@@ -73,6 +73,7 @@ class ResourceCache:
             else AgentConfiguration()
         )
         self._parent = parent
+        self._mcp_tool_owners: dict[str, str] = {}
         self._cache: Dict[ResourceType, Dict[str, Resource]] = {}
         self._subagent_executors: dict[int, SubagentExecutor] = {}
         self._j_resource_adapter: Any = None
@@ -142,7 +143,27 @@ class ResourceCache:
         self._initialize_hook(resource)
         self._cache.setdefault(type, {})[name] = resource
         if type == ResourceType.TOOL:
+            self._mcp_tool_owners.pop(name, None)
             self._tool_hook_resolver.invalidate(name)
+
+    def _put_mcp_tool(self, name: str, tool: Resource, server_name: str) -> None:
+        self.put(name, ResourceType.TOOL, tool)
+        self._mcp_tool_owners[name] = server_name
+
+    def _local_mcp_server_for_tool(self, name: str) -> str | None:
+        return self._mcp_tool_owners.get(name)
+
+    def _mcp_server_for_tool(self, name: str) -> str | None:
+        if self._parent is not None and not self._has_local_resource(
+            name, ResourceType.TOOL
+        ):
+            server_name = self._parent._mcp_server_for_tool(name)
+            if server_name is not None and self._has_local_resource(
+                server_name, ResourceType.MCP_SERVER
+            ):
+                return None
+            return server_name
+        return self._local_mcp_server_for_tool(name)
 
     def _initialize_hook(self, resource: Resource) -> None:
         if isinstance(resource, Hook):
@@ -253,6 +274,7 @@ class ResourceCache:
                 first_failure = first_or_logged(
                     failure_of(resource.close), first_failure, "resource"
                 )
+        self._mcp_tool_owners.clear()
         self._tool_hook_resolver.clear()
         self._cache.clear()
         self._subagent_executors.clear()

@@ -24,7 +24,7 @@ from flink_agents.api.decorators import ActionDeclaration
 from flink_agents.api.function import Function as ApiFunction
 from flink_agents.api.function import JavaFunction as ApiJavaFunction
 from flink_agents.api.function import PythonFunction as ApiPythonFunction
-from flink_agents.api.hooks import HookBinding, ToolHookPoint
+from flink_agents.api.hooks import HookBinding, HookTarget, ToolHookPoint
 from flink_agents.api.resource import (
     ResourceDescriptor,
     ResourceName,
@@ -456,8 +456,7 @@ def _get_resource_providers(
                 if hooks:
                     hook_bindings.append(
                         HookBinding(
-                            resource_type=ResourceType.TOOL,
-                            target_name=name,
+                            target=HookTarget.tools([name]),
                             hook_point=point,
                             hooks=hooks,
                         )

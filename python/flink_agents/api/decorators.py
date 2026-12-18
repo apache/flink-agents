@@ -20,6 +20,7 @@ from typing import Annotated, Callable
 
 from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.function import Function
+from flink_agents.api.hooks import _hook_names
 from flink_agents.api.stability import Experimental, experimental
 from flink_agents.api.tools.tool_parameter_injection import (
     InjectedArg,
@@ -242,7 +243,10 @@ def tool(
 
     def decorator(target: Callable) -> Callable:
         validate_injected_arg_names(target, injected)
-        target._tool_hooks = (tuple(pre_hooks or ()), tuple(post_hooks or ()))
+        target._tool_hooks = (
+            _hook_names(pre_hooks) if pre_hooks is not None else (),
+            _hook_names(post_hooks) if post_hooks is not None else (),
+        )
         target._is_tool = True
         target._injected_args = injected
         return target

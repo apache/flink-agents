@@ -24,10 +24,11 @@ from unittest.mock import ANY, AsyncMock, patch
 
 from flink_agents.api.agents.agent import Agent
 from flink_agents.api.function import JavaFunction as ApiJavaFunction
-from flink_agents.api.hooks import Hook, ToolHookContext, ToolHookPoint
+from flink_agents.api.hooks import Hook, HookTarget, ToolHookContext, ToolHookPoint
 from flink_agents.api.resource import ResourceType
-from flink_agents.api.tools.tool import Tool, ToolType
+from flink_agents.api.tools.tool import Tool, ToolMetadata, ToolType
 from flink_agents.api.tools.tool_response import ToolResponse
+from flink_agents.integrations.mcp.mcp import MCPServer, MCPTool
 from flink_agents.plan.agent_plan import AgentPlan
 from flink_agents.plan.configuration import AgentConfiguration
 from flink_agents.plan.function import JavaFunction
@@ -125,7 +126,7 @@ def invalid_java_hook_plan(class_name: str) -> str:
     )
     agent.add_resource("bad", ResourceType.HOOK, Hook(func=fn))
     agent.add_hooks(
-        ResourceType.TOOL, "echo", hook_point=ToolHookPoint.POST_CALL, hooks=["bad"]
+        HookTarget.tools(["echo"]), hook_point=ToolHookPoint.POST_CALL, hooks=["bad"]
     )
     plan = AgentPlan.from_agent(agent, AgentConfiguration())
     return plan.model_dump_json(serialize_as_any=True)
@@ -144,7 +145,7 @@ def run_java_tool_hooks(adapter, class_name: str, value: str) -> str:
         Hook(func=fn.model_copy(update={"method_name": "prepareJava"})),
     )
     agent.add_hooks(
-        ResourceType.TOOL, "echo", hook_point=ToolHookPoint.PRE_CALL, hooks=["prepare"]
+        HookTarget.tools(["echo"]), hook_point=ToolHookPoint.PRE_CALL, hooks=["prepare"]
     )
     agent.add_resource(
         "record",
@@ -156,8 +157,7 @@ def run_java_tool_hooks(adapter, class_name: str, value: str) -> str:
     )
     agent.add_resource("suffix", ResourceType.HOOK, Hook(func=fn))
     agent.add_hooks(
-        ResourceType.TOOL,
-        "echo",
+        HookTarget.tools(["echo"]),
         hook_point=ToolHookPoint.POST_CALL,
         hooks=["suffix", "record", "verify"],
     )
@@ -177,15 +177,19 @@ def prepare_mcp(ctx: ToolHookContext) -> ToolHookContext:
     return ctx
 
 
-def make_mcp_tool():
-    from flink_agents.api.tools.tool import ToolMetadata
-    from flink_agents.integrations.mcp.mcp import MCPServer, MCPTool
+class EchoMCPServer(MCPServer):
+    """Expose one tool through discovery without contacting a remote server."""
 
-    return MCPTool(
-        metadata=ToolMetadata(name="echo", description="Echo", args_schema={}),
-        mcp_server=MCPServer(endpoint="http://unused.invalid"),
-        mcp_server_name="local",
-    )
+    def list_tools(self) -> list[MCPTool]:
+        return [
+            MCPTool(
+                metadata=ToolMetadata(name="echo", description="Echo", args_schema={}),
+                mcp_server=self,
+            )
+        ]
+
+    def list_prompts(self) -> list:
+        return []
 
 
 def _bind_java_hook(
@@ -205,8 +209,6 @@ def _bind_java_hook(
 def _mock_mcp_remote() -> Iterator[AsyncMock]:
     from mcp.types import CallToolResult, TextContent
 
-    from flink_agents.integrations.mcp.mcp import MCPServer
-
     with patch.object(MCPServer, "_get_session") as session:
         remote = AsyncMock(
             return_value=CallToolResult(
@@ -218,7 +220,7 @@ def _mock_mcp_remote() -> Iterator[AsyncMock]:
 
 
 def call_mcp_with_java_hooks(adapter, class_name: str, positional: bool) -> str:
-    delegate = make_mcp_tool()
+    delegate = EchoMCPServer(endpoint="http://unused.invalid").list_tools()[0]
     pre = _bind_java_hook(adapter, class_name, "prepareJava", delegate)
     post = _bind_java_hook(adapter, class_name, "appendJava", delegate)
     tool = HookedTool(delegate, (pre,), (post,))

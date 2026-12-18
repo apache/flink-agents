@@ -292,6 +292,7 @@ public class JavaMCPResourceDiscoveryTest {
                 buildProviders("myServer", new StubJavaResourceProvider("myServer", server)),
                 cache);
 
+        assertThat(cache.mcpServerForTool("add")).isEqualTo("myServer");
         assertThat(((FakeMCPTool) cache.getResource("add", TOOL)).getMcpServerName())
                 .isEqualTo("myServer");
     }

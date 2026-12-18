@@ -23,8 +23,14 @@ from pathlib import Path
 import pytest
 
 from flink_agents.api.agents.agent import Agent
-from flink_agents.api.decorators import hook
-from flink_agents.api.hooks import Hook, HookContext, ToolCallRequest
+from flink_agents.api.decorators import hook, tool
+from flink_agents.api.hooks import (
+    Hook,
+    HookBinding,
+    HookContext,
+    HookTarget,
+    ToolCallRequest,
+)
 from flink_agents.api.resource import ResourceType
 from flink_agents.api.yaml.loader import build_agents
 from flink_agents.plan.agent_plan import AgentPlan
@@ -178,12 +184,12 @@ def test_decorated_hook_validates_signature_during_plan_construction() -> None:
 
 def test_local_registration_order_and_child_scope() -> None:
     child = Agent().add_hooks(
-        ResourceType.TOOL, "search", hook_point="custom", hooks=["check"]
+        HookTarget.tools(["search"]), hook_point="custom", hooks=["check"]
     )
     root = SearchAgent().add_resource("child", ResourceType.AGENT, child)
-    root.add_hooks(ResourceType.TOOL, "search", hook_point="custom", hooks=["check"])
+    root.add_hooks(HookTarget.tools(["search"]), hook_point="custom", hooks=["check"])
     root.add_resource("audit", ResourceType.HOOK, Hook.from_callable(SearchAgent.check))
-    root.add_hooks(ResourceType.TOOL, "search", hook_point="custom", hooks=["audit"])
+    root.add_hooks(HookTarget.tools(["search"]), hook_point="custom", hooks=["audit"])
     plan = restore(root)
     assert [b.hooks for b in plan.hook_bindings] == [("check",), ("audit",)]
     child_plan = decode_plan(
@@ -196,10 +202,51 @@ def test_local_registration_order_and_child_scope() -> None:
     assert resource.function.as_callable() is SearchAgent.check
 
 
+@pytest.mark.parametrize(
+    "target",
+    [
+        {},
+        {"resource_type": "chat_model", "mcp_server": "git"},
+        {"resource_type": "tool", "names": []},
+        {"resource_type": "tool", "names": [3]},
+        {"resource_type": "tool", "pattern": 2},
+        {"resource_type": "tool", "mcp_server": True},
+        {"resource_type": "tool", "names": ["a"], "pattern": "a.*"},
+        {"resource_type": "tool", "names": ["a"], "mcp_server": "git"},
+        {"resource_type": "tool", "pattern": "["},
+    ],
+)
+def test_invalid_plan_target(target: dict) -> None:
+    with pytest.raises(ValueError):
+        HookTarget.model_validate(target)
+
+
+@pytest.mark.parametrize(("point", "hooks"), [(True, ["audit"]), ("pre_call", [3])])
+def test_plan_binding_rejects_non_string_fields(point, hooks) -> None:
+    with pytest.raises(ValueError):
+        HookBinding.model_validate(
+            {"target": {"resource_type": "tool"}, "hook_point": point, "hooks": hooks}
+        )
+
+
+def test_invalid_target_pattern_fails_at_declaration() -> None:
+    with pytest.raises(ValueError, match="Invalid tool name pattern"):
+        HookTarget.tools_matching("[")
+
+
+@pytest.mark.parametrize("names", ["audit", "", {"audit"}, set(), False, [3], [" "]])
+def test_invalid_hook_sequences_are_rejected(names) -> None:
+    with pytest.raises(ValueError, match="Hook"):
+        Agent().add_hooks(HookTarget.tools(), hook_point="pre_call", hooks=names)
+    for field in ("pre_hooks", "post_hooks"):
+        with pytest.raises(ValueError, match="Hook"):
+            tool(**{field: names})(audit)
+
+
 def test_empty_hook_list_is_ignored() -> None:
     agent = Agent()
     assert (
-        agent.add_hooks(ResourceType.TOOL, "search", hook_point="custom", hooks=[])
+        agent.add_hooks(HookTarget.tools(["search"]), hook_point="custom", hooks=[])
         is agent
     )
     assert not agent.hook_bindings
@@ -207,11 +254,11 @@ def test_empty_hook_list_is_ignored() -> None:
 
 @pytest.mark.parametrize(
     ("target", "hooks"),
-    [(" ", []), ("search", None), ("search", ""), ("search", [" "])],
+    [(" ", []), ("search", None)],
 )
 def test_add_hooks_rejects_invalid_bindings(target: str, hooks) -> None:
     with pytest.raises(ValueError):
-        Agent().add_hooks(ResourceType.TOOL, target, hook_point="custom", hooks=hooks)
+        Agent().add_hooks(HookTarget.tools([target]), hook_point="custom", hooks=hooks)
 
 
 def test_repeated_add_appends_without_mutating_agent() -> None:
@@ -219,26 +266,24 @@ def test_repeated_add_appends_without_mutating_agent() -> None:
     for name in ("second", "third", "fourth"):
         agent.add_resource(name, ResourceType.HOOK, Hook.from_callable(audit))
     agent.add_hooks(
-        ResourceType.CHAT_MODEL,
-        "main",
+        HookTarget.tools(["main"]),
         hook_point="custom",
-        hooks=["second", "third"],
+        hooks=("second", "third", "second"),
     )
-    agent.add_hooks(
-        ResourceType.CHAT_MODEL, "main", hook_point="custom", hooks=["fourth"]
-    )
+    agent.add_hooks(HookTarget.tools(["main"]), hook_point="custom", hooks=["fourth"])
     for _ in range(2):
         bindings = restore(agent).hook_bindings
         assert [hook for binding in bindings for hook in binding.hooks] == [
             "second",
             "third",
+            "second",
             "fourth",
         ]
 
 
 def test_unknown_hook_fails_plan_compilation() -> None:
     agent = SearchAgent().add_hooks(
-        ResourceType.TOOL, "remote", hook_point="custom", hooks=["typo"]
+        HookTarget.tools(["remote"]), hook_point="custom", hooks=["typo"]
     )
     with pytest.raises(ValueError, match="Unknown hook 'typo'"):
         restore(agent)

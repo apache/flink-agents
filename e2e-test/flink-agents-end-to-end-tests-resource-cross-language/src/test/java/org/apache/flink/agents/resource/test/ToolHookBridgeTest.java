@@ -28,15 +28,16 @@ import org.apache.flink.agents.api.annotation.ToolParam;
 import org.apache.flink.agents.api.context.RunnerContext;
 import org.apache.flink.agents.api.function.PythonFunction;
 import org.apache.flink.agents.api.hooks.Hook;
+import org.apache.flink.agents.api.hooks.HookTarget;
 import org.apache.flink.agents.api.hooks.ToolHookContext;
 import org.apache.flink.agents.api.hooks.ToolHookPoint;
+import org.apache.flink.agents.api.resource.PythonResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.tools.FunctionTool;
 import org.apache.flink.agents.api.tools.Tool;
 import org.apache.flink.agents.api.tools.ToolParameters;
 import org.apache.flink.agents.api.tools.ToolResponse;
 import org.apache.flink.agents.plan.AgentPlan;
-import org.apache.flink.agents.plan.resource.python.PythonMCPTool;
 import org.apache.flink.agents.runtime.PythonMCPResourceDiscovery;
 import org.apache.flink.agents.runtime.ResourceCache;
 import org.apache.flink.agents.runtime.python.utils.JavaResourceAdapter;
@@ -48,7 +49,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import pemja.core.PythonInterpreter;
 import pemja.core.PythonInterpreterConfig;
-import pemja.core.object.PyObject;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -152,7 +152,7 @@ public class ToolHookBridgeTest {
                 Tool.fromMethod(getClass().getMethod("echo", String.class, Map.class)));
         agent.addResource(
                 "audit", ResourceType.HOOK, new Hook(PythonFunction.of(MODULE, function)));
-        agent.addHooks(ResourceType.TOOL, "echo", point, List.of("audit"));
+        agent.addHooks(HookTarget.toolsMatching("ech.*"), point, List.of("audit"));
 
         StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
         env.setParallelism(1);
@@ -195,13 +195,22 @@ public class ToolHookBridgeTest {
     void mcpToolsAcceptNamedAndDictionaryArgumentsAcrossBothHookDirections() throws Exception {
         PythonInterpreterConfig config = interpreterConfig();
         PythonInterpreter interpreter = new PythonInterpreter(config);
-        Agent agent = new Agent();
+        Agent agent =
+                new Agent()
+                        .addResource(
+                                "local",
+                                ResourceType.MCP_SERVER,
+                                new PythonResourceDescriptor(
+                                        MODULE,
+                                        "EchoMCPServer",
+                                        Map.of("endpoint", "http://unused.invalid")));
         agent.addResource(
                 "prepare", ResourceType.HOOK, new Hook(PythonFunction.of(MODULE, "prepare_mcp")));
         agent.addResource(
                 "suffix", ResourceType.HOOK, new Hook(PythonFunction.of(MODULE, "append_python")));
-        agent.addHooks(ResourceType.TOOL, "echo", ToolHookPoint.PRE_CALL, List.of("prepare"));
-        agent.addHooks(ResourceType.TOOL, "echo", ToolHookPoint.POST_CALL, List.of("suffix"));
+        agent.addHooks(
+                HookTarget.mcpTools("local", "ech.*"), ToolHookPoint.PRE_CALL, List.of("prepare"));
+        agent.addHooks(HookTarget.mcpTools("local"), ToolHookPoint.POST_CALL, List.of("suffix"));
         AgentPlan plan = new AgentPlan(agent);
         JavaResourceAdapter javaAdapter =
                 new JavaResourceAdapter(null, getClass().getClassLoader());
@@ -216,13 +225,7 @@ public class ToolHookBridgeTest {
             interpreter.exec("from flink_agents.runtime.tests import tool_hook_bridge as bridge");
             PythonMCPResourceDiscovery.discoverPythonMCPResources(
                     plan.getResourceProviders(), adapter, cache);
-            cache.put(
-                    "echo",
-                    ResourceType.TOOL,
-                    new PythonMCPTool(
-                            adapter,
-                            (PyObject) interpreter.invoke("bridge.make_mcp_tool"),
-                            "local"));
+            cache.validateToolHookBindings();
             for (boolean positional : List.of(false, true)) {
                 assertThat(
                                 interpreter.invoke(
@@ -246,7 +249,7 @@ public class ToolHookBridgeTest {
                 "check",
                 ResourceType.HOOK,
                 Hook.fromMethod(getClass().getMethod("prepareJava", ToolHookContext.class)));
-        agent.addHooks(ResourceType.TOOL, "echo", ToolHookPoint.PRE_CALL, List.of("check"));
+        agent.addHooks(HookTarget.tools(List.of("echo")), ToolHookPoint.PRE_CALL, List.of("check"));
         FunctionTool resource = new FunctionTool(PythonFunction.of(MODULE, "raw_echo"));
         agent.addResource("echo", ResourceType.TOOL, resource);
         agent.addResource("plain", ResourceType.TOOL, resource);
@@ -262,9 +265,12 @@ public class ToolHookBridgeTest {
                 "record",
                 ResourceType.HOOK,
                 Hook.fromMethod(getClass().getMethod("recordJava", ToolHookContext.class)));
-        agent.addHooks(ResourceType.TOOL, "mixed", ToolHookPoint.PRE_CALL, List.of("prepare"));
         agent.addHooks(
-                ResourceType.TOOL, "mixed", ToolHookPoint.POST_CALL, List.of("append", "record"));
+                HookTarget.tools(List.of("mixed")), ToolHookPoint.PRE_CALL, List.of("prepare"));
+        agent.addHooks(
+                HookTarget.tools(List.of("mixed")),
+                ToolHookPoint.POST_CALL,
+                List.of("append", "record"));
         AgentPlan plan = new AgentPlan(agent);
         try (PythonInterpreterManager manager =
                         new PythonInterpreterManager(
@@ -334,14 +340,14 @@ public class ToolHookBridgeTest {
                     "prepare",
                     ResourceType.HOOK,
                     new Hook(PythonFunction.of(MODULE, "prepare_python")));
-            agent.addHooks(ResourceType.TOOL, "echo", ToolHookPoint.PRE_CALL, List.of("prepare"));
+            agent.addHooks(
+                    HookTarget.tools(List.of("echo")), ToolHookPoint.PRE_CALL, List.of("prepare"));
             agent.addResource(
                     "record",
                     ResourceType.HOOK,
                     new Hook(PythonFunction.of(MODULE, "record_python")));
             agent.addHooks(
-                    ResourceType.TOOL,
-                    "echo",
+                    HookTarget.tools(List.of("echo")),
                     ToolHookPoint.POST_CALL,
                     List.of("suffix", "record"));
             AgentPlan plan = new AgentPlan(agent);

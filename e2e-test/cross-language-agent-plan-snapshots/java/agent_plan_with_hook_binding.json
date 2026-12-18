@@ -1,9 +1,19 @@
 {
   "agent_name" : "Agent",
   "hook_bindings" : [ {
-    "resource_type" : "tool",
-    "target_name" : "search",
+    "target" : {
+      "resource_type" : "tool",
+      "names" : [ "search" ]
+    },
     "hook_point" : "pre_call",
+    "hooks" : [ "audit" ]
+  }, {
+    "target" : {
+      "resource_type" : "tool",
+      "pattern" : "list_.*",
+      "mcp_server" : "github"
+    },
+    "hook_point" : "post_call",
     "hooks" : [ "audit" ]
   } ],
   "actions" : {

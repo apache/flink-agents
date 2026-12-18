@@ -23,12 +23,15 @@ import org.apache.flink.agents.api.agents.Agent;
 import org.apache.flink.agents.api.hooks.Hook;
 import org.apache.flink.agents.api.hooks.HookBinding;
 import org.apache.flink.agents.api.hooks.HookContext;
+import org.apache.flink.agents.api.hooks.HookTarget;
 import org.apache.flink.agents.api.hooks.ToolHookContext;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.yaml.YamlLoader;
 import org.apache.flink.agents.plan.subagent.InternalSubagentPlans;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -68,29 +71,49 @@ public class HookBindingsTest {
                 plan.getResourceProviders().get(ResourceType.HOOK).get(name).provide(null);
     }
 
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "{}",
+                "{\"resource_type\":\"chat_model\",\"mcp_server\":\"git\"}",
+                "{\"resource_type\":\"tool\",\"pattern\":\" \"}",
+                "{\"resource_type\":\"tool\",\"names\":[]}",
+                "{\"resource_type\":\"tool\",\"names\":[\"a\"],\"pattern\":\"a.*\"}",
+                "{\"resource_type\":\"tool\",\"names\":[\"a\"],\"mcp_server\":\"git\"}",
+                "{\"resource_type\":\"tool\",\"pattern\":\"[\"}"
+            })
+    void rejectsInvalidPlanTargets(String json) {
+        assertThatThrownBy(() -> MAPPER.readValue(json, HookTarget.class))
+                .hasRootCauseInstanceOf(IllegalArgumentException.class);
+    }
+
     @Test
     void emptyHookListIsIgnoredButInvalidBindingsStillFail() {
         Agent agent = new Agent();
-        assertThat(agent.addHooks(ResourceType.TOOL, "search", "custom", List.of()))
-                .isSameAs(agent);
+        HookTarget target = HookTarget.tools(List.of("search"));
+        assertThat(agent.addHooks(target, "custom", List.of())).isSameAs(agent);
         assertThat(agent.getHookBindings()).isEmpty();
-        assertThatThrownBy(() -> agent.addHooks(ResourceType.TOOL, " ", "custom", List.of()))
+        assertThatThrownBy(() -> HookTarget.tools(List.of(" ")))
                 .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> agent.addHooks(ResourceType.TOOL, "search", "custom", null))
+        assertThatThrownBy(() -> agent.addHooks(target, " ", List.of()))
                 .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(
-                        () -> agent.addHooks(ResourceType.TOOL, "search", "custom", List.of(" ")))
+        assertThatThrownBy(() -> agent.addHooks(target, "custom", null))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> agent.addHooks(target, "custom", List.of(" ")))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test
     void decoratedAndProgrammaticBindingsSurviveTransport() throws Exception {
         Agent agent =
-                new SearchAgent().addHooks(ResourceType.TOOL, "search", "custom", List.of("check"));
+                new SearchAgent()
+                        .addHooks(HookTarget.tools(List.of("search")), "custom", List.of("check"));
         Hook audit = Hook.fromMethod(SearchAgent.class.getMethod("check", HookContext.class));
         agent.addResource("audit", ResourceType.HOOK, audit)
-                .addHooks(ResourceType.TOOL, "search", "custom", List.of("audit"));
-        Agent child = new Agent().addHooks(ResourceType.TOOL, "search", "custom", List.of("check"));
+                .addHooks(HookTarget.tools(List.of("search")), "custom", List.of("audit"));
+        Agent child =
+                new Agent()
+                        .addHooks(HookTarget.tools(List.of("search")), "custom", List.of("check"));
         agent.addResource("child", ResourceType.AGENT, child);
         AgentPlan plan = restore(agent);
         AgentPlan childPlan =
@@ -133,11 +156,12 @@ public class HookBindingsTest {
     @Test
     void targetReferenceSurvivesTransportAndUnknownHookFails() throws Exception {
         Agent agent =
-                new SearchAgent().addHooks(ResourceType.TOOL, "remote", "custom", List.of("check"));
+                new SearchAgent()
+                        .addHooks(HookTarget.tools(List.of("remote")), "custom", List.of("check"));
         assertThat(restore(agent).getHookBindings())
-                .extracting(HookBinding::getTargetName)
+                .flatExtracting(binding -> binding.getTarget().getNames())
                 .contains("remote");
-        agent.addHooks(ResourceType.TOOL, "remote", "custom", List.of("typo"));
+        agent.addHooks(HookTarget.tools(List.of("remote")), "custom", List.of("typo"));
         assertThatThrownBy(() -> new AgentPlan(agent)).hasMessageContaining("Unknown hook 'typo'");
     }
 
@@ -155,7 +179,7 @@ public class HookBindingsTest {
         var shared = loaded.getSharedResources();
         Hook sharedHook = (Hook) shared.get(ResourceType.HOOK).get("check");
         Agent local = new SearchAgent();
-        local.addHooks(ResourceType.TOOL, "search", "custom", List.of("check"));
+        local.addHooks(HookTarget.tools(List.of("search")), "custom", List.of("check"));
         local.addResourcesIfAbsent(shared);
         AgentPlan localPlan = restore(local);
         assertThat(planHook(localPlan, "check").getFunction())
@@ -175,7 +199,7 @@ public class HookBindingsTest {
         Agent consumer = new Agent();
         consumer.addResourcesIfAbsent(shared);
         assertThat(restore(consumer).getHookBindings()).isEmpty();
-        consumer.addHooks(ResourceType.TOOL, "search", "custom", List.of("check"));
+        consumer.addHooks(HookTarget.tools(List.of("search")), "custom", List.of("check"));
         AgentPlan sharedPlan = restore(consumer);
         assertThat(planHook(sharedPlan, "check").getFunction())
                 .isEqualTo(new PythonFunction("example", "audit"));
