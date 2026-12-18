@@ -40,7 +40,7 @@ For which providers and models enforce an `output_schema` natively, see [Structu
 
 ### Model Parameter Overrides
 
-These rules apply to Amazon Bedrock, DashScope, and Ollama.
+These rules apply to Amazon Bedrock, DashScope, Gemini, and Ollama.
 
 - Use `additional_kwargs` only when creating a setup. Its values override matching
   top-level model parameters before validation.
@@ -840,13 +840,15 @@ If you set both `vertex_ai=true` and `base_url`, you must supply `project` and `
 | `model` | String | `"gemini-3.1-pro-preview"` | Non-blank model name. Omitting it or passing `null` selects the default. |
 | `temperature` | double | Model default | Sampling temperature from 0.0 to 2.0. Omit it for models that do not support sampling controls. |
 | `max_output_tokens` | long | `1024` | Positive integer that fits in the SDK's signed 32-bit field. The model may impose a lower limit. |
-| `additional_kwargs` | Map<String, Object> | `{}` | Supports `top_k`, `top_p` and `stop_sequences`. Other keys are ignored. |
+| `additional_kwargs` | Map<String, Object> | `{}` | Also supports `top_k`, `top_p`, and `stop_sequences`. Other keys are ignored. |
 
 {{< /tab >}}
 
 {{< /tabs >}}
 
-Per-call parameters override the setup for one request. A per-call `additional_kwargs` map replaces the whole map. A `null` override clears `temperature`, `max_output_tokens` or `additional_kwargs` for that call. Direct calls to the connection must supply a model.
+A `null` override clears `temperature`, `top_p`, `top_k`, or `stop_sequences` for that
+call. Supply a positive value to override `max_output_tokens`.
+Direct calls to the connection must supply a model.
 
 If you previously relied on a temperature of `0.1`, set it explicitly. Move any connection-level `model` to the setup. Both resources reject unknown initialization parameters. Omit `max_output_tokens` and `additional_kwargs` in the setup to use their defaults instead of passing `null`.
 

@@ -666,7 +666,7 @@ class GeminiChatModelConnectionTest {
     @Test
     @DisplayName(
             "applyAdditionalKwargs forwards top_k, top_p and stop_sequences onto the "
-                    + "GenerateContentConfig (mirrors Anthropic's `additional_kwargs` path)")
+                    + "GenerateContentConfig")
     void testApplyAdditionalKwargs() {
         GenerateContentConfig.Builder builder = GenerateContentConfig.builder();
         Map<String, Object> kwargs =
@@ -726,10 +726,10 @@ class GeminiChatModelConnectionTest {
     }
 
     @Test
-    @DisplayName("buildConfig routes additional_kwargs through applyAdditionalKwargs")
+    @DisplayName("buildConfig applies flat sampling options")
     void buildConfigForwardsAdditionalKwargs() {
         Map<String, Object> arguments = params();
-        arguments.put("additional_kwargs", Map.of("top_k", 40, "top_p", 0.9));
+        arguments.putAll(Map.of("top_k", 40, "top_p", 0.9));
 
         GenerateContentConfig config =
                 connection().buildConfig(userMessage(), null, arguments, null);
@@ -1223,13 +1223,15 @@ class GeminiChatModelConnectionTest {
     }
 
     @Test
-    void invalidRequestModelsAreRejected() {
-        for (Object model : Arrays.asList(null, "", "   ", 42)) {
-            Map<String, Object> parameters = new HashMap<>();
-            parameters.put("model", model);
-            assertThatThrownBy(() -> connection().chat(userMessage(), null, parameters))
-                    .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessageContaining("model");
-        }
+    void directRequestsForwardSamplingValuesWithoutSetupValidation() {
+        var config =
+                connection()
+                        .buildConfig(
+                                userMessage(),
+                                null,
+                                Map.of("temperature", 2.5, "max_output_tokens", 64L),
+                                null);
+        assertThat(config.temperature()).hasValue(2.5f);
+        assertThat(config.maxOutputTokens()).hasValue(64);
     }
 }

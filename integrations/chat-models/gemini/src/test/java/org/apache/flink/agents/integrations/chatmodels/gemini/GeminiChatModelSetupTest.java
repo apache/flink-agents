@@ -36,13 +36,17 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
-import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 /** Tests for {@link GeminiChatModelSetup}. */
 class GeminiChatModelSetupTest {
@@ -90,28 +94,46 @@ class GeminiChatModelSetupTest {
     }
 
     @Test
-    void stopSequencesAreIsolatedFromTheDescriptorAndEachRequest() {
-        List<String> stops = new ArrayList<>(List.of("END"));
+    void getParametersReturnsAFreshMap() {
+        Map<String, Object> extras = new HashMap<>(Map.of("stop_sequences", List.of("END")));
         GeminiChatModelSetup setup =
                 new GeminiChatModelSetup(
-                        base().addInitialArgument(
-                                        "additional_kwargs", Map.of("stop_sequences", stops))
-                                .build(),
-                        NOOP);
-        stops.add("CHANGED");
-        Map<?, ?> first = (Map<?, ?>) setup.getParameters().get("additional_kwargs");
-        assertThat(first.get("stop_sequences")).isEqualTo(List.of("END"));
-        ((List<?>) first.get("stop_sequences")).clear();
-        assertThat(setup.getParameters())
-                .containsEntry("additional_kwargs", Map.of("stop_sequences", List.of("END")));
+                        base().addInitialArgument("additional_kwargs", extras).build(), NOOP);
+        extras.clear();
+        setup.getParameters().clear();
+        assertThat(setup.getParameters()).containsEntry("stop_sequences", List.of("END"));
     }
 
     @Test
-    void rejectsNonStringModelBeforeConversion() {
-        ResourceDescriptor descriptor = base().addInitialArgument("model", 123).build();
-        assertThatThrownBy(() -> new GeminiChatModelSetup(descriptor, NOOP))
+    void additionalKwargsOverrideDeclaredOptionsBeforeValidation() {
+        var setup =
+                new GeminiChatModelSetup(
+                        base().addInitialArgument("model", " ")
+                                .addInitialArgument("temperature", -1)
+                                .addInitialArgument(
+                                        "additional_kwargs",
+                                        Map.of(
+                                                "model",
+                                                123,
+                                                "temperature",
+                                                "0.5",
+                                                "max_output_tokens",
+                                                "32"))
+                                .build(),
+                        NOOP);
+        assertThat(setup.getModel()).isEqualTo("123");
+        assertThat(setup.getParameters())
+                .isEqualTo(Map.of("model", "123", "temperature", 0.5, "max_output_tokens", 32L));
+        assertThatThrownBy(
+                        () ->
+                                new GeminiChatModelSetup(
+                                        base().addInitialArgument(
+                                                        "additional_kwargs",
+                                                        Map.of("temperature", 3))
+                                                .build(),
+                                        NOOP))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("model");
+                .hasMessageContaining("temperature");
     }
 
     @Test
@@ -123,6 +145,20 @@ class GeminiChatModelSetupTest {
         assertThat(descriptor.getInitialArguments()).containsEntry("model", null);
     }
 
+    @Test
+    void nullModelInAdditionalKwargsResetsTheTopLevelModelToDefault() {
+        Map<String, Object> extras = Collections.singletonMap("model", null);
+        ResourceDescriptor descriptor =
+                base().addInitialArgument("model", "custom")
+                        .addInitialArgument("additional_kwargs", extras)
+                        .build();
+        var setup = new GeminiChatModelSetup(descriptor, NOOP);
+        assertThat(setup.getModel()).isEqualTo("gemini-3.1-pro-preview");
+        assertThat(setup.getParameters()).containsEntry("model", setup.getModel());
+        assertThat(descriptor.getInitialArguments()).containsEntry("model", "custom");
+        assertThat(extras).containsEntry("model", null);
+    }
+
     static Stream<Arguments> invalidGenerationParameters() {
         return Stream.of(
                 Arguments.of("temperature", -0.1),
@@ -132,6 +168,8 @@ class GeminiChatModelSetupTest {
                 Arguments.of("max_output_tokens", 0),
                 Arguments.of("max_output_tokens", 1.5),
                 Arguments.of("max_output_tokens", (long) Integer.MAX_VALUE + 1),
+                Arguments.of("model", " "),
+                Arguments.of("additional_kwargs", Map.of("additional_kwargs", Map.of())),
                 Arguments.of("additional_kwargs", "top_p"),
                 Arguments.of("additional_kwargs", Map.of(1, "bad key")));
     }
@@ -147,21 +185,17 @@ class GeminiChatModelSetupTest {
 
     @ParameterizedTest
     @MethodSource("invalidGenerationParameters")
-    void rejectsInvalidOverridesBeforeSendingTheRequest(String key, Object value) {
-        GeminiChatModelConnection connection = connection();
-        try {
-            assertThatThrownBy(
-                            () ->
-                                    connection.buildConfig(
-                                            List.of(ChatMessage.user("hello")),
-                                            null,
-                                            Map.of(key, value),
-                                            null))
-                    .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessageContaining(key);
-        } finally {
-            connection.close();
-        }
+    void rejectsInvalidOverridesBeforeSendingTheRequest(String key, Object value) throws Exception {
+        var connection = mock(GeminiChatModelConnection.class);
+        var setup =
+                new GeminiChatModelSetup(
+                        base().build(),
+                        TestResourceContexts.fromGetResource((name, type) -> connection));
+        setup.open();
+        assertThatThrownBy(() -> setup.chat(List.of(), List.of(), Map.of(key, value), null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining(key);
+        verifyNoInteractions(connection);
     }
 
     @ParameterizedTest
@@ -183,31 +217,39 @@ class GeminiChatModelSetupTest {
     }
 
     @Test
-    void nullOverridesClearConfiguredValuesForOneRequest() {
-        GeminiChatModelSetup setup =
+    void flatOverridesApplyToOneRequest() throws Exception {
+        var connection = mock(GeminiChatModelConnection.class);
+        var setup =
                 new GeminiChatModelSetup(
                         base().addInitialArgument("temperature", 2)
-                                .addInitialArgument("additional_kwargs", Map.of("top_p", 0.75))
+                                .addInitialArgument(
+                                        "additional_kwargs", Map.of("top_p", 0.75, "top_k", 20))
                                 .build(),
-                        NOOP);
-        Map<String, Object> args = setup.getParameters();
+                        TestResourceContexts.fromGetResource((name, type) -> connection));
+        setup.open();
+        var messages = List.of(ChatMessage.user("hello"));
+        Map<String, Object> initial = setup.getParameters();
+        Map<String, Object> args = new HashMap<>();
         args.put("temperature", null);
-        args.put("max_output_tokens", null);
-        args.put("additional_kwargs", null);
-        GeminiChatModelConnection connection = connection();
-        try {
-            List<ChatMessage> messages = List.of(ChatMessage.user("hello"));
-            GenerateContentConfig cleared = connection.buildConfig(messages, null, args, null);
-            assertThat(cleared.temperature()).isEmpty();
-            assertThat(cleared.maxOutputTokens()).isEmpty();
-            assertThat(cleared.topP()).isEmpty();
-            GenerateContentConfig original =
-                    connection.buildConfig(messages, null, setup.getParameters(), null);
-            assertThat(original.temperature()).hasValue(2f);
-            assertThat(original.maxOutputTokens()).hasValue(1024);
-            assertThat(original.topP()).hasValue(0.75f);
-        } finally {
-            connection.close();
+        args.put("max_output_tokens", "42");
+        args.put("top_p", null);
+        setup.chat(messages, List.of(), args, null);
+        Map<String, Object> expected = setup.getParameters();
+        expected.putAll(args);
+        expected.put("max_output_tokens", 42L);
+        verify(connection).chat(messages, List.of(), expected);
+        setup.chat(messages, List.of(), Map.of(), null);
+        verify(connection).chat(messages, List.of(), initial);
+        for (String key : List.of("model", "max_output_tokens", "additional_kwargs")) {
+            assertThatThrownBy(
+                            () ->
+                                    setup.chat(
+                                            messages,
+                                            List.of(),
+                                            Collections.singletonMap(key, null),
+                                            null))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining(key);
         }
     }
 
@@ -252,7 +294,7 @@ class GeminiChatModelSetupTest {
 
         assertThatThrownBy(() -> new GeminiChatModelSetup(desc, NOOP))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("Chat model setup model must not be blank.");
+                .hasMessageContaining("model: value must not be blank");
     }
 
     @Test
