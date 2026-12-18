@@ -40,7 +40,7 @@ For which providers and models enforce an `output_schema` natively, see [Structu
 
 ### Model Parameter Overrides
 
-These rules apply to Amazon Bedrock, DashScope, Gemini, and Ollama.
+These rules apply to Amazon Bedrock, Anthropic, DashScope, Gemini, and Ollama.
 
 - Use `additional_kwargs` only when creating a setup. Its values override matching
   top-level model parameters before validation.
@@ -521,8 +521,7 @@ Java accepts timeouts up to `2147483647 ms` and rounds a positive fractional mil
 **Combining options.** When you supply an output schema and `effort="high"`, the request carries
 both `output_config.effort` and the generated `output_config.format`. Supplying your own
 `output_config.format` prevents the framework from generating a format.
-A dedicated `effort` or `stop_sequences` value takes precedence over the same key in `additional_kwargs`.
-For effort, both take precedence over `additional_kwargs.output_config.effort`.
+The effective `effort` takes precedence over `output_config.effort`.
 
 When `strict_tools` is enabled, use [compatible tool schemas](https://platform.claude.com/docs/en/build-with-claude/structured-outputs#json-schema-limitations)
 with `additionalProperties: false` on each object. The connector preserves the tool's input schema.
@@ -532,12 +531,12 @@ with `additionalProperties: false` on each object. The connector preserves the t
 - Remove `temperature` and `json_prefill` from the setup. In Python, also remove any fourth positional
   argument to `AnthropicChatModelSetup`. Use an [output schema]({{< ref "docs/development/calling-llms/structured-output" >}})
   for structured responses. The connector no longer adds an opening brace to requests or responses.
-- Remove top-level `temperature`, `top_p` and `top_k` from calls. The
+- Check whether the endpoint supports `temperature`, `top_p` and `top_k`. The
   [2026-10-21 API](https://platform.claude.com/docs/en/api/migration-2026-10-21#sampling-parameters-are-removed)
   rejects these fields. If the target endpoint and model support sampling, pass the fields
   through `additional_kwargs`, for example `additional_kwargs={"temperature": 0.5}`.
 - Unknown initialization options now fail when the resource is created. Move any connection-level `model`
-  to the setup. Keep `model`, `max_tokens` and `strict_tools` at the top level. Extra body fields cannot
+  to the setup. Extra body fields cannot
   replace the messages, system prompt or tools assembled for the request.
 
 #### Usage Example

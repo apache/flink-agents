@@ -36,7 +36,7 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
-import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -44,6 +44,9 @@ import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 /** Tests for {@link AnthropicChatModelSetup}. */
 class AnthropicChatModelSetupTest {
@@ -99,7 +102,7 @@ class AnthropicChatModelSetupTest {
 
         assertThatThrownBy(() -> new AnthropicChatModelSetup(desc, NOOP))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("Chat model setup model must not be blank.");
+                .hasMessageContaining("model: value must not be blank");
     }
 
     @Test
@@ -110,9 +113,23 @@ class AnthropicChatModelSetupTest {
         assertThat(input.getInitialArguments()).containsEntry("model", null);
     }
 
+    @Test
+    void nullModelInAdditionalKwargsResetsTheTopLevelModelToDefault() {
+        Map<String, Object> extras = Collections.singletonMap("model", null);
+        ResourceDescriptor descriptor =
+                base().addInitialArgument("model", "custom")
+                        .addInitialArgument("additional_kwargs", extras)
+                        .build();
+        var setup = new AnthropicChatModelSetup(descriptor, NOOP);
+        assertThat(setup.getModel()).isEqualTo("claude-sonnet-4-6");
+        assertThat(setup.getParameters()).containsEntry("model", setup.getModel());
+        assertThat(descriptor.getInitialArguments()).containsEntry("model", "custom");
+        assertThat(extras).containsEntry("model", null);
+    }
+
     static Stream<Arguments> invalidOptions() {
         return Stream.of(
-                Arguments.of("model", 42),
+                Arguments.of("model", " "),
                 Arguments.of("max_tokens", null),
                 Arguments.of("max_tokens", 1.75),
                 Arguments.of("max_tokens", 0),
@@ -126,14 +143,7 @@ class AnthropicChatModelSetupTest {
                 Arguments.of("additional_kwargs", null),
                 Arguments.of("additional_kwargs", "top_p"),
                 Arguments.of("additional_kwargs", Map.of(42, "value")),
-                Arguments.of("additional_kwargs", Map.of("max_tokens", -2)),
-                Arguments.of("additional_kwargs", Map.of("effort", "maximum")),
-                Arguments.of("additional_kwargs", Map.of("stop_sequences", List.of(1))),
-                Arguments.of("additional_kwargs", Map.of("output_config", 1)),
-                Arguments.of("additional_kwargs", Map.of("output_config", Map.of(1, "high"))),
-                Arguments.of("additional_kwargs", Map.of("messages", List.of())),
-                Arguments.of("additional_kwargs", Map.of("json_prefill", true)),
-                Arguments.of("additional_kwargs", Map.of("model", "shadow")));
+                Arguments.of("additional_kwargs", Map.of("additional_kwargs", Map.of())));
     }
 
     @ParameterizedTest
@@ -145,26 +155,98 @@ class AnthropicChatModelSetupTest {
                 .hasMessageContaining(key);
     }
 
+    static Stream<Arguments> invalidOverrides() {
+        return Stream.concat(
+                invalidOptions(),
+                Stream.of(
+                        Arguments.of("model", null),
+                        Arguments.of("output_config", "invalid"),
+                        Arguments.of("output_config", Map.of(1, "bad key"))));
+    }
+
     @ParameterizedTest
-    @MethodSource("invalidOptions")
-    void rejectsInvalidOverridesBeforeCallingTheSdk(String key, Object value) {
-        AnthropicChatModelSetup setup = new AnthropicChatModelSetup(base().build(), NOOP);
-        Map<String, Object> parameters = setup.getParameters();
-        parameters.put(key, value);
-        AnthropicChatModelConnection connection = connection();
-        try {
-            assertThatThrownBy(
-                            () ->
-                                    connection.buildRequest(
-                                            List.of(ChatMessage.user("hi")),
-                                            null,
-                                            parameters,
-                                            null))
-                    .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessageContaining(key);
-        } finally {
-            connection.close();
-        }
+    @MethodSource("invalidOverrides")
+    void rejectsInvalidOverridesBeforeCallingTheSdk(String key, Object value) throws Exception {
+        var connection = mock(AnthropicChatModelConnection.class);
+        var setup =
+                new AnthropicChatModelSetup(
+                        base().build(),
+                        TestResourceContexts.fromGetResource((name, type) -> connection));
+        setup.open();
+        assertThatThrownBy(
+                        () ->
+                                setup.chat(
+                                        List.of(),
+                                        List.of(),
+                                        Collections.singletonMap(key, value),
+                                        null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining(key);
+        verifyNoInteractions(connection);
+    }
+
+    @ParameterizedTest
+    @MethodSource("invalidExtras")
+    void rejectsInvalidAdditionalKwargs(String key, Object value) {
+        var descriptor = base().addInitialArgument("additional_kwargs", Map.of(key, value)).build();
+        assertThatThrownBy(() -> new AnthropicChatModelSetup(descriptor, NOOP))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining(key);
+    }
+
+    static Stream<Arguments> invalidExtras() {
+        return Stream.of(
+                Arguments.of("max_tokens", -2),
+                Arguments.of("effort", "maximum"),
+                Arguments.of("stop_sequences", List.of(1)),
+                Arguments.of("output_config", 1),
+                Arguments.of("output_config", Map.of(1, "high")),
+                Arguments.of("messages", List.of()),
+                Arguments.of("json_prefill", true),
+                Arguments.of("model", " "));
+    }
+
+    @Test
+    void flatOverridesApplyToOneRequest() throws Exception {
+        var connection = mock(AnthropicChatModelConnection.class);
+        var setup =
+                new AnthropicChatModelSetup(
+                        base().addInitialArgument("model", " ")
+                                .addInitialArgument("max_tokens", 0)
+                                .addInitialArgument(
+                                        "additional_kwargs",
+                                        Map.of(
+                                                "model",
+                                                123,
+                                                "max_tokens",
+                                                "32",
+                                                "strict_tools",
+                                                true,
+                                                "effort",
+                                                "low",
+                                                "thinking",
+                                                Map.of("type", "enabled", "budget_tokens", 16)))
+                                .build(),
+                        TestResourceContexts.fromGetResource((name, type) -> connection));
+        setup.open();
+        assertThat(setup.getModel()).isEqualTo("123");
+        var initial = setup.getParameters();
+        assertThat(initial)
+                .containsEntry("strict_tools", true)
+                .containsEntry("max_tokens", 32L)
+                .doesNotContainKey("additional_kwargs");
+        var messages = List.of(ChatMessage.user("hi"));
+        Map<String, Object> overrides = new HashMap<>();
+        overrides.put("max_tokens", "64");
+        overrides.put("thinking", Map.of("type", "disabled"));
+        overrides.put("effort", null);
+        setup.chat(messages, List.of(), overrides, null);
+        Map<String, Object> expected = new HashMap<>(initial);
+        expected.putAll(overrides);
+        expected.put("max_tokens", 64L);
+        verify(connection).chat(messages, List.of(), expected);
+        setup.chat(messages, List.of(), Map.of(), null);
+        verify(connection).chat(messages, List.of(), initial);
     }
 
     private static AnthropicChatModelConnection connection() {
@@ -185,10 +267,12 @@ class AnthropicChatModelSetupTest {
                         "type: java",
                         "connection: conn",
                         "max_tokens: 2147483648",
-                        "effort: high",
-                        "stop_sequences: [END]",
+                        "effort: invalid",
+                        "stop_sequences: [123]",
                         "strict_tools: true",
                         "additional_kwargs:",
+                        "  effort: high",
+                        "  stop_sequences: [END]",
                         "  cache_control: {type: ephemeral}");
         DescriptorSpec spec =
                 new ObjectMapper(new YAMLFactory()).readValue(yaml, DescriptorSpec.class);
@@ -214,40 +298,19 @@ class AnthropicChatModelSetupTest {
     }
 
     @Test
-    void setupIsolatesListsAndNestedProviderOptionsAcrossRequests() {
-        List<String> stops = new ArrayList<>(List.of("END"));
-        Map<String, Object> output = new HashMap<>(Map.of("effort", "medium"));
+    void getParametersReturnsAFreshMap() {
+        Map<String, Object> extras =
+                new HashMap<>(Map.of("output_config", Map.of("effort", "medium")));
         AnthropicChatModelSetup setup =
                 new AnthropicChatModelSetup(
-                        base().addInitialArgument("stop_sequences", stops)
-                                .addInitialArgument(
-                                        "additional_kwargs", Map.of("output_config", output))
+                        base().addInitialArgument("stop_sequences", List.of("END"))
+                                .addInitialArgument("additional_kwargs", extras)
                                 .build(),
                         NOOP);
-        stops.clear();
-        output.clear();
-        Map<String, Object> first = setup.getParameters();
-        ((List<?>) first.get("stop_sequences")).clear();
-        Map<?, ?> extra = (Map<?, ?>) first.get("additional_kwargs");
-        ((Map<?, ?>) extra.get("output_config")).clear();
+        extras.clear();
+        setup.getParameters().clear();
         assertThat(setup.getParameters())
                 .containsEntry("stop_sequences", List.of("END"))
-                .containsEntry(
-                        "additional_kwargs", Map.of("output_config", Map.of("effort", "medium")));
-    }
-
-    @Test
-    void stopSequencesAreIsolatedAcrossRequests() {
-        List<String> stops = new ArrayList<>(List.of("END"));
-        ResourceDescriptor input =
-                base().addInitialArgument("additional_kwargs", Map.of("stop_sequences", stops))
-                        .build();
-        AnthropicChatModelSetup setup = new AnthropicChatModelSetup(input, NOOP);
-        stops.clear();
-        Map<?, ?> extra = (Map<?, ?>) setup.getParameters().get("additional_kwargs");
-        assertThat(extra.get("stop_sequences")).isEqualTo(List.of("END"));
-        ((List<?>) extra.get("stop_sequences")).clear();
-        assertThat(setup.getParameters())
-                .containsEntry("additional_kwargs", Map.of("stop_sequences", List.of("END")));
+                .containsEntry("output_config", Map.of("effort", "medium"));
     }
 }
