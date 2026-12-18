@@ -582,6 +582,26 @@ def test_unknown_constructor_options() -> None:
         WatsonxChatModelSetup(connection="conn", max_token=32)
 
 
+@pytest.mark.parametrize("flag", [True, False, "false"])
+def test_direct_connection_extracts_reasoning_only_for_boolean_true(
+    flag: bool | str,
+) -> None:
+    content = "<think>reason</think>answer"
+    model = MagicMock()
+    model.chat.return_value = _mock_chat_response(
+        {"role": "assistant", "content": content}
+    )
+    connection = _fake_connection()
+    connection._models[test_model] = model
+
+    response = connection.chat(
+        [ChatMessage.user("hello")], model=test_model, extract_reasoning=flag
+    )
+
+    assert response.text == ("answer" if flag is True else content)
+    assert model.chat.call_args.kwargs["params"] is None
+
+
 def test_top_p_does_not_set_temperature(monkeypatch: pytest.MonkeyPatch) -> None:
     model = MagicMock()
     model.chat.return_value = _mock_chat_response(

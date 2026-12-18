@@ -73,7 +73,12 @@ import static org.apache.flink.agents.integrations.chatmodels.watsonx.WatsonxCon
 import static org.apache.flink.agents.integrations.chatmodels.watsonx.WatsonxConnectionConfiguration.TOKEN;
 import static org.apache.flink.agents.integrations.chatmodels.watsonx.WatsonxConnectionConfiguration.URL;
 
-/** Chat model connection for the IBM watsonx.ai text chat REST API. */
+/**
+ * Chat model connection for the IBM watsonx.ai text chat REST API.
+ *
+ * <p>Direct callers of {@code chat} must supply a flat map of valid parameters including {@code
+ * model}. Use {@link WatsonxChatModelSetup} for type conversion and range checks.
+ */
 public class WatsonxChatModelConnection extends BaseChatModelConnection {
 
     private static final Logger LOG = LoggerFactory.getLogger(WatsonxChatModelConnection.class);

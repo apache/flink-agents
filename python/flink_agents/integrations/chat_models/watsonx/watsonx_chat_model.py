@@ -526,6 +526,10 @@ class WatsonxChatModelConnection(BaseChatModelConnection):
     ) -> ChatResult:
         """Process a sequence of messages, and return a response.
 
+        Direct callers must supply a model and valid, flat parameters. Use
+        ``WatsonxChatModelSetup.chat()`` for type conversion and range checks.
+        Only the boolean ``True`` enables reasoning extraction here.
+
         A ``BaseModel`` ``output_schema`` is sent as the ``response_format`` request
         parameter. Any other schema form, notably a ``RowTypeInfo``, has no native
         translation here and keeps the prompt-engineering fallback. Where the schema
@@ -550,7 +554,7 @@ class WatsonxChatModelConnection(BaseChatModelConnection):
         model_name = _require_model(kwargs.pop("model", None))
         tool_choice = kwargs.pop("tool_choice", None)
         tool_choice_option = kwargs.pop("tool_choice_option", None)
-        extract_reasoning = kwargs.pop("extract_reasoning", False)
+        extract_reasoning = kwargs.pop("extract_reasoning", False) is True
         _check_flat_parameters(kwargs)
         request_params = {
             key: value for key, value in kwargs.items() if value is not None

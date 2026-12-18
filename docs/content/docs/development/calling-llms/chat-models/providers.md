@@ -1476,10 +1476,14 @@ model parameters before validating the result. For example, if the setup
 sets `max_completion_tokens` to `1024` and `additional_kwargs` sets it to
 `512`, the request uses `512`.
 
-Pass overrides directly to `chat()`. The `additional_kwargs` map is only
+Pass overrides directly to `WatsonxChatModelSetup.chat()`. The `additional_kwargs` map is only
 accepted at initialization. Each override replaces one value for that call.
 Passing null for `temperature` or `max_completion_tokens` omits that field
 from the request. The next call uses the setup values again.
+
+If you call `WatsonxChatModelConnection.chat()` directly, supply a model
+and valid, flat parameters. The connection skips the setup's type conversion
+and range checks. For example, pass a boolean for `extract_reasoning`.
 
 #### Usage Example
 
