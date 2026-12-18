@@ -160,7 +160,7 @@ class AzureOpenAIChatModelConnectionTest {
                         params.responseFormat()
                                 .orElseThrow()
                                 .asJsonSchema()
-                                .jsonSchema()
+                                .jsonSchemaOrThrow()
                                 ._schema());
     }
 
@@ -169,7 +169,7 @@ class AzureOpenAIChatModelConnectionTest {
         return params.responseFormat()
                 .orElseThrow()
                 .asJsonSchema()
-                .jsonSchema()
+                .jsonSchemaOrThrow()
                 ._schema()
                 .toString();
     }
@@ -358,8 +358,8 @@ class AzureOpenAIChatModelConnectionTest {
         ResponseFormatJsonSchema jsonSchema = request.responseFormat().get().asJsonSchema();
         // The wire name is derived from the class, so it identifies the schema without being equal
         // to the class name.
-        assertThat(jsonSchema.jsonSchema().name()).contains("Person");
-        assertThat(jsonSchema.jsonSchema().strict()).contains(true);
+        assertThat(jsonSchema.jsonSchemaOrThrow().nameOrThrow()).contains("Person");
+        assertThat(jsonSchema.jsonSchemaOrThrow().strict()).contains(true);
         // Asserting the members rather than only the flags: a schema declaring no properties
         // would satisfy strict() and the derived name while constraining nothing at all.
         assertThat(nativeSchemaPayload(request))
@@ -419,7 +419,7 @@ class AzureOpenAIChatModelConnectionTest {
                         .buildRequest(
                                 userMessage(), List.of(), params("gpt-4o-mini"), Person.class);
 
-        assertThat(request.model()).isEqualTo(ChatModel.of(DEPLOYMENT));
+        assertThat(request.model()).contains(ChatModel.of(DEPLOYMENT));
     }
 
     @Test
