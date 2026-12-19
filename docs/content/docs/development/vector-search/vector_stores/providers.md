@@ -534,35 +534,46 @@ The Milvus integration currently has a Java implementation only. To use Milvus f
 |-----------------------------|------|--------------------------------------|-----------------------------------------------------------------------------|
 | `embedding_model`           | str  | None                                 | Model resource for text queries and documents without embeddings            |
 | `collection`                | str  | `"flink_agents_milvus_collection"`   | Default target Milvus collection name                                       |
-| `collection_name`           | str  | None                                 | Alias for `collection`                                                       |
-| `index`                     | str  | None                                 | Alias for `collection`, mainly for cross-provider compatibility              |
+| `collection_name`           | str  | None                                 | Used when `collection` is omitted                                            |
+| `index`                     | str  | None                                 | Used when both `collection` and `collection_name` are omitted                |
 | `id_field`                  | str  | `"id"`                               | Name of the primary key field                                                |
 | `content_field`             | str  | `"content"`                          | Name of the field storing document content                                   |
 | `metadata_field`            | str  | `"metadata"`                         | Name of the JSON field storing document metadata                             |
 | `vector_field`              | str  | `"embedding"`                        | Name of the FloatVector field used for vector search                         |
-| `dims`                      | int  | `768`                                | Vector dimensionality                                                        |
-| `id_max_length`             | int  | `65535`                              | Maximum length for the VarChar primary key field                             |
-| `content_max_length`        | int  | `65535`                              | Maximum length for the VarChar content field                                 |
-| `metric_type`               | str  | `"COSINE"`                           | Milvus metric type used by vector search                                     |
+| `dims`                      | int  | `768`                                | Vector dimension for new collections, at least 2                             |
+| `id_max_length`             | int  | `65535`                              | Maximum primary key size in bytes, 1–65535                                   |
+| `content_max_length`        | int  | `65535`                              | Maximum content size in bytes, 1–65535                                       |
+| `metric_type`               | str  | `"COSINE"`                           | Metric for new indexes (`COSINE`, `IP`, or `L2`)                             |
 | `index_type`                | str  | `"AUTOINDEX"`                        | Milvus vector index type                                                     |
-| `index_params`              | map  | `{}`                                 | Extra vector index parameters passed to Milvus                               |
+| `index_params`              | map  | `{}`                                 | Extra index settings. Supply `metric_type` and `index_type` separately       |
 | `metadata_index_keys`       | list | `user_id`, `agent_id`, `run_id`, `actor_id`, `category` | Additional metadata JSON keys indexed with path indexes |
-| `metadata_index_cast_types` | map  | Default keys use `"VARCHAR"`         | Per-metadata-key JSON path index cast type overrides                         |
+| `metadata_index_cast_types` | map  | `{}`                                 | JSON path cast types by key. Unspecified keys use `VARCHAR`                  |
 | `num_shards`                | int  | `1`                                  | Number of Milvus shards for newly created collections                        |
 | `consistency_level`         | str  | `"BOUNDED"`                          | Milvus consistency level for collection creation, query, and search          |
-| `max_get_limit`             | int  | `10000`                              | Maximum number of documents returned by `get` when no limit is specified     |
+| `max_get_limit`             | int  | `10000`                              | Positive default limit for `get` without IDs or an explicit limit            |
 | `load_timeout_ms`           | long | `120000`                             | Timeout for loading collections                                              |
-| `uri`                       | str  | `"http://localhost:19530"`           | Milvus endpoint                                                              |
+| `uri`                       | str  | None                                 | HTTP(S) endpoint. Takes precedence over `host` and `port`                    |
 | `host`                      | str  | `"localhost"`                        | Milvus host used when `uri` is not set                                       |
-| `port`                      | int  | `19530`                              | Milvus port used when `uri` is not set                                       |
-| `db_name`                   | str  | None                                 | Milvus database name                                                         |
-| `token`                     | str  | None                                 | Token for Milvus authentication                                              |
-| `username`                  | str  | None                                 | Username for basic authentication                                            |
+| `port`                      | int  | `19530`                              | Port for a bare host name, 1–65535                                           |
+| `db_name`                   | str  | None                                 | Database to use unless the endpoint includes a database path                 |
+| `token`                     | str  | None                                 | Access token. Omit `username` and `password` when using a token              |
+| `username`                  | str  | None                                 | User name for password authentication. Requires `password`                   |
 | `password`                  | str  | None                                 | Password for basic authentication                                            |
 | `enable_precheck`           | bool | `false`                              | Whether to enable Milvus client precheck                                     |
 
+The default endpoint is `http://localhost:19530`. A URL or port in `host` overrides `port`.
+Use distinct field names. Collection, database, field and indexed metadata names must match `[A-Za-z_][A-Za-z_0-9]*`.
+Unknown options and invalid values fail during initialization. Use SDK enum names. Counts and timeouts must be positive integers.
+
+Collection creation overrides apply once. `index_params` replaces the configured map. Metadata keys accumulate and casts override by key.
+
+Pass `search_params` as a map with nonblank string keys. Search uses `search_params.metric_type`, then the query's `metric_type`, then the current index metric.
+Omitting both adds one `DescribeIndex` call. If lookup fails, Milvus chooses the metric and hits have no score.
+`COSINE` and `IP` preserve similarity. `L2` scores use `1 / (1 + squared distance)`.
+
 {{< hint info >}}
-When creating a collection, MilvusVectorStore creates a primary-key field, content field, JSON metadata field, vector field, vector index, and JSON metadata indexes. The default metadata JSON path indexes cover common filter keys such as `user_id`, `agent_id`, `run_id`, `actor_id`, and `category`; add `metadata_index_keys` for application-specific filter keys.
+Equality filters accept strings, numbers and booleans. The store preserves signed 64-bit integers in JSON metadata.
+Supported JSON path casts are `VARCHAR`, `DOUBLE`, `BOOL`, `ARRAY_VARCHAR`, `ARRAY_DOUBLE`, `ARRAY_BOOL` and `JSON`.
 
 The default shard count is `1`. As a rough capacity-planning rule, use about one shard per 100 million vectors, and increase it for heavier write throughput.
 {{< /hint >}}
