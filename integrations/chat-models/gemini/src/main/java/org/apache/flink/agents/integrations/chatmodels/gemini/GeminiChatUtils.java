@@ -20,8 +20,10 @@ package org.apache.flink.agents.integrations.chatmodels.gemini;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.google.genai.types.Blob;
 import com.google.genai.types.Candidate;
 import com.google.genai.types.Content;
+import com.google.genai.types.FileData;
 import com.google.genai.types.FunctionCall;
 import com.google.genai.types.FunctionDeclaration;
 import com.google.genai.types.FunctionResponsePart;
@@ -36,6 +38,7 @@ import org.apache.flink.agents.api.chat.messages.DataContentBlock;
 import org.apache.flink.agents.api.chat.messages.DocumentBlock;
 import org.apache.flink.agents.api.chat.messages.ImageBlock;
 import org.apache.flink.agents.api.chat.messages.MediaBlock;
+import org.apache.flink.agents.api.chat.messages.MediaSource;
 import org.apache.flink.agents.api.chat.messages.MessageRole;
 import org.apache.flink.agents.api.chat.messages.ReasoningBlock;
 import org.apache.flink.agents.api.chat.messages.TextBlock;
@@ -143,8 +146,47 @@ final class GeminiChatUtils {
                                     blocks.add(
                                             convertFunctionCall(
                                                     call, part.thoughtSignature().orElse(null))));
+            // Image models mark interim images as thoughts; only the final ones are the answer.
+            if (!part.thought().orElse(false)) {
+                part.inlineData().ifPresent(blob -> blocks.add(convertInlineData(blob)));
+                part.fileData().ifPresent(file -> blocks.add(convertFileData(file)));
+            }
         }
         return ChatMessage.assistant(blocks);
+    }
+
+    private static MediaBlock convertInlineData(Blob blob) {
+        byte[] data = blob.data().orElse(null);
+        if (data == null || data.length == 0) {
+            throw new IllegalStateException("Gemini returned inline media without data.");
+        }
+        return newMediaBlock(
+                blob.mimeType().orElse(null),
+                new Base64Source(Base64.getEncoder().encodeToString(data)));
+    }
+
+    private static MediaBlock convertFileData(FileData file) {
+        String uri = file.fileUri().orElse(null);
+        if (uri == null || uri.isEmpty()) {
+            throw new IllegalStateException("Gemini returned file media without a URI.");
+        }
+        return newMediaBlock(file.mimeType().orElse(null), new UrlSource(uri));
+    }
+
+    /** The media type selects the block; a type that is not image, audio or video is a document. */
+    private static MediaBlock newMediaBlock(String mediaType, MediaSource source) {
+        if (mediaType == null || mediaType.isBlank()) {
+            throw new IllegalStateException("Gemini returned media without a MIME type.");
+        }
+        String essence = essence(mediaType);
+        if (essence.startsWith("image/")) {
+            return new ImageBlock(mediaType, source, null, null, null);
+        } else if (essence.startsWith("audio/")) {
+            return new AudioBlock(mediaType, source, null, null, null);
+        } else if (essence.startsWith("video/")) {
+            return new VideoBlock(mediaType, source, null, null, null);
+        }
+        return new DocumentBlock(mediaType, source, null, null, null);
     }
 
     static ToolCallBlock convertFunctionCall(FunctionCall call, byte[] signature) {
@@ -181,13 +223,12 @@ final class GeminiChatUtils {
     }
 
     /**
-     * Converts a message to a Gemini turn. Only user messages and tool results can carry media,
-     * which become inline data (Base64) or file data (URL) with the block's media type. A user
-     * message can carry image, audio, video and document blocks. A tool result can carry PNG, JPEG
-     * or WebP images and PDF or plain-text documents, which become the parts of its function
-     * response, in block order, and its text stays in the response's {@code result}. Other media in
-     * a tool result, and media in an assistant message, throw {@link
-     * UnsupportedContentBlockException}.
+     * Converts a message to a Gemini turn. Media becomes inline data (Base64) or file data (URL)
+     * with the block's media type. A user message, and an assistant message such as an earlier
+     * response with generated media, can carry image, audio, video and document blocks. A tool
+     * result can carry PNG, JPEG or WebP images and PDF or plain-text documents, which become the
+     * parts of its function response, in block order, and its text stays in the response's {@code
+     * result}. Other media in a tool result throws {@link UnsupportedContentBlockException}.
      */
     // Package-visible for unit testing of the message conversion.
     static Content convertToContent(ChatMessage message, Map<String, String> toolCallIdToName) {
@@ -232,14 +273,6 @@ final class GeminiChatUtils {
                     parts.add(part.build());
                 }
             } else if (block instanceof MediaBlock) {
-                if (message.getRole() != MessageRole.USER) {
-                    throw UnsupportedContentBlockException.forBlock(
-                            "Gemini",
-                            block,
-                            "only user messages and tool results can carry media, not "
-                                    + message.getRole().getValue()
-                                    + " messages");
-                }
                 parts.add(convertMedia((MediaBlock) block, Part::fromUri, Part::fromBytes));
             } else {
                 throw new IllegalArgumentException("Gemini cannot send block " + block.getType());

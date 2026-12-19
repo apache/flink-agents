@@ -26,6 +26,7 @@ import com.google.genai.types.Blob;
 import com.google.genai.types.Content;
 import com.google.genai.types.FileData;
 import com.google.genai.types.FunctionResponsePart;
+import com.google.genai.types.GenerateContentResponse;
 import com.google.genai.types.Part;
 import org.apache.flink.agents.api.chat.messages.AudioBlock;
 import org.apache.flink.agents.api.chat.messages.ChatMessage;
@@ -42,6 +43,8 @@ import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.TestResourceContexts;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
@@ -186,19 +189,83 @@ class GeminiMultimodalTest {
         assertThat(parts.get(4).text()).hasValue("Summarize");
     }
 
-    @Test
-    @DisplayName("Media in assistant messages fails without leaking the source")
-    void testMediaInAssistantMessagesFails() {
-        ChatMessage assistant =
-                ChatMessage.assistant(
-                        List.of(TextBlock.of("see"), ImageBlock.fromUrl("image/png", URL)));
+    private static ChatMessage response(String parts) {
+        return GeminiChatUtils.convertResponse(
+                GenerateContentResponse.fromJson(
+                        "{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":["
+                                + parts
+                                + "]},\"finishReason\":\"STOP\"}]}"));
+    }
 
-        assertThatThrownBy(() -> GeminiChatUtils.convertToContent(assistant, Map.of()))
-                .isInstanceOf(UnsupportedContentBlockException.class)
-                .hasMessage(
-                        "Gemini cannot send an image block (image/png, url source): only user"
-                                + " messages and tool results can carry media, not assistant"
-                                + " messages.");
+    private static String inlinePart(String mimeType) {
+        return "{\"inlineData\":{\"mimeType\":\"" + mimeType + "\",\"data\":\"" + BASE64 + "\"}}";
+    }
+
+    @Test
+    @DisplayName("Media in a response becomes blocks by media type, in response order")
+    void testResponseMediaBecomesBlocks() {
+        ChatMessage message =
+                response(
+                        String.join(
+                                ",",
+                                "{\"text\":\"Here\"}",
+                                inlinePart("image/png"),
+                                inlinePart("Audio/L16;rate=24000"),
+                                inlinePart("video/mp4"),
+                                inlinePart("application/pdf"),
+                                "{\"fileData\":{\"mimeType\":\"image/jpeg\",\"fileUri\":\"gs://b/c.jpg\"}}",
+                                "{\"text\":\"Done\"}"));
+
+        assertThat(message.getBlocks())
+                .containsExactly(
+                        TextBlock.of("Here"),
+                        ImageBlock.fromBase64("image/png", BASE64),
+                        AudioBlock.fromBase64("Audio/L16;rate=24000", BASE64),
+                        VideoBlock.fromBase64("video/mp4", BASE64),
+                        DocumentBlock.fromBase64("application/pdf", BASE64),
+                        ImageBlock.fromUrl("image/jpeg", "gs://b/c.jpg"),
+                        TextBlock.of("Done"));
+    }
+
+    @Test
+    @DisplayName("Interim images marked as thoughts are not part of the response message")
+    void testThoughtImagesAreLeftOut() {
+        ChatMessage message =
+                response(
+                        "{\"thought\":true,\"inlineData\":{\"mimeType\":\"image/jpeg\",\"data\":\"AAAA\"}},"
+                                + inlinePart("image/png"));
+
+        assertThat(message.getBlocks()).containsExactly(ImageBlock.fromBase64("image/png", BASE64));
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+            delimiter = '|',
+            value = {
+                "{\"inlineData\":{\"data\":\"aGVsbG8=\"}} | Gemini returned media without a MIME type.",
+                "{\"inlineData\":{\"mimeType\":\"image/png\"}} | Gemini returned inline media without data.",
+                "{\"fileData\":{\"mimeType\":\"image/png\"}} | Gemini returned file media without a URI."
+            })
+    @DisplayName("Incomplete media in a response fails instead of being dropped")
+    void testIncompleteResponseMediaFails(String part, String message) {
+        assertThatThrownBy(() -> response(part))
+                .isExactlyInstanceOf(IllegalStateException.class)
+                .hasMessage(message);
+    }
+
+    @Test
+    @DisplayName("A response with media can be sent back as a model turn")
+    void testResponseMediaIsSentBackAsModelTurn() {
+        ChatMessage message = response("{\"text\":\"Here\"}," + inlinePart("image/png"));
+
+        assertThat(json(GeminiChatUtils.convertToContent(message, Map.of())))
+                .isEqualTo(
+                        MAPPER.valueToTree(
+                                Map.of(
+                                        "role",
+                                        "model",
+                                        "parts",
+                                        List.of(Map.of("text", "Here"), inlineData("image/png")))));
     }
 
     @Test
@@ -452,9 +519,6 @@ class GeminiMultimodalTest {
         GeminiChatModelConnection connection =
                 new GeminiChatModelConnection(
                         descriptor, TestResourceContexts.fromGetResource((a, b) -> null));
-        ChatMessage assistant =
-                ChatMessage.assistant(
-                        List.of(TextBlock.of("hi"), AudioBlock.fromBase64("audio/wav", BASE64)));
         ChatMessage malformed =
                 ChatMessage.user(List.of(ImageBlock.fromBase64("image/png", "not base64!")));
         List<ChatMessage> malformedToolResult =
@@ -469,8 +533,6 @@ class GeminiMultimodalTest {
                         toolResult(false, AudioBlock.fromBase64("audio/wav", BASE64)));
 
         Map<String, Object> params = Map.of("model", "gemini-3-pro-preview");
-        assertThatThrownBy(() -> connection.chat(List.of(assistant), List.of(), params))
-                .isExactlyInstanceOf(UnsupportedContentBlockException.class);
         assertThatThrownBy(() -> connection.chat(List.of(malformed), List.of(), params))
                 .isExactlyInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("base64");
