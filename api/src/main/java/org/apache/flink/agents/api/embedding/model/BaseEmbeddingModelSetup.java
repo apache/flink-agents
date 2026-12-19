@@ -48,6 +48,7 @@ import java.util.Map;
 public abstract class BaseEmbeddingModelSetup extends Resource {
     protected String model;
 
+    private final BaseEmbeddingModelSetupConfiguration setupConfiguration;
     private final String connectionName;
     @Nullable private BaseEmbeddingModelConnection connection;
 
@@ -59,13 +60,8 @@ public abstract class BaseEmbeddingModelSetup extends Resource {
                         descriptor.getInitialArguments()),
                 resourceContext);
         Object value = descriptor.getInitialArguments().get("model");
-        if (value != null && !(value instanceof String)) {
-            throw new IllegalArgumentException("model: expected a string");
-        }
+        BaseEmbeddingModelSetupConfiguration.checkModel(value);
         this.model = (String) value;
-        if (model != null && model.isBlank()) {
-            throw new IllegalArgumentException("Embedding model setup model must not be blank.");
-        }
     }
 
     /**
@@ -75,6 +71,7 @@ public abstract class BaseEmbeddingModelSetup extends Resource {
     protected BaseEmbeddingModelSetup(
             BaseEmbeddingModelSetupConfiguration configuration, ResourceContext resourceContext) {
         this.resourceContext = resourceContext;
+        this.setupConfiguration = configuration;
         this.connectionName = configuration.get(BaseEmbeddingModelSetupConfiguration.CONNECTION);
     }
 
@@ -93,7 +90,10 @@ public abstract class BaseEmbeddingModelSetup extends Resource {
                                 connectionName, ResourceType.EMBEDDING_MODEL_CONNECTION);
     }
 
-    public abstract Map<String, Object> getParameters();
+    /** Returns a fresh, flat map of the setup's declared request options and provider extras. */
+    public Map<String, Object> getParameters() {
+        return setupConfiguration.requestParameters();
+    }
 
     @Override
     public ResourceType getResourceType() {
@@ -153,13 +153,19 @@ public abstract class BaseEmbeddingModelSetup extends Resource {
     /**
      * Generate one vector per block in input order, with optional usage for the batch.
      *
+     * <p>Setups declaring request options accept flat overrides only. Supply {@code
+     * additional_kwargs} at initialization. A supplied value replaces the setup value for this call
+     * only, including an explicit null for a nullable option.
+     *
      * @param parameters optional overrides of this setup's settings for this call, such as {@code
      *     model}
      */
     public EmbeddingResult<List<float[]>> embed(
             List<? extends DataContentBlock> blocks, Map<String, Object> parameters) {
         Map<String, Object> merged = new HashMap<>(getParameters());
-        merged.putAll(parameters);
+        if (parameters != null && !parameters.isEmpty()) {
+            merged.putAll(setupConfiguration.parseParameters(parameters));
+        }
         return getConnection().embed(blocks, merged);
     }
 }

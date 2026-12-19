@@ -17,20 +17,119 @@
 #################################################################################
 """Contract tests for the shared embedding model setup configuration."""
 
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 from typing import Any, ClassVar
+from unittest.mock import MagicMock, call
 
 import pytest
 
+from flink_agents.api.configuration import NumericRange
 from flink_agents.api.embedding_models.embedding_model import (
+    BaseEmbeddingModelConnection,
+    BaseEmbeddingModelSetup,
     BaseEmbeddingModelSetupConfiguration,
 )
+from flink_agents.api.resource_context import ResourceContext
 from flink_agents.api.resource_option import ResourceOption
 
 
 class _ProviderSetupConfiguration(BaseEmbeddingModelSetupConfiguration):
     RESOURCE_NAME: ClassVar[str] = "test.ProviderSetup"
 
-    DIMENSIONS: ClassVar[ResourceOption[int]] = ResourceOption("dimensions", int)
+    MODEL: ClassVar[ResourceOption[str]] = ResourceOption("model", str, "default")
+    DIMENSIONS: ClassVar[ResourceOption[int]] = ResourceOption(
+        "dimensions", int, constraint=NumericRange.at_least(1)
+    )
+    OPTIONS = ("model", "dimensions")
+
+
+class _ProviderSetup(BaseEmbeddingModelSetup):
+    _setup_configuration = _ProviderSetupConfiguration
+    dimensions: int | None = None
+
+
+def test_flat_parameters_are_converted_and_isolated_per_call() -> None:
+    context = MagicMock(spec=ResourceContext)
+    connection = MagicMock(spec=BaseEmbeddingModelConnection)
+    context.get_resource.return_value = connection
+    extras = {"dimensions": "512", "options": {"a": 1, "b": 2}, "user": "u"}
+    setup = _ProviderSetup(
+        resource_context=context,
+        connection="conn",
+        model=None,
+        dimensions=-1,
+        additional_kwargs=extras,
+    )
+    setup.open()
+    defaults = {**extras, "model": "default", "dimensions": 512}
+    assert setup.model_kwargs == defaults
+    setup.model_kwargs.clear()
+    setup.embed("a", dimensions="256", options={"a": 3})
+    setup.embed("b", dimensions=None)
+    setup.embed("c")
+    assert connection.embed.call_args_list == [
+        call("a", model="default", dimensions=256, options={"a": 3}, user="u"),
+        call("b", **{**defaults, "dimensions": None}),
+        call("c", **defaults),
+    ]
+    assert extras["dimensions"] == "512"
+    assert setup.model_kwargs == defaults
+
+
+def test_overlapping_calls_leave_setup_unchanged() -> None:
+    setup = _ProviderSetup(connection="conn", dimensions=1024)
+    connection = MagicMock(spec=BaseEmbeddingModelConnection)
+    setup.connection = connection
+    both_calls = Barrier(2, timeout=10)
+
+    def check_request(content: str, **parameters: Any) -> None:
+        both_calls.wait()
+        assert parameters["dimensions"] == int(content)
+        assert setup.model_kwargs["dimensions"] == 1024
+
+    connection.embed.side_effect = check_request
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        futures = [
+            executor.submit(setup.embed, str(size), dimensions=size)
+            for size in (256, 512)
+        ]
+        for future in futures:
+            future.result()
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"dimensions": 0},
+        {"model": " "},
+        {"input": "replacement"},
+        {"connection": "other"},
+        {"additional_kwargs": None},
+        {"additional_kwargs": {}},
+        {"additional_kwargs": {"dimensions": 256}},
+    ],
+)
+def test_rejects_invalid_setup_extras_and_flat_overrides(overrides: dict) -> None:
+    key = next(iter(overrides))
+    with pytest.raises(ValueError, match=key):
+        _ProviderSetup(connection="conn", dimensions=512, additional_kwargs=overrides)
+
+    setup = _ProviderSetup(connection="conn")
+    connection = MagicMock(spec=BaseEmbeddingModelConnection)
+    setup.connection = connection
+    with pytest.raises(ValueError, match=key):
+        setup.embed([], **overrides)
+    connection.embed.assert_not_called()
+
+
+def test_null_model_selects_default_only_at_setup() -> None:
+    setup = _ProviderSetup(
+        connection="conn", model="other", additional_kwargs={"model": None}
+    )
+    assert setup.model == "default"
+    with pytest.raises(ValueError, match="model"):
+        setup.embed("query", model=None)
 
 
 def test_common_options_parse() -> None:

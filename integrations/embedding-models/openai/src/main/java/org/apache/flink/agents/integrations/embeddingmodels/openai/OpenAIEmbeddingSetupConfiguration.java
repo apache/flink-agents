@@ -65,16 +65,6 @@ public final class OpenAIEmbeddingSetupConfiguration extends BaseEmbeddingModelS
                                     + " model default.")
                     .build();
 
-    @SuppressWarnings("unchecked")
-    public static final ResourceOption<Map<String, Object>> ADDITIONAL_KWARGS =
-            ResourceOption.builder(
-                            "additional_kwargs", (Class<Map<String, Object>>) (Class<?>) Map.class)
-                    .defaultValue(Map.of())
-                    .description(
-                            "Additional OpenAI request body parameters overriding named setup"
-                                    + " parameters.")
-                    .build();
-
     /** Named request parameters; {@code additional_kwargs} entries override them. */
     static final List<ResourceOption<?>> MODEL_OPTIONS =
             List.of(MODEL, ENCODING_FORMAT, DIMENSIONS);

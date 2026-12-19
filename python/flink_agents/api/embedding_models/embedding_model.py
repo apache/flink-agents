@@ -20,7 +20,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Annotated, Any, ClassVar, Dict, Generic, Sequence, TypeVar, cast
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, ValidationError, field_validator, model_validator
 from typing_extensions import override
 
 from flink_agents.api.api_versions import V1_0_0
@@ -33,7 +33,13 @@ from flink_agents.api.chat_message import (
 from flink_agents.api.resource import Resource, ResourceType
 from flink_agents.api.resource_configuration import ResourceConfiguration
 from flink_agents.api.resource_option import ResourceOption
-from flink_agents.api.stability import Stable, internal, stable
+from flink_agents.api.stability import (
+    Experimental,
+    Stable,
+    experimental,
+    internal,
+    stable,
+)
 
 EmbeddingContent = Annotated[
     str | DataContentBlock | Sequence[str | DataContentBlock],
@@ -125,6 +131,28 @@ class BaseEmbeddingModelConnection(Resource, ABC):
         """
 
 
+def _check_request_keys(parameters: Mapping[str, Any]) -> None:
+    for key in parameters:
+        if not isinstance(key, str):
+            msg = "additional_kwargs: expected string keys"
+            raise ValueError(msg)  # noqa: TRY004 - Pydantic validation failure
+        if key == "additional_kwargs":
+            msg = "additional_kwargs is only allowed at the top level of setup initialization."
+            raise ValueError(msg)
+        if key in {"connection", "resource_context", "content", "input"}:
+            msg = f"Embedding parameters cannot override {key}"
+            raise ValueError(msg)
+
+
+def _check_model(model: Any) -> None:
+    if model is not None and not isinstance(model, str):
+        msg = "model: expected a string"
+        raise ValueError(msg)
+    if model is not None and not model.strip():
+        msg = "Embedding model setup model must not be blank."
+        raise ValueError(msg)
+
+
 @stable(since=V1_0_0)
 class BaseEmbeddingModelSetupConfiguration(ResourceConfiguration):
     """Common embedding model setup parameters.
@@ -141,6 +169,56 @@ class BaseEmbeddingModelSetupConfiguration(ResourceConfiguration):
         required=True,
         description="Referenced embedding model connection resource name.",
     )
+    ADDITIONAL_KWARGS: ClassVar[ResourceOption[dict]] = ResourceOption(
+        "additional_kwargs",
+        dict,
+        {},
+        description="Additional embedding parameters supplied at setup initialization.",
+    )
+    OPTIONS: Annotated[ClassVar[tuple[str, ...]], Experimental(since=V1_0_0)] = ()
+    """Declared request option keys, including the provider's model."""
+
+    @classmethod
+    def _apply_additional_kwargs(cls, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        merged = dict(arguments)
+        key = cls.ADDITIONAL_KWARGS.get_key()
+        raw = merged.get(key, {})
+        if not isinstance(raw, Mapping):
+            msg = f"{key}: expected a mapping"
+            raise ValueError(msg)  # noqa: TRY004 - Pydantic validation failure
+        _check_request_keys(raw)
+        extras = dict(raw)
+        for name in cls.OPTIONS:
+            if name in extras:
+                merged[name] = extras.pop(name)
+        merged[key] = extras
+        # Only at initialization can a null model select the provider default.
+        if "model" in cls.OPTIONS and merged.get("model") is None:
+            merged.pop("model", None)
+        _check_model(merged.get("model"))
+        return merged
+
+    @classmethod
+    @experimental(since=V1_0_0)
+    def parse_parameters(cls, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        """Parse only the declared request options supplied for this call."""
+        _check_request_keys(arguments)
+        _check_model(arguments.get("model"))
+        named = {key: arguments[key] for key in cls.OPTIONS if key in arguments}
+        if not named:
+            return dict(arguments)
+        try:
+            return {**arguments, **cls._parse_partial_arguments(named)}
+        except ValidationError as exc:
+            # Conversion errors may quote input values. Expose only the option rule.
+            error = exc.errors(include_input=False)[0]
+            key = str(error["loc"][0])
+            msg = str(error.get("ctx", {}).get("error", ""))
+            if named[key] is None:
+                msg = f"{key}: explicit null is not allowed"
+            elif not msg.startswith(f"{key}:"):
+                msg = f"{key}: invalid value"
+            raise ValueError(msg) from None
 
     def __init__(self, arguments: Mapping[str, Any]) -> None:
         """Parse all supplied arguments, rejecting keys the configuration lacks.
@@ -154,6 +232,8 @@ class BaseEmbeddingModelSetupConfiguration(ResourceConfiguration):
         if connection is not None and not isinstance(connection, str):
             msg = f"{self.CONNECTION.get_key()}: expected a string"
             raise ValueError(msg)
+        if self.OPTIONS:
+            arguments = self._apply_additional_kwargs(arguments)
         super().__init__(arguments)
         if not self.get(self.CONNECTION).strip():
             msg = "Embedding model setup connection must not be blank."
@@ -176,6 +256,10 @@ class BaseEmbeddingModelSetup(Resource, ABC):
         description="The referenced connection."
     )
     model: str = Field(description="Name of the embedding model to use.")
+    additional_kwargs: Dict[str, Any] = Field(
+        default_factory=dict,
+        description=BaseEmbeddingModelSetupConfiguration.ADDITIONAL_KWARGS.get_description(),
+    )
 
     # Provider setups that declare their parameters set this to their configuration;
     # construction then parses and validates every argument through it.
@@ -186,22 +270,15 @@ class BaseEmbeddingModelSetup(Resource, ABC):
     @model_validator(mode="before")
     @classmethod
     def _parse_setup_options(cls, values: Any) -> Any:
-        if not isinstance(values, Mapping) or cls._setup_configuration is None:
+        if cls._setup_configuration is None:
             return values
-        arguments = dict(values)
-        runtime = {
-            key: arguments.pop(key) for key in ("resource_context",) if key in arguments
-        }
-        parsed = cls._setup_configuration.from_arguments(arguments)._as_arguments()
-        return {**parsed, **runtime}
+        return cls._setup_configuration._parse_resource_arguments(values)
 
     @field_validator("model")
     @classmethod
     def _reject_blank_model(cls, value: str) -> str:
         """Reject a model name that is empty or whitespace only."""
-        if not value.strip():
-            msg = "Embedding model setup model must not be blank."
-            raise ValueError(msg)
+        _check_model(value)
         return value
 
     @classmethod
@@ -211,9 +288,24 @@ class BaseEmbeddingModelSetup(Resource, ABC):
         return ResourceType.EMBEDDING_MODEL
 
     @property
-    @abstractmethod
     def model_kwargs(self) -> Dict[str, Any]:
-        """Return embedding model settings."""
+        """Return a fresh flat map of request options and provider extras."""
+        config = self._setup_configuration
+        if config is None or not config.OPTIONS:
+            raise NotImplementedError
+        parameters = self.additional_kwargs.copy()
+        for key in config.OPTIONS:
+            value = getattr(self, key)
+            if value is not None:
+                parameters[key] = value
+        return parameters
+
+    def _resolve_parameters(self, overrides: Mapping[str, Any]) -> dict[str, Any]:
+        """Resolve one request before provider-specific combination checks."""
+        config = self._setup_configuration
+        if overrides and config is not None and config.OPTIONS:
+            overrides = config.parse_parameters(overrides)
+        return {**self.model_kwargs, **overrides}
 
     @override
     def open(self) -> None:
@@ -238,13 +330,13 @@ class BaseEmbeddingModelSetup(Resource, ABC):
 
         Args:
             content: A string or data content block, or a batch of independent inputs.
-            **kwargs: Optional overrides of this setup's settings for this call,
-                such as model.
+            **kwargs: Flat overrides for this call only. Setups declaring request
+                options accept ``additional_kwargs`` only at initialization.
+                Explicit ``None`` clears a nullable option.
 
         Returns:
             A result containing one vector for a single input, or a list of vectors
             in batch input order, and optional provider token usage.
         """
-        merged_kwargs = self.model_kwargs.copy()
-        merged_kwargs.update(kwargs)
-        return self._get_connection().embed(content, **merged_kwargs)
+        parameters = self._resolve_parameters(kwargs)
+        return self._get_connection().embed(content, **parameters)

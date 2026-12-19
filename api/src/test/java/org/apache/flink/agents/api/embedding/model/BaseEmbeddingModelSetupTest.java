@@ -18,6 +18,9 @@
 
 package org.apache.flink.agents.api.embedding.model;
 
+import org.apache.flink.agents.api.chat.messages.TextBlock;
+import org.apache.flink.agents.api.configuration.NumericRange;
+import org.apache.flink.agents.api.configuration.ResourceOption;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceType;
@@ -27,16 +30,22 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 /** Tests for how {@link BaseEmbeddingModelSetup} parses its common arguments. */
 class BaseEmbeddingModelSetupTest {
@@ -134,6 +143,118 @@ class BaseEmbeddingModelSetupTest {
                                         Map.of("connection", "conn", "model", "m")));
 
         assertEquals("Unknown resource parameter: model", error.getMessage());
+    }
+
+    @Test
+    void overridesUseDeclaredOptionsForOneCallOnly() throws Exception {
+        Map<String, Object> extras =
+                Map.of(
+                        "model",
+                        "m",
+                        "dimensions",
+                        "512",
+                        "options",
+                        Map.of("a", 1, "b", 2),
+                        "user",
+                        "u");
+        BaseEmbeddingModelConnection connection = mock(BaseEmbeddingModelConnection.class);
+        BaseEmbeddingModelSetup setup =
+                openSetup(
+                        Map.of("connection", "conn", "dimensions", -1, "additional_kwargs", extras),
+                        connection);
+        Map<String, Object> defaults =
+                Map.of(
+                        "model",
+                        "m",
+                        "dimensions",
+                        512,
+                        "options",
+                        Map.of("a", 1, "b", 2),
+                        "user",
+                        "u");
+        assertThat(setup.getParameters()).isEqualTo(defaults);
+        setup.getParameters().clear();
+        List<TextBlock> blocks = List.of(new TextBlock("query"));
+        setup.embed(blocks, Map.of("dimensions", 256L, "options", Map.of("a", 3)));
+        verify(connection)
+                .embed(
+                        blocks,
+                        Map.of(
+                                "model",
+                                "m",
+                                "dimensions",
+                                256,
+                                "options",
+                                Map.of("a", 3),
+                                "user",
+                                "u"));
+
+        setup.embed(blocks, Collections.singletonMap("dimensions", null));
+        Map<String, Object> cleared = new HashMap<>(defaults);
+        cleared.put("dimensions", null);
+        verify(connection).embed(blocks, cleared);
+        setup.embed(blocks);
+        verify(connection).embed(blocks, defaults);
+        assertThat(setup.getModel()).isEqualTo("m");
+    }
+
+    @Test
+    void rejectsInvalidWinnersAndReservedFieldsBeforeDispatch() throws Exception {
+        BaseEmbeddingModelConnection connection = mock(BaseEmbeddingModelConnection.class);
+        Map<String, Object> args =
+                new HashMap<>(Map.of("connection", "conn", "model", "m", "dimensions", 512));
+        BaseEmbeddingModelSetup setup = openSetup(args, connection);
+        for (Map<String, Object> invalid :
+                List.<Map<String, Object>>of(
+                        Map.of("dimensions", 0),
+                        Map.of("dimensions", 4294967808L),
+                        Map.of("model", " "),
+                        Map.of("input", "override"),
+                        Map.of("connection", "other"),
+                        Map.of("additional_kwargs", Map.of()),
+                        Map.of("additional_kwargs", Map.of("dimensions", 256)),
+                        Collections.singletonMap("additional_kwargs", null))) {
+            String key = invalid.keySet().iterator().next();
+            args.put("additional_kwargs", invalid);
+            assertThatThrownBy(() -> new ProviderConfiguration(args))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining(key);
+            assertThatThrownBy(() -> setup.embed(List.of(), invalid))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining(key);
+        }
+        verifyNoInteractions(connection);
+    }
+
+    private static BaseEmbeddingModelSetup openSetup(
+            Map<String, Object> arguments, BaseEmbeddingModelConnection connection)
+            throws Exception {
+        ResourceContext context = mock(ResourceContext.class);
+        when(context.getResource("conn", ResourceType.EMBEDDING_MODEL_CONNECTION))
+                .thenReturn(connection);
+        ProviderSetup setup = new ProviderSetup(new ProviderConfiguration(arguments), context);
+        setup.open();
+        return setup;
+    }
+
+    private static class ProviderSetup extends BaseEmbeddingModelSetup {
+        ProviderSetup(ProviderConfiguration config, ResourceContext context) {
+            super(config, context);
+            model = config.get(ProviderConfiguration.MODEL);
+        }
+    }
+
+    private static class ProviderConfiguration extends BaseEmbeddingModelSetupConfiguration {
+        public static final ResourceOption<String> MODEL =
+                ResourceOption.builder("model", String.class).required().build();
+        public static final ResourceOption<Integer> DIMENSIONS =
+                ResourceOption.builder("dimensions", Integer.class)
+                        .constraint(NumericRange.atLeast(1))
+                        .build();
+
+        ProviderConfiguration(Map<String, Object> arguments) {
+            super(arguments, List.of(MODEL, DIMENSIONS));
+        }
     }
 
     private static class TestSetup extends BaseEmbeddingModelSetup {

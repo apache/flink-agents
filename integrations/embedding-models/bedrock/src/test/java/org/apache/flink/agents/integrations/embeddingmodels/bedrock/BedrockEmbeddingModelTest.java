@@ -376,6 +376,7 @@ class BedrockEmbeddingModelTest {
         return Stream.of(
                 Arguments.of("dimensions", 300),
                 Arguments.of("dimensions", 0),
+                Arguments.of("additional_kwargs", Map.of("dimensions", 512)),
                 Arguments.of("connection", " "),
                 Arguments.of("dimension", 256));
     }

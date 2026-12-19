@@ -295,6 +295,24 @@ provider converts its supported block types directly and rejects unsupported one
 
 The setup class acts as a high-level configuration interface that defines which connection to use and how to configure the embedding model.
 
+Providers can use `BaseEmbeddingModelSetupConfiguration` to declare which model
+parameters are sent with each request. In Java, pass the list of request
+options to the configuration's superclass constructor and the parsed configuration
+to the setup. In Python, list the option keys in `OPTIONS`, expose the
+corresponding setup fields and set `_setup_configuration` to the configuration
+class. Include `model` in the request options, but not `connection` or
+`additional_kwargs`, which the configuration already declares.
+
+For these setups, entries in `additional_kwargs` override named setup options
+before validation. `getParameters()` / `model_kwargs` returns the flat result.
+Pass overrides directly to `embed`, not inside `additional_kwargs` (even an
+empty or null map). Only supplied options are converted and validated for that
+call. An omitted option keeps its setup value, an explicit null clears a
+nullable option, and a map replaces the previous value rather than merging
+its entries. Providers decide which additional fields they support.
+
+Custom setups that build their own request parameters can override the getter:
+
 {{< tabs "Custom Embedding Setup" >}}
 
 {{< tab "Python" >}}
