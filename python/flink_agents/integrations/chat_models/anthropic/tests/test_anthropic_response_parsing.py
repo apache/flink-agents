@@ -64,7 +64,7 @@ def test_tool_use_response_without_leading_text() -> None:
         usage=_usage(),
     )
     response = _connection_returning(message).chat(
-        [ChatMessage.of(MessageRole.USER, "add 1 and 2")]
+        [ChatMessage.of(MessageRole.USER, "add 1 and 2")], model=message.model
     )
     assert response.text == ""
     assert len(response.tool_calls) == 1
@@ -86,7 +86,7 @@ def test_tool_use_response_keeps_leading_text() -> None:
         usage=_usage(),
     )
     response = _connection_returning(message).chat(
-        [ChatMessage.of(MessageRole.USER, "add 1 and 2")]
+        [ChatMessage.of(MessageRole.USER, "add 1 and 2")], model=message.model
     )
     assert response.text == "Let me add those."
     assert len(response.tool_calls) == 1
@@ -103,7 +103,7 @@ def test_plain_text_response() -> None:
         usage=_usage(),
     )
     response = _connection_returning(message).chat(
-        [ChatMessage.of(MessageRole.USER, "hi")]
+        [ChatMessage.of(MessageRole.USER, "hi")], model=message.model
     )
     assert response.text == "Hello!"
 
@@ -147,7 +147,7 @@ def test_response_records_finish_reason(stop_reason: str, finish_reason: str) ->
     )
 
     response = _connection_returning(message).chat(
-        [ChatMessage.of(role=MessageRole.USER, content="hi")]
+        [ChatMessage.of(role=MessageRole.USER, content="hi")], model=message.model
     )
 
     assert response.finish_reason == finish_reason
@@ -166,7 +166,7 @@ def test_response_omits_finish_reason_when_absent() -> None:
     )
 
     response = _connection_returning(message).chat(
-        [ChatMessage.of(role=MessageRole.USER, content="hi")]
+        [ChatMessage.of(role=MessageRole.USER, content="hi")], model=message.model
     )
 
     assert response.finish_reason is None
@@ -294,6 +294,11 @@ def _request_kwargs(**chat_kwargs: Any) -> Dict[str, Any]:
     connection = _connection_returning(message)
     connection.chat([ChatMessage.of(MessageRole.USER, "hi")], **chat_kwargs)
     return connection.client.messages.create.call_args.kwargs
+
+
+def test_direct_requests_forward_effort_without_setup_validation() -> None:
+    sent = _request_kwargs(model=_CAPABLE_MODEL, max_tokens=32, effort="custom")
+    assert sent["output_config"] == {"effort": "custom"}
 
 
 def test_native_output_config_applied() -> None:
@@ -518,6 +523,12 @@ def test_query_judges_the_model_the_request_is_issued_against(
     schema = OutputSchema(output_schema=_Answer)
 
     connection.supports_native_structured_output(schema, [], model_kwargs)
+    if "model" not in model_kwargs:
+        assert judged == [None]
+        with pytest.raises(ValueError, match="model"):
+            connection.chat([ChatMessage.user("hi")], output_schema=schema)
+        connection.client.messages.create.assert_not_called()
+        return
     connection.chat(
         [ChatMessage.of(role=MessageRole.USER, content="hi")],
         output_schema=schema,
@@ -632,13 +643,14 @@ def test_query_follows_the_caller_output_config() -> None:
     )
 
 
-@pytest.mark.parametrize("source", ["additional_kwargs", "extra_body"])
-def test_nested_output_format_wins_without_rendering_the_schema(source):
-    options = {source: {"output_config": _CALLER_OUTPUT_CONFIG}}
+def test_nested_output_format_wins_without_rendering_the_schema():
+    options = {"extra_body": {"output_config": _CALLER_OUTPUT_CONFIG}}
     schema = OutputSchema(output_schema=_Unrenderable)
     support = _connection().supports_native_structured_output(schema, [], options)
     assert support is NativeStructuredOutputSupport.INFEASIBLE
-    sent = _request_kwargs(output_schema=schema, effort="high", **options)
+    sent = _request_kwargs(
+        model=_CAPABLE_MODEL, output_schema=schema, effort="high", **options
+    )
     assert sent["output_config"] == {**_CALLER_OUTPUT_CONFIG, "effort": "high"}
     assert "effort" not in _CALLER_OUTPUT_CONFIG
 
@@ -648,8 +660,6 @@ def test_nested_output_format_wins_without_rendering_the_schema(source):
     [
         {"effort": "high"},
         {"output_config": {"effort": "high"}},
-        {"additional_kwargs": {"effort": "high"}},
-        {"additional_kwargs": {"output_config": {"effort": "high"}}},
         {"extra_body": {"output_config": {"effort": "high"}}},
     ],
 )
@@ -709,14 +719,14 @@ def test_feasibility_is_asked_with_the_unstripped_kwargs() -> None:
     connection.chat(
         [ChatMessage.of(role=MessageRole.USER, content="hi")],
         model=_CAPABLE_MODEL,
-        additional_kwargs={"effort": "high"},
+        effort="high",
         output_schema=OutputSchema(output_schema=_Answer),
     )
 
     assert len(asked) == 1
     assert asked[0] is not None
     assert asked[0]["model"] == _CAPABLE_MODEL
-    assert asked[0]["additional_kwargs"] == {"effort": "high"}
+    assert asked[0]["effort"] == "high"
 
 
 def test_reasoning_and_tool_use_round_trip() -> None:
@@ -741,7 +751,9 @@ def test_reasoning_and_tool_use_round_trip() -> None:
         content=native,
         usage=_usage(),
     )
-    result = _connection_returning(response).chat([ChatMessage.user("add")])
+    result = _connection_returning(response).chat(
+        [ChatMessage.user("add")], model=response.model
+    )
     restored = ChatMessage.model_validate_json(result.message.model_dump_json())
     replay = convert_to_anthropic_message(restored)
     assert result.text == ""

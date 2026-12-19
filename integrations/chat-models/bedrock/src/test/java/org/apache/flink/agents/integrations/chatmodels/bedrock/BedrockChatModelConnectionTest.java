@@ -387,6 +387,16 @@ class BedrockChatModelConnectionTest {
     }
 
     @Test
+    void acceptsLongTokenLimitFromPython() {
+        var request =
+                connection()
+                        .buildRequest(
+                                List.of(ChatMessage.user("hi")), null,
+                                Map.of("model", CAPABLE_MODEL, "max_tokens", 32L), null);
+        assertThat(request.inferenceConfig().maxTokens()).isEqualTo(32);
+    }
+
+    @Test
     @DisplayName("buildRequest: consecutive tool messages merge into one user message")
     void testBuildRequestMergesConsecutiveToolMessages() {
         ConverseRequest request =
@@ -867,8 +877,8 @@ class BedrockChatModelConnectionTest {
     }
 
     @ParameterizedTest
-    @MethodSource("invalidInferenceParameters")
-    void rejectsInvalidRequestOverrides(String key, Object value) {
+    @MethodSource("invalidExtraFields")
+    void rejectsMalformedSdkFields(String key, Object value) {
         assertThatThrownBy(
                         () ->
                                 connection()
@@ -881,31 +891,17 @@ class BedrockChatModelConnectionTest {
                 .hasMessageContaining(key);
     }
 
-    static Stream<Arguments> invalidInferenceParameters() {
-        return Stream.of(
-                Arguments.of("temperature", Double.POSITIVE_INFINITY),
-                Arguments.of("temperature", -1),
-                Arguments.of("max_tokens", "0"),
-                Arguments.of("max_tokens", 2.5),
-                Arguments.of("max_tokens", new StringBuilder("42")),
-                Arguments.of("max_tokens", Long.MAX_VALUE));
+    static Stream<Arguments> invalidExtraFields() {
+        return Stream.of(Arguments.of("top_p", "bad"), Arguments.of("stop_sequences", List.of(1)));
     }
 
     @Test
-    void invalidRequestModelsAreRejected() {
-        for (Object model : Arrays.asList(null, "", "   ", 42)) {
-            Map<String, Object> parameters = new HashMap<>();
-            parameters.put("model", model);
-            assertThatThrownBy(
-                            () ->
-                                    connection()
-                                            .buildRequest(
-                                                    List.of(ChatMessage.user("hi")),
-                                                    null,
-                                                    parameters,
-                                                    null))
-                    .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessageContaining("model");
-        }
+    void directRequestsForwardSamplingValuesWithoutSetupValidation() {
+        var request =
+                connection()
+                        .buildRequest(
+                                List.of(ChatMessage.user("hi")), null,
+                                Map.of("model", CAPABLE_MODEL, "temperature", 1.5), null);
+        assertThat(request.inferenceConfig().temperature()).isEqualTo(1.5f);
     }
 }

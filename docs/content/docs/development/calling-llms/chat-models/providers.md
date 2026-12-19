@@ -38,6 +38,17 @@ For message roles, content blocks, and source construction, see
 
 For which providers and models enforce an `output_schema` natively, see [Structured Output]({{< ref "docs/development/calling-llms/structured-output#provider-support" >}}).
 
+### Model Parameter Overrides
+
+These rules apply to Amazon Bedrock, Anthropic, DashScope, Gemini, IBM watsonx.ai,
+and Ollama.
+
+- Use `additional_kwargs` only when creating a setup. Its values override matching
+  top-level model parameters before validation.
+- Pass overrides directly to `chat()` for a single call. Each override replaces
+  the entire value, including maps. Flink Agents validates only the named model
+  parameters you override.
+
 ### Provider Capabilities
 
 {{< hint warning >}}
@@ -120,7 +131,7 @@ The DashScope integration currently has a Python implementation only. To use it 
 | `task` | str | `None` | Omit for chat and media understanding. Set `asr` for speech recognition or `image_generation` for image generation and editing. Both require an explicit `model` and select the multimodal API. |
 | `temperature` | float | `None` | Sampling temperature in `[0, 2)`. Defaults to the model’s setting. |
 | `extract_reasoning` | bool | `False` | Extract reasoning content from response |
-| `additional_kwargs` | dict | `{}` | Additional model parameters such as `top_p`. Entries override matching model fields before validation. |
+| `additional_kwargs` | dict | `{}` | Additional model parameters such as `top_p`. |
 
 #### Usage Example
 
@@ -339,6 +350,7 @@ Account for both settings when limiting attempts.
 | `model` | String | Required | Non-blank Bedrock model or inference profile ID (e.g. `"us.anthropic.claude-sonnet-4-20250514-v1:0"`) |
 | `temperature` | double | Model default | Sampling temperature from 0.0 to 1.0 inclusive. Omit for models that do not support it. |
 | `max_tokens` | int | Model limit | Maximum number of tokens to generate, at least 1. |
+| `additional_kwargs` | Map<String, Object> | `{}` | Use for `top_p`, `stop_sequences`, and model-specific options such as `top_k`. |
 
 {{< /tab >}}
 
@@ -347,10 +359,8 @@ Account for both settings when limiting attempts.
 The setup sends only the [inference parameters](https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_InferenceConfiguration.html)
 you supply. For example, you can set `max_tokens` and omit `temperature` for
 [Claude Opus 4.7](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-opus-4-7.html).
-An explicit `temperature` of `0` still sends a value. Per-call parameters override
-the setup for that call only. Pass `null` for `temperature` or `max_tokens` to
-omit a configured value for a single call. The setup includes `model` in the
-request parameters.
+An explicit `temperature` of `0` still sends a value. Pass `null` for `temperature`
+or `max_tokens` to omit a configured value for one call.
 
 #### Usage Example
 
@@ -512,8 +522,7 @@ Java accepts timeouts up to `2147483647 ms` and rounds a positive fractional mil
 **Combining options.** When you supply an output schema and `effort="high"`, the request carries
 both `output_config.effort` and the generated `output_config.format`. Supplying your own
 `output_config.format` prevents the framework from generating a format.
-A dedicated `effort` or `stop_sequences` value takes precedence over the same key in `additional_kwargs`.
-For effort, both take precedence over `additional_kwargs.output_config.effort`.
+The effective `effort` takes precedence over `output_config.effort`.
 
 When `strict_tools` is enabled, use [compatible tool schemas](https://platform.claude.com/docs/en/build-with-claude/structured-outputs#json-schema-limitations)
 with `additionalProperties: false` on each object. The connector preserves the tool's input schema.
@@ -523,12 +532,12 @@ with `additionalProperties: false` on each object. The connector preserves the t
 - Remove `temperature` and `json_prefill` from the setup. In Python, also remove any fourth positional
   argument to `AnthropicChatModelSetup`. Use an [output schema]({{< ref "docs/development/calling-llms/structured-output" >}})
   for structured responses. The connector no longer adds an opening brace to requests or responses.
-- Remove top-level `temperature`, `top_p` and `top_k` from calls. The
+- Check whether the endpoint supports `temperature`, `top_p` and `top_k`. The
   [2026-10-21 API](https://platform.claude.com/docs/en/api/migration-2026-10-21#sampling-parameters-are-removed)
   rejects these fields. If the target endpoint and model support sampling, pass the fields
   through `additional_kwargs`, for example `additional_kwargs={"temperature": 0.5}`.
 - Unknown initialization options now fail when the resource is created. Move any connection-level `model`
-  to the setup. Keep `model`, `max_tokens` and `strict_tools` at the top level. Extra body fields cannot
+  to the setup. Extra body fields cannot
   replace the messages, system prompt or tools assembled for the request.
 
 #### Usage Example
@@ -831,13 +840,15 @@ If you set both `vertex_ai=true` and `base_url`, you must supply `project` and `
 | `model` | String | `"gemini-3.1-pro-preview"` | Non-blank model name. Omitting it or passing `null` selects the default. |
 | `temperature` | double | Model default | Sampling temperature from 0.0 to 2.0. Omit it for models that do not support sampling controls. |
 | `max_output_tokens` | long | `1024` | Positive integer that fits in the SDK's signed 32-bit field. The model may impose a lower limit. |
-| `additional_kwargs` | Map<String, Object> | `{}` | Supports `top_k`, `top_p` and `stop_sequences`. Other keys are ignored. |
+| `additional_kwargs` | Map<String, Object> | `{}` | Also supports `top_k`, `top_p`, and `stop_sequences`. Other keys are ignored. |
 
 {{< /tab >}}
 
 {{< /tabs >}}
 
-Per-call parameters override the setup for one request. A per-call `additional_kwargs` map replaces the whole map. A `null` override clears `temperature`, `max_output_tokens` or `additional_kwargs` for that call. Direct calls to the connection must supply a model.
+A `null` override clears `temperature`, `top_p`, `top_k`, or `stop_sequences` for that
+call. Supply a positive value to override `max_output_tokens`.
+Direct calls to the connection must supply a model.
 
 If you previously relied on a temperature of `0.1`, set it explicitly. Move any connection-level `model` to the setup. Both resources reject unknown initialization parameters. Omit `max_output_tokens` and `additional_kwargs` in the setup to use their defaults instead of passing `null`.
 
@@ -940,7 +951,7 @@ Ollama server **0.9.0** or higher is required.
 | `keep_alive`        | str \| float                             | None     | How long to keep model loaded in memory         |
 | `think`             | bool \| Literal["low", "medium", "high"] | None     | Thinking mode |
 | `extract_reasoning` | bool                                     | True     | Extract reasoning content from response         |
-| `additional_kwargs` | dict                                     | `{}`     | Additional parameters overriding named setup parameters; remaining model parameters go to SDK `options` |
+| `additional_kwargs` | dict                                     | `{}`     | Additional model parameters such as `top_k` and `top_p`. |
 {{< /tab >}}
 
 {{< tab "Java" >}}
@@ -953,7 +964,7 @@ Ollama server **0.9.0** or higher is required.
 | `keep_alive`        | String \| Number                            | null     | Duration string or seconds to keep the model loaded; zero unloads it, negative values keep it loaded |
 | `think`             | Boolean \| String                           | null     | Thinking mode. Accepts `true`, `false`, `"low"`, `"medium"`, or `"high"`. |
 | `extract_reasoning` | Boolean                                     | true     | Extract reasoning content from response         |
-| `additional_kwargs` | Map<String, Object>                         | `{}`     | Additional parameters overriding named setup parameters; remaining model parameters go to SDK `options` |
+| `additional_kwargs` | Map<String, Object>                         | `{}`     | Additional model parameters such as `top_k` and `top_p`. |
 
 {{< /tab >}}
 
@@ -1519,7 +1530,7 @@ one IAM token refresh and a second request when using an API key.
 | `temperature` | float | Unset | Optional sampling temperature. Must be finite and between 0 and 2 inclusive. |
 | `max_completion_tokens` | int | Unset | Maximum generated tokens (0 to 2147483647). Use `0` for the model's configured maximum. |
 | `extract_reasoning` | bool | `False` | Extract reasoning content (e.g. `<think>` blocks) from response |
-| `additional_kwargs` | dict | `{}` | Setup options such as `top_p` and `seed`. Values here override matching model parameters on the setup. |
+| `additional_kwargs` | dict | `{}` | Additional model parameters such as `top_p` and `seed`. |
 
 {{< /tab >}}
 
@@ -1531,30 +1542,14 @@ one IAM token refresh and a second request when using an API key.
 | `temperature` | Double | Unset | Optional sampling temperature. Must be finite and between 0 and 2 inclusive. |
 | `max_completion_tokens` | Integer | Unset | Maximum generated tokens (0 to 2147483647). Use `0` for the model's configured maximum. |
 | `extract_reasoning` | Boolean | `false` | Extract reasoning content (e.g. `<think>` blocks) from response |
-| `additional_kwargs` | Map | `{}` | Setup options such as `top_p` and `seed`. Values here override matching model parameters on the setup. |
+| `additional_kwargs` | Map | `{}` | Additional model parameters such as `top_p` and `seed`. |
 
 {{< /tab >}}
 
 {{< /tabs >}}
 
-Replace `max_tokens` with `max_completion_tokens` in Java, Python and YAML.
-[IBM's chat API](https://cloud.ibm.com/docs/apis/watsonx-ai#text-chat) deprecated
-the old name. To keep the previous sampling behavior, set `temperature` to
-`0.1` explicitly. Otherwise the model chooses its own default.
-
-At initialization, the setup merges `additional_kwargs` with the top-level
-model parameters before validating the result. For example, if the setup
-sets `max_completion_tokens` to `1024` and `additional_kwargs` sets it to
-`512`, the request uses `512`.
-
-Pass overrides directly to `WatsonxChatModelSetup.chat()`. The `additional_kwargs` map is only
-accepted at initialization. Each override replaces one value for that call.
-Passing null for `temperature` or `max_completion_tokens` omits that field
-from the request. The next call uses the setup values again.
-
-If you call `WatsonxChatModelConnection.chat()` directly, supply a model
-and valid, flat parameters. The connection skips the setup's type conversion
-and range checks. For example, pass a boolean for `extract_reasoning`.
+Omit `temperature` to use the model default. Pass `null` for `temperature` or
+`max_completion_tokens` to omit it for one call.
 
 #### Usage Example
 

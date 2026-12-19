@@ -19,6 +19,7 @@
 package org.apache.flink.agents.integrations.chatmodels.ollama;
 
 import io.github.ollama4j.utils.Utils;
+import org.apache.flink.agents.api.chat.messages.ChatMessage;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.TestResourceContexts;
@@ -27,6 +28,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -34,6 +36,9 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 /** Tests for {@link OllamaChatModelSetup}. */
 class OllamaChatModelSetupTest {
@@ -69,6 +74,73 @@ class OllamaChatModelSetupTest {
         assertThatThrownBy(() -> new OllamaChatModelSetup(invalid, NOOP))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("skills_sources[0]");
+    }
+
+    private static OllamaChatModelSetup openedSetup(
+            OllamaChatModelConnection connection, Map<String, Object> extras) throws Exception {
+        var descriptor =
+                ResourceDescriptor.Builder.newBuilder(OllamaChatModelSetup.class.getName())
+                        .addInitialArgument("connection", "server")
+                        .addInitialArgument("model", "llm")
+                        .addInitialArgument("temperature", 0.1)
+                        .addInitialArgument("additional_kwargs", extras)
+                        .build();
+        var setup =
+                new OllamaChatModelSetup(
+                        descriptor,
+                        TestResourceContexts.fromGetResource((name, type) -> connection));
+        setup.open();
+        return setup;
+    }
+
+    @Test
+    void chatOverridesAreScopedToOneCall() throws Exception {
+        var connection = mock(OllamaChatModelConnection.class);
+        var setup =
+                openedSetup(
+                        connection, Map.of("temperature", 0.4, "seed", 7, "extra", Map.of("a", 1)));
+        List<ChatMessage> messages = List.of(ChatMessage.user("hi"));
+        Map<String, Object> initial = setup.getParameters();
+        Map<String, Object> overrides = new HashMap<>();
+        overrides.put("temperature", null);
+        overrides.put("num_ctx", "4096");
+        overrides.put("extract_reasoning", "false");
+        overrides.put("extra", Map.of("b", 2));
+        setup.chat(messages, Map.of(), overrides);
+
+        Map<String, Object> expected = new HashMap<>(initial);
+        expected.putAll(overrides);
+        expected.put("num_ctx", 4096);
+        expected.put("extract_reasoning", false);
+        verify(connection).chat(messages, List.of(), expected);
+        assertThat(overrides).containsEntry("num_ctx", "4096");
+        setup.chat(messages, List.of(), Map.of(), null);
+        verify(connection).chat(messages, List.of(), initial);
+    }
+
+    @Test
+    void invalidCallOptionsNeverReachTheConnection() throws Exception {
+        var connection = mock(OllamaChatModelConnection.class);
+        var setup = openedSetup(connection, Map.of());
+        for (Map<String, Object> invalid :
+                List.<Map<String, Object>>of(
+                        Map.of("temperature", -1),
+                        Map.of("num_ctx", 1.5),
+                        Map.of("think", "invalid"),
+                        Map.of("keep_alive", true),
+                        Map.of("extract_reasoning", "invalid"),
+                        Map.of("additional_kwargs", Map.of()),
+                        Map.of("additional_kwargs", Map.of("seed", 2)),
+                        Collections.singletonMap("model", null),
+                        Map.of("model", ""),
+                        Map.of("model", " \t"),
+                        Collections.singletonMap("extract_reasoning", null),
+                        Collections.singletonMap("additional_kwargs", null))) {
+            assertThatThrownBy(() -> setup.chat(List.of(), List.of(), invalid, null))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining(invalid.keySet().iterator().next());
+        }
+        verifyNoInteractions(connection);
     }
 
     @Test
@@ -246,7 +318,7 @@ class OllamaChatModelSetupTest {
                         "think", List.of("invalid", 1, "true", "LOW"),
                         "extract_reasoning", Collections.singletonList(null),
                         "keep_alive", List.of(true, List.of(), Double.POSITIVE_INFINITY),
-                        "model", List.of(" ", 42));
+                        "model", Arrays.asList(null, "", " \t"));
         invalid.forEach(
                 (key, values) ->
                         values.forEach(
@@ -311,22 +383,29 @@ class OllamaChatModelSetupTest {
                 .hasMessageContaining("additional_kwargs");
     }
 
-    @ParameterizedTest
-    @ValueSource(strings = {"", "   "})
-    void constructor_rejectsBlankModel(String model) {
-        ResourceDescriptor desc =
-                ResourceDescriptor.Builder.newBuilder(OllamaChatModelSetup.class.getName())
-                        .addInitialArgument("connection", "dummy-connection")
-                        .addInitialArgument("model", model)
-                        .build();
+    @Test
+    void modelUsesStringOptionParsingAtSetupAndPerCall() throws Exception {
+        for (Object model : List.of("  llm  ", 42)) {
+            String expected = model.toString();
+            var descriptor =
+                    new ResourceDescriptor("test", Map.of("connection", "server", "model", model));
+            assertThat(new OllamaChatModelSetup(descriptor, NOOP).getModel()).isEqualTo(expected);
 
-        assertThatThrownBy(() -> new OllamaChatModelSetup(desc, NOOP))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("Chat model setup model must not be blank.");
+            var connection = mock(OllamaChatModelConnection.class);
+            var setup = openedSetup(connection, Map.of("model", model));
+            assertThat(setup.getModel()).isEqualTo(expected);
+            var messages = List.of(ChatMessage.user("hi"));
+            var other = openedSetup(connection, Map.of());
+            other.chat(messages, List.of(), Map.of("model", model), null);
+            Map<String, Object> params = other.getParameters();
+            params.put("model", expected);
+            verify(connection).chat(messages, List.of(), params);
+            assertThat(other.getModel()).isEqualTo("llm");
+        }
     }
 
     @Test
-    void overridesCanSupplyOrReplaceAnInvalidModel() {
+    void overridesCanSupplyOrReplaceTheModel() {
         for (Object original : new Object[] {null, " ", 42}) {
             Map<String, Object> arguments = new HashMap<>();
             arguments.put("connection", "server");

@@ -22,6 +22,9 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, ClassVar, Generic, Iterable, Type, TypeGuard, TypeVar, final
 
+from flink_agents.api.api_versions import V1_0_0
+from flink_agents.api.stability import stable
+
 T = TypeVar("T")
 
 
@@ -78,6 +81,22 @@ class AllowedValues(Generic[T]):
             permitted = type(value) is type(self._values[0]) and value in self._values
         if not permitted:
             msg = f"{key}: value is not in allowed values"
+            raise ValueError(msg)
+
+
+@stable(since=V1_0_0)
+@dataclass(frozen=True)
+class NonBlank:
+    """Reject empty and whitespace-only strings without trimming the supplied value."""
+
+    def _check_type(self, key: str, config_type: type) -> None:
+        if config_type is not str:
+            msg = f"{key}: NonBlank requires a string option"
+            raise ValueError(msg)
+
+    def _validate(self, key: str, value: str) -> None:
+        if not value.strip():
+            msg = f"{key}: value must not be blank"
             raise ValueError(msg)
 
 
@@ -223,8 +242,8 @@ class ConfigOption(Generic[T]):
         default: The default value for this configuration option
         required: Require an explicit non-null value; incompatible with a default.
         description: Meaning, units and usage notes for reference documentation.
-        constraint: One allowed-values or numeric-range rule. It is checked for
-            non-null defaults at declaration and for converted values on option reads.
+        constraint: A rule checked for non-null defaults at declaration and for
+            converted values on option reads.
     """
 
     def __init__(
@@ -235,7 +254,7 @@ class ConfigOption(Generic[T]):
         *,
         required: bool = False,
         description: str = "",
-        constraint: AllowedValues[T] | NumericRange[T] | None = None,
+        constraint: AllowedValues[T] | NumericRange[T] | NonBlank | None = None,
     ) -> None:
         """Initialize a configuration option."""
         self._key = key
@@ -248,8 +267,8 @@ class ConfigOption(Generic[T]):
             msg = f"{key}: required options cannot have defaults"
             raise ValueError(msg)
         if constraint is not None:
-            if not isinstance(constraint, AllowedValues | NumericRange):
-                msg = f"{key}: expected AllowedValues or NumericRange"
+            if not isinstance(constraint, AllowedValues | NumericRange | NonBlank):
+                msg = f"{key}: expected AllowedValues, NumericRange or NonBlank"
                 raise TypeError(msg)
             constraint._check_type(key, config_type)
         if default is not None:
@@ -275,7 +294,7 @@ class ConfigOption(Generic[T]):
         """Return the description of the option."""
         return self._description
 
-    def get_constraint(self) -> AllowedValues[T] | NumericRange[T] | None:
+    def get_constraint(self) -> AllowedValues[T] | NumericRange[T] | NonBlank | None:
         """Return the value constraint, if declared."""
         return self._constraint
 

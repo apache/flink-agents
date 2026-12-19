@@ -43,6 +43,18 @@ class Options(ResourceConfiguration):
     LABEL = ResourceOption("optional-label", str)
 
 
+def test_partial_arguments_validate_only_supplied_values():
+    assert Options._parse_partial_arguments({"count": "3", "optional-label": None}) == {
+        "count": 3,
+        "optional-label": None,
+    }
+    for arguments in ({"count": None}, {"host": None}, {"count": 0}, {"extra": 1}):
+        with pytest.raises(ValidationError):
+            Options._parse_partial_arguments(arguments)
+    with pytest.raises(ValidationError, match="host"):
+        Options.from_arguments({"count": 3})
+
+
 def test_resolves_declared_values_and_defaults() -> None:
     defaults = Options.from_arguments({"host": "demo"})
     assert defaults.get(Options.HOST) == "demo"

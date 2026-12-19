@@ -22,7 +22,6 @@ import logging
 import os
 import time
 import uuid
-from copy import deepcopy
 from typing import Annotated, Any, ClassVar, Dict, List, Mapping, Sequence
 
 import httpx
@@ -53,7 +52,7 @@ from flink_agents.api.chat_models.chat_model import (
     NativeStructuredOutputSupport,
 )
 from flink_agents.api.chat_result import ChatResult, TokenUsage
-from flink_agents.api.configuration import NumericRange
+from flink_agents.api.configuration import NonBlank, NumericRange
 from flink_agents.api.resource import ResourceName
 from flink_agents.api.resource_configuration import ResourceConfiguration
 from flink_agents.api.resource_option import ResourceOption
@@ -67,27 +66,15 @@ DEFAULT_MODEL = "ibm/granite-4-h-small"
 DEFAULT_REQUEST_TIMEOUT = 120.0
 DEFAULT_MAX_RETRIES = 3
 RETRYABLE_STATUS_CODES = frozenset({408, 429, 500, 502, 503, 504})
-REQUEST_OWNED_PARAMS = frozenset(
-    {"model_id", "messages", "tools", "output_schema", "project_id", "space_id"}
-)
+RESERVED_PARAMS = frozenset({"model_id", "project_id", "space_id"})
 
 
-def _check_flat_parameters(parameters: Mapping[str, Any]) -> None:
-    """Reject nested or framework-owned parameters in a flat request."""
-    if "additional_kwargs" in parameters:
-        msg = "additional_kwargs is only allowed during setup initialization."
-        raise ValueError(msg)
-    collisions = REQUEST_OWNED_PARAMS & parameters.keys()
-    if collisions:
-        msg = f"Request parameters must not contain framework-owned fields: {sorted(collisions)}."
-        raise ValueError(msg)
-
-
-def _require_model(model: Any) -> str:
-    if not isinstance(model, str) or not model.strip():
-        msg = "'model' must be a non-blank string."
-        raise ValueError(msg)
-    return model
+def _check_reserved_parameters(parameters: Mapping[str, Any]) -> None:
+    """Reject overrides of the watsonx.ai model, project, and space IDs."""
+    for key in RESERVED_PARAMS:
+        if key in parameters:
+            msg = f"Model parameters must not contain {key}"
+            raise ValueError(msg)
 
 
 def _normalize(value: str | None) -> str | None:
@@ -551,11 +538,14 @@ class WatsonxChatModelConnection(BaseChatModelConnection):
         # being built.
         raw_kwargs = dict(kwargs)
 
-        model_name = _require_model(kwargs.pop("model", None))
+        model_name = kwargs.pop("model", None)
+        if not isinstance(model_name, str) or not model_name.strip():
+            msg = "'model' must be a non-blank string."
+            raise ValueError(msg)
         tool_choice = kwargs.pop("tool_choice", None)
         tool_choice_option = kwargs.pop("tool_choice_option", None)
         extract_reasoning = kwargs.pop("extract_reasoning", False) is True
-        _check_flat_parameters(kwargs)
+        _check_reserved_parameters(kwargs)
         request_params = {
             key: value for key, value in kwargs.items() if value is not None
         }
@@ -647,6 +637,7 @@ class WatsonxSetupConfiguration(BaseChatModelSetupConfiguration):
         "model",
         str,
         DEFAULT_MODEL,
+        constraint=NonBlank(),
         description="watsonx.ai model ID. Omit or set to null to use the default.",
     )
     TEMPERATURE: ClassVar[ResourceOption[float]] = ResourceOption(
@@ -661,12 +652,6 @@ class WatsonxSetupConfiguration(BaseChatModelSetupConfiguration):
         constraint=NumericRange.closed(0, 2_147_483_647),
         description="Maximum completion tokens. Zero uses the model's configured maximum.",
     )
-    ADDITIONAL_KWARGS: ClassVar[ResourceOption[dict]] = ResourceOption(
-        "additional_kwargs",
-        dict,
-        {},
-        description="Additional watsonx.ai parameters overriding named setup parameters.",
-    )
     EXTRACT_REASONING: Annotated[ResourceOption[bool], Experimental(since=V1_0_0)] = (
         ResourceOption(
             "extract_reasoning",
@@ -676,50 +661,12 @@ class WatsonxSetupConfiguration(BaseChatModelSetupConfiguration):
         )
     )
 
-    _MODEL_KEYS = ("model", "temperature", "max_completion_tokens", "extract_reasoning")
+    OPTIONS = ("model", "temperature", "max_completion_tokens", "extract_reasoning")
 
     def __init__(self, arguments: Mapping[str, Any]) -> None:
-        """Merge named parameters before validating their effective values."""
-        _reject_max_tokens(arguments)
-        merged = dict(arguments)
-        raw = merged.get("additional_kwargs")
-        if isinstance(raw, Mapping):
-            extras = dict(raw)
-            _reject_max_tokens(extras)
-            if any(not isinstance(key, str) for key in extras):
-                msg = "additional_kwargs: expected string keys"
-                raise ValueError(msg)
-            _check_flat_parameters(extras)
-            for key in self._MODEL_KEYS:
-                if key in extras:
-                    merged[key] = extras.pop(key)
-            merged["additional_kwargs"] = deepcopy(extras)
-
-        model = merged.get("model")
-        if model is None:
-            merged.pop("model", None)
-        elif not isinstance(model, str):
-            msg = "model: expected a string"
-            raise ValueError(msg)
-        elif not model.strip():
-            msg = "Chat model setup model must not be blank."
-            raise ValueError(msg)
-        super().__init__(merged)
-
-
-def _reject_max_tokens(parameters: Mapping[str, Any]) -> None:
-    if "max_tokens" in parameters:
-        msg = "Use max_completion_tokens instead of max_tokens."
-        raise ValueError(msg)
-
-
-class _WatsonxRequestOptions(ResourceConfiguration):
-    """Parse just the supplied overrides, without revalidating the setup."""
-
-    MODEL = WatsonxSetupConfiguration.MODEL
-    TEMPERATURE = WatsonxSetupConfiguration.TEMPERATURE
-    MAX_COMPLETION_TOKENS = WatsonxSetupConfiguration.MAX_COMPLETION_TOKENS
-    EXTRACT_REASONING = WatsonxSetupConfiguration.EXTRACT_REASONING
+        """Validate watsonx.ai request parameters."""
+        super().__init__(arguments)
+        _check_reserved_parameters(self.get(self.ADDITIONAL_KWARGS))
 
 
 class WatsonxChatModelSetup(BaseChatModelSetup):
@@ -740,46 +687,7 @@ class WatsonxChatModelSetup(BaseChatModelSetup):
         default=WatsonxSetupConfiguration.MAX_COMPLETION_TOKENS.get_default_value(),
         description=WatsonxSetupConfiguration.MAX_COMPLETION_TOKENS.get_description(),
     )
-    additional_kwargs: Dict[str, Any] = Field(
-        default_factory=WatsonxSetupConfiguration.ADDITIONAL_KWARGS.get_default_value,
-        description=WatsonxSetupConfiguration.ADDITIONAL_KWARGS.get_description(),
-    )
     extract_reasoning: bool = Field(
         default=WatsonxSetupConfiguration.EXTRACT_REASONING.get_default_value(),
         description=WatsonxSetupConfiguration.EXTRACT_REASONING.get_description(),
     )
-
-    @override
-    def chat(
-        self,
-        messages: Sequence[ChatMessage],
-        prompt_args: Mapping[str, Any] | None = None,
-        *,
-        tools: List[Tool] | None = None,
-        output_schema: OutputSchema | None = None,
-        **kwargs: Any,
-    ) -> ChatResult:
-        """Apply validated flat overrides for one request."""
-        _reject_max_tokens(kwargs)
-        _check_flat_parameters(kwargs)
-        if "model" in kwargs:
-            _require_model(kwargs["model"])
-        overrides = kwargs.keys() & self._setup_configuration._MODEL_KEYS
-        if overrides:
-            parsed = _WatsonxRequestOptions.from_arguments(
-                {key: kwargs[key] for key in overrides}
-            )._as_arguments()
-            kwargs.update({key: parsed[key] for key in overrides})
-        return super().chat(
-            messages, prompt_args, tools=tools, output_schema=output_schema, **kwargs
-        )
-
-    @property
-    def model_kwargs(self) -> Dict[str, Any]:
-        """Return the flat, validated model parameters for a new request."""
-        parameters = deepcopy(self.additional_kwargs)
-        for key in self._setup_configuration._MODEL_KEYS:
-            value = getattr(self, key)
-            if value is not None:
-                parameters[key] = value
-        return parameters
