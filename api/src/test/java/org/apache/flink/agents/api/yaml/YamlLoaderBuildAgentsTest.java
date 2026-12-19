@@ -402,9 +402,50 @@ class YamlLoaderBuildAgentsTest {
                                     .get(ResourceType.MCP_SERVER)
                                     .get("local_mcp")
                 }) {
+            // The loader resolves the alias directly to the built-in Python implementation,
+            // because `type` already fixes the language.
             assertThat(descriptor).isInstanceOf(PythonResourceDescriptor.class);
-            assertThat(descriptor.getModule()).isEqualTo("flink_agents.integrations.mcp.mcp");
-            assertThat(descriptor.getClazz()).isEqualTo("MCPServer");
+            assertThat(descriptor.getModule() + "." + descriptor.getClazz())
+                    .isEqualTo("flink_agents.integrations.mcp.mcp.MCPServer");
+        }
+    }
+
+    @Test
+    void mcpServersSupportAgentAndSharedJavaResources(@TempDir Path tmp) throws Exception {
+        Path file = tmp.resolve("mcp-java.yaml");
+        Files.writeString(
+                file,
+                "mcp_servers:\n"
+                        + "  - name: shared_mcp\n"
+                        + "    clazz: mcp\n"
+                        + "    type: java\n"
+                        + "    endpoint: http://127.0.0.1:8000/mcp\n"
+                        + "agents:\n"
+                        + "  - name: a\n"
+                        + "    mcp_servers:\n"
+                        + "      - name: local_mcp\n"
+                        + "        clazz: mcp\n"
+                        + "        type: java\n"
+                        + "        endpoint: http://127.0.0.1:8001/mcp\n");
+
+        LoadedFile out = YamlLoader.buildAgents(file);
+        for (ResourceDescriptor descriptor :
+                new ResourceDescriptor[] {
+                    (ResourceDescriptor)
+                            out.getSharedResources().get(ResourceType.MCP_SERVER).get("shared_mcp"),
+                    (ResourceDescriptor)
+                            out.getAgents()
+                                    .get("a")
+                                    .getResources()
+                                    .get(ResourceType.MCP_SERVER)
+                                    .get("local_mcp")
+                }) {
+            // The loader resolves the alias directly to the built-in Java implementation,
+            // because `type` already fixes the language.
+            assertThat(descriptor.getLanguage()).isEqualTo("java");
+            assertThat(descriptor.getModule()).isEmpty();
+            assertThat(descriptor.getClazz())
+                    .isEqualTo("org.apache.flink.agents.integrations.mcp.MCPServer");
         }
     }
 

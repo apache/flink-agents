@@ -118,6 +118,7 @@ under the License.
                         <configuration>
                             <testExcludes>
                                 <testExclude>org/apache/flink/agents/plan/AgentPlanDeclareMCPServerTest.java</testExclude>
+                                <testExclude>org/apache/flink/agents/plan/AgentPlanMCPServerAuthTest.java</testExclude>
                             </testExcludes>
                         </configuration>
                     </plugin>
@@ -127,6 +128,7 @@ under the License.
                         <configuration>
                             <excludes>
                                 <exclude>**/AgentPlanDeclareMCPServerTest.java</exclude>
+                                <exclude>**/AgentPlanMCPServerAuthTest.java</exclude>
                             </excludes>
                         </configuration>
                     </plugin>

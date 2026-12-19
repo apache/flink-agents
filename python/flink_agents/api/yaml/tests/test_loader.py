@@ -775,6 +775,8 @@ agents:
         shared_resources[ResourceType.MCP_SERVER]["shared_mcp"],
         agents["a"].resources[ResourceType.MCP_SERVER]["local_mcp"],
     ]:
+        # The loader resolves the alias directly to the built-in Python
+        # implementation, because `type` already fixes the language.
         assert descriptor.language == "python"
         assert descriptor.target_module == "flink_agents.integrations.mcp.mcp"
         assert descriptor.target_clazz == "MCPServer"
@@ -856,11 +858,58 @@ def test_build_agents_rejects_unknown_alias(
         build_agents(source)
 
 
-def test_build_agents_rejects_type_java_for_unsupported_resource(
-    tmp_path: Path,
-) -> None:
-    # MCP_SERVER has no Python-side Java wrapper, so type=java must error.
-    yaml_text = (
+def test_build_agents_resolves_java_mcp_alias_at_both_scopes(tmp_path: Path) -> None:
+    source = tmp_path / "mcp-java.yaml"
+    source.write_text(
+        """mcp_servers:
+  - name: shared_mcp
+    clazz: mcp
+    type: java
+    endpoint: http://127.0.0.1:8000/mcp
+agents:
+  - name: a
+    mcp_servers:
+      - name: local_mcp
+        clazz: mcp
+        type: java
+        endpoint: http://127.0.0.1:8001/mcp
+"""
+    )
+
+    agents, shared_resources, _ = build_agents(source)
+
+    for descriptor in [
+        shared_resources[ResourceType.MCP_SERVER]["shared_mcp"],
+        agents["a"].resources[ResourceType.MCP_SERVER]["local_mcp"],
+    ]:
+        # The loader resolves the alias directly to the built-in Java
+        # implementation, because `type` already fixes the language.
+        assert descriptor.language == "java"
+        assert descriptor.target_module == ""
+        assert descriptor.target_clazz == "org.apache.flink.agents.integrations.mcp.MCPServer"
+
+
+def test_build_agents_accepts_custom_java_mcp_class(tmp_path: Path) -> None:
+    source = tmp_path / "custom-java-mcp.yaml"
+    source.write_text(
+        "agents:\n"
+        "  - name: a\n"
+        "    mcp_servers:\n"
+        "      - name: custom_mcp\n"
+        "        type: java\n"
+        "        clazz: com.example.CustomMCPServer\n"
+        "        endpoint: http://127.0.0.1:8000/mcp\n"
+    )
+
+    agents, _, _ = build_agents(source)
+    descriptor = agents["a"].resources[ResourceType.MCP_SERVER]["custom_mcp"]
+    assert descriptor.language == "java"
+    assert descriptor.target_clazz == "com.example.CustomMCPServer"
+
+
+def test_build_agents_rejects_unknown_java_alias_for_mcp(tmp_path: Path) -> None:
+    source = tmp_path / "unknown-java-mcp.yaml"
+    source.write_text(
         "agents:\n"
         "  - name: a\n"
         "    mcp_servers:\n"
@@ -868,10 +917,10 @@ def test_build_agents_rejects_type_java_for_unsupported_resource(
         "        type: java\n"
         "        clazz: anything\n"
     )
-    p = tmp_path / "bad_java.yaml"
-    p.write_text(yaml_text)
-    with pytest.raises(ValueError, match="java"):
-        build_agents(p)
+    with pytest.raises(
+        ValueError, match=r"Unknown Java alias 'anything' for mcp_server"
+    ):
+        build_agents(source)
 
 
 def test_clazz_alias_resolves_per_section(tmp_path: Path) -> None:

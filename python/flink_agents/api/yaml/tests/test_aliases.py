@@ -43,13 +43,20 @@ from flink_agents.api.yaml.aliases import (
 )
 
 
-def _is_router_placeholder(resource_type: ResourceType, alias: str) -> bool:
-    """Whether the entry is the router alias, the one that is not a class path.
+def _is_plan_named_placeholder(
+    resource_type: ResourceType, lang: str, alias: str
+) -> bool:
+    """Whether the entry resolves to a declaration placeholder, not a class path.
 
-    A model router declaration carries a placeholder in both languages; the plan
-    names the router resource.
+    Only the model router declaration carries a placeholder; the plan names the
+    built-in implementation class when it builds the providers. The ``mcp`` alias
+    resolves directly to the built-in implementation, because ``type`` already
+    fixes the language.
     """
-    return (resource_type, alias) == (ResourceType.MODEL_ROUTER, "router")
+    return (resource_type, lang, alias) in {
+        (ResourceType.MODEL_ROUTER, "python", "router"),
+        (ResourceType.MODEL_ROUTER, "java", "router"),
+    }
 
 
 def test_event_aliases_map_to_real_event_types() -> None:
@@ -89,7 +96,7 @@ def test_clazz_aliases_are_strings_with_dots() -> None:
             for alias, fqn in bucket.items():
                 assert isinstance(alias, str)
                 assert isinstance(fqn, str)
-                if _is_router_placeholder(resource_type, alias):
+                if _is_plan_named_placeholder(resource_type, lang, alias):
                     assert fqn == ResourceName.ModelRouter.MODEL_ROUTER
                     continue
                 assert "." in fqn, (
@@ -108,10 +115,16 @@ def test_resolve_clazz_replaces_alias_per_resource_type() -> None:
     assert embed_conn.endswith("OllamaEmbeddingModelConnection")
 
 
-def test_resolve_clazz_replaces_mcp_alias() -> None:
+def test_resolve_clazz_resolves_mcp_alias_per_language() -> None:
+    # `type` fixes the language, so each bucket names the built-in implementation
+    # for its language directly.
     assert (
         resolve_clazz("mcp", ResourceType.MCP_SERVER)
         == "flink_agents.integrations.mcp.mcp.MCPServer"
+    )
+    assert (
+        resolve_clazz("mcp", ResourceType.MCP_SERVER, "java")
+        == "org.apache.flink.agents.integrations.mcp.MCPServer"
     )
 
 
@@ -148,7 +161,7 @@ def test_clazz_aliases_have_per_language_buckets() -> None:
             for alias, fqn in bucket.items():
                 assert isinstance(alias, str)
                 assert isinstance(fqn, str)
-                if _is_router_placeholder(resource_type, alias):
+                if _is_plan_named_placeholder(resource_type, lang, alias):
                     assert fqn == ResourceName.ModelRouter.MODEL_ROUTER
                     continue
                 assert "." in fqn

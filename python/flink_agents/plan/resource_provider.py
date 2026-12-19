@@ -227,6 +227,7 @@ JAVA_RESOURCE_MAPPING: dict[ResourceType, str] = {
     ResourceType.EMBEDDING_MODEL: "flink_agents.plan.resource.java.java_embedding_model.JavaEmbeddingModelSetup",
     ResourceType.EMBEDDING_MODEL_CONNECTION: "flink_agents.plan.resource.java.java_embedding_model.JavaEmbeddingModelConnection",
     ResourceType.VECTOR_STORE: "flink_agents.plan.resource.java.java_vector_store.JavaVectorStore",
+    ResourceType.MCP_SERVER: "flink_agents.plan.resource.java.java_mcp.JavaMCPServer",
 }
 
 
@@ -251,13 +252,15 @@ class JavaResourceProvider(ResourceProvider):
         if descriptor.language != "java":
             msg = "JavaResourceProvider requires a Java descriptor"
             raise ValueError(msg)
+        # AGENT descriptors are compiled into subagent plans, so the resource is
+        # built from the descriptor instead of wrapping a Java instance and has
+        # no JAVA_RESOURCE_MAPPING entry.
         if resource_type == ResourceType.TOOL:
             if descriptor.target_clazz not in _BUILT_IN_TOOLS:
                 raise ValueError(_unsupported_java_tool(name, descriptor.target_clazz))
-        elif (
-            resource_type not in JAVA_RESOURCE_MAPPING
-            and resource_type != ResourceType.AGENT
-        ):
+        elif resource_type not in JAVA_RESOURCE_MAPPING and resource_type not in {
+            ResourceType.AGENT
+        }:
             msg = f"Unsupported Java resource type: {resource_type}"
             raise ValueError(msg)
         return JavaResourceProvider(
