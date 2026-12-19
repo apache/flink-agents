@@ -29,6 +29,7 @@ import com.google.genai.types.FunctionResponsePart;
 import com.google.genai.types.GenerateContentResponse;
 import com.google.genai.types.Part;
 import org.apache.flink.agents.api.chat.messages.AudioBlock;
+import org.apache.flink.agents.api.chat.messages.Base64Source;
 import org.apache.flink.agents.api.chat.messages.ChatMessage;
 import org.apache.flink.agents.api.chat.messages.DataContentBlock;
 import org.apache.flink.agents.api.chat.messages.DocumentBlock;
@@ -59,6 +60,7 @@ class GeminiMultimodalTest {
 
     private static final String URL = "https://example.com/cat.png?sig=secret";
     private static final String BASE64 = "aGVsbG8="; // "hello"
+    private static final String SIGNATURE = "c2lnbmF0dXJl";
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private static final String AUDIO_VIDEO =
@@ -251,6 +253,56 @@ class GeminiMultimodalTest {
         assertThatThrownBy(() -> response(part))
                 .isExactlyInstanceOf(IllegalStateException.class)
                 .hasMessage(message);
+    }
+
+    @Test
+    @DisplayName("The thought signature of response media goes back with the same part")
+    void testResponseMediaKeepsThoughtSignature() {
+        String image =
+                "{\"inlineData\":{\"mimeType\":\"image/png\",\"data\":\""
+                        + BASE64
+                        + "\"},\"thoughtSignature\":\""
+                        + SIGNATURE
+                        + "\"}";
+        String file =
+                "{\"fileData\":{\"mimeType\":\"image/png\",\"fileUri\":\""
+                        + URL
+                        + "\"},\"thoughtSignature\":\"b3RoZXI=\"}";
+
+        ChatMessage message = response(String.join(",", image, inlinePart("image/png"), file));
+
+        assertThat(message.getBlocks())
+                .extracting(block -> ((MediaBlock) block).getMetadata())
+                .containsExactly(
+                        Map.of("thought_signature", SIGNATURE),
+                        Map.of(),
+                        Map.of("thought_signature", "b3RoZXI="));
+        JsonNode parts = json(GeminiChatUtils.convertToContent(message, Map.of())).get("parts");
+        assertThat(parts.get(0).get("thoughtSignature").asText()).isEqualTo(SIGNATURE);
+        assertThat(parts.get(0).get("inlineData").get("data").asText()).isEqualTo(BASE64);
+        assertThat(parts.get(1).has("thoughtSignature")).isFalse();
+        assertThat(parts.get(2).get("thoughtSignature").asText()).isEqualTo("b3RoZXI=");
+        assertThat(parts.get(2).get("fileData").get("fileUri").asText()).isEqualTo(URL);
+    }
+
+    @Test
+    @DisplayName("Signed media reused in a user message or tool result is sent without signature")
+    void testSignatureStaysInModelTurn() {
+        ImageBlock signed =
+                new ImageBlock(
+                        "image/png",
+                        new Base64Source(BASE64),
+                        null,
+                        null,
+                        null,
+                        Map.of("thought_signature", SIGNATURE));
+
+        JsonNode user =
+                json(GeminiChatUtils.convertToContent(ChatMessage.user(List.of(signed)), Map.of()));
+        JsonNode tool = json(toolTurn(toolResult(false, signed)));
+
+        assertThat(user.toString()).contains(BASE64).doesNotContain("thoughtSignature");
+        assertThat(tool.toString()).contains(BASE64).doesNotContain("thoughtSignature");
     }
 
     @Test

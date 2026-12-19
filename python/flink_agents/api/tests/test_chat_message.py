@@ -156,6 +156,7 @@ def test_media_block_wire_shape_omits_absent_fields() -> None:
         "type": "image",
         "media_type": "image/png",
         "source": {"type": "base64", "data": "aGk="},
+        "metadata": {},
     }
 
 
@@ -266,6 +267,13 @@ _INVALID_WIRE_PAYLOADS = [
         "source": {"type": "base64", "data": "aGk="},
         "caption": "x",
     },
+    # Metadata that is not an object.
+    {
+        "type": "image",
+        "media_type": "image/png",
+        "source": {"type": "base64", "data": "aGk="},
+        "metadata": "x",
+    },
     # Unknown field on a text block.
     {"type": "text", "text": "hi", "caption": "x"},
     # Explicit null text.
@@ -359,6 +367,7 @@ def test_from_bytes_preserves_binary_and_wire_contract(
             "type": block.type,
             "media_type": media_type,
             "source": {"type": "base64", "data": encoded},
+            "metadata": {},
         }
     ]
     assert encoded not in repr(message)
@@ -391,6 +400,22 @@ def test_from_bytes_validation_and_metadata(block_type, media_type) -> None:
     assert (
         block_type.from_base64(media_type, "not base64!").source.data == "not base64!"
     )
+
+
+@pytest.mark.parametrize(("block_type", "media_type"), _MEDIA_TYPES)
+def test_media_block_metadata_round_trips(block_type, media_type) -> None:
+    metadata = {"thought_signature": "c2ln"}
+    block = block_type.from_base64(media_type, "aGk=", metadata=metadata)
+
+    message = ChatMessage.assistant([block])
+    restored = ChatMessage.model_validate_json(message.model_dump_json())
+    assert restored == message
+    assert restored.blocks[0].metadata == metadata
+
+    plain = block_type.from_base64(media_type, "aGk=")
+    assert plain.metadata == {}
+    assert plain != block
+    assert "c2ln" not in repr(block) + str(block)
 
 
 def test_nested_metadata_and_input_use_ordinary_containers() -> None:

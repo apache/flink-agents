@@ -225,6 +225,59 @@ class ChatMessageSerializationTest {
         assertThat(image.has("name")).isFalse();
         assertThat(image.has("size_bytes")).isFalse();
         assertThat(image.has("sha256")).isFalse();
+        assertThat(image.has("metadata")).isFalse();
+    }
+
+    @Test
+    @DisplayName("Media block metadata round-trips, and takes part in equality and sanitize()")
+    void testMediaBlockMetadata() throws Exception {
+        Map<String, Object> metadata = new HashMap<>(Map.of("thought_signature", "c2ln"));
+        MediaSource source = new Base64Source("aGk=");
+        for (MediaBlock block :
+                List.of(
+                        new ImageBlock("image/png", source, null, null, null, metadata),
+                        new AudioBlock("audio/wav", source, null, null, null, metadata),
+                        new VideoBlock("video/mp4", source, null, null, null, metadata),
+                        new DocumentBlock("application/pdf", source, null, null, null, metadata))) {
+            JsonNode json = MAPPER.valueToTree(block);
+            assertThat(json.get("metadata"))
+                    .isEqualTo(MAPPER.valueToTree(Map.of("thought_signature", "c2ln")));
+            assertThat(MAPPER.treeToValue(json, ContentBlock.class)).isEqualTo(block);
+            assertThat(block.sanitize()).containsEntry("metadata", metadata);
+        }
+
+        ImageBlock image = new ImageBlock("image/png", source, null, null, null, metadata);
+        ImageBlock plain = ImageBlock.fromBase64("image/png", "aGk=");
+        assertThat(image).isNotEqualTo(plain);
+        assertThat(plain.getMetadata()).isEmpty();
+        assertThat(plain.sanitize()).doesNotContainKey("metadata");
+
+        // The block is immutable: neither the caller's map nor the returned view changes it.
+        metadata.put("added", true);
+        assertThat(image.getMetadata()).containsOnlyKeys("thought_signature");
+        assertThatThrownBy(() -> image.getMetadata().put("added", true))
+                .isInstanceOf(UnsupportedOperationException.class);
+    }
+
+    @Test
+    @DisplayName("Media block metadata is stored in a map Flink 1.20's Kryo can rebuild")
+    void testStoredMediaMetadataIsKryoRebuildable() throws Exception {
+        // As for the block list below: Kryo rebuilds a map from state by calling put() per entry.
+        ImageBlock image =
+                new ImageBlock(
+                        "image/png",
+                        new Base64Source("aGk="),
+                        null,
+                        null,
+                        null,
+                        Map.of("thought_signature", "c2ln"));
+
+        Field stored = MediaBlock.class.getDeclaredField("metadata");
+        stored.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> backing = (Map<String, Object>) stored.get(image);
+
+        assertThatCode(() -> backing.put("probe", true)).doesNotThrowAnyException();
     }
 
     @Test
@@ -324,6 +377,9 @@ class ChatMessageSerializationTest {
             // Unknown field on a media block.
             "{\"type\":\"image\",\"media_type\":\"image/png\","
                     + "\"source\":{\"type\":\"base64\",\"data\":\"aGk=\"},\"caption\":\"x\"}",
+            // Metadata that is not an object.
+            "{\"type\":\"image\",\"media_type\":\"image/png\","
+                    + "\"source\":{\"type\":\"base64\",\"data\":\"aGk=\"},\"metadata\":\"x\"}",
             // Unknown field on a text block.
             "{\"type\":\"text\",\"text\":\"hi\",\"caption\":\"x\"}",
             // Explicit null text.

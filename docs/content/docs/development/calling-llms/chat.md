@@ -380,8 +380,11 @@ ImageBlock encodedImage = ImageBlock.fromBase64("image/png", base64FromService);
 {{< /tabs >}}
 
 Choose a concrete block such as `ImageBlock`, rather than constructing the shared
-`MediaBlock` base class. Media blocks also accept optional metadata: `name` for a
+`MediaBlock` base class. Media blocks also accept optional fields: `name` for a
 file name, `size_bytes` for the media size in bytes, and `sha256` for a content checksum.
+Their optional `metadata` map holds provider-specific data, such as a signature that a chat
+model needs back with the media it generated. The integration that returns the media sets it,
+so keep it when you send a response back in the conversation history.
 
 ### Serialization
 
@@ -396,7 +399,7 @@ has a `type`, such as `image`; a media block's `source.type` is either `url` or
   raw bytes are encoded before serialization.
 
 For example, an image block with a URL source has this structure (optional
-metadata omitted):
+fields omitted):
 
 ```json
 {

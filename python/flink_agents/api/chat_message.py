@@ -131,8 +131,10 @@ class MediaBlock(BaseModel):
     the payload location is a typed ``source``.
 
     Media blocks are immutable. The optional ``name``/``size_bytes``/``sha256``
-    metadata also serves the Trace Log, which records media metadata instead of
-    payload bytes.
+    fields describe the media. The Trace Log records them instead of payload
+    bytes. The optional ``metadata`` holds provider-specific data that belongs to
+    this block, such as a signature the provider needs back with it, as in
+    ToolCallBlock and ReasoningBlock.
     """
 
     # Frozen keeps sharing a block (e.g. across a routing context copy) safe,
@@ -149,6 +151,7 @@ class MediaBlock(BaseModel):
     name: StrictStr | None = None
     size_bytes: Annotated[int, Field(strict=True, ge=0, le=2**63 - 1)] | None = None
     sha256: StrictStr | None = None
+    metadata: Dict[str, Any] = Field(default_factory=dict, repr=False)
 
     @classmethod
     def from_base64(cls, media_type: str, data: str, **kwargs: Any) -> Self:
@@ -163,7 +166,7 @@ class MediaBlock(BaseModel):
         """Create a block from non-empty raw bytes using standard Base64.
 
         Encoding happens once at construction, without line wrapping. Optional
-        metadata is passed through just as for ``from_base64``.
+        fields are passed through just as for ``from_base64``.
 
         Raises:
             TypeError: If data is not bytes.

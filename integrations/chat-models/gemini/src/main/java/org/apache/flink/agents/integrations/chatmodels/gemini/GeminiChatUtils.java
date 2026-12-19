@@ -128,14 +128,7 @@ final class GeminiChatUtils {
         for (Part part : candidates.get(0).content().flatMap(Content::parts).orElseGet(List::of)) {
             if (part.text().isPresent()) {
                 if (part.thought().orElse(false)) {
-                    Map<String, Object> metadata = new LinkedHashMap<>();
-                    part.thoughtSignature()
-                            .ifPresent(
-                                    sig ->
-                                            metadata.put(
-                                                    THOUGHT_SIGNATURE,
-                                                    Base64.getEncoder().encodeToString(sig)));
-                    blocks.add(new ReasoningBlock(part.text().get(), metadata));
+                    blocks.add(new ReasoningBlock(part.text().get(), signatureMetadata(part)));
                 } else {
                     blocks.add(new TextBlock(part.text().get()));
                 }
@@ -148,45 +141,60 @@ final class GeminiChatUtils {
                                                     call, part.thoughtSignature().orElse(null))));
             // Image models mark interim images as thoughts; only the final ones are the answer.
             if (!part.thought().orElse(false)) {
-                part.inlineData().ifPresent(blob -> blocks.add(convertInlineData(blob)));
-                part.fileData().ifPresent(file -> blocks.add(convertFileData(file)));
+                Map<String, Object> metadata = signatureMetadata(part);
+                part.inlineData().ifPresent(blob -> blocks.add(convertInlineData(blob, metadata)));
+                part.fileData().ifPresent(file -> blocks.add(convertFileData(file, metadata)));
             }
         }
         return ChatMessage.assistant(blocks);
     }
 
-    private static MediaBlock convertInlineData(Blob blob) {
+    /** The part's thought signature as block metadata, empty if the part has none. */
+    private static Map<String, Object> signatureMetadata(Part part) {
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        part.thoughtSignature()
+                .ifPresent(
+                        signature ->
+                                metadata.put(
+                                        THOUGHT_SIGNATURE,
+                                        Base64.getEncoder().encodeToString(signature)));
+        return metadata;
+    }
+
+    private static MediaBlock convertInlineData(Blob blob, Map<String, Object> metadata) {
         byte[] data = blob.data().orElse(null);
         if (data == null || data.length == 0) {
             throw new IllegalStateException("Gemini returned inline media without data.");
         }
         return newMediaBlock(
                 blob.mimeType().orElse(null),
-                new Base64Source(Base64.getEncoder().encodeToString(data)));
+                new Base64Source(Base64.getEncoder().encodeToString(data)),
+                metadata);
     }
 
-    private static MediaBlock convertFileData(FileData file) {
+    private static MediaBlock convertFileData(FileData file, Map<String, Object> metadata) {
         String uri = file.fileUri().orElse(null);
         if (uri == null || uri.isEmpty()) {
             throw new IllegalStateException("Gemini returned file media without a URI.");
         }
-        return newMediaBlock(file.mimeType().orElse(null), new UrlSource(uri));
+        return newMediaBlock(file.mimeType().orElse(null), new UrlSource(uri), metadata);
     }
 
     /** The media type selects the block; a type that is not image, audio or video is a document. */
-    private static MediaBlock newMediaBlock(String mediaType, MediaSource source) {
+    private static MediaBlock newMediaBlock(
+            String mediaType, MediaSource source, Map<String, Object> metadata) {
         if (mediaType == null || mediaType.isBlank()) {
             throw new IllegalStateException("Gemini returned media without a MIME type.");
         }
         String essence = essence(mediaType);
         if (essence.startsWith("image/")) {
-            return new ImageBlock(mediaType, source, null, null, null);
+            return new ImageBlock(mediaType, source, null, null, null, metadata);
         } else if (essence.startsWith("audio/")) {
-            return new AudioBlock(mediaType, source, null, null, null);
+            return new AudioBlock(mediaType, source, null, null, null, metadata);
         } else if (essence.startsWith("video/")) {
-            return new VideoBlock(mediaType, source, null, null, null);
+            return new VideoBlock(mediaType, source, null, null, null, metadata);
         }
-        return new DocumentBlock(mediaType, source, null, null, null);
+        return new DocumentBlock(mediaType, source, null, null, null, metadata);
     }
 
     static ToolCallBlock convertFunctionCall(FunctionCall call, byte[] signature) {
@@ -225,10 +233,11 @@ final class GeminiChatUtils {
     /**
      * Converts a message to a Gemini turn. Media becomes inline data (Base64) or file data (URL)
      * with the block's media type. A user message, and an assistant message such as an earlier
-     * response with generated media, can carry image, audio, video and document blocks. A tool
-     * result can carry PNG, JPEG or WebP images and PDF or plain-text documents, which become the
-     * parts of its function response, in block order, and its text stays in the response's {@code
-     * result}. Other media in a tool result throws {@link UnsupportedContentBlockException}.
+     * response with generated media, can carry image, audio, video and document blocks; media in an
+     * assistant message goes back with the thought signature Gemini returned for it. A tool result
+     * can carry PNG, JPEG or WebP images and PDF or plain-text documents, which become the parts of
+     * its function response, in block order, and its text stays in the response's {@code result}.
+     * Other media in a tool result throws {@link UnsupportedContentBlockException}.
      */
     // Package-visible for unit testing of the message conversion.
     static Content convertToContent(ChatMessage message, Map<String, String> toolCallIdToName) {
@@ -273,7 +282,18 @@ final class GeminiChatUtils {
                     parts.add(part.build());
                 }
             } else if (block instanceof MediaBlock) {
-                parts.add(convertMedia((MediaBlock) block, Part::fromUri, Part::fromBytes));
+                MediaBlock media = (MediaBlock) block;
+                Part part = convertMedia(media, Part::fromUri, Part::fromBytes);
+                Object signature = media.getMetadata().get(THOUGHT_SIGNATURE);
+                // A signature belongs to the model turn that Gemini returned it in.
+                if (signature != null && message.getRole() == MessageRole.ASSISTANT) {
+                    part =
+                            part.toBuilder()
+                                    .thoughtSignature(
+                                            Base64.getDecoder().decode(signature.toString()))
+                                    .build();
+                }
+                parts.add(part);
             } else {
                 throw new IllegalArgumentException("Gemini cannot send block " + block.getType());
             }

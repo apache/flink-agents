@@ -933,7 +933,7 @@ public class MyAgent extends Agent {
 
 The integration does not restrict URLs, or media types in user messages: the model must accept the media type, and the endpoint must be able to fetch the URL, which differs between the Gemini Developer API and Vertex AI. Audio, video and other media types in tool results raise `UnsupportedContentBlockException` before the request is sent.
 
-**Multimodal output.** Media parts of a response become image, audio, video or document blocks by their MIME type, in response order: inline data becomes a Base64 source and file data a URL source. Interim images that the model marks as thoughts are left out. An assistant message with media can be sent back in the conversation history, in the same form as in a user message.
+**Multimodal output.** Media parts of a response become image, audio, video or document blocks by their MIME type, in response order: inline data becomes a Base64 source and file data a URL source. Interim images that the model marks as thoughts are left out. An assistant message with media can be sent back in the conversation history, in the same form as in a user message. If Gemini returned a thought signature with a media part, the block keeps it in its `metadata` under `thought_signature`, and it goes back with that part.
 
 #### Available Models
 

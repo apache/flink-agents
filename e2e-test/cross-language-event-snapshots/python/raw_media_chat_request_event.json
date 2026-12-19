@@ -16,6 +16,7 @@
             "name": null,
             "size_bytes": null,
             "sha256": null,
+            "metadata": {},
             "type": "image"
           },
           {
@@ -27,6 +28,7 @@
             "name": null,
             "size_bytes": null,
             "sha256": null,
+            "metadata": {},
             "type": "audio"
           },
           {
@@ -38,6 +40,7 @@
             "name": null,
             "size_bytes": null,
             "sha256": null,
+            "metadata": {},
             "type": "video"
           },
           {
@@ -49,6 +52,7 @@
             "name": null,
             "size_bytes": null,
             "sha256": null,
+            "metadata": {},
             "type": "document"
           }
         ],
