@@ -32,4 +32,22 @@ public final class ContextManagementOptions {
      */
     public static final ConfigOption<Integer> TOOL_RESULTS_MAX_CHARS =
             new ConfigOption<>("context-management.tool-results.max-chars", Integer.class, null);
+
+    /**
+     * How many of the last tool-call rounds of a chat request keep their tool results in what the
+     * built-in chat action sends to the model; a result of an older round is sent as a one line
+     * placeholder. At least 1. Unset by default: no result is masked.
+     */
+    public static final ConfigOption<Integer> TOOL_RESULTS_KEEP_LAST_ROUNDS =
+            new ConfigOption<>(
+                    "context-management.tool-results.keep-last-rounds", Integer.class, null);
+
+    /**
+     * How many rounds are masked at a time. Until that many more rounds are older than the kept
+     * ones, a model call starts with the messages of the call before it, unchanged. At least 1; one
+     * round at a time when unset. Only with {@link #TOOL_RESULTS_KEEP_LAST_ROUNDS}.
+     */
+    public static final ConfigOption<Integer> TOOL_RESULTS_MASK_STEP_ROUNDS =
+            new ConfigOption<>(
+                    "context-management.tool-results.mask-step-rounds", Integer.class, null);
 }

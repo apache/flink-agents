@@ -96,6 +96,22 @@ class ChatModelActionContextRecoveryTest {
     }
 
     @Test
+    void aRestoredPolicyKeepsEverySettingOfTheRequest() throws Exception {
+        // The run compares the parked policy and the policy of the restored request with this one.
+        runThroughRecovery(
+                ContextManagementPolicy.builder()
+                        .toolResultMaxChars(500)
+                        .toolResultKeepLastRounds(2)
+                        .toolResultMaskStepRounds(3)
+                        .build(),
+                null);
+
+        // One round so far: its result is kept, and cut.
+        assertThat(sentResult).isEqualTo(RESULT_CUT_TO_500);
+        assertThat(storedResult).isEqualTo(RESULT);
+    }
+
+    @Test
     void aRestoredDisabledPolicyStillSwitchesTheAgentPolicyOff() throws Exception {
         // The agent's policy would cut the result. A request that lost its disabled policy in the
         // recovery would fall back to it.
