@@ -26,6 +26,7 @@ from flink_agents.api.function import JavaFunction as ApiJavaFunction
 from flink_agents.api.function import PythonFunction as ApiPythonFunction
 from flink_agents.api.resource import (
     ResourceDescriptor,
+    ResourceName,
     ResourceType,
 )
 from flink_agents.api.skills import (
