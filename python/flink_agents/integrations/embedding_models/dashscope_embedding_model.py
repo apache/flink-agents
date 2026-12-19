@@ -378,10 +378,16 @@ class DashScopeEmbeddingSetupConfiguration(BaseEmbeddingModelSetupConfiguration)
     OPTIONS = ("model", "api_type", "text_type", "dimension", "instruct")
 
     @classmethod
+    def _check_strings(cls, arguments: Mapping[str, Any]) -> None:
+        # API selection must see the same strings as the SDK, before any coercion.
+        for option in (cls.API_TYPE, cls.TEXT_TYPE, cls.INSTRUCT):
+            if option.get_key() in arguments:
+                option.validate(arguments[option.get_key()])
+
+    @classmethod
     def _apply_additional_kwargs(cls, arguments: Mapping[str, Any]) -> dict[str, Any]:
         merged = super()._apply_additional_kwargs(arguments)
-        # Do not stringify arbitrary objects as instructions to the model.
-        cls.INSTRUCT.validate(merged.get("instruct"))
+        cls._check_strings(merged)
         if merged.get("api_type") == "multimodal":
             merged.setdefault("model", DEFAULT_MULTIMODAL_MODEL)
         return merged
@@ -481,7 +487,7 @@ class DashScopeEmbeddingModelSetup(BaseEmbeddingModelSetup):
         )
 
     def _resolve_parameters(self, overrides: Mapping[str, Any]) -> dict[str, Any]:
-        self._setup_configuration.INSTRUCT.validate(overrides.get("instruct"))
+        self._setup_configuration._check_strings(overrides)
         parameters = super()._resolve_parameters(overrides)
         _check_text_type(parameters["api_type"], parameters.get("text_type"))
         return parameters

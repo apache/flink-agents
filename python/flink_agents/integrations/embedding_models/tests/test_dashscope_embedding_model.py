@@ -282,6 +282,7 @@ def test_switching_api_checks_inherited_options_and_clears_for_one_call(
         ({"additional_kwargs": {"additional_kwargs": {}}}, "additional_kwargs"),
         ({"additional_kwargs": {"instruct": 42}}, "instruct"),
         ({"additional_kwargs": {"api_type": "x"}}, "api_type"),
+        ({"additional_kwargs": {"api_type": Path("multimodal")}}, "api_type"),
         ({"api_type": "multimodal", "text_type": "query"}, "text_type is not"),
         (
             {"api_type": "multimodal", "additional_kwargs": {"text_type": "query"}},
@@ -305,6 +306,7 @@ def test_setup_rejects_invalid_options(options: dict, error: str) -> None:
         ({}, {"additional_kwargs": {"dimension": 256}}, "additional_kwargs"),
         ({}, {"text_type": "queries"}, "text_type"),
         ({}, {"api_type": "x"}, "api_type"),
+        ({}, {"api_type": Path("multimodal")}, "api_type"),
         ({}, {"api_type": None}, "api_type: explicit null"),
         ({}, {"model": None}, "model: explicit null"),
         ({}, {"model": "   "}, "must not be blank"),
