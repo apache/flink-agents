@@ -425,8 +425,9 @@ class MyAgent(Agent):
         return ResourceDescriptor(
             clazz=ResourceName.EmbeddingModel.OPENAI_SETUP,
             connection="openai_connection",
-            model="your-embedding-model-here",
-            encoding_format="float"
+            model="text-embedding-3-small",
+            dimensions=512,
+            additional_kwargs={"user": "indexer"},
         )
 ```
 {{< /tab >}}
@@ -450,6 +451,7 @@ public class MyAgent extends Agent {
                 .addInitialArgument("connection", "openaiConnection")
                 .addInitialArgument("model", "text-embedding-3-small")
                 .addInitialArgument("dimensions", 512)
+                .addInitialArgument("additional_kwargs", Map.of("user", "indexer"))
                 .build();
     }
 
@@ -504,7 +506,7 @@ public class MyAgent extends Agent {
 | `model`             | str  | Required  | OpenAI embedding model name, such as `"text-embedding-3-small"`; must not be blank. May instead be given as an `additional_kwargs` entry |
 | `encoding_format`   | str  | `"float"` | `"float"` or `"base64"`; base64 responses are decoded to floats |
 | `dimensions`        | int  | None      | Number of dimensions of the output embeddings, an integer from 1 to 2147483647 (text-embedding-3 and later models only); omitted uses the model default |
-| `additional_kwargs` | dict | `{}`      | Extra request body properties sent with each request, such as `user`; entries with a `None` value are omitted. Entries named `model`, `encoding_format`, or `dimensions` override the named parameters and are validated like them; `input` is rejected. Keys must be strings; `None` is rejected when the setup is created |
+| `additional_kwargs` | dict | `{}`      | Setup-only mapping with string keys. Entries override named parameters or supply extra request body fields such as `user`. The mapping itself cannot be `None` |
 
 {{< /tab >}}
 
@@ -516,17 +518,40 @@ public class MyAgent extends Agent {
 | `model`             | String  | Required  | OpenAI embedding model name, such as `"text-embedding-3-small"`; must not be blank. May instead be given as an `additional_kwargs` entry |
 | `encoding_format`   | String  | `"float"` | `"float"` or `"base64"`; base64 responses are decoded to floats |
 | `dimensions`        | Integer | None      | Number of dimensions of the output embeddings, an integer from 1 to 2147483647 (text-embedding-3 and later models only); omitted uses the model default |
-| `additional_kwargs` | Map     | `{}`      | Extra request body properties sent with each request, such as `user`; entries with a null value are omitted. Entries named `model`, `encoding_format`, or `dimensions` override the named parameters and are validated like them; `input` is rejected. Keys must be strings; null is rejected when the setup is created, and every value must be convertible to JSON |
+| `additional_kwargs` | Map     | `{}`      | Setup-only map with string keys. Entries override named parameters or supply extra request body fields such as `user`. The map itself cannot be null, and extra values must be convertible to JSON |
 
 {{< /tab >}}
 
 {{< /tabs >}}
 
-Unknown parameters, including `user`, are rejected when the setup is created; pass `user` in `additional_kwargs`. Unknown parameters are named without their values.
+#### Extra body fields and per-call overrides
 
-Parameters passed to the setup's `embed` override its parameters key by key; the setup validates them by the same rules before any request is sent, also for an empty batch. In Java, per-call values are converted as at creation, so a `Long` or `"256"` `dimensions` is accepted; in Python, per-call values must already have the declared type, so `dimensions` must be an `int`. A per-call `additional_kwargs` replaces the setup's map rather than merging with it, except that setup entries named `model`, `encoding_format`, or `dimensions` stay in effect until that parameter is overridden. A null or `None` `dimensions` sends none, while a null or `None` `encoding_format` or `additional_kwargs` is rejected; pass `"float"` or an empty map to reset them. Any other per-call parameter is rejected; pass extra request body fields, such as `user`, through `additional_kwargs` instead.
+At setup creation, including in YAML, put extra fields such as `user` in `additional_kwargs`. Unknown top-level setup keys are rejected. Entries named `model`, `encoding_format`, or `dimensions` take precedence over the corresponding top-level values **before** conversion and validation. The setup's `model_kwargs` (Python) or `getParameters()` (Java) returns a fresh, flat map: read `user` directly, not through `additional_kwargs`.
 
-Calling the connection's `embed` directly skips the setup's validation and resolution, so the caller supplies resolved parameters: `model`, `encoding_format` (`"float"` when null or omitted), `dimensions`, and `additional_kwargs`, whose non-null entries are sent as extra request body fields. The connection only rejects an `additional_kwargs` that is not a map or that repeats a request field (`input`, `model`, `encoding_format`, `dimensions`), ignores other parameters, and leaves value rules to the SDK and OpenAI. In Python, call `open()` on a connection before calling its `embed` directly and `close()` when done; an unopened or closed connection raises a `RuntimeError`.
+When calling the setup's `embed`, pass overrides **directly** instead of wrapping them in `additional_kwargs`. The setup rejects the wrapper even if empty or null. Each override replaces just that field for one request, including the entire value of a map-valued field. For the setup above:
+
+{{< tabs "OpenAI embedding overrides" >}}
+{{< tab "Python" >}}
+```python
+setup.embed("first", user="batch")     # 512 dimensions, user "batch"
+setup.embed("second", dimensions=None)  # Model default dimensions, user "indexer"
+setup.embed("third")                    # 512 dimensions, user "indexer"
+```
+{{< /tab >}}
+{{< tab "Java" >}}
+```java
+setup.embed("first", Map.of("user", "batch")); // 512 dimensions, user "batch"
+Map<String, Object> overrides = new HashMap<>();
+overrides.put("dimensions", null);
+setup.embed("second", overrides); // Model default dimensions, user "indexer"
+setup.embed("third");             // 512 dimensions, user "indexer"
+```
+{{< /tab >}}
+{{< /tabs >}}
+
+The setup converts and validates overrides as it does at creation, even for an empty batch. Both languages accept a decimal integer string such as `"256"` for `dimensions`. A null or `None` `dimensions` or extra field is omitted from the request; `model` and `encoding_format` cannot be null. The input always comes from `embed`'s content. Do not pass `input`, resource references, or connection settings such as `api_key` as request fields. Only supply extra JSON fields supported by your endpoint.
+
+Calling the connection's `embed` directly skips setup parsing and validation. Supply the resolved `model`, optional integer `dimensions`, `encoding_format` (`"float"` when null or omitted), and any extra body fields in the same flat form. The connection rejects input overrides and client settings such as `api_key`. It sends other non-null extras as request body fields, so supply only fields intended for the endpoint. In Python, call `open()` before calling the connection's `embed` directly and `close()` when done; an unopened or closed connection raises a `RuntimeError`.
 
 A batch of texts is embedded in a single request, so it must stay within OpenAI's per-request limits (2048 inputs at the time of writing); split larger batches before calling. Token usage reported by the API is available in the `EmbeddingResult` returned by `embed`.
 

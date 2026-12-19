@@ -17,13 +17,10 @@
  */
 package org.apache.flink.agents.integrations.embeddingmodels.openai;
 
-import org.apache.flink.agents.api.chat.messages.DataContentBlock;
 import org.apache.flink.agents.api.embedding.model.BaseEmbeddingModelSetup;
-import org.apache.flink.agents.api.embedding.model.EmbeddingResult;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 
-import java.util.List;
 import java.util.Map;
 
 import static org.apache.flink.agents.integrations.embeddingmodels.openai.OpenAIEmbeddingSetupConfiguration.ADDITIONAL_KWARGS;
@@ -32,9 +29,7 @@ import static org.apache.flink.agents.integrations.embeddingmodels.openai.OpenAI
 /**
  * An embedding model setup for the OpenAI Embeddings API or an OpenAI-compatible server.
  *
- * <p>Parameters are declared in {@link OpenAIEmbeddingSetupConfiguration}, which inherits {@code
- * connection} from {@link
- * org.apache.flink.agents.api.embedding.model.BaseEmbeddingModelSetupConfiguration}:
+ * <p>Parameters are declared in {@link OpenAIEmbeddingSetupConfiguration}:
  *
  * <ul>
  *   <li><b>connection</b> (required): name of the OpenAIEmbeddingModelConnection resource
@@ -47,16 +42,15 @@ import static org.apache.flink.agents.integrations.embeddingmodels.openai.OpenAI
  *   <li><b>additional_kwargs</b> (optional): map with string keys whose entries are sent as extra
  *       request body properties, such as {@code user}, entries with a null value omitted; entries
  *       named {@code model}, {@code encoding_format}, or {@code dimensions} override the named
- *       parameters, and {@code input} is rejected (default: empty)
+ *       parameters before validation (default: empty)
  * </ul>
  *
- * <p>Unknown parameters are rejected, naming the parameter but not its value. Per-call parameters
- * override these key by key and are validated by the same rules before any request, so a per-call
- * {@code additional_kwargs} map replaces the setup's map, except that entries which set a named
- * parameter stay in effect until that parameter is overridden.
+ * <p>Unknown top-level setup parameters are rejected. Pass flat overrides to {@code embed}, for
+ * example {@code Map.of("user", "batch")}. Each override replaces just that field for one call. A
+ * null {@code dimensions} or extra omits it from the request. {@code additional_kwargs} is allowed
+ * only at initialization. Neither the input nor connection settings can be overridden.
  */
 public class OpenAIEmbeddingModelSetup extends BaseEmbeddingModelSetup {
-    private final OpenAIEmbeddingSetupConfiguration configuration;
 
     /**
      * Creates a setup from its declared initialization parameters.
@@ -75,7 +69,6 @@ public class OpenAIEmbeddingModelSetup extends BaseEmbeddingModelSetup {
             OpenAIEmbeddingSetupConfiguration configuration, ResourceContext resourceContext) {
         super(configuration, resourceContext);
         this.model = configuration.get(MODEL);
-        this.configuration = configuration;
         // Values are sent as JSON on every request; convert them here so a value the SDK cannot
         // serialize fails at construction rather than on the first embed call.
         for (Map.Entry<String, Object> entry : configuration.get(ADDITIONAL_KWARGS).entrySet()) {
@@ -83,29 +76,5 @@ public class OpenAIEmbeddingModelSetup extends BaseEmbeddingModelSetup {
                 OpenAIEmbeddingModelConnection.toJsonValue(entry.getKey(), entry.getValue());
             }
         }
-    }
-
-    /**
-     * Returns the OpenAI request parameters of this setup: {@code model} and {@code
-     * encoding_format}, {@code dimensions} when set, and {@code additional_kwargs} when it is not
-     * empty.
-     */
-    @Override
-    public Map<String, Object> getParameters() {
-        return configuration.modelParameters();
-    }
-
-    /**
-     * {@inheritDoc}
-     *
-     * <p>Per-call parameters are validated by the rules of this setup's parameters before any
-     * request, also for an empty batch; values are converted as at creation.
-     *
-     * @throws IllegalArgumentException if a per-call parameter is unknown or has an invalid value
-     */
-    @Override
-    public EmbeddingResult<List<float[]>> embed(
-            List<? extends DataContentBlock> blocks, Map<String, Object> parameters) {
-        return super.embed(blocks, OpenAIEmbeddingSetupConfiguration.checkOverrides(parameters));
     }
 }
