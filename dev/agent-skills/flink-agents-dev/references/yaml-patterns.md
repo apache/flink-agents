@@ -302,16 +302,16 @@ when the user selects a bridge-supported Resource implementation; that Resource'
 selector already records the choice.
 
 Java `AgentPlan` registers MCP servers declared through `Agent.addResource` (the
-path the YAML loaders use) in either language: `clazz: mcp` (with `type: java`
-or `type: python`) resolves to a shared declaration placeholder and the plan
-names the built-in implementation for the declared language (the built-in Java
-MCP server requires JDK 17+ at runtime), while custom Java implementations pass
-a fully-qualified class path. Discovery still happens at operator startup per
-provider language: a Java-owned MCP server is discovered by the Java resource
-cache, and Python lookups fall back to that cache, so Python actions and chat
-models can resolve and call the discovered tools and prompts inside a
-Java-hosted job. Do not claim a Python-only runtime can execute a Java MCP
-server's tools.
+path the YAML loaders use) in either language: the `mcp` alias resolves directly
+to the built-in implementation class for the declared language (the built-in
+Java MCP server requires JDK 17+ at runtime), while custom Java implementations
+pass a fully-qualified class path. Discovery still happens at operator startup
+per provider language: a Java-owned MCP server is discovered by the Java
+resource cache, and at startup Python discovers its tools and prompts through
+`JavaMCPServer` and registers their wrappers in its own cache for ordinary
+lookup, so Python actions and chat models can resolve and call the discovered
+tools and prompts inside a Java-hosted job. Do not claim a Python-only runtime
+can execute a Java MCP server's tools.
 
 ## Name-resolution Pass
 

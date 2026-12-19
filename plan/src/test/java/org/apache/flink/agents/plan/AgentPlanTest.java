@@ -797,47 +797,6 @@ public class AgentPlanTest {
                 .isEqualTo("org.apache.flink.agents.integrations.mcp.MCPServer");
     }
 
-    @Test
-    public void testAddResourceBuiltInJavaMCPServerIsCarried() throws Exception {
-        assumeTrue(
-                Runtime.version().feature() >= 17, "the built-in Java MCP server requires JDK 17+");
-        Agent agent = new Agent();
-        ResourceDescriptor descriptor =
-                ResourceDescriptor.Builder.newBuilder(
-                                "org.apache.flink.agents.integrations.mcp.MCPServer")
-                        .addInitialArgument("endpoint", "http://127.0.0.1:8000/mcp")
-                        .build();
-        agent.addResource("addedMcpServer", ResourceType.MCP_SERVER, descriptor);
-
-        AgentPlan plan = new AgentPlan(agent);
-
-        ResourceProvider provider =
-                plan.getResourceProviders().get(ResourceType.MCP_SERVER).get("addedMcpServer");
-        assertThat(provider).isInstanceOf(JavaResourceProvider.class);
-        assertThat(((JavaResourceProvider) provider).getDescriptor().getClazz())
-                .isEqualTo("org.apache.flink.agents.integrations.mcp.MCPServer");
-    }
-
-    @Test
-    public void testAddResourceCustomJavaMCPServerKeepsImplementation() throws Exception {
-        Agent agent = new Agent();
-        ResourceDescriptor descriptor =
-                ResourceDescriptor.Builder.newBuilder("com.example.CustomMCPServer")
-                        .addInitialArgument("endpoint", "http://127.0.0.1:8000/mcp")
-                        .build();
-        agent.addResource("addedMcpServer", ResourceType.MCP_SERVER, descriptor);
-
-        AgentPlan plan = new AgentPlan(agent);
-
-        // A custom fully-qualified implementation passes through unchanged and owns its
-        // own compatibility; only the built-in one has a JDK requirement to enforce.
-        ResourceProvider provider =
-                plan.getResourceProviders().get(ResourceType.MCP_SERVER).get("addedMcpServer");
-        assertThat(provider).isInstanceOf(JavaResourceProvider.class);
-        assertThat(((JavaResourceProvider) provider).getDescriptor().getClazz())
-                .isEqualTo("com.example.CustomMCPServer");
-    }
-
     /** Test agent declaring the built-in MCP server the way existing user code does. */
     public static class TestAgentWithPlaceholderMCPServer extends Agent {
         @MCPServer

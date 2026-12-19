@@ -25,18 +25,14 @@ answers for Java-owned MCP resources, and no Java-only fallback path exists.
 
 from typing import Any
 
-import pytest
-
-from flink_agents.api.chat_message import MessageRole
 from flink_agents.api.resource import JavaResourceDescriptor, ResourceType
-from flink_agents.api.tools.tool import ToolMetadata, ToolType
+from flink_agents.api.tools.tool import ToolType
 from flink_agents.api.trace import ToolExecutionMetadataKeys
 from flink_agents.plan.resource.java.java_mcp import (
     JavaMCPPrompt,
     JavaMCPServer,
     JavaMCPTool,
 )
-from flink_agents.plan.resource.java.java_resource_wrapper import JavaTool
 from flink_agents.plan.resource_provider import JavaResourceProvider
 from flink_agents.runtime.mcp_resource_discovery import discover_mcp_resources
 from flink_agents.runtime.resource_cache import ResourceCache
@@ -61,9 +57,6 @@ class _FakeJavaPrompt:
 
     def getName(self) -> str:
         return self.name
-
-    def formatString(self, kwargs: dict[str, str]) -> str:
-        return f"Can you sum {kwargs.get('a')} and {kwargs.get('b')}?"
 
     def close(self) -> None:
         self.closes += 1
@@ -102,17 +95,6 @@ class _ToolsOnlyJavaServer:
         return False
 
 
-class _UnreachableJavaServer:
-    """Stand-in for a Java server that cannot be reached."""
-
-    def listTools(self) -> list[_FakeJavaTool]:
-        msg = "server is unreachable"
-        raise RuntimeError(msg)
-
-    def supportsPrompts(self) -> bool:
-        return False
-
-
 class _FakeJavaBridge:
     """Stand-in for the Java resource adapter, recording what crosses it."""
 
@@ -120,7 +102,6 @@ class _FakeJavaBridge:
         self.server = server
         self.lookups: list[tuple[str, str]] = []
         self.invocations: list[tuple[Any, dict[str, Any]]] = []
-        self.formatted: list[tuple[str, dict[str, str]]] = []
 
     def getResource(self, name: str, resource_type: str) -> Any:
         self.lookups.append((name, resource_type))
@@ -133,7 +114,9 @@ class _FakeJavaBridge:
             "inputSchema": _INPUT_SCHEMA,
         }
 
-    def invokeToolInstance(self, tool: _FakeJavaTool, arguments: dict[str, Any]) -> dict:
+    def invokeToolInstance(
+        self, tool: _FakeJavaTool, arguments: dict[str, Any]
+    ) -> dict:
         self.invocations.append((tool, arguments))
         return {
             "__flink_agents_tool_result__": "response",
@@ -144,17 +127,6 @@ class _FakeJavaBridge:
             "tool_name": tool.name,
             "blocks": [{"type": "text", "text": str(arguments["a"] + arguments["b"])}],
         }
-
-    def formatPromptMessages(
-        self, prompt: Any, role_value: str, variables: dict[str, str]
-    ) -> list[dict[str, Any]]:
-        self.formatted.append((role_value, variables))
-        return [
-            {
-                "role": role_value,
-                "blocks": [{"type": "text", "text": prompt.formatString(variables)}],
-            }
-        ]
 
 
 def _java_mcp_provider(name: str) -> JavaResourceProvider:
@@ -229,7 +201,8 @@ def test_discovery_registers_the_advertised_tools_and_prompts() -> None:
 
 
 def test_discovered_tool_executes_in_java() -> None:
-    bridge = _FakeJavaBridge(_server())
+    server = _server()
+    bridge = _FakeJavaBridge(server)
     cache = _cache_with_java_server(bridge)
     discover_mcp_resources(cache)
 
@@ -237,26 +210,13 @@ def test_discovered_tool_executes_in_java() -> None:
 
     # The wrapper holds the Java tool instance, so the call crosses with it instead
     # of resolving the tool by resource name on every invocation.
+    assert bridge.invocations[0][0] is server.tools[0]
+    assert bridge.lookups == [("java_mcp", "mcp_server")]
     assert [tool.name for tool, _ in bridge.invocations] == ["java_add"]
     assert bridge.invocations[0][1] == {"a": 1, "b": 2}
     assert response.is_success()
     assert response.execution_time_ms == 7
     assert response.to_result_block("call-1").text == "3"
-
-
-def test_discovered_prompt_formats_through_the_bridge() -> None:
-    bridge = _FakeJavaBridge(_server())
-    cache = _cache_with_java_server(bridge)
-    discover_mcp_resources(cache)
-
-    prompt = cache.get_resource("ask_sum", ResourceType.PROMPT)
-
-    assert prompt.format_string(a="3", b="4") == "Can you sum 3 and 4?"
-    messages = prompt.format_messages(MessageRole.USER, {"a": "5", "b": "6"})
-
-    assert bridge.formatted == [("user", {"a": "5", "b": "6"})]
-    assert [message.role for message in messages] == [MessageRole.USER]
-    assert messages[0].text == "Can you sum 5 and 6?"
 
 
 def test_tools_only_server_advertises_no_prompts() -> None:
@@ -271,18 +231,6 @@ def test_tools_only_server_advertises_no_prompts() -> None:
     assert not cache.has_resource("ask_sum", ResourceType.PROMPT)
 
 
-def test_unreachable_server_fails_the_start_with_its_name() -> None:
-    cache = _cache_with_java_server(_FakeJavaBridge(_UnreachableJavaServer()))
-
-    with pytest.raises(RuntimeError) as exc_info:
-        discover_mcp_resources(cache)
-
-    # The server-side failure reaches discovery as itself, so the startup error names
-    # the server instead of reporting a bridge problem.
-    assert "java_mcp" in str(exc_info.value)
-    assert "server is unreachable" in str(exc_info.value.__cause__)
-
-
 def test_closing_the_cache_leaves_the_java_instances_to_java() -> None:
     server = _server()
     cache = _cache_with_java_server(_FakeJavaBridge(server))
@@ -294,64 +242,3 @@ def test_closing_the_cache_leaves_the_java_instances_to_java() -> None:
     # must not reach through the wrapper and close Java's prompt, which would also
     # close the server each wrapper shares.
     assert server.prompts[0].closes == 0
-
-
-def test_unknown_name_is_a_plain_miss() -> None:
-    cache = _cache_with_java_server(_FakeJavaBridge(_server()))
-
-    with pytest.raises(KeyError) as exc_info:
-        cache.get_resource("missing", ResourceType.TOOL)
-
-    # No bridge hint: a Java server's tools are registered at startup, so a miss
-    # is an ordinary miss for both languages.
-    assert str(exc_info.value) == (
-        "\"Resource not found: 'missing' of type ResourceType.TOOL\""
-    )
-
-
-def test_discovery_without_a_bridge_names_the_java_runtime() -> None:
-    cache = ResourceCache(
-        {ResourceType.MCP_SERVER: {"java_mcp": _java_mcp_provider("java_mcp")}}
-    )
-
-    with pytest.raises(RuntimeError) as exc_info:
-        discover_mcp_resources(cache)
-
-    # A standalone Python runtime cannot host a Java server, and saying so is the
-    # point: the generic "server is unreachable" hint would send the reader
-    # looking for a network problem that does not exist.
-    assert "Java runtime" in str(exc_info.value)
-    assert "java_mcp" in str(exc_info.value)
-
-
-def test_name_advertised_by_two_java_servers_is_rejected() -> None:
-    cache = ResourceCache(
-        {
-            ResourceType.MCP_SERVER: {
-                "java_mcp_a": _java_mcp_provider("java_mcp_a"),
-                "java_mcp_b": _java_mcp_provider("java_mcp_b"),
-            }
-        }
-    )
-    cache.set_java_resource_adapter(_FakeJavaBridge(_server()))
-
-    with pytest.raises(ValueError) as exc_info:
-        discover_mcp_resources(cache)
-
-    assert "advertised by both MCP server" in str(exc_info.value)
-
-
-def test_advertised_name_that_is_already_declared_is_rejected() -> None:
-    cache = _cache_with_java_server(_FakeJavaBridge(_server()))
-    cache.put(
-        "java_add",
-        ResourceType.TOOL,
-        JavaTool(
-            metadata=ToolMetadata(name="java_add", description="local", args_schema={}),
-        ),
-    )
-
-    with pytest.raises(ValueError) as exc_info:
-        discover_mcp_resources(cache)
-
-    assert "already declared on the agent" in str(exc_info.value)

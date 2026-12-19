@@ -139,7 +139,6 @@ class SerializableResource(Resource, ABC):
 
 
 MODEL_ROUTER_PLACEHOLDER = "MODEL_ROUTER_PLACEHOLDER"
-_PLACEHOLDERS = frozenset({MODEL_ROUTER_PLACEHOLDER})
 
 
 class ResourceDescriptor(BaseModel):

@@ -33,12 +33,17 @@ from unittest.mock import Mock
 import pytest
 
 from flink_agents.api.agents.agent import Agent
-from flink_agents.api.resource import ResourceDescriptor, ResourceType
+from flink_agents.api.resource import (
+    JavaResourceDescriptor,
+    ResourceDescriptor,
+    ResourceType,
+)
 from flink_agents.api.tools.tool import ToolMetadata
 from flink_agents.api.yaml.loader import build_agents
 from flink_agents.integrations.mcp.mcp import MCPPrompt, MCPServer, MCPTool
 from flink_agents.plan.agent_plan import AgentPlan
 from flink_agents.plan.configuration import AgentConfiguration
+from flink_agents.plan.resource_provider import JavaResourceProvider
 from flink_agents.runtime.flink_runner_context import (
     FlinkRunnerContext,
     initialize_resource_scope,
@@ -251,6 +256,24 @@ def _add(a: int, b: int) -> int:
         Second number.
     """
     return a + b
+
+
+def test_java_mcp_declaration_without_a_java_bridge_fails_startup() -> None:
+    """A standalone Python runtime cannot host a Java MCP server."""
+    provider = JavaResourceProvider.get(
+        "java_mcp",
+        JavaResourceDescriptor(
+            clazz="org.apache.flink.agents.integrations.mcp.MCPServer"
+        ),
+        ResourceType.MCP_SERVER,
+    )
+    cache = ResourceCache({ResourceType.MCP_SERVER: {"java_mcp": provider}})
+
+    with pytest.raises(RuntimeError) as exc_info:
+        discover_mcp_resources(cache)
+
+    assert "Java runtime" in str(exc_info.value)
+    assert "java_mcp" in str(exc_info.value)
 
 
 def test_runner_context_discovers_mcp_resources_when_it_is_created(

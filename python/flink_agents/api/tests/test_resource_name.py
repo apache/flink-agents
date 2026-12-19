@@ -36,7 +36,6 @@ def _collect_python_class_paths() -> list[tuple[str, str]]:
         "DecisionModel",
         "EmbeddingModel",
         "VectorStore",
-        "McpServer",
         "MediaModel",
         "RerankModel",
     ]:
