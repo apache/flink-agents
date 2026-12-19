@@ -18,23 +18,15 @@
  */
 package org.apache.flink.agents.runtime.metrics;
 
-import org.apache.flink.agents.api.Event;
-import org.apache.flink.agents.api.InputEvent;
-import org.apache.flink.agents.api.trace.TraceContext;
 import org.apache.flink.metrics.Counter;
 import org.apache.flink.metrics.Histogram;
 import org.apache.flink.runtime.metrics.groups.UnregisteredMetricGroups;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-import java.util.concurrent.atomic.AtomicLong;
-
-import static java.util.concurrent.TimeUnit.MILLISECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class BuiltInInputRunMetricsTest {
-
-    private final AtomicLong nanoTime = new AtomicLong();
 
     private FlinkAgentsMetricGroupImpl metricGroup;
     private BuiltInInputRunMetrics metrics;
@@ -44,20 +36,13 @@ class BuiltInInputRunMetricsTest {
         metricGroup =
                 new FlinkAgentsMetricGroupImpl(
                         UnregisteredMetricGroups.createUnregisteredOperatorMetricGroup());
-        metrics = new BuiltInInputRunMetrics(metricGroup, nanoTime::get);
+        metrics = new BuiltInInputRunMetrics(metricGroup);
     }
 
     @Test
     void completedRunIsSuccessfulAndLatencyIncludesQueueTime() {
-        setTimeMillis(100L);
-        Event inputEvent = new InputEvent("input");
-        TraceContext inputRun = TraceContext.forInputRun("key", "agent");
-
-        metrics.inputEventReceived(inputEvent);
-        setTimeMillis(130L);
-        metrics.inputRunStarted(inputEvent, inputRun);
-        setTimeMillis(200L);
-        metrics.inputRunCompleted(inputRun.getInputRunId());
+        metrics.inputRunStarted(30.5);
+        metrics.inputRunFinished(false, 70.4, 100.9);
 
         assertThat(counter(BuiltInInputRunMetrics.NUM_INPUT_RUNS_SUCCEEDED).getCount())
                 .isEqualTo(1L);
@@ -70,68 +55,46 @@ class BuiltInInputRunMetricsTest {
 
     @Test
     void inputProcessingFailureBeforeRunStartIsRecorded() {
-        setTimeMillis(100L);
-        Event inputEvent = new InputEvent("input");
+        metrics.inputEventFailed(25.5);
 
-        metrics.inputEventReceived(inputEvent);
-        setTimeMillis(125L);
-        metrics.inputEventFailed(inputEvent);
-
-        assertThat(counter(BuiltInInputRunMetrics.NUM_INPUT_RUNS_FAILED).getCount()).isEqualTo(1L);
+        assertThat(counter(BuiltInInputRunMetrics.NUM_INPUT_RUNS_FAILED).getCount()).isOne();
         assertHistogram(BuiltInInputRunMetrics.INPUT_RUN_LATENCY_MS, 1L, 25L);
         assertThat(histogram(BuiltInInputRunMetrics.INPUT_RUN_QUEUE_LATENCY_MS).getCount())
                 .isZero();
         assertThat(histogram(BuiltInInputRunMetrics.INPUT_RUN_PROCESSING_LATENCY_MS).getCount())
                 .isZero();
-    }
-
-    @Test
-    void restoredRunRebuildsActiveGaugeWithoutRecordingHistoricalSamples() {
-        setTimeMillis(300L);
-        TraceContext inputRun = TraceContext.forInputRun("key", "agent");
-
-        metrics.restoreActiveInputRuns(1L);
-        metrics.identifyRestoredActiveInputRun(inputRun.getInputRunId());
-        assertThat(gauge(BuiltInInputRunMetrics.NUM_ACTIVE_INPUT_RUNS)).isEqualTo(1L);
-
-        setTimeMillis(375L);
-        metrics.inputRunCompleted(inputRun.getInputRunId());
-
-        assertThat(counter(BuiltInInputRunMetrics.NUM_INPUT_RUNS_SUCCEEDED).getCount()).isZero();
-        assertThat(counter(BuiltInInputRunMetrics.NUM_INPUT_RUNS_FAILED).getCount()).isZero();
-        assertThat(histogram(BuiltInInputRunMetrics.INPUT_RUN_LATENCY_MS).getCount()).isZero();
         assertThat(gauge(BuiltInInputRunMetrics.NUM_ACTIVE_INPUT_RUNS)).isZero();
     }
 
     @Test
-    void restoredRunIdentifiedBeforeCountIsNotCountedTwice() {
-        setTimeMillis(300L);
-        TraceContext inputRun = TraceContext.forInputRun("key", "agent");
+    void failedRunRecordsItsProcessingLatency() {
+        metrics.inputRunStarted(5.0);
+        metrics.inputRunFinished(true, 20.0, 25.0);
+        assertThat(counter(BuiltInInputRunMetrics.NUM_INPUT_RUNS_FAILED).getCount()).isEqualTo(1L);
+        assertHistogram(BuiltInInputRunMetrics.INPUT_RUN_LATENCY_MS, 1L, 25L);
+        assertHistogram(BuiltInInputRunMetrics.INPUT_RUN_QUEUE_LATENCY_MS, 1L, 5L);
+        assertHistogram(BuiltInInputRunMetrics.INPUT_RUN_PROCESSING_LATENCY_MS, 1L, 20L);
+    }
 
-        // The operator restores action tasks, identifying their runs, before it counts the
-        // restored processing keys.
-        metrics.identifyRestoredActiveInputRun(inputRun.getInputRunId());
-        metrics.restoreActiveInputRuns(1L);
+    @Test
+    void restoredRunRebuildsActiveGaugeWithoutRecordingHistoricalSamples() {
+        metrics.inputRunStarted(null);
         assertThat(gauge(BuiltInInputRunMetrics.NUM_ACTIVE_INPUT_RUNS)).isEqualTo(1L);
-
-        setTimeMillis(375L);
-        metrics.inputRunCompleted(inputRun.getInputRunId());
-
+        metrics.inputRunFinished(false, null, null);
+        assertThat(counter(BuiltInInputRunMetrics.NUM_INPUT_RUNS_SUCCEEDED).getCount()).isZero();
+        assertThat(counter(BuiltInInputRunMetrics.NUM_INPUT_RUNS_FAILED).getCount()).isZero();
+        assertThat(histogram(BuiltInInputRunMetrics.INPUT_RUN_LATENCY_MS).getCount()).isZero();
+        assertThat(histogram(BuiltInInputRunMetrics.INPUT_RUN_PROCESSING_LATENCY_MS).getCount())
+                .isZero();
         assertThat(gauge(BuiltInInputRunMetrics.NUM_ACTIVE_INPUT_RUNS)).isZero();
     }
 
     @Test
     void restoredPendingInputRecordsLocallyObservedOutcomeAndProcessingLatency() {
-        Event inputEvent = new InputEvent("restored-pending");
-        TraceContext inputRun = TraceContext.forInputRun("key", "agent");
-
         metrics.restorePendingInputEvents(1L);
         metrics.pendingInputEventDequeued();
-        setTimeMillis(300L);
-        metrics.inputRunStarted(inputEvent, inputRun);
-        setTimeMillis(375L);
-        metrics.inputRunCompleted(inputRun.getInputRunId());
-
+        metrics.inputRunStarted(null);
+        metrics.inputRunFinished(false, 75.0, null);
         assertThat(counter(BuiltInInputRunMetrics.NUM_INPUT_RUNS_SUCCEEDED).getCount())
                 .isEqualTo(1L);
         assertThat(histogram(BuiltInInputRunMetrics.INPUT_RUN_LATENCY_MS).getCount()).isZero();
@@ -139,49 +102,6 @@ class BuiltInInputRunMetricsTest {
                 .isZero();
         assertHistogram(BuiltInInputRunMetrics.INPUT_RUN_PROCESSING_LATENCY_MS, 1L, 75L);
         assertThat(gauge(BuiltInInputRunMetrics.NUM_PENDING_INPUT_EVENTS)).isZero();
-        assertThat(gauge(BuiltInInputRunMetrics.NUM_ACTIVE_INPUT_RUNS)).isZero();
-    }
-
-    @Test
-    void duplicateTerminalForIdentifiedRestoredRunDoesNotConsumeAnonymousRun() {
-        TraceContext identifiedRun = TraceContext.forInputRun("key-1", "agent");
-
-        metrics.restoreActiveInputRuns(2L);
-        metrics.identifyRestoredActiveInputRun(identifiedRun.getInputRunId());
-        metrics.inputRunCompleted(identifiedRun.getInputRunId());
-        metrics.inputRunCompleted(identifiedRun.getInputRunId());
-
-        assertThat(gauge(BuiltInInputRunMetrics.NUM_ACTIVE_INPUT_RUNS)).isEqualTo(1L);
-
-        metrics.inputRunCompleted(null);
-        assertThat(gauge(BuiltInInputRunMetrics.NUM_ACTIVE_INPUT_RUNS)).isZero();
-    }
-
-    @Test
-    void terminalFailureIsAttributedToMatchingRunForSameKey() {
-        setTimeMillis(100L);
-        Event firstInput = new InputEvent("first");
-        TraceContext firstRun = TraceContext.forInputRun("key", "agent");
-        metrics.inputEventReceived(firstInput);
-        metrics.inputRunStarted(firstInput, firstRun);
-        assertThat(gauge(BuiltInInputRunMetrics.NUM_ACTIVE_INPUT_RUNS)).isEqualTo(1L);
-
-        setTimeMillis(110L);
-        Event secondInput = new InputEvent("second");
-        TraceContext secondRun = TraceContext.forInputRun("key", "agent");
-        metrics.inputEventReceived(secondInput);
-        metrics.inputRunStarted(secondInput, secondRun);
-        assertThat(gauge(BuiltInInputRunMetrics.NUM_ACTIVE_INPUT_RUNS)).isEqualTo(2L);
-
-        setTimeMillis(150L);
-        metrics.inputRunCompleted(firstRun.getInputRunId());
-        setTimeMillis(180L);
-        metrics.inputRunFailed(secondRun.getInputRunId());
-
-        assertThat(counter(BuiltInInputRunMetrics.NUM_INPUT_RUNS_SUCCEEDED).getCount())
-                .isEqualTo(1L);
-        assertThat(counter(BuiltInInputRunMetrics.NUM_INPUT_RUNS_FAILED).getCount()).isEqualTo(1L);
-        assertThat(histogram(BuiltInInputRunMetrics.INPUT_RUN_LATENCY_MS).getCount()).isEqualTo(2L);
         assertThat(gauge(BuiltInInputRunMetrics.NUM_ACTIVE_INPUT_RUNS)).isZero();
     }
 
@@ -200,21 +120,6 @@ class BuiltInInputRunMetricsTest {
         assertThat(gauge(BuiltInInputRunMetrics.NUM_PENDING_INPUT_EVENTS)).isEqualTo(3L);
     }
 
-    @Test
-    void duplicateTerminalNotificationDoesNotUnderflowActiveGauge() {
-        Event inputEvent = new InputEvent("input");
-        TraceContext inputRun = TraceContext.forInputRun("key", "agent");
-        metrics.inputEventReceived(inputEvent);
-        metrics.inputRunStarted(inputEvent, inputRun);
-
-        metrics.inputRunCompleted(inputRun.getInputRunId());
-        metrics.inputRunCompleted(inputRun.getInputRunId());
-
-        assertThat(gauge(BuiltInInputRunMetrics.NUM_ACTIVE_INPUT_RUNS)).isZero();
-        assertThat(counter(BuiltInInputRunMetrics.NUM_INPUT_RUNS_SUCCEEDED).getCount())
-                .isEqualTo(1L);
-    }
-
     private Counter counter(String name) {
         return metricGroup.getCounter(name);
     }
@@ -225,10 +130,6 @@ class BuiltInInputRunMetricsTest {
 
     private long gauge(String name) {
         return (Long) metricGroup.getGauge(name).getValue();
-    }
-
-    private void setTimeMillis(long millis) {
-        nanoTime.set(MILLISECONDS.toNanos(millis));
     }
 
     private void assertHistogram(String name, long count, long max) {

@@ -67,11 +67,17 @@ final class TraceRecordJsonDeserializer extends JsonDeserializer<TraceRecord> {
                             string(root, "entityType", parser),
                             string(root, "entityName", parser),
                             objectMap(root, "entityMetadata", false, mapper, parser));
+            JsonNode duration = root.get("durationMs");
+            if (duration != null && !duration.isNull() && !duration.isNumber()) {
+                throw JsonMappingException.from(
+                        parser, "TraceRecord 'durationMs' must be a number.");
+            }
             return new TraceRecord(
                     context,
                     string(root, "timestamp", parser),
                     string(root, "status", parser),
                     string(root, "problemCategory", parser),
+                    duration == null || duration.isNull() ? null : duration.doubleValue(),
                     objectMap(root, "attributes", true, mapper, parser));
         } catch (IllegalArgumentException error) {
             throw JsonMappingException.from(parser, error.getMessage(), error);

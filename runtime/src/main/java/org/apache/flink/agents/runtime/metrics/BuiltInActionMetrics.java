@@ -19,6 +19,7 @@
 
 package org.apache.flink.agents.runtime.metrics;
 
+import org.apache.flink.agents.api.trace.TraceContext;
 import org.apache.flink.agents.api.trace.TraceRecord;
 import org.apache.flink.metrics.Counter;
 import org.apache.flink.metrics.Histogram;
@@ -26,7 +27,6 @@ import org.apache.flink.metrics.Meter;
 
 import java.util.HashMap;
 import java.util.Map;
-import java.util.OptionalLong;
 import java.util.concurrent.TimeUnit;
 import java.util.function.LongSupplier;
 
@@ -46,7 +46,6 @@ public class BuiltInActionMetrics {
     private final LongSupplier nanoTime;
 
     private final Map<String, Long> initialTaskEnqueueNanos = new HashMap<>();
-    private final Map<String, OptionalLong> activeExecutions = new HashMap<>();
 
     public BuiltInActionMetrics(FlinkAgentsMetricGroupImpl parentMetricGroup) {
         this(parentMetricGroup, System::nanoTime);
@@ -93,45 +92,23 @@ public class BuiltInActionMetrics {
         }
     }
 
-    void restoreActionTask(String executionId, boolean executionStarted) {
+    void restoreActionTask() {
         pendingActionTasks.increment();
-        if (executionStarted
-                && !isBlank(executionId)
-                && activeExecutions.putIfAbsent(executionId, OptionalLong.empty()) == null) {
-            activeActionExecutions.increment();
-        }
     }
 
     void executionRecordObserved(TraceRecord record) {
-        String executionId = record.getContext().getExecutionId();
-        if (isBlank(executionId)) {
-            return;
-        }
-
         if (TraceRecord.Statuses.STARTED.equals(record.getStatus())) {
-            if (activeExecutions.putIfAbsent(executionId, OptionalLong.of(nanoTime.getAsLong()))
-                    == null) {
-                activeActionExecutions.increment();
+            activeActionExecutions.increment();
+        } else if (record.getDurationMs() != null) {
+            activeActionExecutions.decrement();
+            if (!isRecovered(record.getContext())) {
+                executionLatencyHistogram.update(record.getDurationMs().longValue());
             }
-            return;
         }
+    }
 
-        if (!TraceRecord.Statuses.SUCCESS.equals(record.getStatus())
-                && !TraceRecord.Statuses.FAILED.equals(record.getStatus())
-                && !TraceRecord.Statuses.REUSED.equals(record.getStatus())) {
-            return;
-        }
-
-        OptionalLong startNanos = activeExecutions.remove(executionId);
-        if (startNanos == null) {
-            return;
-        }
-        activeActionExecutions.decrement();
-        if (startNanos.isPresent()) {
-            executionLatencyHistogram.update(
-                    TimeUnit.NANOSECONDS.toMillis(
-                            Math.max(0L, nanoTime.getAsLong() - startNanos.getAsLong())));
-        }
+    private static boolean isRecovered(TraceContext action) {
+        return Boolean.TRUE.equals(action.getEntityMetadata().get("recovered"));
     }
 
     private static boolean isBlank(String value) {

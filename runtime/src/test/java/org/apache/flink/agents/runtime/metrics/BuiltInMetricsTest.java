@@ -18,20 +18,15 @@
  */
 package org.apache.flink.agents.runtime.metrics;
 
-import org.apache.flink.agents.api.trace.ExecutionReporter;
 import org.apache.flink.agents.api.trace.TraceContext;
 import org.apache.flink.agents.api.trace.TraceRecord;
 import org.apache.flink.agents.api.trace.TraceRecords;
 import org.apache.flink.agents.plan.AgentPlan;
-import org.apache.flink.agents.runtime.lifecycle.ComponentExecutionListener;
 import org.apache.flink.metrics.MetricGroup;
 import org.apache.flink.runtime.metrics.groups.UnregisteredMetricGroups;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.Map;
-import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -48,13 +43,18 @@ class BuiltInMetricsTest {
                 TraceContext.forEvent(
                         TraceContext.forInputRun("key", "agent"), "search", "event-id", null, null);
 
-        metrics.markExecutionRecord(
-                "action",
-                TraceRecord.create(
-                        event,
-                        null,
-                        null,
-                        Map.of("status", TraceRecord.Statuses.SUCCESS, "entityType", "tool")));
+        metrics.getExecutionMetrics()
+                .executionRecordObserved(
+                        "action",
+                        TraceRecord.create(
+                                event,
+                                null,
+                                null,
+                                Map.of(
+                                        "status",
+                                        TraceRecord.Statuses.SUCCESS,
+                                        "entityType",
+                                        "tool")));
 
         assertThat(
                         metricGroup
@@ -74,13 +74,14 @@ class BuiltInMetricsTest {
                 new BuiltInMetrics(metricGroup, new AgentPlan(Map.of()), ignored -> false);
         TraceContext restoredAction =
                 TraceContext.forAction(
-                        TraceContext.forInputRun("key", "agent"),
-                        "restored_action",
-                        "trigger-event");
+                                TraceContext.forInputRun("key", "agent"),
+                                "restored_action",
+                                "trigger-event")
+                        .restartAction(true);
 
-        metrics.restoreActionTask(restoredAction, true);
-        metrics.markActionTaskDequeued(restoredAction, true);
-        metrics.markExecutionRecord("restored_action", TraceRecords.reused(restoredAction));
+        metrics.restoreActionTask(restoredAction.getEntityName());
+        metrics.markActionTaskDequeued(restoredAction, false);
+        metrics.markActionExecution(TraceRecords.reused(restoredAction));
         metrics.markActionExecuted("restored_action");
 
         FlinkAgentsMetricGroupImpl actionMetricGroup =
@@ -96,62 +97,5 @@ class BuiltInMetricsTest {
                                 .getValue())
                 .isEqualTo(0L);
         assertThat(actionMetricGroup.getCounter("numOfActionsExecuted").getCount()).isEqualTo(1L);
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void actionTerminalDropsOnlyItsUnpairedChildLatencyState(boolean scopedListeners) {
-        MetricGroup parentMetricGroup =
-                UnregisteredMetricGroups.createUnregisteredOperatorMetricGroup();
-        FlinkAgentsMetricGroupImpl metricGroup = new FlinkAgentsMetricGroupImpl(parentMetricGroup);
-        BuiltInMetrics metrics =
-                new BuiltInMetrics(metricGroup, new AgentPlan(Map.of()), ignored -> false);
-        TraceContext inputRun = TraceContext.forInputRun("key", "agent");
-        TraceContext completedAction =
-                TraceContext.forAction(inputRun, "restored_action", "trigger-event");
-        TraceContext activeAction =
-                TraceContext.forAction(inputRun, "restored_action", "trigger-event");
-        TraceContext completedActionLlm =
-                completedAction.childExecution(
-                        UUID.randomUUID().toString(),
-                        ExecutionReporter.EntityTypes.LLM,
-                        "primary_model",
-                        Map.of());
-        TraceContext activeActionLlm =
-                activeAction.childExecution(
-                        UUID.randomUUID().toString(),
-                        ExecutionReporter.EntityTypes.LLM,
-                        "secondary_model",
-                        Map.of());
-        metrics.restoreActionTask(completedAction, false);
-
-        ComponentExecutionListener completedListener =
-                scopedListeners
-                        ? metrics.createComponentMetricListener("restored_action", ignored -> true)
-                        : record -> metrics.markExecutionRecord("restored_action", record);
-        ComponentExecutionListener activeListener =
-                scopedListeners
-                        ? metrics.createComponentMetricListener("restored_action", ignored -> false)
-                        : record -> metrics.markExecutionRecord("restored_action", record);
-        completedListener.onExecutionReported(TraceRecords.started(completedActionLlm));
-        activeListener.onExecutionReported(TraceRecords.started(activeActionLlm));
-        metrics.markExecutionRecord("restored_action", TraceRecords.succeeded(completedAction));
-        completedListener.onExecutionReported(TraceRecords.succeeded(completedActionLlm));
-        activeListener.onExecutionReported(TraceRecords.succeeded(activeActionLlm));
-
-        assertThat(
-                        metricGroup
-                                .getSubGroup("action", "restored_action")
-                                .getSubGroup("model_resource", "primary_model")
-                                .getHistogram(LlmExecutionMetricRecorder.LLM_CALL_LATENCY_MS)
-                                .getCount())
-                .isZero();
-        assertThat(
-                        metricGroup
-                                .getSubGroup("action", "restored_action")
-                                .getSubGroup("model_resource", "secondary_model")
-                                .getHistogram(LlmExecutionMetricRecorder.LLM_CALL_LATENCY_MS)
-                                .getCount())
-                .isEqualTo(1L);
     }
 }

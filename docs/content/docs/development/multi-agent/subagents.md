@@ -1301,7 +1301,7 @@ To include model-driven calls in
 [Trace Log]({{< ref "docs/operations/monitoring#trace-log" >}}), configure
 [`trace-log.targets`]({{< ref "docs/operations/configuration#trace-log-targets" >}})
 with `scope: {subagent: "*"}` or `scope: ALL`. These records have
-`entityType: "subagent"`. The default configuration records only Events;
+`entityType: "subagent"`. The default targets record Events and Agent Runs;
 Trace Log selection does not affect metrics collection.
 
 ## Restrictions

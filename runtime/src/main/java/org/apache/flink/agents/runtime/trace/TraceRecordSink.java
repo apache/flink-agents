@@ -24,5 +24,5 @@ import org.apache.flink.annotation.Internal;
 @Internal
 @FunctionalInterface
 public interface TraceRecordSink {
-    void emit(TraceRecord record);
+    void emit(Object key, TraceRecord record);
 }

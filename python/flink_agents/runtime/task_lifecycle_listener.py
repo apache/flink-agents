@@ -38,9 +38,9 @@ class TaskLifecycleListener:
     when the task yields execution. A transfer may retain the same task,
     including a worker-to-mailbox handoff. ``on_action_failed`` reports a task
     processing failure; it is not a phase exit and does not imply an open
-    phase. ``on_action_started`` fires at most once per action execution; the
-    gate is checkpointed with the task, so a failover
-    replay re-emits ``on_record_start`` but not ``on_action_started``.
+    phase. ``on_action_started`` fires once per execution attempt. Resuming a
+    suspended task preserves its attempt. Replaying an Action after a failover
+    starts a new attempt unless its completed result is reused.
 
     Exception contract: the framework allows a listener to inspect state and
     raise when necessary; a listener that only observes should avoid raising.

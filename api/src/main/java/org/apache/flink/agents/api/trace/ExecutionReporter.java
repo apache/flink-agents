@@ -41,6 +41,9 @@ import java.util.Map;
  * identifies a call, not an individual report. Reporting does not deduplicate observations or
  * establish a complete lifecycle.
  *
+ * <p>The framework reserves {@code agent_run} for the operator. Reporting this entity type through
+ * the runtime or {@link ExecutionReporters} throws {@link IllegalArgumentException}.
+ *
  * <p>Implementations decide how reports are consumed or ignored.
  */
 @Experimental(since = ApiVersions.V1_0_0)
@@ -48,6 +51,10 @@ public interface ExecutionReporter {
 
     /** Shared entity type names for observing Actions and calls made within Actions. */
     final class EntityTypes {
+        /** An attempt to process an Agent Run, reported only by the runtime. */
+        @Experimental(since = ApiVersions.V1_0_0)
+        public static final String AGENT_RUN = "agent_run";
+
         public static final String ACTION = "action";
         public static final String LLM = "llm";
         public static final String PARSER = "parser";
@@ -59,6 +66,9 @@ public interface ExecutionReporter {
 
     /** Shared low-cardinality failure categories for Actions and calls made within Actions. */
     final class ProblemCategories {
+        @Experimental(since = ApiVersions.V1_0_0)
+        public static final String FRAMEWORK_EXECUTION_FAILED = "framework_execution_failed";
+
         public static final String ACTION_EXECUTION_FAILED = "action_execution_failed";
         public static final String MODEL_CALL_FAILED = "model_call_failed";
         public static final String MODEL_OUTPUT_PARSE_ERROR = "model_output_parse_error";

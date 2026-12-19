@@ -18,11 +18,11 @@
 import logging
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Mapping
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Annotated, Any
 from uuid import uuid4
 
 from flink_agents.api.api_versions import V1_0_0
-from flink_agents.api.stability import experimental
+from flink_agents.api.stability import Experimental, experimental
 
 if TYPE_CHECKING:
     from flink_agents.api.runner_context import RunnerContext
@@ -36,6 +36,7 @@ _EMPTY_METADATA: Mapping[str, Any] = {}
 class ExecutionEntityTypes:
     """Shared entity type names for observing Actions and calls within Actions."""
 
+    AGENT_RUN: Annotated[str, Experimental(since=V1_0_0)] = "agent_run"
     ACTION = "action"
     LLM = "llm"
     PARSER = "parser"
@@ -47,6 +48,9 @@ class ExecutionEntityTypes:
 class ExecutionProblemCategories:
     """Shared low-cardinality failure categories for Actions and their calls."""
 
+    FRAMEWORK_EXECUTION_FAILED: Annotated[str, Experimental(since=V1_0_0)] = (
+        "framework_execution_failed"
+    )
     ACTION_EXECUTION_FAILED = "action_execution_failed"
     MODEL_CALL_FAILED = "model_call_failed"
     MODEL_OUTPUT_PARSE_ERROR = "model_output_parse_error"
@@ -66,6 +70,7 @@ class ExecutionReporter(ABC):
     Reporting does not merge metadata across reports with the same execution ID.
     Metadata should remain small, structured, and serializable.
 
+    The runtime reserves ``agent_run`` for the operator.
     Implementations decide how reports are consumed or ignored.
     """
 
@@ -189,6 +194,7 @@ class ExecutionReporter(ABC):
 class ExecutionReporters:
     """Report calls within an Action through ExecutionReporter when available.
 
+    The reserved type ``agent_run`` raises ValueError before report delivery.
     Contexts without this capability and failures in reporting are ignored.
     Creation and start helpers allocate an execution ID when omitted and always
     return it, even when the report is ignored. Pass that ID to later reports
@@ -209,6 +215,7 @@ class ExecutionReporters:
             execution_id = str(uuid4())
         ExecutionReporters._report(
             ctx,
+            entity_type,
             lambda reporter: reporter.report_execution_created(
                 execution_id,
                 entity_type,
@@ -232,6 +239,7 @@ class ExecutionReporters:
             execution_id = str(uuid4())
         ExecutionReporters._report(
             ctx,
+            entity_type,
             lambda reporter: reporter.report_execution_started(
                 execution_id,
                 entity_type,
@@ -256,6 +264,7 @@ class ExecutionReporters:
             execution_id = str(uuid4())
         ExecutionReporters._report(
             ctx,
+            entity_type,
             lambda reporter: reporter.report_execution_started_at(
                 execution_id,
                 entity_type,
@@ -277,6 +286,7 @@ class ExecutionReporters:
         """Report that a call succeeded if the context supports reporting."""
         ExecutionReporters._report(
             ctx,
+            entity_type,
             lambda reporter: reporter.report_execution_succeeded(
                 execution_id,
                 entity_type,
@@ -297,6 +307,7 @@ class ExecutionReporters:
         """Report a call's success time if the context supports reporting."""
         ExecutionReporters._report(
             ctx,
+            entity_type,
             lambda reporter: reporter.report_execution_succeeded_at(
                 execution_id,
                 entity_type,
@@ -319,6 +330,7 @@ class ExecutionReporters:
         """Report that a call failed if the context supports reporting."""
         ExecutionReporters._report(
             ctx,
+            entity_type,
             lambda reporter: reporter.report_execution_failed(
                 execution_id,
                 entity_type,
@@ -343,6 +355,7 @@ class ExecutionReporters:
         """Report a call's failure time if the context supports reporting."""
         ExecutionReporters._report(
             ctx,
+            entity_type,
             lambda reporter: reporter.report_execution_failed_at(
                 execution_id,
                 entity_type,
@@ -356,8 +369,13 @@ class ExecutionReporters:
 
     @staticmethod
     def _report(
-        ctx: "RunnerContext", report: Callable[[ExecutionReporter], None]
+        ctx: "RunnerContext",
+        entity_type: str,
+        report: Callable[[ExecutionReporter], None],
     ) -> None:
+        if entity_type == ExecutionEntityTypes.AGENT_RUN:
+            msg = "Entity type 'agent_run' is reserved for the runtime."
+            raise ValueError(msg)
         if not isinstance(ctx, ExecutionReporter):
             return
         try:

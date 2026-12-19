@@ -60,7 +60,8 @@ class TraceRecordJsonSerdeTest {
         TraceContext context =
                 TraceContext.forEvent(
                         action, event.getType(), event.getId().toString(), "input", "create_order");
-        TraceRecord record = new TraceRecord(context, TIMESTAMP, null, null, event.getAttributes());
+        TraceRecord record =
+                new TraceRecord(context, TIMESTAMP, null, null, null, event.getAttributes());
         String json = mapper.writeValueAsString(record);
         JsonNode root = mapper.readTree(json);
 
@@ -76,6 +77,7 @@ class TraceRecordJsonSerdeTest {
         for (String absent :
                 List.of(
                         "event",
+                        "durationMs",
                         "context",
                         "eventId",
                         "eventType",
@@ -107,7 +109,13 @@ class TraceRecordJsonSerdeTest {
                         : Map.of();
         String problemCategory = "failed".equals(status) ? "model_output_parse_error" : null;
         TraceRecord record =
-                new TraceRecord(context, TIMESTAMP, status, problemCategory, attributes);
+                new TraceRecord(
+                        context,
+                        TIMESTAMP,
+                        status,
+                        problemCategory,
+                        "success".equals(status) || "failed".equals(status) ? 0.000123 : null,
+                        attributes);
         String json = mapper.writeValueAsString(record);
         JsonNode root = mapper.readTree(json);
 
@@ -115,6 +123,7 @@ class TraceRecordJsonSerdeTest {
         assertThat(root.get("parentExecutionId").asText()).isEqualTo(action.getExecutionId());
         assertThat(root.get("status").asText()).isEqualTo(status);
         assertThat(root.get("timestamp").asText()).isEqualTo(TIMESTAMP);
+        assertThat(root.has("durationMs")).isEqualTo(record.getDurationMs() != null);
         assertThat(root.has("eventId")).isFalse();
         assertThat(root.has("eventType")).isFalse();
         assertThat(root.get("attributes").has("status")).isFalse();
@@ -136,6 +145,7 @@ class TraceRecordJsonSerdeTest {
                 new TraceRecord(
                         TraceContext.forEvent(null, "CustomEvent", "event", null, null),
                         TIMESTAMP,
+                        null,
                         null,
                         null,
                         attributes);
@@ -213,6 +223,8 @@ class TraceRecordJsonSerdeTest {
                 Arguments.of("schemaVersion", 1.0, "schemaVersion"),
                 Arguments.of("schemaVersion", true, "schemaVersion"),
                 Arguments.of("schemaVersion", 4294967297L, "schemaVersion"),
+                Arguments.of("durationMs", 1.0, "durationMs"),
+                Arguments.of("durationMs", "1.0", "must be a number"),
                 Arguments.of("timestamp", null, "timestamp"),
                 Arguments.of("entityMetadata", Map.of(), "entityMetadata.eventId"),
                 Arguments.of("status", "success", "status and problemCategory"),
@@ -232,6 +244,7 @@ class TraceRecordJsonSerdeTest {
                                         context,
                                         TIMESTAMP,
                                         TraceRecord.Statuses.STARTED,
+                                        null,
                                         null,
                                         Map.of()))
                 .isInstanceOf(IllegalArgumentException.class)
@@ -259,7 +272,7 @@ class TraceRecordJsonSerdeTest {
                         "event",
                         "OrderCreated",
                         Map.of("eventId", "event-1"));
-        assertThatThrownBy(() -> new TraceRecord(context, TIMESTAMP, null, null, Map.of()))
+        assertThatThrownBy(() -> new TraceRecord(context, TIMESTAMP, null, null, null, Map.of()))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining(identityField);
 
@@ -278,6 +291,15 @@ class TraceRecordJsonSerdeTest {
                 .hasMessageContaining(identityField);
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"created", "reused", "interrupted"})
+    void runAttemptRejectsUnsupportedStatuses(String status) {
+        TraceContext context = TraceContext.forAgentRun("run", null, null, "attempt", Map.of());
+        assertThatThrownBy(() -> TraceRecord.create(context, status, null, null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("agent_run");
+    }
+
     @Test
     void runScopeCannotBeWrittenAsAnEntityObservation() {
         assertThatThrownBy(
@@ -285,6 +307,7 @@ class TraceRecordJsonSerdeTest {
                                 new TraceRecord(
                                         TraceContext.forInputRun("key", "agent"),
                                         TIMESTAMP,
+                                        null,
                                         null,
                                         null,
                                         Map.of()))
@@ -301,6 +324,7 @@ class TraceRecordJsonSerdeTest {
         assertThat(restored.getTimestamp()).isEqualTo(record.getTimestamp());
         assertThat(restored.getStatus()).isEqualTo(record.getStatus());
         assertThat(restored.getProblemCategory()).isEqualTo(record.getProblemCategory());
+        assertThat(restored.getDurationMs()).isEqualTo(record.getDurationMs());
         assertThat(restored.getAttributes()).isEqualTo(record.getAttributes());
     }
 }

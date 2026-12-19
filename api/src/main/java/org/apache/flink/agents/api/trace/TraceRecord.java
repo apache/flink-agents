@@ -43,11 +43,15 @@ import java.util.Objects;
  *       entityMetadata.eventId} is its identity. Metadata may also contain producer and source
  *       references. The execution identifiers, {@code status}, and {@code problemCategory} are
  *       absent; {@code attributes} contains the Event's payload.
+ *   <li>For {@code agent_run}, {@code inputRunId} identifies the logical run and {@code
+ *       executionId} identifies one attempt. The root has no parent. A restored attempt starts with
+ *       a new ID.
  *   <li>Other values, such as {@code action}, {@code llm}, {@code parser}, or {@code tool},
  *       identify one Action execution or component call. Its identity is {@code executionId}, and
  *       an optional {@code parentExecutionId} identifies the containing execution. {@code status}
- *       describes its progress or outcome, {@code problemCategory} may classify a failure, and
- *       {@code attributes} contains observation details such as error information.
+ *       describes its progress or outcome, {@code durationMs} measures one execution attempt when
+ *       both boundaries are known, {@code problemCategory} may classify a failure, and {@code
+ *       attributes} contains observation details such as error information.
  * </ul>
  *
  * <p>The context also carries any available run identity and relationships. A TraceRecord has no
@@ -79,6 +83,7 @@ public final class TraceRecord {
     private final String timestamp;
     @Nullable private final String status;
     @Nullable private final String problemCategory;
+    @Nullable private final Double durationMs;
     private final Map<String, Object> attributes;
 
     /**
@@ -92,6 +97,7 @@ public final class TraceRecord {
             String timestamp,
             @Nullable String status,
             @Nullable String problemCategory,
+            @Nullable Double durationMs,
             @Nullable Map<String, Object> attributes) {
         this.context = Objects.requireNonNull(context, "context");
         if (context.getEntityType() == null
@@ -117,14 +123,32 @@ public final class TraceRecord {
             }
         } else if (context.getExecutionId() == null || context.getExecutionId().isEmpty()) {
             throw new IllegalArgumentException(
-                    "TraceRecord executionId is required when observing an Action execution or component call.");
+                    "TraceRecord executionId is required for an execution.");
+        }
+        if (ExecutionReporter.EntityTypes.AGENT_RUN.equals(context.getEntityType())
+                && (context.getInputRunId() == null
+                        || context.getInputRunId().isEmpty()
+                        || context.getParentExecutionId() != null
+                        || !(Statuses.STARTED.equals(status)
+                                || Statuses.SUCCESS.equals(status)
+                                || Statuses.FAILED.equals(status)))) {
+            throw new IllegalArgumentException(
+                    "An agent_run requires inputRunId, no parentExecutionId, and started, success or failed status.");
         }
         if (timestamp == null || timestamp.isEmpty()) {
             throw new IllegalArgumentException("TraceRecord timestamp must not be null or empty.");
         }
+        if (durationMs != null
+                && ((!Statuses.SUCCESS.equals(status) && !Statuses.FAILED.equals(status))
+                        || !Double.isFinite(durationMs)
+                        || durationMs < 0)) {
+            throw new IllegalArgumentException(
+                    "TraceRecord durationMs requires a finite, non-negative duration and success or failed status.");
+        }
         this.timestamp = timestamp;
         this.status = status;
         this.problemCategory = problemCategory;
+        this.durationMs = durationMs;
         this.attributes =
                 attributes == null ? new LinkedHashMap<>() : new LinkedHashMap<>(attributes);
     }
@@ -137,7 +161,7 @@ public final class TraceRecord {
             @Nullable String problemCategory,
             @Nullable Map<String, Object> attributes) {
         return new TraceRecord(
-                context, Instant.now().toString(), status, problemCategory, attributes);
+                context, Instant.now().toString(), status, problemCategory, null, attributes);
     }
 
     public TraceContext getContext() {
@@ -156,6 +180,16 @@ public final class TraceRecord {
     @Nullable
     public String getProblemCategory() {
         return problemCategory;
+    }
+
+    /**
+     * Returns elapsed milliseconds for this attempt, or null if no execution interval was measured.
+     * A restored execution measures only the new attempt.
+     */
+    @Experimental(since = ApiVersions.V1_0_0)
+    @Nullable
+    public Double getDurationMs() {
+        return durationMs;
     }
 
     /** Returns a read-only payload map; nested values retain their supplied representation. */
