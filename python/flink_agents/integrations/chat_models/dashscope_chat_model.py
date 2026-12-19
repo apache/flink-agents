@@ -780,12 +780,6 @@ class DashScopeSetupConfiguration(BaseChatModelSetupConfiguration):
         constraint=NumericRange.closed_open(0.0, 2.0),
         description="The temperature to use for sampling.",
     )
-    ADDITIONAL_KWARGS: ClassVar[ResourceOption[dict]] = ResourceOption(
-        "additional_kwargs",
-        dict,
-        {},
-        description="Additional DashScope parameters overriding named model parameters.",
-    )
     EXTRACT_REASONING: Annotated[ResourceOption[bool], Experimental(since=V1_0_0)] = (
         ResourceOption(
             "extract_reasoning",
@@ -876,10 +870,6 @@ class DashScopeChatModelSetup(BaseChatModelSetup):
     temperature: float | None = Field(
         default=DashScopeSetupConfiguration.TEMPERATURE.get_default_value(),
         description=DashScopeSetupConfiguration.TEMPERATURE.get_description(),
-    )
-    additional_kwargs: Dict[str, Any] = Field(
-        default_factory=DashScopeSetupConfiguration.ADDITIONAL_KWARGS.get_default_value,
-        description=DashScopeSetupConfiguration.ADDITIONAL_KWARGS.get_description(),
     )
     extract_reasoning: bool = Field(
         default=DashScopeSetupConfiguration.EXTRACT_REASONING.get_default_value(),

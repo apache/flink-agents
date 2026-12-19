@@ -53,6 +53,11 @@ public final class BedrockSetupConfiguration extends BaseChatModelSetupConfigura
 
     private BedrockSetupConfiguration(Map<String, Object> arguments) {
         super(arguments);
+        // TODO: Remove this guard when Bedrock forwards additional parameters to Converse.
+        if (arguments.containsKey(ADDITIONAL_KWARGS.getKey())) {
+            throw new IllegalArgumentException(
+                    "Unknown resource parameter: " + ADDITIONAL_KWARGS.getKey());
+        }
     }
 
     static BedrockSetupConfiguration fromArguments(Map<String, Object> arguments) {
