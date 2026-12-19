@@ -137,6 +137,11 @@ class ActionExecutionOperatorInFlightCheckpointTest {
                         .filter(context -> "action".equals(context.getEntityType()))
                         .collect(Collectors.toMap(TraceContext::getEntityName, context -> context));
         assertThat(originalStarts).hasSize(WORKERS + 1);
+        TraceRecord originalRun =
+                RecordingTraceLogger.records().stream()
+                        .filter(record -> "agent_run".equals(record.getContext().getEntityType()))
+                        .findFirst()
+                        .orElseThrow();
         AgentConfiguration serialConfig = new AgentConfiguration();
         serialConfig.set(AgentExecutionOptions.PARALLEL_EXECUTION_ENABLED, false);
         try (KeyedOneInputStreamOperatorTestHarness<Long, Long, Object> inspect =
@@ -180,6 +185,21 @@ class ActionExecutionOperatorInFlightCheckpointTest {
             CheckpointAgent.releaseAll();
             ((ActionExecutionOperator<?, ?>) restored.getOperator()).waitInFlightEventsFinished();
             assertOutputs(restored);
+            assertThat(RecordingTraceLogger.records())
+                    .filteredOn(r -> "agent_run".equals(r.getContext().getEntityType()))
+                    .allSatisfy(
+                            r -> {
+                                assertThat(r.getContext().getInputRunId())
+                                        .isEqualTo(originalRun.getContext().getInputRunId());
+                                assertThat(r.getContext().getExecutionId())
+                                        .isNotEqualTo(originalRun.getContext().getExecutionId());
+                                assertThat(r.getContext().getEntityMetadata())
+                                        .containsEntry(
+                                                "originalStartedAt", originalRun.getTimestamp())
+                                        .containsEntry("recovered", true);
+                            })
+                    .extracting(TraceRecord::getStatus)
+                    .containsExactly("started", "success");
             Map<String, List<TraceRecord>> attempts =
                     RecordingTraceLogger.records().stream()
                             .filter(record -> "action".equals(record.getContext().getEntityType()))

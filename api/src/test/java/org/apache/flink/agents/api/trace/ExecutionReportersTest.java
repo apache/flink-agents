@@ -27,6 +27,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.same;
@@ -109,6 +110,14 @@ class ExecutionReportersTest {
                 .doesNotThrowAnyException();
 
         assertThat(businessError.getSuppressed()).containsExactly(reportError);
+    }
+
+    @Test
+    void helpersRejectReservedRunTypeBeforeBestEffortDelivery() {
+        RunnerContext context = mockReportingContext(false);
+        assertThatThrownBy(() -> ExecutionReporters.started(context, "agent_run", "fake"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("agent_run");
     }
 
     @Test

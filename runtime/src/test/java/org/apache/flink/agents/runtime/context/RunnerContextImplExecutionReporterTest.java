@@ -37,6 +37,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /** Tests for execution reports fanned out from {@link RunnerContextImpl} to its listeners. */
 class RunnerContextImplExecutionReporterTest {
@@ -421,6 +422,38 @@ class RunnerContextImplExecutionReporterTest {
             assertThat(throwing.get(i)).isSameAs(first.get(i));
             assertThat(last.get(i)).isSameAs(first.get(i));
         }
+    }
+
+    @Test
+    void runtimeRejectsRunReportsFromBothLanguages() {
+        List<TraceRecord> records = new ArrayList<>();
+        PythonRunnerContextImpl context =
+                new PythonRunnerContextImpl(
+                        null,
+                        () -> {},
+                        emptyAgentPlan(),
+                        null,
+                        "job",
+                        TypeInformation.of(Event.class)
+                                .createSerializer(new SerializerConfigImpl()));
+        switchToChatModelAction(context, List.of(records::add));
+        assertThatThrownBy(
+                        () -> context.reportExecutionStarted("id", "agent_run", "agent", Map.of()))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("agent_run");
+        assertThatThrownBy(
+                        () ->
+                                context.reportExecutionFailedJson(
+                                        "id",
+                                        "agent_run",
+                                        "agent",
+                                        "{}",
+                                        "ValueError",
+                                        "boom",
+                                        "fake"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("agent_run");
+        assertThat(records).isEmpty();
     }
 
     @Test

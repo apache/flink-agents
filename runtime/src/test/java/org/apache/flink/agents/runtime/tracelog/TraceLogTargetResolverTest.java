@@ -44,9 +44,11 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class TraceLogTargetResolverTest {
     @Test
-    void defaultsIncludeOnlyEventsAtStandard() {
+    void defaultsIncludeEventsAndRunsAtStandard() {
         TraceLogTargetResolver resolver = new TraceLogTargetResolver(Collections.emptyMap());
         assertThat(resolver.resolve("event", "some.Event")).isEqualTo(TraceLogLevel.STANDARD);
+        assertThat(resolver.resolve("agent_run", "assistant")).isEqualTo(TraceLogLevel.STANDARD);
+        assertThat(resolver(target("EVENT_ONLY", null)).resolve("agent_run", "assistant")).isNull();
         assertThat(resolver.resolve("action", "process")).isNull();
         assertThat(resolver.resolve("tool", "lookup")).isNull();
         assertThat(new TraceLogTargetResolver(null).resolve("event", "some.Event"))

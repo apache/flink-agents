@@ -2617,6 +2617,10 @@ public class ActionExecutionOperatorTest {
                 .containsEntry("upstreamEventId", rootInputId)
                 .doesNotContainKey("producerExecutionId");
         assertThat(rootInput.getContext().getInputRunId()).isNotBlank();
+        assertThat(RecordingTraceLogger.records())
+                .filteredOn(r -> "agent_run".equals(r.getContext().getEntityType()))
+                .extracting(r -> r.getContext().getEntityMetadata().get("rootEventId"))
+                .containsExactly(rootInputId, rootInputId);
         assertThat(List.of(rootInput, childInput, rootMarker, childMarker))
                 .allSatisfy(
                         record -> {
@@ -3289,6 +3293,17 @@ public class ActionExecutionOperatorTest {
 
             TraceRecord action1Reused = findExecutionRecord("action1", TraceRecord.Statuses.REUSED);
             TraceRecord action2Reused = findExecutionRecord("action2", TraceRecord.Statuses.REUSED);
+            assertThat(replayEvents)
+                    .filteredOn(
+                            r ->
+                                    "agent_run".equals(r.getContext().getEntityType())
+                                            && "success".equals(r.getStatus()))
+                    .singleElement()
+                    .satisfies(
+                            r ->
+                                    assertThat(r.getContext().getEntityMetadata())
+                                            .containsEntry("reusedExecutionCount", 2L)
+                                            .containsEntry("actionExecutionCount", 0L));
             assertThat(action1Reused.getDurationMs()).isNull();
             assertThat(action2Reused.getDurationMs()).isNull();
             TraceRecord replayedInputEvent = findEventRecord(InputEvent.EVENT_TYPE);

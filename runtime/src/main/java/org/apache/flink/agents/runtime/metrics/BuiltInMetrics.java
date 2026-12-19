@@ -19,14 +19,13 @@
 
 package org.apache.flink.agents.runtime.metrics;
 
-import org.apache.flink.agents.api.Event;
-import org.apache.flink.agents.api.trace.ExecutionReporter;
 import org.apache.flink.agents.api.trace.TraceContext;
 import org.apache.flink.agents.api.trace.TraceRecord;
 import org.apache.flink.agents.plan.AgentPlan;
-import org.apache.flink.agents.runtime.lifecycle.ComponentExecutionListener;
 import org.apache.flink.metrics.Counter;
 import org.apache.flink.metrics.Meter;
+
+import javax.annotation.Nullable;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -70,7 +69,7 @@ public class BuiltInMetrics {
 
         this.traceLogTruncatedRecords = parentMetricGroup.getCounter("traceLogTruncatedRecords");
         this.traceLogWriteFailures = parentMetricGroup.getCounter("traceLogWriteFailures");
-        this.inputRunMetrics = new BuiltInInputRunMetrics(parentMetricGroup, System::nanoTime);
+        this.inputRunMetrics = new BuiltInInputRunMetrics(parentMetricGroup);
         this.executionMetrics = new BuiltInExecutionMetrics(parentMetricGroup, isRegisteredTool);
 
         this.actionMetricGroups = new HashMap<>();
@@ -90,24 +89,20 @@ public class BuiltInMetrics {
         actionMetrics(actionName).markActionExecuted();
     }
 
-    public void markInputEventReceived(Event inputEvent) {
-        inputRunMetrics.inputEventReceived(inputEvent);
+    public void markInputEventFailed(double latencyMs) {
+        inputRunMetrics.inputEventFailed(latencyMs);
     }
 
-    public void markInputEventFailed(Event inputEvent) {
-        inputRunMetrics.inputEventFailed(inputEvent);
+    public void markInputRunStarted(@Nullable Double queueDurationMs) {
+        inputRunMetrics.inputRunStarted(queueDurationMs);
     }
 
-    public void markInputRunStarted(Event inputEvent, TraceContext traceContext) {
-        inputRunMetrics.inputRunStarted(inputEvent, traceContext);
-    }
-
-    public void markInputRunCompleted(String inputRunId) {
-        inputRunMetrics.inputRunCompleted(inputRunId);
-    }
-
-    public void markInputRunFailed(String inputRunId) {
-        inputRunMetrics.inputRunFailed(inputRunId);
+    /**
+     * A restored run has no local processing sample. A restored queued input has no queue sample.
+     */
+    public void markInputRunFinished(
+            boolean failed, @Nullable Double processingMs, @Nullable Double latencyMs) {
+        inputRunMetrics.inputRunFinished(failed, processingMs, latencyMs);
     }
 
     public void markPendingInputEventEnqueued() {
@@ -122,10 +117,6 @@ public class BuiltInMetrics {
         inputRunMetrics.restorePendingInputEvents(count);
     }
 
-    public void restoreActiveInputRuns(long count) {
-        inputRunMetrics.restoreActiveInputRuns(count);
-    }
-
     public void markActionTaskEnqueued(TraceContext traceContext, boolean executionStarted) {
         actionMetrics(traceContext.getEntityName())
                 .actionTaskEnqueued(traceContext.getExecutionId(), executionStarted);
@@ -136,28 +127,17 @@ public class BuiltInMetrics {
                 .actionTaskDequeued(traceContext.getExecutionId(), executionStarted);
     }
 
-    public void restoreActionTask(TraceContext traceContext) {
-        restoreInputRun(traceContext);
-        actionMetrics(traceContext.getEntityName()).restoreActionTask();
+    public void restoreActionTask(String actionName) {
+        actionMetrics(actionName).restoreActionTask();
     }
 
-    public void restoreInputRun(TraceContext traceContext) {
-        inputRunMetrics.identifyRestoredActiveInputRun(traceContext.getInputRunId());
+    /** Only the operator's Action lifecycle drives Action gauges and latency. */
+    public void markActionExecution(TraceRecord record) {
+        actionMetrics(record.getContext().getEntityName()).executionRecordObserved(record);
     }
 
-    public void markExecutionRecord(String actionName, TraceRecord record) {
-        TraceContext traceContext = record.getContext();
-        if (ExecutionReporter.EntityTypes.ACTION.equals(traceContext.getEntityType())) {
-            actionMetrics(actionName).executionRecordObserved(record);
-        } else {
-            executionMetrics.executionRecordObserved(actionName, record);
-        }
-    }
-
-    /** Creates a component listener bound to the resources of one Action execution. */
-    public ComponentExecutionListener createComponentMetricListener(
-            String actionName, Predicate<String> isRegisteredTool) {
-        return executionMetrics.createListener(actionName, isRegisteredTool);
+    public BuiltInExecutionMetrics getExecutionMetrics() {
+        return executionMetrics;
     }
 
     /** Returns the counter tracking Trace Log records with truncated attributes. */

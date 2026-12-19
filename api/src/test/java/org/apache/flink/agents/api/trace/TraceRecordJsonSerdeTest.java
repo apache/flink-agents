@@ -291,6 +291,15 @@ class TraceRecordJsonSerdeTest {
                 .hasMessageContaining(identityField);
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"created", "reused", "interrupted"})
+    void runAttemptRejectsUnsupportedStatuses(String status) {
+        TraceContext context = TraceContext.forAgentRun("run", null, null, "attempt", Map.of());
+        assertThatThrownBy(() -> TraceRecord.create(context, status, null, null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("agent_run");
+    }
+
     @Test
     void runScopeCannotBeWrittenAsAnEntityObservation() {
         assertThatThrownBy(

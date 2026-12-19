@@ -43,6 +43,9 @@ import java.util.Objects;
  *       entityMetadata.eventId} is its identity. Metadata may also contain producer and source
  *       references. The execution identifiers, {@code status}, and {@code problemCategory} are
  *       absent; {@code attributes} contains the Event's payload.
+ *   <li>For {@code agent_run}, {@code inputRunId} identifies the logical run and {@code
+ *       executionId} identifies one attempt. The root has no parent. A restored attempt starts with
+ *       a new ID.
  *   <li>Other values, such as {@code action}, {@code llm}, {@code parser}, or {@code tool},
  *       identify one Action execution or component call. Its identity is {@code executionId}, and
  *       an optional {@code parentExecutionId} identifies the containing execution. {@code status}
@@ -120,7 +123,17 @@ public final class TraceRecord {
             }
         } else if (context.getExecutionId() == null || context.getExecutionId().isEmpty()) {
             throw new IllegalArgumentException(
-                    "TraceRecord executionId is required when observing an Action execution or component call.");
+                    "TraceRecord executionId is required for an execution.");
+        }
+        if (ExecutionReporter.EntityTypes.AGENT_RUN.equals(context.getEntityType())
+                && (context.getInputRunId() == null
+                        || context.getInputRunId().isEmpty()
+                        || context.getParentExecutionId() != null
+                        || !(Statuses.STARTED.equals(status)
+                                || Statuses.SUCCESS.equals(status)
+                                || Statuses.FAILED.equals(status)))) {
+            throw new IllegalArgumentException(
+                    "An agent_run requires inputRunId, no parentExecutionId, and started, success or failed status.");
         }
         if (timestamp == null || timestamp.isEmpty()) {
             throw new IllegalArgumentException("TraceRecord timestamp must not be null or empty.");

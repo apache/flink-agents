@@ -19,6 +19,7 @@ package org.apache.flink.agents.api.trace;
 
 import org.apache.flink.agents.api.annotation.ApiVersions;
 import org.apache.flink.agents.api.annotation.Experimental;
+import org.apache.flink.agents.api.annotation.Internal;
 import org.apache.flink.agents.api.context.RunnerContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -32,7 +33,8 @@ import java.util.UUID;
  * Helpers for reporting the creation, start, and outcome of calls made within an Action through a
  * {@link RunnerContext} that implements {@link ExecutionReporter}.
  *
- * <p>Contexts that do not implement this capability are ignored.
+ * <p>The reserved entity type {@code agent_run} is rejected before delivery. Contexts that do not
+ * implement this capability are ignored.
  *
  * <p>Creation and start helpers without an execution ID allocate and return a new call's ID, even
  * when its report is ignored. Retain that ID for subsequent reports about the same call, including
@@ -76,6 +78,7 @@ public final class ExecutionReporters {
             Map<String, Object> entityMetadata) {
         report(
                 ctx,
+                entityType,
                 reporter ->
                         reporter.reportExecutionCreated(
                                 executionId, entityType, entityName, entityMetadata),
@@ -106,6 +109,7 @@ public final class ExecutionReporters {
             Map<String, Object> entityMetadata) {
         report(
                 ctx,
+                entityType,
                 reporter ->
                         reporter.reportExecutionStarted(
                                 executionId, entityType, entityName, entityMetadata),
@@ -133,6 +137,7 @@ public final class ExecutionReporters {
             String timestamp) {
         report(
                 ctx,
+                entityType,
                 reporter ->
                         reporter.reportExecutionStartedAt(
                                 executionId, entityType, entityName, entityMetadata, timestamp),
@@ -152,6 +157,7 @@ public final class ExecutionReporters {
             Map<String, Object> entityMetadata) {
         report(
                 ctx,
+                entityType,
                 reporter ->
                         reporter.reportExecutionSucceeded(
                                 executionId, entityType, entityName, entityMetadata),
@@ -167,6 +173,7 @@ public final class ExecutionReporters {
             String timestamp) {
         report(
                 ctx,
+                entityType,
                 reporter ->
                         reporter.reportExecutionSucceededAt(
                                 executionId, entityType, entityName, entityMetadata, timestamp),
@@ -193,6 +200,7 @@ public final class ExecutionReporters {
             @Nullable String problemCategory) {
         report(
                 ctx,
+                entityType,
                 reporter ->
                         reporter.reportExecutionFailed(
                                 executionId,
@@ -215,6 +223,7 @@ public final class ExecutionReporters {
             String timestamp) {
         report(
                 ctx,
+                entityType,
                 reporter ->
                         reporter.reportExecutionFailedAt(
                                 executionId,
@@ -227,8 +236,21 @@ public final class ExecutionReporters {
                 error);
     }
 
+    /** Rejects attempts to impersonate the operator before best-effort report delivery. */
+    @Internal
+    public static void checkEntityType(String entityType) {
+        if (ExecutionReporter.EntityTypes.AGENT_RUN.equals(entityType)) {
+            throw new IllegalArgumentException(
+                    "Entity type 'agent_run' is reserved for the runtime.");
+        }
+    }
+
     private static void report(
-            RunnerContext ctx, ReporterCall reporterCall, @Nullable Throwable businessError) {
+            RunnerContext ctx,
+            String entityType,
+            ReporterCall reporterCall,
+            @Nullable Throwable businessError) {
+        checkEntityType(entityType);
         if (ctx instanceof ExecutionReporter) {
             try {
                 reporterCall.report((ExecutionReporter) ctx);

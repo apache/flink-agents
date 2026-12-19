@@ -77,6 +77,12 @@ class TraceLogTargetTest {
                         TraceLogTarget::event,
                         TraceLogTarget::event),
                 category(
+                        "agent_run",
+                        TraceLogTarget::agentRuns,
+                        TraceLogTarget::agentRuns,
+                        TraceLogTarget::agentRun,
+                        TraceLogTarget::agentRun),
+                category(
                         "action",
                         TraceLogTarget::actions,
                         TraceLogTarget::actions,

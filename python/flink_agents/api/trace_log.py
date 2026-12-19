@@ -22,7 +22,7 @@ from enum import Enum
 from typing import Any
 
 from flink_agents.api.api_versions import V1_0_0
-from flink_agents.api.stability import stable
+from flink_agents.api.stability import experimental, stable
 
 
 @stable(since=V1_0_0)
@@ -94,6 +94,22 @@ class TraceLogTarget:
     def events(level: TraceLogLevel | None = None) -> TraceLogTarget:
         """Select all Events."""
         return TraceLogTarget.entity("event", level=level)
+
+    @staticmethod
+    @experimental(since=V1_0_0)
+    def agent_runs(level: TraceLogLevel | None = None) -> TraceLogTarget:
+        """Select all Agent Runs."""
+        return TraceLogTarget.entity("agent_run", level=level)
+
+    @staticmethod
+    @experimental(since=V1_0_0)
+    def agent_run(
+        name: str, level: TraceLogLevel | None = None
+    ) -> TraceLogTarget:
+        """Select Agent Runs by exact name or namespace."""
+        return TraceLogTarget.entity(
+            "agent_run", _required_string(name, "entityName"), level
+        )
 
     @staticmethod
     def actions(level: TraceLogLevel | None = None) -> TraceLogTarget:
@@ -173,7 +189,7 @@ class TraceLogTarget:
 
 _TARGET_FIELDS = {"scope", "level"}
 _SCOPE_FIELDS = {"entityType", "entityName"}
-_CATEGORIES = {"event", "action", "tool", "llm", "parser", "subagent"}
+_CATEGORIES = {"event", "agent_run", "action", "tool", "llm", "parser", "subagent"}
 
 
 def _invalid(message: str) -> ValueError:

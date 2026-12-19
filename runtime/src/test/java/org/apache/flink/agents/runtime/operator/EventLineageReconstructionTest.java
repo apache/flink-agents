@@ -25,6 +25,7 @@ import org.apache.flink.agents.api.agents.AgentExecutionOptions;
 import org.apache.flink.agents.api.configuration.AgentConfigOptions;
 import org.apache.flink.agents.api.configuration.MemoryEventOptions;
 import org.apache.flink.agents.api.logger.LoggerType;
+import org.apache.flink.agents.api.logger.TraceLogTarget;
 import org.apache.flink.agents.api.trace.TraceRecord;
 import org.apache.flink.agents.plan.AgentConfiguration;
 import org.apache.flink.agents.plan.AgentPlan;
@@ -142,6 +143,7 @@ class EventLineageReconstructionTest {
         config.set(AgentConfigOptions.TRACE_LOG_OUTPUT_TYPE, LoggerType.FILE);
         config.set(AgentConfigOptions.TRACE_LOG_OUTPUT_BASE_DIR, logDir.toString());
         config.set(AgentConfigOptions.TRACE_LOG_MAX_STRING_LENGTH, 3);
+        config.set(AgentConfigOptions.TRACE_LOG_TARGETS, List.of(TraceLogTarget.events()));
         config.set(MemoryEventOptions.MEMORY_GENERATE_EVENT, false);
         return config;
     }

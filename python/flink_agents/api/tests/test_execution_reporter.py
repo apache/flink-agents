@@ -27,6 +27,13 @@ from flink_agents.api.trace import (
 )
 
 
+def test_reserved_run_type_is_rejected_before_delivery() -> None:
+    ctx = MagicMock(spec=ExecutionReporter)
+    with pytest.raises(ValueError, match="agent_run"):
+        ExecutionReporters.started(ctx, ExecutionEntityTypes.AGENT_RUN, "fake")
+    ctx.report_execution_started.assert_not_called()
+
+
 def test_reporters_ignore_context_without_execution_reporter() -> None:
     ctx = MagicMock()
 

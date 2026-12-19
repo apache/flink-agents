@@ -46,13 +46,14 @@ public final class TraceTaskLifecycleListener implements TaskLifecycleListener {
         TraceContext context = task.getTraceContext();
         starts.put(context.getExecutionId(), start);
         traceRecordSink.emit(
+                task.getKey(),
                 new TraceRecord(
                         context, start.timestamp, TraceRecord.Statuses.STARTED, null, null, null));
     }
 
     @Override
     public void onActionReused(ActionTask task) {
-        traceRecordSink.emit(TraceRecords.reused(task.getTraceContext()));
+        traceRecordSink.emit(task.getKey(), TraceRecords.reused(task.getTraceContext()));
     }
 
     @Override
@@ -74,6 +75,7 @@ public final class TraceTaskLifecycleListener implements TaskLifecycleListener {
             return;
         }
         traceRecordSink.emit(
+                task.getKey(),
                 new TraceRecord(
                         context,
                         end.timestamp,

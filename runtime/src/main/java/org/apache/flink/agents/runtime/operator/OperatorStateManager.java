@@ -55,6 +55,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.apache.flink.agents.runtime.utils.StateUtil.*;
+import static org.apache.flink.util.Preconditions.checkState;
 
 /**
  * Owns all Flink state used by {@link ActionExecutionOperator} and exposes a narrow API for
@@ -68,6 +69,7 @@ import static org.apache.flink.agents.runtime.utils.StateUtil.*;
  *   <li>Keyed list state of pending {@link Event}s buffered while another input is processing.
  *   <li>Keyed value state holding the per-key message sequence number.
  *   <li>Keyed map states for sensory and short-term memory.
+ *   <li>Keyed map state of run identities, including runs waiting only for a timer.
  *   <li>Keyed map state of timer registrations and their Event payloads.
  *   <li>Operator union-list state of keys currently being processed (used after rescale to recover
  *       in-flight work).
@@ -90,12 +92,15 @@ class OperatorStateManager {
     static final String IN_FLIGHT_ACTION_TASK_STATE_NAME = "inFlightActionTasks";
     static final String PENDING_INPUT_EVENT_STATE_NAME = "pendingInputEvents";
     private static final String TIMER_REGISTRATIONS_STATE_NAME = "timerRegistrations";
+    // Queued inputs use their Event UUID. Only one run can own a key at a time.
+    static final String ACTIVE_RUN = "";
 
     static final String PROCESSING_KEYS_STATE_NAME = "currentProcessingKeys";
 
     private ListState<ActionTask> actionTasksKState;
     private MapState<Long, ActionTask> inFlightActionTasksKState;
     private ListState<Event> pendingInputEventsKState;
+    private MapState<String, RunTraceState> runTraceState;
     private ListState<Object> currentProcessingKeysOpState;
     private ValueState<Long> sequenceNumberKState;
     private MapState<String, MemoryObjectImpl.MemoryItem> sensoryMemState;
@@ -150,6 +155,10 @@ class OperatorStateManager {
                 runtimeContext.getListState(
                         new ListStateDescriptor<>(
                                 PENDING_INPUT_EVENT_STATE_NAME, TypeInformation.of(Event.class)));
+        runTraceState =
+                runtimeContext.getMapState(
+                        new MapStateDescriptor<>(
+                                "agent_run_trace_state", String.class, RunTraceState.class));
 
         // init timer registrations
         timerRegistrations = runtimeContext.getMapState(timerRegistrationsDescriptor());
@@ -321,8 +330,27 @@ class OperatorStateManager {
                 });
     }
 
-    void addPendingInputEvent(Event event) throws Exception {
+    MapState<String, RunTraceState> getRunTraceState() {
+        return runTraceState;
+    }
+
+    RunTraceState restoreRunTraceState() throws Exception {
+        RunTraceState state = runTraceState.get(ACTIVE_RUN);
+        checkState(state != null, "Missing trace state for the active Agent Run");
+        return state;
+    }
+
+    void addPendingInputEvent(Event event, RunTraceState state) throws Exception {
         pendingInputEventsKState.add(event);
+        runTraceState.put(state.rootEventId, state);
+    }
+
+    RunTraceState removePendingRunTraceState(Event event) throws Exception {
+        String id = event.getId().toString();
+        RunTraceState state = runTraceState.get(id);
+        checkState(state != null, "Missing trace state for queued Event %s", id);
+        runTraceState.remove(id);
+        return state;
     }
 
     /**
