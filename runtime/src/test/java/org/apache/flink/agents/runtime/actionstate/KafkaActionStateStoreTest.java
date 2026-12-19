@@ -65,6 +65,7 @@ import static org.apache.flink.agents.runtime.actionstate.ActionStateTestUtils.K
 import static org.apache.flink.agents.runtime.actionstate.ActionStateTestUtils.createKeyEncoder;
 import static org.apache.flink.agents.runtime.actionstate.ActionStateTestUtils.generateKey;
 import static org.apache.flink.agents.runtime.utils.TestEvents.occurrence;
+import static org.apache.kafka.clients.CommonClientConfigs.BOOTSTRAP_SERVERS_CONFIG;
 import static org.apache.kafka.clients.consumer.internals.AutoOffsetResetStrategy.EARLIEST;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -457,6 +458,49 @@ public class KafkaActionStateStoreTest {
         assertThat(consumerProperties)
                 .containsEntry(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "none")
                 .containsEntry(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, false);
+    }
+
+    @Test
+    void testPassesPrefixedKafkaClientPropertiesToClients() {
+        AgentConfiguration config = new AgentConfiguration();
+        config.setStr("properties.security.protocol", "SASL_SSL");
+        config.setStr("properties.sasl.mechanism", "PLAIN");
+        config.setStr("properties.sasl.jaas.config", "login-module");
+        config.setStr("properties.bootstrap.servers", "ignored:9092");
+        KafkaActionStateStore configuredStore =
+                new KafkaActionStateStore(
+                        actionStates,
+                        config,
+                        mockProducer,
+                        mockConsumer,
+                        TEST_TOPIC,
+                        createKeyEncoder(MAX_PARALLELISM));
+
+        for (Properties properties :
+                List.of(
+                        configuredStore.createCommonKafkaConfig(),
+                        configuredStore.createProducerProp(),
+                        configuredStore.createConsumerProp())) {
+            assertThat(properties)
+                    .containsEntry("security.protocol", "SASL_SSL")
+                    .containsEntry("sasl.mechanism", "PLAIN")
+                    .containsEntry("sasl.jaas.config", "login-module")
+                    .containsEntry(BOOTSTRAP_SERVERS_CONFIG, "localhost:9092");
+        }
+        assertThat(configuredStore.createProducerProp()).containsEntry("acks", "all");
+        assertThat(configuredStore.createConsumerProp())
+                .containsEntry(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "none")
+                .containsEntry(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, false);
+    }
+
+    @Test
+    void testRejectsBlankKafkaClientPropertyName() {
+        AgentConfiguration config = new AgentConfiguration();
+        config.setStr("properties.", "value");
+
+        assertThatThrownBy(() -> KafkaClientProperties.from(config))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("must not be blank");
     }
 
     @Test

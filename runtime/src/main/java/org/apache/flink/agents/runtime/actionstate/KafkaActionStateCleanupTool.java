@@ -44,6 +44,8 @@ import static org.apache.flink.agents.api.configuration.AgentConfigOptions.KAFKA
 /** Command-line entry point for planning and applying checkpoint-aligned Kafka cleanup. */
 public final class KafkaActionStateCleanupTool {
 
+    private static final String PROPERTY_OPTION = "property";
+
     private KafkaActionStateCleanupTool() {}
 
     public static void main(String[] args) throws Exception {
@@ -53,7 +55,7 @@ public final class KafkaActionStateCleanupTool {
             return;
         }
         String command = args[0];
-        Map<String, String> options = parseOptions(args);
+        Options options = parseOptions(args);
         if ("plan".equals(command)) {
             createPlan(options);
         } else if ("apply".equals(command)) {
@@ -63,8 +65,9 @@ public final class KafkaActionStateCleanupTool {
         }
     }
 
-    private static void createPlan(Map<String, String> options) throws Exception {
-        requireOnly(options, Set.of("checkpoint", "output", "operator-uid", "operator-uid-hash"));
+    private static void createPlan(Options options) throws Exception {
+        options.requireOnly(Set.of("checkpoint", "output", "operator-uid", "operator-uid-hash"));
+        options.requireNoProperties();
         String checkpoint = required(options, "checkpoint");
         String output = required(options, "output");
         String uid = options.get("operator-uid");
@@ -107,9 +110,8 @@ public final class KafkaActionStateCleanupTool {
                         + Path.of(output).toAbsolutePath());
     }
 
-    private static void applyPlan(Map<String, String> options) throws Exception {
-        requireOnly(
-                options,
+    private static void applyPlan(Options options) throws Exception {
+        options.requireOnly(
                 Set.of("plan", "bootstrap-servers", "control-topic", "replication-factor"));
         Path planPath = Path.of(required(options, "plan"));
         KafkaActionStateCleanupPlan plan =
@@ -120,10 +122,13 @@ public final class KafkaActionStateCleanupTool {
         configuration.set(
                 KAFKA_ACTION_STATE_CLEANUP_CONTROL_TOPIC, required(options, "control-topic"));
         configuration.set(KAFKA_ACTION_STATE_TOPIC, plan.getTopic());
-        if (options.containsKey("replication-factor")) {
+        if (options.contains("replication-factor")) {
             int replicationFactor = Integer.parseInt(options.get("replication-factor"));
             configuration.set(KAFKA_ACTION_STATE_TOPIC_REPLICATION_FACTOR, replicationFactor);
         }
+        options.properties.forEach(
+                (name, value) ->
+                        configuration.setStr(KafkaClientProperties.PREFIX + name, value));
 
         try (KafkaActionStateCleanupCoordinator coordinator =
                 KafkaActionStateCleanupCoordinator.create(configuration)) {
@@ -132,37 +137,76 @@ public final class KafkaActionStateCleanupTool {
         }
     }
 
-    private static Map<String, String> parseOptions(String[] args) {
+    private static Options parseOptions(String[] args) {
         Preconditions.checkArgument(
                 (args.length - 1) % 2 == 0, "Options must be provided as --name value pairs");
-        Map<String, String> options = new LinkedHashMap<>();
+        Options options = new Options();
         for (int index = 1; index < args.length; index += 2) {
             String name = args[index];
             Preconditions.checkArgument(name.startsWith("--"), "Invalid option: %s", name);
-            String previous = options.put(name.substring(2), args[index + 1]);
-            Preconditions.checkArgument(previous == null, "Duplicate option: %s", name);
+            String option = name.substring(2);
+            String value = args[index + 1];
+            if (PROPERTY_OPTION.equals(option)) {
+                int separator = value.indexOf('=');
+                Preconditions.checkArgument(
+                        separator > 0, "Invalid property: %s; expected NAME=VALUE", value);
+                String propertyName = value.substring(0, separator).trim();
+                Preconditions.checkArgument(
+                        !propertyName.isEmpty(),
+                        "Invalid property: %s; expected NAME=VALUE",
+                        value);
+                Preconditions.checkArgument(
+                        options.properties.put(propertyName, value.substring(separator + 1))
+                                == null,
+                        "Duplicate property: %s",
+                        propertyName);
+            } else {
+                Preconditions.checkArgument(
+                        options.values.put(option, value) == null, "Duplicate option: %s", name);
+            }
         }
         return options;
     }
 
-    private static String required(Map<String, String> options, String name) {
+    private static String required(Options options, String name) {
         String value = options.get(name);
         Preconditions.checkArgument(
                 value != null && !value.trim().isEmpty(), "Missing required option --%s", name);
         return value;
     }
 
-    private static void requireOnly(Map<String, String> options, Set<String> allowed) {
-        options.keySet()
-                .forEach(
-                        option ->
-                                Preconditions.checkArgument(
-                                        allowed.contains(option), "Unknown option: --%s", option));
-    }
-
     private static String usage() {
         return "Usage:\n"
                 + "  plan --checkpoint PATH (--operator-uid UID | --operator-uid-hash HASH) --output FILE\n"
-                + "  apply --plan FILE --bootstrap-servers SERVERS --control-topic TOPIC [--replication-factor N]";
+                + "  apply --plan FILE --bootstrap-servers SERVERS --control-topic TOPIC"
+                + " [--replication-factor N] [--property NAME=VALUE]...";
+    }
+
+    private static final class Options {
+        private final Map<String, String> values = new LinkedHashMap<>();
+        private final Map<String, String> properties = new LinkedHashMap<>();
+
+        private String get(String name) {
+            return values.get(name);
+        }
+
+        private boolean contains(String name) {
+            return values.containsKey(name);
+        }
+
+        private void requireOnly(Set<String> allowed) {
+            values.keySet()
+                    .forEach(
+                            option ->
+                                    Preconditions.checkArgument(
+                                            allowed.contains(option),
+                                            "Unknown option: --%s",
+                                            option));
+        }
+
+        private void requireNoProperties() {
+            Preconditions.checkArgument(
+                    properties.isEmpty(), "Unknown option: --%s", PROPERTY_OPTION);
+        }
     }
 }
