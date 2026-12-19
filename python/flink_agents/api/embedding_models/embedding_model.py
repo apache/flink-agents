@@ -20,7 +20,13 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Annotated, Any, ClassVar, Dict, Generic, Sequence, TypeVar, cast
 
-from pydantic import Field, ValidationError, field_validator, model_validator
+from pydantic import (
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 from typing_extensions import override
 
 from flink_agents.api.api_versions import V1_0_0
@@ -251,6 +257,9 @@ class BaseEmbeddingModelSetup(Resource, ABC):
     Each setup must have a model. Concrete implementations may use a default
     when the user does not specify one.
     """
+
+    # Setup errors must not include unrelated provider extras from the input map.
+    model_config = ConfigDict(hide_input_in_errors=True)
 
     connection: str | BaseEmbeddingModelConnection = Field(
         description="The referenced connection."

@@ -302,6 +302,9 @@ to the setup. In Python, list the option keys in `OPTIONS`, expose the
 corresponding setup fields and set `_setup_configuration` to the configuration
 class. Include `model` in the request options, but not `connection` or
 `additional_kwargs`, which the configuration already declares.
+If an existing provider declares its own `additional_kwargs` resource option,
+remove that declaration and inherit it instead. Declaring the same option key
+in both the provider and its base configuration prevents setup creation.
 
 For these setups, entries in `additional_kwargs` override named setup options
 before validation. `getParameters()` / `model_kwargs` returns the flat result.

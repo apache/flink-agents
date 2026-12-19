@@ -132,6 +132,15 @@ def test_null_model_selects_default_only_at_setup() -> None:
         setup.embed("query", model=None)
 
 
+def test_invalid_request_key_does_not_print_other_setup_extras() -> None:
+    with pytest.raises(ValueError, match="input") as raised:
+        _ProviderSetup(
+            connection="c",
+            additional_kwargs={"input": "x", "api_key": "private-value"},
+        )
+    assert "private-value" not in str(raised.value)
+
+
 def test_common_options_parse() -> None:
     config = BaseEmbeddingModelSetupConfiguration.from_arguments({"connection": "conn"})
     assert config.get(BaseEmbeddingModelSetupConfiguration.CONNECTION) == "conn"
