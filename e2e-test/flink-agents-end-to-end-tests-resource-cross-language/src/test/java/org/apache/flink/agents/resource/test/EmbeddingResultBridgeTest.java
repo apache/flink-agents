@@ -151,7 +151,9 @@ public class EmbeddingResultBridgeTest {
             interpreter.set("resource", setup);
             interpreter.set("adapter", new JavaResourceAdapter(null, getClass().getClassLoader()));
             interpreter.exec("bedrock = bridge.wrap_java_setup(resource, adapter)");
+            interpreter.exec("assert bedrock.model == 'amazon.titan-embed-text-v2:0'");
             interpreter.exec("bedrock.embed('query', dimensions=512)");
+            assertThat(dimensions).containsExactly(512);
             interpreter.exec("bedrock.embed(['clear'], dimensions=None)");
             assertThatThrownBy(() -> interpreter.exec("bedrock.embed('bad', dimensions=768)"))
                     .hasMessageContaining("dimensions");

@@ -19,6 +19,7 @@
 package org.apache.flink.agents.integrations.embeddingmodels.bedrock;
 
 import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
 import org.apache.flink.agents.api.annotation.Stable;
 import org.apache.flink.agents.api.configuration.AllowedValues;
 import org.apache.flink.agents.api.configuration.ResourceOption;
@@ -63,6 +64,7 @@ public final class BedrockEmbeddingSetupConfiguration extends BaseEmbeddingModel
     }
 
     @Override
+    @Experimental(since = ApiVersions.V1_0_0)
     protected Map<String, Object> parseParameters(Map<String, Object> arguments) {
         Map<String, Object> overrides = super.parseParameters(arguments);
         checkSupported(overrides);
