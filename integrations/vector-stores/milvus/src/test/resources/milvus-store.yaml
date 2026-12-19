@@ -1,0 +1,29 @@
+name: docs
+type: java
+clazz: milvus
+embedding_model: model
+uri: https://example.com:443/catalog
+host: ignored
+port: 1234
+db_name: ignored
+token: test-token
+enable_precheck: "true"
+collection: articles
+collection_name: secondary
+index: last
+id_field: uid
+content_field: body
+metadata_field: attrs
+vector_field: vec
+dims: "5"
+id_max_length: 64
+content_max_length: 1024
+index_type: ivf_flat
+metric_type: ip
+index_params: {nlist: 16}
+metadata_index_keys: [source]
+metadata_index_cast_types: {rank: double}
+num_shards: "3"
+consistency_level: strong
+load_timeout_ms: "15000"
+max_get_limit: 25

@@ -308,6 +308,7 @@ public final class ResourceName {
                 "org.apache.flink.agents.integrations.vectorstores.s3vectors.S3VectorsVectorStore";
 
         // Milvus
+        @Experimental(since = ApiVersions.V1_0_0)
         public static final String MILVUS_VECTOR_STORE =
                 "org.apache.flink.agents.integrations.vectorstores.milvus.MilvusVectorStore";
 
