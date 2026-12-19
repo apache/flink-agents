@@ -341,7 +341,6 @@ class OpenAIResponsesMultimodalTest {
                 ResourceDescriptor.Builder.newBuilder(
                                 OpenAIResponsesModelConnection.class.getName())
                         .addInitialArgument("api_key", "test-key")
-                        .addInitialArgument("model", "gpt-4o")
                         .build();
         OpenAIResponsesModelConnection connection =
                 new OpenAIResponsesModelConnection(

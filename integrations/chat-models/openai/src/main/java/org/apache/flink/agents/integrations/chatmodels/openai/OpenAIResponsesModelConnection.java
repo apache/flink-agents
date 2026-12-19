@@ -18,10 +18,9 @@
 package org.apache.flink.agents.integrations.chatmodels.openai;
 
 import com.openai.client.OpenAIClient;
-import com.openai.client.okhttp.OpenAIOkHttpClient;
+import com.openai.core.ObjectMappers;
 import com.openai.models.ChatModel;
 import com.openai.models.Reasoning;
-import com.openai.models.ReasoningEffort;
 import com.openai.models.responses.Response;
 import com.openai.models.responses.ResponseCreateParams;
 import com.openai.models.responses.ResponseInputItem;
@@ -85,32 +84,11 @@ public class OpenAIResponsesModelConnection extends BaseChatModelConnection {
             ResourceDescriptor descriptor, ResourceContext resourceContext) {
         super(descriptor, resourceContext);
 
-        String apiKey = descriptor.getArgument("api_key");
-        if (apiKey == null || apiKey.isBlank()) {
-            throw new IllegalArgumentException("api_key should not be null or empty.");
-        }
-
-        OpenAIOkHttpClient.Builder builder = new OpenAIOkHttpClient.Builder().apiKey(apiKey);
-
-        String apiBaseUrl = descriptor.getArgument("api_base_url");
-        if (apiBaseUrl != null && !apiBaseUrl.isBlank()) {
-            builder.baseUrl(apiBaseUrl);
-        }
-
-        this.timeout = OpenAIChatCompletionsUtils.parseTimeout(descriptor);
-        builder.timeout(OpenAIChatCompletionsUtils.toSdkTimeout(this.timeout));
-
-        this.maxRetries = OpenAIChatCompletionsUtils.parseMaxRetries(descriptor);
-        builder.maxRetries(this.maxRetries);
-
-        Map<String, String> defaultHeaders = descriptor.getArgument("default_headers");
-        if (defaultHeaders != null && !defaultHeaders.isEmpty()) {
-            for (Map.Entry<String, String> header : defaultHeaders.entrySet()) {
-                builder.putHeader(header.getKey(), header.getValue());
-            }
-        }
-
-        this.client = builder.build();
+        OpenAIResponsesConnectionConfiguration configuration =
+                new OpenAIResponsesConnectionConfiguration(descriptor.getInitialArguments());
+        this.timeout = configuration.timeout();
+        this.maxRetries = configuration.get(OpenAIResponsesConnectionConfiguration.MAX_RETRIES);
+        this.client = configuration.createClient();
     }
 
     @Override
@@ -119,7 +97,7 @@ public class OpenAIResponsesModelConnection extends BaseChatModelConnection {
             List<org.apache.flink.agents.api.tools.Tool> tools,
             Map<String, Object> modelParams) {
         Map<String, Object> requestParams =
-                modelParams != null ? new HashMap<>(modelParams) : new HashMap<>();
+                modelParams == null ? new HashMap<>() : new HashMap<>(modelParams);
         String modelName =
                 StringValidationUtils.requireNonBlank(requestParams.remove("model"), "model");
         ResponseCreateParams params = buildRequest(messages, tools, requestParams, modelName);
@@ -154,6 +132,7 @@ public class OpenAIResponsesModelConnection extends BaseChatModelConnection {
             Map<String, Object> modelParams,
             String modelName) {
         boolean strictMode = Boolean.TRUE.equals(modelParams.remove("strict"));
+        modelParams.remove("input");
 
         List<ResponseInputItem> inputItems = OpenAIResponsesUtils.convertInputItems(messages);
 
@@ -163,50 +142,48 @@ public class OpenAIResponsesModelConnection extends BaseChatModelConnection {
                         .inputOfResponse(inputItems);
 
         if (tools != null && !tools.isEmpty()) {
+            modelParams.remove("tools");
             builder.tools(OpenAIResponsesUtils.convertTools(tools, strictMode));
+            if (modelParams.containsKey("parallel_tool_calls")) {
+                builder.parallelToolCalls((Boolean) modelParams.remove("parallel_tool_calls"));
+            }
+        } else {
+            modelParams.remove("parallel_tool_calls");
         }
 
-        @SuppressWarnings("unchecked")
-        Map<String, Object> additionalKwargs =
-                (Map<String, Object>) modelParams.remove("additional_kwargs");
-        Object temperature = modelParams.remove("temperature");
-        if (temperature instanceof Number
-                && (additionalKwargs == null || !additionalKwargs.containsKey("temperature"))) {
-            builder.temperature(((Number) temperature).doubleValue());
+        if (modelParams.containsKey("temperature")) {
+            Number temperature = (Number) modelParams.remove("temperature");
+            builder.temperature(temperature == null ? null : temperature.doubleValue());
         }
 
-        Object maxOutputTokens = modelParams.remove("max_output_tokens");
-        if (maxOutputTokens instanceof Number
-                && (additionalKwargs == null
-                        || !additionalKwargs.containsKey("max_output_tokens"))) {
-            builder.maxOutputTokens(((Number) maxOutputTokens).longValue());
+        if (modelParams.containsKey("top_p")) {
+            Number topP = (Number) modelParams.remove("top_p");
+            builder.topP(topP == null ? null : topP.doubleValue());
         }
 
-        Object reasoningEffort = modelParams.remove("reasoning_effort");
-        if (reasoningEffort instanceof String) {
+        if (modelParams.containsKey("max_output_tokens")) {
+            Number limit = (Number) modelParams.remove("max_output_tokens");
+            builder.maxOutputTokens(limit == null ? null : limit.longValue());
+        }
+
+        if (modelParams.containsKey("reasoning")) {
             builder.reasoning(
-                    Reasoning.builder()
-                            .effort(ReasoningEffort.of((String) reasoningEffort))
-                            .build());
+                    ObjectMappers.jsonMapper()
+                            .convertValue(modelParams.remove("reasoning"), Reasoning.class));
         }
 
-        Object store = modelParams.remove("store");
-        if (store instanceof Boolean
-                && (additionalKwargs == null || !additionalKwargs.containsKey("store"))) {
-            builder.store((Boolean) store);
+        if (modelParams.containsKey("store")) {
+            builder.store((Boolean) modelParams.remove("store"));
         }
 
-        Object instructions = modelParams.remove("instructions");
-        if (instructions instanceof String) {
-            builder.instructions((String) instructions);
+        if (modelParams.containsKey("instructions")) {
+            builder.instructions((String) modelParams.remove("instructions"));
         }
 
-        if (additionalKwargs != null) {
-            additionalKwargs.forEach(
-                    (key, value) ->
-                            builder.putAdditionalBodyProperty(
-                                    key, OpenAIResponsesUtils.toJsonValue(value)));
-        }
+        modelParams.forEach(
+                (key, value) ->
+                        builder.putAdditionalBodyProperty(
+                                key, OpenAIResponsesUtils.toJsonValue(value)));
 
         return builder.build();
     }

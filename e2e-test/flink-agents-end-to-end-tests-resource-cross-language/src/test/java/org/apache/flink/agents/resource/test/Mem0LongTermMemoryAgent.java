@@ -40,6 +40,7 @@ import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceName;
 import org.apache.flink.api.java.functions.KeySelector;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -106,7 +107,7 @@ public class Mem0LongTermMemoryAgent extends Agent {
                         ResourceName.ChatModel.OPENAI_COMPLETIONS_CONNECTION)
                 .addInitialArgument("api_key", apiKey)
                 .addInitialArgument("api_base_url", baseUrl)
-                .addInitialArgument("request_timeout", 300)
+                .addInitialArgument("timeout", Duration.ofSeconds(300))
                 .build();
     }
 
@@ -116,8 +117,6 @@ public class Mem0LongTermMemoryAgent extends Agent {
                         ResourceName.ChatModel.OPENAI_COMPLETIONS_SETUP)
                 .addInitialArgument("connection", "openaiConnection")
                 .addInitialArgument("model", CHAT_MODEL)
-                .addInitialArgument("extract_reasoning", true)
-                .addInitialArgument("think", false)
                 .build();
     }
 

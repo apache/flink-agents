@@ -92,15 +92,18 @@ final class OpenAIChatCompletionsUtils {
      * precision. Zero disables timeouts; positive durations are rounded up to avoid becoming zero.
      */
     static Duration parseTimeout(ResourceDescriptor descriptor) {
-        Object raw = descriptor.getArgument("timeout");
         Duration duration =
                 descriptor.getDurationArgument(
                         "timeout", Duration.ofSeconds(DEFAULT_TIMEOUT_SECONDS));
+        return normalizeTimeout(duration);
+    }
+
+    static Duration normalizeTimeout(Duration duration) {
         if (duration.isNegative() || duration.compareTo(Duration.ofMillis(Integer.MAX_VALUE)) > 0) {
             throw new IllegalArgumentException(
                     "timeout must be between Duration.ZERO and "
                             + "Duration.ofMillis(Integer.MAX_VALUE), got: "
-                            + raw);
+                            + duration);
         }
         // Preserve the transport's millisecond precision without turning a positive timeout
         // into zero (which disables timeouts). The range check makes this conversion safe.

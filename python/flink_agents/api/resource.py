@@ -345,8 +345,12 @@ class ResourceName:
         )
 
         # OpenAI
-        OPENAI_COMPLETIONS_CONNECTION = "flink_agents.integrations.chat_models.openai.openai_chat_model.OpenAIChatModelConnection"
-        OPENAI_COMPLETIONS_SETUP = "flink_agents.integrations.chat_models.openai.openai_chat_model.OpenAIChatModelSetup"
+        OPENAI_COMPLETIONS_CONNECTION: Annotated[str, Stable(since=V1_0_0)] = (
+            "flink_agents.integrations.chat_models.openai.openai_chat_model.OpenAIChatModelConnection"
+        )
+        OPENAI_COMPLETIONS_SETUP: Annotated[str, Stable(since=V1_0_0)] = (
+            "flink_agents.integrations.chat_models.openai.openai_chat_model.OpenAIChatModelSetup"
+        )
 
         # DashScope
         DASHSCOPE_CONNECTION: Annotated[str, Stable(since=V1_0_0)] = (
@@ -357,8 +361,12 @@ class ResourceName:
         )
 
         # vLLM (OpenAI-compatible)
-        VLLM_CONNECTION = "flink_agents.integrations.chat_models.vllm.vllm_chat_model.VLLMChatModelConnection"
-        VLLM_SETUP = "flink_agents.integrations.chat_models.vllm.vllm_chat_model.VLLMChatModelSetup"
+        VLLM_CONNECTION: Annotated[str, Stable(since=V1_0_0)] = (
+            "flink_agents.integrations.chat_models.vllm.vllm_chat_model.VLLMChatModelConnection"
+        )
+        VLLM_SETUP: Annotated[str, Stable(since=V1_0_0)] = (
+            "flink_agents.integrations.chat_models.vllm.vllm_chat_model.VLLMChatModelSetup"
+        )
 
         # Watsonx
         WATSONX_CONNECTION: Annotated[str, Stable(since=V1_0_0)] = (
@@ -404,19 +412,31 @@ class ResourceName:
             )
 
             # OpenAI Completions
-            OPENAI_COMPLETIONS_CONNECTION = "org.apache.flink.agents.integrations.chatmodels.openai.OpenAICompletionsConnection"
-            OPENAI_COMPLETIONS_SETUP = "org.apache.flink.agents.integrations.chatmodels.openai.OpenAICompletionsSetup"
+            OPENAI_COMPLETIONS_CONNECTION: Annotated[str, Stable(since=V1_0_0)] = (
+                "org.apache.flink.agents.integrations.chatmodels.openai.OpenAICompletionsConnection"
+            )
+            OPENAI_COMPLETIONS_SETUP: Annotated[str, Stable(since=V1_0_0)] = (
+                "org.apache.flink.agents.integrations.chatmodels.openai.OpenAICompletionsSetup"
+            )
 
-            OPENAI_RESPONSES_CONNECTION = "org.apache.flink.agents.integrations.chatmodels.openai.OpenAIResponsesModelConnection"
-            OPENAI_RESPONSES_SETUP = "org.apache.flink.agents.integrations.chatmodels.openai.OpenAIResponsesModelSetup"
+            OPENAI_RESPONSES_CONNECTION: Annotated[str, Stable(since=V1_0_0)] = (
+                "org.apache.flink.agents.integrations.chatmodels.openai.OpenAIResponsesModelConnection"
+            )
+            OPENAI_RESPONSES_SETUP: Annotated[str, Stable(since=V1_0_0)] = (
+                "org.apache.flink.agents.integrations.chatmodels.openai.OpenAIResponsesModelSetup"
+            )
 
             # Azure OpenAI
             AZURE_OPENAI_CONNECTION = "org.apache.flink.agents.integrations.chatmodels.openai.AzureOpenAIChatModelConnection"
             AZURE_OPENAI_SETUP = "org.apache.flink.agents.integrations.chatmodels.openai.AzureOpenAIChatModelSetup"
 
             # vLLM (OpenAI-compatible)
-            VLLM_CONNECTION = "org.apache.flink.agents.integrations.chatmodels.openai.VLLMChatModelConnection"
-            VLLM_SETUP = "org.apache.flink.agents.integrations.chatmodels.openai.VLLMChatModelSetup"
+            VLLM_CONNECTION: Annotated[str, Stable(since=V1_0_0)] = (
+                "org.apache.flink.agents.integrations.chatmodels.openai.VLLMChatModelConnection"
+            )
+            VLLM_SETUP: Annotated[str, Stable(since=V1_0_0)] = (
+                "org.apache.flink.agents.integrations.chatmodels.openai.VLLMChatModelSetup"
+            )
 
             # IBM watsonx.ai
             WATSONX_CONNECTION: Annotated[str, Stable(since=V1_0_0)] = (

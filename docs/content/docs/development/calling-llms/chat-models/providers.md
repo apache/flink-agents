@@ -1063,12 +1063,13 @@ OpenAI provides cloud-based chat models with state-of-the-art performance for a 
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `api_key` | str | Required | OpenAI API key for authentication |
-| `api_base_url` | str | `"https://api.openai.com/v1"` | Base URL for OpenAI API |
-| `max_retries` | int | `3` | Maximum number of API retry attempts |
-| `timeout` | float | `60.0` | API request timeout in seconds; `0` disables timeouts |
+| `api_key` | str | Required | Pass a non-blank key or set `OPENAI_API_KEY`. The SDK module key is the last fallback. |
+| `api_base_url` | str | `"https://api.openai.com/v1"` | Base URL. When omitted, Python checks `OPENAI_API_BASE_URL` and then the SDK module before using the default. |
+| `max_retries` | int | `3` | Maximum retries after the initial request. Set to `0` to disable retries. |
+| `timeout` | float | `60.0` | Request timeout in seconds, up to `2147483.647`. Set to `0` to disable timeouts. |
 | `default_headers` | dict | None | Default headers for API requests |
 | `reuse_client` | bool | `True` | Whether to reuse the OpenAI client between requests |
+| `http_client` | httpx.Client or httpx2.Client | None | Custom synchronous HTTP transport for direct Python construction |
 
 {{< /tab >}}
 
@@ -1078,8 +1079,8 @@ OpenAI provides cloud-based chat models with state-of-the-art performance for a 
 |-----------|------|---------|-------------|
 | `api_key` | String | Required | OpenAI API key for authentication |
 | `api_base_url` | String | `"https://api.openai.com/v1"` | Base URL for OpenAI API |
-| `max_retries` | int | `3` | Maximum number of API retry attempts; must be non-negative |
-| `timeout` | Duration / String / Number | `Duration.ofSeconds(60)` | API request timeout in [duration format]({{< ref "docs/operations/configuration#duration-values" >}}); `0` disables timeouts. Integers and unitless integer strings are interpreted as milliseconds. |
+| `max_retries` | int | `3` | Maximum retries after the initial request. Set to `0` to disable retries. |
+| `timeout` | Duration / String / Number | `Duration.ofSeconds(60)` | API request timeout in [duration format]({{< ref "docs/operations/configuration#duration-values" >}}). Unitless integers are milliseconds. Positive durations round up to whole milliseconds, up to `2147483647` ms. Set to `0` to disable timeouts. |
 | `default_headers` | Map<String, String> | None | Default headers for API requests |
 
 {{< /tab >}}
@@ -1096,11 +1097,12 @@ OpenAI provides cloud-based chat models with state-of-the-art performance for a 
 |-----------|------|---------|-------------|
 | `model` | str | `"gpt-6-luna"` | Name of the chat model to use |
 | `temperature` | float | None | Sampling temperature (0.0 to 2.0) |
-| `max_completion_tokens` | int | None | Maximum number of tokens to generate |
-| `logprobs` | bool | None | Whether to return log probabilities per token |
-| `top_logprobs` | int | `0` | Number of top token log probabilities to return (0-20) |
-| `strict` | bool | `False` | Enable strict mode for tool calling and schemas |
-| `reasoning_effort` | str | None | Reasoning effort level for reasoning models ("none", "low", "medium", "high"). Unset by default |
+| `max_completion_tokens` | int | None | Maximum generated tokens, including reasoning tokens (`1` to `2147483647`). |
+| `top_p` | float | None | Nucleus sampling probability from 0 to 1. For `gpt-6-luna`, omit this option or set `reasoning_effort` to `"none"` and use a value greater than 0. |
+| `parallel_tool_calls` | bool | None | Allow the model to request multiple tools in one turn. Omitted when no tools are available. |
+| `store` | bool | `False` | Store the completion for later retrieval. |
+| `strict` | bool | `False` | Enable strict schemas for function tools |
+| `reasoning_effort` | str | None | Reasoning effort (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`). Supported values depend on the model. |
 | `additional_kwargs` | dict | `{}` | Additional OpenAI API parameters |
 
 {{< /tab >}}
@@ -1111,11 +1113,12 @@ OpenAI provides cloud-based chat models with state-of-the-art performance for a 
 |-----------|------|---------|-------------|
 | `model` | String | `"gpt-6-luna"` | Name of the chat model to use |
 | `temperature` | double | None | Sampling temperature (0.0 to 2.0) |
-| `max_completion_tokens` | int | None | Maximum number of tokens to generate |
-| `logprobs` | boolean | None | Whether to return log probabilities per token |
-| `top_logprobs` | int | `0` | Number of top token log probabilities to return (0-20) |
-| `strict` | boolean | `false` | Enable strict mode for tool calling and schemas |
-| `reasoning_effort` | String | None | Reasoning effort level for reasoning models ("none", "low", "medium", "high"). Unset by default |
+| `max_completion_tokens` | int | None | Maximum generated tokens, including reasoning tokens (`1` to `2147483647`). |
+| `top_p` | double | None | Nucleus sampling probability from 0 to 1. For `gpt-6-luna`, omit this option or set `reasoning_effort` to `"none"` and use a value greater than 0. |
+| `parallel_tool_calls` | boolean | None | Allow the model to request multiple tools in one turn. Omitted when no tools are available. |
+| `store` | boolean | `false` | Store the completion for later retrieval. |
+| `strict` | boolean | `false` | Enable strict schemas for function tools |
+| `reasoning_effort` | String | None | Reasoning effort (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`). Supported values depend on the model. |
 | `additional_kwargs` | Map<String, Object> | `{}` | Additional OpenAI API parameters |
 
 {{< /tab >}}
@@ -1234,8 +1237,8 @@ differ from the Chat Completions integration above, even when both connect to Op
 |-----------|------|---------|-------------|
 | `api_key` | String | Required | OpenAI API key for authentication |
 | `api_base_url` | String | `"https://api.openai.com/v1"` | Base URL for OpenAI API (useful for proxies) |
-| `max_retries` | int | `3` | Maximum number of API retry attempts; must be non-negative |
-| `timeout` | Duration / String / Number | `Duration.ofSeconds(60)` | API request timeout in [duration format]({{< ref "docs/operations/configuration#duration-values" >}}); `0` disables timeouts. Integers and unitless integer strings are interpreted as milliseconds. |
+| `max_retries` | int | `3` | Maximum retries after the initial request. Set to `0` to disable retries. |
+| `timeout` | Duration / String / Number | `Duration.ofSeconds(60)` | API request timeout in [duration format]({{< ref "docs/operations/configuration#duration-values" >}}). Unitless integers are milliseconds. Positive durations round up to whole milliseconds, up to `2147483647` ms. Set to `0` to disable timeouts. |
 | `default_headers` | Map<String, String> | None | Default headers for API requests |
 
 {{< /tab >}}
@@ -1252,9 +1255,11 @@ differ from the Chat Completions integration above, even when both connect to Op
 |-----------|------|---------|-------------|
 | `model` | String | `"gpt-6-luna"` | Name of the chat model to use |
 | `temperature` | double | None | Sampling temperature (0.0 to 2.0) |
-| `max_output_tokens` | int | None | Upper bound on generated tokens, including visible output and reasoning tokens. Omitted when unset; must be greater than 0 when set |
+| `top_p` | double | None | Nucleus sampling probability from 0 to 1. For `gpt-6-luna`, omit this option or set `reasoning.effort` to `"none"`. |
+| `parallel_tool_calls` | boolean | None | Allow the model to request multiple tools in one turn. Omitted when no tools are available. |
+| `max_output_tokens` | int | None | Maximum generated tokens, including reasoning tokens (`1` to `2147483647`). |
 | `strict` | boolean | `false` | Enable strict mode for tool calling schemas |
-| `reasoning_effort` | String | None | Reasoning effort level for reasoning models ("none", "low", "medium", "high"). Unset by default |
+| `reasoning` | Map<String, Object> | None | Set the reasoning effort and summary, e.g. `{"effort": "medium", "summary": "auto"}`. Supported values depend on the model. A per-call value replaces the entire map. |
 | `store` | boolean | `false` | Whether to store the response for later retrieval |
 | `instructions` | String | None | System-level instructions for the model |
 | `additional_kwargs` | Map<String, Object> | `{}` | Additional Responses API parameters |
@@ -1283,8 +1288,8 @@ public class MyAgent extends Agent {
     public static ResourceDescriptor openaiResponsesChatModel() {
         return ResourceDescriptor.Builder.newBuilder(ResourceName.ChatModel.OPENAI_RESPONSES_SETUP)
                 .addInitialArgument("connection", "openaiResponsesConnection")
-                .addInitialArgument("model", "gpt-4o")
-                .addInitialArgument("temperature", 0.3d)
+                .addInitialArgument("model", "gpt-5")
+                .addInitialArgument("reasoning", Map.of("effort", "medium", "summary", "auto"))
                 .addInitialArgument("max_output_tokens", 2048)
                 .addInitialArgument("store", true)
                 .build();
@@ -1346,8 +1351,11 @@ Model availability and specifications may change. Always check the official Open
 |-----------|------|---------|-------------|
 | `api_base_url` | str | `"http://localhost:8000/v1"` | vLLM server URL |
 | `api_key` | str | `"EMPTY"` | Only needed when the server is started with `--api-key`; the placeholder default works for unauthenticated servers. Unlike the OpenAI connection, the `OPENAI_API_KEY` / `OPENAI_API_BASE_URL` environment variables are not consulted |
-| `timeout` | float | `60.0` | HTTP request timeout in seconds |
+| `timeout` | float | `60.0` | HTTP request timeout in seconds. Set to `0` to disable timeouts. |
 | `max_retries` | int | `3` | Maximum number of API retries |
+| `default_headers` | dict | None | Extra HTTP headers for every request |
+| `reuse_client` | bool | `True` | Reuse the client between requests |
+| `http_client` | httpx.Client or httpx2.Client | None | Custom synchronous HTTP transport for direct Python construction |
 
 {{< /tab >}}
 
@@ -1359,6 +1367,7 @@ Model availability and specifications may change. Always check the official Open
 | `api_key` | String | `"EMPTY"` | Only needed when the server is started with `--api-key`; the placeholder default works for unauthenticated servers |
 | `timeout` | Duration / String / Number | `Duration.ofSeconds(60)` | API request timeout in [duration format]({{< ref "docs/operations/configuration#duration-values" >}}); `0` disables timeouts. Integers and unitless integer strings are interpreted as milliseconds. |
 | `max_retries` | int | `3` | Retry attempts on failure |
+| `default_headers` | Map<String, String> | None | Extra HTTP headers for every request |
 
 {{< /tab >}}
 
@@ -1366,7 +1375,12 @@ Model availability and specifications may change. Always check the official Open
 
 #### VLLMChatModelSetup Parameters
 
-Same as the [OpenAI Completions setup](#openaicompletionssetup-parameters), with one difference: `model` is **required** and has no default — it must match the model name served by the vLLM server (see `vllm serve <model>`, or query `GET /v1/models`).
+vLLM shares the [Chat Completions setup](#openaicompletionssetup-parameters) options with these differences.
+
+- `model` is required. Use a name served by the endpoint (see `GET /v1/models`).
+- `top_p` must be greater than 0 and at most 1.
+- The setup omits `store` and does not accept it as a named parameter.
+- The setup leaves `reasoning_effort` unset unless you specify it, even if a served model name matches an OpenAI model.
 
 #### Usage Example
 

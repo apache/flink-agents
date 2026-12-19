@@ -63,10 +63,7 @@ class OpenAIResponsesModelConnectionTest {
 
     private static OpenAIResponsesModelConnection connection() {
         ResourceDescriptor desc =
-                connectionDescriptor()
-                        .addInitialArgument("api_key", "test-key")
-                        .addInitialArgument("model", "gpt-4o")
-                        .build();
+                connectionDescriptor().addInitialArgument("api_key", "test-key").build();
         return new OpenAIResponsesModelConnection(desc, NOOP);
     }
 
@@ -76,7 +73,6 @@ class OpenAIResponsesModelConnectionTest {
                                 OpenAIResponsesModelConnection.class.getName())
                         .addInitialArgument("api_key", "test-key")
                         .addInitialArgument("api_base_url", apiBaseUrl)
-                        .addInitialArgument("model", "gpt-4o")
                         .build();
         return new OpenAIResponsesModelConnection(desc, NOOP);
     }
