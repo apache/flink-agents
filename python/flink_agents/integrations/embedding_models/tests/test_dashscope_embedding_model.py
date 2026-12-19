@@ -231,12 +231,56 @@ def test_setup_reports_the_overrides_it_sends(
     assert sent == {**expected, "output_type": "dense"}
 
 
+def test_switching_api_checks_inherited_options_and_clears_for_one_call(
+    connection: DashScopeEmbeddingModelConnection, http_calls
+) -> None:
+    requests, responses = http_calls
+    setup = DashScopeEmbeddingModelSetup(
+        connection="dashscope",
+        resource_context=_make_ctx(lambda *_: connection),
+        text_type="query",
+        dimension=512,
+        additional_kwargs={"output_type": "dense"},
+    )
+    setup.open()
+    switch = {"model": "qwen3-vl-embedding", "api_type": "multimodal"}
+    with pytest.raises(ValueError, match="text_type"):
+        setup.embed("query", **switch)
+    with pytest.raises(ValueError, match="enable_fusion"):
+        setup.embed("query", **switch, text_type=None, enable_fusion=True)
+    assert not requests
+
+    for _ in range(2):
+        result = {"embeddings": [{"index": 0, "embedding": [0.1]}]}
+        responses.append(httpx.Response(200, json={"output": result}))
+    setup.embed("query", **switch, text_type=None, dimension="256")
+    setup.embed("query")
+
+    multimodal, text = requests
+    assert multimodal.url.path.endswith("/multimodal-embedding/multimodal-embedding")
+    assert json.loads(multimodal.content)["parameters"] == {
+        "dimension": 256,
+        "enable_fusion": False,
+        "output_type": "dense",
+    }
+    assert text.url.path.endswith("/text-embedding/text-embedding")
+    assert json.loads(text.content)["model"] == "text-embedding-v4"
+    assert json.loads(text.content)["parameters"] == {
+        "dimension": 512,
+        "text_type": "query",
+        "output_type": "dense",
+    }
+
+
 @pytest.mark.parametrize(
     ("options", "error"),
     [
         ({"dimensions": 256}, "dimensions"),
         ({"dimension": 0}, "dimension"),
         ({"text_type": "queries"}, "text_type"),
+        ({"additional_kwargs": None}, "additional_kwargs"),
+        ({"additional_kwargs": {"additional_kwargs": {}}}, "additional_kwargs"),
+        ({"additional_kwargs": {"instruct": 42}}, "instruct"),
         ({"additional_kwargs": {"api_type": "x"}}, "api_type"),
         ({"api_type": "multimodal", "text_type": "query"}, "text_type is not"),
         (
@@ -254,12 +298,17 @@ def test_setup_rejects_invalid_options(options: dict, error: str) -> None:
     ("named", "overrides", "error"),
     [
         ({}, {"dimension": 0}, "dimension"),
+        ({}, {"dimension": "invalid-private-value"}, "dimension"),
+        ({}, {"instruct": 42}, "instruct"),
+        ({}, {"additional_kwargs": None}, "additional_kwargs"),
+        ({}, {"additional_kwargs": {}}, "additional_kwargs"),
+        ({}, {"additional_kwargs": {"dimension": 256}}, "additional_kwargs"),
         ({}, {"text_type": "queries"}, "text_type"),
         ({}, {"api_type": "x"}, "api_type"),
         ({}, {"api_type": None}, "api_type: explicit null"),
         ({}, {"model": None}, "model: explicit null"),
         ({}, {"model": "   "}, "must not be blank"),
-        ({}, {"model": 42}, "model: expected str"),
+        ({}, {"model": 42}, "model: expected a string"),
         ({}, {"api_type": "multimodal", "text_type": "query"}, "text_type is not"),
         ({"text_type": "query"}, {"api_type": "multimodal"}, "text_type is not"),
         ({"api_type": "multimodal"}, {"text_type": "query"}, "text_type is not"),
@@ -279,8 +328,9 @@ def test_setup_rejects_invalid_per_call_overrides(
         **named,
     )
     setup.open()
-    with pytest.raises(ValueError, match=error):
+    with pytest.raises(ValueError, match=error) as raised:
         setup.embed("a river", **overrides)
+    assert "invalid-private-value" not in str(raised.value)
     assert requests == []
 
 
