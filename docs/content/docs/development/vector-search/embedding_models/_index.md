@@ -313,6 +313,10 @@ empty or null map). Only supplied options are converted and validated for that
 call. An omitted option keeps its setup value, an explicit null clears a
 nullable option, and a map replaces the previous value rather than merging
 its entries. Providers decide which additional fields they support.
+Do not use `connection`, `resource_context`, `self`, `content` or `input`
+as request options. The resource and method arguments own those names.
+Use `model_kwargs` rather than `model_dump()` for resolved Python request
+parameters; the setup-only `additional_kwargs` field is excluded from dumps.
 
 Custom setups that build their own request parameters can override the getter:
 

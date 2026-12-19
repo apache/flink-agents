@@ -210,6 +210,7 @@ class BaseEmbeddingModelSetupTest {
                         Map.of("dimensions", 4294967808L),
                         Map.of("model", " "),
                         Map.of("input", "override"),
+                        Map.of("self", "override"),
                         Map.of("connection", "other"),
                         Map.of("additional_kwargs", Map.of()),
                         Map.of("additional_kwargs", Map.of("dimensions", 256)),

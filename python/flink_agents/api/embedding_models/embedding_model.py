@@ -145,7 +145,7 @@ def _check_request_keys(parameters: Mapping[str, Any]) -> None:
         if key == "additional_kwargs":
             msg = "additional_kwargs is only allowed at the top level of setup initialization."
             raise ValueError(msg)
-        if key in {"connection", "resource_context", "content", "input"}:
+        if key in {"connection", "resource_context", "self", "content", "input"}:
             msg = f"Embedding parameters cannot override {key}"
             raise ValueError(msg)
 
@@ -267,6 +267,7 @@ class BaseEmbeddingModelSetup(Resource, ABC):
     model: str = Field(description="Name of the embedding model to use.")
     additional_kwargs: Dict[str, Any] = Field(
         default_factory=dict,
+        exclude=True,
         description=BaseEmbeddingModelSetupConfiguration.ADDITIONAL_KWARGS.get_description(),
     )
 

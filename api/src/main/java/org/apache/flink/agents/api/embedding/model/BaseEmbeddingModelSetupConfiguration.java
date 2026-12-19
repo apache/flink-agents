@@ -143,6 +143,7 @@ public class BaseEmbeddingModelSetupConfiguration extends ResourceConfiguration 
             }
             if (CONNECTION.getKey().equals(key)
                     || "resource_context".equals(key)
+                    || "self".equals(key)
                     || "content".equals(key)
                     || "input".equals(key)) {
                 throw new IllegalArgumentException("Embedding parameters cannot override " + key);

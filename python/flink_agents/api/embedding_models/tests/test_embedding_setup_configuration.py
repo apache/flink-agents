@@ -132,11 +132,12 @@ def test_null_model_selects_default_only_at_setup() -> None:
         setup.embed("query", model=None)
 
 
-def test_invalid_request_key_does_not_print_other_setup_extras() -> None:
-    with pytest.raises(ValueError, match="input") as raised:
+@pytest.mark.parametrize("key", ["input", "content", "self"])
+def test_invalid_request_key_does_not_print_other_setup_extras(key: str) -> None:
+    with pytest.raises(ValueError, match=key) as raised:
         _ProviderSetup(
             connection="c",
-            additional_kwargs={"input": "x", "api_key": "private-value"},
+            additional_kwargs={key: None, "api_key": "private-value"},
         )
     assert "private-value" not in str(raised.value)
 
