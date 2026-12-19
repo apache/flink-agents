@@ -337,7 +337,7 @@ final class BedrockChatUtils {
     }
 
     @SuppressWarnings("unchecked")
-    private static Document toDocument(Object obj) {
+    static Document toDocument(Object obj) {
         if (obj == null) {
             return Document.fromNull();
         }

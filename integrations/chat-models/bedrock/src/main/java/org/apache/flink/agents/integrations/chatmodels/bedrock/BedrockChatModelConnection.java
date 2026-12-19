@@ -29,7 +29,6 @@ import org.apache.flink.agents.api.configuration.ResourceConfiguration;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.tools.Tool;
-import org.apache.flink.agents.api.utils.StringValidationUtils;
 import org.apache.flink.agents.integrations.chatmodels.common.PojoJsonSchemaGenerator;
 import software.amazon.awssdk.core.client.config.ClientOverrideConfiguration;
 import software.amazon.awssdk.core.retry.RetryMode;
@@ -48,6 +47,7 @@ import software.amazon.awssdk.services.bedrockruntime.model.OutputFormatType;
 import software.amazon.awssdk.services.bedrockruntime.model.SystemContentBlock;
 import software.amazon.awssdk.services.bedrockruntime.model.ToolConfiguration;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -230,11 +230,6 @@ public class BedrockChatModelConnection extends BaseChatModelConnection {
      * the request carries. An unrecognized identifier reports {@code false}. The answer shapes only
      * the structured-output query; the request carries a schema it is handed whatever this reports.
      *
-     * <p>A null or blank model reports {@code false} rather than throwing: {@code resolveModel}
-     * rejects one before a request is built, but the structured-output query answers for whatever
-     * it is given. Only the null case needs a guard of its own, because the allowlist is an
-     * immutable Set whose {@code contains(null)} throws; a blank model is merely absent from it.
-     *
      * <p>Reads no instance state, so capability stays answerable independently of how the
      * connection was configured.
      */
@@ -324,25 +319,24 @@ public class BedrockChatModelConnection extends BaseChatModelConnection {
      * <p>Package-private so a test can assert the request body without issuing a live call through
      * the Bedrock runtime client.
      *
-     * <p>Resolving the model is the first step, so an absent model id is rejected before any
-     * request state is built.
-     *
      * @param messages the conversation, SYSTEM messages included; must not be null
      * @param tools the tools to advertise, or {@code null} / empty for none
-     * @param modelParams per-call parameters; {@code model}, {@code temperature} and {@code
-     *     max_tokens} are read. A non-blank model is required.
+     * @param modelParams flat request parameters, including the required model ID. Model-specific
+     *     fields are sent through Converse's additionalModelRequestFields.
      * @param outputSchema the schema the response should conform to, or {@code null} for an
      *     unconstrained response; applied natively for a POJO {@link Class} on any model, and
      *     otherwise left off the request
      * @return the request to send to Converse
-     * @throws IllegalArgumentException if the model or an inference parameter is invalid
      */
     ConverseRequest buildRequest(
             List<ChatMessage> messages,
             List<Tool> tools,
             Map<String, Object> modelParams,
             Object outputSchema) {
-        String modelId = resolveModel(modelParams);
+        String modelId = modelParams == null ? null : (String) modelParams.get(MODEL.getKey());
+        if (modelId == null) {
+            throw new IllegalArgumentException("model is required for Bedrock Converse");
+        }
 
         List<ChatMessage> systemMsgs =
                 messages.stream()
@@ -375,19 +369,41 @@ public class BedrockChatModelConnection extends BaseChatModelConnection {
                             .build());
         }
 
-        Double temperature =
-                ResourceConfiguration.parse(TEMPERATURE, modelParams.get(TEMPERATURE.getKey()));
-        Integer maxTokens =
-                ResourceConfiguration.parse(MAX_TOKENS, modelParams.get(MAX_TOKENS.getKey()));
-        if (temperature != null || maxTokens != null) {
+        Map<String, Object> extras = new HashMap<>(modelParams);
+        extras.remove(MODEL.getKey());
+        Number temperature = (Number) extras.remove(TEMPERATURE.getKey());
+        Object maxTokens = extras.remove(MAX_TOKENS.getKey());
+        Object topP = extras.remove("top_p");
+        Object stops = extras.remove("stop_sequences");
+        if (temperature != null || maxTokens != null || topP != null || stops != null) {
             InferenceConfiguration.Builder inference = InferenceConfiguration.builder();
             if (temperature != null) {
                 inference.temperature(temperature.floatValue());
             }
             if (maxTokens != null) {
-                inference.maxTokens(maxTokens);
+                inference.maxTokens(ResourceConfiguration.parse(MAX_TOKENS, maxTokens));
+            }
+            if (topP != null) {
+                if (!(topP instanceof Number)) {
+                    throw new IllegalArgumentException("top_p: expected a number");
+                }
+                inference.topP(((Number) topP).floatValue());
+            }
+            if (stops != null) {
+                if (!(stops instanceof List)
+                        || ((List<?>) stops)
+                                .stream().anyMatch(value -> !(value instanceof String))) {
+                    throw new IllegalArgumentException(
+                            "stop_sequences: expected a list of strings");
+                }
+                @SuppressWarnings("unchecked")
+                List<String> stopSequences = (List<String>) stops;
+                inference.stopSequences(stopSequences);
             }
             requestBuilder.inferenceConfig(inference.build());
+        }
+        if (!extras.isEmpty()) {
+            requestBuilder.additionalModelRequestFields(BedrockChatUtils.toDocument(extras));
         }
 
         // The feasibility check is shared with the structured-output query rather than restated, so
@@ -444,10 +460,5 @@ public class BedrockChatModelConnection extends BaseChatModelConnection {
     @Override
     public void close() throws Exception {
         this.client.close();
-    }
-
-    private String resolveModel(Map<String, Object> modelParams) {
-        return StringValidationUtils.requireNonBlank(
-                modelParams != null ? modelParams.get(MODEL.getKey()) : null, MODEL.getKey());
     }
 }
