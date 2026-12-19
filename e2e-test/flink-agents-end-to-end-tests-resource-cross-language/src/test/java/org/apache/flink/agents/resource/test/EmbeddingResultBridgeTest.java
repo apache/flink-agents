@@ -29,6 +29,7 @@ import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceName;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.resource.TestResourceContexts;
+import org.apache.flink.agents.integrations.embeddingmodels.bedrock.BedrockEmbeddingModelSetup;
 import org.apache.flink.agents.integrations.embeddingmodels.ollama.OllamaEmbeddingModelSetup;
 import org.apache.flink.agents.plan.resource.python.PythonEmbeddingModelConnection;
 import org.apache.flink.agents.plan.resource.python.PythonEmbeddingModelSetup;
@@ -46,12 +47,14 @@ import pemja.core.object.PyObject;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /** Exercises both embedding bridges without a model server. */
 public class EmbeddingResultBridgeTest {
@@ -120,6 +123,46 @@ public class EmbeddingResultBridgeTest {
                 assertThat(manager.get("vector")).isEqualTo(List.of((double) expected));
             }
         }
+    }
+
+    @Test
+    void bedrockConvertsPythonDimensionsBeforeDispatch() throws Exception {
+        List<Object> dimensions = new ArrayList<>();
+        var connection =
+                new BaseEmbeddingModelConnection(DESCRIPTOR, null) {
+                    @Override
+                    public EmbeddingResult<List<float[]>> embed(
+                            List<? extends DataContentBlock> blocks,
+                            Map<String, Object> parameters) {
+                        dimensions.add(parameters.get("dimensions"));
+                        return new EmbeddingResult<>(List.of(new float[] {1}), null);
+                    }
+                };
+        var setup =
+                new BedrockEmbeddingModelSetup(
+                        new ResourceDescriptor(
+                                ResourceName.EmbeddingModel.BEDROCK_SETUP,
+                                Map.of("connection", "conn", "dimensions", 1024)),
+                        TestResourceContexts.fromGetResource((name, type) -> connection));
+        setup.open();
+        try (var interpreter = new PythonInterpreter(interpreterConfig())) {
+            interpreter.exec(
+                    "from flink_agents.runtime.tests import embedding_result_bridge as bridge");
+            interpreter.set("resource", setup);
+            interpreter.set("adapter", new JavaResourceAdapter(null, getClass().getClassLoader()));
+            interpreter.exec("bedrock = bridge.wrap_java_setup(resource, adapter)");
+            interpreter.exec("bedrock.embed('query', dimensions=512)");
+            interpreter.exec("bedrock.embed(['clear'], dimensions=None)");
+            assertThatThrownBy(() -> interpreter.exec("bedrock.embed('bad', dimensions=768)"))
+                    .hasMessageContaining("dimensions");
+            assertThatThrownBy(
+                            () ->
+                                    interpreter.exec(
+                                            "bedrock.embed('overflow', dimensions=4294967808)"))
+                    .hasMessageContaining("dimensions");
+            interpreter.exec("bedrock.embed('default')");
+        }
+        assertThat(dimensions).containsExactly(512, null, 1024);
     }
 
     @Test
