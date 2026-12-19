@@ -118,19 +118,13 @@ public final class EscalationEvaluator {
             UUID requestId,
             String router,
             String candidate,
-            int escalationsSoFar,
+            String next,
             List<ChatMessage> messages,
             Map<String, Object> promptArgs,
             ChatModelInvoker.ChatAttemptResult result,
             RunnerContext ctx)
             throws Exception {
-        if (!canEscalate(policy, candidate, escalationsSoFar)) {
-            // A fallback candidate outside the tiers or a model the policy does not know; the last
-            // tier, which always accepts on quality; a request out of hops.
-            return Optional.empty();
-        }
         int tierIndex = policy.tierIndex(candidate);
-        String next = policy.nextTier(candidate).orElseThrow();
         ChatResult response = Objects.requireNonNull(result.response, "response");
         // A Python-declared candidate binds its tools on the Python side; the Java setup never
         // opens them, so the tool checks cannot be applied to it.
@@ -188,30 +182,25 @@ public final class EscalationEvaluator {
         return Optional.empty();
     }
 
-    /**
-     * True when a rejected answer from {@code candidate} would move the request up a tier: the
-     * candidate is a tier below the last one and the request still has hops. A fallback candidate
-     * outside the tiers never escalates.
-     */
-    public static boolean canEscalate(Escalation policy, String candidate, int escalationsSoFar) {
-        return policy.tierIndex(candidate) >= 0
-                && policy.nextTier(candidate).isPresent()
-                && escalationsSoFar < policy.getMaxEscalations();
+    /** The first untried higher tier while the request has hops left. */
+    static Optional<String> nextUntriedTier(
+            Escalation policy, String candidate, int escalationsSoFar, Set<String> attempted) {
+        int index = policy.tierIndex(candidate);
+        if (index < 0 || escalationsSoFar >= policy.getMaxEscalations()) {
+            return Optional.empty();
+        }
+        List<String> tiers = policy.getTiers();
+        for (int i = index + 1; i < tiers.size(); i++) {
+            if (!attempted.contains(tiers.get(i))) {
+                return Optional.of(tiers.get(i));
+            }
+        }
+        return Optional.empty();
     }
 
-    /**
-     * The structural rejection of an answer that could not be shaped into the request's output
-     * schema. The schema is applied once {@link #evaluate} has accepted the answer, so this check
-     * runs outside it; the caller reaches it only for a candidate that {@link #canEscalate}.
-     */
+    /** The structural rejection of an answer that could not be shaped into the output schema. */
     public static EscalationDecision outputSchemaRejected(
-            Escalation policy, String candidate, Exception error) {
-        String next =
-                policy.nextTier(candidate)
-                        .orElseThrow(
-                                () ->
-                                        new IllegalStateException(
-                                                "'" + candidate + "' is the last tier"));
+            String candidate, String next, Exception error) {
         return new EscalationDecision(
                 candidate,
                 next,

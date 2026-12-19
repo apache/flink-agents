@@ -23,9 +23,9 @@ from unittest.mock import MagicMock
 from uuid import uuid4
 
 import pytest
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
-from flink_agents.api.agents.react_agent import OutputSchema
+from flink_agents.api.agents.types import OutputSchema
 from flink_agents.api.chat_message import ChatMessage, ToolCallBlock
 from flink_agents.api.chat_models.escalation import (
     Escalation,
@@ -88,9 +88,18 @@ class Raises(QualitySignal):
 
 
 def setup(
-    escalation, *, strategy=None, fallback=False, decision=None, chat_async=False
+    escalation,
+    *,
+    default=None,
+    max_retries=0,
+    strategy=None,
+    fallback=False,
+    decision=None,
+    chat_async=False,
 ):
     builder = ModelRouter.of("small", "big", "last").escalation(escalation)
+    if default is not None:
+        builder.default_model(default)
     if strategy is not None:
         builder.strategy(strategy)
     builder.fallback(enabled=fallback)
@@ -110,7 +119,10 @@ def setup(
         model._get_tools.return_value = [tool]
         model.prepare_request_messages.side_effect = lambda messages, args: messages
     ctx, events, _, memory = _create_mock_runner_context(
-        models["small"], max_retries=0, retry_wait_interval_sec=0, chat_async=chat_async
+        models["small"],
+        max_retries=max_retries,
+        retry_wait_interval_sec=0,
+        chat_async=chat_async,
     )
     for model in models.values():
         model.will_apply_native_structured_output = MagicMock(return_value=False)
@@ -297,6 +309,37 @@ class _Answer(BaseModel):
     value: int
 
 
+class _IncompleteAnswer(BaseModel):
+    # This missing type also names a local variable in the chat action.
+    value: "schema"  # noqa: F821 - deliberately unresolved forward reference
+
+
+def test_incomplete_schema_fails_before_routing():
+    ctx, events, models, _ = setup(
+        Escalation.tiers("small", "big"), default="big", fallback=True, max_retries=1
+    )
+    run(ctx, schema=OutputSchema(output_schema=_IncompleteAnswer))
+    assert isinstance(events[-1], ChatResponseEvent)
+    assert events[-1].status == ChatResponseEvent.FAILED
+    assert "name 'schema' is not defined" in str(events[-1].error)
+    assert events[-1].retry_count == 0
+    assert not routing_events(events)
+    for model in models.values():
+        model.chat.assert_not_called()
+
+
+def test_deferred_schema_can_be_completed_before_routing():
+    class DeferredAnswer(BaseModel):
+        model_config = ConfigDict(defer_build=True)
+        value: int
+
+    ctx, events, models, _ = setup(Escalation.tiers("small", "big"))
+    models["small"].chat.return_value = result('{"value": 3}')
+    run(ctx, schema=OutputSchema(output_schema=DeferredAnswer))
+    assert events[-1].attributes["structured_output"] == DeferredAnswer(value=3)
+    models["big"].chat.assert_not_called()
+
+
 def test_unshapeable_answer_is_a_structural_rejection():
     ctx, events, models, _ = setup(Escalation.tiers("small", "big"))
     models["small"].chat.return_value = result("not json")
@@ -392,6 +435,70 @@ def test_decision_signal_failure_fails_and_a_refusal_accepts():
     assert events[-1].status == ChatResponseEvent.SUCCESS
     assert events[-1].response.text == "answer"
     models["big"].chat.assert_not_called()
+
+
+def test_no_verifier_when_the_only_higher_tier_failed():
+    decision = MagicMock()
+    ctx, events, models, _ = setup(
+        Escalation.tiers("small", "big").when(QualitySignals.decision("judge", 0.5)),
+        default="big",
+        max_retries=1,
+        fallback=True,
+        decision=decision,
+    )
+    models["big"].chat.side_effect = RuntimeError("down")
+    run(ctx)
+    decision.decide.assert_not_called()
+    assert models["big"].chat.call_count == 2
+    assert events[-1].retry_count == 1
+    assert events[-1].response.text == "answer"
+    routing = events[-1].attributes["model_routing"]
+    assert routing["escalations"] == []
+    assert routing["decision_source"] == "fallback"
+
+
+def failed_middle_tier():
+    ctx, events, models, _ = setup(
+        Escalation.tiers("small", "big", "last").max_escalations(1),
+        default="big",
+        fallback=True,
+    )
+    models["big"].chat.side_effect = RuntimeError("down")
+    return ctx, events, models
+
+
+def test_escalation_skips_the_failed_middle_tier():
+    ctx, events, models = failed_middle_tier()
+    models["small"].chat.return_value = result("")
+    run(ctx)
+    models["big"].chat.assert_called_once()
+    assert [e.selected_model for e in routing_events(events)] == ["big", "last"]
+    routing = events[-1].attributes["model_routing"]
+    assert [(h["from"], h["to"]) for h in routing["escalations"]] == [("small", "last")]
+
+
+def test_schema_rejection_skips_the_failed_middle_tier():
+    ctx, events, models = failed_middle_tier()
+    models["small"].chat.return_value = result("not json")
+    models["last"].chat.return_value = result('{"value": 3}')
+    run(ctx, schema=OutputSchema(output_schema=_Answer))
+    models["big"].chat.assert_called_once()
+    assert events[-1].attributes["structured_output"] == _Answer(value=3)
+    assert events[-1].attributes["model_routing"]["escalations"][0]["to"] == "last"
+
+
+def test_tool_continuation_skips_the_failed_middle_tier():
+    ctx, events, models = failed_middle_tier()
+    models["small"].chat.side_effect = [result([call(q="x")]), result("")]
+    run(ctx)
+    asyncio.run(
+        process_chat_request_or_tool_response(
+            ToolResponseEvent(events[-1].id, {"c": ToolResponse.text("found")}), ctx
+        )
+    )
+    models["big"].chat.assert_called_once()
+    assert models["small"].chat.call_count == 2
+    assert events[-1].attributes["model_routing"]["escalations"][0]["to"] == "last"
 
 
 def test_fallback_skips_a_rejected_tier_and_records_both():

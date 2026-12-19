@@ -844,6 +844,46 @@ class ChatModelActionEscalationTest {
                                         event.getDecisionSource()));
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void invalidSchemaAfterFallbackStopsBeforeAnotherCandidate(boolean unsupported)
+            throws Exception {
+        ModelRouter router =
+                new ModelRouter(
+                        of("small", "big", "spare")
+                                .defaultModel("big")
+                                .escalation(Escalation.tiers("small", "big"))
+                                .fallback(true)
+                                .build(),
+                        null);
+        FakeChatModel small = new FakeChatModel(ChatFixtures.response("{\"answer\":\"42\"}"));
+        FakeRunnerContext ctx =
+                new FakeRunnerContext(router)
+                        .withRetryBudget(1, 0)
+                        .register(
+                                "big",
+                                new FakeChatModel(
+                                        new RuntimeException("down"), new RuntimeException("down")))
+                        .register("small", small)
+                        .register(
+                                "spare",
+                                new ToolingChatModel(ChatFixtures.response("", LOOKUP_CALL)));
+
+        ChatModelAction.processChatRequestOrToolResponse(
+                new ChatRequestEvent("router", List.of(ChatMessage.user("hello")))
+                        .withPromptArgs(Map.of())
+                        .withOutputSchema(unsupported ? "not a schema" : Runnable.class),
+                ctx);
+
+        assertThat(small.callCount).isOne();
+        assertThat(ctx.resolvedChatModels).containsExactly("big", "small");
+        assertThat(ctx.toolRequestEvent()).isNull();
+        assertThat(ctx.chatResponse().isFailed()).isTrue();
+        assertThat(ctx.chatResponse().getError())
+                .contains(unsupported ? "Unsupported output schema" : "InvalidDefinitionException");
+        assertThat(ctx.chatResponse().getRetryCount()).isOne();
+    }
+
     /** A schema whose setter raises a cancellation while the answer is parsed. */
     public static final class CancellingTarget {
         public void setValue(String value) {
@@ -1143,6 +1183,104 @@ class ChatModelActionEscalationTest {
         assertThat(dm2.callCount).isEqualTo(2);
         assertThat((List<Map<String, Object>>) routing(ctx2.chatResponse()).get("escalations"))
                 .hasSize(2);
+    }
+
+    @Test
+    void fallbackKeepsTheAnswerWhenTheOnlyHigherTierAlreadyFailed() throws Exception {
+        FakeDecisionModel dm = new FakeDecisionModel(verdict(0.1));
+        ModelRouter router =
+                new ModelRouter(
+                        of("small", "big")
+                                .defaultModel("big")
+                                .escalation(
+                                        Escalation.tiers("small", "big")
+                                                .when(QualitySignals.decision("dm", 0.7)))
+                                .fallback(true)
+                                .build(),
+                        null);
+        FakeChatModel big =
+                new FakeChatModel(new RuntimeException("down"), new RuntimeException("still down"));
+        FakeRunnerContext ctx =
+                new FakeRunnerContext(router)
+                        .withRetryBudget(1, 0)
+                        .registerDecision("dm", dm)
+                        .register("big", big)
+                        .register("small", new FakeChatModel(ChatFixtures.response("answer")));
+        send(ctx, "hello");
+
+        ChatResponseEvent response = ctx.chatResponse();
+        assertThat(ctx.resolvedChatModels).containsExactly("big", "small");
+        assertThat(response.getResponse().getText()).isEqualTo("answer");
+        assertThat(big.callCount).isEqualTo(2);
+        assertThat(response.getRetryCount()).isEqualTo(1);
+        assertThat(dm.callCount).isZero();
+        assertThat(hops(response)).isEmpty();
+        assertThat(routing(response)).containsEntry("decision_source", "fallback");
+    }
+
+    private static FakeRunnerContext failedMiddleTier(FakeChatModel small) throws Exception {
+        ModelRouter router =
+                new ModelRouter(
+                        of("small", "medium", "big")
+                                .defaultModel("medium")
+                                .escalation(
+                                        Escalation.tiers("small", "medium", "big")
+                                                .when(QualitySignals.custom(WeakAnswerSignal.class))
+                                                .maxEscalations(1))
+                                .fallback(true)
+                                .build(),
+                        null);
+        return new FakeRunnerContext(router)
+                .withRetryBudget(0, 0)
+                .register("medium", new FakeChatModel(new RuntimeException("down")))
+                .register("small", small)
+                .register("big", new FakeChatModel(ChatFixtures.response("{\"answer\":\"42\"}")));
+    }
+
+    @Test
+    void escalationSkipsTheFailedMiddleTier() throws Exception {
+        FakeRunnerContext ctx = failedMiddleTier(new FakeChatModel(ChatFixtures.response("weak")));
+        send(ctx, "hello");
+        assertThat(ctx.resolvedChatModels).containsExactly("medium", "small", "big");
+        assertThat(hops(ctx.chatResponse()))
+                .singleElement()
+                .satisfies(
+                        hop ->
+                                assertThat(hop)
+                                        .containsEntry("from", "small")
+                                        .containsEntry("to", "big"));
+        assertThat(routingEvents(ctx))
+                .extracting(ModelRoutingEvent::getSelectedModel)
+                .containsExactly("medium", "big");
+    }
+
+    @Test
+    void schemaRejectionSkipsTheFailedMiddleTier() throws Exception {
+        FakeRunnerContext ctx =
+                failedMiddleTier(new FakeChatModel(ChatFixtures.response("not json")));
+        sendWithSchema(ctx, "hello");
+        assertThat(ctx.resolvedChatModels).containsExactly("medium", "small", "big");
+        assertThat(ctx.chatResponse().getStructuredOutput()).isEqualTo(Map.of("answer", "42"));
+        assertThat(hops(ctx.chatResponse()).get(0)).containsEntry("to", "big");
+    }
+
+    @Test
+    void toolContinuationSkipsTheFailedMiddleTier() throws Exception {
+        FakeRunnerContext ctx =
+                failedMiddleTier(
+                        new ToolingChatModel(
+                                ChatFixtures.response("", LOOKUP_CALL),
+                                ChatFixtures.response("weak")));
+        send(ctx, "hello");
+        ChatModelAction.processChatRequestOrToolResponse(
+                new ToolResponseEvent(
+                        ctx.toolRequestEvent().getId(),
+                        Map.of("call-1", ToolResponse.text("42")),
+                        Map.of("call-1", true),
+                        Map.of()),
+                ctx);
+        assertThat(ctx.resolvedChatModels).containsExactly("medium", "small", "small", "big");
+        assertThat(hops(ctx.chatResponse()).get(0)).containsEntry("to", "big");
     }
 
     @Test

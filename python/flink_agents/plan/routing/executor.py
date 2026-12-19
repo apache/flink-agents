@@ -73,10 +73,10 @@ class ExecutionResult(Generic[T]):
     routing_metadata: dict[str, Any] | None
 
 
-# judge(candidate, attempt, escalations_so_far) -> (decision or None, attempt,
+# judge(candidate, attempt, next_tier) -> (decision or None, attempt,
 # tokens of a discarded finalizing call). Raises SignalFailure when a signal cannot
 # judge the round.
-Judge = Callable[[str, T, int], Awaitable[tuple["EscalationDecision | None", T, int]]]
+Judge = Callable[[str, T, str], Awaitable[tuple["EscalationDecision | None", T, int]]]
 
 
 async def execute(
@@ -95,7 +95,7 @@ async def execute(
     still be rejected, where the caller leaves the output schema to ``judge``.
     For a tiered route, ``judge`` decides whether the answer escalates: a rejected
     answer is discarded before any of its tool calls runs, and the request moves to
-    the next tier, where it then stays. A fallback answer and every hop are
+    the next untried higher tier. A fallback answer and every hop are
     announced with a ``ModelRoutingEvent``. The round's block is returned, not
     stored: the caller saves it for a tool loop or attaches it to the response.
     """
@@ -104,9 +104,14 @@ async def execute(
     tried: list[str] = []
     failed: list[str] = []
     errors: list[Exception] = []
-    # Candidates whose answer a quality signal rejected this round: fallback skips
-    # them, since they already answered the request.
-    rejected: set[str] = set()
+    saved = (
+        routing_metadata.peek(ctx.sensory_memory, initial_request_id)
+        if not selection.is_router and policy is not None
+        else None
+    )
+    attempted = routing_metadata.attempted_models(saved)
+    # A tool round resumes on the accepted model, even though it answered before.
+    attempted.discard(selection.selected_model)
     history: list[dict[str, Any]] = []
     escalated_tokens = 0
     via_fallback = False
@@ -114,15 +119,22 @@ async def execute(
     pending = deque(selection.attempt_order())
     while pending:
         candidate = pending.popleft()
-        if candidate in rejected:
+        if candidate in attempted:
             continue
+        attempted.add(candidate)
         tried.append(candidate)
-        gated = policy is not None and escalation_evaluator.can_escalate(
-            policy, candidate, escalations
+        next_tier = (
+            escalation_evaluator.next_untried_tier(
+                policy, candidate, escalations, attempted
+            )
+            if policy is not None
+            else None
         )
         try:
             result = await attempt(
-                candidate, selection.durable_chat_call_id(candidate), gated=gated
+                candidate,
+                selection.durable_chat_call_id(candidate),
+                gated=next_tier is not None,
             )
         except CandidateAttemptFailed as failure:
             failed.append(candidate)
@@ -130,16 +142,15 @@ async def execute(
             via_fallback = True
             fallback_attempted = True
             continue
-        if policy is not None:
+        if next_tier is not None and judge is not None:
             try:
                 decision, result, schema_discarded = await judge(
-                    candidate, result, escalations
+                    candidate, result, next_tier
                 )
             except escalation_evaluator.SignalFailure as error:
                 # A signal that cannot judge the round fails the logical request.
                 raise ModelRoutingExecutionException([candidate], [error]) from error
             if decision is not None:
-                rejected.add(candidate)
                 escalations += 1
                 discarded = schema_discarded + (
                     discarded_tokens(result) if discarded_tokens is not None else 0
@@ -202,12 +213,10 @@ async def execute(
                 escalation_history=history,
                 escalated_tokens=escalated_tokens,
             )
-        elif policy is not None:
-            saved = routing_metadata.peek(ctx.sensory_memory, initial_request_id)
-            if saved is not None:
-                block = routing_metadata.merge_escalations(
-                    saved, candidate, history, escalated_tokens
-                )
+        elif saved is not None:
+            block = routing_metadata.merge_escalations(
+                saved, candidate, history, escalated_tokens
+            )
         return ExecutionResult(initial_request_id, candidate, result, block)
     if not errors:
         errors.append(

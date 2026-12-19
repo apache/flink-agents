@@ -31,7 +31,7 @@ from pyflink.common import Row
 from pyflink.common.typeinfo import RowTypeInfo
 
 from flink_agents.api.agents.agent import STRUCTURED_OUTPUT
-from flink_agents.api.agents.react_agent import OutputSchema
+from flink_agents.api.agents.types import OutputSchema, native_output_model
 from flink_agents.api.chat_message import ChatMessage, ToolCallBlock
 from flink_agents.api.chat_result import ChatResult
 from flink_agents.api.core_options import (
@@ -985,6 +985,18 @@ async def chat(
     reason = budget_utils.try_start_turn(ctx, initial_request_id)
     if _handle_hard_limit_exceeded(initial_request_id, reason, ctx, user_context):
         return
+    # Resolve forward references before a provider can turn a schema definition
+    # error into a retryable call failure. Complete models are left unchanged.
+    schema = native_output_model(output_schema)
+    if schema is not None:
+        try:
+            # The action's local variables are not schema types.
+            schema.model_rebuild(_parent_namespace_depth=0)
+        except (CancelledError, InterruptedError):
+            raise
+        except Exception as error:
+            _send_failure(initial_request_id, error, ctx, user_context)
+            return
     try:
         selection = await resolve(initial_request_id, model, messages, prompt_args, ctx)
     except RoutingFailure as failure:
@@ -1047,9 +1059,9 @@ async def _chat_resolved(
         return result
 
     async def judge(
-        candidate: str, result: _ChatAttemptResult, escalations: int
+        candidate: str, result: _ChatAttemptResult, next_tier: str
     ) -> tuple[EscalationDecision | None, _ChatAttemptResult, int]:
-        # Quality gate: on a tier below the last one, an answer that fails a
+        # Quality gate: when an upgrade is available, an answer that fails a
         # structural check or a declared signal is discarded before any of its
         # tool calls runs.
         policy = selection.escalation
@@ -1063,17 +1075,15 @@ async def _chat_resolved(
             initial_request_id,
             selection.requested_model,
             candidate,
-            escalations,
+            next_tier,
             sent,
             prompt_args,
             result.response,
             result.chat_model,
             ctx,
         )
-        gated = escalation_evaluator.can_escalate(policy, candidate, escalations)
         if (
             decision is None
-            and gated
             and output_schema is not None
             and not result.response.tool_calls
         ):
@@ -1092,7 +1102,7 @@ async def _chat_resolved(
                 # discards a finalizing call that answered before it.
                 return (
                     escalation_evaluator.output_schema_rejected(
-                        policy, candidate, rejected.cause
+                        candidate, next_tier, rejected.cause
                     ),
                     result,
                     _discarded_tokens(rejected.finalized),

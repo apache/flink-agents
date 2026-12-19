@@ -303,13 +303,7 @@ mcp_servers:
     endpoint: http://127.0.0.1:8000/mcp
 ```
 
-`model_routers` carries the same arguments as a programmatic `ModelRouter`
-descriptor: `candidates`, `candidate_descriptions`, `strategy_type`,
-`strategy_args`, `strategy_executor_class`, `default_model`, and `fallback`.
-Java YAML sets `type: java`. Python YAML omits `type` and uses the Python
-implementation. The plan checks the declaration when it is built. See
-[Model Routing]({{< ref "docs/development/calling-llms/model_routing#yaml" >}})
-for both languages and for which strategies each runtime accepts.
+Under `model_routers`, declare `candidates` and configure a routing strategy, `escalation_tiers`, or both. Java YAML sets `type: java`. Python YAML omits `type` and uses the Python implementation. See [Model Routing]({{< ref "docs/development/calling-llms/model_routing#yaml" >}}) for the full list of fields and supported strategies.
 
 **Sub-agents** are registered under `subagents` as `AGENT` Resources. Internal
 sub-agents reference another Agent in the same file or already loaded into the same

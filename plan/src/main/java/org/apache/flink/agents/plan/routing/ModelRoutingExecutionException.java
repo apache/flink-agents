@@ -20,14 +20,14 @@ package org.apache.flink.agents.plan.routing;
 
 /**
  * A routed round produced no accepted answer: every reachable candidate failed, a quality signal
- * could not judge the round, or every tier answered and was rejected. {@link #error} is what the
- * request fails with.
+ * could not judge the round, the output schema is invalid, or every tier answered and was rejected.
+ * {@link #error} is what the request fails with.
  */
 public final class ModelRoutingExecutionException extends Exception {
 
     public final Exception error;
 
-    ModelRoutingExecutionException(Exception error) {
+    public ModelRoutingExecutionException(Exception error) {
         super(error.getMessage(), error);
         this.error = error;
     }
