@@ -28,6 +28,7 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -35,6 +36,8 @@ import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 /** Tests for {@link OllamaEmbeddingModelSetup}. */
 class OllamaEmbeddingModelSetupTest {
@@ -153,20 +156,39 @@ class OllamaEmbeddingModelSetupTest {
                 Arguments.of(
                         Map.of("model", " "), "Embedding model setup model must not be blank."),
                 Arguments.of(Map.of("truncate", "yes"), "truncate"),
+                Arguments.of(Collections.singletonMap("truncate", null), "truncate"),
                 Arguments.of(
                         Map.of("keep_alive", true),
-                        "keep_alive: expected a duration string or number of seconds"));
+                        "keep_alive: expected a duration string or number of seconds"),
+                Arguments.of(Map.of("keep_alive", Double.POSITIVE_INFINITY), "keep_alive"),
+                Arguments.of(Map.of("input", "replacement"), "input"),
+                Arguments.of(
+                        Collections.singletonMap("additional_kwargs", null), "additional_kwargs"),
+                Arguments.of(Map.of("additional_kwargs", Map.of()), "additional_kwargs"),
+                Arguments.of(
+                        Map.of("additional_kwargs", Map.of("num_ctx", 2048)), "additional_kwargs"));
     }
 
     @ParameterizedTest
     @MethodSource("invalidOverrides")
-    @DisplayName("overrides in additional_kwargs are validated like the named parameters")
-    void testInvalidAdditionalKwargsOverridesRejected(Map<String, Object> extras, String message) {
+    @DisplayName("invalid setup extras and flat overrides fail before dispatch")
+    void testInvalidOverridesRejected(Map<String, Object> extras, String message) throws Exception {
         ResourceDescriptor desc =
                 descriptorBuilder().addInitialArgument("additional_kwargs", extras).build();
         assertThatThrownBy(() -> new OllamaEmbeddingModelSetup(desc, NOOP))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining(message);
+
+        OllamaEmbeddingModelConnection connection = mock(OllamaEmbeddingModelConnection.class);
+        OllamaEmbeddingModelSetup setup =
+                new OllamaEmbeddingModelSetup(
+                        descriptorBuilder().build(),
+                        TestResourceContexts.fromGetResource((a, b) -> connection));
+        setup.open();
+        assertThatThrownBy(() -> setup.embed(List.of(), extras))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining(message);
+        verifyNoInteractions(connection);
     }
 
     static Stream<Arguments> invalidSetupArguments() {
@@ -189,10 +211,7 @@ class OllamaEmbeddingModelSetupTest {
                         Double.NaN,
                         "keep_alive: expected a duration string or number of seconds"),
                 Arguments.of("additional_kwargs", List.of(1), "additional_kwargs: expected"),
-                Arguments.of(
-                        "additional_kwargs",
-                        null,
-                        "additional_kwargs: explicit null is not allowed"),
+                Arguments.of("additional_kwargs", null, "additional_kwargs: expected a map"),
                 Arguments.of(
                         "additional_kwargs",
                         nonStringKey,

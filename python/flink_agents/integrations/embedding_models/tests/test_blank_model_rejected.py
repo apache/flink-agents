@@ -117,10 +117,18 @@ def test_ollama_setup_model_reaches_client(model_options: dict) -> None:
 
 
 @pytest.mark.parametrize(
-    "model_options",
-    [{}, {"model": None}, {"model": ""}, {"model": "   "}, {"model": 42}],
+    ("model_options", "setup_error"),
+    [
+        ({}, None),
+        ({"model": None}, "model: explicit null is not allowed"),
+        ({"model": ""}, "model must not be blank"),
+        ({"model": "   "}, "model must not be blank"),
+        ({"model": 42}, "model: expected a string"),
+    ],
 )
-def test_ollama_requires_valid_model_before_client_access(model_options: dict) -> None:
+def test_ollama_requires_valid_model_before_client_access(
+    model_options: dict, setup_error: str | None
+) -> None:
     """Both direct requests and invalid overrides fail before creating a client."""
     connection = OllamaEmbeddingModelConnection(host="http://localhost:11434")
     context = MagicMock(spec=ResourceContext)
@@ -132,7 +140,7 @@ def test_ollama_requires_valid_model_before_client_access(model_options: dict) -
     ) as client:
         with pytest.raises(ValueError, match="non-blank 'model'"):
             connection.embed("first", **model_options)
-        if model_options:
-            with pytest.raises(ValueError, match="non-blank 'model'"):
+        if setup_error:
+            with pytest.raises(ValueError, match=setup_error):
                 setup.embed("first", **model_options)
         client.assert_not_called()

@@ -299,6 +299,65 @@ def test_per_call_parameters_override_setup(client: MagicMock) -> None:
     )
 
 
+def test_flat_overrides_are_converted_and_isolated_per_call(client: MagicMock) -> None:
+    setup = _setup_over(OllamaEmbeddingModelConnection(host=HOST), keep_alive="5m")
+    setup.embed("first", truncate="false", num_ctx=2048)
+    setup.embed("second", keep_alive=None)
+    setup.embed("third")
+
+    requests = [call.kwargs for call in client.embed.call_args_list]
+    assert [request["truncate"] for request in requests] == [False, True, True]
+    assert [request["keep_alive"] for request in requests] == ["5m", None, "5m"]
+    assert [request["options"] for request in requests] == [{"num_ctx": 2048}, {}, {}]
+
+
+def test_direct_connection_allows_null_truncate_but_not_strings(
+    client: MagicMock,
+) -> None:
+    connection = OllamaEmbeddingModelConnection(host=HOST)
+    connection.embed("first", model="m", truncate=None, num_ctx=2048)
+    with pytest.raises(ValueError, match="truncate"):
+        connection.embed("second", model="m", truncate="false")
+    client.embed.assert_called_once_with(
+        model="m",
+        input="first",
+        truncate=None,
+        keep_alive=None,
+        options={"num_ctx": 2048},
+    )
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("truncate", None),
+        ("keep_alive", float("inf")),
+        ("input", "replacement"),
+        ("additional_kwargs", None),
+        ("additional_kwargs", {}),
+        ("additional_kwargs", {"num_ctx": 2048}),
+    ],
+)
+def test_invalid_setup_extras_and_flat_overrides_fail_before_dispatch(
+    key: str, value: Any
+) -> None:
+    overrides = {key: value, "num_ctx": 2048}
+    with pytest.raises(ValueError, match=key) as setup_error:
+        _provide(
+            ResourceName.EmbeddingModel.OLLAMA_SETUP,
+            connection="conn",
+            additional_kwargs=overrides,
+        )
+    assert "num_ctx" not in str(setup_error.value)
+
+    connection = MagicMock(spec=OllamaEmbeddingModelConnection)
+    setup = _setup_over(connection)
+    with pytest.raises(ValueError, match=key) as call_error:
+        setup.embed([], **overrides)
+    assert "num_ctx" not in str(call_error.value)
+    connection.embed.assert_not_called()
+
+
 @pytest.mark.parametrize(
     ("key", "value"),
     [
@@ -314,6 +373,8 @@ def test_wrong_typed_call_parameters_fail_before_client(
     setup = _setup_over(connection)
     with pytest.raises(ValueError, match=f"^{key}:"):
         setup.embed("text", **{key: value})
+    with pytest.raises(ValueError, match=f"^{key}:"):
+        connection.embed("text", model="m", **{key: value})
     client.embed.assert_not_called()
 
 
@@ -332,13 +393,15 @@ def test_keep_alive_reaches_client_unchanged(
     assert client.embed.call_args.kwargs["keep_alive"] == keep_alive
 
 
-def test_additional_kwargs_override_named_parameters(client: MagicMock) -> None:
+def test_additional_kwargs_override_controls_before_validation(
+    client: MagicMock,
+) -> None:
     connection = OllamaEmbeddingModelConnection(host=HOST)
     setup = _setup_over(
         connection,
-        model="named",
-        truncate=True,
-        keep_alive="5m",
+        model=" ",
+        truncate="invalid",
+        keep_alive=float("inf"),
         additional_kwargs={
             "model": "extra",
             "truncate": False,
