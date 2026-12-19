@@ -49,7 +49,7 @@ from flink_agents.api.chat_models.chat_model import (
     NativeStructuredOutputSupport,
 )
 from flink_agents.api.chat_result import ChatResult, TokenUsage
-from flink_agents.api.configuration import NumericRange
+from flink_agents.api.configuration import NonBlank, NumericRange
 from flink_agents.api.resource import ResourceName
 from flink_agents.api.resource_configuration import ResourceConfiguration
 from flink_agents.api.resource_option import ResourceOption
@@ -306,9 +306,7 @@ class OllamaChatModelConnection(BaseChatModelConnection):
         model_name = kwargs.pop("model")
         extract_reasoning = kwargs.pop("extract_reasoning", False)
         request_kwargs = {
-            key: value
-            for key in ("think", "keep_alive")
-            if (value := kwargs.pop(key, None)) is not None
+            key: kwargs.pop(key) for key in ("think", "keep_alive") if key in kwargs
         }
 
         # Native structured output applies only for a BaseModel schema; any other schema
@@ -457,6 +455,7 @@ class OllamaSetupConfiguration(BaseChatModelSetupConfiguration):
         "model",
         str,
         required=True,
+        constraint=NonBlank(),
         description="Name of the Ollama model to use.",
     )
     TEMPERATURE: ClassVar[ResourceOption[float]] = ResourceOption(
@@ -490,7 +489,7 @@ class OllamaSetupConfiguration(BaseChatModelSetupConfiguration):
         )
     )
 
-    _MODEL_KEYS = (
+    OPTIONS = (
         "model",
         "temperature",
         "num_ctx",
@@ -500,17 +499,19 @@ class OllamaSetupConfiguration(BaseChatModelSetupConfiguration):
     )
 
     def __init__(self, arguments: Mapping[str, Any]) -> None:
-        """Validate the effective parameters after applying Ollama overrides."""
-        merged = self._merge_model_parameters(arguments)
-        model = merged.get("model")
-        if model is not None and not isinstance(model, str):
-            msg = "model: expected a string"
-            raise ValueError(msg)
-        super().__init__(merged)
-        if not self.get(self.MODEL).strip():
-            msg = "Chat model setup model must not be blank."
-            raise ValueError(msg)
-        think = self.get(self.THINK)
+        """Validate Ollama-specific options after parsing the setup."""
+        super().__init__(arguments)
+        self._validate_options(self.get(self.THINK), self.get(self.KEEP_ALIVE))
+
+    @classmethod
+    def parse_parameters(cls, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        """Validate per-call overrides, including think and keep_alive."""
+        overrides = super().parse_parameters(arguments)
+        cls._validate_options(overrides.get("think"), overrides.get("keep_alive"))
+        return overrides
+
+    @staticmethod
+    def _validate_options(think: Any, keep_alive: Any) -> None:
         if (
             think is not None
             and not isinstance(think, bool)
@@ -518,7 +519,6 @@ class OllamaSetupConfiguration(BaseChatModelSetupConfiguration):
         ):
             msg = "think: expected a boolean or low, medium, high"
             raise ValueError(msg)
-        keep_alive = self.get(self.KEEP_ALIVE)
         if keep_alive is not None and (
             isinstance(keep_alive, bool)
             or not isinstance(keep_alive, float | int | str)
@@ -526,22 +526,6 @@ class OllamaSetupConfiguration(BaseChatModelSetupConfiguration):
         ):
             msg = "keep_alive: expected a duration string or number of seconds"
             raise ValueError(msg)
-        if any(not isinstance(key, str) for key in self.get(self.ADDITIONAL_KWARGS)):
-            msg = "additional_kwargs: expected string keys"
-            raise ValueError(msg)
-
-    @classmethod
-    def _merge_model_parameters(cls, arguments: Mapping[str, Any]) -> Mapping[str, Any]:
-        raw = arguments.get("additional_kwargs")
-        if not isinstance(raw, Mapping):
-            return arguments
-        extras = dict(raw)
-        merged = dict(arguments)
-        for key in cls._MODEL_KEYS:
-            if key in extras:
-                merged[key] = extras.pop(key)
-        merged["additional_kwargs"] = extras
-        return merged
 
 
 class OllamaChatModelSetup(BaseChatModelSetup):
@@ -629,15 +613,3 @@ class OllamaChatModelSetup(BaseChatModelSetup):
             extract_reasoning=extract_reasoning,
             **kwargs,
         )
-
-    @property
-    def model_kwargs(self) -> Dict[str, Any]:
-        """Return the effective model fields and extra SDK options."""
-        parameters = self.additional_kwargs.copy()
-        for key in OllamaSetupConfiguration._MODEL_KEYS:
-            value = getattr(self, key)
-            if value is None:
-                parameters.pop(key, None)
-            else:
-                parameters[key] = value
-        return parameters

@@ -67,7 +67,7 @@ DEFAULT_MODELS: Dict[str, str] = {
 @pytest.mark.parametrize("model", ["", "   "])
 def test_blank_model_rejected(provider: str, model: str) -> None:
     """A blank model raises when the setup is created."""
-    with pytest.raises(ValueError, match="Chat model setup model must not be blank."):
+    with pytest.raises(ValueError, match="model.*must not be blank"):
         SETUPS[provider](connection="conn", model=model)
 
 
