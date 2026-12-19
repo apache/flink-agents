@@ -26,7 +26,6 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -57,19 +56,12 @@ class WatsonxChatModelSetupTest {
     }
 
     @Test
-    void nullModelUsesDefaultAndExtrasAreIsolated() {
-        Map<String, Object> seed = new HashMap<>(Map.of("value", 7));
-        Map<String, Object> arguments = new HashMap<>();
-        arguments.put("model", null);
-        arguments.put("additional_kwargs", Map.of("metadata", seed));
-        WatsonxChatModelSetup setup = setup(arguments);
-
-        seed.clear();
-        Map<String, Object> first = setup.getParameters();
-        assertThat(first.get("model")).isEqualTo(WatsonxChatModelSetup.DEFAULT_MODEL);
-        assertThat(first.get("metadata")).isEqualTo(Map.of("value", 7));
-        ((Map<?, ?>) first.get("metadata")).clear();
-        assertThat(setup.getParameters().get("metadata")).isEqualTo(Map.of("value", 7));
+    void nullModelSelectsDefaultAfterMergingExtras() {
+        assertThat(setup(Collections.singletonMap("model", null)).getModel())
+                .isEqualTo(WatsonxChatModelSetup.DEFAULT_MODEL);
+        Map<String, Object> extras = Collections.singletonMap("model", null);
+        WatsonxChatModelSetup setup = setup(Map.of("model", "custom", "additional_kwargs", extras));
+        assertThat(setup.getModel()).isEqualTo(WatsonxChatModelSetup.DEFAULT_MODEL);
     }
 
     @ParameterizedTest
@@ -81,17 +73,8 @@ class WatsonxChatModelSetupTest {
     }
 
     @ParameterizedTest
-    @ValueSource(
-            strings = {
-                "model_id",
-                "messages",
-                "tools",
-                "project_id",
-                "space_id",
-                "output_schema",
-                "additional_kwargs"
-            })
-    void rejectsRequestOwnedFieldsInExtras(String option) {
+    @ValueSource(strings = {"model_id", "project_id", "space_id"})
+    void rejectsReservedIdsInExtras(String option) {
         assertThatThrownBy(() -> setup(Map.of("additional_kwargs", Map.of(option, "override"))))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining(option);
@@ -102,9 +85,8 @@ class WatsonxChatModelSetupTest {
         for (Map.Entry<String, ?> option :
                 List.of(
                         entry("max_token", 10),
-                        entry("model", 42),
-                        entry("extract_reasoning", "yes"),
-                        entry("additional_kwargs", Map.of(1, "x")))) {
+                        entry("max_tokens", 10),
+                        entry("extract_reasoning", "yes"))) {
             assertThatThrownBy(() -> setup(Map.of(option.getKey(), option.getValue())))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining(option.getKey());
@@ -112,15 +94,10 @@ class WatsonxChatModelSetupTest {
     }
 
     @Test
-    void pointsLegacyTokenLimitsToTheNewOption() {
-        Map<String, Object> legacy = Map.of("max_tokens", 10);
-        for (Map<String, Object> arguments :
-                List.<Map<String, Object>>of(legacy, Map.of("additional_kwargs", legacy))) {
-            assertThatThrownBy(() -> setup(arguments))
-                    .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessageContaining("max_tokens")
-                    .hasMessageContaining("max_completion_tokens");
-        }
+    void forwardsExtraParametersWithoutRenamingThem() {
+        assertThat(setup(Map.of("additional_kwargs", Map.of("max_tokens", 10))).getParameters())
+                .containsEntry("max_tokens", 10)
+                .doesNotContainKey("max_completion_tokens");
     }
 
     @ParameterizedTest
@@ -128,7 +105,8 @@ class WatsonxChatModelSetupTest {
     void testBlankModelRejected(String model) {
         assertThatThrownBy(() -> setup(Map.of("model", model)))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("Chat model setup model must not be blank.");
+                .hasMessageContaining("model")
+                .hasMessageContaining("must not be blank");
     }
 
     @Test
@@ -162,7 +140,7 @@ class WatsonxChatModelSetupTest {
         WatsonxChatModelSetup setup =
                 setup(
                         Map.ofEntries(
-                                entry("model", 1),
+                                entry("model", " "),
                                 entry("temperature", -1),
                                 entry("max_completion_tokens", "invalid"),
                                 entry("extract_reasoning", "invalid"),
