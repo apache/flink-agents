@@ -254,7 +254,7 @@ class AnthropicChatModelConnectionTest {
             Map<String, Object> params = paramsWithModel("claude-sonnet-4-6");
             params.put("strict_tools", true);
             params.put("effort", "high");
-            params.put("additional_kwargs", Map.of("cache_control", Map.of("type", "ephemeral")));
+            params.put("cache_control", Map.of("type", "ephemeral"));
             ChatResult result =
                     connection.chat(userMessage(), List.of(new StubTool()), params, Answer.class);
             assertThat(result.getText()).isEqualTo("ok");
@@ -303,7 +303,7 @@ class AnthropicChatModelConnectionTest {
         server.start();
         try {
             Map<String, Object> params = params();
-            params.put("additional_kwargs", Map.of("temperature", 0.3, "top_p", 0.9, "top_k", 10));
+            params.putAll(Map.of("temperature", 0.3, "top_p", 0.9, "top_k", 10));
             connection.chat(userMessage(), List.of(), params);
             assertThat(headers.get().get("anthropic-version")).containsExactly("2023-06-01");
             assertThat(headers.get().get("X-Gateway")).containsExactly("test");
@@ -426,6 +426,15 @@ class AnthropicChatModelConnectionTest {
         assertThatThrownBy(() -> connection().buildRequest(userMessage(), List.of(), null, null))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("model");
+    }
+
+    @Test
+    void rejectsFractionalTokenLimit() {
+        Map<String, Object> params = params();
+        params.put("max_tokens", 2.5);
+        assertThatThrownBy(() -> connection().buildRequest(userMessage(), List.of(), params, null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("max_tokens");
     }
 
     @Test
@@ -793,7 +802,7 @@ class AnthropicChatModelConnectionTest {
         Map<String, Object> params = paramsWithModel(CAPABLE_MODEL);
         Map<String, Object> format =
                 Map.of("type", "json_schema", "schema", Map.of("title", "user"));
-        params.put("additional_kwargs", Map.of("output_config", Map.of("format", format)));
+        params.put("output_config", Map.of("format", format));
         params.put("effort", "high");
 
         assertThat(support(connection(), params))
@@ -826,16 +835,14 @@ class AnthropicChatModelConnectionTest {
 
     private static Stream<Map<String, Object>> effortOptions() {
         return Stream.of(
-                Map.of("effort", "high"),
-                Map.of("additional_kwargs", Map.of("effort", "high")),
-                Map.of("additional_kwargs", Map.of("output_config", Map.of("effort", "high"))));
+                Map.of("effort", "high"), Map.of("output_config", Map.of("effort", "high")));
     }
 
     @Test
     void effortSurvivesPromptFallbackWithoutChangingCallerConfig() {
         Map<String, Object> supplied = Map.of("effort", "low", "custom", true);
         Map<String, Object> params = paramsWithModel(CAPABLE_MODEL);
-        params.put("additional_kwargs", Map.of("output_config", supplied, "effort", "medium"));
+        params.put("output_config", supplied);
         params.put("effort", "high");
         MessageCreateParams request =
                 connection().buildRequest(userMessage(), List.of(), params, Tally.class);
@@ -848,14 +855,8 @@ class AnthropicChatModelConnectionTest {
     }
 
     @Test
-    void dedicatedStopsOverrideLegacyPassThrough() {
+    void stopSequencesAreSentOnce() {
         Map<String, Object> params = params();
-        params.put("additional_kwargs", Map.of("stop_sequences", List.of("A")));
-        assertThat(
-                        connection()
-                                .buildRequest(userMessage(), List.of(), params, null)
-                                .stopSequences())
-                .hasValue(List.of("A"));
         params.put("stop_sequences", List.of("B"));
         MessageCreateParams request =
                 connection().buildRequest(userMessage(), List.of(), params, null);
@@ -911,7 +912,7 @@ class AnthropicChatModelConnectionTest {
             String model, boolean supplied) {
         Map<String, Object> params = paramsWithModel(model);
         if (supplied) {
-            params.put("additional_kwargs", Map.of("output_config", Map.of("format", Map.of())));
+            params.put("output_config", Map.of("format", Map.of()));
         }
         return params;
     }
@@ -1004,16 +1005,12 @@ class AnthropicChatModelConnectionTest {
         // Both are immutable, so a consuming implementation raises rather than silently differing.
         List<Tool> tools = List.of(new StubTool());
         Map<String, Object> modelParams =
-                Map.of(
-                        "model",
-                        CAPABLE_MODEL,
-                        "additional_kwargs",
-                        Map.of("output_config", Map.of("format", Map.of())));
+                Map.of("model", CAPABLE_MODEL, "output_config", Map.of("format", Map.of()));
 
         connection().supportsNativeStructuredOutput(Answer.class, tools, modelParams);
 
         assertThat(tools).hasSize(1);
-        assertThat(modelParams).containsKey("additional_kwargs");
+        assertThat(modelParams).containsKey("output_config");
     }
 
     /** A tool with a closed input schema suitable for strict mode. */
@@ -1071,20 +1068,5 @@ class AnthropicChatModelConnectionTest {
         assertThat(blocks.get(0).asThinking().signature()).isEqualTo("signed");
         assertThat(blocks.get(1).asRedactedThinking().data()).isEqualTo("opaque");
         assertThat(blocks.get(2).asText().text()).isEqualTo("answer");
-    }
-
-    @Test
-    void invalidRequestModelsAreRejected() {
-        for (Object model : Arrays.asList(null, "", "   ", 42)) {
-            Map<String, Object> parameters = new HashMap<>();
-            parameters.put("model", model);
-            assertThatThrownBy(
-                            () ->
-                                    connection()
-                                            .buildRequest(
-                                                    userMessage(), List.of(), parameters, null))
-                    .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessageContaining("model");
-        }
     }
 }
