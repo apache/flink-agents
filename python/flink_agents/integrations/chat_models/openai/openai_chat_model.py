@@ -539,12 +539,6 @@ class OpenAICompatibleSetupConfiguration(BaseChatModelSetupConfiguration):
             description="Reasoning effort for models that support it.",
         )
     )
-    ADDITIONAL_KWARGS: ClassVar[ResourceOption[dict]] = ResourceOption(
-        "additional_kwargs",
-        dict,
-        {},
-        description="Additional OpenAI parameters overriding named setup parameters.",
-    )
 
     _MODEL_KEYS = (
         "model",
@@ -626,10 +620,6 @@ class OpenAICompatibleChatModelSetup(BaseChatModelSetup):
     parallel_tool_calls: bool | None = Field(
         default=None,
         description=OpenAICompatibleSetupConfiguration.PARALLEL_TOOL_CALLS.get_description(),
-    )
-    additional_kwargs: Dict[str, Any] = Field(
-        default_factory=OpenAICompatibleSetupConfiguration.ADDITIONAL_KWARGS.get_default_value,
-        description=OpenAICompatibleSetupConfiguration.ADDITIONAL_KWARGS.get_description(),
     )
     strict: bool = Field(
         default=OpenAICompatibleSetupConfiguration.STRICT.get_default_value(),

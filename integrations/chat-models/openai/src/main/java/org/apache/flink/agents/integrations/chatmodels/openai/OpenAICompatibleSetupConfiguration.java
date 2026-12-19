@@ -56,14 +56,6 @@ public abstract class OpenAICompatibleSetupConfiguration extends BaseChatModelSe
     static final Set<String> REASONING_EFFORTS =
             Set.of("none", "minimal", "low", "medium", "high", "xhigh", "max");
 
-    @SuppressWarnings("unchecked")
-    public static final ResourceOption<Map<String, Object>> ADDITIONAL_KWARGS =
-            ResourceOption.builder(
-                            "additional_kwargs", (Class<Map<String, Object>>) (Class<?>) Map.class)
-                    .defaultValue(Map.of())
-                    .description("Additional OpenAI parameters overriding named setup parameters.")
-                    .build();
-
     private final List<ResourceOption<?>> modelOptions;
     private final ResourceOption<String> modelOption;
 

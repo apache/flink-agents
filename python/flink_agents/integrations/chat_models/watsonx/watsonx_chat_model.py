@@ -661,12 +661,6 @@ class WatsonxSetupConfiguration(BaseChatModelSetupConfiguration):
         constraint=NumericRange.closed(0, 2_147_483_647),
         description="Maximum completion tokens. Zero uses the model's configured maximum.",
     )
-    ADDITIONAL_KWARGS: ClassVar[ResourceOption[dict]] = ResourceOption(
-        "additional_kwargs",
-        dict,
-        {},
-        description="Additional watsonx.ai parameters overriding named setup parameters.",
-    )
     EXTRACT_REASONING: Annotated[ResourceOption[bool], Experimental(since=V1_0_0)] = (
         ResourceOption(
             "extract_reasoning",
@@ -739,10 +733,6 @@ class WatsonxChatModelSetup(BaseChatModelSetup):
     max_completion_tokens: int | None = Field(
         default=WatsonxSetupConfiguration.MAX_COMPLETION_TOKENS.get_default_value(),
         description=WatsonxSetupConfiguration.MAX_COMPLETION_TOKENS.get_description(),
-    )
-    additional_kwargs: Dict[str, Any] = Field(
-        default_factory=WatsonxSetupConfiguration.ADDITIONAL_KWARGS.get_default_value,
-        description=WatsonxSetupConfiguration.ADDITIONAL_KWARGS.get_description(),
     )
     extract_reasoning: bool = Field(
         default=WatsonxSetupConfiguration.EXTRACT_REASONING.get_default_value(),
