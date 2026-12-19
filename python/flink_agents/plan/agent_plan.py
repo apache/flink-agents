@@ -574,10 +574,22 @@ def _add_mcp_server(
 
     The server is not contacted here. Its tools and prompts are discovered when
     the operator starts, see ``flink_agents.runtime.mcp_resource_discovery``.
+
+    The ``mcp`` alias resolves directly to the built-in implementation for the
+    declared language, because the YAML ``type`` already fixes it, so the
+    descriptor always names a real class here.
+
+    A Java declaration is carried by a ``JavaResourceProvider`` for the Java
+    runtime, which owns its discovery; the Python runtime never provides it.
     """
-    resource_providers.append(
-        PythonResourceProvider.get(name=name, descriptor=descriptor)
-    )
+    if descriptor.language == "java":
+        resource_providers.append(
+            JavaResourceProvider.get(name, descriptor, ResourceType.MCP_SERVER)
+        )
+    else:
+        resource_providers.append(
+            PythonResourceProvider.get(name=name, descriptor=descriptor)
+        )
 
 
 SKILLS_CONFIG = "_skills_config"

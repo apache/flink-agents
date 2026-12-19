@@ -19,6 +19,7 @@
 package org.apache.flink.agents.runtime;
 
 import org.apache.flink.agents.api.resource.Resource;
+import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.plan.resourceprovider.JavaResourceProvider;
 import org.apache.flink.agents.plan.resourceprovider.ResourceProvider;
@@ -83,6 +84,17 @@ public class JavaMCPResourceDiscovery {
             Map<String, String> toolOwners,
             Map<String, String> promptOwners)
             throws Exception {
+        if (provider instanceof JavaResourceProvider) {
+            ResourceDescriptor descriptor = ((JavaResourceProvider) provider).getDescriptor();
+            if ("org.apache.flink.agents.integrations.mcp.MCPServer".equals(descriptor.getClazz())
+                    && Runtime.version().feature() < 17) {
+                throw new UnsupportedOperationException(
+                        "The built-in Java MCP server '"
+                                + serverName
+                                + "' requires JDK 17+. Run this job on JDK 17+ or declare a"
+                                + " Python MCP server.");
+            }
+        }
         Object mcpServer = provider.provide(cache.getResourceContext());
         // Cached before any network call: the cache closes it on operator close, whether discovery
         // finds tools, finds nothing, or fails half way.

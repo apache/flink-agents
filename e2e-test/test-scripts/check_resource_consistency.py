@@ -79,7 +79,7 @@ def parse_java_resource_name(java_path: Path) -> dict:
             pos = match.end()
         elif kind == "string" and match and class_stack:
             const_name, value = match.group(1), match.group(2)
-            if value and value != "MCP_SERVER_PLACEHOLDER":
+            if value:
                 path = [c[0] for c in class_stack]
 
                 if len(path) == 2:
@@ -127,6 +127,7 @@ def get_python_resource_name_map(python_path: Path) -> dict:
             "VectorStore",
             "ModelRouter",
             "MediaModel",
+            "McpServer",
             "RerankModel",
         ]:
             if not hasattr(ResourceName, resource_name):
@@ -149,8 +150,6 @@ def get_python_resource_name_map(python_path: Path) -> dict:
                 }
                 if java_impls:
                     python_map[(resource_name, "Java")] = java_impls
-        if hasattr(ResourceName, "MCP_SERVER"):
-            python_map[("MCP", "Python")] = {"MCP_SERVER": ResourceName.MCP_SERVER}
         return python_map
     except ImportError:
         return _parse_python_resource_name(python_path)
@@ -194,10 +193,6 @@ def _parse_python_resource_name(python_path: Path) -> dict:
         return {}
 
     python_map: dict[tuple[str, str], dict[str, str]] = {}
-    top_consts = _extract_str_constants(resource_name_node)
-    if "MCP_SERVER" in top_consts:
-        python_map[("MCP", "Python")] = {"MCP_SERVER": top_consts["MCP_SERVER"]}
-
     for stmt in resource_name_node.body:
         if not isinstance(stmt, ast.ClassDef):
             continue
@@ -229,9 +224,6 @@ def check_consistency(java_map: dict, python_map: dict) -> tuple[list[str], list
         all_resource_types.add(rt)
 
     for resource_type in sorted(all_resource_types):
-        if resource_type == "MCP":
-            continue
-
         java_impls = java_map.get((resource_type, "Java"), {})
         python_java_impls = python_map.get((resource_type, "Java"), {})
         java_python_impls = java_map.get((resource_type, "Python"), {})

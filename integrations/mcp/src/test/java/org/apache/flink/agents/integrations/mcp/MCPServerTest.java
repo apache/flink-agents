@@ -19,10 +19,10 @@
 package org.apache.flink.agents.integrations.mcp;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.modelcontextprotocol.client.McpSyncClient;
 import io.modelcontextprotocol.spec.McpSchema;
 import org.apache.flink.agents.api.chat.messages.TextBlock;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
-import org.apache.flink.agents.api.resource.ResourceName;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.resource.TestResourceContexts;
 import org.apache.flink.agents.api.tools.ToolMetadata;
@@ -34,6 +34,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.DisabledOnJre;
 import org.junit.jupiter.api.condition.JRE;
 
+import java.lang.reflect.Field;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
@@ -45,6 +46,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /** Tests for {@link MCPServer}. */
 class MCPServerTest {
@@ -68,7 +70,8 @@ class MCPServerTest {
         assertThat(restored.getMaxBackoffMs()).isEqualTo(5000);
         for (Object value : List.of(timeout, "1500 us", "PT0.0015S")) {
             ResourceDescriptor descriptor =
-                    ResourceDescriptor.Builder.newBuilder(ResourceName.MCP_SERVER)
+                    ResourceDescriptor.Builder.newBuilder(
+                                    "org.apache.flink.agents.integrations.mcp.MCPServer")
                             .addInitialArgument("endpoint", DEFAULT_ENDPOINT)
                             .addInitialArgument("timeout", value)
                             .build();
@@ -146,7 +149,8 @@ class MCPServerTest {
     @DisplayName("Read timeout from ResourceDescriptor")
     void testTimeoutFromResourceDescriptor() {
         ResourceDescriptor descriptor =
-                ResourceDescriptor.Builder.newBuilder(ResourceName.MCP_SERVER)
+                ResourceDescriptor.Builder.newBuilder(
+                                "org.apache.flink.agents.integrations.mcp.MCPServer")
                         .addInitialArgument("endpoint", DEFAULT_ENDPOINT)
                         .addInitialArgument("timeout", Duration.ofSeconds(60))
                         .build();
@@ -161,6 +165,68 @@ class MCPServerTest {
                                 }));
 
         assertThat(server.getTimeout()).isEqualTo(Duration.ofSeconds(60));
+    }
+
+    @Test
+    @DisabledOnJre(JRE.JAVA_11)
+    @DisplayName("Read typed auth from ResourceDescriptor")
+    void testAuthFromResourceDescriptor() {
+        Map<String, Object> bearerAuth = Map.of("authType", "bearer", "token", "example");
+        Map<String, Object> basicAuth =
+                Map.of("authType", "basic", "username", "user", "password", "pass");
+        Map<String, Object> apiKeyAuth =
+                Map.of("authType", "api_key", "headerName", "X-API-Key", "apiKey", "secret");
+
+        MCPServer bearerServer =
+                descriptorServer(
+                        ResourceDescriptor.Builder.newBuilder(
+                                        "org.apache.flink.agents.integrations.mcp.MCPServer")
+                                .addInitialArgument("endpoint", DEFAULT_ENDPOINT)
+                                .addInitialArgument("auth", bearerAuth)
+                                .build());
+        MCPServer basicServer =
+                descriptorServer(
+                        ResourceDescriptor.Builder.newBuilder(
+                                        "org.apache.flink.agents.integrations.mcp.MCPServer")
+                                .addInitialArgument("endpoint", DEFAULT_ENDPOINT)
+                                .addInitialArgument("auth", basicAuth)
+                                .build());
+        MCPServer apiKeyServer =
+                descriptorServer(
+                        ResourceDescriptor.Builder.newBuilder(
+                                        "org.apache.flink.agents.integrations.mcp.MCPServer")
+                                .addInitialArgument("endpoint", DEFAULT_ENDPOINT)
+                                .addInitialArgument("auth", apiKeyAuth)
+                                .build());
+
+        assertThat(bearerServer.getAuth()).isEqualTo(new BearerTokenAuth("example"));
+        assertThat(basicServer.getAuth()).isEqualTo(new BasicAuth("user", "pass"));
+        assertThat(apiKeyServer.getAuth()).isEqualTo(new ApiKeyAuth("X-API-Key", "secret"));
+    }
+
+    private static MCPServer descriptorServer(ResourceDescriptor descriptor) {
+        return new MCPServer(
+                descriptor,
+                TestResourceContexts.fromGetResource(
+                        (name, type) -> {
+                            throw new UnsupportedOperationException("No dependencies expected");
+                        }));
+    }
+
+    @Test
+    @DisabledOnJre(JRE.JAVA_11)
+    @DisplayName("Reject malformed auth in ResourceDescriptor")
+    void testMalformedAuthFromResourceDescriptor() {
+        ResourceDescriptor descriptor =
+                ResourceDescriptor.Builder.newBuilder(
+                                "org.apache.flink.agents.integrations.mcp.MCPServer")
+                        .addInitialArgument("endpoint", DEFAULT_ENDPOINT)
+                        .addInitialArgument("auth", Map.of("authType", "unknown"))
+                        .build();
+
+        assertThatThrownBy(() -> descriptorServer(descriptor))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("expected an Auth or a map whose authType");
     }
 
     @Test
@@ -380,11 +446,18 @@ class MCPServerTest {
     @Test
     @DisabledOnJre(JRE.JAVA_11)
     @DisplayName("listPrompts returns empty list when server does not support prompts")
-    void testListPromptsReturnsEmptyWhenNotSupported() {
+    void testListPromptsReturnsEmptyWhenNotSupported() throws Exception {
         MCPServer server = MCPServer.builder(DEFAULT_ENDPOINT).build();
+        // Inject a client that declares no prompt capability, so supportsPrompts() is false
+        // without connecting to a real endpoint. The test must not depend on localhost:8000.
+        McpSyncClient client = mock(McpSyncClient.class);
+        when(client.getServerCapabilities()).thenReturn(null);
+        Field clientField = MCPServer.class.getDeclaredField("client");
+        clientField.setAccessible(true);
+        clientField.set(server, client);
 
-        List<MCPPrompt> prompts = server.listPrompts();
-        assertThat(prompts).isEmpty();
+        assertThat(server.supportsPrompts()).isFalse();
+        assertThat(server.listPrompts()).isEmpty();
     }
 
     @Test
