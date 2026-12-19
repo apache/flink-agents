@@ -20,6 +20,7 @@ package org.apache.flink.agents.integrations.chatmodels.openai;
 import org.apache.flink.agents.api.annotation.ApiVersions;
 import org.apache.flink.agents.api.annotation.Experimental;
 import org.apache.flink.agents.api.annotation.Stable;
+import org.apache.flink.agents.api.configuration.NonBlank;
 import org.apache.flink.agents.api.configuration.NumericRange;
 import org.apache.flink.agents.api.configuration.ResourceOption;
 
@@ -32,6 +33,7 @@ public abstract class OpenAISetupConfiguration extends OpenAICompatibleSetupConf
     public static final ResourceOption<String> MODEL =
             ResourceOption.builder("model", String.class)
                     .defaultValue("gpt-6-luna")
+                    .constraint(new NonBlank())
                     .description("OpenAI model name. Omit or set to null to use the default.")
                     .build();
 

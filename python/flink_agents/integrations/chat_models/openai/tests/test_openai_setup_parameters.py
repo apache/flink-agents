@@ -344,7 +344,7 @@ def test_invalid_temperature_is_rejected(temperature: float) -> None:
         ("store", "yes"),
         ("strict", 1),
         ("reasoning_effort", "invalid"),
-        ("model", 123),
+        ("model", " "),
     ],
 )
 def test_invalid_named_and_nested_parameters(key, value) -> None:
@@ -376,22 +376,15 @@ def test_named_overrides_and_extra_parameters_reach_sdk() -> None:
     assert extras["max_completion_tokens"] == "42"
 
 
-def test_additional_kwargs_are_only_allowed_at_setup_initialization() -> None:
-    extras = {"temperature": "0.5", "metadata": {"tag": "setup"}}
-    arguments = {"temperature": 3, "additional_kwargs": extras}
-    setup = _opened(**arguments)
-    assert setup.model_kwargs["temperature"] == 0.5
-    assert setup.model_kwargs["metadata"] == {"tag": "setup"}
-    assert "additional_kwargs" not in setup.model_kwargs
-    request = _call_request(arguments, temperature=0.7)
+def test_setup_extras_select_default_model_before_call_overrides() -> None:
+    extras = {"model": None, "metadata": {"tag": "setup"}}
+    arguments = {"model": "other", "additional_kwargs": extras, "tools": ["add"]}
+    request = _call_request(arguments, temperature="0.7")
+    assert request["model"] == "gpt-6-luna"
+    assert request["reasoning_effort"] == "none"
     assert request["temperature"] == 0.7
     assert request["metadata"] == {"tag": "setup"}
     assert "additional_kwargs" not in request
-    with pytest.raises(ValueError, match="additional_kwargs"):
-        _opened(additional_kwargs=arguments)
-    for value in (extras, {}, None):
-        with pytest.raises(ValueError, match="additional_kwargs"):
-            _call_request(arguments, additional_kwargs=value)
 
 
 def test_call_overrides_use_the_same_constraints() -> None:

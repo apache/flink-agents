@@ -88,6 +88,18 @@ class OpenAIResponsesModelConnectionTest {
     }
 
     @Test
+    void rejectsFractionalTokenLimit() throws IOException {
+        try (FakeOpenAIErrorEndpoint endpoint = FakeOpenAIErrorEndpoint.rejectingWith400()) {
+            OpenAIResponsesModelConnection connection = connection(endpoint.baseUrl());
+            Map<String, Object> parameters = params("gpt-4o");
+            parameters.put("max_output_tokens", 2.5);
+            assertThatThrownBy(() -> connection.chat(userMessage(), List.of(), parameters))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("max_output_tokens");
+        }
+    }
+
+    @Test
     void testInvalidRequestModelIsRejected() throws IOException {
         try (FakeOpenAICompletionsEndpoint endpoint =
                 FakeOpenAICompletionsEndpoint.servingFinishReason("stop")) {

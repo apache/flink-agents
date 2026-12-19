@@ -70,7 +70,7 @@ class OpenAIResponsesModelSetupTest {
 
         assertThatThrownBy(() -> new OpenAIResponsesModelSetup(desc, NOOP))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("Chat model setup model must not be blank.");
+                .hasMessageContaining("model: value must not be blank");
     }
 
     @ParameterizedTest

@@ -60,8 +60,8 @@ public final class OpenAIResponsesSetupConfiguration extends OpenAISetupConfigur
     }
 
     @Override
-    Map<String, Object> parseOverrides(Map<String, Object> arguments) {
-        Map<String, Object> overrides = super.parseOverrides(arguments);
+    protected Map<String, Object> parseParameters(Map<String, Object> arguments) {
+        Map<String, Object> overrides = super.parseParameters(arguments);
         validateReasoning((Map<?, ?>) overrides.get(REASONING.getKey()));
         return overrides;
     }

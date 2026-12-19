@@ -41,7 +41,7 @@ For which providers and models enforce an `output_schema` natively, see [Structu
 ### Model Parameter Overrides
 
 These rules apply to Amazon Bedrock, Anthropic, DashScope, Gemini, IBM watsonx.ai,
-and Ollama.
+Ollama, OpenAI Chat Completions, OpenAI Responses, and vLLM.
 
 - Use `additional_kwargs` only when creating a setup. Its values override matching
   top-level model parameters before validation.

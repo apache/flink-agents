@@ -28,6 +28,7 @@ import org.apache.flink.agents.api.chat.messages.ChatMessage;
 import org.apache.flink.agents.api.chat.messages.ChatResult;
 import org.apache.flink.agents.api.chat.messages.TokenUsage;
 import org.apache.flink.agents.api.chat.model.BaseChatModelConnection;
+import org.apache.flink.agents.api.configuration.ResourceConfiguration;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.utils.StringValidationUtils;
@@ -36,6 +37,8 @@ import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+
+import static org.apache.flink.agents.integrations.chatmodels.openai.OpenAIResponsesSetupConfiguration.MAX_OUTPUT_TOKENS;
 
 /**
  * A <b>dedicated</b> OpenAI chat model integration using the Responses API.
@@ -161,8 +164,10 @@ public class OpenAIResponsesModelConnection extends BaseChatModelConnection {
             builder.topP(topP == null ? null : topP.doubleValue());
         }
 
-        if (modelParams.containsKey("max_output_tokens")) {
-            Number limit = (Number) modelParams.remove("max_output_tokens");
+        String limitKey = MAX_OUTPUT_TOKENS.getKey();
+        if (modelParams.containsKey(limitKey)) {
+            Integer limit =
+                    ResourceConfiguration.parse(MAX_OUTPUT_TOKENS, modelParams.remove(limitKey));
             builder.maxOutputTokens(limit == null ? null : limit.longValue());
         }
 

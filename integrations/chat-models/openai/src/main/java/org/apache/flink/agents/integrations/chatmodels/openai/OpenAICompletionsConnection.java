@@ -36,6 +36,7 @@ import org.apache.flink.agents.api.chat.messages.ChatResult;
 import org.apache.flink.agents.api.chat.messages.TokenUsage;
 import org.apache.flink.agents.api.chat.model.BaseChatModelConnection;
 import org.apache.flink.agents.api.chat.model.NativeStructuredOutputSupport;
+import org.apache.flink.agents.api.configuration.ResourceConfiguration;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.tools.Tool;
@@ -48,6 +49,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+
+import static org.apache.flink.agents.integrations.chatmodels.openai.OpenAICompletionsSetupConfiguration.MAX_COMPLETION_TOKENS;
 
 /**
  * A chat model integration for the OpenAI Chat Completions service using the official Java SDK.
@@ -315,8 +318,11 @@ public class OpenAICompletionsConnection extends BaseChatModelConnection {
             builder.temperature(temperature == null ? null : temperature.doubleValue());
         }
 
-        if (modelParams.containsKey("max_completion_tokens")) {
-            Number limit = (Number) modelParams.remove("max_completion_tokens");
+        String limitKey = MAX_COMPLETION_TOKENS.getKey();
+        if (modelParams.containsKey(limitKey)) {
+            Integer limit =
+                    ResourceConfiguration.parse(
+                            MAX_COMPLETION_TOKENS, modelParams.remove(limitKey));
             builder.maxCompletionTokens(limit == null ? null : limit.longValue());
         }
 
