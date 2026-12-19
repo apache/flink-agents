@@ -38,6 +38,17 @@ For message roles, content blocks, and source construction, see
 
 For which providers and models enforce an `output_schema` natively, see [Structured Output]({{< ref "docs/development/calling-llms/structured-output#provider-support" >}}).
 
+### Model Parameter Overrides
+
+These rules apply to DashScope and Ollama.
+
+- Use `additional_kwargs` only when creating a setup. Its values override matching
+  top-level model parameters before validation.
+- Model parameters cannot contain `messages`, `tools`, or `output_schema`.
+- Pass overrides directly to `chat()` for a single call. Each override replaces
+  the entire value, including maps. Flink Agents validates only the named model
+  parameters you override.
+
 ### Provider Capabilities
 
 {{< hint warning >}}
@@ -120,7 +131,7 @@ The DashScope integration currently has a Python implementation only. To use it 
 | `task` | str | `None` | Omit for chat and media understanding. Set `asr` for speech recognition or `image_generation` for image generation and editing. Both require an explicit `model` and select the multimodal API. |
 | `temperature` | float | `None` | Sampling temperature in `[0, 2)`. Defaults to the model’s setting. |
 | `extract_reasoning` | bool | `False` | Extract reasoning content from response |
-| `additional_kwargs` | dict | `{}` | Additional model parameters such as `top_p`. Entries override matching model fields before validation. |
+| `additional_kwargs` | dict | `{}` | Additional model parameters such as `top_p`. |
 
 #### Usage Example
 
@@ -940,7 +951,7 @@ Ollama server **0.9.0** or higher is required.
 | `keep_alive`        | str \| float                             | None     | How long to keep model loaded in memory         |
 | `think`             | bool \| Literal["low", "medium", "high"] | None     | Thinking mode |
 | `extract_reasoning` | bool                                     | True     | Extract reasoning content from response         |
-| `additional_kwargs` | dict                                     | `{}`     | Additional parameters overriding named setup parameters; remaining model parameters go to SDK `options` |
+| `additional_kwargs` | dict                                     | `{}`     | Additional model parameters such as `top_k` and `top_p`. |
 {{< /tab >}}
 
 {{< tab "Java" >}}
@@ -953,7 +964,7 @@ Ollama server **0.9.0** or higher is required.
 | `keep_alive`        | String \| Number                            | null     | Duration string or seconds to keep the model loaded; zero unloads it, negative values keep it loaded |
 | `think`             | Boolean \| String                           | null     | Thinking mode. Accepts `true`, `false`, `"low"`, `"medium"`, or `"high"`. |
 | `extract_reasoning` | Boolean                                     | true     | Extract reasoning content from response         |
-| `additional_kwargs` | Map<String, Object>                         | `{}`     | Additional parameters overriding named setup parameters; remaining model parameters go to SDK `options` |
+| `additional_kwargs` | Map<String, Object>                         | `{}`     | Additional model parameters such as `top_k` and `top_p`. |
 
 {{< /tab >}}
 
