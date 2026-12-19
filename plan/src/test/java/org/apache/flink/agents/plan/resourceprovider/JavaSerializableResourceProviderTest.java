@@ -17,17 +17,70 @@
  */
 package org.apache.flink.agents.plan.resourceprovider;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.apache.flink.agents.api.function.PythonFunction;
+import org.apache.flink.agents.api.hooks.Hook;
 import org.apache.flink.agents.api.prompt.Prompt;
 import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceType;
+import org.apache.flink.agents.api.resource.SerializableResource;
+import org.apache.flink.agents.api.skills.Skills;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
+
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 
 /** Tests for {@link JavaSerializableResourceProvider}. */
 class JavaSerializableResourceProviderTest {
+
+    static Stream<SerializableResource> resources() {
+        return Stream.of(
+                Prompt.fromText("Hello {name}"),
+                Skills.fromLocalDir("skills"),
+                new Hook(PythonFunction.of("example", "identity")));
+    }
+
+    @ParameterizedTest
+    @MethodSource("resources")
+    void resourceJsonExcludesRuntimePropertiesAndRestoresConfiguration(
+            SerializableResource resource) throws Exception {
+        resource.setResourceContext(mock(ResourceContext.class));
+        JavaSerializableResourceProvider registered =
+                JavaSerializableResourceProvider.createResourceProvider(
+                        "resource", resource.getResourceType(), resource);
+        ObjectMapper mapper = new ObjectMapper();
+        ObjectNode payload = (ObjectNode) mapper.readTree(registered.getSerializedResource());
+        assertThat(payload.has("resourceType")).isFalse();
+        assertThat(payload.has("resourceContext")).isFalse();
+
+        // Older payloads may contain these properties; the current context must win.
+        ObjectNode legacyPayload = payload.deepCopy();
+        legacyPayload.put("resourceType", resource.getResourceType().name());
+        legacyPayload.putObject("resourceContext").put("obsolete", true);
+        for (ObjectNode input : new ObjectNode[] {payload, legacyPayload}) {
+            JavaSerializableResourceProvider restored =
+                    new JavaSerializableResourceProvider(
+                            registered.getName(),
+                            registered.getType(),
+                            registered.getModule(),
+                            registered.getClazz(),
+                            mapper.writeValueAsString(input));
+            ResourceContext context = mock(ResourceContext.class);
+
+            Resource provided = restored.provide(context);
+
+            assertThat(provided).isExactlyInstanceOf(resource.getClass());
+            assertThat(provided.getResourceType()).isEqualTo(registered.getType());
+            assertThat(provided.getResourceContext()).isSameAs(context);
+            assertThat(mapper.readTree(mapper.writeValueAsString(provided))).isEqualTo(payload);
+        }
+    }
 
     @Test
     void provideBindsResourceContextToRegisteredInstance() throws Exception {
@@ -40,26 +93,6 @@ class JavaSerializableResourceProviderTest {
         Resource provided = provider.provide(context);
 
         assertThat(provided).isSameAs(prompt);
-        assertThat(provided.getResourceContext()).isSameAs(context);
-    }
-
-    @Test
-    void provideBindsResourceContextToDeserializedInstance() throws Exception {
-        JavaSerializableResourceProvider registered =
-                JavaSerializableResourceProvider.createResourceProvider(
-                        "greeting", ResourceType.PROMPT, Prompt.fromText("Hello {name}"));
-        JavaSerializableResourceProvider restored =
-                new JavaSerializableResourceProvider(
-                        registered.getName(),
-                        registered.getType(),
-                        registered.getModule(),
-                        registered.getClazz(),
-                        registered.getSerializedResource());
-        ResourceContext context = mock(ResourceContext.class);
-
-        Resource provided = restored.provide(context);
-
-        assertThat(provided).isInstanceOf(Prompt.class);
         assertThat(provided.getResourceContext()).isSameAs(context);
     }
 }

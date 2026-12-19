@@ -24,6 +24,8 @@ import org.apache.flink.agents.plan.resourceprovider.JavaResourceProvider;
 import org.apache.flink.agents.plan.resourceprovider.ResourceProvider;
 import org.apache.flink.agents.plan.subagent.SubagentConstants;
 
+import javax.annotation.Nullable;
+
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.HashMap;
@@ -65,14 +67,13 @@ public class JavaMCPResourceDiscovery {
             return;
         }
 
-        Map<String, String> toolOwners = new HashMap<>();
         Map<String, String> promptOwners = new HashMap<>();
         // Sorted so that a name clash between two servers is reported the same way on every run.
         for (Map.Entry<String, ResourceProvider> entry : new TreeMap<>(servers).entrySet()) {
             if (!(entry.getValue() instanceof JavaResourceProvider)) {
                 continue;
             }
-            discoverServer(entry.getKey(), entry.getValue(), cache, toolOwners, promptOwners);
+            discoverServer(entry.getKey(), entry.getValue(), cache, promptOwners);
         }
     }
 
@@ -80,7 +81,6 @@ public class JavaMCPResourceDiscovery {
             String serverName,
             ResourceProvider provider,
             ResourceCache cache,
-            Map<String, String> toolOwners,
             Map<String, String> promptOwners)
             throws Exception {
         Object mcpServer = provider.provide(cache.getResourceContext());
@@ -103,9 +103,9 @@ public class JavaMCPResourceDiscovery {
                                             + " '%s', which identifies sub-agent callables.",
                                     serverName, toolName, SubagentConstants.TOOL_NAME_PREFIX));
                 }
-                checkNameFree(cache, TOOL, toolName, serverName, toolOwners);
-                cache.put(toolName, TOOL, tool);
-                toolOwners.put(toolName, serverName);
+                checkNameFree(
+                        cache, TOOL, toolName, serverName, cache.localMcpServerForTool(toolName));
+                cache.putMcpTool(toolName, tool, serverName);
             }
 
             Method supportsPromptsMethod = mcpServer.getClass().getMethod("supportsPrompts");
@@ -117,7 +117,8 @@ public class JavaMCPResourceDiscovery {
                         (Iterable<Resource>) invoke(listPromptsMethod, mcpServer);
                 for (Resource prompt : prompts) {
                     String promptName = nameOf(prompt);
-                    checkNameFree(cache, PROMPT, promptName, serverName, promptOwners);
+                    checkNameFree(
+                            cache, PROMPT, promptName, serverName, promptOwners.get(promptName));
                     cache.put(promptName, PROMPT, prompt);
                     promptOwners.put(promptName, serverName);
                 }
@@ -141,8 +142,7 @@ public class JavaMCPResourceDiscovery {
             ResourceType type,
             String name,
             String serverName,
-            Map<String, String> owners) {
-        String owner = owners.get(name);
+            @Nullable String owner) {
         if (owner != null) {
             throw new IllegalArgumentException(
                     String.format(

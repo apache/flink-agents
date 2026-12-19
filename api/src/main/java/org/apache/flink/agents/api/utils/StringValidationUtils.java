@@ -22,6 +22,8 @@ import org.apache.flink.annotation.Internal;
 
 import javax.annotation.Nullable;
 
+import java.util.List;
+
 /** Shared string validation helpers. */
 @Internal
 public final class StringValidationUtils {
@@ -33,6 +35,16 @@ public final class StringValidationUtils {
             throw new IllegalArgumentException("'" + fieldName + "' must be a non-blank string.");
         }
         return (String) value;
+    }
+
+    /** Return an immutable copy of the list, requiring each element to be a non-blank string. */
+    public static List<String> requireNonBlankStrings(
+            @Nullable List<String> values, String fieldName) {
+        if (values == null) {
+            throw new IllegalArgumentException("'" + fieldName + "' must be a list of strings.");
+        }
+        values.forEach(value -> requireNonBlank(value, fieldName));
+        return List.copyOf(values);
     }
 
     /** Validate {@code value} when non-null; {@code null} returns {@code null}. */

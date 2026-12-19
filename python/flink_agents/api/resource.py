@@ -42,6 +42,7 @@ class ResourceType(Enum):
     CHAT_MODEL_CONNECTION = "chat_model_connection"
     DECISION_MODEL = "decision_model"
     DECISION_MODEL_CONNECTION = "decision_model_connection"
+    HOOK = "hook"
     TOOL = "tool"
     EMBEDDING_MODEL = "embedding_model"
     EMBEDDING_MODEL_CONNECTION = "embedding_model_connection"
@@ -58,6 +59,7 @@ class ResourceType(Enum):
 
     # Keep enum assignments unannotated so type checkers infer their literal values.
     if not TYPE_CHECKING:
+        HOOK: Annotated[str, Experimental(since=V1_0_0)]
         RERANK_MODEL: Annotated[str, Experimental(since=V1_0_0)]
         RERANK_MODEL_CONNECTION: Annotated[str, Experimental(since=V1_0_0)]
 

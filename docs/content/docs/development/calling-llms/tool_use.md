@@ -378,6 +378,12 @@ The built-in `tool_call_action` resolves injection before invoking a function to
 This resolution is part of the built-in tool-call flow. When calling a function
 tool directly, supply its required arguments yourself.
 
+## Tool call hooks
+
+Use pre-hooks to change arguments, supply a result, or reject a call. Post-hooks
+can inspect or replace the result. See
+[Hooks]({{< ref "docs/development/calling-llms/hooks" >}}) for details.
+
 ## Parallel Tool Calls
 
 A model may request several tool calls in one `ToolRequestEvent`. The built-in

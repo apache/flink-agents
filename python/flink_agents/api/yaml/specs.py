@@ -32,12 +32,15 @@ from pydantic import (
     BeforeValidator,
     ConfigDict,
     Field,
+    PrivateAttr,
+    RootModel,
     StrictBool,
     field_validator,
     model_validator,
 )
 
 from flink_agents.api.chat_message import DataContentBlock
+from flink_agents.api.hooks import HookTarget
 from flink_agents.api.tools.tool_parameter_injection import (
     InjectedArg,
     normalize_injected_args,
@@ -134,6 +137,15 @@ class PromptSpec(BaseModel):
         return self
 
 
+_Name = Annotated[str, Field(pattern=r"\S")]
+_ToolHooks = Annotated[
+    List[_Name],
+    BeforeValidator(
+        lambda v: [] if v is None else v, json_schema_input_type=List[_Name] | None
+    ),
+]
+
+
 class ToolSpec(BaseModel):
     """Points ``function:`` at a callable tool.
 
@@ -166,6 +178,8 @@ class ToolSpec(BaseModel):
     type: Language | None = None
     parameter_types: List[str] | None = None
     injected_args: Dict[str, InjectedArg | dict] = Field(default_factory=dict)
+    pre_hooks: _ToolHooks = Field(default_factory=list)
+    post_hooks: _ToolHooks = Field(default_factory=list)
 
     @model_validator(mode="before")
     @classmethod
@@ -267,6 +281,95 @@ class ActionSpec(BaseModel):
     type: Language | None = None
 
 
+class HookSpec(BaseModel):
+    """Named function implementing a hook."""
+
+    model_config = ConfigDict(
+        extra="forbid",
+        json_schema_extra={
+            "if": {
+                "required": ["parameter_types"],
+                "properties": {"parameter_types": {"type": "array"}},
+            },
+            "then": {
+                "required": ["type"],
+                "properties": {
+                    "type": {"const": "java"},
+                    "parameter_types": {"minItems": 1, "maxItems": 1},
+                },
+            },
+        },
+    )
+    name: str
+    function: str
+    type: Language | None = None
+
+    parameter_types: List[str] | None = None
+
+    @model_validator(mode="after")
+    def _validate_parameter_types(self) -> "HookSpec":
+        if self.parameter_types is not None and (
+            self.type != "java" or len(self.parameter_types) != 1
+        ):
+            msg = "Only a Java hook accepts parameter_types, with one context class"
+            raise ValueError(msg)
+        return self
+
+
+class _Tools(BaseModel, frozen=True, extra="forbid"):
+    tools: Literal["*"] | Annotated[tuple[_Name, ...], Field(min_length=1)]
+
+
+class _MatchingTools(BaseModel, frozen=True, extra="forbid"):
+    tools_matching: _Name
+
+
+class _McpToolsByServer(BaseModel, frozen=True, extra="forbid"):
+    server: _Name
+
+
+class _McpToolsByServerAndPattern(_McpToolsByServer):
+    pattern: _Name
+
+
+class _McpTools(BaseModel, frozen=True, extra="forbid"):
+    mcp_tools: _McpToolsByServer | _McpToolsByServerAndPattern
+
+
+class HookTargetSpec(RootModel[_Tools | _MatchingTools | _McpTools], frozen=True):
+    """A single YAML selector for a hook binding."""
+
+    _target: HookTarget = PrivateAttr()
+
+    def model_post_init(self, context: Any) -> None:
+        """Resolve YAML shorthand through the public factories during validation."""
+        if isinstance(self.root, _Tools):
+            names = self.root.tools
+            self._target = (
+                HookTarget.tools() if names == "*" else HookTarget.tools(list(names))
+            )
+        elif isinstance(self.root, _MatchingTools):
+            self._target = HookTarget.tools_matching(self.root.tools_matching)
+        else:
+            mcp = self.root.mcp_tools
+            self._target = HookTarget.mcp_tools(
+                mcp.server,
+                mcp.pattern if isinstance(mcp, _McpToolsByServerAndPattern) else None,
+            )
+
+    def to_hook_target(self) -> HookTarget:
+        """Return the validated resource selection."""
+        return self._target
+
+
+class HookBindingSpec(BaseModel, extra="forbid"):
+    """Agent-scoped hooks for a tool selection."""
+
+    target: HookTargetSpec
+    hook_point: Literal["pre_call", "post_call"]
+    hooks: tuple[_Name, ...] = Field(min_length=1)
+
+
 class AgentSpec(BaseModel):
     """One agent inside a YAML file's ``agents:`` list.
 
@@ -280,6 +383,8 @@ class AgentSpec(BaseModel):
     description: str | None = None
 
     prompts: List[PromptSpec] = Field(default_factory=list)
+    hooks: List[HookSpec] = Field(default_factory=list)
+    hook_bindings: List[HookBindingSpec] = Field(default_factory=list)
     tools: List[ToolSpec] = Field(default_factory=list)
     skills: List[SkillsSpec] = Field(default_factory=list)
     actions: List[ActionSpec | str] = Field(default_factory=list)
@@ -299,6 +404,15 @@ class AgentSpec(BaseModel):
     model_routers: List[DescriptorSpec] = Field(default_factory=list)
     subagents: List[SubagentSpec] = Field(default_factory=list)
 
+    @field_validator(
+        "hook_bindings",
+        mode="before",
+        json_schema_input_type=List[HookBindingSpec] | None,
+    )
+    @classmethod
+    def _normalize_null_bindings(cls, value: object) -> object:
+        return [] if value is None else value
+
 
 class YamlAgentsDocument(BaseModel):
     """Top-level YAML document.
@@ -317,7 +431,20 @@ class YamlAgentsDocument(BaseModel):
     agents: List[AgentSpec] = Field(default_factory=list)
 
     prompts: List[PromptSpec] = Field(default_factory=list)
-    tools: List[ToolSpec] = Field(default_factory=list)
+    hooks: List[HookSpec] = Field(default_factory=list)
+    tools: List[
+        Annotated[
+            ToolSpec,
+            Field(
+                json_schema_extra={
+                    "properties": {
+                        "pre_hooks": {"maxItems": 0},
+                        "post_hooks": {"maxItems": 0},
+                    }
+                }
+            ),
+        ]
+    ] = Field(default_factory=list)
     skills: List[SkillsSpec] = Field(default_factory=list)
     actions: List[ActionSpec] = Field(default_factory=list)
 
@@ -335,6 +462,15 @@ class YamlAgentsDocument(BaseModel):
     mcp_servers: List[DescriptorSpec] = Field(default_factory=list)
     model_routers: List[DescriptorSpec] = Field(default_factory=list)
     subagents: List[DescriptorSpec] = Field(default_factory=list)
+
+    @field_validator("tools")
+    @classmethod
+    def _validate_shared_tools(cls, tools: List[ToolSpec]) -> List[ToolSpec]:
+        for tool in tools:
+            if tool.pre_hooks or tool.post_hooks:
+                msg = f"Top-level tool '{tool.name}' cannot bind hooks. Declare the binding on the agent."
+                raise ValueError(msg)
+        return tools
 
 
 _DISCRIMINATED_DEFS = (

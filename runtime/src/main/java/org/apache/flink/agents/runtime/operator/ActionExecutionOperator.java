@@ -408,6 +408,7 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
         resourceCache =
                 new ResourceCache(
                         agentPlan.getResourceProviders(),
+                        agentPlan.getHookBindings(),
                         getRuntimeContext().getUserCodeClassLoader(),
                         pythonBridge::getPythonInterpreterManager,
                         agentPlan.getConfig());
@@ -487,6 +488,8 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
                             ParallelExecutionCoordinator.workerCeiling(numAsyncThreads),
                             WORKER_IDLE_TIMEOUT_MS);
         }
+
+        resourceCache.validateToolHookBindings();
 
         // Capture the wired Mem0 long-term memory, if any, so it can be plumbed into the Java
         // runner context created by ActionTaskContextManager.

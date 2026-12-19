@@ -19,7 +19,6 @@
 package org.apache.flink.agents.api.prompt;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
-import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
@@ -134,7 +133,6 @@ public abstract class Prompt extends SerializableResource {
         return formatMessages(MessageRole.SYSTEM, variables);
     }
 
-    @JsonIgnore
     @Override
     public ResourceType getResourceType() {
         return ResourceType.PROMPT;

@@ -28,11 +28,17 @@ import org.apache.flink.agents.api.chat.model.routing.Strategies;
 import org.apache.flink.agents.api.configuration.AgentConfigOptions;
 import org.apache.flink.agents.api.configuration.AgentConfigOptions.ConditionEvaluationFailureStrategy;
 import org.apache.flink.agents.api.context.RunnerContext;
+import org.apache.flink.agents.api.hooks.HookBinding;
+import org.apache.flink.agents.api.hooks.HookContext;
+import org.apache.flink.agents.api.hooks.HookTarget;
+import org.apache.flink.agents.api.hooks.ToolHookPoint;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.plan.actions.Action;
 import org.apache.flink.agents.plan.condition.TriggerCondition.ExpressionCondition;
+import org.apache.flink.agents.plan.hooks.Hook;
 import org.apache.flink.agents.plan.resourceprovider.JavaResourceProvider;
+import org.apache.flink.agents.plan.resourceprovider.PythonSerializableResourceProvider;
 import org.apache.flink.agents.plan.resourceprovider.ResourceProvider;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -66,7 +72,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  *
  * <p>Snapshots live under {@code e2e-test/cross-language-agent-plan-snapshots/}.
  */
-class AgentPlanCrossLanguageTest {
+public class AgentPlanCrossLanguageTest {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
@@ -455,6 +461,64 @@ class AgentPlanCrossLanguageTest {
         JsonNode actual = MAPPER.readTree(MAPPER.writeValueAsString(plan));
         JsonNode expected = MAPPER.readTree(Files.readString(committed));
         assertThat(actual).isEqualTo(expected);
+    }
+
+    public static HookContext audit(HookContext ctx) {
+        return ctx;
+    }
+
+    @Test
+    void javaHookBindingSnapshot() throws Exception {
+        Agent agent = new Agent();
+        agent.addResource(
+                "audit",
+                ResourceType.HOOK,
+                org.apache.flink.agents.api.hooks.Hook.fromMethod(
+                        AgentPlanCrossLanguageTest.class.getMethod("audit", HookContext.class)));
+        agent.addHooks(
+                HookTarget.tools(List.of("search")), ToolHookPoint.PRE_CALL, List.of("audit"));
+        agent.addHooks(
+                HookTarget.mcpTools("github", "list_.*"),
+                ToolHookPoint.POST_CALL,
+                List.of("audit"));
+        JsonNode actual = MAPPER.readTree(MAPPER.writeValueAsString(new AgentPlan(agent)));
+        Path target = snapshotDir.resolve("java/agent_plan_with_hook_binding.json");
+        if (regenerateRequested()) {
+            Files.writeString(
+                    target,
+                    MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(actual) + "\n");
+        }
+        assertThat(actual).isEqualTo(MAPPER.readTree(Files.readString(target)));
+    }
+
+    @Test
+    void javaCanReadPythonHookBinding() throws Exception {
+        String json =
+                Files.readString(snapshotDir.resolve("python/agent_plan_with_hook_binding.json"));
+        AgentPlan plan = MAPPER.readValue(json, AgentPlan.class);
+        assertThat(plan.getHookBindings()).hasSize(2);
+        HookTarget mcp = plan.getHookBindings().get(1).getTarget();
+        assertThat(mcp.matches("list_issues", "github")).isTrue();
+        assertThat(mcp.matches("delete_issue", "github")).isFalse();
+        assertThat(mcp.matches("list_issues", "other")).isFalse();
+        HookBinding binding = plan.getHookBindings().get(0);
+        assertThat(binding.getTarget().getNames()).containsExactly("search");
+        assertThat(binding.getHookPoint()).isEqualTo(ToolHookPoint.PRE_CALL);
+        assertThat(binding.getHooks()).containsExactly("audit");
+
+        PythonSerializableResourceProvider provider =
+                (PythonSerializableResourceProvider)
+                        plan.getResourceProviders().get(ResourceType.HOOK).get("audit");
+        var foreign =
+                new PythonSerializableResourceProvider(
+                        provider.getName(),
+                        provider.getType(),
+                        "other",
+                        "OtherHook",
+                        provider.getSerialized());
+        Hook hook = (Hook) foreign.provide(null);
+        assertThat(hook.getFunction()).isInstanceOf(PythonFunction.class);
+        assertThat(((PythonFunction) hook.getFunction()).getQualName()).isEqualTo("_audit");
     }
 
     @Test
