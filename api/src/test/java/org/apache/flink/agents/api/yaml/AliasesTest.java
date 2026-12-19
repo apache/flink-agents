@@ -176,6 +176,18 @@ class AliasesTest {
     }
 
     @Test
+    void resolvesLiteLLMRouterPythonResources() {
+        assertThat(
+                        Aliases.resolveClazz(
+                                "litellm_router",
+                                ResourceType.CHAT_MODEL_CONNECTION,
+                                Language.PYTHON))
+                .isEqualTo(ResourceName.ChatModel.Python.LITELLM_ROUTER_CONNECTION);
+        assertThat(Aliases.resolveClazz("litellm_router", ResourceType.CHAT_MODEL, Language.PYTHON))
+                .isEqualTo(ResourceName.ChatModel.Python.LITELLM_ROUTER_SETUP);
+    }
+
+    @Test
     void watsonxAliasesResolveForJavaAndPython() {
         assertThat(
                         Aliases.resolveClazz(

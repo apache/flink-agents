@@ -162,6 +162,14 @@ public final class ResourceName {
             public static final String DASHSCOPE_SETUP =
                     "flink_agents.integrations.chat_models.dashscope_chat_model.DashScopeChatModelSetup";
 
+            @Experimental(since = ApiVersions.V1_0_0)
+            public static final String LITELLM_ROUTER_CONNECTION =
+                    "flink_agents.integrations.chat_models.litellm.litellm_chat_model.LiteLLMRouterChatModelConnection";
+
+            @Experimental(since = ApiVersions.V1_0_0)
+            public static final String LITELLM_ROUTER_SETUP =
+                    "flink_agents.integrations.chat_models.litellm.litellm_chat_model.LiteLLMRouterChatModelSetup";
+
             // vLLM (OpenAI-compatible)
             public static final String VLLM_CONNECTION =
                     "flink_agents.integrations.chat_models.vllm.vllm_chat_model.VLLMChatModelConnection";
