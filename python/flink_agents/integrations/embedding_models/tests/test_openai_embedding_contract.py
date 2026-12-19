@@ -279,7 +279,11 @@ def test_per_call_values_override_setup_for_one_request(sdk: MagicMock) -> None:
     ("key", "value", "message"),
     [
         ("model", 5, "model: expected a string"),
-        ("encoding_format", "hex", "encoding_format: value is not in allowed values"),
+        (
+            "encoding_format",
+            "hex",
+            "encoding_format: expected one of \\[float, base64\\]",
+        ),
         ("encoding_format", None, "encoding_format: "),
         ("dimensions", 0, "dimensions: value is below"),
         ("dimensions", MAX_INT + 1, "dimensions: value is above"),
@@ -318,12 +322,16 @@ INTEGER_RULE = "Expected an integer or a decimal integer string"
     ("clazz", "key", "value", "message"),
     [
         (CONNECTION, "max_retries", True, f"max_retries: {INTEGER_RULE}"),
-        (CONNECTION, "max_retries", SECRET, "max_retries: invalid value"),
+        (CONNECTION, "max_retries", SECRET, f"max_retries: {INTEGER_RULE}"),
         (SETUP, "dimensions", 256.0, f"dimensions: {INTEGER_RULE}"),
-        (SETUP, "dimensions", SECRET, "dimensions: invalid value"),
-        # int() quotes the value with escapes, so it differs from the input text.
-        (CONNECTION, "max_retries", "x\n" + SECRET, "max_retries: invalid value"),
-        (SETUP, "dimensions", "x\n" + SECRET, "dimensions: invalid value"),
+        (SETUP, "dimensions", SECRET, f"dimensions: {INTEGER_RULE}"),
+        (
+            CONNECTION,
+            "max_retries",
+            "x\n" + SECRET,
+            f"max_retries: {INTEGER_RULE}",
+        ),
+        (SETUP, "dimensions", "x\n" + SECRET, f"dimensions: {INTEGER_RULE}"),
     ],
 )
 def test_integer_parse_error_keeps_rule_without_value(

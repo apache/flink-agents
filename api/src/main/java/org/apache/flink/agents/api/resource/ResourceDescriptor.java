@@ -140,10 +140,10 @@ public class ResourceDescriptor {
             return defaultValue;
         }
         try {
-            return DurationUtils.parse(value);
+            return DurationUtils.parseValueFree(value);
         } catch (IllegalArgumentException e) {
             throw new IllegalArgumentException(
-                    "Invalid duration for resource argument '" + name + "': " + e.getMessage(), e);
+                    "Invalid duration for resource argument '" + name + "': " + e.getMessage());
         }
     }
 

@@ -39,7 +39,7 @@ def validate_positive_seconds(value: Any, name: str) -> float:
         raise TypeError(msg)
     seconds = float(value)
     if not math.isfinite(seconds) or seconds <= 0:
-        msg = f"{name} must be finite and greater than 0, got {value}."
+        msg = f"{name} must be finite and greater than 0."
         raise ValueError(msg)
     return seconds
 

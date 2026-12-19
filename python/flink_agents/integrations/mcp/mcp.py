@@ -47,7 +47,10 @@ from flink_agents.api.chat_message import ChatMessage, DataContentBlock, Message
 from flink_agents.api.configuration import NumericRange
 from flink_agents.api.prompts.prompt import Prompt
 from flink_agents.api.resource import Resource, ResourceName, ResourceType
-from flink_agents.api.resource_configuration import ResourceConfiguration
+from flink_agents.api.resource_configuration import (
+    ResourceConfiguration,
+    _sanitize_validation_error,
+)
 from flink_agents.api.resource_option import ResourceOption
 from flink_agents.api.stability import Experimental, stable
 from flink_agents.api.tools import ToolExecutionMetadataProvider, ToolResponse
@@ -312,21 +315,9 @@ class MCPServerConfiguration(ResourceConfiguration):
         if isinstance(retries, str) and not re.fullmatch(r"[+-]?\d+", retries):
             msg = "max_retries: expected a decimal integer string."
             raise ValueError(msg)
-        try:
-            if values.get("auth") is not None:
-                values["auth"] = self._parse_auth(values["auth"])
-            super().__init__(values)
-        except ValidationError as exc:
-            # A missing field can otherwise expose the entire input, including auth.
-            error = exc.errors(include_input=False)[0]
-            field = ".".join(map(str, error["loc"]))
-            detail = error["msg"]
-            if error["type"] == "union_tag_invalid":
-                detail = "authType does not match any of the expected tags."
-            elif field == "custom.factory":
-                detail = "Expected a factory of the form <module>:<qualname>."
-            msg = f"{field or 'auth'}: {detail}"
-            raise ValueError(msg) from None
+        if values.get("auth") is not None:
+            values["auth"] = self._parse_auth(values["auth"])
+        super().__init__(values)
 
         self._validate_endpoint(self.get(self.ENDPOINT))
         headers = self.get(self.HEADERS)
@@ -397,7 +388,12 @@ class MCPServerConfiguration(ResourceConfiguration):
                 f"httpx.Auth."
             )
             raise TypeError(msg)
-        return _AUTH_ADAPTER.validate_python(value)
+        error = None
+        try:
+            return _AUTH_ADAPTER.validate_python(value)
+        except ValidationError as exc:
+            error = _sanitize_validation_error(exc)
+        raise error from None
 
 
 class MCPServer(Resource, ABC):
@@ -416,7 +412,9 @@ class MCPServer(Resource, ABC):
     )
     auth: AnyMCPAuth | None = None
     max_retries: int = MCPServerConfiguration.MAX_RETRIES.get_default_value()
-    initial_backoff: timedelta = MCPServerConfiguration.INITIAL_BACKOFF.get_default_value()
+    initial_backoff: timedelta = (
+        MCPServerConfiguration.INITIAL_BACKOFF.get_default_value()
+    )
     max_backoff: timedelta = MCPServerConfiguration.MAX_BACKOFF.get_default_value()
 
     session: ClientSession = Field(default=None, exclude=True)
@@ -437,15 +435,7 @@ class MCPServer(Resource, ABC):
             for key in ("resource_context", "session", "connection_context")
             if key in arguments
         }
-        try:
-            config = MCPServerConfiguration.from_arguments(arguments)
-        except ValueError as exc:
-            # Pydantic normally attaches the entire input to model-level errors,
-            # even with hide_input_in_errors enabled for their string form.
-            raise ValidationError.from_exception_data(
-                cls.__name__,
-                [{"type": "value_error", "loc": (), "ctx": {"error": str(exc)}}],
-            ) from None
+        config = MCPServerConfiguration.from_arguments(arguments)
         return {**config._as_arguments(), **internal}
 
     @classmethod

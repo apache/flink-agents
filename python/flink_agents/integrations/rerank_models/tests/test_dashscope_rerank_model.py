@@ -286,7 +286,7 @@ def test_connection_resolves_api_key_before_the_first_request(
     ],
 )
 def test_extra_configuration_fields_are_rejected(extra: dict[str, Any]) -> None:
-    with pytest.raises(ValueError, match="Extra inputs are not permitted"):
+    with pytest.raises(ValueError, match="Unknown resource parameter"):
         DashScopeRerankModelSetup(model="qwen3-rerank", connection="server", **extra)
 
 

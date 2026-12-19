@@ -135,9 +135,8 @@ public final class GeminiConnectionConfiguration extends ResourceConfiguration {
             }
         }
         throw new IllegalArgumentException(
-                "timeout must be an integer between 0 and "
+                "timeout: expected an integer between 0 and "
                         + Integer.MAX_VALUE
-                        + " milliseconds, got: "
-                        + value);
+                        + " milliseconds");
     }
 }

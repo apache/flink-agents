@@ -166,10 +166,7 @@ def _resolve_api_type(
 ) -> str:
     """Resolve the interface for the task or chat model."""
     if api_type not in get_args(_DashScopeApiType):
-        msg = (
-            f"Invalid DashScope api_type {api_type!r}; "
-            "expected 'auto', 'text', or 'multimodal'."
-        )
+        msg = "Invalid DashScope api_type; expected 'auto', 'text', or 'multimodal'."
         raise ValueError(msg)
     if task is not None:
         return "multimodal"
@@ -587,10 +584,7 @@ class DashScopeChatModelConnection(DashScopeClientMixin, BaseChatModelConnection
 
         task = kwargs.pop("task", None)
         if task is not None and task not in get_args(_DashScopeTask):
-            msg = (
-                f"Invalid DashScope task {task!r}; "
-                "expected 'asr', 'image_generation', or None."
-            )
+            msg = "Invalid DashScope task; expected 'asr', 'image_generation', or None."
             raise ValueError(msg)
         model_name = kwargs.pop("model", None)
         if not isinstance(model_name, str) or not model_name.strip():
@@ -636,9 +630,9 @@ class DashScopeChatModelConnection(DashScopeClientMixin, BaseChatModelConnection
             if "response_format" in kwargs:
                 msg = (
                     f"The {native_model.__name__} output schema is sent as "
-                    f"response_format to model '{model_name}', so response_format "
-                    f"must not also be passed as a kwarg. Remove that value, or "
-                    f"omit output_schema to set response_format directly."
+                    "response_format, so response_format must not also be passed "
+                    "as a kwarg. Remove that value, or omit output_schema to set "
+                    "response_format directly."
                 )
                 raise ValueError(msg)
             kwargs["response_format"] = _native_response_format(output_schema)
@@ -826,7 +820,7 @@ class DashScopeSetupConfiguration(BaseChatModelSetupConfiguration):
         if model is None:
             task = merged.get("task")
             if task in get_args(_DashScopeTask):
-                msg = f"Specify a compatible model for task={task!r}."
+                msg = "Specify a compatible model for the selected task."
                 raise ValueError(msg)
             merged.pop("model", None)
         elif not isinstance(model, str):
@@ -935,5 +929,5 @@ class DashScopeChatModelSetup(BaseChatModelSetup):
     def _validate_structured_output_request(self) -> None:
         task = self.task
         if task in get_args(_DashScopeTask):
-            msg = f"DashScope task {task!r} does not support output_schema."
+            msg = "DashScope task does not support output_schema."
             raise ValueError(msg)

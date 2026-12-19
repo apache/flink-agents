@@ -191,9 +191,7 @@ public class AzureOpenAIChatModelConnection extends BaseChatModelConnection {
                         AzureUrlPathMode.valueOf(azureUrlPathMode.trim().toUpperCase()));
             } catch (IllegalArgumentException e) {
                 throw new IllegalArgumentException(
-                        "azure_url_path_mode must be one of AUTO, LEGACY, or UNIFIED; got: "
-                                + azureUrlPathMode,
-                        e);
+                        "azure_url_path_mode: expected one of [AUTO, LEGACY, UNIFIED]");
             }
         }
 
@@ -465,11 +463,9 @@ public class AzureOpenAIChatModelConnection extends BaseChatModelConnection {
                 throw new IllegalArgumentException(
                         "The "
                                 + nativeSchemaName
-                                + " output schema is sent as response_format on deployment '"
-                                + azureDeployment
-                                + "', so response_format must not also be set in additional_kwargs."
-                                + " Remove that value, or omit the output schema to set"
-                                + " response_format directly.");
+                                + " output schema is sent as response_format, so response_format"
+                                + " must not also be set in additional_kwargs. Remove that value,"
+                                + " or omit the output schema to set response_format directly.");
             }
             for (Map.Entry<String, Object> entry : additionalKwargs.entrySet()) {
                 builder.putAdditionalBodyProperty(entry.getKey(), toJsonValue(entry.getValue()));

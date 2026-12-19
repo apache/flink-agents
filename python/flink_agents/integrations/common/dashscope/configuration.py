@@ -20,8 +20,6 @@
 from collections.abc import Mapping
 from typing import Any, ClassVar
 
-from pydantic import ValidationError
-
 from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.configuration import NumericRange
 from flink_agents.api.resource import Resource
@@ -55,42 +53,6 @@ WORKSPACE_OPTION = ResourceOption("workspace", str, description="Bailian workspa
 BASE_URL_OPTION = ResourceOption(
     "base_url", str, description="Custom HTTP API root overriding the gateway URL."
 )
-
-
-# Messages of the shared ResourceConfiguration parsers that never contain the value.
-_VALUE_FREE_PARSER_MESSAGES = frozenset(
-    {
-        "Expected an integer or a decimal integer string",
-        "Expected true or false",
-        "Expected a number",
-    }
-)
-
-
-def without_values(exc: ValidationError) -> ValidationError:
-    """Describe the first error by parameter and rule only; a value may be a secret."""
-    error = exc.errors(include_input=False, include_url=False)[0]
-    text = str(error.get("ctx", {}).get("error", error["msg"]))
-    if error["loc"]:
-        key = str(error["loc"][0])
-        if error["type"] == "extra_forbidden":
-            text = f"Unknown resource parameter: {key}"
-        elif error["type"] == "missing":
-            text = f"{key}: required option is missing"
-        elif error["type"] != "value_error":
-            # Pydantic's own type messages name the expected type, not the input.
-            text = f"{key}: {error['msg']}"
-        elif text in _VALUE_FREE_PARSER_MESSAGES:
-            text = f"{key}: {text}"
-        elif not text.startswith(f"{key}:"):
-            # Other messages, such as int()'s, may quote the value.
-            text = f"{key}: invalid value"
-    # A model-level error (empty loc) carries a message that names no value.
-    return ValidationError.from_exception_data(
-        exc.title,
-        [{"type": "value_error", "loc": (), "input": None, "ctx": {"error": text}}],
-        hide_input=True,
-    )
 
 
 def validate_connection_strings(arguments: Mapping[str, Any]) -> None:

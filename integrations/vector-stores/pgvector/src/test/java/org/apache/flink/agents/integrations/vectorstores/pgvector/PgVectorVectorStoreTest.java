@@ -205,8 +205,8 @@ public class PgVectorVectorStoreTest {
         assertThatThrownBy(() -> newStore("uri", "postgresql://svc:S3cret@localhost/postgres"))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("jdbc:postgresql:")
-                .hasMessageContaining("//***@localhost")
-                .satisfies(e -> assertThat(e.getMessage()).doesNotContain("S3cret"));
+                .hasMessageNotContaining("S3cret")
+                .hasMessageNotContaining("localhost");
         assertThat(PgVectorVectorStore.redactUri("jdbc:postgresql://db/x?password=p&ssl=true"))
                 .isEqualTo("jdbc:postgresql://db/x?ssl=true");
         // pgjdbc's short and socket forms are accepted as given.

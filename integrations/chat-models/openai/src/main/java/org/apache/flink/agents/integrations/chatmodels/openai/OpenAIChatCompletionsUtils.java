@@ -102,8 +102,7 @@ final class OpenAIChatCompletionsUtils {
         if (duration.isNegative() || duration.compareTo(Duration.ofMillis(Integer.MAX_VALUE)) > 0) {
             throw new IllegalArgumentException(
                     "timeout must be between Duration.ZERO and "
-                            + "Duration.ofMillis(Integer.MAX_VALUE), got: "
-                            + duration);
+                            + "Duration.ofMillis(Integer.MAX_VALUE)");
         }
         // Preserve the transport's millisecond precision without turning a positive timeout
         // into zero (which disables timeouts). The range check makes this conversion safe.
@@ -143,26 +142,25 @@ final class OpenAIChatCompletionsUtils {
             BigInteger retries = value.toBigIntegerExact();
             if (retries.signum() < 0
                     || retries.compareTo(BigInteger.valueOf(Integer.MAX_VALUE)) > 0) {
-                throw new IllegalArgumentException(
-                        "max_retries must be a non-negative integer, got: " + raw);
+                throw new IllegalArgumentException("max_retries must be a non-negative integer");
             }
             return retries.intValueExact();
         } catch (ArithmeticException e) {
-            throw new IllegalArgumentException(
-                    "max_retries must be a non-negative integer, got: " + raw, e);
+            // Do not chain the conversion failure: its message can contain the value.
+            throw new IllegalArgumentException("max_retries must be a non-negative integer");
         }
     }
 
     private static BigDecimal toBigDecimal(Number raw, String argumentName) {
         if ((raw instanceof Double || raw instanceof Float)
                 && !Double.isFinite(raw.doubleValue())) {
-            throw new IllegalArgumentException(argumentName + " must be finite, got: " + raw);
+            throw new IllegalArgumentException(argumentName + " must be finite");
         }
         try {
             return new BigDecimal(raw.toString());
         } catch (NumberFormatException e) {
-            throw new IllegalArgumentException(
-                    argumentName + " must be a finite number, got: " + raw, e);
+            // Do not chain the conversion failure: its message can contain the value.
+            throw new IllegalArgumentException(argumentName + " must be a finite number");
         }
     }
 

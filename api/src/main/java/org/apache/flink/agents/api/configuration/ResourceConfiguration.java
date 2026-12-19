@@ -107,7 +107,8 @@ public abstract class ResourceConfiguration {
         try {
             value = convert(raw, ClassUtils.primitiveToWrapper(option.getType()));
         } catch (IllegalArgumentException e) {
-            throw new IllegalArgumentException(option.getKey() + ": " + e.getMessage(), e);
+            // Conversion errors are value-free and are not chained so no cause can expose input.
+            throw new IllegalArgumentException(option.getKey() + ": " + e.getMessage());
         }
         return option.validate((T) value);
     }
@@ -135,7 +136,7 @@ public abstract class ResourceConfiguration {
             if ("false".equalsIgnoreCase(text)) {
                 return false;
             }
-            throw new IllegalArgumentException("Expected true or false, got '" + text + "'");
+            throw new IllegalArgumentException("expected true or false");
         }
         if (type.isEnum()) {
             String text = raw.toString();
@@ -145,13 +146,10 @@ public abstract class ResourceConfiguration {
                 }
             }
             throw new IllegalArgumentException(
-                    "Expected one of "
+                    "expected one of "
                             + Arrays.stream(type.getEnumConstants())
                                     .map(constant -> ((Enum<?>) constant).name())
-                                    .collect(Collectors.joining(", ", "[", "]"))
-                            + ", got '"
-                            + text
-                            + "'");
+                                    .collect(Collectors.joining(", ", "[", "]")));
         }
         return raw;
     }

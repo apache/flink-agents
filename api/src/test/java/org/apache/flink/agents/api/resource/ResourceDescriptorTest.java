@@ -48,15 +48,16 @@ public class ResourceDescriptorTest {
     }
 
     @Test
-    void parseErrorsIdentifyArgumentAndRetainCause() {
+    void parseErrorsIdentifyArgumentWithoutEchoingValue() {
         ResourceDescriptor descriptor =
                 ResourceDescriptor.Builder.newBuilder("example.Connection")
-                        .addInitialArgument("request_timeout", "invalid")
+                        .addInitialArgument("request_timeout", "invalid-secret")
                         .build();
         assertThatThrownBy(() -> descriptor.getDurationArgument("request_timeout", Duration.ZERO))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("request_timeout")
-                .hasCauseInstanceOf(IllegalArgumentException.class);
+                .hasMessageNotContaining("invalid-secret")
+                .hasNoCause();
     }
 
     @Test

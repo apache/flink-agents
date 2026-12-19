@@ -178,13 +178,15 @@ def split_request_options(
         for source, target in names.items()
         if source in kwargs
     }
+    error = None
     try:
         options["timeout"] = (
             default_timeout if timeout is None else _TIMEOUT.validate_python(timeout)
         )
-    except ValueError as exc:
-        msg = "timeout must be a positive, finite number of seconds."
-        raise ValueError(msg) from exc
+    except ValueError:
+        error = ValueError("timeout must be a positive, finite number of seconds.")
+    if error is not None:
+        raise error
     return options
 
 

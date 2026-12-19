@@ -28,6 +28,7 @@ from pydantic import (
     PrivateAttr,
     StrictStr,
     TypeAdapter,
+    ValidationError,
     field_validator,
     model_validator,
 )
@@ -37,7 +38,10 @@ from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.decision_models.decision_request import DecisionRequest
 from flink_agents.api.decision_models.decision_result import DecisionResult
 from flink_agents.api.resource import Resource, ResourceType
-from flink_agents.api.resource_configuration import ResourceConfiguration
+from flink_agents.api.resource_configuration import (
+    ResourceConfiguration,
+    sanitize_validation_error,
+)
 from flink_agents.api.resource_option import ResourceOption
 from flink_agents.api.stability import experimental
 
@@ -50,11 +54,18 @@ def _validate_request_params(
     request_params: Mapping[str, JsonValue] | None,
 ) -> dict[str, JsonValue]:
     """Copy finite JSON parameters at a public invocation or event boundary."""
-    return (
-        {}
-        if request_params is None
-        else _REQUEST_PARAMS.validate_python(request_params)
-    )
+    if request_params is None:
+        return {}
+    error = None
+    try:
+        return _REQUEST_PARAMS.validate_python(request_params)
+    except ValidationError as exc:
+        error = sanitize_validation_error(
+            exc,
+            title="Decision request parameters",
+            loc_prefix=("request_params",),
+        )
+    raise error from None
 
 
 def _validate_model_name(model: str) -> str:

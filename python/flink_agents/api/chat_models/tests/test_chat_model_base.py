@@ -113,7 +113,7 @@ def test_shared_configuration_rejects_invalid_types(key):
         with pytest.raises(ValidationError) as error:
             construct(arguments)
         assert all(detail["loc"][0] == key for detail in error.value.errors())
-        assert all(detail["input"] == 42 for detail in error.value.errors())
+        assert all(detail["input"] is None for detail in error.value.errors())
 
 
 @pytest.mark.parametrize(
@@ -130,7 +130,7 @@ def test_shared_configuration_and_setup_check_list_elements(key):
         details = error.value.errors()
         assert all(detail["loc"][0] == key for detail in details)
         assert all(detail["loc"][-1] == 0 for detail in details)
-        assert all(detail["input"] == 42 for detail in details)
+        assert all(detail["input"] is None for detail in details)
         assert any(detail["type"] == "string_type" for detail in details)
 
 
@@ -160,7 +160,7 @@ def test_skills_sources_preserves_nested_error_location():
     assert len(details) == 1
     assert details[0]["loc"] == ("skills_sources", 0, "scheme")
     assert details[0]["type"] == "string_type"
-    assert details[0]["input"] == 42
+    assert details[0]["input"] is None
 
 
 @pytest.mark.parametrize("arguments", [{}, {"connection": None}])

@@ -17,13 +17,16 @@
 #################################################################################
 """Tests for declaration discovery and Resource argument parsing."""
 
+from collections.abc import Callable
 from datetime import timedelta
 from enum import Enum
+from typing import Any
 
 import pytest
-from pydantic import ValidationError
+from pydantic import ConfigDict, ValidationError, field_validator, model_validator
 
-from flink_agents.api.configuration import NumericRange
+from flink_agents.api.configuration import AllowedValues, NumericRange
+from flink_agents.api.resource import Resource, ResourceType
 from flink_agents.api.resource_configuration import ResourceConfiguration
 from flink_agents.api.resource_option import ResourceOption
 
@@ -149,3 +152,159 @@ def test_converts_resource_arguments() -> None:
 def test_rejects_invalid_conversions(key: str, value: object) -> None:
     with pytest.raises(ValidationError, match=key):
         Options.from_arguments({"host": "demo", key: value})
+
+
+SECRET = "sentinel-secret-value-1633"
+
+
+class _DetailedOptions(ResourceConfiguration):
+    API_KEY = ResourceOption("api_key", str, required=True)
+    COUNT = ResourceOption("count", int, constraint=NumericRange(1))
+    WEIGHT = ResourceOption("weight", float)
+    ENABLED = ResourceOption("enabled", bool)
+    MODE = ResourceOption("mode", Mode)
+    TIMEOUT = ResourceOption("timeout", timedelta)
+    HEADERS = ResourceOption("default_headers", dict)
+    FORMAT = ResourceOption(
+        "format", str, constraint=AllowedValues(("query", "document"))
+    )
+
+
+class _ValidatedResource(Resource):
+    model_config = ConfigDict(arbitrary_types_allowed=True, extra="forbid")
+
+    api_key: str
+    headers: dict[str, str] | None = None
+
+    @classmethod
+    def resource_type(cls) -> ResourceType:
+        return ResourceType.CHAT_MODEL
+
+    @field_validator("api_key")
+    @classmethod
+    def _check_api_key(cls, value: str) -> str:
+        if not value.strip():
+            msg = f"api_key: invalid key {value}"
+            raise ValueError(msg)
+        return value
+
+    @model_validator(mode="after")
+    def _check_headers(self) -> "_ValidatedResource":
+        if self.headers and "X-Secret" in self.headers:
+            msg = f"headers: invalid value {self.headers['X-Secret']}"
+            raise ValueError(msg)
+        return self
+
+
+def _assert_value_free_error(
+    error: BaseException, key: str, expected: str | None = None
+) -> None:
+    assert isinstance(error, ValidationError)
+    rendered = (
+        str(error),
+        repr(error.errors()),
+        error.json(),
+        repr(error.__cause__),
+        repr(error.__context__),
+    )
+    assert all(SECRET not in text for text in rendered)
+    assert error.__cause__ is None
+    assert error.__context__ is None
+    assert key in str(error)
+    if expected is not None:
+        assert expected.lower() in str(error).lower()
+    assert all(detail.get("input") is None for detail in error.errors())
+
+
+def _expect_validation_error(call: Callable[[], object]) -> ValidationError:
+    with pytest.raises(ValidationError) as caught:
+        call()
+    return caught.value
+
+
+@pytest.mark.parametrize(
+    ("key", "value", "expected"),
+    [
+        ("count", SECRET, "expected an integer"),
+        ("weight", SECRET, "valid number"),
+        ("enabled", SECRET, "true or false"),
+        ("mode", SECRET, "expected one of [fast]"),
+        ("timeout", SECRET, "duration"),
+        ("timeout", f"5 {SECRET}", "duration"),
+        ("default_headers", SECRET, "dictionary"),
+        ("format", SECRET, "expected one of [query, document]"),
+    ],
+)
+def test_validation_errors_hide_values_and_explain_expected_types(
+    key: str, value: Any, expected: str
+) -> None:
+    error = _expect_validation_error(
+        lambda: _DetailedOptions.from_arguments({"api_key": SECRET, key: value})
+    )
+    _assert_value_free_error(error, key, expected)
+
+
+def test_validation_errors_cover_constraints_missing_and_unknown_keys() -> None:
+    constraint = _expect_validation_error(
+        lambda: _DetailedOptions.from_arguments({"api_key": SECRET, "count": 0})
+    )
+    _assert_value_free_error(constraint, "count", "below minimum 1")
+
+    missing = _expect_validation_error(
+        lambda: _DetailedOptions.from_arguments({"default_headers": {"X": SECRET}})
+    )
+    _assert_value_free_error(missing, "api_key", "required option is missing")
+
+    unknown = _expect_validation_error(
+        lambda: _DetailedOptions.from_arguments({"api_key": SECRET, "api_keey": SECRET})
+    )
+    _assert_value_free_error(
+        unknown, "api_keey", "Unknown resource parameter: api_keey"
+    )
+
+
+def test_nested_map_values_and_outer_resource_validators_hide_values() -> None:
+    model_error = _expect_validation_error(
+        lambda: _ValidatedResource.model_validate(
+            {"api_key": SECRET, "headers": {"X-Secret": SECRET}}
+        )
+    )
+    _assert_value_free_error(model_error, "headers", "<redacted>")
+    assert model_error.errors()[0]["loc"] == ()
+
+    nested_error = _expect_validation_error(
+        lambda: _ValidatedResource.model_validate(
+            {"api_key": SECRET, "headers": {"X-Key": {"token": SECRET}}}
+        )
+    )
+    _assert_value_free_error(nested_error, "headers", "string")
+    assert nested_error.errors()[0]["loc"] == ("headers", "X-Key")
+
+    for construct in (
+        lambda: _ValidatedResource(api_key=" "),
+        lambda: _ValidatedResource(api_key=SECRET, bogus=SECRET),
+        lambda: _ValidatedResource.model_validate_json(
+            f'{{"api_key": "{SECRET}", "bogus": "{SECRET}"}}'
+        ),
+    ):
+        error = _expect_validation_error(construct)
+        key = "bogus" if "bogus" in str(error) else "api_key"
+        _assert_value_free_error(error, key)
+
+    class _CustomValidatorResource(Resource):
+        api_key: str
+
+        @classmethod
+        def resource_type(cls) -> ResourceType:
+            return ResourceType.CHAT_MODEL
+
+        @field_validator("api_key")
+        @classmethod
+        def _reject(cls, value: str) -> str:
+            msg = f"api_key: invalid{value}"
+            raise ValueError(msg)
+
+    custom_error = _expect_validation_error(
+        lambda: _CustomValidatorResource(api_key=SECRET)
+    )
+    _assert_value_free_error(custom_error, "api_key", "<redacted>")

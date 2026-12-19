@@ -96,9 +96,9 @@ def test_allowed_values_are_copied_and_checked() -> None:
     option = ConfigOption("mode", str, "safe", constraint=AllowedValues(choices))
     choices.clear()
     assert option.get_constraint().values == ("fast", "safe")
-    with pytest.raises(ValueError, match="allowed values"):
+    with pytest.raises(ValueError, match="expected one of \\[fast, safe\\]"):
         option.validate("unknown")
-    with pytest.raises(ValueError, match="allowed values"):
+    with pytest.raises(ValueError, match="expected one of \\[safe\\]"):
         ConfigOption("mode", str, "unknown", constraint=AllowedValues(["safe"]))
 
 
@@ -161,7 +161,7 @@ def test_enum_choices_require_exact_types() -> None:
         option = ConfigOption(
             "key", type(primitive), constraint=AllowedValues([primitive])
         )
-        with pytest.raises(ValueError, match="allowed values"):
+        with pytest.raises(ValueError, match="expected one of"):
             option.validate(enum)
     with pytest.raises(ValueError, match="same type"):
         AllowedValues([Code.OK, OtherCode.OK])

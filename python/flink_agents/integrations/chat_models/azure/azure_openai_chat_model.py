@@ -421,11 +421,10 @@ class AzureOpenAIChatModelConnection(BaseChatModelConnection):
             if caller_response_format:
                 msg = (
                     f"The {native_model.__name__} output schema "
-                    f"is sent as response_format on deployment "
-                    f"'{azure_deployment}', so response_format must not also be "
-                    f"passed as a kwarg or in additional_kwargs. Remove that "
-                    f"value, or omit output_schema to set response_format "
-                    f"directly."
+                    "is sent as response_format, so response_format must not also be "
+                    "passed as a kwarg or in additional_kwargs. Remove that "
+                    "value, or omit output_schema to set response_format "
+                    "directly."
                 )
                 raise ValueError(msg)
             kwargs["response_format"] = _native_response_format(output_schema)

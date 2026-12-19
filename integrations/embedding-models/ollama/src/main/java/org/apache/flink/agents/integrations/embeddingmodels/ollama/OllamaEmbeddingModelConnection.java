@@ -149,8 +149,7 @@ public class OllamaEmbeddingModelConnection extends BaseEmbeddingModelConnection
             }
             if (TRUNCATE.equals(key)) {
                 if (parameter != null && !(parameter instanceof Boolean)) {
-                    throw new IllegalArgumentException(
-                            TRUNCATE + ": expected a boolean, got '" + parameter + "'");
+                    throw new IllegalArgumentException(TRUNCATE + ": expected a boolean");
                 }
                 request.setTruncate((Boolean) parameter);
             } else if (KEEP_ALIVE.equals(key)) {

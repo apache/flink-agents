@@ -27,6 +27,7 @@ from pydantic import (
     PrivateAttr,
     RootModel,
     TypeAdapter,
+    ValidationError,
     model_validator,
 )
 from typesafe_sdk import Answer as TypeSafeAnswer
@@ -53,7 +54,10 @@ from flink_agents.api.decision_models import (
 )
 from flink_agents.api.decision_models.decision_model import _validate_model_name
 from flink_agents.api.resource import ResourceName
-from flink_agents.api.resource_configuration import ResourceConfiguration
+from flink_agents.api.resource_configuration import (
+    ResourceConfiguration,
+    sanitize_validation_error,
+)
 from flink_agents.api.resource_option import ResourceOption
 from flink_agents.api.stability import experimental
 from flink_agents.integrations.decision_models.decision_model_utils import (
@@ -139,6 +143,25 @@ def _answer(
         legend=dict(sorted(answer.legend.items())),
         provider_confidence=answer.confidence,
     )
+
+
+def _validate_retry_policy(params: dict[str, Any]) -> None:
+    """Parse the per-call retry policy without retaining user values in errors."""
+    if params.get("retry") is None:
+        return
+    error = None
+    try:
+        params["retry"] = _RETRY_POLICY.validate_json(
+            json.dumps(params["retry"]), strict=True, extra="forbid"
+        )
+    except ValidationError as exc:
+        error = sanitize_validation_error(
+            exc,
+            title="TypeSafe retry policy",
+            loc_prefix=("retry",),
+        )
+    if error is not None:
+        raise error from None
 
 
 def _result(request: DecisionRequest, response: _SystemOneResponse) -> DecisionResult:
@@ -260,10 +283,7 @@ class TypeSafeDecisionModelConnection(BaseDecisionModelConnection):
         params = prepare_request_params(
             request_params, reserved_fields=self._RESERVED_REQUEST_FIELDS
         )
-        if params.get("retry") is not None:
-            params["retry"] = _RETRY_POLICY.validate_json(
-                json.dumps(params["retry"]), strict=True, extra="forbid"
-            )
+        _validate_retry_policy(params)
         response = self._client.system_one(
             state=request.input,
             questions=questions,
