@@ -111,13 +111,13 @@ class AliasesTest {
     @Test
     void clazzAliasCoversPythonMCPServer() {
         String fqn = Aliases.resolveClazz("mcp", ResourceType.MCP_SERVER, Language.PYTHON);
-        assertThat(fqn).isEqualTo(ResourceName.McpServer.Python.MCP_SERVER);
+        assertThat(fqn).isEqualTo("flink_agents.integrations.mcp.mcp.MCPServer");
     }
 
     @Test
     void clazzAliasCoversJavaMCPServer() {
         String fqn = Aliases.resolveClazz("mcp", ResourceType.MCP_SERVER, Language.JAVA);
-        assertThat(fqn).isEqualTo(ResourceName.McpServer.MCP_SERVER);
+        assertThat(fqn).isEqualTo("org.apache.flink.agents.integrations.mcp.MCPServer");
     }
 
     @Test

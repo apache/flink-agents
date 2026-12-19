@@ -647,7 +647,7 @@ def test_java_mcp_server_is_carried_by_java_resource_provider() -> None:
         name="default_mcp",
         resource_type=ResourceType.MCP_SERVER,
         instance=JavaResourceDescriptor(
-            clazz=ResourceName.McpServer.Java.MCP_SERVER,
+            clazz="org.apache.flink.agents.integrations.mcp.MCPServer",
             endpoint="http://unused.invalid",
         ),
     )
@@ -666,7 +666,7 @@ def test_java_mcp_server_is_carried_by_java_resource_provider() -> None:
     assert isinstance(providers["default_mcp"], JavaResourceProvider)
     assert (
         providers["default_mcp"].descriptor.target_clazz
-        == ResourceName.McpServer.Java.MCP_SERVER
+        == "org.apache.flink.agents.integrations.mcp.MCPServer"
     )
     assert isinstance(providers["custom_mcp"], JavaResourceProvider)
     assert (

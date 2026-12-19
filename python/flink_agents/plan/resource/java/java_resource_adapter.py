@@ -48,16 +48,6 @@ class JavaResourceAdapter(Protocol):
         """Flatten the metadata of a Java tool instance the caller holds."""
         ...
 
-    def invokeTool(self, tool: Any, arguments: dict) -> dict:
-        """Execute a Java tool instance the caller holds and return its envelope."""
-        ...
-
-    def invokeResourceTool(
-        self, name: str, resource_type: str, arguments: dict
-    ) -> dict:
-        """Execute a Java-owned tool by resource name and return its envelope."""
-        ...
-
     def chatWithExplicitTools(
         self, model: Any, messages: list[Any], tools: list[Any], model_params: dict
     ) -> Any:

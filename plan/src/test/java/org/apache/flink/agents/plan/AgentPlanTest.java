@@ -729,7 +729,8 @@ public class AgentPlanTest {
     public static class TestAgentWithPythonMCPServer extends Agent {
         @MCPServer(lang = "python")
         public static ResourceDescriptor testMcpServer() {
-            return ResourceDescriptor.Builder.newBuilder(ResourceName.McpServer.Python.MCP_SERVER)
+            return ResourceDescriptor.Builder.newBuilder(
+                            "flink_agents.integrations.mcp.mcp.MCPServer")
                     .addInitialArgument("endpoint", "http://127.0.0.1:8000/mcp")
                     .addInitialArgument("timeout", Duration.ofSeconds(30))
                     .build();
@@ -802,7 +803,8 @@ public class AgentPlanTest {
                 Runtime.version().feature() >= 17, "the built-in Java MCP server requires JDK 17+");
         Agent agent = new Agent();
         ResourceDescriptor descriptor =
-                ResourceDescriptor.Builder.newBuilder(ResourceName.McpServer.MCP_SERVER)
+                ResourceDescriptor.Builder.newBuilder(
+                                "org.apache.flink.agents.integrations.mcp.MCPServer")
                         .addInitialArgument("endpoint", "http://127.0.0.1:8000/mcp")
                         .build();
         agent.addResource("addedMcpServer", ResourceType.MCP_SERVER, descriptor);
@@ -858,7 +860,7 @@ public class AgentPlanTest {
                 plan.getResourceProviders().get(ResourceType.MCP_SERVER).get("testMcpServer");
         assertThat(provider).isInstanceOf(JavaResourceProvider.class);
         assertThat(((JavaResourceProvider) provider).getDescriptor().getClazz())
-                .isEqualTo(ResourceName.McpServer.MCP_SERVER);
+                .isEqualTo("org.apache.flink.agents.integrations.mcp.MCPServer");
     }
 
     @Test
@@ -880,7 +882,7 @@ public class AgentPlanTest {
                 plan.getResourceProviders().get(ResourceType.MCP_SERVER).get("addedMcpServer");
         assertThat(provider).isInstanceOf(JavaResourceProvider.class);
         assertThat(((JavaResourceProvider) provider).getDescriptor().getClazz())
-                .isEqualTo(ResourceName.McpServer.MCP_SERVER);
+                .isEqualTo("org.apache.flink.agents.integrations.mcp.MCPServer");
     }
 
     @Test

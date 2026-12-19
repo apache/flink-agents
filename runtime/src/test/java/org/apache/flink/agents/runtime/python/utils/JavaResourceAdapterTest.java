@@ -43,7 +43,6 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -394,47 +393,6 @@ public class JavaResourceAdapterTest {
     }
 
     @Test
-    void invokeResourceToolRunsTheJavaOwnedToolForPythonCallers() throws Exception {
-        ResourceContext context = mock(ResourceContext.class);
-        org.apache.flink.agents.api.tools.Tool tool =
-                mock(org.apache.flink.agents.api.tools.Tool.class);
-        when(context.getResource("add", ResourceType.TOOL)).thenReturn(tool);
-        when(tool.call(org.mockito.ArgumentMatchers.any()))
-                .thenReturn(org.apache.flink.agents.api.tools.ToolResponse.text("3", 5, "add"));
-        JavaResourceAdapter adapter =
-                new JavaResourceAdapter(context, Thread.currentThread().getContextClassLoader());
-
-        Map<String, Object> result =
-                adapter.invokeResourceTool("add", ResourceType.TOOL.getValue(), Map.of("a", 1));
-
-        assertThat(result)
-                .containsEntry("__flink_agents_tool_result__", "response")
-                .containsEntry("success", true)
-                .containsEntry("tool_name", "add")
-                .containsEntry("execution_time_ms", 5L)
-                .containsEntry("blocks", List.of(Map.of("type", "text", "text", "3")));
-        ArgumentCaptor<org.apache.flink.agents.api.tools.ToolParameters> parameters =
-                ArgumentCaptor.forClass(org.apache.flink.agents.api.tools.ToolParameters.class);
-        verify(tool).call(parameters.capture());
-        assertThat(parameters.getValue().getParameter("a")).isEqualTo(1);
-    }
-
-    @Test
-    void invokeResourceToolRejectsANonToolResource() throws Exception {
-        ResourceContext context = mock(ResourceContext.class);
-        when(context.getResource("ask_sum", ResourceType.PROMPT)).thenReturn(mock(Resource.class));
-        JavaResourceAdapter adapter =
-                new JavaResourceAdapter(context, Thread.currentThread().getContextClassLoader());
-
-        assertThatThrownBy(
-                        () ->
-                                adapter.invokeResourceTool(
-                                        "ask_sum", ResourceType.PROMPT.getValue(), Map.of()))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("is not a tool");
-    }
-
-    @Test
     void getToolMetadataFlattensTheInstanceTheCallerHolds() {
         FunctionTool tool = mock(FunctionTool.class);
         when(tool.getMetadata())
@@ -451,51 +409,6 @@ public class JavaResourceAdapterTest {
                 .containsEntry("name", "add")
                 .containsEntry("description", "Add two numbers")
                 .containsEntry("inputSchema", "{\"type\":\"object\"}");
-    }
-
-    @Test
-    void invokeToolRunsTheInstanceTheCallerHolds() throws Exception {
-        org.apache.flink.agents.api.tools.Tool tool =
-                mock(org.apache.flink.agents.api.tools.Tool.class);
-        when(tool.call(org.mockito.ArgumentMatchers.any()))
-                .thenReturn(org.apache.flink.agents.api.tools.ToolResponse.text("3", 5, "add"));
-        JavaResourceAdapter adapter =
-                new JavaResourceAdapter(
-                        mock(ResourceContext.class),
-                        Thread.currentThread().getContextClassLoader());
-
-        Map<String, Object> result = adapter.invokeTool(tool, Map.of("a", 1, "b", 2));
-
-        // The instance arrives with the call, so nothing is looked up by resource name here.
-        assertThat(result)
-                .containsEntry("__flink_agents_tool_result__", "response")
-                .containsEntry("success", true)
-                .containsEntry("tool_name", "add")
-                .containsEntry("execution_time_ms", 5L)
-                .containsEntry("blocks", List.of(Map.of("type", "text", "text", "3")));
-        ArgumentCaptor<org.apache.flink.agents.api.tools.ToolParameters> parameters =
-                ArgumentCaptor.forClass(org.apache.flink.agents.api.tools.ToolParameters.class);
-        verify(tool).call(parameters.capture());
-        assertThat(parameters.getValue().getParameter("a")).isEqualTo(1);
-        assertThat(parameters.getValue().getParameter("b")).isEqualTo(2);
-    }
-
-    @Test
-    void invokeToolSurfacesTheToolFailure() throws Exception {
-        org.apache.flink.agents.api.tools.Tool tool =
-                mock(org.apache.flink.agents.api.tools.Tool.class);
-        when(tool.call(org.mockito.ArgumentMatchers.any()))
-                .thenThrow(new IllegalStateException("server is unreachable"));
-        JavaResourceAdapter adapter =
-                new JavaResourceAdapter(
-                        mock(ResourceContext.class),
-                        Thread.currentThread().getContextClassLoader());
-
-        // The server-side failure reaches Python as itself, so discovery reports an unreachable
-        // server instead of a bridge problem.
-        assertThatThrownBy(() -> adapter.invokeTool(tool, Map.of()))
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessage("server is unreachable");
     }
 
     @Tool(description = "Return explicit media content.")

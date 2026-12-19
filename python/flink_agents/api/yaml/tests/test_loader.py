@@ -886,7 +886,7 @@ agents:
         # implementation, because `type` already fixes the language.
         assert descriptor.language == "java"
         assert descriptor.target_module == ""
-        assert descriptor.target_clazz == ResourceName.McpServer.Java.MCP_SERVER
+        assert descriptor.target_clazz == "org.apache.flink.agents.integrations.mcp.MCPServer"
 
 
 def test_build_agents_accepts_custom_java_mcp_class(tmp_path: Path) -> None:

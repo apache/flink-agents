@@ -15,32 +15,80 @@
 #  See the License for the specific language governing permissions and
 # limitations under the License.
 #################################################################################
+"""Python views of the resources advertised by a Java MCP server.
+
+Java owns the server and everything it advertises. These wrappers only carry the
+Java instances across the bridge so Python discovery can register them in its
+own cache; closing a Python scope must not close the Java resources.
+"""
 import json
+from collections.abc import Mapping
 from typing import Any, List
 
 from pydantic import ConfigDict
 from typing_extensions import override
 
 from flink_agents.api.resource import Resource, ResourceType
-from flink_agents.api.tools.tool import ToolMetadata
-from flink_agents.plan.resource.java.java_mcp_prompt import JavaMCPPrompt
-from flink_agents.plan.resource.java.java_mcp_tool import JavaMCPTool
+from flink_agents.api.tools import ToolExecutionMetadataProvider
+from flink_agents.api.tools.tool import ToolMetadata, ToolType
+from flink_agents.api.trace import ToolExecutionMetadataKeys
 from flink_agents.plan.resource.java.java_resource_adapter import JavaResourceAdapter
+from flink_agents.plan.resource.java.java_resource_wrapper import (
+    CallableJavaTool,
+    JavaPrompt,
+)
+
+
+class JavaMCPTool(CallableJavaTool, ToolExecutionMetadataProvider):
+    """Tool advertised by a Java MCP server.
+
+    Inherits ``j_tool`` and ``adapter`` from the upstream ``CallableJavaTool``,
+    so a call reuses its ``invokeToolInstance`` bridge path instead of looking
+    the tool up by resource name. Only the MCP-specific type and execution
+    metadata are added here.
+    """
+
+    mcp_server_name: str | None = None
+
+    @classmethod
+    @override
+    def tool_type(cls) -> ToolType:
+        """Get the tool type."""
+        return ToolType.MCP
+
+    @override
+    def get_tool_execution_metadata(
+        self, parameters: Mapping[str, Any]
+    ) -> Mapping[str, Any]:
+        """Report the MCP server the tool was discovered from."""
+        if self.mcp_server_name is None:
+            return {}
+        return {ToolExecutionMetadataKeys.MCP_SERVER: self.mcp_server_name}
+
+
+class JavaMCPPrompt(JavaPrompt):
+    """Prompt advertised by a Java MCP server.
+
+    The Java resource cache owns the server and everything it advertises, so
+    closing this Python wrapper must not close the Java instance underneath it.
+    That is the only difference from ``JavaPrompt``, which closes what it wraps:
+    discovery registers these wrappers in the Python cache, and the cache closes
+    every resource when the scope shuts down.
+    """
+
+    @override
+    def close(self) -> None:
+        """Leave the Java instance to the Java cache."""
 
 
 class JavaMCPServer(Resource):
     """Python view of a Java MCP server, so the Python runtime can discover it.
 
-    Java owns the server and everything it advertises. This wrapper holds the
-    Java instance and asks it directly what it lists, returning the same
-    ``JavaMCPTool`` and ``JavaMCPPrompt`` wrappers a Python MCP server would
-    yield, so the Python discovery flow registers them in its own cache. That is
-    what lets ``has_resource`` and ``get_resource`` answer for Java-owned MCP
-    resources through the ordinary lookup, instead of a Java-only fallback on
-    every miss.
-
-    ``close`` stays empty for the same ownership reason: Java still holds the
-    server, and closing the Python scope must not close it underneath Java.
+    This wrapper holds the Java instance and asks it directly what it lists,
+    returning ``JavaMCPTool`` and ``JavaMCPPrompt`` wrappers so the Python
+    discovery flow registers them in its own cache. That is what lets
+    ``has_resource`` and ``get_resource`` answer for Java-owned MCP resources
+    through the ordinary lookup, instead of a Java-only fallback on every miss.
     """
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
@@ -88,6 +136,9 @@ class JavaMCPServer(Resource):
             for j_prompt in self._j_resource.listPrompts()
         ]
 
+    def close(self) -> None:
+        """Leave the Java server to the Java cache."""
+
     def _wrap_tool(self, j_tool: Any) -> JavaMCPTool:
         """Wrap one advertised Java tool, carrying its metadata across the bridge."""
         metadata = self._j_resource_adapter.getToolMetadata(j_tool)
@@ -98,5 +149,5 @@ class JavaMCPServer(Resource):
                 description=metadata["description"],
                 args_schema=json.loads(metadata["inputSchema"]),
             ),
-            j_resource_adapter=self._j_resource_adapter,
+            adapter=self._j_resource_adapter,
         )

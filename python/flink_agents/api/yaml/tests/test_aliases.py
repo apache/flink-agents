@@ -120,11 +120,11 @@ def test_resolve_clazz_resolves_mcp_alias_per_language() -> None:
     # for its language directly.
     assert (
         resolve_clazz("mcp", ResourceType.MCP_SERVER)
-        == ResourceName.McpServer.MCP_SERVER
+        == "flink_agents.integrations.mcp.mcp.MCPServer"
     )
     assert (
         resolve_clazz("mcp", ResourceType.MCP_SERVER, "java")
-        == ResourceName.McpServer.Java.MCP_SERVER
+        == "org.apache.flink.agents.integrations.mcp.MCPServer"
     )
 
 

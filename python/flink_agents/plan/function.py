@@ -328,7 +328,7 @@ class JavaFunction(Function):
                 self.parameter_types,
                 list(args),
             )
-        return decode_java_tool_result(
+        return _decode_java_tool_result(
             self._j_resource_adapter.invokeJavaTool(
                 self.qualname,
                 self.method_name,
@@ -360,7 +360,7 @@ def read_function(data: dict[str, Any]) -> JavaFunction | PythonFunction:
     raise ValueError(msg)
 
 
-def decode_java_tool_result(value: Any) -> Any:
+def _decode_java_tool_result(value: Any) -> Any:
     """Decode the bridge envelope a Java tool call returns.
 
     The Java bridge flattens a ``ToolResponse`` into a map carrying the marker

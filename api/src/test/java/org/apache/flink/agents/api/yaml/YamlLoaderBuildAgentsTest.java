@@ -27,7 +27,6 @@ import org.apache.flink.agents.api.function.PythonFunction;
 import org.apache.flink.agents.api.prompt.Prompt;
 import org.apache.flink.agents.api.resource.PythonResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
-import org.apache.flink.agents.api.resource.ResourceName;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.skills.SkillSourceSpec;
 import org.apache.flink.agents.api.skills.Skills;
@@ -407,7 +406,7 @@ class YamlLoaderBuildAgentsTest {
             // because `type` already fixes the language.
             assertThat(descriptor).isInstanceOf(PythonResourceDescriptor.class);
             assertThat(descriptor.getModule() + "." + descriptor.getClazz())
-                    .isEqualTo(ResourceName.McpServer.Python.MCP_SERVER);
+                    .isEqualTo("flink_agents.integrations.mcp.mcp.MCPServer");
         }
     }
 
@@ -445,7 +444,8 @@ class YamlLoaderBuildAgentsTest {
             // because `type` already fixes the language.
             assertThat(descriptor.getLanguage()).isEqualTo("java");
             assertThat(descriptor.getModule()).isEmpty();
-            assertThat(descriptor.getClazz()).isEqualTo(ResourceName.McpServer.MCP_SERVER);
+            assertThat(descriptor.getClazz())
+                    .isEqualTo("org.apache.flink.agents.integrations.mcp.MCPServer");
         }
     }
 

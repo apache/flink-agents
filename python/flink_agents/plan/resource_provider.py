@@ -227,7 +227,7 @@ JAVA_RESOURCE_MAPPING: dict[ResourceType, str] = {
     ResourceType.EMBEDDING_MODEL: "flink_agents.plan.resource.java.java_embedding_model.JavaEmbeddingModelSetup",
     ResourceType.EMBEDDING_MODEL_CONNECTION: "flink_agents.plan.resource.java.java_embedding_model.JavaEmbeddingModelConnection",
     ResourceType.VECTOR_STORE: "flink_agents.plan.resource.java.java_vector_store.JavaVectorStore",
-    ResourceType.MCP_SERVER: "flink_agents.plan.resource.java.java_mcp_server.JavaMCPServer",
+    ResourceType.MCP_SERVER: "flink_agents.plan.resource.java.java_mcp.JavaMCPServer",
 }
 
 

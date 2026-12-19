@@ -105,6 +105,13 @@ public class AgentPlan implements Serializable {
 
     private static final Logger LOG = LoggerFactory.getLogger(AgentPlan.class);
 
+    /** Built-in MCP server implementations, private so the public ResourceName API stays stable. */
+    private static final String BUILT_IN_JAVA_MCP_SERVER =
+            "org.apache.flink.agents.integrations.mcp.MCPServer";
+
+    private static final String BUILT_IN_PYTHON_MCP_SERVER =
+            "flink_agents.integrations.mcp.mcp.MCPServer";
+
     /** Mapping from action name to action itself. */
     private Map<String, Action> actions;
 
@@ -453,7 +460,7 @@ public class AgentPlan implements Serializable {
         descriptor =
                 new ResourceDescriptor(
                         descriptor.getModule(),
-                        ResourceName.McpServer.MCP_SERVER,
+                        BUILT_IN_JAVA_MCP_SERVER,
                         // Copied, so the plan does not share one mutable map with the
                         // declaration, and null stays null: a declaration that carries no
                         // argument map keeps carrying none.
@@ -467,7 +474,7 @@ public class AgentPlan implements Serializable {
      * pass through and own their own compatibility.
      */
     private void checkBuiltInJavaMCPServerJdk(ResourceDescriptor descriptor) {
-        if (!ResourceName.McpServer.MCP_SERVER.equals(descriptor.getClazz())) {
+        if (!BUILT_IN_JAVA_MCP_SERVER.equals(descriptor.getClazz())) {
             return;
         }
         int javaVersion = Runtime.version().feature();
@@ -493,7 +500,7 @@ public class AgentPlan implements Serializable {
         Map<String, Object> arguments = descriptor.getInitialArguments();
         return new ResourceDescriptor(
                 descriptor.getModule(),
-                ResourceName.McpServer.MCP_SERVER,
+                BUILT_IN_JAVA_MCP_SERVER,
                 // Copied, so the plan does not share one mutable map with the declaration, and
                 // null stays null: a declaration that carries no argument map keeps carrying none.
                 arguments == null ? null : new HashMap<>(arguments));
@@ -600,7 +607,7 @@ public class AgentPlan implements Serializable {
                             descriptor -> {
                                 PythonResourceDescriptor.Builder builder =
                                         PythonResourceDescriptor.Builder.newBuilder(
-                                                ResourceName.McpServer.Python.MCP_SERVER);
+                                                BUILT_IN_PYTHON_MCP_SERVER);
                                 Map<String, Object> arguments = descriptor.getInitialArguments();
                                 if (arguments != null) {
                                     arguments.forEach(builder::addInitialArgument);

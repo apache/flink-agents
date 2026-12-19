@@ -20,7 +20,6 @@ package org.apache.flink.agents.runtime;
 
 import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
-import org.apache.flink.agents.api.resource.ResourceName;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.plan.resourceprovider.JavaResourceProvider;
 import org.apache.flink.agents.plan.resourceprovider.ResourceProvider;
@@ -87,7 +86,7 @@ public class JavaMCPResourceDiscovery {
             throws Exception {
         if (provider instanceof JavaResourceProvider) {
             ResourceDescriptor descriptor = ((JavaResourceProvider) provider).getDescriptor();
-            if (ResourceName.McpServer.MCP_SERVER.equals(descriptor.getClazz())
+            if ("org.apache.flink.agents.integrations.mcp.MCPServer".equals(descriptor.getClazz())
                     && Runtime.version().feature() < 17) {
                 throw new UnsupportedOperationException(
                         "The built-in Java MCP server '"

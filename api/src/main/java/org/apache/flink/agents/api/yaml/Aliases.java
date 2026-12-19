@@ -216,8 +216,8 @@ public final class Aliases {
         ca.put(
                 ResourceType.MCP_SERVER,
                 buildLangBuckets(
-                        Map.of("mcp", ResourceName.McpServer.MCP_SERVER),
-                        Map.of("mcp", ResourceName.McpServer.Python.MCP_SERVER)));
+                        Map.of("mcp", "org.apache.flink.agents.integrations.mcp.MCPServer"),
+                        Map.of("mcp", "flink_agents.integrations.mcp.mcp.MCPServer")));
 
         // MODEL_ROUTER. Each loader accepts only its own implementation.
         ca.put(

@@ -110,7 +110,7 @@ class YamlLoaderBuildersTest {
         // The loader resolves the alias directly to the built-in Python implementation,
         // because `type` already fixes the language.
         assertThat(descriptor.getModule() + "." + descriptor.getClazz())
-                .isEqualTo(ResourceName.McpServer.Python.MCP_SERVER);
+                .isEqualTo("flink_agents.integrations.mcp.mcp.MCPServer");
         assertThat(descriptor.getInitialArguments())
                 .containsExactlyEntriesOf(Map.of("endpoint", "http://127.0.0.1:8000/mcp"));
     }

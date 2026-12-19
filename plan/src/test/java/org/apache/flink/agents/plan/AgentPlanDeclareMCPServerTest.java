@@ -27,7 +27,6 @@ import org.apache.flink.agents.api.chat.messages.ImageBlock;
 import org.apache.flink.agents.api.chat.messages.TextBlock;
 import org.apache.flink.agents.api.context.RunnerContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
-import org.apache.flink.agents.api.resource.ResourceName;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.resource.TestResourceContexts;
 import org.apache.flink.agents.api.tools.ToolMetadata;
@@ -82,7 +81,8 @@ class AgentPlanDeclareMCPServerTest {
 
         @org.apache.flink.agents.api.annotation.MCPServer
         public static ResourceDescriptor testMcpServer() {
-            return ResourceDescriptor.Builder.newBuilder(ResourceName.McpServer.MCP_SERVER)
+            return ResourceDescriptor.Builder.newBuilder(
+                            "org.apache.flink.agents.integrations.mcp.MCPServer")
                     .addInitialArgument("endpoint", MCP_ENDPOINT)
                     .addInitialArgument("timeout", Duration.ofSeconds(30))
                     .build();
@@ -358,7 +358,7 @@ class AgentPlanDeclareMCPServerTest {
 
         @org.apache.flink.agents.api.annotation.MCPServer(lang = "python")
         public static ResourceDescriptor pythonMCPServerWithoutArguments() {
-            return new ResourceDescriptor("", ResourceName.McpServer.Python.MCP_SERVER, null);
+            return new ResourceDescriptor("", "flink_agents.integrations.mcp.mcp.MCPServer", null);
         }
 
         @Action(EventType.InputEvent)
@@ -372,7 +372,8 @@ class AgentPlanDeclareMCPServerTest {
 
         @org.apache.flink.agents.api.annotation.MCPServer(lang = "java")
         public static ResourceDescriptor javaMCPServerWithoutArguments() {
-            return new ResourceDescriptor("", ResourceName.McpServer.MCP_SERVER, null);
+            return new ResourceDescriptor(
+                    "", "org.apache.flink.agents.integrations.mcp.MCPServer", null);
         }
 
         @Action(EventType.InputEvent)

@@ -31,9 +31,11 @@ from flink_agents.api.chat_message import MessageRole
 from flink_agents.api.resource import JavaResourceDescriptor, ResourceType
 from flink_agents.api.tools.tool import ToolMetadata, ToolType
 from flink_agents.api.trace import ToolExecutionMetadataKeys
-from flink_agents.plan.resource.java.java_mcp_prompt import JavaMCPPrompt
-from flink_agents.plan.resource.java.java_mcp_server import JavaMCPServer
-from flink_agents.plan.resource.java.java_mcp_tool import JavaMCPTool
+from flink_agents.plan.resource.java.java_mcp import (
+    JavaMCPPrompt,
+    JavaMCPServer,
+    JavaMCPTool,
+)
 from flink_agents.plan.resource.java.java_resource_wrapper import JavaTool
 from flink_agents.plan.resource_provider import JavaResourceProvider
 from flink_agents.runtime.mcp_resource_discovery import discover_mcp_resources
@@ -131,7 +133,7 @@ class _FakeJavaBridge:
             "inputSchema": _INPUT_SCHEMA,
         }
 
-    def invokeTool(self, tool: _FakeJavaTool, arguments: dict[str, Any]) -> dict:
+    def invokeToolInstance(self, tool: _FakeJavaTool, arguments: dict[str, Any]) -> dict:
         self.invocations.append((tool, arguments))
         return {
             "__flink_agents_tool_result__": "response",

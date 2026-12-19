@@ -174,10 +174,10 @@ CLAZZ_ALIASES: Dict[ResourceType, Dict[str, Dict[str, str]]] = {
         # Each bucket names the built-in implementation for its language directly:
         # `type` already fixes the language, so no placeholder step is needed.
         "python": {
-            "mcp": ResourceName.McpServer.MCP_SERVER,
+            "mcp": "flink_agents.integrations.mcp.mcp.MCPServer",
         },
         "java": {
-            "mcp": ResourceName.McpServer.Java.MCP_SERVER,
+            "mcp": "org.apache.flink.agents.integrations.mcp.MCPServer",
         },
     },
     ResourceType.MODEL_ROUTER: {
