@@ -43,11 +43,12 @@ answer it received does not pass a quality check.
 
 {{< hint info >}}
 Routers are declared with the Programmatic API or YAML in Java and Python.
-Register them on an Agent or its execution environment. Python supports the rules
+Register them on an Agent or its execution environment, or pass a router directly
+to the built-in `ReActAgent` via `model_router` (Python) or
+`ReActAgent.builderWithModelRouter(...)` (Java). Python supports the rules
 and custom strategies; the LLM judge, decision model strategies, and quality-triggered
 escalation are Java only.
-Java annotations and Python decorators are not supported. The built-in `ReActAgent`
-does not accept a router in place of its chat model setup.
+Java annotations and Python decorators are not supported.
 {{< /hint >}}
 
 <span id="quick-start"></span>
@@ -124,6 +125,50 @@ execution environment.
 
 Python uses `default_model(name)` and `fallback(enabled=...)`; it does not yet
 support `escalation(...)`.
+
+### Use with ReActAgent
+
+Pass the router descriptor built by `ModelRouter.of(...).build()` directly to
+the built-in `ReActAgent` instead of a single chat model descriptor. Register
+the candidate `CHAT_MODEL` setups on the `ReActAgent` or the
+`AgentsExecutionEnvironment`:
+
+{{< tabs "Use ModelRouter with ReActAgent" >}}
+{{< tab "Python" >}}
+```python
+router = (
+    ModelRouter.of("small", "big")
+    .strategy(Strategies.rules({"big": r"\b(code|sql|program|analyze|prove)\b"}))
+    .default_model("small")
+    .fallback(enabled=True)
+    .build()
+)
+
+agent = ReActAgent(model_router=router, skills=["math-calculator"])
+```
+{{< /tab >}}
+{{< tab "Java" >}}
+```java
+ResourceDescriptor router =
+        ModelRouter.of("small", "big")
+                .strategy(Strategies.rules(Map.of("big", "\\b(code|sql|program|analyze|prove)\\b")))
+                .defaultModel("small")
+                .fallback(true)
+                .build();
+
+ReActAgent agent =
+        ReActAgent.builderWithModelRouter(router)
+                .skillNames(List.of("math-calculator"))
+                .build();
+```
+{{< /tab >}}
+{{< /tabs >}}
+
+When `skills` are configured on a `ReActAgent` using a `ModelRouter`, those
+skills are exposed to every router candidate while `bash` opt-in and
+`allowed_commands` remain controlled by each candidate setup. When
+`output_schema` is set, the reasoning prompt asks for JSON matching the schema
+and each selected candidate still applies native finalization where supported.
 
 <span id="yaml"></span>
 

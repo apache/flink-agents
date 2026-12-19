@@ -24,15 +24,20 @@ from pyflink.common.typeinfo import Types
 
 from flink_agents.api.agents.react_agent import (
     _DEFAULT_CHAT_MODEL,
+    _DEFAULT_MODEL_ROUTER,
     _DEFAULT_NATIVE_SCHEMA_PROMPT,
     _DEFAULT_SCHEMA_PROMPT,
+    ROUTER_SKILL_BINDINGS_CONFIG_KEY,
     ReActAgent,
 )
-from flink_agents.api.agents.types import render_row_type_json_schema
+from flink_agents.api.agents.types import OutputSchema, render_row_type_json_schema
 from flink_agents.api.chat_message import MessageRole
+from flink_agents.api.chat_models.routing import ModelRouter, Strategies
+from flink_agents.api.events.chat_event import ChatRequestEvent
 from flink_agents.api.events.event import InputEvent
 from flink_agents.api.prompts.prompt import Prompt
 from flink_agents.api.resource import (
+    MODEL_ROUTER_PLACEHOLDER,
     JavaResourceDescriptor,
     ResourceDescriptor,
     ResourceType,
@@ -450,3 +455,130 @@ def test_skills_object_keeps_the_descriptor_language() -> None:
     assert isinstance(actual, JavaResourceDescriptor)
     assert (actual.target_module, actual.target_clazz) == ("", "com.example.ChatModel")
     assert len(actual.arguments["skills_sources"]) == 1
+
+
+def _sample_router() -> ResourceDescriptor:
+    return (
+        ModelRouter.of("small", "big")
+        .strategy(Strategies.rules({"big": r"\bcode\b"}))
+        .default_model("small")
+        .fallback(enabled=True)
+        .build()
+    )
+
+
+def test_model_router_registration_and_flags() -> None:
+    """model_router registers under MODEL_ROUTER and skips native schema prompt."""
+    router = _sample_router()
+    skills = Skills.from_local_dir("/tmp/router-skills")
+
+    class Answer(BaseModel):
+        value: int
+
+    agent = ReActAgent(model_router=router, output_schema=Answer, skills=skills)
+
+    assert agent.resources[ResourceType.MODEL_ROUTER][_DEFAULT_MODEL_ROUTER] is router
+    assert _DEFAULT_CHAT_MODEL not in agent.resources[ResourceType.CHAT_MODEL]
+    assert _DEFAULT_SCHEMA_PROMPT in agent.resources[ResourceType.PROMPT]
+    assert _DEFAULT_NATIVE_SCHEMA_PROMPT not in agent.resources[ResourceType.PROMPT]
+    assert agent.resources[ResourceType.SKILLS]["_react_agent_skills"] is skills
+
+    action_config = agent.actions["start_action"][2]
+    assert action_config["use_model_router"] is True
+    bindings = action_config[ROUTER_SKILL_BINDINGS_CONFIG_KEY]
+    assert bindings[_DEFAULT_MODEL_ROUTER]["skills"] == []
+    assert bindings[_DEFAULT_MODEL_ROUTER]["skills_sources"] == skills.sources
+
+
+def test_model_router_xor_and_descriptor_validation() -> None:
+    """ReActAgent enforces XOR, 3-target router checks, and reserved names."""
+    with pytest.raises(ValueError, match="neither was provided"):
+        ReActAgent()
+
+    with pytest.raises(ValueError, match="not both"):
+        ReActAgent(chat_model=_descriptor(), model_router=_sample_router())
+
+    with pytest.raises(TypeError, match="chat_model must be a ResourceDescriptor"):
+        ReActAgent(chat_model="small")  # type: ignore[arg-type]
+
+    with pytest.raises(TypeError, match="model_router must be a ResourceDescriptor"):
+        ReActAgent(model_router="router")  # type: ignore[arg-type]
+
+    for misplaced_router in [
+        _sample_router(),
+        ResourceDescriptor(clazz="flink_agents.plan.routing.model_router.ModelRouter"),
+        ResourceDescriptor(clazz="flink_agents.api.chat_models.routing.ModelRouter"),
+        JavaResourceDescriptor(clazz=MODEL_ROUTER_PLACEHOLDER),
+        JavaResourceDescriptor(
+            clazz="org.apache.flink.agents.plan.routing.ModelRouter"
+        ),
+        JavaResourceDescriptor(
+            clazz="org.apache.flink.agents.api.chat.model.routing.ModelRouter"
+        ),
+    ]:
+        with pytest.raises(ValueError, match="model_router="):
+            ReActAgent(chat_model=misplaced_router)
+
+    with pytest.raises(TypeError, match="Python descriptor"):
+        ReActAgent(
+            model_router=JavaResourceDescriptor(
+                clazz=MODEL_ROUTER_PLACEHOLDER, candidates=["small"]
+            )
+        )
+
+    with pytest.raises(ValueError, match=r"ModelRouter\.of"):
+        ReActAgent(model_router=_descriptor())
+
+    for reserved in ("_default_chat_model", "_default_model_router"):
+        reserved_router = (
+            ModelRouter.of(reserved)
+            .strategy(Strategies.rules({}))
+            .default_model(reserved)
+            .build()
+        )
+        with pytest.raises(ValueError, match="reserved"):
+            ReActAgent(model_router=reserved_router)
+
+
+@pytest.mark.parametrize(
+    "bad_skills",
+    [b"abc", bytearray(b"abc"), {"a": 1}, {"a", "b"}, 123],
+)
+def test_non_sequence_skills_are_rejected(bad_skills: Any) -> None:
+    """Non-sequence and bytes-like skills inputs are rejected in both modes."""
+    with pytest.raises(TypeError, match="skills must be a sequence"):
+        ReActAgent(chat_model=_descriptor(), skills=bad_skills)
+    with pytest.raises(TypeError, match="skills must be a sequence"):
+        ReActAgent(model_router=_sample_router(), skills=bad_skills)
+
+
+def test_start_action_with_model_router_emits_router_and_json_prompt() -> None:
+    """start_action emits _default_model_router and never probes _default_chat_model."""
+
+    class Answer(BaseModel):
+        value: int
+
+    schema = OutputSchema(output_schema=Answer)
+    config = {
+        "use_model_router": True,
+        "output_schema": schema,
+        "has_user_prompt": False,
+    }
+    ctx = MagicMock()
+    ctx.get_action_config_value.side_effect = lambda key: config.get(key)
+    ctx.get_resource.side_effect = lambda name, _rt: (
+        Prompt.from_text("JSON schema instruction")
+        if name == _DEFAULT_SCHEMA_PROMPT
+        else (_ for _ in ()).throw(AssertionError(f"Unexpected lookup: {name}"))
+    )
+
+    ReActAgent.start_action(InputEvent(input="hello"), ctx)
+
+    ctx.send_event.assert_called_once()
+    sent = ctx.send_event.call_args[0][0]
+    assert isinstance(sent, ChatRequestEvent)
+    assert sent.model == _DEFAULT_MODEL_ROUTER
+    assert sent.output_schema is schema
+    assert [m.role for m in sent.messages] == [MessageRole.SYSTEM, MessageRole.USER]
+    assert sent.messages[0].text == "JSON schema instruction"
+    assert sent.messages[1].text == "hello"

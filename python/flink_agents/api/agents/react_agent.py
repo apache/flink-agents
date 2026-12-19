@@ -18,7 +18,7 @@
 import logging
 from collections.abc import Sequence
 from concurrent.futures import CancelledError
-from typing import TYPE_CHECKING, Annotated, cast
+from typing import TYPE_CHECKING, Annotated, Any, cast
 
 from pydantic import (
     BaseModel,
@@ -39,23 +39,30 @@ from flink_agents.api.chat_message import (
     find_first_system_message,
 )
 from flink_agents.api.chat_models.chat_model import BaseChatModelSetup
+from flink_agents.api.chat_models.routing import RouterDeclaration
 from flink_agents.api.decorators import action
 from flink_agents.api.events.chat_event import ChatRequestEvent
 from flink_agents.api.events.event import Event, InputEvent, OutputEvent
 from flink_agents.api.events.event_type import EventType
 from flink_agents.api.prompts.prompt import Prompt
 from flink_agents.api.react_loop_budget import ReActLoopBudget
-from flink_agents.api.resource import ResourceDescriptor, ResourceType
+from flink_agents.api.resource import (
+    MODEL_ROUTER_PLACEHOLDER,
+    ResourceDescriptor,
+    ResourceType,
+)
 from flink_agents.api.runner_context import RunnerContext
 from flink_agents.api.skills import Skills
 from flink_agents.api.stability import Experimental, internal, stable
 
 if TYPE_CHECKING:
     from flink_agents.api.events.chat_event import ChatResponseEvent
+    from flink_agents.api.skills import SkillSourceSpec
 
 _LOG = logging.getLogger(__name__)
 
 _DEFAULT_CHAT_MODEL = "_default_chat_model"
+_DEFAULT_MODEL_ROUTER = "_default_model_router"
 _DEFAULT_SCHEMA_PROMPT = "_default_schema_prompt"
 _DEFAULT_NATIVE_SCHEMA_PROMPT = "_default_native_schema_prompt"
 _DEFAULT_USER_PROMPT = "_default_user_prompt"
@@ -65,24 +72,80 @@ _DEFAULT_USER_PROMPT = "_default_user_prompt"
 # keeping a sub-agent's prompts its own on a runtime whose child scope falls
 # back to the root agent's resources.
 _HAS_USER_PROMPT = "has_user_prompt"
+_USE_MODEL_ROUTER = "use_model_router"
+ROUTER_SKILL_BINDINGS_CONFIG_KEY = "_router_skill_bindings"
 _OUTPUT_SCHEMA = "_output_schema"
 _SKILLS_ARGUMENT = "skills"
 _SKILLS_SOURCES_ARGUMENT = "skills_sources"
 _SKILLS_RESOURCE_NAME = "_react_agent_skills"
+
+_RESERVED_MODEL_NAMES = frozenset({_DEFAULT_CHAT_MODEL, _DEFAULT_MODEL_ROUTER})
+_PYTHON_ROUTER_TARGETS = frozenset(
+    {
+        ("", MODEL_ROUTER_PLACEHOLDER),
+        ("flink_agents.plan.routing.model_router", "ModelRouter"),
+        ("flink_agents.api.chat_models.routing", "ModelRouter"),
+    }
+)
+_JAVA_ROUTER_TARGETS = frozenset(
+    {
+        MODEL_ROUTER_PLACEHOLDER,
+        "org.apache.flink.agents.plan.routing.ModelRouter",
+        "org.apache.flink.agents.api.chat.model.routing.ModelRouter",
+    }
+)
+
+
+def _is_python_router_descriptor(descriptor: ResourceDescriptor) -> bool:
+    return (
+        descriptor.language == "python"
+        and (descriptor.target_module, descriptor.target_clazz)
+        in _PYTHON_ROUTER_TARGETS
+    )
+
+
+def _is_java_router_descriptor(descriptor: ResourceDescriptor) -> bool:
+    return (
+        descriptor.language == "java"
+        and descriptor.target_clazz in _JAVA_ROUTER_TARGETS
+    )
+
+
+def _is_router_descriptor(descriptor: ResourceDescriptor) -> bool:
+    return _is_python_router_descriptor(descriptor) or _is_java_router_descriptor(
+        descriptor
+    )
+
+
+def _normalize_skill_names(skills: Sequence[str] | None) -> list[str]:
+    """Validate and deduplicate a sequence of skill names preserving order."""
+    if skills is None:
+        return []
+    if isinstance(skills, str):
+        # A bare string would otherwise be iterated into one-letter skill names.
+        err_msg = (
+            "skills must be a sequence of skill names or a Skills object, "
+            f"not the string {skills!r}."
+        )
+        raise TypeError(err_msg)
+    if isinstance(skills, bytes | bytearray) or not isinstance(skills, Sequence):
+        err_msg = (
+            "skills must be a sequence of skill names or a Skills object, "
+            f"not {type(skills).__name__}."
+        )
+        raise TypeError(err_msg)
+    return list(dict.fromkeys(skills))
 
 
 def _with_skills(
     chat_model: ResourceDescriptor, skills: Sequence[str] | None
 ) -> ResourceDescriptor:
     """Combine constructor skills into a copy of the chat model descriptor."""
-    if isinstance(skills, str):
-        # A bare string would otherwise be iterated into one-letter skill names.
-        err_msg = f"skills must be a list of skill names, not the string {skills!r}."
-        raise TypeError(err_msg)
-    if not skills:
+    normalized = _normalize_skill_names(skills)
+    if not normalized:
         return chat_model
     declared = chat_model.arguments.get(_SKILLS_ARGUMENT) or []
-    merged = list(dict.fromkeys([*declared, *skills]))
+    merged = list(dict.fromkeys([*declared, *normalized]))
     return chat_model.model_copy(
         update={"arguments": {**chat_model.arguments, _SKILLS_ARGUMENT: merged}}
     )
@@ -171,7 +234,10 @@ class ReActAgent(Agent):
     def __init__(
         self,
         *,
-        chat_model: ResourceDescriptor,
+        chat_model: ResourceDescriptor | None = None,
+        model_router: Annotated[
+            ResourceDescriptor | None, Experimental(since=V1_0_0)
+        ] = None,
         prompt: Prompt | None = None,
         output_schema: type[BaseModel] | RowTypeInfo | None = None,
         skills: Sequence[str] | Skills | None = None,
@@ -181,66 +247,171 @@ class ReActAgent(Agent):
 
         Parameters
         ----------
-        chat_model : ResourceDescriptor
-            The descriptor of the chat model used in this ReAct agent.
+        chat_model : Optional[ResourceDescriptor] = None
+            The descriptor of the chat model used in this ReAct agent. Mutually
+            exclusive with ``model_router``.
+        model_router : Optional[ResourceDescriptor] = None
+            The descriptor of a :class:`ModelRouter` built via
+            ``ModelRouter.of(...).build()`` used to route chat requests across
+            registered candidate chat models. Mutually exclusive with
+            ``chat_model``.
         prompt : Optional[Prompt] = None
             Prompt to instruct the llm, could include input and output example,
             task and so on.
         output_schema : Optional[Union[type[BaseModel], RowTypeInfo]] = None
             The schema should be RowTypeInfo or subclass of BaseModel. When given,
             the ReAct agent adds a system prompt describing it and parses the
-            response according to it. If the chat model applies the schema
-            natively, the prompt describes the schema's fields without requiring
-            JSON, and the schema is applied on the final conversion. Otherwise it
-            asks for a JSON response matching the schema.
+            response according to it. With a single ``chat_model``, if the chat
+            model applies the schema natively, the prompt describes the schema's
+            fields without requiring JSON, and the schema is applied on the final
+            conversion. With ``model_router``, the prompt always asks for a JSON
+            response matching the schema during reasoning, while native schema
+            finalization is applied per selected candidate where supported.
         skills : Optional[Sequence[str] | Skills] = None
-            Either the names of the skills to expose to the chat model, each
-            matching the ``name`` of a ``SKILL.md`` available to the agent, or a
-            :class:`Skills` object declaring one or more skill sources.
+            Either the names of the skills to expose to the chat model (or router
+            candidates), each matching the ``name`` of a ``SKILL.md`` available
+            to the agent, or a :class:`Skills` object declaring one or more skill
+            sources.
 
             With names, they are combined with the ``skills`` argument of
-            ``chat_model``: the descriptor's skills come first, followed by these,
-            keeping only the first occurrence of each name. ``None`` or an empty
-            sequence adds nothing, so the descriptor is used exactly as given.
+            ``chat_model`` (or each candidate when using ``model_router``): the
+            model's declared skills come first, followed by these, keeping only
+            the first occurrence of each name. ``None`` or an empty sequence adds
+            nothing, so the descriptor is used exactly as given.
 
             With a :class:`Skills` object, its sources are registered on the agent
-            and recorded as a marker on the chat model descriptor; the skill names
-            are resolved from those sources at runtime and appended to any
-            explicitly named skills. A single ``Skills`` may declare several
+            and recorded as a marker on the chat model (or router candidates); the
+            skill names are resolved from those sources at runtime and appended to
+            any explicitly named skills. A single ``Skills`` may declare several
             sources, so the object is not limited to one source. To combine
             sources declared in separate objects, gather them into one ``Skills``,
             declare further ``@skills`` methods, or register them on the agent with
             ``add_resource``. An empty ``Skills`` adds nothing.
 
             In both forms the descriptor itself is never modified, and only skill
-            names are combined; the ``bash`` tool's command policy, such as
-            ``allowed_commands``, stays owned by the chat model descriptor and is
-            left unchanged.
+            names/sources are combined; the ``bash`` tool's opt-in and command
+            policy, such as ``allowed_commands``, stay owned by each chat model
+            descriptor and are left unchanged.
 
         Raises:
         ------
+        ValueError
+            If neither or both of ``chat_model`` and ``model_router`` are
+            provided, if a router descriptor is passed to ``chat_model``, if
+            ``model_router`` is invalid or references reserved internal model
+            names.
         TypeError
-            If the schema is neither a RowTypeInfo nor a BaseModel subclass, if a
-            BaseModel schema cannot be rendered as a JSON Schema, or if ``skills``
-            is a bare string rather than a sequence of names.
+            If ``chat_model`` or ``model_router`` is not a ``ResourceDescriptor``,
+            if ``model_router`` is not a Python descriptor, if the schema is
+            neither a RowTypeInfo nor a BaseModel subclass, if a BaseModel schema
+            cannot be rendered as a JSON Schema, or if ``skills`` is a bare string
+            or non-sequence.
         """
         super().__init__()
 
-        # Handle skills: either a Skills object (register sources + marker) or
-        # a list of skill names (merge into descriptor's "skills" argument).
-        if isinstance(skills, Skills):
-            if skills.sources:
-                self.add_resource(_SKILLS_RESOURCE_NAME, ResourceType.SKILLS, skills)
-                chat_model = _with_skills_sources(chat_model, skills)
-            # else: empty Skills — pass descriptor unchanged
-        else:
-            chat_model = _with_skills(chat_model, skills)
+        if chat_model is None and model_router is None:
+            err_msg = (
+                "ReActAgent requires exactly one of 'chat_model' or 'model_router', "
+                "but neither was provided."
+            )
+            raise ValueError(err_msg)
+        if chat_model is not None and model_router is not None:
+            err_msg = (
+                "ReActAgent accepts either 'chat_model' or 'model_router', not both."
+            )
+            raise ValueError(err_msg)
 
-        self.add_resource(
-            _DEFAULT_CHAT_MODEL,
-            ResourceType.CHAT_MODEL,
-            chat_model,
-        )
+        router_skill_bindings: dict[str, dict[str, Any]] | None = None
+
+        if chat_model is not None:
+            if not isinstance(chat_model, ResourceDescriptor):
+                err_msg = (
+                    "chat_model must be a ResourceDescriptor, "
+                    f"got {type(chat_model).__name__}."
+                )
+                raise TypeError(err_msg)
+            if _is_router_descriptor(chat_model):
+                err_msg = (
+                    "chat_model received a ModelRouter descriptor; "
+                    "pass it via 'model_router=' instead."
+                )
+                raise ValueError(err_msg)
+
+            # Handle skills: either a Skills object (register sources + marker) or
+            # a list of skill names (merge into descriptor's "skills" argument).
+            if isinstance(skills, Skills):
+                if skills.sources:
+                    self.add_resource(
+                        _SKILLS_RESOURCE_NAME, ResourceType.SKILLS, skills
+                    )
+                    chat_model = _with_skills_sources(chat_model, skills)
+                # else: empty Skills — pass descriptor unchanged
+            else:
+                chat_model = _with_skills(chat_model, skills)
+
+            self.add_resource(
+                _DEFAULT_CHAT_MODEL,
+                ResourceType.CHAT_MODEL,
+                chat_model,
+            )
+        else:
+            if not isinstance(model_router, ResourceDescriptor):
+                err_msg = (
+                    "model_router must be a ResourceDescriptor, "
+                    f"got {type(model_router).__name__}."
+                )
+                raise TypeError(err_msg)
+            if model_router.language != "python":
+                err_msg = (
+                    f"Model router '{_DEFAULT_MODEL_ROUTER}' must use a Python "
+                    "descriptor in a Python agent."
+                )
+                raise TypeError(err_msg)
+            if not _is_python_router_descriptor(model_router):
+                target = (
+                    f"{model_router.target_module}.{model_router.target_clazz}"
+                    if model_router.target_module
+                    else model_router.target_clazz
+                )
+                err_msg = (
+                    "model_router must be built with ModelRouter.of(...).build(), "
+                    f"got target '{target}'."
+                )
+                raise ValueError(err_msg)
+
+            declaration = RouterDeclaration(**model_router.arguments)
+            for candidate in declaration.candidates:
+                if candidate in _RESERVED_MODEL_NAMES:
+                    err_msg = (
+                        f"Model router candidate name '{candidate}' is reserved "
+                        "for internal ReActAgent resources."
+                    )
+                    raise ValueError(err_msg)
+
+            self.add_resource(
+                _DEFAULT_MODEL_ROUTER,
+                ResourceType.MODEL_ROUTER,
+                model_router,
+            )
+
+            router_skill_names: list[str] = []
+            router_skill_sources: list[SkillSourceSpec] = []
+            if isinstance(skills, Skills):
+                if skills.sources:
+                    self.add_resource(
+                        _SKILLS_RESOURCE_NAME, ResourceType.SKILLS, skills
+                    )
+                    router_skill_sources = list(skills.sources)
+            else:
+                router_skill_names = _normalize_skill_names(skills)
+
+            if router_skill_names or router_skill_sources:
+                router_skill_bindings = {
+                    _DEFAULT_MODEL_ROUTER: {
+                        _SKILLS_ARGUMENT: router_skill_names,
+                        _SKILLS_SOURCES_ARGUMENT: router_skill_sources,
+                    }
+                }
 
         if output_schema:
             if isinstance(output_schema, type) and issubclass(output_schema, BaseModel):
@@ -258,9 +429,12 @@ class ReActAgent(Agent):
             self._resources[ResourceType.PROMPT][_DEFAULT_SCHEMA_PROMPT] = (
                 Prompt.from_text(text=schema_prompt)
             )
-            self._resources[ResourceType.PROMPT][_DEFAULT_NATIVE_SCHEMA_PROMPT] = (
-                Prompt.from_text(text=f"{_NATIVE_SCHEMA_PROMPT_PREFIX}{json_schema}")
-            )
+            if model_router is None:
+                self._resources[ResourceType.PROMPT][_DEFAULT_NATIVE_SCHEMA_PROMPT] = (
+                    Prompt.from_text(
+                        text=f"{_NATIVE_SCHEMA_PROMPT_PREFIX}{json_schema}"
+                    )
+                )
 
         if prompt:
             self._resources[ResourceType.PROMPT][_DEFAULT_USER_PROMPT] = prompt
@@ -274,6 +448,12 @@ class ReActAgent(Agent):
             else None,
             has_user_prompt=bool(prompt),
             **({"budget": budget} if budget is not None else {}),
+            **({_USE_MODEL_ROUTER: True} if model_router is not None else {}),
+            **(
+                {ROUTER_SKILL_BINDINGS_CONFIG_KEY: router_skill_bindings}
+                if router_skill_bindings is not None
+                else {}
+            ),
         )
 
     @staticmethod
@@ -343,9 +523,14 @@ class ReActAgent(Agent):
                 index = find_first_system_message(usr_msgs)
                 usr_msgs = usr_msgs[: index + 1] + instruct + usr_msgs[index + 1 :]
 
+        use_model_router = bool(ctx.get_action_config_value(key=_USE_MODEL_ROUTER))
+        target_model = (
+            _DEFAULT_MODEL_ROUTER if use_model_router else _DEFAULT_CHAT_MODEL
+        )
+
         ctx.send_event(
             ChatRequestEvent(
-                model=_DEFAULT_CHAT_MODEL,
+                model=target_model,
                 messages=usr_msgs,
                 output_schema=output_schema,
                 budget=budget,
@@ -367,9 +552,16 @@ class ReActAgent(Agent):
         provider. If so, the loop is told the schema's fields without being asked
         for JSON, and the schema is applied on the final conversion.
 
+        When routing through ``model_router``, candidate selection happens inside
+        ``ChatModelAction`` and candidates may differ in native schema support, so
+        this returns ``False`` and keeps the JSON instruction while each selected
+        candidate still applies native finalization when supported.
+
         Any failure answers ``False`` and keeps the JSON instruction: the chat
         model action asks the same question and reports the failure itself.
         """
+        if ctx.get_action_config_value(key=_USE_MODEL_ROUTER):
+            return False
         try:
             chat_model = ctx.get_resource(_DEFAULT_CHAT_MODEL, ResourceType.CHAT_MODEL)
             return isinstance(
