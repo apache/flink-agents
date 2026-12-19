@@ -97,6 +97,25 @@ public final class TraceContext implements Serializable {
                         "triggerEventId", requireNonEmpty(triggerEventId, "triggerEventId")));
     }
 
+    /** Starts a fresh attempt when a checkpointed Action is dispatched for replay. */
+    @Internal
+    public TraceContext restartAction(boolean previouslyStarted) {
+        Map<String, Object> metadata = new LinkedHashMap<>(entityMetadata);
+        if (previouslyStarted) {
+            metadata.put("recovered", true);
+            metadata.put("previousExecutionId", executionId);
+        }
+        return new TraceContext(
+                inputRunId,
+                businessKey,
+                agentName,
+                UUID.randomUUID().toString(),
+                null,
+                ExecutionReporter.EntityTypes.ACTION,
+                entityName,
+                metadata);
+    }
+
     /**
      * Describes an Event using its existing identity and the available run and source references.
      *

@@ -1837,6 +1837,7 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
                     List<ActionTask> rootTasks = new ArrayList<>();
                     for (ActionTask task : state.get()) {
                         if (!task.isSubgraphEvent()) {
+                            task.restartExecution();
                             rootTasks.add(task);
                         }
                     }
@@ -1849,9 +1850,7 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
                     // quiesces), so the root is always retained here to drive the replay.
                     state.update(rootTasks);
                     for (ActionTask actionTask : rootTasks) {
-                        builtInMetrics.restoreActionTask(
-                                actionTask.getTraceContext(),
-                                actionTask.isExecutionStartedNotified());
+                        builtInMetrics.restoreActionTask(actionTask.getTraceContext());
                     }
                 });
 

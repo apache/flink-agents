@@ -153,6 +153,9 @@ class RunnerContextImplExecutionReporterTest {
                 .containsExactlyEntriesOf(metadata);
         assertThat(records.get(1).getTimestamp()).isEqualTo("2026-01-01T00:00:00.001Z");
         assertThat(records.get(2).getTimestamp()).isEqualTo("2026-01-01T00:00:00.025Z");
+        assertThat(records)
+                .extracting(TraceRecord::getDurationMs)
+                .containsExactly(null, null, 24.0);
     }
 
     @Test
@@ -194,6 +197,55 @@ class RunnerContextImplExecutionReporterTest {
                 .containsEntry("errorMessage", "backend down");
         assertThat(failure.getProblemCategory())
                 .isEqualTo(ExecutionReporter.ProblemCategories.TOOL_CALL_FAILED);
+    }
+
+    @Test
+    void occurrenceTimesRetainPrecisionAndOnlyTheFirstStartOfEachAttempt() throws Exception {
+        List<TraceRecord> records = new ArrayList<>();
+        RunnerContextImpl runner =
+                new RunnerContextImpl(
+                        null,
+                        () -> {},
+                        emptyAgentPlan(),
+                        null,
+                        "job",
+                        TypeInformation.of(Event.class)
+                                .createSerializer(new SerializerConfigImpl()));
+        switchToChatModelAction(runner, List.of(records::add));
+        String start = "2026-01-01T00:00:00.000000001Z";
+        String end = "2026-01-01T00:00:00.000123457Z";
+        runner.reportExecutionStartedAt("a", "custom", "x", Map.of(), start);
+        runner.reportExecutionStartedAt("a", "custom", "x", Map.of(), end);
+        runner.reportExecutionSucceededAt("a", "custom", "x", Map.of(), end);
+        runner.reportExecutionSucceededAt("a", "custom", "x", Map.of(), end);
+        runner.reportExecutionStartedAt("b", "tool", "x", Map.of(), end);
+        runner.reportExecutionFailedAt("b", "tool", "x", Map.of(), new Exception(), null, start);
+        runner.reportExecutionCreated("c", "tool", "x", Map.of());
+        runner.reportExecutionFailed("c", "tool", "x", Map.of(), new Exception(), null);
+        runner.reportExecutionStartedAt("d", "tool", "x", Map.of(), "invalid");
+        runner.reportExecutionSucceededAt("d", "tool", "x", Map.of(), end);
+        assertThat(records)
+                .extracting(TraceRecord::getDurationMs)
+                .containsExactly(null, null, 0.123456, null, null, null, null, null, null, null);
+    }
+
+    @Test
+    void aNewActionDoesNotInheritAnUnfinishedComponentsStart() throws Exception {
+        List<TraceRecord> records = new ArrayList<>();
+        RunnerContextImpl runner =
+                new RunnerContextImpl(
+                        null,
+                        () -> {},
+                        emptyAgentPlan(),
+                        null,
+                        "job",
+                        TypeInformation.of(Event.class)
+                                .createSerializer(new SerializerConfigImpl()));
+        switchToChatModelAction(runner, List.of(records::add));
+        runner.reportExecutionStarted("id", "tool", "x", Map.of());
+        switchToChatModelAction(runner, List.of(records::add));
+        runner.reportExecutionSucceeded("id", "tool", "x", Map.of());
+        assertThat(records.get(1).getDurationMs()).isNull();
     }
 
     @Test
@@ -469,6 +521,7 @@ class RunnerContextImplExecutionReporterTest {
                 .isEqualTo(ExecutionReporter.ProblemCategories.TOOL_CALL_FAILED);
         assertThat(records.get(1).getTimestamp()).isEqualTo("2026-01-01T00:00:01.001Z");
         assertThat(failure.getTimestamp()).isEqualTo("2026-01-01T00:00:01.125Z");
+        assertThat(failure.getDurationMs()).isEqualTo(124.0);
     }
 
     @Test
@@ -513,7 +566,9 @@ class RunnerContextImplExecutionReporterTest {
                             assertThat(record.getContext().getEntityMetadata()).isEmpty();
                             assertThat(record.getTimestamp()).isNotBlank();
                         });
+        assertThat(records.get(1).getDurationMs()).isPositive();
         TraceRecord failure = records.get(2);
+        assertThat(failure.getDurationMs()).isNull();
         assertThat(failure.getAttributes())
                 .containsEntry("errorType", "builtins.ValueError")
                 .containsEntry("errorMessage", "invalid JSON");

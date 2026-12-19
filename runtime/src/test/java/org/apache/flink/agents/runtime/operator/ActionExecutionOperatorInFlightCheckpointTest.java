@@ -21,14 +21,22 @@ import org.apache.flink.agents.api.Event;
 import org.apache.flink.agents.api.InputEvent;
 import org.apache.flink.agents.api.OutputEvent;
 import org.apache.flink.agents.api.agents.AgentExecutionOptions;
+import org.apache.flink.agents.api.configuration.AgentConfigOptions;
 import org.apache.flink.agents.api.context.DurableCallable;
 import org.apache.flink.agents.api.context.RunnerContext;
+import org.apache.flink.agents.api.logger.LoggerType;
+import org.apache.flink.agents.api.logger.TraceLogTarget;
+import org.apache.flink.agents.api.logger.TraceLoggerFactory;
+import org.apache.flink.agents.api.trace.TraceContext;
+import org.apache.flink.agents.api.trace.TraceRecord;
 import org.apache.flink.agents.plan.AgentConfiguration;
 import org.apache.flink.agents.plan.AgentPlan;
 import org.apache.flink.agents.plan.JavaFunction;
 import org.apache.flink.agents.plan.actions.Action;
 import org.apache.flink.agents.runtime.async.ContinuationActionExecutor;
+import org.apache.flink.agents.runtime.operator.ActionExecutionOperatorTest.RecordingTraceLogger;
 import org.apache.flink.agents.runtime.operator.parallel.ParallelExecutionCoordinator;
+import org.apache.flink.agents.runtime.tracelog.Slf4jTraceLogger;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.api.java.functions.KeySelector;
 import org.apache.flink.runtime.checkpoint.OperatorSubtaskState;
@@ -37,6 +45,8 @@ import org.apache.flink.state.rocksdb.EmbeddedRocksDBStateBackend;
 import org.apache.flink.streaming.runtime.streamrecord.StreamRecord;
 import org.apache.flink.streaming.runtime.tasks.mailbox.TaskMailbox;
 import org.apache.flink.streaming.util.KeyedOneInputStreamOperatorTestHarness;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -48,6 +58,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assumptions.assumeThat;
@@ -62,6 +73,17 @@ class ActionExecutionOperatorInFlightCheckpointTest {
             ParallelExecutionCoordinator.workerCeiling(NUM_ASYNC_THREADS);
     private static final long SETUP_TIMEOUT_SECONDS = 10;
 
+    @BeforeEach
+    void captureTraceRecords() {
+        RecordingTraceLogger.reset();
+        TraceLoggerFactory.registerFactory(LoggerType.SLF4J, config -> new RecordingTraceLogger());
+    }
+
+    @AfterEach
+    void restoreLoggerFactory() {
+        TraceLoggerFactory.registerFactory(LoggerType.SLF4J, Slf4jTraceLogger::new);
+    }
+
     @ParameterizedTest
     @CsvSource({"false,false", "false,true", "true,false", "true,true"})
     @Timeout(60)
@@ -72,6 +94,7 @@ class ActionExecutionOperatorInFlightCheckpointTest {
         assertThat(CheckpointAgent.BLOCKING).hasSize(WORKERS);
         AgentConfiguration config = new AgentConfiguration();
         config.set(AgentExecutionOptions.NUM_ASYNC_THREADS, NUM_ASYNC_THREADS);
+        config.set(AgentConfigOptions.TRACE_LOG_TARGETS, List.of(TraceLogTarget.all()));
         AgentPlan plan = CheckpointAgent.getAgentPlan(config);
         OperatorSubtaskState snapshot;
         try (KeyedOneInputStreamOperatorTestHarness<Long, Long, Object> original =
@@ -107,6 +130,13 @@ class ActionExecutionOperatorInFlightCheckpointTest {
             CheckpointAgent.releaseAll();
         }
 
+        Map<String, TraceContext> originalStarts =
+                RecordingTraceLogger.records().stream()
+                        .filter(record -> TraceRecord.Statuses.STARTED.equals(record.getStatus()))
+                        .map(TraceRecord::getContext)
+                        .filter(context -> "action".equals(context.getEntityType()))
+                        .collect(Collectors.toMap(TraceContext::getEntityName, context -> context));
+        assertThat(originalStarts).hasSize(WORKERS + 1);
         AgentConfiguration serialConfig = new AgentConfiguration();
         serialConfig.set(AgentExecutionOptions.PARALLEL_EXECUTION_ENABLED, false);
         try (KeyedOneInputStreamOperatorTestHarness<Long, Long, Object> inspect =
@@ -119,11 +149,23 @@ class ActionExecutionOperatorInFlightCheckpointTest {
             for (int i = 0; i <= WORKERS; i++) {
                 ActionTask task = operator.getOperatorStateManager().pollNextActionTask();
                 assertThat(task).isNotNull();
-                assertThat(task.isExecutionStartedNotified())
-                        .isEqualTo(i < WORKERS || finishLaterTasks);
+                assertThat(task.isExecutionStartedNotified()).isFalse();
+                TraceContext attempt = task.getTraceContext();
+                TraceContext previous = originalStarts.get(attempt.getEntityName());
+                assertThat(attempt.getInputRunId()).isEqualTo(previous.getInputRunId());
+                assertThat(attempt.getExecutionId()).isNotEqualTo(previous.getExecutionId());
+                if (i < WORKERS || finishLaterTasks) {
+                    assertThat(attempt.getEntityMetadata())
+                            .containsEntry("recovered", true)
+                            .containsEntry("previousExecutionId", previous.getExecutionId());
+                } else {
+                    assertThat(attempt.getEntityMetadata())
+                            .doesNotContainKeys("recovered", "previousExecutionId");
+                }
             }
         }
 
+        RecordingTraceLogger.reset();
         CheckpointAgent.reset();
         try (KeyedOneInputStreamOperatorTestHarness<Long, Long, Object> restored =
                 harness(plan, rocksDb)) {
@@ -138,6 +180,25 @@ class ActionExecutionOperatorInFlightCheckpointTest {
             CheckpointAgent.releaseAll();
             ((ActionExecutionOperator<?, ?>) restored.getOperator()).waitInFlightEventsFinished();
             assertOutputs(restored);
+            Map<String, List<TraceRecord>> attempts =
+                    RecordingTraceLogger.records().stream()
+                            .filter(record -> "action".equals(record.getContext().getEntityType()))
+                            .collect(
+                                    Collectors.groupingBy(
+                                            record -> record.getContext().getExecutionId()));
+            assertThat(attempts).hasSize(WORKERS + 1);
+            for (List<TraceRecord> attempt : attempts.values()) {
+                assertThat(attempt)
+                        .extracting(TraceRecord::getStatus)
+                        .containsExactly(
+                                TraceRecord.Statuses.STARTED, TraceRecord.Statuses.SUCCESS);
+                assertThat(attempt.get(1).getDurationMs()).isPositive();
+                TraceContext context = attempt.get(1).getContext();
+                assertThat(context).isEqualTo(attempt.get(0).getContext());
+                TraceContext previous = originalStarts.get(context.getEntityName());
+                assertThat(context.getExecutionId()).isNotEqualTo(previous.getExecutionId());
+                assertThat(context.getInputRunId()).isEqualTo(previous.getInputRunId());
+            }
         } finally {
             CheckpointAgent.releaseAll();
         }

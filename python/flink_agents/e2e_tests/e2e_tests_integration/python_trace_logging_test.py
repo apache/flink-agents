@@ -472,6 +472,10 @@ def test_python_execution_reports_preserve_caller_identity(tmp_path: Path) -> No
                 status,
                 status,
             ]
+            assert "durationMs" not in call_reports[0]
+            assert "durationMs" not in call_reports[1]
+            assert call_reports[2]["durationMs"] >= 0
+            assert "durationMs" not in call_reports[3]
             for record in call_reports:
                 assert record["entityName"] == "shared_tool"
                 assert record["inputRunId"] == input_event["inputRunId"]
@@ -552,6 +556,8 @@ def test_python_execution_identity_survives_await_and_action_context_switch(
         ("release_result", "success"),
         ("await_result", "success"),
     ]
+    assert components[2]["durationMs"] > 0
+    assert components[3]["durationMs"] > components[2]["durationMs"]
     call_ids = {
         record["parentExecutionId"]: record["executionId"]
         for record in components
@@ -655,6 +661,8 @@ def test_llm_trace_records_per_call_usage(tmp_path: Path) -> None:
             record for record in llm_records if record["inputRunId"] == run_id
         ]
         assert [started["status"], succeeded["status"]] == ["started", "success"]
+        assert "durationMs" not in started
+        assert succeeded["durationMs"] > 0
         assert started["entityMetadata"] == {"model": "request-alias"}
         expected = (
             {

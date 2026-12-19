@@ -551,12 +551,12 @@ public class TaskLifecycleListenerNotificationTest {
             ParkingAgent.allow.countDown();
             operator.waitInFlightEventsFinished();
 
-            List<String> prefix =
-                    new ArrayList<>(List.of("recordStart:" + recordedKey, "prepared:handleInput"));
-            if (queued) {
-                prefix.add("started:handleInput");
-            }
-            assertLifecycleWithTransfers(prefix, recordedKey);
+            assertLifecycleWithTransfers(
+                    List.of(
+                            "recordStart:" + recordedKey,
+                            "prepared:handleInput",
+                            "started:handleInput"),
+                    recordedKey);
             List<StreamRecord<Object>> output =
                     (List<StreamRecord<Object>>) restored.getRecordOutput();
             List<Long> expectedOutput = new ArrayList<>();
