@@ -20,7 +20,7 @@ from collections.abc import Mapping
 from typing import Any, ClassVar, Dict
 
 from ollama import Client
-from pydantic import ConfigDict, Field
+from pydantic import Field
 
 from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.configuration import NumericRange
@@ -295,7 +295,6 @@ class OllamaEmbeddingModelSetup(BaseEmbeddingModelSetup):
         parameters (default: empty).
     """
 
-    model_config = ConfigDict(hide_input_in_errors=True)
     _setup_configuration: ClassVar[type[OllamaEmbeddingSetupConfiguration]] = (
         OllamaEmbeddingSetupConfiguration
     )
