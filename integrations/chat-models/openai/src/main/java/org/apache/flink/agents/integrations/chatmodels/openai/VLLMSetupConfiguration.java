@@ -20,6 +20,7 @@ package org.apache.flink.agents.integrations.chatmodels.openai;
 import org.apache.flink.agents.api.annotation.ApiVersions;
 import org.apache.flink.agents.api.annotation.Experimental;
 import org.apache.flink.agents.api.annotation.Stable;
+import org.apache.flink.agents.api.configuration.NonBlank;
 import org.apache.flink.agents.api.configuration.NumericRange;
 import org.apache.flink.agents.api.configuration.ResourceOption;
 import org.apache.flink.agents.api.resource.ResourceName;
@@ -35,6 +36,7 @@ public final class VLLMSetupConfiguration extends OpenAICompatibleSetupConfigura
     public static final ResourceOption<String> MODEL =
             ResourceOption.builder("model", String.class)
                     .required()
+                    .constraint(new NonBlank())
                     .description("Model name served by the vLLM server.")
                     .build();
 

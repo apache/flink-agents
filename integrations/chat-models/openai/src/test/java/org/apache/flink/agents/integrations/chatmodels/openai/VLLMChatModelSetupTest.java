@@ -67,7 +67,7 @@ class VLLMChatModelSetupTest {
                         .build();
         assertThatThrownBy(() -> new VLLMChatModelSetup(desc, NOOP))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("Chat model setup model must not be blank.");
+                .hasMessageContaining("model: value must not be blank");
     }
 
     @Test

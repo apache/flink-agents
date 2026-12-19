@@ -24,6 +24,7 @@ import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.tools.Tool;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -113,13 +114,15 @@ public class OpenAICompletionsSetup extends BaseChatModelSetup {
             List<Tool> tools,
             Map<String, Object> modelParams,
             Object outputSchema) {
-        Map<String, Object> overrides = configuration.parseOverrides(modelParams);
-        String requestModel = (String) overrides.getOrDefault("model", model);
+        Map<String, Object> overrides = modelParams == null ? Map.of() : modelParams;
+        Object requestModel = overrides.getOrDefault("model", model);
         if (!tools.isEmpty()
-                && requiresNoReasoningForTools(requestModel)
+                && requestModel instanceof String
+                && requiresNoReasoningForTools((String) requestModel)
                 && !overrides.containsKey(REASONING_EFFORT_KEY)
                 && configuration.get(OpenAICompletionsSetupConfiguration.REASONING_EFFORT)
                         == null) {
+            overrides = new HashMap<>(overrides);
             overrides.put(REASONING_EFFORT_KEY, NO_REASONING_EFFORT);
         }
         return super.chat(messages, tools, overrides, outputSchema);
@@ -127,10 +130,5 @@ public class OpenAICompletionsSetup extends BaseChatModelSetup {
 
     boolean requiresNoReasoningForTools(String model) {
         return MODELS_CALLING_TOOLS_ONLY_WITHOUT_REASONING.contains(model);
-    }
-
-    @Override
-    public Map<String, Object> getParameters() {
-        return configuration.modelParameters();
     }
 }

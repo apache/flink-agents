@@ -249,30 +249,18 @@ class OpenAISetupRequestParametersTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
-    void additionalKwargsAreOnlyAllowedAtSetupInitialization(boolean responses) throws Exception {
-        Map<String, Object> extras =
-                Map.of("temperature", "0.5", "metadata", Map.of("tag", "setup"));
-        Map<String, Object> arguments = Map.of("temperature", 3, "additional_kwargs", extras);
-        assertThat(setup(responses, arguments).getParameters())
-                .containsEntry("temperature", 0.5)
-                .containsEntry("metadata", Map.of("tag", "setup"))
-                .doesNotContainKey("additional_kwargs");
-        JsonNode body = request(responses, arguments, Map.of("temperature", 0.7));
+    void setupExtrasSelectDefaultModelBeforeCallOverrides(boolean responses) throws Exception {
+        Map<String, Object> extras = new HashMap<>();
+        extras.put("model", null);
+        extras.put("metadata", Map.of("tag", "setup"));
+        Map<String, Object> arguments = Map.of("model", "other", "additional_kwargs", extras);
+        JsonNode body = request(responses, arguments, Map.of("temperature", "0.7"), true);
+        assertThat(body.path("model").textValue()).isEqualTo("gpt-6-luna");
         assertTemperature(body, 0.7);
         assertThat(body.path("metadata").path("tag").textValue()).isEqualTo("setup");
         assertThat(body.has("additional_kwargs")).isFalse();
-        assertThatThrownBy(() -> setup(responses, Map.of("additional_kwargs", arguments)))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("additional_kwargs");
-        for (Object value : new Object[] {extras, Map.of(), null}) {
-            assertThatThrownBy(
-                            () ->
-                                    request(
-                                            responses,
-                                            arguments,
-                                            Collections.singletonMap("additional_kwargs", value)))
-                    .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessageContaining("additional_kwargs");
+        if (!responses) {
+            assertThat(body.path("reasoning_effort").textValue()).isEqualTo("none");
         }
     }
 

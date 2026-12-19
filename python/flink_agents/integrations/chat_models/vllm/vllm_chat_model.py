@@ -21,7 +21,7 @@ from typing_extensions import override
 
 from flink_agents.api.agents.types import OutputSchema, native_output_model
 from flink_agents.api.api_versions import V1_0_0
-from flink_agents.api.configuration import NumericRange
+from flink_agents.api.configuration import NonBlank, NumericRange
 from flink_agents.api.resource import ResourceName
 from flink_agents.api.resource_option import ResourceOption
 from flink_agents.api.stability import Experimental, stable
@@ -138,7 +138,11 @@ class VLLMSetupConfiguration(OpenAICompatibleSetupConfiguration):
     RESOURCE_NAME: ClassVar[str] = ResourceName.ChatModel.VLLM_SETUP
 
     MODEL: ClassVar[ResourceOption[str]] = ResourceOption(
-        "model", str, required=True, description="Model name served by the vLLM server."
+        "model",
+        str,
+        required=True,
+        constraint=NonBlank(),
+        description="Model name served by the vLLM server.",
     )
     TOP_P: Annotated[ResourceOption[float], Experimental(since=V1_0_0)] = (
         ResourceOption(

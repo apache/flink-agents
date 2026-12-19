@@ -54,7 +54,7 @@ from flink_agents.api.chat_models.chat_model import (
     NativeStructuredOutputSupport,
 )
 from flink_agents.api.chat_result import ChatResult, TokenUsage
-from flink_agents.api.configuration import AllowedValues, NumericRange
+from flink_agents.api.configuration import AllowedValues, NonBlank, NumericRange
 from flink_agents.api.resource import ResourceName
 from flink_agents.api.resource_configuration import ResourceConfiguration
 from flink_agents.api.resource_option import ResourceOption
@@ -116,7 +116,7 @@ _NATIVE_STRUCTURED_OUTPUT_MODELS = frozenset(
 # (for example gpt-6.2-astra) or call tools through the Responses API only, so "none"
 # would either fail the request or turn reasoning off without making tool calls
 # possible.
-_MODELS_CALLING_TOOLS_ONLY_WITHOUT_REASONING = frozenset({"gpt-6-luna", "gpt-6-sol"})
+_MODELS_CALLING_TOOLS_ONLY_WITHOUT_REASONING = ("gpt-6-luna", "gpt-6-sol")
 
 _ReasoningEffort = Literal["none", "minimal", "low", "medium", "high", "xhigh", "max"]
 
@@ -540,7 +540,7 @@ class OpenAICompatibleSetupConfiguration(BaseChatModelSetupConfiguration):
         )
     )
 
-    _MODEL_KEYS = (
+    OPTIONS = (
         "model",
         "temperature",
         "max_completion_tokens",
@@ -550,33 +550,6 @@ class OpenAICompatibleSetupConfiguration(BaseChatModelSetupConfiguration):
         "reasoning_effort",
     )
 
-    def __init__(self, arguments: Mapping[str, Any]) -> None:
-        """Validate the effective parameters after applying additional kwargs."""
-        merged = dict(arguments)
-        raw = merged.get("additional_kwargs")
-        if isinstance(raw, Mapping):
-            extras = dict(raw)
-            if "additional_kwargs" in extras:
-                msg = "additional_kwargs cannot contain another additional_kwargs."
-                raise ValueError(msg)
-            for key in self._MODEL_KEYS:
-                if key in extras:
-                    merged[key] = extras.pop(key)
-            if any(not isinstance(key, str) for key in extras):
-                msg = "additional_kwargs: expected string keys"
-                raise ValueError(msg)
-            merged["additional_kwargs"] = extras
-        model = merged.get("model")
-        if model is None:
-            merged.pop("model", None)
-        elif not isinstance(model, str):
-            msg = "model: expected a string"
-            raise ValueError(msg)
-        elif not model.strip():
-            msg = "Chat model setup model must not be blank."
-            raise ValueError(msg)
-        super().__init__(merged)
-
 
 @stable(since=V1_0_0)
 class OpenAISetupConfiguration(OpenAICompatibleSetupConfiguration):
@@ -585,7 +558,11 @@ class OpenAISetupConfiguration(OpenAICompatibleSetupConfiguration):
     RESOURCE_NAME: ClassVar[str] = ResourceName.ChatModel.OPENAI_COMPLETIONS_SETUP
 
     MODEL: ClassVar[ResourceOption[str]] = ResourceOption(
-        "model", str, DEFAULT_OPENAI_MODEL, description="OpenAI model name."
+        "model",
+        str,
+        DEFAULT_OPENAI_MODEL,
+        constraint=NonBlank(),
+        description="OpenAI model name.",
     )
     TOP_P: Annotated[ResourceOption[float], Experimental(since=V1_0_0)] = (
         ResourceOption(
@@ -599,14 +576,13 @@ class OpenAISetupConfiguration(OpenAICompatibleSetupConfiguration):
         "store", bool, False, description="Store the completion for later retrieval."
     )
 
-    _MODEL_KEYS = (*OpenAICompatibleSetupConfiguration._MODEL_KEYS, "store")
+    OPTIONS = (*OpenAICompatibleSetupConfiguration.OPTIONS, "store")
 
 
 class OpenAICompatibleChatModelSetup(BaseChatModelSetup):
     """Common request handling for OpenAI-compatible Chat Completions clients."""
 
     _setup_configuration: ClassVar[type[OpenAICompatibleSetupConfiguration]]
-    _no_reasoning_tool_models: ClassVar[frozenset[str]] = frozenset()
 
     temperature: float | None = Field(
         default=None,
@@ -629,55 +605,6 @@ class OpenAICompatibleChatModelSetup(BaseChatModelSetup):
         default=None,
         description=OpenAICompatibleSetupConfiguration.REASONING_EFFORT.get_description(),
     )
-
-    @override
-    def chat(
-        self,
-        messages: Sequence[ChatMessage],
-        prompt_args: Mapping[str, Any] | None = None,
-        *,
-        tools: List[Tool] | None = None,
-        output_schema: OutputSchema | None = None,
-        **kwargs: Any,
-    ) -> ChatResult:
-        """Apply overrides before choosing the model's tool-call reasoning default."""
-        if "additional_kwargs" in kwargs:
-            msg = "additional_kwargs is only allowed during setup initialization."
-            raise ValueError(msg)
-        if "model" in kwargs and kwargs["model"] is None:
-            msg = "model: expected a non-blank string for the request"
-            raise ValueError(msg)
-        overrides = kwargs.keys() & self._setup_configuration._MODEL_KEYS
-        if overrides:
-            parsed = self._setup_configuration.from_arguments(
-                {
-                    "connection": self.connection,
-                    "model": self.model,
-                    **{key: kwargs[key] for key in overrides},
-                }
-            )._as_arguments()
-            kwargs.update({key: parsed[key] for key in overrides})
-        request_tools = self.tools if tools is None else tools
-        request = {**self.model_kwargs, **kwargs}
-        if (
-            request_tools
-            and "reasoning_effort" not in request
-            and request.get("model") in self._no_reasoning_tool_models
-        ):
-            kwargs["reasoning_effort"] = "none"
-        return super().chat(
-            messages, prompt_args, tools=tools, output_schema=output_schema, **kwargs
-        )
-
-    @property
-    def model_kwargs(self) -> Dict[str, Any]:
-        """Return chat model settings."""
-        parameters = self.additional_kwargs.copy()
-        for key in self._setup_configuration._MODEL_KEYS:
-            value = getattr(self, key)
-            if value is not None and (key != "strict" or value):
-                parameters[key] = value
-        return parameters
 
 
 class OpenAIChatModelSetup(OpenAICompatibleChatModelSetup):
@@ -722,11 +649,32 @@ class OpenAIChatModelSetup(OpenAICompatibleChatModelSetup):
     _setup_configuration: ClassVar[type[OpenAISetupConfiguration]] = (
         OpenAISetupConfiguration
     )
-    _no_reasoning_tool_models: ClassVar[frozenset[str]] = (
-        _MODELS_CALLING_TOOLS_ONLY_WITHOUT_REASONING
-    )
 
     store: bool = Field(
         default=OpenAISetupConfiguration.STORE.get_default_value(),
         description=OpenAISetupConfiguration.STORE.get_description(),
     )
+
+    @override
+    def chat(
+        self,
+        messages: Sequence[ChatMessage],
+        prompt_args: Mapping[str, Any] | None = None,
+        *,
+        tools: List[Tool] | None = None,
+        output_schema: OutputSchema | None = None,
+        **kwargs: Any,
+    ) -> ChatResult:
+        """Apply overrides before choosing the model's tool-call reasoning default."""
+        request_tools = self.tools if tools is None else tools
+        request_model = kwargs.get("model", self.model)
+        if (
+            request_tools
+            and request_model in _MODELS_CALLING_TOOLS_ONLY_WITHOUT_REASONING
+            and "reasoning_effort" not in kwargs
+            and self.reasoning_effort is None
+        ):
+            kwargs["reasoning_effort"] = "none"
+        return super().chat(
+            messages, prompt_args, tools=tools, output_schema=output_schema, **kwargs
+        )

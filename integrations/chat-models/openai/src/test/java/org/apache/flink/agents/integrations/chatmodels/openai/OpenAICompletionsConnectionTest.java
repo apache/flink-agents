@@ -217,6 +217,16 @@ class OpenAICompletionsConnectionTest {
     }
 
     @Test
+    void rejectsFractionalTokenLimit() {
+        Map<String, Object> parameters = params("gpt-4o");
+        parameters.put("max_completion_tokens", 2.5);
+        assertThatThrownBy(
+                        () -> connection().buildRequest(userMessage(), List.of(), parameters, null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("max_completion_tokens");
+    }
+
+    @Test
     void timeoutSurvivesDescriptorJsonRoundTripAndConfiguresSdk() throws Exception {
         for (Map.Entry<Duration, Duration> testCase :
                 List.of(

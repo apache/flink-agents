@@ -17,15 +17,9 @@
  */
 package org.apache.flink.agents.integrations.chatmodels.openai;
 
-import org.apache.flink.agents.api.chat.messages.ChatMessage;
-import org.apache.flink.agents.api.chat.messages.ChatResult;
 import org.apache.flink.agents.api.chat.model.BaseChatModelSetup;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
-import org.apache.flink.agents.api.tools.Tool;
-
-import java.util.List;
-import java.util.Map;
 
 /**
  * Chat model setup for the OpenAI Responses API.
@@ -62,8 +56,6 @@ import java.util.Map;
  */
 public class OpenAIResponsesModelSetup extends BaseChatModelSetup {
 
-    private final OpenAIResponsesSetupConfiguration configuration;
-
     public OpenAIResponsesModelSetup(
             ResourceDescriptor descriptor, ResourceContext resourceContext) {
         this(
@@ -77,21 +69,6 @@ public class OpenAIResponsesModelSetup extends BaseChatModelSetup {
             ResourceContext resourceContext,
             OpenAIResponsesSetupConfiguration configuration) {
         super(descriptor, resourceContext, configuration);
-        this.configuration = configuration;
         this.model = configuration.model();
-    }
-
-    @Override
-    public ChatResult chat(
-            List<ChatMessage> messages,
-            List<Tool> tools,
-            Map<String, Object> modelParams,
-            Object outputSchema) {
-        return super.chat(messages, tools, configuration.parseOverrides(modelParams), outputSchema);
-    }
-
-    @Override
-    public Map<String, Object> getParameters() {
-        return configuration.modelParameters();
     }
 }
