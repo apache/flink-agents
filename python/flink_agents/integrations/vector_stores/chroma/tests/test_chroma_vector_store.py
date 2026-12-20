@@ -543,6 +543,38 @@ def test_update_document() -> None:
     assert got[0].metadata["score"] == 99
 
 
+# ---------------------------------------------------------------------------
+# Reading documents whose metadata is optional.
+# ---------------------------------------------------------------------------
+@pytest.mark.skipif(not chromadb_available, reason="ChromaDB is not available")
+def test_get_returns_empty_metadata_for_document_without_metadata() -> None:
+    """Chroma reports metadata as optional; an untagged document reads back empty.
+
+    The documents are written straight through the Chroma collection, the way
+    any other writer would, so one of them carries no metadata at all.
+    """
+    vs = ChromaVectorStore(
+        name="chroma_vector_store",
+        embedding_model=None,
+        collection="optional_metadata",
+    )
+    collection = vs.client.create_collection("optional_metadata")
+    collection.add(ids=["plain"], documents=["alpha"], embeddings=[[1.0, 0.0]])
+    collection.add(
+        ids=["tagged"],
+        documents=["beta"],
+        embeddings=[[0.0, 1.0]],
+        metadatas=[{"kind": "note"}],
+    )
+
+    got = vs.get(ids=["plain", "tagged"])
+
+    assert [d.id for d in got] == ["plain", "tagged"]
+    assert got[0].content == "alpha"
+    assert got[0].metadata == {}
+    assert got[1].metadata == {"kind": "note"}
+
+
 @pytest.mark.skipif(api_key is None, reason="TEST_API_KEY is not set")
 def test_cloud_chroma_vector_store() -> None:
     """Test cloud ChromaDB vector store with embedding model integration."""
