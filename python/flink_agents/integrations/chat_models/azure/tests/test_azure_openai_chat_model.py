@@ -17,24 +17,31 @@
 #################################################################################
 import math
 import os
-from unittest.mock import MagicMock
+from pathlib import Path
+from typing import Any
+from unittest.mock import MagicMock, patch
 
+import httpx2
 import pytest
+from openai import InternalServerError
 from pydantic import ValidationError
 
 from flink_agents.api.chat_message import ChatMessage, MessageRole
 from flink_agents.api.resource import Resource, ResourceType
 from flink_agents.api.resource_context import ResourceContext
+from flink_agents.api.yaml.loader import build_agents
 from flink_agents.integrations.chat_models.azure.azure_openai_chat_model import (
-    MAX_OPENAI_RETRIES,
-    MAX_OPENAI_TIMEOUT_SECONDS,
     AzureOpenAIChatModelConnection,
     AzureOpenAIChatModelSetup,
 )
 from flink_agents.plan.function import PythonFunction
 from flink_agents.plan.tools.function_tool import FunctionTool
 
-pytestmark = pytest.mark.integration
+CONNECTION_OPTIONS = {
+    "api_key": "test-key",
+    "api_version": "2024-10-21",
+    "azure_endpoint": "https://example.openai.azure.com",
+}
 
 test_deployment = os.environ.get("TEST_AZURE_DEPLOYMENT")
 api_key = os.environ.get("AZURE_OPENAI_API_KEY")
@@ -42,6 +49,7 @@ azure_endpoint = os.environ.get("AZURE_OPENAI_ENDPOINT")
 api_version = os.environ.get("AZURE_OPENAI_API_VERSION")
 
 
+@pytest.mark.integration
 @pytest.mark.skipif(api_key is None, reason="AZURE_OPENAI_API_KEY is not set")
 def test_azure_openai_chat_model() -> None:
     connection = AzureOpenAIChatModelConnection(
@@ -87,6 +95,7 @@ def add(a: int, b: int) -> int:
     return a + b
 
 
+@pytest.mark.integration
 @pytest.mark.skipif(api_key is None, reason="AZURE_OPENAI_API_KEY is not set")
 def test_azure_openai_chat_with_tools() -> None:
     connection = AzureOpenAIChatModelConnection(
@@ -131,53 +140,101 @@ def test_model_field_roundtrip() -> None:
     assert restored.model == "test-deployment"
 
 
+def test_connection_defaults_reach_client() -> None:
+    conn = AzureOpenAIChatModelConnection(**CONNECTION_OPTIONS)
+    assert "test-key" not in repr(conn)
+    with conn.client as client:
+        assert client.max_retries == 3
+        assert client._client.timeout.read == 60.0
+
+
 def test_zero_timeout_disables_client_timeout() -> None:
     """Keep zero-timeout semantics aligned with the Java OpenAI SDK."""
-    conn = AzureOpenAIChatModelConnection(
-        api_key="fake-key",
-        azure_endpoint="https://example.openai.azure.com",
-        api_version="2024-02-01",
-        timeout=0,
+    conn = AzureOpenAIChatModelConnection(**CONNECTION_OPTIONS, timeout=0)
+    with conn.client as client:
+        assert client.timeout is None
+        # OpenAI >= 3 wraps timeouts, so compare individual components.
+        transport_timeout = client._client.timeout
+        assert transport_timeout.connect is None
+        assert transport_timeout.read is None
+        assert transport_timeout.write is None
+        assert transport_timeout.pool is None
+
+
+def test_yaml_connection_sends_one_request_with_retries_disabled(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "azure.yaml"
+    path.write_text(
+        "agents:\n"
+        "  - name: a\n"
+        "    chat_model_connections:\n"
+        "      - name: conn\n"
+        "        clazz: azure_openai\n"
+        "        api_key: test-key\n"
+        "        api_version: '2024-10-21'\n"
+        "        azure_endpoint: https://example.openai.azure.com\n"
+        "        timeout: '1.5'\n"
+        "        max_retries: '0'\n"
     )
+    agents, _, _ = build_agents(path)
+    descriptor = agents["a"].resources[ResourceType.CHAT_MODEL_CONNECTION]["conn"]
+    conn = descriptor.clazz(**descriptor.arguments)
+    with (
+        conn.client,
+        patch.object(
+            httpx2.HTTPTransport, "handle_request", return_value=httpx2.Response(503)
+        ) as send,
+        pytest.raises(InternalServerError),
+    ):
+        conn.chat([ChatMessage.user("hi")], model="deployment")
 
-    assert conn.client.timeout is None
-    # openai>=3 wraps timeouts in its own Timeout class, so compare
-    # components instead of instances.
-    transport_timeout = conn.client._client.timeout
-    assert transport_timeout.connect is None
-    assert transport_timeout.read is None
-    assert transport_timeout.write is None
-    assert transport_timeout.pool is None
+    send.assert_called_once()
+    request = send.call_args.args[0]
+    assert request.url.host == "example.openai.azure.com"
+    assert request.url.path == "/openai/deployments/deployment/chat/completions"
+    assert request.url.params["api-version"] == "2024-10-21"
+    assert request.headers["api-key"] == "test-key"
+    assert request.extensions["timeout"]["read"] == 1.5
 
 
-@pytest.mark.parametrize("timeout", [math.nan, math.inf])
-def test_connection_rejects_non_finite_timeout(timeout: float) -> None:
-    with pytest.raises(ValidationError, match="finite"):
-        AzureOpenAIChatModelConnection(
-            api_key="fake-key",
-            azure_endpoint="https://example.openai.azure.com",
-            api_version="2024-02-01",
-            timeout=timeout,
-        )
+@pytest.mark.parametrize("key", list(CONNECTION_OPTIONS))
+def test_required_options_are_non_blank_strings(key: str) -> None:
+    options = CONNECTION_OPTIONS.copy()
+    del options[key]
+    with pytest.raises(ValidationError, match=key) as missing:
+        AzureOpenAIChatModelConnection(**options)
+    assert missing.value.errors()[0]["loc"] == (key,)
+    assert "test-key" not in missing.value.json()
+    for invalid in (None, "", "   ", 123, {"nested": "test-key"}):
+        with pytest.raises(ValidationError, match=key) as error:
+            AzureOpenAIChatModelConnection(**options, **{key: invalid})
+        assert error.value.errors()[0]["loc"] == (key,)
+        assert "test-key" not in error.value.json()
 
 
 @pytest.mark.parametrize(
     ("argument", "value"),
     [
-        ("timeout", MAX_OPENAI_TIMEOUT_SECONDS + 0.001),
-        ("max_retries", MAX_OPENAI_RETRIES + 1),
+        ("timeout", None),
+        ("timeout", math.nan),
+        ("timeout", math.inf),
+        ("timeout", -1),
+        ("timeout", 2_147_483.648),
+        ("timeout", True),
+        ("max_retries", None),
+        ("max_retries", -1),
+        ("max_retries", True),
+        ("max_retries", 1.0),
+        ("max_retries", 2_147_483_648),
+        ("max_retry", 1),
+        ("default_headers", {}),
     ],
 )
-def test_connection_rejects_values_beyond_java_sdk_limits(
-    argument: str, value: float | int
-) -> None:
-    with pytest.raises(ValidationError, match="less than or equal"):
-        AzureOpenAIChatModelConnection(
-            api_key="fake-key",
-            azure_endpoint="https://example.openai.azure.com",
-            api_version="2024-02-01",
-            **{argument: value},
-        )
+def test_invalid_connection_option(argument: str, value: Any) -> None:
+    with pytest.raises(ValidationError, match=argument) as error:
+        AzureOpenAIChatModelConnection(**CONNECTION_OPTIONS, **{argument: value})
+    assert "test-key" not in error.value.json()
 
 
 def test_model_kwargs_nests_additional_kwargs() -> None:

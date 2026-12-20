@@ -640,8 +640,8 @@ Azure OpenAI provides access to OpenAI models (GPT-4, GPT-4o, etc.) through Azur
 | `api_key` | str | Required | Azure OpenAI API key for authentication |
 | `api_version` | str | Required | Azure OpenAI REST API version (e.g., "2024-10-21"). See [API versions](https://learn.microsoft.com/en-us/azure/ai-services/openai/reference#rest-api-versioning) |
 | `azure_endpoint` | str | Required | Azure OpenAI endpoint URL (e.g., `https://{resource-name}.openai.azure.com`) |
-| `timeout` | float | `60.0` | API request timeout in seconds; `0` disables timeouts |
-| `max_retries` | int | `3` | Maximum number of API retry attempts |
+| `timeout` | float | `60.0` | Request timeout in seconds, up to 2147483.647. Set to `0` to disable timeouts. |
+| `max_retries` | int | `3` | Retries after the first attempt, from 0 to 2147483647. Set to `0` to make a single attempt. |
 
 {{< /tab >}}
 
@@ -652,13 +652,21 @@ Azure OpenAI provides access to OpenAI models (GPT-4, GPT-4o, etc.) through Azur
 | `api_key` | String | Required | Azure OpenAI API key for authentication |
 | `api_version` | String | Required | Azure OpenAI REST API version (e.g., "2024-10-21"). See [API versions](https://learn.microsoft.com/en-us/azure/ai-services/openai/reference#rest-api-versioning) |
 | `azure_endpoint` | String | Required | Azure OpenAI endpoint URL (e.g., `https://{resource-name}.openai.azure.com`) — either a direct Azure resource or a proxy/gateway URL that fronts an Azure OpenAI service |
-| `timeout` | Duration / String / Number | `Duration.ofSeconds(60)` | API request timeout in [duration format]({{< ref "docs/operations/configuration#duration-values" >}}); `0` disables timeouts. Integers and unitless integer strings are interpreted as milliseconds. |
-| `max_retries` | int | `3` | Maximum number of API retry attempts; must be non-negative |
-| `azure_url_path_mode` | String | `"AUTO"` | Controls how the SDK constructs Azure OpenAI request URLs. One of `"AUTO"`, `"LEGACY"`, or `"UNIFIED"`. Custom gateways that proxy Azure OpenAI typically need `"LEGACY"` to force the `/openai/deployments/{model}` path |
+| `timeout` | Duration / String / Number | `Duration.ofSeconds(60)` | Request timeout in [duration format]({{< ref "docs/operations/configuration#duration-values" >}}), up to 2147483647 ms. Unitless integers count as milliseconds. Set to `0` to disable timeouts. |
+| `max_retries` | int | `3` | Retries after the first attempt, from 0 to 2147483647. Set to `0` to make a single attempt. |
+| `azure_url_path_mode` | String | `"AUTO"` | Controls how the SDK constructs Azure OpenAI request URLs. Accepts `"AUTO"`, `"LEGACY"`, or `"UNIFIED"` regardless of case. Custom gateways that proxy Azure OpenAI typically need `"LEGACY"` to force the `/openai/deployments/{model}` path |
 
 {{< /tab >}}
 
 {{< /tabs >}}
+
+The connection requires nonblank strings for `api_key`, `api_version`, and
+`azure_endpoint`. Quote the API version in YAML, for example `api_version: "2024-10-21"`.
+
+When upgrading, omit optional settings to use their defaults. Explicit nulls,
+unknown connection options, and a blank Java `azure_url_path_mode` now fail
+validation. For `max_retries`, use an integer or an integer string such as
+`"0"`. Replace floating-point values such as `1.0` with `1`.
 
 #### AzureOpenAIChatModelSetup Parameters
 

@@ -276,22 +276,6 @@ def test_native_not_applied_when_api_version_below_floor() -> None:
     assert "response_format" not in _create_call_kwargs(conn)
 
 
-def test_native_not_applied_when_api_version_empty() -> None:
-    """Native NOT applied when no api-version is configured.
-
-    The empty string stands in for an absent api-version: the field is required at
-    construction, so `None` is rejected by validation before chat() is ever reached.
-    """
-    conn = _connection(api_version="")
-    conn.chat(
-        [ChatMessage.of(MessageRole.USER, "hi")],
-        model=DEPLOYMENT,
-        model_of_azure_deployment="gpt-4o-mini",
-        output_schema=OutputSchema(output_schema=Person),
-    )
-    assert "response_format" not in _create_call_kwargs(conn)
-
-
 def test_native_not_applied_when_schema_none() -> None:
     """Native NOT applied when no output schema is supplied."""
     conn = _connection()
