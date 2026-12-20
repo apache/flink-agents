@@ -18,6 +18,9 @@
 
 package org.apache.flink.agents.integrations.vectorstores.milvus;
 
+import com.google.gson.JsonObject;
+import io.milvus.common.utils.JsonUtils;
+import io.milvus.param.Constant;
 import io.milvus.v2.common.ConsistencyLevel;
 import io.milvus.v2.common.IndexParam.IndexType;
 import io.milvus.v2.common.IndexParam.MetricType;
@@ -56,23 +59,8 @@ public final class MilvusVectorStoreConfiguration extends ResourceConfiguration 
                     .build();
     public static final ResourceOption<String> URI =
             ResourceOption.builder("uri", String.class)
-                    .description(
-                            "Milvus HTTP or HTTPS endpoint. Takes precedence over host and port.")
-                    .build();
-    public static final ResourceOption<String> HOST =
-            ResourceOption.builder("host", String.class)
-                    .defaultValue("localhost")
-                    .description("Milvus host when uri is omitted.")
-                    .build();
-    public static final ResourceOption<Integer> PORT =
-            ResourceOption.builder("port", Integer.class)
-                    .defaultValue(19530)
-                    .constraint(NumericRange.closed(1, 65535))
-                    .description("Milvus port for a bare host name.")
-                    .build();
-    public static final ResourceOption<String> DB_NAME =
-            ResourceOption.builder("db_name", String.class)
-                    .description("Database to use unless the endpoint includes a database path.")
+                    .defaultValue("http://localhost:19530")
+                    .description("Milvus HTTP or HTTPS endpoint with an optional database path.")
                     .build();
     public static final ResourceOption<String> TOKEN =
             ResourceOption.builder("token", String.class)
@@ -87,26 +75,11 @@ public final class MilvusVectorStoreConfiguration extends ResourceConfiguration 
             ResourceOption.builder("password", String.class)
                     .description("Milvus password. Requires username.")
                     .build();
-    public static final ResourceOption<Boolean> ENABLE_PRECHECK =
-            ResourceOption.builder("enable_precheck", Boolean.class)
-                    .defaultValue(false)
-                    .description("Enable Milvus SDK request prechecks.")
-                    .build();
 
     public static final ResourceOption<String> COLLECTION =
             ResourceOption.builder("collection", String.class)
                     .defaultValue(MilvusVectorStore.DEFAULT_COLLECTION)
-                    .description(
-                            "Default target collection. Takes precedence over collection_name and index.")
-                    .build();
-    public static final ResourceOption<String> COLLECTION_NAME =
-            ResourceOption.builder("collection_name", String.class)
-                    .description("Alias for collection. Takes precedence over index.")
-                    .build();
-    public static final ResourceOption<String> INDEX =
-            ResourceOption.builder("index", String.class)
-                    .description(
-                            "Collection alias when collection and collection_name are omitted.")
+                    .description("Default Milvus collection name.")
                     .build();
     public static final ResourceOption<String> ID_FIELD =
             ResourceOption.builder("id_field", String.class)
@@ -133,18 +106,6 @@ public final class MilvusVectorStoreConfiguration extends ResourceConfiguration 
                     .defaultValue(MilvusVectorStore.DEFAULT_DIMENSION)
                     .constraint(NumericRange.atLeast(2))
                     .description("Embedding dimension for new collections.")
-                    .build();
-    public static final ResourceOption<Integer> ID_MAX_LENGTH =
-            ResourceOption.builder("id_max_length", Integer.class)
-                    .defaultValue(MilvusVectorStore.DEFAULT_ID_MAX_LENGTH)
-                    .constraint(NumericRange.closed(1, 65535))
-                    .description("Maximum primary key length in bytes for new collections.")
-                    .build();
-    public static final ResourceOption<Integer> CONTENT_MAX_LENGTH =
-            ResourceOption.builder("content_max_length", Integer.class)
-                    .defaultValue(MilvusVectorStore.DEFAULT_CONTENT_MAX_LENGTH)
-                    .constraint(NumericRange.closed(1, 65535))
-                    .description("Maximum content length in bytes for new collections.")
                     .build();
 
     static final AllowedValues<MetricType> FLOAT_METRICS =
@@ -182,23 +143,35 @@ public final class MilvusVectorStoreConfiguration extends ResourceConfiguration 
                                             IndexType.GPU_CAGRA)))
                     .description("FloatVector index type for new collections.")
                     .build();
-    public static final ResourceOption<Map> INDEX_PARAMS =
-            ResourceOption.builder("index_params", Map.class)
+
+    @SuppressWarnings("unchecked")
+    public static final ResourceOption<Map<String, Object>> INDEX_PARAMS =
+            ResourceOption.builder(
+                            "index_params", (Class<Map<String, Object>>) (Class<?>) Map.class)
                     .defaultValue(Map.of())
                     .description(
                             "Additional Milvus vector index parameters, excluding index_type and metric_type.")
                     .build();
-    public static final ResourceOption<List> METADATA_INDEX_KEYS =
-            ResourceOption.builder("metadata_index_keys", List.class)
-                    .defaultValue(MilvusVectorStore.DEFAULT_METADATA_INDEX_KEYS)
-                    .description("Top-level JSON keys to index in addition to the built-in keys.")
-                    .build();
-    public static final ResourceOption<Map> METADATA_INDEX_CAST_TYPES =
-            ResourceOption.builder("metadata_index_cast_types", Map.class)
+
+    @SuppressWarnings("unchecked")
+    public static final ResourceOption<Map<String, Object>> SEARCH_PARAMS =
+            ResourceOption.builder(
+                            "search_params", (Class<Map<String, Object>>) (Class<?>) Map.class)
                     .defaultValue(Map.of())
                     .description(
-                            "JSON path index cast types by metadata key. Unspecified keys use VARCHAR.")
+                            "Default search parameters such as nprobe or ef, excluding metric_type. A query can replace the entire map.")
                     .build();
+
+    @SuppressWarnings("unchecked")
+    public static final ResourceOption<Map<String, String>> METADATA_INDEX_CAST_TYPES =
+            ResourceOption.builder(
+                            "metadata_index_cast_types",
+                            (Class<Map<String, String>>) (Class<?>) Map.class)
+                    .defaultValue(Map.of())
+                    .description(
+                            "Top-level metadata keys to index and their JSON cast types. Entries extend or override the built-in indexes.")
+                    .build();
+
     public static final ResourceOption<Integer> NUM_SHARDS =
             ResourceOption.builder("num_shards", Integer.class)
                     .defaultValue(MilvusVectorStore.DEFAULT_NUM_SHARDS)
@@ -211,22 +184,11 @@ public final class MilvusVectorStoreConfiguration extends ResourceConfiguration 
                     .description(
                             "Milvus consistency level for collection creation, reads and searches.")
                     .build();
-    public static final ResourceOption<Integer> MAX_GET_LIMIT =
-            ResourceOption.builder("max_get_limit", Integer.class)
-                    .defaultValue(MilvusVectorStore.DEFAULT_MAX_GET_LIMIT)
-                    .constraint(NumericRange.atLeast(1))
-                    .description("Default get limit when neither IDs nor a limit are supplied.")
-                    .build();
-    public static final ResourceOption<Long> LOAD_TIMEOUT_MS =
-            ResourceOption.builder("load_timeout_ms", Long.class)
-                    .defaultValue(MilvusVectorStore.DEFAULT_LOAD_TIMEOUT_MS)
-                    .constraint(NumericRange.greaterThan(0L))
-                    .description(
-                            "Timeout in milliseconds for an explicit synchronous collection load.")
-                    .build();
 
-    static final List<ResourceOption<String>> FIELDS =
-            List.of(ID_FIELD, CONTENT_FIELD, METADATA_FIELD, VECTOR_FIELD);
+    // The SDK writes these entries separately when it builds the search request.
+    private static final Set<String> SEARCH_REQUEST_KEYS =
+            Set.of(Constant.TOP_K, Constant.VECTOR_FIELD, Constant.PARAMS);
+
     private static final Pattern IDENTIFIER = Pattern.compile("[a-zA-Z_][a-zA-Z_0-9]*");
 
     private static final Set<String> JSON_CAST_TYPES =
@@ -239,42 +201,10 @@ public final class MilvusVectorStoreConfiguration extends ResourceConfiguration 
                     "ARRAY_DOUBLE",
                     "ARRAY_VARCHAR");
 
-    final String endpoint;
-    final Map<String, Object> indexParams;
-    final Map<String, String> metadataIndexes;
+    private final Map<String, String> metadataIndexes;
 
-    static MilvusVectorStoreConfiguration fromArguments(@Nullable Map<String, Object> arguments) {
-        if (arguments == null) {
-            arguments = Map.of();
-        }
-        // Check raw values before ResourceConfiguration converts them to strings.
-        for (var option : List.of(EMBEDDING_MODEL, URI, HOST, TOKEN, USERNAME, PASSWORD)) {
-            String key = option.getKey();
-            StringValidationUtils.optionalNonBlank(arguments.get(key), key);
-        }
-        for (var option : List.of(DB_NAME, COLLECTION, COLLECTION_NAME, INDEX)) {
-            String key = option.getKey();
-            Object value = arguments.get(key);
-            if (value != null) {
-                checkIdentifier(key, value);
-            }
-        }
-        // Resolve aliases before applying the collection default, without mutating the descriptor.
-        if (!arguments.containsKey(COLLECTION.getKey())) {
-            for (var alias : List.of(COLLECTION_NAME, INDEX)) {
-                Object value = arguments.get(alias.getKey());
-                if (value != null) {
-                    arguments = new HashMap<>(arguments);
-                    arguments.put(COLLECTION.getKey(), value);
-                    break;
-                }
-            }
-        }
-        return new MilvusVectorStoreConfiguration(arguments);
-    }
-
-    private MilvusVectorStoreConfiguration(Map<String, Object> arguments) {
-        super(arguments);
+    MilvusVectorStoreConfiguration(@Nullable Map<String, Object> arguments) {
+        super(normalize(arguments));
         if ((get(USERNAME) == null) != (get(PASSWORD) == null)) {
             throw new IllegalArgumentException("Supply username and password together.");
         }
@@ -282,22 +212,51 @@ public final class MilvusVectorStoreConfiguration extends ResourceConfiguration 
             throw new IllegalArgumentException("Use either token or username and password.");
         }
 
-        endpoint = resolveEndpoint();
-        validateFields(arguments);
-        indexParams = checkedIndexParams(get(INDEX_PARAMS));
+        validateUri(get(URI));
+        if (get(SEARCH_PARAMS).containsKey(METRIC_TYPE.getKey())) {
+            throw new IllegalArgumentException(
+                    "Set search_params.metric_type only on individual queries.");
+        }
+
         Map<String, String> indexes = new LinkedHashMap<>();
         for (String key : MilvusVectorStore.DEFAULT_METADATA_INDEX_KEYS) {
             indexes.put(key, MilvusVectorStore.DEFAULT_METADATA_INDEX_CAST_TYPE);
         }
-        addMetadataIndexes(indexes, get(METADATA_INDEX_KEYS), get(METADATA_INDEX_CAST_TYPES));
+        addMetadataIndexes(indexes, get(METADATA_INDEX_CAST_TYPES));
         metadataIndexes = Collections.unmodifiableMap(indexes);
     }
 
-    private void validateFields(Map<String, Object> arguments) {
-        Map<String, String> names = new HashMap<>();
-        for (var option : FIELDS) {
+    private static Map<String, Object> normalize(@Nullable Map<String, Object> arguments) {
+        if (arguments == null) {
+            return Map.of();
+        }
+        // Check the original values before ResourceConfiguration converts them to strings.
+        for (var option : List.of(EMBEDDING_MODEL, URI, TOKEN, USERNAME, PASSWORD)) {
             String key = option.getKey();
-            String name = checkIdentifier(key, arguments.getOrDefault(key, get(option)));
+            StringValidationUtils.optionalNonBlank(arguments.get(key), key);
+        }
+        checkIdentifier(
+                COLLECTION.getKey(),
+                arguments.getOrDefault(COLLECTION.getKey(), COLLECTION.getDefaultValue()));
+        validateFields(arguments);
+        Map<String, Object> values = new HashMap<>(arguments);
+        for (var option : List.of(INDEX_PARAMS, SEARCH_PARAMS)) {
+            Object raw = arguments.get(option.getKey());
+            if (raw instanceof Map) {
+                values.put(
+                        option.getKey(),
+                        Collections.unmodifiableMap(copyParams(option, (Map<?, ?>) raw)));
+            }
+        }
+        return values;
+    }
+
+    private static void validateFields(Map<String, Object> arguments) {
+        Map<String, String> names = new HashMap<>();
+        for (var option : List.of(ID_FIELD, CONTENT_FIELD, METADATA_FIELD, VECTOR_FIELD)) {
+            String key = option.getKey();
+            String name =
+                    checkIdentifier(key, arguments.getOrDefault(key, option.getDefaultValue()));
             String previous = names.put(name, key);
             if (previous != null) {
                 throw new IllegalArgumentException(
@@ -321,23 +280,28 @@ public final class MilvusVectorStoreConfiguration extends ResourceConfiguration 
         return overrides.containsKey(key) ? parse(option, overrides.get(key)) : get(option);
     }
 
+    /** A query can replace the defaults. Extracting its metric must not change the caller's map. */
+    Map<String, Object> searchParams(Map<String, Object> overrides) {
+        Object value = overrides.get(SEARCH_PARAMS.getKey());
+        Map<?, ?> params =
+                value instanceof JsonObject
+                        ? JsonUtils.fromJson((JsonObject) value, Map.class)
+                        : get(SEARCH_PARAMS, overrides);
+        return copyParams(SEARCH_PARAMS, params);
+    }
+
     Map<String, Object> indexParams(Map<String, Object> overrides) {
         return overrides.containsKey(INDEX_PARAMS.getKey())
-                ? checkedIndexParams(get(INDEX_PARAMS, overrides))
-                : indexParams;
+                ? copyParams(INDEX_PARAMS, get(INDEX_PARAMS, overrides))
+                : get(INDEX_PARAMS);
     }
 
     Map<String, String> metadataIndexes(Map<String, Object> overrides) {
-        String keys = METADATA_INDEX_KEYS.getKey();
-        String casts = METADATA_INDEX_CAST_TYPES.getKey();
-        if (!overrides.containsKey(keys) && !overrides.containsKey(casts)) {
+        if (!overrides.containsKey(METADATA_INDEX_CAST_TYPES.getKey())) {
             return metadataIndexes;
         }
         Map<String, String> indexes = new LinkedHashMap<>(metadataIndexes);
-        addMetadataIndexes(
-                indexes,
-                parse(METADATA_INDEX_KEYS, overrides.getOrDefault(keys, List.of())),
-                parse(METADATA_INDEX_CAST_TYPES, overrides.getOrDefault(casts, Map.of())));
+        addMetadataIndexes(indexes, get(METADATA_INDEX_CAST_TYPES, overrides));
         return indexes;
     }
 
@@ -347,61 +311,52 @@ public final class MilvusVectorStoreConfiguration extends ResourceConfiguration 
      * <p>Milvus recommends JSON keys made from letters, digits, and underscores. Keeping the
      * configurable index list to that subset also gives deterministic, valid index names.
      */
-    private static void addMetadataIndexes(
-            Map<String, String> indexes, List<?> keys, Map<?, ?> casts) {
-        for (Object key : keys) {
-            indexes.putIfAbsent(
-                    checkIdentifier(METADATA_INDEX_KEYS.getKey(), key),
-                    MilvusVectorStore.DEFAULT_METADATA_INDEX_CAST_TYPE);
+    private static void addMetadataIndexes(Map<String, String> indexes, Map<?, ?> casts) {
+        String option = METADATA_INDEX_CAST_TYPES.getKey();
+        for (var entry : casts.entrySet()) {
+            String key = checkIdentifier(option, entry.getKey());
+            String type =
+                    StringValidationUtils.requireNonBlank(entry.getValue(), option)
+                            .trim()
+                            .toUpperCase(Locale.ROOT);
+            if (!JSON_CAST_TYPES.contains(type)) {
+                throw new IllegalArgumentException(
+                        "metadata_index_cast_types: unsupported Milvus JSON cast type " + type);
+            }
+            indexes.put(key, type);
         }
-        casts.forEach(
-                (key, value) ->
-                        indexes.put(
-                                checkIdentifier(METADATA_INDEX_CAST_TYPES.getKey(), key),
-                                normalizeMetadataIndexCastType(value)));
     }
 
-    private static Map<String, Object> checkedIndexParams(Map<?, ?> params) {
+    private static Map<String, Object> copyParams(
+            ResourceOption<Map<String, Object>> option, Map<?, ?> params) {
         Map<String, Object> result = new LinkedHashMap<>();
-        for (Map.Entry<?, ?> entry : params.entrySet()) {
-            if (!(entry.getKey() instanceof String) || entry.getValue() == null) {
+        for (var entry : params.entrySet()) {
+            String key =
+                    StringValidationUtils.requireNonBlank(entry.getKey(), option.getKey() + " key");
+            if (entry.getValue() == null) {
                 throw new IllegalArgumentException(
-                        "index_params requires string keys and non-null values.");
+                        option.getKey() + "." + key + " must not be null.");
             }
-            String key = (String) entry.getKey();
-            if (key.equals(METRIC_TYPE.getKey()) || key.equals(INDEX_TYPE.getKey())) {
+            if (option == INDEX_PARAMS
+                    && (key.equals(METRIC_TYPE.getKey()) || key.equals(INDEX_TYPE.getKey()))) {
                 throw new IllegalArgumentException(
                         "Set " + key + " directly, outside index_params.");
             }
+            if (option == SEARCH_PARAMS && SEARCH_REQUEST_KEYS.contains(key)) {
+                throw new IllegalArgumentException("search_params cannot override " + key);
+            }
             result.put(key, entry.getValue());
         }
-        return Collections.unmodifiableMap(result);
+        return result;
     }
 
-    /** Normalizes Milvus JSON index cast types. */
-    private static String normalizeMetadataIndexCastType(@Nullable Object value) {
-        if (value == null) {
-            return MilvusVectorStore.DEFAULT_METADATA_INDEX_CAST_TYPE;
-        }
-        String type =
-                StringValidationUtils.requireNonBlank(value, METADATA_INDEX_CAST_TYPES.getKey())
-                        .trim()
-                        .toUpperCase(Locale.ROOT);
-        if (!JSON_CAST_TYPES.contains(type)) {
-            throw new IllegalArgumentException(
-                    "metadata_index_cast_types: unsupported Milvus JSON cast type " + value);
-        }
-        return type;
-    }
-
-    private String resolveEndpoint() {
-        String uri = get(URI);
+    private static void validateUri(String uri) {
         URI address;
         try {
-            address = uri == null ? hostEndpoint(get(HOST), get(PORT)) : new URI(uri);
+            address = new URI(uri);
         } catch (URISyntaxException e) {
             // The parser's message may contain credentials from the input.
-            throw new IllegalArgumentException("Invalid Milvus uri or host.");
+            throw new IllegalArgumentException("Invalid Milvus uri.");
         }
         String scheme = address.getScheme();
         if (!("http".equals(scheme) || "https".equals(scheme))
@@ -410,27 +365,15 @@ public final class MilvusVectorStoreConfiguration extends ResourceConfiguration 
                 || address.getQuery() != null
                 || address.getFragment() != null) {
             throw new IllegalArgumentException(
-                    "uri or host: expected an HTTP(S) endpoint with an optional database path");
+                    "uri: expected an HTTP(S) endpoint with an optional database path");
         }
         int port = address.getPort();
         if (port == 0 || port > 65535) {
-            throw new IllegalArgumentException("uri or host: expected a port between 1 and 65535");
+            throw new IllegalArgumentException("uri: expected a port between 1 and 65535");
         }
         String path = address.getPath();
         if (path != null && path.length() > 1) {
-            checkIdentifier("database in uri or host", path.substring(1));
+            checkIdentifier("database in uri", path.substring(1));
         }
-        return address.toString();
-    }
-
-    /** A full URL or a port embedded in host takes precedence over the separate port. */
-    private static URI hostEndpoint(String host, int port) throws URISyntaxException {
-        if (host.contains("://")) {
-            return new URI(host);
-        }
-        URI address = new URI("http", host, null, null, null);
-        return address.getPort() >= 0
-                ? address
-                : new URI("http", null, host, port, null, null, null);
     }
 }

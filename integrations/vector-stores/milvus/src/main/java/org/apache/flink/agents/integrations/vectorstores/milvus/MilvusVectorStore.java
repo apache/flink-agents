@@ -46,7 +46,6 @@ import io.milvus.v2.service.vector.response.SearchResp;
 import org.apache.flink.agents.api.configuration.ResourceConfiguration;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
-import org.apache.flink.agents.api.utils.StringValidationUtils;
 import org.apache.flink.agents.api.vectorstores.BaseVectorStore;
 import org.apache.flink.agents.api.vectorstores.CollectionManageableVectorStore;
 import org.apache.flink.agents.api.vectorstores.Document;
@@ -59,7 +58,6 @@ import javax.annotation.Nullable;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -71,23 +69,14 @@ import java.util.UUID;
 import static org.apache.flink.agents.integrations.vectorstores.milvus.MilvusVectorStoreConfiguration.COLLECTION;
 import static org.apache.flink.agents.integrations.vectorstores.milvus.MilvusVectorStoreConfiguration.CONSISTENCY_LEVEL;
 import static org.apache.flink.agents.integrations.vectorstores.milvus.MilvusVectorStoreConfiguration.CONTENT_FIELD;
-import static org.apache.flink.agents.integrations.vectorstores.milvus.MilvusVectorStoreConfiguration.CONTENT_MAX_LENGTH;
-import static org.apache.flink.agents.integrations.vectorstores.milvus.MilvusVectorStoreConfiguration.DB_NAME;
 import static org.apache.flink.agents.integrations.vectorstores.milvus.MilvusVectorStoreConfiguration.DIMS;
-import static org.apache.flink.agents.integrations.vectorstores.milvus.MilvusVectorStoreConfiguration.ENABLE_PRECHECK;
 import static org.apache.flink.agents.integrations.vectorstores.milvus.MilvusVectorStoreConfiguration.ID_FIELD;
-import static org.apache.flink.agents.integrations.vectorstores.milvus.MilvusVectorStoreConfiguration.ID_MAX_LENGTH;
-import static org.apache.flink.agents.integrations.vectorstores.milvus.MilvusVectorStoreConfiguration.INDEX;
-import static org.apache.flink.agents.integrations.vectorstores.milvus.MilvusVectorStoreConfiguration.INDEX_PARAMS;
 import static org.apache.flink.agents.integrations.vectorstores.milvus.MilvusVectorStoreConfiguration.INDEX_TYPE;
-import static org.apache.flink.agents.integrations.vectorstores.milvus.MilvusVectorStoreConfiguration.LOAD_TIMEOUT_MS;
-import static org.apache.flink.agents.integrations.vectorstores.milvus.MilvusVectorStoreConfiguration.MAX_GET_LIMIT;
 import static org.apache.flink.agents.integrations.vectorstores.milvus.MilvusVectorStoreConfiguration.METADATA_FIELD;
-import static org.apache.flink.agents.integrations.vectorstores.milvus.MilvusVectorStoreConfiguration.METADATA_INDEX_CAST_TYPES;
-import static org.apache.flink.agents.integrations.vectorstores.milvus.MilvusVectorStoreConfiguration.METADATA_INDEX_KEYS;
 import static org.apache.flink.agents.integrations.vectorstores.milvus.MilvusVectorStoreConfiguration.METRIC_TYPE;
 import static org.apache.flink.agents.integrations.vectorstores.milvus.MilvusVectorStoreConfiguration.NUM_SHARDS;
 import static org.apache.flink.agents.integrations.vectorstores.milvus.MilvusVectorStoreConfiguration.PASSWORD;
+import static org.apache.flink.agents.integrations.vectorstores.milvus.MilvusVectorStoreConfiguration.SEARCH_PARAMS;
 import static org.apache.flink.agents.integrations.vectorstores.milvus.MilvusVectorStoreConfiguration.TOKEN;
 import static org.apache.flink.agents.integrations.vectorstores.milvus.MilvusVectorStoreConfiguration.URI;
 import static org.apache.flink.agents.integrations.vectorstores.milvus.MilvusVectorStoreConfiguration.USERNAME;
@@ -114,30 +103,27 @@ import static org.apache.flink.agents.integrations.vectorstores.milvus.MilvusVec
  * are:
  *
  * <ul>
- *   <li>{@code collection}, {@code collection_name}, or {@code index} (optional): Target collection
- *       name, in order of precedence. Defaults to {@link #DEFAULT_COLLECTION}.
+ *   <li>{@code collection} (optional): Target collection name. Defaults to {@link
+ *       #DEFAULT_COLLECTION}.
  *   <li>{@code dims} (optional): Vector dimensionality; defaults to {@link #DEFAULT_DIMENSION}.
  *   <li>{@code vector_field}, {@code content_field}, {@code metadata_field}, {@code id_field}
  *       (optional): Schema field names.
  *   <li>{@code metric_type} (optional): Metric for new indexes. Defaults to {@code COSINE}.
  *       Searches use the target index's metric unless the caller supplies a query metric.
  *   <li>{@code index_type} and {@code index_params} (optional): Milvus vector index settings.
- *   <li>{@code metadata_index_keys} (optional): Additional top-level metadata keys to index as JSON
- *       path indexes. The default keys are {@code user_id}, {@code agent_id}, {@code run_id},
- *       {@code actor_id}, and {@code category}.
- *   <li>{@code metadata_index_cast_types} (optional): Map from metadata key to Milvus JSON index
- *       cast type. Defaults to {@code VARCHAR}; use values such as {@code DOUBLE} for numeric
- *       metadata keys.
+ *   <li>{@code search_params} (optional): Default search parameters. A query can replace the map
+ *       for that call.
+ *   <li>{@code metadata_index_cast_types} (optional): Map from top-level metadata keys to JSON
+ *       index cast types. The built-in keys {@code user_id}, {@code agent_id}, {@code run_id},
+ *       {@code actor_id}, and {@code category} use {@code VARCHAR} by default.
  *   <li>{@code num_shards} (optional): Number of Milvus shards to create with the collection;
  *       defaults to {@link #DEFAULT_NUM_SHARDS}. As a rough capacity-planning rule, use about one
  *       shard per 100 million vectors, and increase it for heavier write throughput.
  *   <li>{@code consistency_level} (optional): Milvus consistency level for collection creation,
  *       query and search. Defaults to {@code BOUNDED}. Use {@code STRONG} when immediate
  *       read-after-write visibility is required.
- *   <li>{@code load_timeout_ms} (optional): Timeout used when loading a collection from {@link
- *       #createCollectionIfNotExists(String, Map)}; defaults to {@link #DEFAULT_LOAD_TIMEOUT_MS}.
- *   <li>{@code uri}, or {@code host}/{@code port} (optional): Milvus endpoint. If omitted, defaults
- *       to {@code http://localhost:19530}.
+ *   <li>{@code uri} (optional): Milvus endpoint with an optional database path. Defaults to {@code
+ *       http://localhost:19530}.
  *   <li>Authentication (optional): Either token auth via {@code token}, or basic auth via {@code
  *       username}/{@code password}.
  * </ul>
@@ -163,10 +149,7 @@ public class MilvusVectorStore extends BaseVectorStore implements CollectionMana
 
     private static final Logger LOG = LoggerFactory.getLogger(MilvusVectorStore.class);
 
-    /**
-     * Default collection name used when {@code collection}, {@code collection_name}, and {@code
-     * index} are omitted.
-     */
+    /** Default collection name when no collection is specified. */
     public static final String DEFAULT_COLLECTION = "flink_agents_milvus_collection";
     /** Default primary key field name. */
     public static final String DEFAULT_ID_FIELD = "id";
@@ -202,7 +185,6 @@ public class MilvusVectorStore extends BaseVectorStore implements CollectionMana
     /** Optional Milvus database name. */
     private final @Nullable String databaseName;
 
-    private final Map<String, Object> storeKwargs;
     /** Lazily-created Milvus client used to execute collection and vector requests. */
     private transient volatile @Nullable MilvusClientV2 client;
 
@@ -221,7 +203,7 @@ public class MilvusVectorStore extends BaseVectorStore implements CollectionMana
         this(
                 descriptor,
                 resourceContext,
-                MilvusVectorStoreConfiguration.fromArguments(descriptor.getInitialArguments()));
+                new MilvusVectorStoreConfiguration(descriptor.getInitialArguments()));
     }
 
     private MilvusVectorStore(
@@ -237,46 +219,14 @@ public class MilvusVectorStore extends BaseVectorStore implements CollectionMana
         this.config = config;
         this.connectConfig = buildConnectionConfig(config);
         this.databaseName = connectConfig.getDbName();
-        this.storeKwargs = buildStoreKwargs();
     }
 
     private static ConnectConfig buildConnectionConfig(MilvusVectorStoreConfiguration config) {
-        var builder =
-                ConnectConfig.builder()
-                        .uri(config.endpoint)
-                        .dbName(config.get(DB_NAME))
-                        .enablePrecheck(config.get(ENABLE_PRECHECK))
-                        .token(config.get(TOKEN));
+        var builder = ConnectConfig.builder().uri(config.get(URI)).token(config.get(TOKEN));
         if (config.get(USERNAME) != null) {
             builder.username(config.get(USERNAME)).password(config.get(PASSWORD));
         }
         return builder.build();
-    }
-
-    /**
-     * BaseVectorStore merges these defaults into queries. A creation metric would mask an omitted
-     * query metric.
-     */
-    private Map<String, Object> buildStoreKwargs() {
-        Map<String, Object> defaults = new HashMap<>();
-        for (var field : MilvusVectorStoreConfiguration.FIELDS) {
-            defaults.put(field.getKey(), config.get(field));
-        }
-        defaults.put(DIMS.getKey(), config.get(DIMS));
-        defaults.put(NUM_SHARDS.getKey(), config.get(NUM_SHARDS));
-        defaults.put(LOAD_TIMEOUT_MS.getKey(), config.get(LOAD_TIMEOUT_MS));
-        defaults.put(URI.getKey(), connectConfig.getUri());
-        if (databaseName != null) {
-            defaults.put(DB_NAME.getKey(), databaseName);
-        }
-        defaults.put(COLLECTION.getKey(), config.get(COLLECTION));
-        defaults.put(INDEX.getKey(), config.get(COLLECTION));
-        defaults.put(INDEX_TYPE.getKey(), config.get(INDEX_TYPE).name());
-        defaults.put(CONSISTENCY_LEVEL.getKey(), config.get(CONSISTENCY_LEVEL).name());
-        defaults.put(INDEX_PARAMS.getKey(), config.indexParams);
-        defaults.put(METADATA_INDEX_KEYS.getKey(), List.copyOf(config.metadataIndexes.keySet()));
-        defaults.put(METADATA_INDEX_CAST_TYPES.getKey(), config.metadataIndexes);
-        return Map.copyOf(defaults);
     }
 
     @Override
@@ -292,18 +242,11 @@ public class MilvusVectorStore extends BaseVectorStore implements CollectionMana
         return config.get(COLLECTION);
     }
 
-    /**
-     * Returns default store-level arguments collected from the descriptor.
-     *
-     * <p>The returned map excludes credentials and the index creation metric. Queries without an
-     * explicit metric use the target index's metric.
-     *
-     * @return read-only map of default store arguments such as {@code uri}, {@code collection},
-     *     {@code vector_field}, {@code dims}, {@code index_type}, and {@code num_shards}.
-     */
+    /** Returns the search defaults, excluding connection and collection creation settings. */
     @Override
     public Map<String, Object> getStoreKwargs() {
-        return storeKwargs;
+        var defaults = config.get(SEARCH_PARAMS);
+        return defaults.isEmpty() ? Map.of() : Map.of(SEARCH_PARAMS.getKey(), defaults);
     }
 
     /** Returns the lazily-created Milvus client. */
@@ -329,14 +272,13 @@ public class MilvusVectorStore extends BaseVectorStore implements CollectionMana
      * {@code kwargs}; otherwise descriptor defaults are used. The collection is loaded before this
      * method returns, including the case where it already existed.
      *
-     * <p>Overrides apply only to this call. For an existing collection, only {@code
-     * load_timeout_ms} applies.
+     * <p>Creation accepts overrides for {@code dims}, {@code num_shards}, {@code metric_type},
+     * {@code index_type}, {@code index_params}, and {@code metadata_index_cast_types}.
      */
     @Override
     public void createCollectionIfNotExists(String name, Map<String, Object> kwargs) {
-        long timeout = config.get(LOAD_TIMEOUT_MS, kwargs);
         if (hasCollection(name)) {
-            ensureCollectionLoaded(name, timeout);
+            ensureCollectionLoaded(name);
             return;
         }
 
@@ -348,13 +290,13 @@ public class MilvusVectorStore extends BaseVectorStore implements CollectionMana
                         .dataType(DataType.VarChar)
                         .isPrimaryKey(Boolean.TRUE)
                         .autoID(Boolean.FALSE)
-                        .maxLength(config.get(ID_MAX_LENGTH, kwargs))
+                        .maxLength(DEFAULT_ID_MAX_LENGTH)
                         .build());
         schema.addField(
                 AddFieldReq.builder()
                         .fieldName(config.get(CONTENT_FIELD))
                         .dataType(DataType.VarChar)
-                        .maxLength(config.get(CONTENT_MAX_LENGTH, kwargs))
+                        .maxLength(DEFAULT_CONTENT_MAX_LENGTH)
                         .build());
         schema.addField(
                 AddFieldReq.builder()
@@ -397,7 +339,7 @@ public class MilvusVectorStore extends BaseVectorStore implements CollectionMana
                         .numShards(config.get(NUM_SHARDS, kwargs))
                         .indexParams(indexParams);
         client().createCollection(builder.build());
-        ensureCollectionLoaded(name, timeout);
+        ensureCollectionLoaded(name);
     }
 
     /** Deletes the Milvus collection with the given name. */
@@ -422,8 +364,8 @@ public class MilvusVectorStore extends BaseVectorStore implements CollectionMana
      * @param collection The name of the collection to retrieve from. If null, retrieve from the
      *     default collection.
      * @param filters Unified equality-only filter DSL matched against metadata JSON fields.
-     * @param limit Maximum number of documents to return. When null, uses the configured {@code
-     *     max_get_limit}.
+     * @param limit Maximum number of documents to return. When null, uses {@link
+     *     #DEFAULT_MAX_GET_LIMIT}.
      * @param extraArgs Additional Milvus-specific arguments.
      * @return List of documents retrieved.
      */
@@ -450,7 +392,7 @@ public class MilvusVectorStore extends BaseVectorStore implements CollectionMana
             var filter = new MetadataFilter(filters);
             request.filter(filter.orAllRows())
                     .filterTemplateValues(filter.values)
-                    .limit(limit == null ? config.get(MAX_GET_LIMIT) : limit);
+                    .limit(limit == null ? DEFAULT_MAX_GET_LIMIT : limit);
         }
         return queryResultsToDocuments(client().query(request.build()).getQueryResults());
     }
@@ -518,7 +460,8 @@ public class MilvusVectorStore extends BaseVectorStore implements CollectionMana
             Map<String, Object> args) {
         String targetCollection = resolveCollection(collection);
         var filter = new MetadataFilter(filters);
-        Map<String, Object> searchParams = searchParams(args.get("search_params"));
+        // Direct vector queries, including those from Python, bypass BaseVectorStore.query().
+        Map<String, Object> searchParams = config.searchParams(args);
         // Only a metric sent to Milvus can be used to interpret the returned scores.
         Object override = searchParams.remove(METRIC_TYPE.getKey());
         if (override == null) {
@@ -687,7 +630,7 @@ public class MilvusVectorStore extends BaseVectorStore implements CollectionMana
     }
 
     /** Loads the collection when Milvus reports that it is not loaded yet. */
-    private void ensureCollectionLoaded(String collectionName, long timeoutMs) {
+    private void ensureCollectionLoaded(String collectionName) {
         var stateBuilder =
                 GetLoadStateReq.builder().databaseName(databaseName).collectionName(collectionName);
         if (Boolean.TRUE.equals(client().getLoadState(stateBuilder.build()))) {
@@ -699,7 +642,7 @@ public class MilvusVectorStore extends BaseVectorStore implements CollectionMana
                         .databaseName(databaseName)
                         .collectionName(collectionName)
                         .sync(Boolean.TRUE)
-                        .timeout(timeoutMs);
+                        .timeout(DEFAULT_LOAD_TIMEOUT_MS);
         client().loadCollection(loadBuilder.build());
     }
 
@@ -722,13 +665,7 @@ public class MilvusVectorStore extends BaseVectorStore implements CollectionMana
         return String.format("%s[%s]", config.get(METADATA_FIELD), JsonUtils.toJson(key));
     }
 
-    /**
-     * Resolves the effective collection name.
-     *
-     * <p>Precedence is: explicit method argument, then the descriptor default. The descriptor
-     * accepts the {@code index} alias to stay compatible with Elasticsearch-style configuration,
-     * but per-call target collection selection should use the dedicated method parameter.
-     */
+    /** The explicit method argument takes precedence over the configured collection. */
     private String resolveCollection(@Nullable String collectionName) {
         return collectionName == null ? getDefaultCollection() : collectionName;
     }
@@ -779,19 +716,6 @@ public class MilvusVectorStore extends BaseVectorStore implements CollectionMana
         return new Document(content, metadata, id, null, score);
     }
 
-    /** Query arguments must be objects with nonblank string keys. */
-    private static Map<String, Object> searchParams(@Nullable Object value) {
-        if (value != null && !(value instanceof Map) && !(value instanceof JsonObject)) {
-            throw new IllegalArgumentException("search_params: expected a map");
-        }
-        Map<String, Object> params = objectToMap(value);
-        for (Object key : params.keySet()) {
-            StringValidationUtils.requireNonBlank(key, "search_params key");
-        }
-        return params;
-    }
-
-    /** Copy map-like values so extracting the metric never changes the caller's parameters. */
     @SuppressWarnings("unchecked")
     private static Map<String, Object> objectToMap(@Nullable Object value) {
         if (value instanceof Map) {

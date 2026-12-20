@@ -115,7 +115,7 @@ public class MilvusVectorStoreTest {
             store.open();
             assertThat(clients.constructed()).isEmpty();
             assertThat(store.getDefaultCollection()).isEqualTo("flink_agents_milvus_collection");
-            assertThat(store.getStoreKwargs()).doesNotContainKeys("db_name", "metric_type");
+            assertThat(store.getStoreKwargs()).isEmpty();
             assertThatThrownBy(() -> store.query(new VectorStoreQuery("text", 1)))
                     .isInstanceOf(IllegalStateException.class)
                     .hasMessageContaining("No embedding model");
@@ -158,16 +158,16 @@ public class MilvusVectorStoreTest {
             store.get(null, null, Map.of("user name", user), null, Map.of());
             assertThat(connection.getUri()).isEqualTo("https://example.com:443/catalog");
             assertThat(connection.isSecure()).isTrue();
-            assertThat(connection.isEnablePrecheck()).isTrue();
             assertThat(connection.getAuthorization()).isEqualTo("test-token");
             assertThat(connection.getDbName()).isEqualTo("catalog");
-            assertThat(store.getStoreKwargs()).doesNotContainKeys("token", "metric_type");
+            assertThat(store.getStoreKwargs())
+                    .containsOnly(entry("search_params", Map.of("nprobe", 4)));
 
             verify(clients.constructed().get(0)).query(read.capture());
             var request = read.getValue();
             assertThat(request.getCollectionName()).isEqualTo("articles");
             assertThat(request.getDatabaseName()).isEqualTo("catalog");
-            assertThat(request.getLimit()).isEqualTo(25L);
+            assertThat(request.getLimit()).isEqualTo(10000L);
             assertThat(request.getConsistencyLevel()).isEqualTo(ConsistencyLevel.STRONG);
             assertThat(request.getFilter())
                     .startsWith("attrs[\"user name\"] == {")
@@ -198,8 +198,9 @@ public class MilvusVectorStoreTest {
                             entry("dims", 32),
                             entry("num_shards", 2),
                             entry("index_params", Map.of("nlist", 8)),
-                            entry("load_timeout_ms", 5000),
-                            entry("metadata_index_cast_types", Map.of("rank", "VARCHAR")),
+                            entry(
+                                    "metadata_index_cast_types",
+                                    Map.of("rank", "VARCHAR", "active", "BOOL")),
                             entry("metadata", Map.of())));
             store.createCollectionIfNotExists("articles", Map.of());
 
@@ -212,6 +213,8 @@ public class MilvusVectorStoreTest {
             assertThat(other.getNumShards()).isEqualTo(2);
             assertThat(other.getCollectionSchema().getField("vec").getDimension()).isEqualTo(32);
             assertMetadataCast(other, "attrs[\"rank\"]", "VARCHAR");
+            assertMetadataCast(other, "attrs[\"active\"]", "BOOL");
+            assertMetadataCast(other, "attrs[\"source\"]", "VARCHAR");
 
             var request = create.getValue();
             assertThat(request.getDatabaseName()).isEqualTo("catalog");
@@ -219,19 +222,18 @@ public class MilvusVectorStoreTest {
             assertThat(request.getNumShards()).isEqualTo(3);
             var schema = request.getCollectionSchema();
             assertThat(schema.getField("vec").getDimension()).isEqualTo(5);
-            assertThat(schema.getField("uid").getMaxLength()).isEqualTo(64);
-            assertThat(schema.getField("body").getMaxLength()).isEqualTo(1024);
+            assertThat(schema.getField("uid").getMaxLength()).isEqualTo(65535);
+            assertThat(schema.getField("body").getMaxLength()).isEqualTo(65535);
             IndexParam vector = request.getIndexParams().get(0);
             assertThat(vector.getFieldName()).isEqualTo("vec");
             assertThat(vector.getIndexType()).isEqualTo(IndexParam.IndexType.IVF_FLAT);
             assertThat(vector.getMetricType()).isEqualTo(MetricType.IP);
             assertThat(vector.getExtraParams()).containsEntry("nlist", 16);
             assertMetadataCast(request, "attrs[\"rank\"]", "DOUBLE");
+            assertThat(request.getIndexParams())
+                    .extracting(IndexParam::getIndexName)
+                    .doesNotContain("attrs_active_json_index");
             assertMetadataCast(request, "attrs[\"source\"]", "VARCHAR");
-            verify(client, times(2)).loadCollection(load.capture());
-            assertThat(load.getAllValues())
-                    .extracting(LoadCollectionReq::getTimeout)
-                    .containsExactly(5000L, 15000L);
             store.close();
         }
     }
@@ -243,53 +245,20 @@ public class MilvusVectorStoreTest {
     }
 
     @Test
-    void resolvesCollectionAliases() {
-        var arguments = Map.<String, Object>of("collection_name", "docs", "index", "backup");
-        var config = MilvusVectorStoreConfiguration.fromArguments(arguments);
-        assertThat(config.get(MilvusVectorStoreConfiguration.COLLECTION)).isEqualTo("docs");
-        var store = store(arguments);
-        assertThat(store.getDefaultCollection()).isEqualTo("docs");
-        var defaults = store.getStoreKwargs();
-        assertThat(defaults).containsEntry("collection", "docs").containsEntry("index", "docs");
-        assertThatThrownBy(() -> defaults.put("metric_type", "IP"))
-                .isInstanceOf(UnsupportedOperationException.class);
-        assertThat(store(Map.of("index", "backup")).getDefaultCollection()).isEqualTo("backup");
-        assertThatThrownBy(() -> store(Map.of("collection", "valid", "index", "bad-key")))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("index");
-    }
-
-    @ParameterizedTest
-    @CsvSource({
-        "db.example.com, http://db.example.com:19531",
-        "[::1], http://[::1]:19531",
-        "::1, http://[::1]:19531",
-        "[::1]:19532, http://[::1]:19532",
-        "db.example.com:19532, http://db.example.com:19532",
-        "https://[::1]:19533, https://[::1]:19533"
-    })
-    void resolvesHostPort(String host, String expected) {
-        var config =
-                MilvusVectorStoreConfiguration.fromArguments(Map.of("host", host, "port", "19531"));
-        assertThat(config.endpoint).isEqualTo(expected);
-    }
-
-    @Test
-    void passesHostAndPasswordToClient() throws Exception {
+    void passesIpv6UriAndPasswordToClient() throws Exception {
         try (var clients = mockClient()) {
             var store =
                     store(
                             Map.ofEntries(
-                                    entry("host", "::1"),
-                                    entry("port", "19531"),
-                                    entry("db_name", "test_db"),
+                                    entry("uri", "http://[::1]:19531/test_db"),
                                     entry("username", "user"),
                                     entry("password", "secret")));
             store.get(null, null, null, null, Map.of());
             assertThat(clients.constructed()).hasSize(1);
-            assertThat(connection.getUri()).isEqualTo("http://[::1]:19531");
+            assertThat(connection.getUri()).isEqualTo("http://[::1]:19531/test_db");
             assertThat(connection.getPort()).isEqualTo(19531);
             assertThat(connection.getDbName()).isEqualTo("test_db");
+            assertThat(connection.getUsername()).isEqualTo("user");
             assertThat(connection.getAuthorization()).isEqualTo("user:secret");
             assertThat(store.getStoreKwargs()).doesNotContainKeys("username", "password");
             store.close();
@@ -299,35 +268,37 @@ public class MilvusVectorStoreTest {
     @ParameterizedTest
     @CsvSource({
         "unknown, 1",
+        "collection_name, docs",
+        "index, docs",
+        "host, localhost",
+        "port, 19530",
+        "enable_precheck, true",
+        "id_max_length, 64",
+        "content_max_length, 1024",
+        "max_get_limit, 25",
+        "search_params, wrong",
         "dims, 1",
         "dims, 2147483648",
         "num_shards, 0",
-        "id_max_length, 65536",
-        "content_max_length, 0",
-        "port, 0",
-        "port, 65536",
-        "max_get_limit, -1",
-        "load_timeout_ms, 0",
-        "enable_precheck, yes",
+        "load_timeout_ms, 15000",
         "metric_type, HAMMING",
         "index_type, BIN_FLAT",
         "index_type, ivf-flat",
         "consistency_level, unknown",
         "index_params, wrong",
-        "metadata_index_keys, 'a,b'",
+        "metadata_index_cast_types, wrong",
         "uri, localhost",
         "uri, http://localhost:65536",
         "uri, ftp://localhost:19530",
         "uri, http://localhost:19530/catalog?other_db",
         "uri, http://localhost:19530/catalog#other_db",
         "uri, http://user:pw@localhost:19530",
-        "host, db.example.com:wrong",
-        "host, db:",
-        "host, db.example.com:0",
-        "host, db.example.com:65536",
+        "uri, http://localhost:0",
+        "uri, http://localhost:wrong",
         "uri, https://example.com/db/extra",
-        "db_name, bad-name",
-        "host, ''",
+        "uri, http://localhost:19530/bad-name",
+        "db_name, catalog",
+        "uri, ''",
         "embedding_model, ''",
         "id_field, content",
         "vector_field, bad-key",
@@ -349,16 +320,25 @@ public class MilvusVectorStoreTest {
                 arguments("dims", null),
                 arguments("dims", 3.5),
                 arguments("collection", true),
-                arguments("host", false),
+                arguments("uri", false),
+                arguments("search_params", null),
+                arguments("search_params", Map.of("topk", 7)),
+                arguments("search_params", Map.of("anns_field", "other")),
+                arguments("search_params", Map.of("params", Map.of("ef", 5))),
+                arguments("search_params", Collections.singletonMap("nprobe", null)),
+                arguments("index_params", Map.of(" ", 5)),
+                arguments("index_params", Collections.singletonMap("nlist", null)),
+                arguments("search_params", Map.of("metric_type", "IP")),
+                arguments("search_params", Map.of(1, 2)),
+                arguments("search_params", Map.of(" ", 2)),
                 arguments("token", 42),
-                arguments("load_timeout_ms", true),
                 arguments("index_params", Map.of("metric_type", "L2")),
                 arguments("index_params", Map.of("index_type", "FLAT")),
-                arguments("metadata_index_keys", List.of("bad-key")),
-                arguments("metadata_index_keys", List.of(" rank ")),
-                arguments("metadata_index_keys", List.of(1)),
-                arguments(
-                        "metadata_index_cast_types", Map.of("rank", "DOUBLE", " rank ", "VARCHAR")),
+                arguments("metadata_index_keys", List.of("source")),
+                arguments("metadata_index_cast_types", Map.of("bad-key", "VARCHAR")),
+                arguments("metadata_index_cast_types", Map.of(" rank ", "DOUBLE")),
+                arguments("metadata_index_cast_types", Map.of(1, "DOUBLE")),
+                arguments("metadata_index_cast_types", Collections.singletonMap("score", null)),
                 arguments("metadata_index_cast_types", Map.of("score", "unknown")));
     }
 
@@ -379,7 +359,14 @@ public class MilvusVectorStoreTest {
             assertThatThrownBy(() -> store.delete(null, null, filters, Map.of()))
                     .isInstanceOf(UnsupportedOperationException.class);
             for (Object params :
-                    List.of("metric_type=IP", List.of("IP"), Map.of(1, 2), Map.of(" ", 1))) {
+                    List.of(
+                            "metric_type=IP",
+                            List.of("IP"),
+                            Map.of(1, 2),
+                            Map.of(" ", 1),
+                            Map.of("topk", 20),
+                            Map.of("anns_field", "other"),
+                            Map.of("params", Map.of("nprobe", 8)))) {
                 var args = Map.<String, Object>of("search_params", params);
                 assertThatThrownBy(() -> firstHit(store, args))
                         .isInstanceOf(IllegalArgumentException.class)
@@ -398,8 +385,7 @@ public class MilvusVectorStoreTest {
     void validatesOverridesOnlyWhenCreatingAnIndex() {
         try (var clients = mockClient(c -> when(c.hasCollection(any())).thenReturn(false, true))) {
             var store = store(Map.of());
-            var overrides =
-                    Map.<String, Object>of("metric_type", "HAMMING", "load_timeout_ms", 500);
+            var overrides = Map.<String, Object>of("metric_type", "HAMMING");
             assertThatThrownBy(() -> store.createCollectionIfNotExists("new_docs", overrides))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("metric_type");
@@ -407,7 +393,7 @@ public class MilvusVectorStoreTest {
             var client = clients.constructed().get(0);
             verify(client, never()).createCollection(any());
             verify(client).loadCollection(load.capture());
-            assertThat(load.getValue().getTimeout()).isEqualTo(500L);
+            assertThat(load.getValue().getTimeout()).isEqualTo(120000L);
             store.close();
         }
     }
@@ -445,10 +431,40 @@ public class MilvusVectorStoreTest {
             verify(client, times(2)).search(search.capture());
             for (var request : search.getAllValues()) {
                 assertThat(request.getMetricType()).isEqualTo(MetricType.L2);
+                assertThat(request.getSearchParams()).isEqualTo(Map.of("nprobe", 4));
                 assertThat(request.getAnnsField()).isEqualTo("vec");
                 assertThat(request.getDatabaseName()).isEqualTo("catalog");
                 assertThat(request.getConsistencyLevel()).isEqualTo(ConsistencyLevel.STRONG);
             }
+            store.close();
+        }
+    }
+
+    @Test
+    void searchParamsOverridesStayLocal() {
+        Map<String, Object> configured = Map.of("nprobe", 4, "radius", 0.5);
+        var defaults = new HashMap<>(configured);
+        try (var clients = mockClient(c -> when(c.search(any())).thenReturn(searchHit(4f)))) {
+            var store = store(Map.of("search_params", defaults));
+            defaults.clear();
+            Map<String, Object> args = Map.of("metric_type", "L2");
+            Map<String, Object> override = Map.of("metric_type", "IP", "nprobe", 8);
+
+            assertThat(firstHit(store, args).getScore()).isEqualTo(0.2f);
+            assertThat(firstHit(store, Map.of("search_params", override)).getScore()).isEqualTo(4f);
+            firstHit(store, Map.of("metric_type", "L2", "search_params", Map.of()));
+            assertThat(firstHit(store, args).getScore()).isEqualTo(0.2f);
+
+            var client = clients.constructed().get(0);
+            verify(client, never()).describeIndex(any());
+            verify(client, times(4)).search(search.capture());
+            assertThat(search.getAllValues())
+                    .extracting(SearchReq::getSearchParams)
+                    .containsExactly(configured, Map.of("nprobe", 8), Map.of(), configured);
+            assertThat(store.getStoreKwargs()).containsOnly(entry("search_params", configured));
+            assertThatThrownBy(
+                            () -> ((Map<?, ?>) store.getStoreKwargs().get("search_params")).clear())
+                    .isInstanceOf(UnsupportedOperationException.class);
             store.close();
         }
     }
@@ -557,10 +573,8 @@ public class MilvusVectorStoreTest {
                 openStore(
                         collection,
                         Map.of(
-                                "metadata_index_keys",
-                                List.of("source"),
                                 "metadata_index_cast_types",
-                                Map.of("score", "DOUBLE")));
+                                Map.of("source", "VARCHAR", "score", "DOUBLE")));
         MilvusClientV2 client = newClient();
         try {
             store.createCollectionIfNotExists(collection, Map.of());
