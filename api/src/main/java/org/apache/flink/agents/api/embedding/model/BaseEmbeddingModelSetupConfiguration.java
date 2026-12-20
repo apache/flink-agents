@@ -85,8 +85,11 @@ public class BaseEmbeddingModelSetupConfiguration extends ResourceConfiguration 
     }
 
     /**
-     * Parse only the common arguments of a setup whose provider has not yet migrated its options.
-     * Provider arguments remain in the descriptor for the provider constructor.
+     * Extracts and validates only the {@link #CONNECTION} option without modifying the arguments.
+     *
+     * <p>Descriptor-based setups parse provider options separately. For Python-backed setups, the
+     * Java wrapper must not reject a raw {@code model} value that Python overrides through {@code
+     * additional_kwargs}.
      */
     @Internal
     public static BaseEmbeddingModelSetupConfiguration extractCommonConfiguration(
