@@ -24,13 +24,13 @@ import runpy
 import socket
 import time
 import warnings
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from datetime import timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
 from typing import Any, AsyncIterator, ClassVar, Dict, Iterator, List
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 from urllib.parse import parse_qs, urlparse
 
 import anyio
@@ -50,6 +50,7 @@ from mcp.types import (
     GetPromptResult,
     ListPromptsResult,
     ListToolsResult,
+    PaginatedRequestParams,
     PromptArgument,
     PromptMessage,
     ResourceLink,
@@ -1053,6 +1054,79 @@ def _http_status_error(status_code: int) -> httpx.HTTPStatusError:
     return httpx.HTTPStatusError(
         f"Server returned HTTP {status_code}", request=request, response=response
     )
+
+
+def test_list_tools_and_prompts_follow_cursors() -> None:
+    session = Mock(spec=ClientSession)
+    session.get_server_capabilities.return_value = ServerCapabilities(prompts={})
+    first = ListToolsResult(
+        tools=[McpToolSchema(name="first", inputSchema={})], nextCursor="tools/2"
+    )
+    last = ListToolsResult(tools=[McpToolSchema(name="last", inputSchema={})])
+    session.list_tools.side_effect = [first, last, first, last]
+    session.list_prompts.side_effect = [
+        ListPromptsResult(prompts=[], nextCursor="prompts/2"),
+        ListPromptsResult(prompts=[McpPromptSchema(name="greet", arguments=[])]),
+    ]
+    server = MCPServer(endpoint="https://example.com/mcp")
+    with patch.object(MCPServer, "_get_session", return_value=nullcontext(session)):
+        assert [tool.name for tool in server.list_tools()] == ["first", "last"]
+        assert server.get_tool("last").name == "last"
+        assert [prompt.name for prompt in server.list_prompts()] == ["greet"]
+    tool_pages = [call(), call(params=PaginatedRequestParams(cursor="tools/2"))]
+    assert session.list_tools.await_args_list == tool_pages * 2
+    assert session.list_prompts.await_args_list == [
+        call(),
+        call(params=PaginatedRequestParams(cursor="prompts/2")),
+    ]
+
+
+def test_list_tools_restarts_after_a_transient_page_failure() -> None:
+    first = Mock(spec=ClientSession)
+    first.list_tools.side_effect = [
+        ListToolsResult(
+            tools=[McpToolSchema(name="stale", inputSchema={})], nextCursor="next"
+        ),
+        _http_status_error(503),
+    ]
+    second = Mock(spec=ClientSession)
+    second.list_tools.return_value = ListToolsResult(
+        tools=[McpToolSchema(name="fresh", inputSchema={})]
+    )
+    server = MCPServer(endpoint="https://example.com/mcp", max_retries=1)
+    with (
+        patch.object(
+            MCPServer,
+            "_get_session",
+            side_effect=[nullcontext(first), nullcontext(second)],
+        ),
+        patch("flink_agents.integrations.mcp.mcp.asyncio.sleep"),
+    ):
+        assert [tool.name for tool in server.list_tools()] == ["fresh"]
+    second.list_tools.assert_awaited_once_with()
+
+
+def test_list_prompts_rejects_a_cursor_cycle() -> None:
+    session = Mock(spec=ClientSession)
+    session.get_server_capabilities.return_value = ServerCapabilities(prompts={})
+    session.list_prompts.side_effect = [
+        ListPromptsResult(prompts=[], nextCursor=cursor) for cursor in ("a", "b", "a")
+    ]
+    server = MCPServer(endpoint="https://example.com/mcp")
+    with (
+        patch.object(MCPServer, "_get_session", return_value=nullcontext(session)),
+        pytest.raises(RuntimeError, match="repeated pagination cursor"),
+    ):
+        server.list_prompts()
+
+
+def test_list_prompts_without_capability_skips_request() -> None:
+    session = Mock(spec=ClientSession)
+    session.get_server_capabilities.return_value = ServerCapabilities()
+    server = MCPServer(endpoint="https://example.com/mcp")
+    with patch.object(MCPServer, "_get_session", return_value=nullcontext(session)):
+        assert server.list_prompts() == []
+    session.list_prompts.assert_not_awaited()
 
 
 def test_retry_succeeds_across_all_remote_operations() -> None:
