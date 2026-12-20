@@ -1154,9 +1154,6 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
         // Check if action is already completed
         if (actionState != null && actionState.isCompleted()) {
             // Action has completed, skip execution and replay memory/events
-            // TODO: unlike the executed path below (and the parallel engine's Work.commit), this
-            //  replay path never calls contextManager.removeBundle(actionTask); the bundle lingers
-            //  until close. Bounded during recovery, but asymmetric.
             LOG.debug(
                     "Skipping already completed action: {} for key: {}",
                     actionTask.action.getName(),

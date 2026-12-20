@@ -3173,9 +3173,26 @@ public class ActionExecutionOperatorTest {
             testHarness.open();
             ActionExecutionOperator<Long, Object> operator =
                     (ActionExecutionOperator<Long, Object>) testHarness.getOperator();
+            List<ActionTask> reusedTasks = new ArrayList<>();
+            operator.addTaskLifecycleListener(
+                    new TaskLifecycleListener() {
+                        @Override
+                        public void onActionReused(ActionTask task) {
+                            reusedTasks.add(task);
+                        }
+                    });
 
             testHarness.processElement(new StreamRecord<>(inputValue));
             operator.waitInFlightEventsFinished();
+
+            // Both engines must release the task contexts before the operator closes.
+            assertThat(reusedTasks)
+                    .extracting(task -> task.getAction().getName())
+                    .containsExactlyInAnyOrder("action1", "action2");
+            Field field = ActionExecutionOperator.class.getDeclaredField("contextManager");
+            field.setAccessible(true);
+            ActionTaskContextManager contexts = (ActionTaskContextManager) field.get(operator);
+            assertThat(reusedTasks).noneMatch(contexts::hasContexts);
 
             List<StreamRecord<Object>> outputRecords =
                     (List<StreamRecord<Object>>) testHarness.getRecordOutput();
