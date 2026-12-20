@@ -19,9 +19,9 @@ import asyncio
 import base64
 import builtins
 import json
-import multiprocessing
 import pickle
 import runpy
+import socket
 import time
 import warnings
 from contextlib import asynccontextmanager
@@ -36,6 +36,7 @@ from urllib.parse import parse_qs, urlparse
 import anyio
 import httpx
 import pytest
+import uvicorn
 from mcp.client.auth import OAuthClientProvider, TokenStorage
 from mcp.client.session import ClientSession
 from mcp.client.streamable_http import streamable_http_client
@@ -93,19 +94,34 @@ from flink_agents.runtime.mcp_resource_discovery import discover_mcp_resources
 from flink_agents.runtime.resource_cache import ResourceCache
 
 
-def run_server() -> None:
-    runpy.run_path(f"{current_dir}/mcp_server.py")
+@pytest.fixture
+def mcp_endpoint() -> Iterator[str]:
+    """Keep the ephemeral port reserved from bind through server shutdown."""
+    # FastMCP's session manager can only run once. Create a fresh server per test.
+    mcp = runpy.run_path(str(Path(__file__).with_name("mcp_server.py")))["mcp"]
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+        server = uvicorn.Server(
+            uvicorn.Config(mcp.streamable_http_app(), log_config=None)
+        )
+        thread = Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
+        thread.start()
+        try:
+            deadline = time.monotonic() + 10
+            while not server.started:
+                if not thread.is_alive() or time.monotonic() >= deadline:
+                    pytest.fail("MCP test server failed to start")
+                time.sleep(0.01)
+            yield f"http://127.0.0.1:{port}/mcp"
+        finally:
+            server.should_exit = True
+            thread.join(timeout=5)
+            assert not thread.is_alive()
 
 
-current_dir = Path(__file__).parent
-
-
-def test_mcp() -> None:
-    process = multiprocessing.Process(target=run_server)
-    process.start()
-    time.sleep(5)
-
-    mcp_server = MCPServer(endpoint="http://127.0.0.1:8000/mcp")
+def test_mcp(mcp_endpoint: str) -> None:
+    mcp_server = MCPServer(endpoint=mcp_endpoint)
     prompts = mcp_server.list_prompts()
     assert len(prompts) == 1
     prompt = prompts[0]
@@ -131,8 +147,6 @@ def test_mcp() -> None:
         ImageBlock.from_base64("image/png", "iVBORw0KGgo="),
         TextBlock(text="After the image."),
     )
-
-    process.kill()
 
 
 @pytest.mark.parametrize("method", ["format_messages", "format_string"])
@@ -596,7 +610,7 @@ class _RecordingMCPHandler(BaseHTTPRequestHandler):
             {
                 "path": self.path,
                 "method": body.get("method"),
-                "headers": dict(self.headers.items()),
+                "headers": httpx.Headers(self.headers.items()),
             }
         )
         if self.path == "/old":

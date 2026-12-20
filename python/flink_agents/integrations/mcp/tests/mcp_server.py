@@ -16,13 +16,14 @@
 # limitations under the License.
 #################################################################################
 
-try:
-    import dotenv
+if __name__ == "__main__":
+    try:
+        import dotenv
 
-    dotenv.load_dotenv()
-except ImportError:
-    # dotenv is optional for this test server
-    pass
+        dotenv.load_dotenv()
+    except ImportError:
+        # dotenv is optional for this test server
+        pass
 
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ImageContent, TextContent
@@ -61,4 +62,5 @@ async def image_with_caption() -> list[TextContent | ImageContent]:
     ]
 
 
-mcp.run("streamable-http")
+if __name__ == "__main__":
+    mcp.run("streamable-http")
