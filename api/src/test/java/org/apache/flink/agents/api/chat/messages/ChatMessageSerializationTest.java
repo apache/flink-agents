@@ -257,6 +257,10 @@ class ChatMessageSerializationTest {
         assertThat(image.getMetadata()).containsOnlyKeys("thought_signature");
         assertThatThrownBy(() -> image.getMetadata().put("added", true))
                 .isInstanceOf(UnsupportedOperationException.class);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> sanitized = (Map<String, Object>) image.sanitize().get("metadata");
+        assertThatThrownBy(() -> sanitized.put("added", true))
+                .isInstanceOf(UnsupportedOperationException.class);
     }
 
     @Test

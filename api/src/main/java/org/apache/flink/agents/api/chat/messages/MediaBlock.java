@@ -148,7 +148,7 @@ public abstract class MediaBlock extends DataContentBlock {
         }
         safe.put("source", source.sanitize());
         if (!metadata.isEmpty()) {
-            safe.put("metadata", metadata);
+            safe.put("metadata", getMetadata());
         }
         return safe;
     }
