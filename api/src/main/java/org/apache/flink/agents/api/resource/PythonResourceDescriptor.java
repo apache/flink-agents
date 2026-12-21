@@ -17,12 +17,16 @@
  */
 package org.apache.flink.agents.api.resource;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Stable;
+
 import javax.annotation.Nullable;
 
 import java.util.HashMap;
 import java.util.Map;
 
 /** Declares a Python implementation without exposing its Java runtime wrapper. */
+@Stable(since = ApiVersions.V1_0_0)
 public final class PythonResourceDescriptor extends ResourceDescriptor {
     public PythonResourceDescriptor(
             String module, String clazz, @Nullable Map<String, Object> arguments) {

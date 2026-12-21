@@ -18,11 +18,14 @@
 
 package org.apache.flink.agents.api.resource;
 
-import org.apache.flink.annotation.Internal;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Internal;
+import org.apache.flink.agents.api.annotation.Stable;
 
 import java.io.Serializable;
 
 /** Base class for resources that can be registered as instances and serialized into the plan. */
+@Stable(since = ApiVersions.V1_0_0)
 public abstract class SerializableResource extends Resource implements Serializable {
 
     /**

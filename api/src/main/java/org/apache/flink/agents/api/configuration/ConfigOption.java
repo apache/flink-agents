@@ -17,11 +17,15 @@
  */
 package org.apache.flink.agents.api.configuration;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Stable;
+
 import javax.annotation.Nullable;
 
 import java.util.Objects;
 
 /** A {@code ConfigOption} describes a configuration parameter. */
+@Stable(since = ApiVersions.V1_0_0)
 public class ConfigOption<T> {
     private final String key;
     private final Class<T> type;

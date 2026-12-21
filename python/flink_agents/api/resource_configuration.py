@@ -33,9 +33,11 @@ from pydantic import (
 )
 from typing_extensions import Self
 
+from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.configuration import _parse_integer
 from flink_agents.api.duration import parse_duration
 from flink_agents.api.resource_option import ResourceOption
+from flink_agents.api.stability import stable
 
 T = TypeVar("T")
 
@@ -153,6 +155,7 @@ def _argument_model(
     return model, names
 
 
+@stable(since=V1_0_0)
 class ResourceConfiguration:
     """Parsed values for the Resource identified by the subclass's RESOURCE_NAME.
 

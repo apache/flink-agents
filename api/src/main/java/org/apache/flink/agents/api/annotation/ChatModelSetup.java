@@ -30,6 +30,7 @@ import java.lang.annotation.Target;
  * org.apache.flink.agents.api.resource.ResourceDescriptor}. The method name becomes the resource
  * name.
  */
+@Stable(since = ApiVersions.V1_0_0)
 @Target(ElementType.METHOD)
 @Retention(RetentionPolicy.RUNTIME)
 public @interface ChatModelSetup {}

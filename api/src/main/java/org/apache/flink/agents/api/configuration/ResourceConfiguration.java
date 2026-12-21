@@ -17,7 +17,9 @@
  */
 package org.apache.flink.agents.api.configuration;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
 import org.apache.flink.agents.api.annotation.Internal;
+import org.apache.flink.agents.api.annotation.Stable;
 
 import javax.annotation.Nullable;
 
@@ -35,6 +37,7 @@ import java.util.stream.Collectors;
  * options. Declare their owner in a RESOURCE_NAME class constant. A missing key uses its default;
  * an explicit null is accepted only for an optional option without a non-null default.
  */
+@Stable(since = ApiVersions.V1_0_0)
 public abstract class ResourceConfiguration {
     private static final ClassValue<Map<String, ResourceOption<?>>> OPTIONS =
             new ClassValue<>() {

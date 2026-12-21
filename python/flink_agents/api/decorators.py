@@ -23,11 +23,11 @@ use ``add_resource()`` in ``__init__``.
 """
 
 from dataclasses import dataclass
-from typing import Callable
+from typing import Annotated, Callable
 
 from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.function import Function
-from flink_agents.api.stability import experimental
+from flink_agents.api.stability import Experimental, experimental, internal, stable
 from flink_agents.api.tools.tool_parameter_injection import (
     InjectedArg,
     normalize_injected_args,
@@ -35,6 +35,7 @@ from flink_agents.api.tools.tool_parameter_injection import (
 )
 
 
+@internal
 @dataclass(frozen=True)
 class ActionDeclaration:
     """Immutable action declaration produced by applying ``action`` to a descriptor.
@@ -59,6 +60,7 @@ class ActionDeclaration:
     name: str | None = None
 
 
+@stable(since=V1_0_0)
 def action(
     *trigger_conditions: str,
     name: str | None = None,
@@ -139,6 +141,7 @@ def action(
     return decorator
 
 
+@stable(since=V1_0_0)
 def chat_model_connection(func: Callable) -> Callable:
     """Decorator for marking a function declaring a chat model connection.
 
@@ -157,6 +160,7 @@ def chat_model_connection(func: Callable) -> Callable:
     return func
 
 
+@stable(since=V1_0_0)
 def chat_model_setup(func: Callable) -> Callable:
     """Decorator for marking a function declaring a chat model setup.
 
@@ -174,18 +178,21 @@ def chat_model_setup(func: Callable) -> Callable:
     return func
 
 
+@experimental(since=V1_0_0)
 def decision_model_connection(func: Callable) -> Callable:
     """Mark a function declaring a Python decision model connection."""
     func._is_decision_model_connection = True
     return func
 
 
+@experimental(since=V1_0_0)
 def decision_model_setup(func: Callable) -> Callable:
     """Mark a function declaring a Python decision model setup."""
     func._is_decision_model_setup = True
     return func
 
 
+@stable(since=V1_0_0)
 def embedding_model_connection(func: Callable) -> Callable:
     """Decorator for marking a function declaring an embedding model connection.
 
@@ -204,6 +211,7 @@ def embedding_model_connection(func: Callable) -> Callable:
     return func
 
 
+@stable(since=V1_0_0)
 def embedding_model_setup(func: Callable) -> Callable:
     """Decorator for marking a function declaring an embedding model setup.
 
@@ -221,10 +229,13 @@ def embedding_model_setup(func: Callable) -> Callable:
     return func
 
 
+@stable(since=V1_0_0)
 def tool(
     func: Callable | None = None,
     *,
-    injected_args: dict[str, InjectedArg | dict] | None = None,
+    injected_args: Annotated[
+        dict[str, InjectedArg | dict] | None, Experimental(since=V1_0_0)
+    ] = None,
 ) -> Callable:
     """Decorator for marking a function declaring a tool.
 
@@ -254,6 +265,7 @@ def tool(
     return decorator
 
 
+@stable(since=V1_0_0)
 def prompt(func: Callable) -> Callable:
     """Decorator for marking a function declaring a prompt.
 
@@ -271,6 +283,7 @@ def prompt(func: Callable) -> Callable:
     return func
 
 
+@stable(since=V1_0_0)
 def mcp_server(func: Callable) -> Callable:
     """Decorator for marking a function declaring a MCP server.
 
@@ -288,6 +301,7 @@ def mcp_server(func: Callable) -> Callable:
     return func
 
 
+@stable(since=V1_0_0)
 def vector_store(func: Callable) -> Callable:
     """Decorator for marking a function declaring a vector store.
 
@@ -305,6 +319,7 @@ def vector_store(func: Callable) -> Callable:
     return func
 
 
+@experimental(since=V1_0_0)
 def media_model_connection(func: Callable) -> Callable:
     """Decorator for marking a function declaring a media model connection.
 
@@ -322,6 +337,7 @@ def media_model_connection(func: Callable) -> Callable:
     return func
 
 
+@experimental(since=V1_0_0)
 def media_model_setup(func: Callable) -> Callable:
     """Decorator for marking a function declaring a media model setup.
 
@@ -353,6 +369,7 @@ def rerank_model_setup(func: Callable) -> Callable:
     return func
 
 
+@stable(since=V1_0_0)
 def skills(func: Callable) -> Callable:
     """Decorator for marking a function declaring skills.
 

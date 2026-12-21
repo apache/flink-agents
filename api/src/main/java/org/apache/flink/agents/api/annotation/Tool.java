@@ -30,6 +30,7 @@ import java.lang.annotation.Target;
  * becomes the resource name. Annotated methods must be static and are wrapped as FunctionTool
  * resources.
  */
+@Stable(since = ApiVersions.V1_0_0)
 @Target({ElementType.FIELD, ElementType.METHOD})
 @Retention(RetentionPolicy.RUNTIME)
 public @interface Tool {

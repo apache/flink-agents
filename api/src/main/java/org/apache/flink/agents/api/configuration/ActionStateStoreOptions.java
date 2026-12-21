@@ -17,7 +17,11 @@
  */
 package org.apache.flink.agents.api.configuration;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Stable;
+
 /** External action state store configuration. */
+@Stable(since = ApiVersions.V1_0_0)
 public final class ActionStateStoreOptions {
     public static final ConfigOption<String> BACKEND =
             ConfigOption.builder("action-state-store.backend", String.class)

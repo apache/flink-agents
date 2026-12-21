@@ -43,6 +43,7 @@ import java.lang.annotation.Target;
  * }
  * }</pre>
  */
+@Stable(since = ApiVersions.V1_0_0)
 @Target(ElementType.METHOD)
 @Retention(RetentionPolicy.RUNTIME)
 public @interface MCPServer {

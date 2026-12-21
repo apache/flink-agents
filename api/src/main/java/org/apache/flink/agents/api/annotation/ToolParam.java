@@ -28,6 +28,7 @@ import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 
+@Stable(since = ApiVersions.V1_0_0)
 @Target({ElementType.PARAMETER, ElementType.FIELD, ElementType.ANNOTATION_TYPE})
 @Retention(RetentionPolicy.RUNTIME)
 @Documented
@@ -57,7 +58,7 @@ public @interface ToolParam {
     String description() default "";
 
     /** Sentinel indicating that no default was declared. */
-    String NO_DEFAULT = "\u0000";
+    @Internal String NO_DEFAULT = "\u0000";
 
     /**
      * JSON value used when the argument is omitted, including quotes for strings. Declaring a
@@ -92,6 +93,7 @@ public @interface ToolParam {
      *
      * @return true if the argument is injected by the framework
      */
+    @Experimental(since = ApiVersions.V1_0_0)
     boolean injected() default false;
 
     /**
@@ -101,6 +103,7 @@ public @interface ToolParam {
      *
      * <p>Ignored unless {@link #injected()} is true.
      */
+    @Experimental(since = ApiVersions.V1_0_0)
     ToolParameterSource source() default ToolParameterSource.SENSORY_MEMORY;
 
     /**
@@ -109,5 +112,6 @@ public @interface ToolParam {
      *
      * <p>Ignored unless {@link #injected()} is true.
      */
+    @Experimental(since = ApiVersions.V1_0_0)
     String key() default "";
 }

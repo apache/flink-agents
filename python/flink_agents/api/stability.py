@@ -143,3 +143,14 @@ def deprecated(*, since: str) -> Callable[[_T], _T]:
     """Record deprecation separately, without wrapping calls or emitting warnings."""
     metadata = Deprecated(since=since)
     return lambda target: _mark(target, metadata)
+
+
+# Apply the markers after their definitions so internal can mark itself.
+internal(Stable)
+internal(Experimental)
+internal(Internal)
+internal(Deprecated)
+internal(stable)
+internal(experimental)
+internal(internal)
+internal(deprecated)

@@ -19,11 +19,15 @@
 package org.apache.flink.agents.api.resource;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Internal;
+import org.apache.flink.agents.api.annotation.Stable;
 import org.apache.flink.agents.api.metrics.FlinkAgentsMetricGroup;
 
 import javax.annotation.Nullable;
 
 /** Base class for resources used by agents during action execution. */
+@Stable(since = ApiVersions.V1_0_0)
 public abstract class Resource {
     /** The resource context bound by the framework, or null if not yet bound. */
     @Nullable protected ResourceContext resourceContext;
@@ -60,6 +64,7 @@ public abstract class Resource {
      *
      * @param metricGroup the metric group to bind
      */
+    @Internal
     public void setMetricGroup(FlinkAgentsMetricGroup metricGroup) {
         this.metricGroup = metricGroup;
     }

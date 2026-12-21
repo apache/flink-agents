@@ -37,6 +37,7 @@ import org.apache.flink.agents.api.annotation.Stable;
  * ResourceName.ChatModel.Python.OLLAMA_CONNECTION
  * }</pre>
  */
+@Stable(since = ApiVersions.V1_0_0)
 public final class ResourceName {
 
     private ResourceName() {}
@@ -196,6 +197,7 @@ public final class ResourceName {
     }
 
     // ==================== DecisionModel ====================
+    @Experimental(since = ApiVersions.V1_0_0)
     public static final class DecisionModel {
 
         /** Python implementations of DecisionModel. */
@@ -346,6 +348,7 @@ public final class ResourceName {
     }
 
     // ==================== ModelRouter ====================
+    @Experimental(since = ApiVersions.V1_0_0)
     public static final class ModelRouter {
 
         /**
@@ -368,6 +371,7 @@ public final class ResourceName {
     }
 
     // ==================== MediaModel ====================
+    @Experimental(since = ApiVersions.V1_0_0)
     public static final class MediaModel {
         /** Python implementations of MediaModel and MediaModelConnection. */
         public static final class Python {
@@ -399,6 +403,7 @@ public final class ResourceName {
     }
 
     // ==================== RerankModel ====================
+    @Experimental(since = ApiVersions.V1_0_0)
     public static final class RerankModel {
         /** Python implementations of RerankModel. */
         public static final class Python {

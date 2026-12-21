@@ -17,7 +17,11 @@
  */
 package org.apache.flink.agents.api.configuration;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Stable;
+
 /** A structured constraint on a non-null, converted configuration value. */
+@Stable(since = ApiVersions.V1_0_0)
 public abstract class ValueConstraint<T> {
     ValueConstraint() {}
 

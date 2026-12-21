@@ -17,7 +17,11 @@
  */
 package org.apache.flink.agents.api.configuration;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
+
 /** Memory observation events. An operation setting overrides the master switch. */
+@Experimental(since = ApiVersions.V1_0_0)
 public class MemoryEventOptions {
     public static final ConfigOption<Boolean> MEMORY_GENERATE_EVENT =
             ConfigOption.builder("memory.generate-event", Boolean.class)

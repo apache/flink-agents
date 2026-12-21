@@ -24,6 +24,9 @@ import com.fasterxml.jackson.core.JsonGenerator;
 import com.fasterxml.jackson.databind.JsonSerializer;
 import com.fasterxml.jackson.databind.SerializerProvider;
 import com.fasterxml.jackson.databind.annotation.JsonSerialize;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Internal;
+import org.apache.flink.agents.api.annotation.Stable;
 import org.apache.flink.agents.api.configuration.DurationUtils;
 
 import javax.annotation.Nullable;
@@ -35,6 +38,7 @@ import java.util.Map;
 import java.util.Objects;
 
 /** Describes a resource implementation and its initialization arguments. */
+@Stable(since = ApiVersions.V1_0_0)
 public class ResourceDescriptor {
     private static final String FIELD_CLAZZ = "target_clazz";
     private static final String FIELD_MODULE = "target_module";
@@ -69,6 +73,7 @@ public class ResourceDescriptor {
     }
 
     /** Restore the declaration in the language that owns the target implementation. */
+    @Internal
     @JsonCreator
     public static ResourceDescriptor fromJson(
             @JsonProperty("language") String language,

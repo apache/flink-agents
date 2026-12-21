@@ -35,6 +35,8 @@ import re
 from datetime import timedelta
 from typing import Any, NoReturn
 
+from flink_agents.api.stability import internal
+
 _EXPECTED_DURATION_TEXT = (
     "expected a duration such as '30 s', '1000' (milliseconds), or 'PT30S'"
 )
@@ -79,6 +81,7 @@ _FORMAT_UNITS: tuple[tuple[int, str], ...] = (
 )
 
 
+@internal
 def parse_duration(value: Any) -> timedelta:
     """Return a timedelta unchanged, or parse a non-null value's string representation.
 
@@ -204,6 +207,7 @@ def _iso_t_without_time(match: re.Match[str]) -> bool:
     return tsection is not None and len(tsection) == 1
 
 
+@internal
 def format_duration(value: timedelta) -> str:
     """Format a timedelta with the largest unit that does not lose precision.
 
@@ -221,11 +225,13 @@ def format_duration(value: timedelta) -> str:
     raise ValueError(msg)
 
 
+@internal
 def is_positive(value: timedelta) -> bool:
     """Return whether a duration is strictly greater than zero."""
     return value > timedelta(0)
 
 
+@internal
 def positive_seconds(value: timedelta | None) -> float | None:
     """Seconds in a positive duration, or None when it does not set a deadline.
 

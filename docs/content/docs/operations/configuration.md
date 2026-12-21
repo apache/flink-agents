@@ -167,7 +167,7 @@ for the agent-run begin event and custom Event listeners.
 | Key | Default | Type | Description |
 | --- | --- | --- | --- |
 | `agent-run.begin-event` | false | boolean | Emit an `AgentRunBeginEvent` with a short-term memory value snapshot before running the Actions triggered by each input. Independent of `memory.generate-event`. |
-| `event-listeners` | none | `List<String>` | Fully qualified Java `EventListener` class names. Each class must provide a public no-argument constructor. Python listener implementations are not supported. |
+| `event-listeners` | none | `List<String>` | **Experimental.** Fully qualified Java `EventListener` class names. Each class must provide a public no-argument constructor. Python listener implementations are not supported. |
 | `trace-log.base-dir` | (none) | String | Directory for Trace Log files. A nonblank value selects `FILE`, overriding `trace-log.output-type`. When unset or blank, file output uses `${java.io.tmpdir}/flink-agents`. |
 | `trace-log.output-type` | `SLF4J` | LoggerType | Trace Log destination: `SLF4J` uses the Trace Log logger; `FILE` writes one file per operator subtask. See [Output]({{< ref "docs/operations/monitoring#output" >}}) for logging configuration and file locations. |
 | `trace-log.pretty-print` | false | boolean | Write multiline JSON when `true`, or compact single-line JSON when `false`. Applies to both output types. |
@@ -224,7 +224,7 @@ for retry metrics.
 | Key | Default | Type | Description |
 | --- | --- | --- | --- |
 | `chat.async` | true | boolean | Enable durable async execution for built-in Chat model calls, including routing judge calls. `false` selects synchronous execution. |
-| `decision.async` | true | boolean | Enable durable async execution for built-in Decision Model calls. `false` selects synchronous execution. |
+| `decision.async` | true | boolean | **Experimental.** Enable durable async execution for built-in Decision Model calls. `false` selects synchronous execution. |
 | `model.max-retries` | 0 | int | Maximum retries after the initial attempt of a built-in Chat or Decision Model call, including routing judge calls. Non-positive values disable retries. |
 | `rag.async` | true | boolean | Enable durable async execution for vector-store queries made by the built-in context retrieval Action. `false` selects synchronous execution. |
 | `react-loop.budget.max-time` | none | duration | Elapsed time since loop start, including recovery downtime (e.g. `60 s`); must be a positive whole number of milliseconds. Unlimited if unset. |
@@ -289,6 +289,8 @@ skills require larger archives.
 ### Memory
 
 #### Memory events {#memory-event-options}
+
+Memory event configuration is **experimental**.
 
 An explicitly configured operation-specific switch overrides `memory.generate-event`.
 If neither is set, the effective default below applies. See

@@ -32,6 +32,7 @@ import java.lang.annotation.Target;
  * overriding methods do not inherit this annotation. An API without an explicit or enclosing-type
  * classification is unmarked, not implicitly internal.
  */
+@Internal
 @Documented
 @Target({ElementType.TYPE, ElementType.METHOD, ElementType.CONSTRUCTOR, ElementType.FIELD})
 @Retention(RetentionPolicy.RUNTIME)

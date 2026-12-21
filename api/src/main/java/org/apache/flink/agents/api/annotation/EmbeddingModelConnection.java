@@ -30,6 +30,7 @@ import java.lang.annotation.Target;
  * org.apache.flink.agents.api.resource.ResourceDescriptor} that describes how to configure and
  * create an embedding model connection.
  */
+@Stable(since = ApiVersions.V1_0_0)
 @Target(ElementType.METHOD)
 @Retention(RetentionPolicy.RUNTIME)
 public @interface EmbeddingModelConnection {}

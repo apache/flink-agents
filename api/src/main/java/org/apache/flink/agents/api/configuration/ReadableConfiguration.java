@@ -17,9 +17,13 @@
  */
 package org.apache.flink.agents.api.configuration;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Stable;
+
 import javax.annotation.Nullable;
 
 /** Read access to a configuration object. */
+@Stable(since = ApiVersions.V1_0_0)
 public interface ReadableConfiguration {
     /**
      * Returns the converted and validated value or the option's default. Returns null for an unset

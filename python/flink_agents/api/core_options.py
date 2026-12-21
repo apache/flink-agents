@@ -29,6 +29,7 @@ from flink_agents.api.trace_log import TraceLogScope as TraceLogScope
 from flink_agents.api.trace_log import TraceLogTarget
 
 
+@stable(since=V1_0_0)
 class LoggerType(Enum):
     """Built-in trace log output types.
 
@@ -50,6 +51,7 @@ class LoggerType(Enum):
         return None
 
 
+@stable(since=V1_0_0)
 class ConditionEvaluationFailureStrategy(Enum):
     """Behavior when evaluating an action trigger condition fails.
 
@@ -60,6 +62,7 @@ class ConditionEvaluationFailureStrategy(Enum):
     FAIL = "FAIL"
 
 
+@stable(since=V1_0_0)
 class ActionStateStoreOptions:
     """External action state store configuration."""
 
@@ -226,6 +229,7 @@ class ActionStateStoreOptions:
     )
 
 
+@stable(since=V1_0_0)
 class TraceLogOptions:
     """Trace log output, target selection and attribute limits."""
 
@@ -304,6 +308,7 @@ class TraceLogOptions:
     )
 
 
+@experimental(since=V1_0_0)
 class MemoryEventOptions:
     """Memory observation events. An operation setting overrides the master switch."""
 
@@ -415,7 +420,9 @@ class AgentExecutionOptions:
         ),
     )
 
-    EVENT_LISTENERS = ConfigOption(
+    EVENT_LISTENERS: Annotated[
+        ConfigOption[list[str]], Experimental(in_progress=True)
+    ] = ConfigOption(
         key="event-listeners",
         config_type=list,
         default=None,
@@ -483,14 +490,16 @@ class AgentExecutionOptions:
         ),
     )
 
-    DECISION_ASYNC = ConfigOption(
-        key="decision.async",
-        config_type=bool,
-        default=True,
-        description=(
-            "Enable durable async execution for built-in Decision Model calls. "
-            "Setting this to false selects synchronous execution."
-        ),
+    DECISION_ASYNC: Annotated[ConfigOption[bool], Experimental(since=V1_0_0)] = (
+        ConfigOption(
+            key="decision.async",
+            config_type=bool,
+            default=True,
+            description=(
+                "Enable durable async execution for built-in Decision Model calls. "
+                "Setting this to false selects synchronous execution."
+            ),
+        )
     )
 
     TOOL_CALL_ASYNC = ConfigOption(

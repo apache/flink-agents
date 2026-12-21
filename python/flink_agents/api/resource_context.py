@@ -24,15 +24,20 @@ The concrete implementation lives in :mod:`flink_agents.runtime.resource_context
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING, List
 
+from flink_agents.api.api_versions import V1_0_0
+from flink_agents.api.stability import experimental, internal, stable
+
 if TYPE_CHECKING:
     from flink_agents.api.resource import Resource, ResourceType
     from flink_agents.api.skills import SkillSourceSpec
     from flink_agents.api.tools.tool import Tool
 
 
+@stable(since=V1_0_0)
 class ResourceContext(ABC):
     """Base abstract class for Resource Context."""
 
+    @experimental(since=V1_0_0)
     @abstractmethod
     def get_subagent_tool(self, name: str) -> "Tool":
         """Get a tool view of a subagent in this scope.
@@ -63,6 +68,7 @@ class ResourceContext(ABC):
         requested skills are filesystem-backed.
         """
 
+    @internal
     def resolve_skill_names_for_sources(
         self, sources: list["SkillSourceSpec"]
     ) -> List[str]:

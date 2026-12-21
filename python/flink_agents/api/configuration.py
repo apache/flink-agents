@@ -46,6 +46,7 @@ def _matches_type(value: Any, config_type: type[T]) -> TypeGuard[T]:
     )
 
 
+@stable(since=V1_0_0)
 @dataclass(frozen=True)
 class AllowedValues(Generic[T]):
     """Restrict an option to strings, integers, or members of its declared enum."""
@@ -116,6 +117,7 @@ class NonBlank:
             raise ValueError(msg)
 
 
+@stable(since=V1_0_0)
 @dataclass(frozen=True)
 class NumericRange(Generic[T]):
     """Range for int or float options. Endpoints are inclusive by default."""
@@ -248,6 +250,7 @@ class NumericRange(Generic[T]):
             raise ValueError(msg)
 
 
+@stable(since=V1_0_0)
 class ConfigOption(Generic[T]):
     """A configuration option defines a configuration key with its type and default
     value.
@@ -330,6 +333,7 @@ class ConfigOption(Generic[T]):
         return value
 
 
+@stable(since=V1_0_0)
 class WritableConfiguration(ABC):
     """Write access to a configuration object."""
 
@@ -342,6 +346,7 @@ class WritableConfiguration(ABC):
         """Store a string by key without applying option constraints."""
 
 
+@stable(since=V1_0_0)
 class ReadableConfiguration(ABC):
     """Read access to a configuration object."""
 
@@ -360,5 +365,6 @@ class ReadableConfiguration(ABC):
         """
 
 
+@stable(since=V1_0_0)
 class Configuration(WritableConfiguration, ReadableConfiguration, ABC):
     """Read and write access to a configuration object."""

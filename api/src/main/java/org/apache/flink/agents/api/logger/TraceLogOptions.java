@@ -17,12 +17,15 @@
  */
 package org.apache.flink.agents.api.logger;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Stable;
 import org.apache.flink.agents.api.configuration.ConfigOption;
 
 import java.util.Collections;
 import java.util.List;
 
 /** Trace log output, target selection and attribute limits. */
+@Stable(since = ApiVersions.V1_0_0)
 public final class TraceLogOptions {
     public static final ConfigOption<LoggerType> OUTPUT_TYPE =
             ConfigOption.builder("trace-log.output-type", LoggerType.class)

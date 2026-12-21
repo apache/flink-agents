@@ -57,6 +57,7 @@ public class AgentExecutionOptions {
                                     + "checkpoint or savepoint.")
                     .build();
 
+    @Experimental(inProgress = true)
     @SuppressWarnings({"unchecked", "rawtypes"})
     public static final ConfigOption<List<String>> EVENT_LISTENERS =
             (ConfigOption)
@@ -128,6 +129,7 @@ public class AgentExecutionOptions {
                     .build();
 
     /** Whether the built-in decision-model action uses durable asynchronous execution. */
+    @Experimental(since = ApiVersions.V1_0_0)
     public static final ConfigOption<Boolean> DECISION_ASYNC =
             ConfigOption.builder("decision.async", Boolean.class)
                     .defaultValue(true)

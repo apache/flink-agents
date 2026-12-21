@@ -23,12 +23,19 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
 from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.resource_context import ResourceContext
-from flink_agents.api.stability import Experimental, Stable, experimental
+from flink_agents.api.stability import (
+    Experimental,
+    Stable,
+    experimental,
+    internal,
+    stable,
+)
 
 if TYPE_CHECKING:
     from flink_agents.api.metric_group import MetricGroup
 
 
+@stable(since=V1_0_0)
 class ResourceType(Enum):
     """Resource categories used to register and look up resources by name."""
 
@@ -52,10 +59,17 @@ class ResourceType(Enum):
 
     # Keep enum assignments unannotated so type checkers infer their literal values.
     if not TYPE_CHECKING:
+        DECISION_MODEL: Annotated[str, Experimental(since=V1_0_0)]
+        DECISION_MODEL_CONNECTION: Annotated[str, Experimental(since=V1_0_0)]
+        MEDIA_MODEL: Annotated[str, Experimental(since=V1_0_0)]
+        MEDIA_MODEL_CONNECTION: Annotated[str, Experimental(since=V1_0_0)]
         RERANK_MODEL: Annotated[str, Experimental(since=V1_0_0)]
         RERANK_MODEL_CONNECTION: Annotated[str, Experimental(since=V1_0_0)]
+        MODEL_ROUTER: Annotated[str, Experimental(since=V1_0_0)]
+        AGENT: Annotated[str, Experimental(since=V1_0_0)]
 
 
+@internal
 def check_model_name_collision(
     name: str, resource_type: ResourceType, resources: dict
 ) -> None:
@@ -69,6 +83,7 @@ def check_model_name_collision(
         raise ValueError(msg)
 
 
+@stable(since=V1_0_0)
 class Resource(BaseModel, ABC):
     """Base class for resources used by agents during action execution.
 
@@ -94,6 +109,7 @@ class Resource(BaseModel, ABC):
     def resource_type(cls) -> ResourceType:
         """Return resource type of class."""
 
+    @internal
     def set_metric_group(self, metric_group: "MetricGroup") -> None:
         """Set the metric group for this resource.
 
@@ -125,6 +141,7 @@ class Resource(BaseModel, ABC):
         """Close the resource."""
 
 
+@stable(since=V1_0_0)
 class SerializableResource(Resource, ABC):
     """Base class for instances registered and serialized into the plan."""
 
@@ -135,6 +152,7 @@ class SerializableResource(Resource, ABC):
         return self
 
 
+@stable(since=V1_0_0)
 class ResourceDescriptor(BaseModel):
     """Descriptor for Resource instances, storing metadata for serialization and
     instantiation.
@@ -237,6 +255,7 @@ class ResourceDescriptor(BaseModel):
         return self
 
 
+@stable(since=V1_0_0)
 class JavaResourceDescriptor(ResourceDescriptor):
     """Declare a Java implementation without importing a Python wrapper class."""
 
@@ -244,6 +263,7 @@ class JavaResourceDescriptor(ResourceDescriptor):
     _default_language: ClassVar[str] = "java"
 
 
+@stable(since=V1_0_0)
 class ResourceName:
     """Resource implementation names for use in ResourceDescriptor.
 
@@ -388,6 +408,7 @@ class ResourceName:
                 "org.apache.flink.agents.integrations.chatmodels.watsonx.WatsonxChatModelSetup"
             )
 
+    @experimental(since=V1_0_0)
     class DecisionModel:
         """Python implementations of DecisionModel."""
 
@@ -496,6 +517,7 @@ class ResourceName:
             # PostgreSQL pgvector
             PGVECTOR_VECTOR_STORE = "org.apache.flink.agents.integrations.vectorstores.pgvector.PgVectorVectorStore"
 
+    @experimental(since=V1_0_0)
     class ModelRouter:
         """ModelRouter resource names."""
 
@@ -510,6 +532,7 @@ class ResourceName:
 
             MODEL_ROUTER = "MODEL_ROUTER_PLACEHOLDER"
 
+    @experimental(since=V1_0_0)
     class MediaModel:
         """MediaModel resource names."""
 
@@ -535,6 +558,7 @@ class ResourceName:
             "dashscope_media_model.DashScopeVideoGenerationModelSetup"
         )
 
+    @experimental(since=V1_0_0)
     class RerankModel:
         """RerankModel resource names."""
 

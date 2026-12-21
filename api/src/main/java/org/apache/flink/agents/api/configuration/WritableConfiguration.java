@@ -17,7 +17,11 @@
  */
 package org.apache.flink.agents.api.configuration;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Stable;
+
 /** Write access to a configuration object. */
+@Stable(since = ApiVersions.V1_0_0)
 public interface WritableConfiguration {
     /** Sets a typed value. Option constraints are checked when the option is read. */
     <T> void set(ConfigOption<T> option, T value);
