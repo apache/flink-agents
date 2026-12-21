@@ -42,7 +42,7 @@ Java's `getByFilters(filters)` requests up to 100 documents. The following defau
 | Amazon S3 Vectors | Requires explicit IDs. |
 | Chroma and Mem0 | The Java bridge omits `limit`, so the Python provider defaults to 100. |
 | Elasticsearch | Uses `limit` from `extraArgs` if present, otherwise requests up to 10,000 documents. |
-| Milvus | Uses `max_get_limit`, which defaults to 10,000. |
+| Milvus | Requests up to 10,000 documents. |
 | PostgreSQL pgvector | Returns all matching rows. |
 
 ### Amazon OpenSearch
@@ -518,56 +518,44 @@ class MyAgent(Agent):
 
 ### Milvus
 
-[Milvus](https://milvus.io/) is an open-source vector database designed for high-dimensional vector search at scale.
-
-{{< hint info >}}
-The Milvus integration currently has a Java implementation only. To use Milvus from Python agents, see [Cross-Language Resources]({{< ref "docs/development/create-agent/resources#cross-language-resources" >}}).
-{{< /hint >}}
-
-#### Prerequisites
-
-1. A Milvus server.
+Use `MilvusVectorStore` to search a [Milvus](https://milvus.io/) collection from a Java agent.
+Python agents can use the same store through [Cross-Language Resources]({{< ref "docs/development/create-agent/resources#cross-language-resources" >}}).
 
 #### MilvusVectorStore Parameters
 
-| Parameter                   | Type | Default                              | Description                                                                 |
-|-----------------------------|------|--------------------------------------|-----------------------------------------------------------------------------|
-| `embedding_model`           | str  | None                                 | Model resource for text queries and documents without embeddings            |
-| `collection`                | str  | `"flink_agents_milvus_collection"`   | Default target Milvus collection name                                       |
-| `collection_name`           | str  | None                                 | Alias for `collection`                                                       |
-| `index`                     | str  | None                                 | Alias for `collection`, mainly for cross-provider compatibility              |
-| `id_field`                  | str  | `"id"`                               | Name of the primary key field                                                |
-| `content_field`             | str  | `"content"`                          | Name of the field storing document content                                   |
-| `metadata_field`            | str  | `"metadata"`                         | Name of the JSON field storing document metadata                             |
-| `vector_field`              | str  | `"embedding"`                        | Name of the FloatVector field used for vector search                         |
-| `dims`                      | int  | `768`                                | Vector dimensionality                                                        |
-| `id_max_length`             | int  | `65535`                              | Maximum length for the VarChar primary key field                             |
-| `content_max_length`        | int  | `65535`                              | Maximum length for the VarChar content field                                 |
-| `metric_type`               | str  | `"COSINE"`                           | Milvus metric type used by vector search                                     |
-| `index_type`                | str  | `"AUTOINDEX"`                        | Milvus vector index type                                                     |
-| `index_params`              | map  | `{}`                                 | Extra vector index parameters passed to Milvus                               |
-| `metadata_index_keys`       | list | `user_id`, `agent_id`, `run_id`, `actor_id`, `category` | Additional metadata JSON keys indexed with path indexes |
-| `metadata_index_cast_types` | map  | Default keys use `"VARCHAR"`         | Per-metadata-key JSON path index cast type overrides                         |
-| `num_shards`                | int  | `1`                                  | Number of Milvus shards for newly created collections                        |
-| `consistency_level`         | str  | `"BOUNDED"`                          | Milvus consistency level for collection creation, query, and search          |
-| `max_get_limit`             | int  | `10000`                              | Maximum number of documents returned by `get` when no limit is specified     |
-| `load_timeout_ms`           | long | `120000`                             | Timeout for loading collections                                              |
-| `uri`                       | str  | `"http://localhost:19530"`           | Milvus endpoint                                                              |
-| `host`                      | str  | `"localhost"`                        | Milvus host used when `uri` is not set                                       |
-| `port`                      | int  | `19530`                              | Milvus port used when `uri` is not set                                       |
-| `db_name`                   | str  | None                                 | Milvus database name                                                         |
-| `token`                     | str  | None                                 | Token for Milvus authentication                                              |
-| `username`                  | str  | None                                 | Username for basic authentication                                            |
-| `password`                  | str  | None                                 | Password for basic authentication                                            |
-| `enable_precheck`           | bool | `false`                              | Whether to enable Milvus client precheck                                     |
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `uri` | str | `"http://localhost:19530"` | HTTP(S) endpoint with an optional database path, e.g. `https://example.com/catalog` |
+| `token` | str | None | Access token, mutually exclusive with `username` and `password` |
+| `username` | str | None | Username for password authentication |
+| `password` | str | None | Password for `username` |
+| `collection` | str | `"flink_agents_milvus_collection"` | Collection to use when the caller omits the name |
+| `embedding_model` | str | None | Model resource for text queries and documents without embeddings |
+| `id_field` | str | `"id"` | VarChar primary key |
+| `content_field` | str | `"content"` | VarChar document text |
+| `metadata_field` | str | `"metadata"` | JSON document metadata |
+| `vector_field` | str | `"embedding"` | FloatVector field to search |
+| `dims` | int | `768` | Vector dimension for new collections. Must match the embeddings and be at least 2. |
+| `num_shards` | int | `1` | Number of shards for a new collection |
+| `index_type` | str | `"AUTOINDEX"` | Vector index type, e.g. `IVF_FLAT` or `HNSW` |
+| `metric_type` | str | `"COSINE"` | Metric for a new index (`COSINE`, `IP` or `L2`) |
+| `index_params` | map | `{}` | Index settings such as `nlist`. Set `index_type` and `metric_type` separately. |
+| `metadata_index_cast_types` | map | `{}` | Top-level metadata keys to index and their cast types, e.g. `{price: DOUBLE}` |
+| `consistency_level` | str | `"BOUNDED"` | Read consistency. Use `STRONG` to read writes immediately. |
+| `search_params` | map | `{}` | Search defaults such as `nprobe` or `ef`, excluding `metric_type`. A query can replace the map for one call. |
 
-{{< hint info >}}
-When creating a collection, MilvusVectorStore creates a primary-key field, content field, JSON metadata field, vector field, vector index, and JSON metadata indexes. The default metadata JSON path indexes cover common filter keys such as `user_id`, `agent_id`, `run_id`, `actor_id`, and `category`; add `metadata_index_keys` for application-specific filter keys.
+**Collections.** For an existing collection, match the four field names to its schema.
+Options passed to `createCollectionIfNotExists` apply only when the store creates a collection.
+It indexes `user_id`, `agent_id`, `run_id`, `actor_id` and `category` as `VARCHAR` by default.
+Use `metadata_index_cast_types` to add keys or change their types.
 
-The default shard count is `1`. As a rough capacity-planning rule, use about one shard per 100 million vectors, and increase it for heavier write throughput.
-{{< /hint >}}
+**Search.** By default, each search looks up the index metric. If the lookup fails, Milvus chooses the metric and results have no score.
+To skip the lookup, specify the matching metric in the query. The query's `search_params.metric_type` takes precedence over its top-level `metric_type`.
+`COSINE` and `IP` return similarity scores. For `L2`, the score is `1 / (1 + squared distance)`.
 
 #### Usage Example
+
+The registered `embeddingModel` produces 1,536-dimensional vectors. This example divides a new `IVF_FLAT` index into 128 clusters (`nlist`) and searches 8 per query (`nprobe`).
 
 {{< tabs "Milvus Usage Example" >}}
 
@@ -578,13 +566,11 @@ The default shard count is `1`. As a rough capacity-planning rule, use about one
 public static ResourceDescriptor vectorStore() {
     return ResourceDescriptor.Builder.newBuilder(ResourceName.VectorStore.MILVUS_VECTOR_STORE)
             .addInitialArgument("embedding_model", "embeddingModel")
-            .addInitialArgument("uri", "http://localhost:19530")
             .addInitialArgument("collection", "my_documents")
             .addInitialArgument("dims", 1536)
-            .addInitialArgument("metric_type", "COSINE")
-            .addInitialArgument("index_type", "AUTOINDEX")
-            // Optional metadata JSON path indexes
-            // .addInitialArgument("metadata_index_keys", List.of("user_id", "agent_id", "run_id"))
+            .addInitialArgument("index_type", "IVF_FLAT")
+            .addInitialArgument("index_params", Map.of("nlist", 128))
+            .addInitialArgument("search_params", Map.of("nprobe", 8))
             .build();
 }
 ```

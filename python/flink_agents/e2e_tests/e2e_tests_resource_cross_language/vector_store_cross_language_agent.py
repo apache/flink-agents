@@ -145,7 +145,7 @@ class VectorStoreCrossLanguageAgent(Agent):
                 # Production should use the default BOUNDED consistency unless immediate
                 # read-after-write visibility is required.
                 consistency_level="STRONG",
-                metadata_index_keys=["category", "source"],
+                metadata_index_cast_types={"source": "VARCHAR"},
             )
 
         msg = f"Unsupported vector store backend: {backend}"

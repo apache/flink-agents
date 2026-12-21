@@ -551,7 +551,9 @@ class ResourceName:
             S3_VECTORS_VECTOR_STORE = "org.apache.flink.agents.integrations.vectorstores.s3vectors.S3VectorsVectorStore"
 
             # Milvus
-            MILVUS_VECTOR_STORE = "org.apache.flink.agents.integrations.vectorstores.milvus.MilvusVectorStore"
+            MILVUS_VECTOR_STORE: Annotated[str, Experimental(since=V1_0_0)] = (
+                "org.apache.flink.agents.integrations.vectorstores.milvus.MilvusVectorStore"
+            )
 
             # PostgreSQL pgvector
             PGVECTOR_VECTOR_STORE = "org.apache.flink.agents.integrations.vectorstores.pgvector.PgVectorVectorStore"
