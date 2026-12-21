@@ -22,17 +22,13 @@ import org.apache.flink.agents.api.embedding.model.BaseEmbeddingModelSetup;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 
-import java.util.HashMap;
-import java.util.Map;
-
-import static org.apache.flink.agents.integrations.embeddingmodels.bedrock.BedrockEmbeddingSetupConfiguration.DIMENSIONS;
 import static org.apache.flink.agents.integrations.embeddingmodels.bedrock.BedrockEmbeddingSetupConfiguration.MODEL;
 
 /**
  * Embedding model setup for Bedrock Titan Text Embeddings.
  *
  * <p>Parameters are declared in {@link BedrockEmbeddingSetupConfiguration}, which inherits {@code
- * connection} from {@link
+ * connection} and {@code additional_kwargs} from {@link
  * org.apache.flink.agents.api.embedding.model.BaseEmbeddingModelSetupConfiguration}:
  *
  * <ul>
@@ -40,9 +36,11 @@ import static org.apache.flink.agents.integrations.embeddingmodels.bedrock.Bedro
  *   <li><b>model</b> (optional): model ID (default: amazon.titan-embed-text-v2:0). Requests use the
  *       Titan Text Embeddings V2 format.
  *   <li><b>dimensions</b> (optional): embedding dimensions (256, 512, or 1024)
+ *   <li><b>additional_kwargs</b> (optional): overrides of model and dimensions at initialization
  * </ul>
  *
- * <p>Unknown parameters are rejected.
+ * <p>Supply overrides directly to {@code embed}, not inside {@code additional_kwargs}. Unsupported
+ * parameters are rejected both at initialization and before each request.
  *
  * <p>Example usage:
  *
@@ -58,8 +56,6 @@ import static org.apache.flink.agents.integrations.embeddingmodels.bedrock.Bedro
  * }</pre>
  */
 public class BedrockEmbeddingModelSetup extends BaseEmbeddingModelSetup {
-    private final Integer dimensions;
-
     /**
      * Creates a setup from its declared initialization parameters.
      *
@@ -76,16 +72,5 @@ public class BedrockEmbeddingModelSetup extends BaseEmbeddingModelSetup {
             BedrockEmbeddingSetupConfiguration config, ResourceContext resourceContext) {
         super(config, resourceContext);
         this.model = config.get(MODEL);
-        this.dimensions = config.get(DIMENSIONS);
-    }
-
-    @Override
-    public Map<String, Object> getParameters() {
-        Map<String, Object> params = new HashMap<>();
-        params.put("model", model);
-        if (dimensions != null) {
-            params.put("dimensions", dimensions);
-        }
-        return params;
     }
 }

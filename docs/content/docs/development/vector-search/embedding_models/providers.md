@@ -195,8 +195,17 @@ Unknown parameters are rejected when the connection is created. The connection d
 | `connection` | String | Required | Registered connection Resource name; must not be blank |
 | `model` | String | `"amazon.titan-embed-text-v2:0"` | Embedding model ID; omitted or null uses this setup default. Requests use the Titan Text Embeddings V2 format, so other model families are not supported |
 | `dimensions` | int | None | Output embedding dimensions: 256, 512, or 1024. Other values are rejected |
+| `additional_kwargs` | Map | `{}` | Initialization only. Entries for `model` and `dimensions` override the named parameters before validation. |
 
-Unknown parameters are rejected when the setup is created.
+The setup accepts only `model` and `dimensions` as request parameters. It
+converts model IDs to strings before rejecting blank names. Other
+keys, including `normalize`, are rejected in setup extras and in per-call
+overrides. Pass overrides directly, for example
+`setup.embed("query", Map.of("dimensions", 512))` in Java or
+`setup.embed("query", dimensions=512)` from Python using the Java setup.
+The size is validated before contacting Bedrock. Passing a null dimension
+uses the model's default for that call; omitting it uses the setup value.
+Do not pass `additional_kwargs` to `embed`, even when empty or null.
 
 {{< /tab >}}
 
