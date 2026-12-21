@@ -72,6 +72,7 @@ final class TraceRecordJsonDeserializer extends JsonDeserializer<TraceRecord> {
                     string(root, "timestamp", parser),
                     string(root, "status", parser),
                     string(root, "problemCategory", parser),
+                    doubleValue(root, "durationMs", parser),
                     objectMap(root, "attributes", true, mapper, parser));
         } catch (IllegalArgumentException error) {
             throw JsonMappingException.from(parser, error.getMessage(), error);
@@ -89,6 +90,19 @@ final class TraceRecordJsonDeserializer extends JsonDeserializer<TraceRecord> {
                     parser, "TraceRecord '" + field + "' must be a string.");
         }
         return value.textValue();
+    }
+
+    private static Double doubleValue(JsonNode root, String field, JsonParser parser)
+            throws IOException {
+        JsonNode value = root.get(field);
+        if (value == null || value.isNull()) {
+            return null;
+        }
+        if (!value.isNumber()) {
+            throw JsonMappingException.from(
+                    parser, "TraceRecord '" + field + "' must be a number.");
+        }
+        return value.doubleValue();
     }
 
     private static Map<String, Object> objectMap(

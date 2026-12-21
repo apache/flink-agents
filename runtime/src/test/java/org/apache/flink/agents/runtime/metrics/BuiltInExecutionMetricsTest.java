@@ -26,6 +26,7 @@ import org.apache.flink.agents.api.trace.TraceRecord;
 import org.apache.flink.agents.plan.AgentPlan;
 import org.apache.flink.agents.runtime.context.RunnerContextImpl;
 import org.apache.flink.agents.runtime.context.RunnerContextImpl.ExecutionReportingContext;
+import org.apache.flink.agents.runtime.lifecycle.ComponentExecutionListener;
 import org.apache.flink.api.common.serialization.SerializerConfigImpl;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.metrics.MetricGroup;
@@ -48,7 +49,7 @@ class BuiltInExecutionMetricsTest {
     private static final String ACTION_NAME = "chat_model_action";
 
     private FlinkAgentsMetricGroupImpl metricGroup;
-    private BuiltInExecutionMetrics metrics;
+    private ComponentExecutionListener listener;
 
     @BeforeEach
     void setUp() {
@@ -56,7 +57,9 @@ class BuiltInExecutionMetricsTest {
                 UnregisteredMetricGroups.createUnregisteredOperatorMetricGroup();
         metricGroup = new FlinkAgentsMetricGroupImpl(parentMetricGroup);
         Set<String> registeredTools = Set.of("search", "fetch", "load_skill");
-        metrics = new BuiltInExecutionMetrics(metricGroup, registeredTools::contains);
+        listener =
+                new BuiltInExecutionMetrics(metricGroup)
+                        .createListener(ACTION_NAME, registeredTools::contains);
     }
 
     @Test
@@ -72,7 +75,9 @@ class BuiltInExecutionMetricsTest {
                                 .createSerializer(new SerializerConfigImpl()));
         TraceContext action =
                 TraceContext.forAction(
-                        TraceContext.forInputRun("key", "agent"), ACTION_NAME, "trigger-event");
+                        TraceContext.forAgentRun("run-1", "key", "agent", "attempt-1", Map.of()),
+                        ACTION_NAME,
+                        "trigger-event");
         runner.switchActionContext(
                 ACTION_NAME,
                 null,
@@ -81,9 +86,7 @@ class BuiltInExecutionMetricsTest {
                 "key",
                 "obs",
                 false,
-                new ExecutionReportingContext(
-                        action,
-                        List.of(record -> metrics.executionRecordObserved(ACTION_NAME, record))));
+                new ExecutionReportingContext(action, List.of(listener)));
 
         runner.reportExecutionStartedAt(
                 "call-a", "llm", "primary_model", Map.of(), Instant.EPOCH.toString());
@@ -140,13 +143,11 @@ class BuiltInExecutionMetricsTest {
     void recordsLlmOutcomeByModelResource() {
         TraceContext success =
                 execution(ExecutionReporter.EntityTypes.LLM, "primary_model", Map.of());
-        observe(TraceRecord.Statuses.STARTED, success, 0);
-        observe(TraceRecord.Statuses.SUCCESS, success, 25);
+        observe(TraceRecord.Statuses.SUCCESS, success, 25.0);
 
         TraceContext failure =
                 execution(ExecutionReporter.EntityTypes.LLM, "primary_model", Map.of());
-        observe(TraceRecord.Statuses.STARTED, failure, 100);
-        observe(TraceRecord.Statuses.FAILED, failure, 140);
+        observe(TraceRecord.Statuses.FAILED, failure, 40.0);
 
         FlinkAgentsMetricGroupImpl modelResource =
                 actionMetricGroup().getSubGroup("model_resource", "primary_model");
@@ -170,12 +171,10 @@ class BuiltInExecutionMetricsTest {
     @Test
     void recordsToolOutcomeByToolName() {
         TraceContext success = execution(ExecutionReporter.EntityTypes.TOOL, "search", Map.of());
-        observe(TraceRecord.Statuses.STARTED, success, 0);
-        observe(TraceRecord.Statuses.SUCCESS, success, 15);
+        observe(TraceRecord.Statuses.SUCCESS, success, 15.0);
 
         TraceContext failure = execution(ExecutionReporter.EntityTypes.TOOL, "search", Map.of());
-        observe(TraceRecord.Statuses.STARTED, failure, 5);
-        observe(TraceRecord.Statuses.FAILED, failure, 25);
+        observe(TraceRecord.Statuses.FAILED, failure, 20.0);
 
         FlinkAgentsMetricGroupImpl tool = actionMetricGroup().getSubGroup("tool", "search");
         assertThat(tool.getCounter(ToolExecutionMetricRecorder.NUM_TOOL_CALLS_SUCCEEDED).getCount())
@@ -195,13 +194,11 @@ class BuiltInExecutionMetricsTest {
     void recordsSubagentOutcomeByRegisteredAgentName() {
         TraceContext success =
                 execution(ExecutionReporter.EntityTypes.SUBAGENT, "reviewer", Map.of());
-        observe(TraceRecord.Statuses.STARTED, success, 0);
-        observe(TraceRecord.Statuses.SUCCESS, success, 25);
+        observe(TraceRecord.Statuses.SUCCESS, success, 25.0);
 
         TraceContext failure =
                 execution(ExecutionReporter.EntityTypes.SUBAGENT, "reviewer", Map.of());
-        observe(TraceRecord.Statuses.STARTED, failure, 100);
-        observe(TraceRecord.Statuses.FAILED, failure, 140);
+        observe(TraceRecord.Statuses.FAILED, failure, 40.0);
 
         FlinkAgentsMetricGroupImpl subagent =
                 actionMetricGroup().getSubGroup("subagent", "reviewer");
@@ -236,8 +233,8 @@ class BuiltInExecutionMetricsTest {
         TraceContext second =
                 execution(ExecutionReporter.EntityTypes.TOOL, "hallucinated_two", Map.of());
 
-        observe(TraceRecord.Statuses.FAILED, first, 0);
-        observe(TraceRecord.Statuses.FAILED, second, 1);
+        observe(TraceRecord.Statuses.FAILED, first, null);
+        observe(TraceRecord.Statuses.FAILED, second, null);
 
         FlinkAgentsMetricGroupImpl unknown =
                 actionMetricGroup()
@@ -257,8 +254,7 @@ class BuiltInExecutionMetricsTest {
                                 "calculator",
                                 ToolExecutionMetadataKeys.SKILL_REGISTERED,
                                 true));
-        observe(TraceRecord.Statuses.STARTED, loadSkill, 0);
-        observe(TraceRecord.Statuses.SUCCESS, loadSkill, 12);
+        observe(TraceRecord.Statuses.SUCCESS, loadSkill, 12.0);
 
         FlinkAgentsMetricGroupImpl skill = actionMetricGroup().getSubGroup("skill", "calculator");
         assertThat(skill.getCounter(ToolExecutionMetricRecorder.NUM_SKILL_LOADS).getCount())
@@ -295,8 +291,8 @@ class BuiltInExecutionMetricsTest {
                                 ToolExecutionMetadataKeys.SKILL_REGISTERED,
                                 false));
 
-        observe(TraceRecord.Statuses.SUCCESS, first, 0);
-        observe(TraceRecord.Statuses.SUCCESS, second, 1);
+        observe(TraceRecord.Statuses.SUCCESS, first, null);
+        observe(TraceRecord.Statuses.SUCCESS, second, null);
 
         FlinkAgentsMetricGroupImpl unknown =
                 actionMetricGroup()
@@ -312,16 +308,14 @@ class BuiltInExecutionMetricsTest {
                         ExecutionReporter.EntityTypes.TOOL,
                         "search",
                         Map.of(ToolExecutionMetadataKeys.MCP_SERVER, "search_server"));
-        observe(TraceRecord.Statuses.STARTED, success, 0);
-        observe(TraceRecord.Statuses.SUCCESS, success, 30);
+        observe(TraceRecord.Statuses.SUCCESS, success, 30.0);
 
         TraceContext failure =
                 execution(
                         ExecutionReporter.EntityTypes.TOOL,
                         "fetch",
                         Map.of(ToolExecutionMetadataKeys.MCP_SERVER, "search_server"));
-        observe(TraceRecord.Statuses.STARTED, failure, 10);
-        observe(TraceRecord.Statuses.FAILED, failure, 60);
+        observe(TraceRecord.Statuses.FAILED, failure, 50.0);
 
         FlinkAgentsMetricGroupImpl mcpServer =
                 actionMetricGroup().getSubGroup("mcp_server", "search_server");
@@ -346,7 +340,7 @@ class BuiltInExecutionMetricsTest {
     @Test
     void terminalRecordWithoutLocalStartDoesNotRecordLatency() {
         TraceContext llm = execution(ExecutionReporter.EntityTypes.LLM, "restored_model", Map.of());
-        observe(TraceRecord.Statuses.SUCCESS, llm, 0);
+        observe(TraceRecord.Statuses.SUCCESS, llm, null);
 
         FlinkAgentsMetricGroupImpl modelResource =
                 actionMetricGroup().getSubGroup("model_resource", "restored_model");
@@ -366,8 +360,8 @@ class BuiltInExecutionMetricsTest {
     void toolFailureAfterCreationWithoutStartCountsFailureWithoutLatency() {
         TraceContext traceContext =
                 execution(ExecutionReporter.EntityTypes.TOOL, "search", Map.of());
-        observe(TraceRecord.Statuses.CREATED, traceContext, 0);
-        observe(TraceRecord.Statuses.FAILED, traceContext, 1000);
+        observe(TraceRecord.Statuses.CREATED, traceContext, null);
+        observe(TraceRecord.Statuses.FAILED, traceContext, null);
 
         FlinkAgentsMetricGroupImpl tool = actionMetricGroup().getSubGroup("tool", "search");
         assertThat(tool.getCounter(ToolExecutionMetricRecorder.NUM_TOOL_CALLS_FAILED).getCount())
@@ -380,8 +374,8 @@ class BuiltInExecutionMetricsTest {
     void createdAndReusedRecordsDoNotCountAsComponentOutcomes() {
         TraceContext tool = execution(ExecutionReporter.EntityTypes.TOOL, "search", Map.of());
 
-        observe(TraceRecord.Statuses.CREATED, tool, 0);
-        observe(TraceRecord.Statuses.REUSED, tool, 25);
+        observe(TraceRecord.Statuses.CREATED, tool, null);
+        observe(TraceRecord.Statuses.REUSED, tool, null);
 
         FlinkAgentsMetricGroupImpl toolMetrics = actionMetricGroup().getSubGroup("tool", "search");
         assertThat(
@@ -404,11 +398,10 @@ class BuiltInExecutionMetricsTest {
     @Test
     void invalidRecordTimestampStillCountsOutcomeWithoutLatency() {
         TraceContext tool = execution(ExecutionReporter.EntityTypes.TOOL, "search", Map.of());
-        observe(TraceRecord.Statuses.STARTED, tool, 0);
 
-        metrics.executionRecordObserved(
-                ACTION_NAME,
-                new TraceRecord(tool, "invalid", TraceRecord.Statuses.FAILED, null, Map.of()));
+        listener.onExecutionReported(
+                new TraceRecord(
+                        tool, "invalid", TraceRecord.Statuses.FAILED, null, null, Map.of()));
 
         FlinkAgentsMetricGroupImpl toolMetrics = actionMetricGroup().getSubGroup("tool", "search");
         assertThat(
@@ -423,14 +416,14 @@ class BuiltInExecutionMetricsTest {
                 .isZero();
     }
 
-    private void observe(String status, TraceContext traceContext, long timestampMillis) {
-        metrics.executionRecordObserved(
-                ACTION_NAME,
+    private void observe(String status, TraceContext traceContext, Double durationMs) {
+        listener.onExecutionReported(
                 new TraceRecord(
                         traceContext,
-                        Instant.EPOCH.plusMillis(timestampMillis).toString(),
+                        Instant.EPOCH.toString(),
                         status,
                         null,
+                        durationMs,
                         Map.of()));
     }
 
@@ -442,7 +435,9 @@ class BuiltInExecutionMetricsTest {
             String entityType, String entityName, Map<String, Object> metadata) {
         TraceContext action =
                 TraceContext.forAction(
-                        TraceContext.forInputRun("key", "agent"), ACTION_NAME, "trigger-event");
+                        TraceContext.forAgentRun("run-1", "key", "agent", "attempt-1", Map.of()),
+                        ACTION_NAME,
+                        "trigger-event");
         return action.childExecution(
                 UUID.randomUUID().toString(), entityType, entityName, metadata);
     }

@@ -22,10 +22,6 @@ import org.apache.flink.agents.api.trace.TraceContext;
 import org.apache.flink.agents.api.trace.TraceRecord;
 import org.apache.flink.agents.runtime.lifecycle.ComponentExecutionListener;
 
-import java.time.Duration;
-import java.time.Instant;
-import java.time.format.DateTimeParseException;
-import java.util.HashMap;
 import java.util.Map;
 import java.util.function.Predicate;
 
@@ -33,13 +29,9 @@ import java.util.function.Predicate;
 final class BuiltInExecutionMetrics {
 
     private final FlinkAgentsMetricGroupImpl agentMetricGroup;
-    private final Map<String, ExecutionMetricRecorder> metricRecordersByEntityType;
-    private final Map<String, Map<String, Instant>> startTimesByActionExecutionId = new HashMap<>();
 
-    BuiltInExecutionMetrics(
-            FlinkAgentsMetricGroupImpl agentMetricGroup, Predicate<String> isRegisteredTool) {
+    BuiltInExecutionMetrics(FlinkAgentsMetricGroupImpl agentMetricGroup) {
         this.agentMetricGroup = agentMetricGroup;
-        this.metricRecordersByEntityType = createRecorders(isRegisteredTool);
     }
 
     private static Map<String, ExecutionMetricRecorder> createRecorders(
@@ -57,15 +49,9 @@ final class BuiltInExecutionMetrics {
                 subagentMetricRecorder);
     }
 
-    void executionRecordObserved(String actionName, TraceRecord record) {
-        executionRecordObserved(actionName, record, metricRecordersByEntityType);
-    }
-
     ComponentExecutionListener createListener(
             String actionName, Predicate<String> isRegisteredTool) {
         Map<String, ExecutionMetricRecorder> recorders = createRecorders(isRegisteredTool);
-        // Recorders retain this Action's resource lookup; timing state remains shared so the
-        // normal Action terminal record can clean up unfinished calls from every scope.
         return record -> executionRecordObserved(actionName, record, recorders);
     }
 
@@ -77,27 +63,13 @@ final class BuiltInExecutionMetrics {
             return;
         }
 
-        String executionId = traceContext.getExecutionId();
-        String actionExecutionId = traceContext.getParentExecutionId();
-        if (TraceRecord.Statuses.STARTED.equals(record.getStatus())) {
-            Instant startTime = parseTimestamp(record.getTimestamp());
-            if (startTime != null && !isBlank(actionExecutionId) && !isBlank(executionId)) {
-                startTimesByActionExecutionId
-                        .computeIfAbsent(actionExecutionId, ignored -> new HashMap<>())
-                        .putIfAbsent(executionId, startTime);
-            }
-            return;
-        }
-
         boolean succeeded = TraceRecord.Statuses.SUCCESS.equals(record.getStatus());
         boolean failed = TraceRecord.Statuses.FAILED.equals(record.getStatus());
         if (!succeeded && !failed) {
             return;
         }
 
-        Instant startTime = removeExecutionStart(actionExecutionId, executionId);
-        Instant terminalTime = parseTimestamp(record.getTimestamp());
-        Long latencyMs = latencyBetween(startTime, terminalTime);
+        Long latencyMs = record.getDurationMs() == null ? null : record.getDurationMs().longValue();
 
         FlinkAgentsMetricGroupImpl actionMetricGroup =
                 agentMetricGroup.getSubGroup("action", actionName);
@@ -106,45 +78,6 @@ final class BuiltInExecutionMetrics {
                         ? ExecutionMetricRecorder.Outcome.SUCCEEDED
                         : ExecutionMetricRecorder.Outcome.FAILED;
         recorder.record(actionMetricGroup, traceContext, outcome, latencyMs);
-    }
-
-    void actionExecutionTerminated(String actionExecutionId) {
-        if (!isBlank(actionExecutionId)) {
-            startTimesByActionExecutionId.remove(actionExecutionId);
-        }
-    }
-
-    private Instant removeExecutionStart(String actionExecutionId, String executionId) {
-        if (isBlank(actionExecutionId) || isBlank(executionId)) {
-            return null;
-        }
-
-        Map<String, Instant> actionExecutionStarts =
-                startTimesByActionExecutionId.get(actionExecutionId);
-        if (actionExecutionStarts == null) {
-            return null;
-        }
-
-        Instant startTime = actionExecutionStarts.remove(executionId);
-        if (actionExecutionStarts.isEmpty()) {
-            startTimesByActionExecutionId.remove(actionExecutionId);
-        }
-        return startTime;
-    }
-
-    private static Instant parseTimestamp(String timestamp) {
-        try {
-            return Instant.parse(timestamp);
-        } catch (DateTimeParseException | NullPointerException ignored) {
-            return null;
-        }
-    }
-
-    private static Long latencyBetween(Instant startTime, Instant terminalTime) {
-        if (startTime == null || terminalTime == null) {
-            return null;
-        }
-        return Math.max(0L, Duration.between(startTime, terminalTime).toMillis());
     }
 
     private static boolean isBlank(String value) {

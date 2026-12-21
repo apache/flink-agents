@@ -242,7 +242,7 @@ def test_python_trace_logging(tmp_path: Path) -> None:
     """Verify the Python runtime writes Event payloads in native TraceRecords."""
     records = _read_log_records(_run_trace_logging_pipeline(tmp_path))
     assert records, "Trace log file is empty."
-    assert all(record["entityType"] == "event" for record in records)
+    assert {record["entityType"] for record in records} == {"event", "agent_run"}
     outputs = [
         record for record in records if record["entityName"] == OutputEvent.EVENT_TYPE
     ]
@@ -252,6 +252,24 @@ def test_python_trace_logging(tmp_path: Path) -> None:
         assert record["level"] == "STANDARD"
         assert record["entityMetadata"]["eventId"]
         assert "processed_review" in record["attributes"]["output"]
+        started, terminal = [
+            item
+            for item in records
+            if item["entityType"] == "agent_run"
+            and item["inputRunId"] == record["inputRunId"]
+        ]
+        assert started["status"] == "started"
+        assert terminal["status"] == "success"
+        assert terminal["executionId"] == started["executionId"]
+        assert terminal["durationMs"] > 0
+        assert terminal["entityMetadata"]["rootEventType"] == InputEvent.EVENT_TYPE
+
+
+def test_event_only_selects_only_event_records(tmp_path: Path) -> None:
+    records = _read_log_records(
+        _run_trace_logging_pipeline(tmp_path, targets=[TraceLogTarget.events()])
+    )
+    assert {record["entityType"] for record in records} == {"event"}
 
 
 def _run_trace_logging_pipeline(
@@ -352,10 +370,16 @@ def test_trace_tree_reads_runtime_event_lineage(tmp_path: Path) -> None:
         and record["entityName"] == "process_input"
         and record["status"] == "started"
     }
+    run_starts = {
+        record["inputRunId"]: record
+        for record in records
+        if record["entityType"] == "agent_run" and record["status"] == "started"
+    }
 
     assert input_events
     assert len(output_events) == len(input_events)
     assert len(actions) == len(input_events)
+    assert len(run_starts) == len(input_events)
 
     reader_result = subprocess.run(
         [
@@ -392,7 +416,10 @@ def test_trace_tree_reads_runtime_event_lineage(tmp_path: Path) -> None:
         )
         assert output_event["inputRunId"] == input_event["inputRunId"]
         assert action_record["inputRunId"] == input_event["inputRunId"]
-        assert "parentExecutionId" not in action_record
+        assert (
+            action_record["parentExecutionId"]
+            == run_starts[action_record["inputRunId"]]["executionId"]
+        )
 
         upstream_node = trace_forest["nodes"][metadata["upstreamEventId"]]
         process_action = next(
@@ -438,6 +465,13 @@ def test_python_execution_reports_preserve_caller_identity(tmp_path: Path) -> No
     ]
     assert inputs
     assert len(actions) == len(inputs) == len(outputs)
+    outcomes = [
+        record
+        for record in records
+        if record["entityType"] == "agent_run" and record["status"] == "success"
+    ]
+    assert len(outcomes) == len(inputs)
+    assert all(r["durationMs"] > 0 for r in outcomes)
     assert len(components) == 8 * len(inputs)
     assert len({record["executionId"] for record in components}) == 2 * len(inputs)
 
@@ -472,6 +506,10 @@ def test_python_execution_reports_preserve_caller_identity(tmp_path: Path) -> No
                 status,
                 status,
             ]
+            assert "durationMs" not in call_reports[0]
+            assert "durationMs" not in call_reports[1]
+            assert call_reports[2]["durationMs"] >= 0
+            assert "durationMs" not in call_reports[3]
             for record in call_reports:
                 assert record["entityName"] == "shared_tool"
                 assert record["inputRunId"] == input_event["inputRunId"]
@@ -552,6 +590,8 @@ def test_python_execution_identity_survives_await_and_action_context_switch(
         ("release_result", "success"),
         ("await_result", "success"),
     ]
+    assert components[2]["durationMs"] > 0
+    assert components[3]["durationMs"] > components[2]["durationMs"]
     call_ids = {
         record["parentExecutionId"]: record["executionId"]
         for record in components
@@ -655,6 +695,8 @@ def test_llm_trace_records_per_call_usage(tmp_path: Path) -> None:
             record for record in llm_records if record["inputRunId"] == run_id
         ]
         assert [started["status"], succeeded["status"]] == ["started", "success"]
+        assert "durationMs" not in started
+        assert succeeded["durationMs"] > 0
         assert started["entityMetadata"] == {"model": "request-alias"}
         expected = (
             {

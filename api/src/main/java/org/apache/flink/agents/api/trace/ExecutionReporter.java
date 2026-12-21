@@ -48,6 +48,9 @@ public interface ExecutionReporter {
 
     /** Shared entity type names for observing Actions and calls made within Actions. */
     final class EntityTypes {
+        /** An attempt to process an Agent Run, reported only by the runtime. */
+        public static final String AGENT_RUN = "agent_run";
+
         public static final String ACTION = "action";
         public static final String LLM = "llm";
         public static final String PARSER = "parser";

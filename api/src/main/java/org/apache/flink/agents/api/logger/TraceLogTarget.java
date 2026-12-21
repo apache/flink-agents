@@ -50,6 +50,7 @@ public final class TraceLogTarget {
     private static final Set<String> CATEGORY_SELECTORS =
             Set.of(
                     TraceContext.EVENT_ENTITY_TYPE,
+                    ExecutionReporter.EntityTypes.AGENT_RUN,
                     ExecutionReporter.EntityTypes.ACTION,
                     ExecutionReporter.EntityTypes.TOOL,
                     ExecutionReporter.EntityTypes.LLM,
@@ -90,6 +91,26 @@ public final class TraceLogTarget {
     /** Selects matching Events with the supplied level, or an inherited level if null. */
     public static TraceLogTarget event(String name, @Nullable TraceLogLevel level) {
         return namedEntity(TraceContext.EVENT_ENTITY_TYPE, name, level);
+    }
+
+    /** Selects all Agent Runs. */
+    public static TraceLogTarget agentRuns() {
+        return agentRuns(null);
+    }
+
+    /** Selects all Agent Runs with the supplied level, or an inherited level if null. */
+    public static TraceLogTarget agentRuns(@Nullable TraceLogLevel level) {
+        return entity(ExecutionReporter.EntityTypes.AGENT_RUN, null, level);
+    }
+
+    /** Selects Agent Runs by exact name or namespace. */
+    public static TraceLogTarget agentRun(String name) {
+        return agentRun(name, null);
+    }
+
+    /** Selects matching Agent Runs with the supplied level, or an inherited level if null. */
+    public static TraceLogTarget agentRun(String name, @Nullable TraceLogLevel level) {
+        return namedEntity(ExecutionReporter.EntityTypes.AGENT_RUN, name, level);
     }
 
     /** Selects all Actions with an inherited level. */

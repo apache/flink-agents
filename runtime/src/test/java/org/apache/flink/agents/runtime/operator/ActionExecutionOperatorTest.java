@@ -1555,6 +1555,7 @@ public class ActionExecutionOperatorTest {
         TraceRecord started =
                 findExecutionRecord("linkageErrorAction", TraceRecord.Statuses.STARTED);
         TraceRecord failed = findExecutionRecord("linkageErrorAction", TraceRecord.Statuses.FAILED);
+        assertThat(failed.getDurationMs()).isPositive();
         assertThat(failed.getContext().getExecutionId())
                 .isEqualTo(started.getContext().getExecutionId());
         assertThat(failed.getAttributes().get("errorType"))
@@ -2454,6 +2455,15 @@ public class ActionExecutionOperatorTest {
             operator.waitInFlightEventsFinished();
         }
 
+        TraceRecord runStarted =
+                RecordingTraceLogger.records().stream()
+                        .filter(
+                                r ->
+                                        "agent_run".equals(r.getContext().getEntityType())
+                                                && TraceRecord.Statuses.STARTED.equals(
+                                                        r.getStatus()))
+                        .findFirst()
+                        .orElseThrow();
         TraceRecord action1Started = findExecutionRecord("action1", TraceRecord.Statuses.STARTED);
         TraceRecord action1Finished = findExecutionRecord("action1", TraceRecord.Statuses.SUCCESS);
         TraceRecord action2Started = findExecutionRecord("action2", TraceRecord.Statuses.STARTED);
@@ -2462,14 +2472,19 @@ public class ActionExecutionOperatorTest {
         assertThat(action1Started.getContext().getInputRunId()).isNotBlank();
         assertThat(action1Started.getContext().getBusinessKey()).isEqualTo("1");
         assertThat(action1Started.getContext().getEntityType()).isEqualTo("action");
+        assertThat(action1Started.getContext().getParentExecutionId())
+                .isEqualTo(runStarted.getContext().getExecutionId());
         assertThat(action1Started.getStatus()).isEqualTo(TraceRecord.Statuses.STARTED);
         assertThat(action1Finished.getContext().getExecutionId())
                 .isEqualTo(action1Started.getContext().getExecutionId());
         assertThat(action1Finished.getStatus()).isEqualTo(TraceRecord.Statuses.SUCCESS);
+        assertThat(action1Started.getDurationMs()).isNull();
+        assertThat(action1Finished.getDurationMs()).isPositive();
 
         assertThat(action2Started.getContext().getInputRunId())
                 .isEqualTo(action1Started.getContext().getInputRunId());
-        assertThat(action2Started.getContext().getParentExecutionId()).isNull();
+        assertThat(action2Started.getContext().getParentExecutionId())
+                .isEqualTo(runStarted.getContext().getExecutionId());
         assertThat(action2Finished.getContext().getExecutionId())
                 .isEqualTo(action2Started.getContext().getExecutionId());
 
@@ -2614,6 +2629,10 @@ public class ActionExecutionOperatorTest {
                 .containsEntry("upstreamEventId", rootInputId)
                 .doesNotContainKey("producerExecutionId");
         assertThat(rootInput.getContext().getInputRunId()).isNotBlank();
+        assertThat(RecordingTraceLogger.records())
+                .filteredOn(r -> "agent_run".equals(r.getContext().getEntityType()))
+                .extracting(r -> r.getContext().getEntityMetadata().get("rootEventId"))
+                .containsExactly(rootInputId, rootInputId);
         assertThat(List.of(rootInput, childInput, rootMarker, childMarker))
                 .allSatisfy(
                         record -> {
@@ -2724,6 +2743,10 @@ public class ActionExecutionOperatorTest {
                                         && "asyncAction1"
                                                 .equals(record.getContext().getEntityName()))
                 .hasSize(1);
+        TraceRecord started = findExecutionRecord("asyncAction1", TraceRecord.Statuses.STARTED);
+        TraceRecord finished = findExecutionRecord("asyncAction1", TraceRecord.Statuses.SUCCESS);
+        assertThat(finished.getContext()).isEqualTo(started.getContext());
+        assertThat(finished.getDurationMs()).isPositive();
     }
 
     @Test
@@ -3299,6 +3322,15 @@ public class ActionExecutionOperatorTest {
 
             TraceRecord action1Reused = findExecutionRecord("action1", TraceRecord.Statuses.REUSED);
             TraceRecord action2Reused = findExecutionRecord("action2", TraceRecord.Statuses.REUSED);
+            assertThat(replayEvents)
+                    .filteredOn(
+                            r ->
+                                    "agent_run".equals(r.getContext().getEntityType())
+                                            && "success".equals(r.getStatus()))
+                    .singleElement()
+                    .satisfies(r -> assertThat(r.getDurationMs()).isPositive());
+            assertThat(action1Reused.getDurationMs()).isNull();
+            assertThat(action2Reused.getDurationMs()).isNull();
             TraceRecord replayedInputEvent = findEventRecord(InputEvent.EVENT_TYPE);
             TraceRecord replayedMiddleEvent = findEventRecord(TestAgent.MiddleEvent.EVENT_TYPE);
             TraceRecord replayedOutputEvent = findEventRecord(OutputEvent.EVENT_TYPE);

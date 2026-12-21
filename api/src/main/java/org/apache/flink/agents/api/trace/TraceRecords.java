@@ -33,16 +33,14 @@ import java.util.Set;
 public final class TraceRecords {
     private TraceRecords() {}
 
-    public static TraceRecord created(TraceContext context) {
-        return TraceRecord.create(context, TraceRecord.Statuses.CREATED, null, null);
+    public static TraceRecord started(TraceContext context, String timestamp) {
+        return new TraceRecord(context, timestamp, TraceRecord.Statuses.STARTED, null, null, null);
     }
 
-    public static TraceRecord started(TraceContext context) {
-        return TraceRecord.create(context, TraceRecord.Statuses.STARTED, null, null);
-    }
-
-    public static TraceRecord succeeded(TraceContext context) {
-        return TraceRecord.create(context, TraceRecord.Statuses.SUCCESS, null, null);
+    public static TraceRecord succeeded(
+            TraceContext context, String timestamp, @Nullable Double durationMs) {
+        return new TraceRecord(
+                context, timestamp, TraceRecord.Statuses.SUCCESS, null, durationMs, null);
     }
 
     public static TraceRecord reused(TraceContext context) {
@@ -50,21 +48,18 @@ public final class TraceRecords {
     }
 
     public static TraceRecord failed(
-            TraceContext context, Throwable error, @Nullable String problemCategory) {
-        return TraceRecord.create(
-                context, TraceRecord.Statuses.FAILED, problemCategory, errorAttributes(error));
-    }
-
-    public static TraceRecord failed(
             TraceContext context,
-            @Nullable String errorType,
-            @Nullable String errorMessage,
+            String timestamp,
+            @Nullable Double durationMs,
+            Throwable error,
             @Nullable String problemCategory) {
-        return TraceRecord.create(
+        return new TraceRecord(
                 context,
+                timestamp,
                 TraceRecord.Statuses.FAILED,
                 problemCategory,
-                errorAttributes(errorType, errorMessage));
+                durationMs,
+                errorAttributes(error));
     }
 
     /** Returns error details for the root cause; cyclic cause chains terminate safely. */

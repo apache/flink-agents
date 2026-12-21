@@ -110,7 +110,8 @@ class EventRouterTest {
         InputEvent inputEvent = new InputEvent(7L);
         TraceContext producerContext =
                 TraceContext.forAction(
-                        TraceContext.forInputRun("business-key", "test-agent"),
+                        TraceContext.forAgentRun(
+                                "run-1", "business-key", "test-agent", "attempt-1", Map.of()),
                         "producer-action",
                         "upstream-event");
         TraceContext eventTraceContext =
@@ -152,7 +153,8 @@ class EventRouterTest {
         InputEvent inputEvent = new InputEvent(3L);
         TraceContext eventTraceContext =
                 TraceContext.forEvent(
-                        TraceContext.forInputRun("business-key", "test-agent"),
+                        TraceContext.forAgentRun(
+                                "run-1", "business-key", "test-agent", "attempt-1", Map.of()),
                         inputEvent.getType(),
                         inputEvent.getId().toString(),
                         null,
@@ -365,6 +367,6 @@ class EventRouterTest {
         FlinkAgentsMetricGroupImpl metricGroup =
                 mock(FlinkAgentsMetricGroupImpl.class, RETURNS_DEEP_STUBS);
         AgentPlan plan = new AgentPlan(new HashMap<>(), new HashMap<>());
-        return new BuiltInMetrics(metricGroup, plan, ignored -> false);
+        return new BuiltInMetrics(metricGroup, plan);
     }
 }

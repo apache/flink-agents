@@ -271,6 +271,8 @@ class AgentConfigLoaderTest {
                 AgentConfigOptions.TRACE_LOG_TARGETS,
                 List.of(
                         TraceLogTarget.events(TraceLogLevel.OFF),
+                        TraceLogTarget.agentRuns(),
+                        TraceLogTarget.agentRun("orders", TraceLogLevel.VERBOSE),
                         TraceLogTarget.tools(TraceLogLevel.VERBOSE),
                         TraceLogTarget.tool("com.foo.*", TraceLogLevel.OFF),
                         TraceLogTarget.tool("com.foo.search"),
@@ -281,6 +283,8 @@ class AgentConfigLoaderTest {
                 "trace-log:\n"
                         + "  targets:\n"
                         + "    - scope: EVENT_ONLY\n      level: \"OFF\"\n"
+                        + "    - scope: {agent_run: \"*\"}\n"
+                        + "    - scope: {agent_run: orders}\n      level: VERBOSE\n"
                         + "    - scope: {tool: \"*\"}\n      level: VERBOSE\n"
                         + "    - scope: {tool: com.foo.*}\n      level: \"OFF\"\n"
                         + "    - scope: {tool: com.foo.search}\n"

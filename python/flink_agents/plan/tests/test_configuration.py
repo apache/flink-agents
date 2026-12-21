@@ -251,7 +251,8 @@ def test_trace_log_output_type_rejects_invalid_values(value: object) -> None:
 def test_trace_log_defaults_and_empty_targets_survive_json() -> None:
     config = AgentConfiguration()
     assert config.get(AgentConfigOptions.TRACE_LOG_TARGETS) == [
-        TraceLogTarget.events(TraceLogLevel.STANDARD)
+        TraceLogTarget.events(TraceLogLevel.STANDARD),
+        TraceLogTarget.agent_runs(TraceLogLevel.STANDARD),
     ]
     assert config.get(AgentConfigOptions.TRACE_LOG_OUTPUT_TYPE) is LoggerType.SLF4J
 
@@ -263,7 +264,7 @@ def test_trace_log_defaults_and_empty_targets_survive_json() -> None:
 
 
 @pytest.mark.parametrize(
-    "category", ["event", "action", "tool", "llm", "parser", "subagent"]
+    "category", ["event", "agent_run", "action", "tool", "llm", "parser", "subagent"]
 )
 def test_shorthand_matches_generic_scope_and_wildcard(category: str) -> None:
     option = AgentConfigOptions.TRACE_LOG_TARGETS

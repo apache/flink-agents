@@ -64,7 +64,6 @@ import org.apache.flink.agents.runtime.memory.MemoryEventBuilder;
 import org.apache.flink.agents.runtime.memory.MemoryEventSettings;
 import org.apache.flink.agents.runtime.memory.MemoryObjectImpl;
 import org.apache.flink.agents.runtime.memory.MemoryValueObservation;
-import org.apache.flink.agents.runtime.metrics.BuiltInMetrics;
 import org.apache.flink.agents.runtime.metrics.FlinkAgentsMetricGroupImpl;
 import org.apache.flink.agents.runtime.subagent.InternalSubagentSetup;
 import org.apache.flink.agents.runtime.subgraph.SubgraphCallManager;
@@ -72,6 +71,7 @@ import org.apache.flink.agents.runtime.subgraph.SubgraphEvent;
 import org.apache.flink.agents.runtime.subgraph.SubgraphFuture;
 import org.apache.flink.agents.runtime.subgraph.SubgraphInvocation;
 import org.apache.flink.agents.runtime.timer.TimerOperation;
+import org.apache.flink.agents.runtime.tracelog.ExecutionTime;
 import org.apache.flink.agents.runtime.utils.DeterministicIdAllocator;
 import org.apache.flink.agents.runtime.utils.IdAllocatorSource;
 import org.apache.flink.agents.runtime.utils.RuntimeIdentity;
@@ -91,6 +91,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -168,6 +169,8 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
     public static final class ExecutionReportingContext {
         private final TraceContext actionTraceContext;
         private final List<ComponentExecutionListener> listeners;
+        // This context follows the Action across yields and is discarded with it at termination.
+        private final Map<String, ExecutionTime> starts = new HashMap<>();
 
         public ExecutionReportingContext(
                 TraceContext actionTraceContext, List<ComponentExecutionListener> listeners) {
@@ -180,17 +183,28 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
                 String entityType,
                 String entityName,
                 Map<String, Object> entityMetadata,
-                String timestamp,
+                ExecutionTime time,
                 String status,
                 @Nullable String problemCategory,
                 Map<String, Object> attributes) {
-            return new TraceRecord(
-                    actionTraceContext.childExecution(
-                            executionId, entityType, entityName, entityMetadata),
-                    timestamp,
-                    status,
-                    problemCategory,
-                    attributes);
+            boolean terminal =
+                    TraceRecord.Statuses.SUCCESS.equals(status)
+                            || TraceRecord.Statuses.FAILED.equals(status);
+            TraceRecord record =
+                    new TraceRecord(
+                            actionTraceContext.childExecution(
+                                    executionId, entityType, entityName, entityMetadata),
+                            time.timestamp,
+                            status,
+                            problemCategory,
+                            terminal ? time.millisSince(starts.get(executionId)) : null,
+                            attributes);
+            if (TraceRecord.Statuses.STARTED.equals(status)) {
+                starts.putIfAbsent(executionId, time);
+            } else if (terminal) {
+                starts.remove(executionId);
+            }
+            return record;
         }
     }
 
@@ -204,7 +218,6 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
     protected final Runnable mailboxThreadChecker;
     protected final AgentPlan agentPlan;
     protected final ResourceCache resourceCache;
-    protected final BuiltInMetrics builtInMetrics;
 
     protected MemoryContext memoryContext;
     protected String actionName;
@@ -276,13 +289,6 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
         this.mailboxThreadChecker = mailboxThreadChecker;
         this.agentPlan = agentPlan;
         this.resourceCache = resourceCache;
-        this.builtInMetrics =
-                agentMetricGroup == null
-                        ? null
-                        : new BuiltInMetrics(
-                                agentMetricGroup,
-                                agentPlan,
-                                toolName -> resourceCache.hasResource(toolName, ResourceType.TOOL));
         this.memoryEventSettings = MemoryEventSettings.from(agentPlan.getConfigData());
         this.ltmObservationConfigured =
                 memoryEventSettings.generate(MemoryEventSettings.MemoryOp.LONG_TERM_UPDATE)
@@ -293,11 +299,6 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
 
     public void setLongTermMemory(InteranlBaseLongTermMemory ltm) {
         this.ltm = ltm;
-    }
-
-    /** The metrics in effect: the child plan's while inside a sub-agent call, else the root's. */
-    public BuiltInMetrics getBuiltInMetrics() {
-        return resourceScope != null ? resourceScope.getBuiltInMetrics() : builtInMetrics;
     }
 
     /**
@@ -834,7 +835,7 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
                 entityType,
                 entityName,
                 entityMetadata,
-                Instant.now().toString(),
+                ExecutionTime.now(),
                 TraceRecord.Statuses.CREATED,
                 null,
                 Map.of());
@@ -847,8 +848,15 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
             String entityName,
             Map<String, Object> entityMetadata)
             throws Exception {
-        reportExecutionStartedAt(
-                executionId, entityType, entityName, entityMetadata, Instant.now().toString());
+        reportChildExecution(
+                executionId,
+                entityType,
+                entityName,
+                entityMetadata,
+                ExecutionTime.now(),
+                TraceRecord.Statuses.STARTED,
+                null,
+                Map.of());
     }
 
     @Override
@@ -864,7 +872,7 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
                 entityType,
                 entityName,
                 entityMetadata,
-                timestamp,
+                ExecutionTime.at(timestamp),
                 TraceRecord.Statuses.STARTED,
                 null,
                 Map.of());
@@ -877,8 +885,15 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
             String entityName,
             Map<String, Object> entityMetadata)
             throws Exception {
-        reportExecutionSucceededAt(
-                executionId, entityType, entityName, entityMetadata, Instant.now().toString());
+        reportChildExecution(
+                executionId,
+                entityType,
+                entityName,
+                entityMetadata,
+                ExecutionTime.now(),
+                TraceRecord.Statuses.SUCCESS,
+                null,
+                Map.of());
     }
 
     @Override
@@ -894,7 +909,7 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
                 entityType,
                 entityName,
                 entityMetadata,
-                timestamp,
+                ExecutionTime.at(timestamp),
                 TraceRecord.Statuses.SUCCESS,
                 null,
                 Map.of());
@@ -909,14 +924,15 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
             Throwable error,
             @Nullable String problemCategory)
             throws Exception {
-        reportExecutionFailedAt(
+        reportChildExecution(
                 executionId,
                 entityType,
                 entityName,
                 entityMetadata,
-                error,
+                ExecutionTime.now(),
+                TraceRecord.Statuses.FAILED,
                 problemCategory,
-                Instant.now().toString());
+                TraceRecords.errorAttributes(error));
     }
 
     @Override
@@ -934,7 +950,7 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
                 entityType,
                 entityName,
                 entityMetadata,
-                timestamp,
+                ExecutionTime.at(timestamp),
                 TraceRecord.Statuses.FAILED,
                 problemCategory,
                 TraceRecords.errorAttributes(error));
@@ -949,7 +965,7 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
             String entityType,
             String entityName,
             Map<String, Object> entityMetadata,
-            String timestamp,
+            ExecutionTime time,
             String status,
             @Nullable String problemCategory,
             Map<String, Object> attributes) {
@@ -966,7 +982,7 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
                             entityType,
                             entityName,
                             entityMetadata,
-                            timestamp,
+                            time,
                             status,
                             problemCategory,
                             attributes);
@@ -2057,20 +2073,10 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
 
         private final AgentPlan childPlan;
         private final ResourceCache childResourceCache;
-        private final BuiltInMetrics builtInMetrics;
 
-        public ResourceScope(
-                FlinkAgentsMetricGroupImpl agentMetricGroup,
-                AgentPlan childPlan,
-                ResourceCache childResourceCache) {
+        public ResourceScope(AgentPlan childPlan, ResourceCache childResourceCache) {
             this.childPlan = childPlan;
             this.childResourceCache = childResourceCache;
-            this.builtInMetrics =
-                    new BuiltInMetrics(
-                            agentMetricGroup,
-                            childPlan,
-                            toolName ->
-                                    childResourceCache.hasResource(toolName, ResourceType.TOOL));
         }
 
         public AgentPlan getChildPlan() {
@@ -2084,10 +2090,6 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
         @Nullable
         public String getScopeName() {
             return childResourceCache.getScope();
-        }
-
-        public BuiltInMetrics getBuiltInMetrics() {
-            return builtInMetrics;
         }
     }
 }
