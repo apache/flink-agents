@@ -26,7 +26,7 @@ from pydantic import Field, PrivateAttr
 from typing_extensions import override
 
 from flink_agents.api.api_versions import V1_0_0
-from flink_agents.api.configuration import AllowedValues, NumericRange
+from flink_agents.api.configuration import AllowedValues, NonBlank, NumericRange
 from flink_agents.api.embedding_models.embedding_model import (
     BaseEmbeddingModelConnection,
     BaseEmbeddingModelSetup,
@@ -163,6 +163,7 @@ class OpenAIEmbeddingSetupConfiguration(BaseEmbeddingModelSetupConfiguration):
         "model",
         str,
         required=True,
+        constraint=NonBlank(),
         description="OpenAI embedding model name, such as text-embedding-3-small.",
     )
     ENCODING_FORMAT: ClassVar[ResourceOption[str]] = ResourceOption(

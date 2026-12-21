@@ -200,7 +200,7 @@ class OpenAIEmbeddingModelSetupTest {
                         .readValue(
                                 "name: search\nclazz: openai\ntype: java\nconnection: conn\n"
                                         + "dimensions: 0\nadditional_kwargs:\n"
-                                        + "  model: text-embedding-3-small\n"
+                                        + "  model: 123\n"
                                         + "  dimensions: '512'\n  user: indexer\n",
                                 DescriptorSpec.class);
         OpenAIEmbeddingModelSetup setup =
@@ -209,7 +209,8 @@ class OpenAIEmbeddingModelSetupTest {
                         TestResourceContexts.fromGetResource((name, type) -> connection));
         setup.open();
         EmbeddingCreateParams request = request(setup, Map.of("user", "batch"));
-        assertThat(request.modelOrThrow().asString()).isEqualTo(MODEL);
+        assertThat(setup.getModel()).isEqualTo("123");
+        assertThat(request.modelOrThrow().asString()).isEqualTo("123");
         assertThat(request.dimensions()).contains(512L);
         assertThat(request._additionalBodyProperties())
                 .isEqualTo(Map.of("user", JsonValue.from("batch")));
@@ -226,7 +227,7 @@ class OpenAIEmbeddingModelSetupTest {
                         setup,
                         Map.of(
                                 "model",
-                                "per-call-model",
+                                456L,
                                 "encoding_format",
                                 "base64",
                                 "dimensions",
@@ -235,7 +236,7 @@ class OpenAIEmbeddingModelSetupTest {
                                 2,
                                 "user",
                                 "u2"));
-        assertThat(request.modelOrThrow().asString()).isEqualTo("per-call-model");
+        assertThat(request.modelOrThrow().asString()).isEqualTo("456");
         assertThat(request.encodingFormat()).contains(EncodingFormat.BASE64);
         assertThat(request.dimensions()).contains(256L);
         assertThat(request.user()).isEmpty();
@@ -383,8 +384,7 @@ class OpenAIEmbeddingModelSetupTest {
     static Stream<Arguments> invalidSetupParameters() {
         return Stream.of(
                 Arguments.of("model", null, "model: required option is missing"),
-                Arguments.of("model", " ", "Embedding model setup model must not be blank."),
-                Arguments.of("model", 5, "model: expected a string"),
+                Arguments.of("model", " ", "model: value must not be blank"),
                 Arguments.of("encoding_format", "hex", "encoding_format: expected one of"),
                 Arguments.of("encoding_format", null, "encoding_format: explicit null"),
                 Arguments.of("dimensions", 0, "dimensions: value is below"),
@@ -425,7 +425,7 @@ class OpenAIEmbeddingModelSetupTest {
     static Stream<Arguments> invalidPerCallParameters() {
         return Stream.of(
                 Arguments.of("model", null, "model"),
-                Arguments.of("model", " ", "model must not be blank"),
+                Arguments.of("model", " ", "model: value must not be blank"),
                 Arguments.of("encoding_format", null, "encoding_format: explicit null"),
                 Arguments.of("dimensions", 0, "dimensions: value is below"),
                 Arguments.of("dimensions", 2147483648L, "dimensions: "),

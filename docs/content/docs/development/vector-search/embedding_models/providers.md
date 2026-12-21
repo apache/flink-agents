@@ -549,7 +549,7 @@ setup.embed("third");             // 512 dimensions, user "indexer"
 {{< /tab >}}
 {{< /tabs >}}
 
-The setup converts and validates overrides as it does at creation, even for an empty batch. Both languages accept a decimal integer string such as `"256"` for `dimensions`. A null or `None` `dimensions` or extra field is omitted from the request; `model` and `encoding_format` cannot be null. The input always comes from `embed`'s content. Do not pass `input`, resource references, or connection settings such as `api_key` as request fields. Only supply extra JSON fields supported by your endpoint.
+The setup converts and validates overrides as it does at creation, even for an empty batch. Both languages convert model IDs to strings before rejecting blank names and accept a decimal integer string such as `"256"` for `dimensions`. A null or `None` `dimensions` or extra field is omitted from the request; `model` and `encoding_format` cannot be null. The input always comes from `embed`'s content. Do not pass `input`, resource references, or connection settings such as `api_key` as request fields. Only supply extra JSON fields supported by your endpoint.
 
 Calling the connection's `embed` directly skips setup parsing and validation. Supply the resolved `model`, optional integer `dimensions`, `encoding_format` (`"float"` when null or omitted), and any extra body fields in the same flat form. The connection rejects input overrides and client settings such as `api_key`. It sends other non-null extras as request body fields, so supply only fields intended for the endpoint. In Python, call `open()` before calling the connection's `embed` directly and `close()` when done; an unopened or closed connection raises a `RuntimeError`.
 

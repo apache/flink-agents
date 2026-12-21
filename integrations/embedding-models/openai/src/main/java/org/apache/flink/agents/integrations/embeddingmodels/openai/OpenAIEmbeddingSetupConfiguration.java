@@ -22,6 +22,7 @@ import org.apache.flink.agents.api.annotation.ApiVersions;
 import org.apache.flink.agents.api.annotation.Experimental;
 import org.apache.flink.agents.api.annotation.Stable;
 import org.apache.flink.agents.api.configuration.AllowedValues;
+import org.apache.flink.agents.api.configuration.NonBlank;
 import org.apache.flink.agents.api.configuration.NumericRange;
 import org.apache.flink.agents.api.configuration.ResourceOption;
 import org.apache.flink.agents.api.embedding.model.BaseEmbeddingModelSetupConfiguration;
@@ -44,6 +45,7 @@ public final class OpenAIEmbeddingSetupConfiguration extends BaseEmbeddingModelS
     public static final ResourceOption<String> MODEL =
             ResourceOption.builder("model", String.class)
                     .required()
+                    .constraint(new NonBlank())
                     .description("OpenAI embedding model name, such as text-embedding-3-small.")
                     .build();
 

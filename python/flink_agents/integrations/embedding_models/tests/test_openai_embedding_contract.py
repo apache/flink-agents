@@ -250,7 +250,7 @@ embedding_model_setups:
     connection: conn
     dimensions: 0
     additional_kwargs:
-      model: text-embedding-3-small
+      model: 123
       dimensions: "512"
       user: indexer
       custom: {k: 1}
@@ -271,8 +271,9 @@ embedding_model_setups:
     )
     setup.open()
     setup.embed("hello", user="batch")
+    assert setup.model == "123"
     sdk.return_value.embeddings.create.assert_called_once_with(
-        model=MODEL,
+        model="123",
         input="hello",
         encoding_format="float",
         dimensions=512,
@@ -289,7 +290,7 @@ def test_per_call_values_override_setup_for_one_request(sdk: MagicMock) -> None:
     setup = _open_setup(dimensions=8, additional_kwargs=extras)
     setup.embed(
         "hello",
-        model="per-call-model",
+        model=456,
         encoding_format="base64",
         dimensions="256",
         user="batch",
@@ -301,7 +302,7 @@ def test_per_call_values_override_setup_for_one_request(sdk: MagicMock) -> None:
     assert [c.kwargs for c in sdk.return_value.embeddings.create.call_args_list] == [
         {
             **common,
-            "model": "per-call-model",
+            "model": "456",
             "encoding_format": "base64",
             "dimensions": 256,
             "extra_body": {"per_call": 2, "user": "batch", "custom": {"a": 1, "b": 2}},
@@ -326,7 +327,7 @@ def test_per_call_values_override_setup_for_one_request(sdk: MagicMock) -> None:
 @pytest.mark.parametrize(
     ("key", "value", "message"),
     [
-        ("model", 5, "model: expected a string"),
+        ("model", " ", "model: value must not be blank"),
         (
             "encoding_format",
             "hex",
@@ -399,7 +400,7 @@ def test_integer_parse_error_keeps_rule_without_value(
     ("key", "value", "message"),
     [
         ("model", None, "model"),
-        ("model", " ", "model must not be blank"),
+        ("model", " ", "model: value must not be blank"),
         ("encoding_format", None, "encoding_format: explicit null is not allowed"),
         ("dimensions", 0, "dimensions: value is below"),
         ("dimensions", MAX_INT + 1, "dimensions: value is above"),
