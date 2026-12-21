@@ -46,6 +46,7 @@ from flink_agents.api.resource import (
 from flink_agents.api.skills import Skills, SkillSourceSpec
 from flink_agents.api.subagent import InternalSubagentResourceDescriptorBuilder
 from flink_agents.api.tools.function_tool import FunctionTool
+from flink_agents.api.yaml import Language
 from flink_agents.api.yaml.aliases import (
     resolve_clazz,
     resolve_event_type,
@@ -54,7 +55,6 @@ from flink_agents.api.yaml.specs import (
     ActionSpec,
     AgentSpec,
     DescriptorSpec,
-    Language,
     PromptSpec,
     SkillsSpec,
     SubagentSpec,

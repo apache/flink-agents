@@ -538,6 +538,10 @@ def test_tool_spec_parameter_types_defaults_to_none() -> None:
     assert spec.parameter_types is None
 
 
+def test_exported_schema_is_valid() -> None:
+    jsonschema.Draft202012Validator.check_schema(json.loads(export()))
+
+
 def test_checked_in_schema_matches_pydantic_models() -> None:
     on_disk = _SCHEMA_FILE.read_text()
     fresh = export()
