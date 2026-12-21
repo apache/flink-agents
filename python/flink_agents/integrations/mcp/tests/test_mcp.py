@@ -180,6 +180,35 @@ def test_mcp_prompt_optional_arguments(
     assert result == (messages if method == "format_messages" else "Translated text")
 
 
+def test_list_prompts_accepts_a_prompt_without_arguments() -> None:
+    """The MCP schema lets a prompt omit ``arguments``; Java reads that as none."""
+
+    class Session:
+        def get_server_capabilities(self) -> ServerCapabilities:
+            return ServerCapabilities(prompts={})
+
+        async def list_prompts(self) -> ListPromptsResult:
+            return ListPromptsResult(prompts=[McpPromptSchema(name="greet")])
+
+    @asynccontextmanager
+    async def get_session(server: MCPServer) -> AsyncIterator[Session]:
+        yield Session()
+
+    server = MCPServer(endpoint="http://localhost:8000/mcp")
+    messages = [ChatMessage.of(MessageRole.USER, "Hello")]
+    with (
+        patch.object(MCPServer, "_get_session", get_session),
+        patch.object(MCPServer, "get_prompt", return_value=messages) as get_prompt,
+    ):
+        (prompt,) = server.list_prompts()
+        result = prompt.format_messages(variables={"undeclared": "ignored"})
+
+    assert prompt.name == "greet"
+    assert prompt.prompt_arguments == []
+    get_prompt.assert_called_once_with("greet", {})
+    assert result == messages
+
+
 @pytest.mark.parametrize("method", ["format_messages", "format_string"])
 def test_mcp_prompt_missing_required_argument(method: str) -> None:
     arguments = (
