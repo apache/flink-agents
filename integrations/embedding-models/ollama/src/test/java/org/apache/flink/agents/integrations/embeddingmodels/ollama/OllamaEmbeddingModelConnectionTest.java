@@ -178,17 +178,20 @@ class OllamaEmbeddingModelConnectionTest {
                 setup.open();
                 setup.embed("first");
                 setup.embed("second", Map.of("model", "override-model"));
+                setup.embed("third", Map.of("model", 456L));
             }
             List<String> models = new ArrayList<>();
-            for (OllamaEmbedRequest request : capturedRequests(clients, 4)) {
+            for (OllamaEmbedRequest request : capturedRequests(clients, 6)) {
                 models.add(request.getModel());
             }
             assertEquals(
                     List.of(
                             "nomic-embed-text",
                             "override-model",
+                            "456",
                             " custom-model ",
-                            "override-model"),
+                            "override-model",
+                            "456"),
                     models);
             verify(client, never()).pullModel(any());
         }
@@ -206,12 +209,15 @@ class OllamaEmbeddingModelConnectionTest {
                                     Map.of("connection", "conn")),
                             TestResourceContexts.fromGetResource((a, b) -> connection));
             setup.open();
-            for (Object model : new Object[] {null, "", "   ", 42}) {
+            for (Object model : new Object[] {null, "", "   "}) {
                 Map<String, Object> params = new HashMap<>();
                 params.put("model", model);
                 assertThrows(IllegalArgumentException.class, () -> connection.embed("one", params));
                 assertThrows(IllegalArgumentException.class, () -> setup.embed("one", params));
             }
+            assertThrows(
+                    IllegalArgumentException.class,
+                    () -> connection.embed("one", Map.of("model", 42)));
             assertThrows(IllegalArgumentException.class, () -> connection.embed("one", Map.of()));
             verify(clients.constructed().get(0), never()).embed(any());
         }

@@ -177,11 +177,7 @@ def test_setup_model_defaults(arguments: dict[str, Any]) -> None:
     [
         ({"connection": 3}, "connection: expected a string"),
         ({"connection": "  "}, "Embedding model setup connection must not be blank."),
-        ({"connection": "conn", "model": 3}, "model: expected a string"),
-        (
-            {"connection": "conn", "model": " "},
-            "Embedding model setup model must not be blank.",
-        ),
+        ({"connection": "conn", "model": " "}, "model: value must not be blank"),
     ],
 )
 def test_setup_rejects_invalid_connection_or_model(
@@ -210,12 +206,7 @@ def test_setup_rejects_invalid_connection_or_model(
         ("additional_kwargs", [1], "additional_kwargs"),
         ("additional_kwargs", None, "additional_kwargs"),
         ("additional_kwargs", {1: 2}, "additional_kwargs: expected string keys"),
-        ("additional_kwargs", {"model": 3}, "model: expected a string"),
-        (
-            "additional_kwargs",
-            {"model": " "},
-            "Embedding model setup model must not be blank.",
-        ),
+        ("additional_kwargs", {"model": " "}, "model: value must not be blank"),
         ("additional_kwargs", {"truncate": "yes"}, "truncate"),
         ("additional_kwargs", {"keep_alive": True}, "keep_alive"),
         ("think", True, "think"),
@@ -300,12 +291,17 @@ def test_per_call_parameters_override_setup(client: MagicMock) -> None:
 
 
 def test_flat_overrides_are_converted_and_isolated_per_call(client: MagicMock) -> None:
-    setup = _setup_over(OllamaEmbeddingModelConnection(host=HOST), keep_alive="5m")
-    setup.embed("first", truncate="false", num_ctx=2048)
+    setup = _setup_over(
+        OllamaEmbeddingModelConnection(host=HOST),
+        keep_alive="5m",
+        additional_kwargs={"model": 123},
+    )
+    setup.embed("first", model=456, truncate="false", num_ctx=2048)
     setup.embed("second", keep_alive=None)
     setup.embed("third")
 
     requests = [call.kwargs for call in client.embed.call_args_list]
+    assert [request["model"] for request in requests] == ["456", "123", "123"]
     assert [request["truncate"] for request in requests] == [False, True, True]
     assert [request["keep_alive"] for request in requests] == ["5m", None, "5m"]
     assert [request["options"] for request in requests] == [{"num_ctx": 2048}, {}, {}]

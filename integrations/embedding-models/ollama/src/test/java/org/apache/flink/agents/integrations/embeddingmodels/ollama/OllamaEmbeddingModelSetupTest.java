@@ -53,11 +53,10 @@ class OllamaEmbeddingModelSetupTest {
     @Test
     @DisplayName("Setup getParameters includes the model")
     void testSetupParameters() {
-        ResourceDescriptor desc =
-                descriptorBuilder().addInitialArgument("model", "nomic-embed-text").build();
+        ResourceDescriptor desc = descriptorBuilder().addInitialArgument("model", 123).build();
 
         assertThat(new OllamaEmbeddingModelSetup(desc, NOOP).getParameters())
-                .containsEntry("model", "nomic-embed-text");
+                .containsEntry("model", "123");
     }
 
     @ParameterizedTest
@@ -68,7 +67,7 @@ class OllamaEmbeddingModelSetupTest {
 
         assertThatThrownBy(() -> new OllamaEmbeddingModelSetup(desc, NOOP))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("Embedding model setup model must not be blank.");
+                .hasMessage("model: value must not be blank");
     }
 
     @ParameterizedTest
@@ -133,7 +132,7 @@ class OllamaEmbeddingModelSetupTest {
     @DisplayName("additional_kwargs entries override the named parameters")
     void testAdditionalKwargsOverrideNamedParameters() {
         Map<String, Object> extras = new HashMap<>();
-        extras.put("model", "extra");
+        extras.put("model", 123);
         extras.put("truncate", false);
         extras.put("keep_alive", null);
         extras.put("num_ctx", 1);
@@ -144,17 +143,15 @@ class OllamaEmbeddingModelSetupTest {
                         .addInitialArgument("additional_kwargs", extras)
                         .build();
         OllamaEmbeddingModelSetup setup = new OllamaEmbeddingModelSetup(desc, NOOP);
-        assertThat(setup.getModel()).isEqualTo("extra");
+        assertThat(setup.getModel()).isEqualTo("123");
         assertThat(setup.getParameters())
                 .containsExactlyInAnyOrderEntriesOf(
-                        Map.of("model", "extra", "truncate", false, "num_ctx", 1));
+                        Map.of("model", "123", "truncate", false, "num_ctx", 1));
     }
 
     static Stream<Arguments> invalidOverrides() {
         return Stream.of(
-                Arguments.of(Map.of("model", 5), "model: expected a string"),
-                Arguments.of(
-                        Map.of("model", " "), "Embedding model setup model must not be blank."),
+                Arguments.of(Map.of("model", " "), "model: value must not be blank"),
                 Arguments.of(Map.of("truncate", "yes"), "truncate"),
                 Arguments.of(Collections.singletonMap("truncate", null), "truncate"),
                 Arguments.of(
@@ -198,7 +195,6 @@ class OllamaEmbeddingModelSetupTest {
                 Arguments.of("connection", 5, "connection: expected a string"),
                 Arguments.of(
                         "connection", " ", "Embedding model setup connection must not be blank."),
-                Arguments.of("model", 5, "model: expected a string"),
                 Arguments.of("truncate", "yes", "truncate"),
                 Arguments.of("truncate", 1, "truncate"),
                 Arguments.of("truncate", null, "truncate"),

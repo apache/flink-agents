@@ -44,9 +44,7 @@ SETUPS: Dict[str, Type[BaseEmbeddingModelSetup]] = {
 @pytest.mark.parametrize("model", ["", "   "])
 def test_blank_model_rejected(provider: str, model: str) -> None:
     """A blank model raises when the setup is created."""
-    with pytest.raises(
-        ValueError, match="Embedding model setup model must not be blank."
-    ):
+    with pytest.raises(ValueError, match="model.*must not be blank"):
         SETUPS[provider](connection="conn", model=model)
 
 
@@ -121,9 +119,9 @@ def test_ollama_setup_model_reaches_client(model_options: dict) -> None:
     [
         ({}, None),
         ({"model": None}, "model: explicit null is not allowed"),
-        ({"model": ""}, "model must not be blank"),
-        ({"model": "   "}, "model must not be blank"),
-        ({"model": 42}, "model: expected a string"),
+        ({"model": ""}, "model: value must not be blank"),
+        ({"model": "   "}, "model: value must not be blank"),
+        ({"model": 42}, None),
     ],
 )
 def test_ollama_requires_valid_model_before_client_access(

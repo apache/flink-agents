@@ -316,7 +316,7 @@ Unknown parameters are rejected when the connection is created.
 
 {{< /tabs >}}
 
-Unknown top-level setup parameters are rejected. Use `additional_kwargs` only when creating the setup. Its entries override the matching named parameters before validation. Ollama receives `model`, `truncate`, and `keep_alive` as request fields and the remaining entries as model `options`.
+Unknown top-level setup parameters are rejected. Use `additional_kwargs` only when creating the setup. Its entries override the matching named parameters before validation. The setup converts model IDs to strings before checking for blank names. Ollama receives `model`, `truncate`, and `keep_alive` as request fields and the remaining entries as model `options`.
 
 Pass overrides directly to `setup.embed`, never in `additional_kwargs` (even an empty map or null). For example, with `keep_alive="5m"`, the following calls disable truncation for one request, keep the five-minute duration, and send only `num_ctx` in `options`:
 

@@ -21,6 +21,7 @@ package org.apache.flink.agents.integrations.embeddingmodels.ollama;
 import org.apache.flink.agents.api.annotation.ApiVersions;
 import org.apache.flink.agents.api.annotation.Experimental;
 import org.apache.flink.agents.api.annotation.Stable;
+import org.apache.flink.agents.api.configuration.NonBlank;
 import org.apache.flink.agents.api.configuration.ResourceOption;
 import org.apache.flink.agents.api.embedding.model.BaseEmbeddingModelSetupConfiguration;
 import org.apache.flink.agents.api.resource.ResourceName;
@@ -40,6 +41,7 @@ public final class OllamaEmbeddingSetupConfiguration extends BaseEmbeddingModelS
     public static final ResourceOption<String> MODEL =
             ResourceOption.builder("model", String.class)
                     .defaultValue("nomic-embed-text")
+                    .constraint(new NonBlank())
                     .description("Ollama embedding model name. Null at setup uses the default.")
                     .build();
 

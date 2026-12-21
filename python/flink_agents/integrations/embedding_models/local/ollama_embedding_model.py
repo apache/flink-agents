@@ -23,7 +23,7 @@ from ollama import Client
 from pydantic import Field
 
 from flink_agents.api.api_versions import V1_0_0
-from flink_agents.api.configuration import NumericRange
+from flink_agents.api.configuration import NonBlank, NumericRange
 from flink_agents.api.embedding_models.embedding_model import (
     BaseEmbeddingModelConnection,
     BaseEmbeddingModelSetup,
@@ -107,6 +107,7 @@ class OllamaEmbeddingSetupConfiguration(BaseEmbeddingModelSetupConfiguration):
         "model",
         str,
         DEFAULT_MODEL,
+        constraint=NonBlank(),
         description="Ollama embedding model name. Null at setup uses the default.",
     )
     TRUNCATE: ClassVar[ResourceOption[bool]] = ResourceOption(
