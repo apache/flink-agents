@@ -44,6 +44,7 @@ from flink_agents.api.resource import (
     check_model_name_collision,
 )
 from flink_agents.api.skills import Skills, SkillSourceSpec
+from flink_agents.api.stability import internal
 from flink_agents.api.subagent import InternalSubagentResourceDescriptorBuilder
 from flink_agents.api.tools.function_tool import FunctionTool
 from flink_agents.api.yaml import Language
@@ -79,6 +80,7 @@ _DESCRIPTOR_TYPES: Dict[str, ResourceType] = {
 }
 
 
+@internal
 def resolve_function(
     *,
     name: str,
@@ -396,6 +398,7 @@ def _build_in_file_state(
     return agents, shared_resources, shared_actions, agent_specs, doc
 
 
+@internal
 def build_agents(
     path: Path | str,
 ) -> Tuple[Dict[str, Agent], Dict[ResourceType, Dict[str, Any]], Dict[str, ActionSpec]]:
@@ -438,6 +441,7 @@ def _resolve_shared_action_refs(
             _add_action_to_agent(agent, shared)
 
 
+@internal
 def load_yaml(
     env: "AgentsExecutionEnvironment",
     paths: Path | str | List[Path | str],

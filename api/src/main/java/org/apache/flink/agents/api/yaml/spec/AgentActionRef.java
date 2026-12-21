@@ -22,6 +22,7 @@ import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.databind.DeserializationContext;
 import com.fasterxml.jackson.databind.JsonDeserializer;
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
+import org.apache.flink.agents.api.annotation.Internal;
 
 import java.io.IOException;
 
@@ -30,6 +31,7 @@ import java.io.IOException;
  * {@link ActionSpec}.
  */
 @JsonDeserialize(using = AgentActionRef.Deserializer.class)
+@Internal
 public final class AgentActionRef {
     private final String reference;
     private final ActionSpec spec;

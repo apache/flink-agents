@@ -38,6 +38,7 @@ from pydantic import (
 )
 
 from flink_agents.api.chat_message import DataContentBlock
+from flink_agents.api.stability import Internal, internal
 from flink_agents.api.tools.tool_parameter_injection import (
     InjectedArg,
     normalize_injected_args,
@@ -50,6 +51,7 @@ from flink_agents.api.yaml._lifecycle import (
 from flink_agents.api.yaml.aliases import _clazz_alias_metadata, _event_alias_metadata
 
 
+@internal
 class DescriptorSpec(BaseModel):
     """Schema for any ResourceDescriptor-backed resource.
 
@@ -68,6 +70,7 @@ class DescriptorSpec(BaseModel):
     type: Language | None = None
 
 
+@internal
 class InternalSubagentSpec(BaseModel):
     """Reference a child Agent in this file or already registered in the environment."""
 
@@ -89,9 +92,11 @@ def _parse_subagent(value: Any) -> Any:
 SubagentSpec = Annotated[
     InternalSubagentSpec | DescriptorSpec,
     BeforeValidator(_parse_subagent),
+    Internal(),
 ]
 
 
+@internal
 class MessageRole(str, Enum):
     """Role of a message in a chat conversation."""
 
@@ -101,6 +106,7 @@ class MessageRole(str, Enum):
     TOOL = "tool"
 
 
+@internal
 class PromptMessage(BaseModel):
     """One message in a multi-turn prompt template.
 
@@ -115,6 +121,7 @@ class PromptMessage(BaseModel):
     content: str | Annotated[List[DataContentBlock], Field(min_length=1)]
 
 
+@internal
 class PromptSpec(BaseModel):
     """Declarative prompt: either a single ``text`` template or a list of
     role-tagged ``messages``. Exactly one of the two fields must be set.
@@ -137,6 +144,7 @@ class PromptSpec(BaseModel):
         return self
 
 
+@internal
 class ToolSpec(BaseModel):
     """Points ``function:`` at a callable tool.
 
@@ -179,6 +187,7 @@ class ToolSpec(BaseModel):
         return data
 
 
+@internal
 class PackageSkillSpec(BaseModel):
     """A single ``package`` skill source entry: a Python package name plus a
     resource path relative to that package's root.
@@ -190,6 +199,7 @@ class PackageSkillSpec(BaseModel):
     resource: str
 
 
+@internal
 class UrlSkillSpec(BaseModel):
     """A URL-backed skill archive with optional integrity and transport policy."""
 
@@ -200,6 +210,7 @@ class UrlSkillSpec(BaseModel):
     allow_insecure_http: StrictBool = False
 
 
+@internal
 class SkillsSpec(BaseModel):
     """Declarative Skills resource: one or more skill sources grouped by scheme.
 
@@ -251,6 +262,7 @@ class SkillsSpec(BaseModel):
         return self
 
 
+@internal
 class ActionSpec(BaseModel):
     """An action referencing a user function and its trigger conditions.
 
@@ -270,6 +282,7 @@ class ActionSpec(BaseModel):
     type: Language | None = None
 
 
+@internal
 class AgentSpec(BaseModel):
     """One agent inside a YAML file's ``agents:`` list.
 
@@ -303,6 +316,7 @@ class AgentSpec(BaseModel):
     subagents: List[SubagentSpec] = Field(default_factory=list)
 
 
+@internal
 class YamlAgentsDocument(BaseModel):
     """Top-level YAML document.
 
@@ -351,6 +365,7 @@ _DISCRIMINATED_DEFS = (
 )
 
 
+@internal
 def export() -> str:
     """Return the JSON Schema for the YAML API as a string.
 

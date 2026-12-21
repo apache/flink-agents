@@ -21,12 +21,14 @@ package org.apache.flink.agents.api.yaml.spec;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import org.apache.flink.agents.api.annotation.Internal;
 
 /**
  * A single {@code package} skill source entry: a Python package name plus a resource path relative
  * to that package's root. Java agents use the embedded Python runtime to resolve these resources.
  */
 @JsonIgnoreProperties(ignoreUnknown = false)
+@Internal
 public final class PackageSkillSpec {
     private final String packageName;
     private final String resource;

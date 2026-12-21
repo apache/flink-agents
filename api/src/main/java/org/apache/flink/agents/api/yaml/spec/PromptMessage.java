@@ -23,6 +23,7 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.apache.flink.agents.api.annotation.Internal;
 import org.apache.flink.agents.api.chat.messages.ContentBlock;
 import org.apache.flink.agents.api.chat.messages.DataContentBlock;
 import org.apache.flink.agents.api.chat.messages.MessageRole;
@@ -36,6 +37,7 @@ import java.util.List;
  * audio}, {@code video} or {@code document}), so a prompt can carry media next to its text.
  */
 @JsonIgnoreProperties(ignoreUnknown = false)
+@Internal
 public final class PromptMessage {
     private static final ObjectMapper MAPPER = new ObjectMapper();
 

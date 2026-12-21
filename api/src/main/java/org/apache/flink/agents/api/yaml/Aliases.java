@@ -20,6 +20,7 @@ package org.apache.flink.agents.api.yaml;
 
 import org.apache.flink.agents.api.InputEvent;
 import org.apache.flink.agents.api.OutputEvent;
+import org.apache.flink.agents.api.annotation.Internal;
 import org.apache.flink.agents.api.event.ChatRequestEvent;
 import org.apache.flink.agents.api.event.ChatResponseEvent;
 import org.apache.flink.agents.api.event.ContextRetrievalRequestEvent;
@@ -57,6 +58,7 @@ import java.util.Map;
  * placeholder ({@code ResourceName.ModelRouter.MODEL_ROUTER}, in both languages), and the plan
  * names the built-in implementation class. The {@code mcp} alias resolves directly to the built-in.
  */
+@Internal
 public final class Aliases {
 
     /** Short event alias to fully-qualified {@code EVENT_TYPE} string. */
