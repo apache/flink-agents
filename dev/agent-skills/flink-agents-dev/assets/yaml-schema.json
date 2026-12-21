@@ -1161,6 +1161,35 @@
   },
   "title": "YamlAgentsDocument",
   "type": "object",
-  "x-clazz-aliases": {},
+  "x-clazz-aliases": {
+    "chat_model": {
+      "java": {
+        "azure_openai": {
+          "x-since": "1.0.0",
+          "x-stability": "stable"
+        }
+      },
+      "python": {
+        "azure_openai": {
+          "x-since": "1.0.0",
+          "x-stability": "stable"
+        }
+      }
+    },
+    "chat_model_connection": {
+      "java": {
+        "azure_openai": {
+          "x-since": "1.0.0",
+          "x-stability": "stable"
+        }
+      },
+      "python": {
+        "azure_openai": {
+          "x-since": "1.0.0",
+          "x-stability": "stable"
+        }
+      }
+    }
+  },
   "x-event-aliases": {}
 }

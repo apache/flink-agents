@@ -255,7 +255,7 @@ class AzureOpenAIChatModelConnectionTest {
     private static Map<String, Object> paramsWithCallerResponseFormat(
             String modelOfAzureDeployment) {
         Map<String, Object> params = params(modelOfAzureDeployment);
-        params.put("additional_kwargs", Map.of("response_format", CALLER_RESPONSE_FORMAT));
+        params.put("response_format", CALLER_RESPONSE_FORMAT);
         return params;
     }
 
@@ -411,35 +411,34 @@ class AzureOpenAIChatModelConnectionTest {
         }
     }
 
-    @Test
-    @DisplayName("chat() rejects additional_kwargs that collide with reserved typed fields")
-    void testChatRejectsReservedKeyInAdditionalKwargs() {
-        ResourceDescriptor desc =
-                connectionDescriptor()
-                        .addInitialArgument("api_key", "test-key")
-                        .addInitialArgument("api_version", "2024-02-01")
-                        .addInitialArgument("azure_endpoint", "https://example.openai.azure.com")
-                        .build();
-        AzureOpenAIChatModelConnection conn = new AzureOpenAIChatModelConnection(desc, NOOP);
-
-        Map<String, Object> args =
-                Map.of(
-                        "model",
-                        "my-deployment",
-                        "temperature",
-                        0.3d,
-                        "additional_kwargs",
-                        Map.of("temperature", 5.0d));
-
-        assertThatThrownBy(
-                        () ->
-                                conn.chat(
-                                        List.of(new ChatMessage(MessageRole.USER, "hi")),
-                                        null,
-                                        args))
+    @ParameterizedTest
+    @ValueSource(strings = {"messages", "tools", "output_schema", "additional_kwargs"})
+    void directCallsRejectFrameworkFields(String key) {
+        Map<String, Object> args = params(null);
+        args.put(key, null);
+        assertThatThrownBy(() -> connection().buildRequest(userMessage(), List.of(), args, null))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("additional_kwargs")
-                .hasMessageContaining("temperature");
+                .hasMessageContaining(key);
+    }
+
+    @Test
+    void nullResponseFormatLeavesNativeSchemaIntact() {
+        Map<String, Object> args = params("gpt-4o-mini");
+        args.put("response_format", null);
+        ChatCompletionCreateParams request =
+                connection().buildRequest(userMessage(), List.of(), args, Person.class);
+        assertThat(request.responseFormat()).isPresent();
+        assertThat(request._additionalBodyProperties()).doesNotContainKey("response_format");
+    }
+
+    @ParameterizedTest
+    @ValueSource(longs = {-1, 0, 2147483648L, 4294967297L})
+    void directCallsRejectOutOfRangeTokenLimits(long value) {
+        Map<String, Object> args = params(null);
+        args.put("max_completion_tokens", value);
+        assertThatThrownBy(() -> connection().buildRequest(userMessage(), List.of(), args, null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("max_completion_tokens");
     }
 
     @Test

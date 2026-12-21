@@ -38,15 +38,16 @@ import org.apache.flink.agents.api.chat.messages.ChatResult;
 import org.apache.flink.agents.api.chat.messages.TokenUsage;
 import org.apache.flink.agents.api.chat.model.BaseChatModelConnection;
 import org.apache.flink.agents.api.chat.model.NativeStructuredOutputSupport;
+import org.apache.flink.agents.api.configuration.ResourceConfiguration;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.tools.Tool;
 import org.apache.flink.agents.api.tools.ToolMetadata;
+import org.apache.flink.agents.api.utils.StringValidationUtils;
 
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -57,10 +58,14 @@ import static org.apache.flink.agents.integrations.chatmodels.openai.AzureOpenAI
 import static org.apache.flink.agents.integrations.chatmodels.openai.AzureOpenAIConnectionConfiguration.AZURE_ENDPOINT;
 import static org.apache.flink.agents.integrations.chatmodels.openai.AzureOpenAIConnectionConfiguration.AZURE_URL_PATH_MODE;
 import static org.apache.flink.agents.integrations.chatmodels.openai.AzureOpenAIConnectionConfiguration.MAX_RETRIES;
+import static org.apache.flink.agents.integrations.chatmodels.openai.AzureOpenAISetupConfiguration.MAX_COMPLETION_TOKENS;
 
 /**
  * Chat model integration for Azure OpenAI Service. Built on the openai-java SDK using its built-in
  * Azure support ({@link AzureOpenAIServiceVersion}, {@link AzureApiKeyCredential}).
+ *
+ * <p>Direct callers of {@code chat} supply a flat map of provider parameters. Use {@link
+ * AzureOpenAIChatModelSetup} for setup defaults and per-call overrides.
  *
  * <p>Required connection arguments:
  *
@@ -105,13 +110,8 @@ public class AzureOpenAIChatModelConnection extends BaseChatModelConnection {
 
     private static final ObjectMapper mapper = new ObjectMapper();
 
-    private static final Set<String> RESERVED_KWARG_KEYS =
-            Set.of(
-                    "model",
-                    "model_of_azure_deployment",
-                    "temperature",
-                    "max_completion_tokens",
-                    "logprobs");
+    private static final Set<String> REQUEST_OWNED_PARAMS =
+            Set.of("messages", "tools", "output_schema", "additional_kwargs");
 
     // Models that both have documented json_schema strict Structured Outputs support and are served
     // on the Chat Completions API, which is the API this connection calls. The set is that
@@ -271,12 +271,9 @@ public class AzureOpenAIChatModelConnection extends BaseChatModelConnection {
      * OutputSchema}, or any other form, has none. And the configured api-version has to reach the
      * structured-output floor, which is a property of this connection rather than of the request.
      *
-     * <p>A {@code true} answer is about those two conditions alone, and is not a promise that a
-     * request gets built. A caller-supplied {@code response_format} in {@code additional_kwargs} is
-     * deliberately not a condition here: the native branch sets the format and a later check raises
-     * on that conflict rather than skipping, so a request the structured-output query reports
-     * feasible can still be met with an exception. Reporting the conflict infeasible instead would
-     * turn a documented error into a silently unconstrained request.
+     * <p>A caller-supplied {@code response_format} does not affect feasibility. The request builder
+     * rejects a conflicting format when applying a native schema, so the caller sees the conflict
+     * instead of silently losing the schema.
      *
      * <p>Neither the tools nor the parameters are read: this connection sends a native schema
      * alongside bound tools, and the parameter that would matter is the model backing the
@@ -318,9 +315,8 @@ public class AzureOpenAIChatModelConnection extends BaseChatModelConnection {
      * ChatResult#getFinishReason()}, including values outside the documented set, and the entry is
      * absent when the provider reports none.
      *
-     * @throws IllegalArgumentException if the schema is applied natively while {@code
-     *     additional_kwargs} also carries a {@code response_format}, since the two would otherwise
-     *     compete on the same request
+     * @throws IllegalArgumentException if the schema is applied natively and the caller supplies a
+     *     non-null {@code response_format}
      */
     @Override
     public ChatResult chat(
@@ -382,10 +378,13 @@ public class AzureOpenAIChatModelConnection extends BaseChatModelConnection {
         Map<String, Object> mutableArgs =
                 rawModelParams != null ? new HashMap<>(rawModelParams) : new HashMap<>();
 
-        String azureDeployment = (String) mutableArgs.remove("model");
-        if (azureDeployment == null || azureDeployment.isBlank()) {
-            throw new IllegalArgumentException("model is required for Azure OpenAI API calls");
+        for (String key : REQUEST_OWNED_PARAMS) {
+            if (mutableArgs.containsKey(key)) {
+                throw new IllegalArgumentException("Model parameters must not contain " + key);
+            }
         }
+        String azureDeployment =
+                StringValidationUtils.requireNonBlank(mutableArgs.remove("model"), "model");
         // Read by the structured-output query and the token metrics, never sent to the provider.
         mutableArgs.remove("model_of_azure_deployment");
 
@@ -404,57 +403,37 @@ public class AzureOpenAIChatModelConnection extends BaseChatModelConnection {
         // The feasibility check is shared with the structured-output query rather than restated,
         // so the branch applies whenever the query answers other than INFEASIBLE. Model capability
         // is not asked: a caller that hands this connection a schema has already chosen to send it.
-        String nativeSchemaName = null;
         if (canApplyNativeStructuredOutput(outputSchema, tools, rawModelParams)) {
             Class<?> schemaClass = (Class<?>) outputSchema;
+            if (mutableArgs.remove("response_format") != null) {
+                throw new IllegalArgumentException(
+                        "The "
+                                + schemaClass.getSimpleName()
+                                + " output schema is sent as response_format. Remove the caller's"
+                                + " response_format or omit the output schema.");
+            }
             builder.responseFormat(OpenAIChatCompletionsUtils.toNativeResponseFormat(schemaClass));
-            nativeSchemaName = schemaClass.getSimpleName();
         }
 
-        Object temperature = mutableArgs.remove("temperature");
-        if (temperature instanceof Number) {
-            builder.temperature(((Number) temperature).doubleValue());
+        if (mutableArgs.containsKey("temperature")) {
+            Number temperature = (Number) mutableArgs.remove("temperature");
+            builder.temperature(temperature == null ? null : temperature.doubleValue());
         }
 
-        Object maxCompletionTokens = mutableArgs.remove("max_completion_tokens");
-        if (maxCompletionTokens instanceof Number) {
-            builder.maxCompletionTokens(((Number) maxCompletionTokens).longValue());
+        String limitKey = MAX_COMPLETION_TOKENS.getKey();
+        if (mutableArgs.containsKey(limitKey)) {
+            Integer limit =
+                    ResourceConfiguration.parse(
+                            MAX_COMPLETION_TOKENS, mutableArgs.remove(limitKey));
+            builder.maxCompletionTokens(limit == null ? null : limit.longValue());
         }
 
-        Object logprobs = mutableArgs.remove("logprobs");
-        if (Boolean.TRUE.equals(logprobs)) {
+        if (Boolean.TRUE.equals(mutableArgs.remove("logprobs"))) {
             builder.logprobs(true);
         }
 
-        @SuppressWarnings("unchecked")
-        Map<String, Object> additionalKwargs =
-                (Map<String, Object>) mutableArgs.remove("additional_kwargs");
-        if (additionalKwargs != null) {
-            Set<String> collisions = new HashSet<>(additionalKwargs.keySet());
-            collisions.retainAll(RESERVED_KWARG_KEYS);
-            if (!collisions.isEmpty()) {
-                throw new IllegalArgumentException(
-                        "additional_kwargs must not contain reserved typed fields: "
-                                + collisions
-                                + ". Set these via the corresponding Setup field instead.");
-            }
-            // Only the branch that actually sent a schema may reject the caller's own
-            // response_format; every path that skipped it leaves the value untouched.
-            if (nativeSchemaName != null && additionalKwargs.containsKey("response_format")) {
-                throw new IllegalArgumentException(
-                        "The "
-                                + nativeSchemaName
-                                + " output schema is sent as response_format on deployment '"
-                                + azureDeployment
-                                + "', so response_format must not also be set in additional_kwargs."
-                                + " Remove that value, or omit the output schema to set"
-                                + " response_format directly.");
-            }
-            for (Map.Entry<String, Object> entry : additionalKwargs.entrySet()) {
-                builder.putAdditionalBodyProperty(entry.getKey(), toJsonValue(entry.getValue()));
-            }
-        }
-
+        mutableArgs.forEach(
+                (key, value) -> builder.putAdditionalBodyProperty(key, toJsonValue(value)));
         return builder.build();
     }
 
