@@ -22,6 +22,7 @@ import time
 from collections import UserDict
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from types import MappingProxyType, SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock, patch
@@ -36,6 +37,7 @@ from flink_agents.api.resource import (
     ResourceType,
 )
 from flink_agents.api.resource_context import ResourceContext
+from flink_agents.api.yaml.loader import build_agents
 from flink_agents.integrations.embedding_models import openai_embedding_model
 from flink_agents.integrations.embedding_models.openai_embedding_model import (
     OpenAIEmbeddingModelSetup,
@@ -222,12 +224,14 @@ def test_additional_kwargs_override_named_parameters(
     }
     extras = mapping(entries)
     setup = _open_setup(
+        model=" ",
         encoding_format="base64",
-        dimensions="256",
+        dimensions=0,
         additional_kwargs=extras,
     )
     assert dict(extras) == entries
     assert setup.model == "override-model"
+    assert setup.model_kwargs == entries
     setup.embed("hello")
     sdk.return_value.embeddings.create.assert_called_once_with(
         model="override-model",
@@ -238,47 +242,92 @@ def test_additional_kwargs_override_named_parameters(
     )
 
 
-def test_per_call_values_override_setup_for_one_request(sdk: MagicMock) -> None:
-    setup = _open_setup(
-        dimensions=8, additional_kwargs={"setup_only": 1, "user": "setup-user"}
+def test_yaml_setup_applies_winning_values_before_validation(sdk: MagicMock) -> None:
+    document = """
+embedding_model_setups:
+  - name: search
+    clazz: openai
+    connection: conn
+    dimensions: 0
+    additional_kwargs:
+      model: 123
+      dimensions: "512"
+      user: indexer
+      custom: {k: 1}
+  - name: invalid
+    clazz: openai
+    connection: conn
+    model: text-embedding-3-small
+    dimensions: 512
+    additional_kwargs: {dimensions: 0}
+"""
+    with patch.object(Path, "read_text", return_value=document):
+        _, resources, _ = build_agents("openai.yaml")
+    setups = resources[ResourceType.EMBEDDING_MODEL]
+    context = MagicMock(spec=ResourceContext)
+    context.get_resource.return_value = _open_connection()
+    setup = PythonResourceProvider.get("search", setups["search"]).provide(
+        context, AgentConfiguration()
     )
+    setup.open()
+    setup.embed("hello", user="batch")
+    assert setup.model == "123"
+    sdk.return_value.embeddings.create.assert_called_once_with(
+        model="123",
+        input="hello",
+        encoding_format="float",
+        dimensions=512,
+        extra_body={"user": "batch", "custom": {"k": 1}},
+    )
+    with pytest.raises(ValueError, match="dimensions"):
+        PythonResourceProvider.get("invalid", setups["invalid"]).provide(
+            context, AgentConfiguration()
+        )
+
+
+def test_per_call_values_override_setup_for_one_request(sdk: MagicMock) -> None:
+    extras = {"user": "indexer", "custom": {"a": 1, "b": 2}}
+    setup = _open_setup(dimensions=8, additional_kwargs=extras)
     setup.embed(
         "hello",
-        model="per-call-model",
+        model=456,
         encoding_format="base64",
-        dimensions=256,
-        additional_kwargs={"per_call": 2, "user": "per-call-user"},
+        dimensions="256",
+        user="batch",
+        per_call=2,
     )
-    setup.embed("hello", dimensions=None)
+    setup.embed("hello", dimensions=None, user=None, custom={"a": 3})
     setup.embed("hello")
     common = {"input": "hello", "encoding_format": "float"}
     assert [c.kwargs for c in sdk.return_value.embeddings.create.call_args_list] == [
         {
             **common,
-            "model": "per-call-model",
+            "model": "456",
             "encoding_format": "base64",
             "dimensions": 256,
-            "extra_body": {"per_call": 2, "user": "per-call-user"},
+            "extra_body": {"per_call": 2, "user": "batch", "custom": {"a": 1, "b": 2}},
         },
         {
             **common,
             "model": MODEL,
             "dimensions": NOT_GIVEN,
-            "extra_body": {"setup_only": 1, "user": "setup-user"},
+            "extra_body": {"custom": {"a": 3}},
         },
         {
             **common,
             "model": MODEL,
             "dimensions": 8,
-            "extra_body": {"setup_only": 1, "user": "setup-user"},
+            "extra_body": extras,
         },
     ]
+    assert setup.model == MODEL
+    assert extras == {"user": "indexer", "custom": {"a": 1, "b": 2}}
 
 
 @pytest.mark.parametrize(
     ("key", "value", "message"),
     [
-        ("model", 5, "model: expected a string"),
+        ("model", " ", "model: value must not be blank"),
         (
             "encoding_format",
             "hex",
@@ -288,17 +337,20 @@ def test_per_call_values_override_setup_for_one_request(sdk: MagicMock) -> None:
         ("dimensions", 0, "dimensions: value is below"),
         ("dimensions", MAX_INT + 1, "dimensions: value is above"),
         ("user", " ", "Extra inputs are not permitted"),
-        ("additional_kwargs", None, "Input should be a valid dictionary"),
-        ("additional_kwargs", "not-a-map", "Input should be a valid dictionary"),
+        ("additional_kwargs", None, "additional_kwargs: expected a mapping"),
+        ("additional_kwargs", "not-a-map", "additional_kwargs: expected a mapping"),
         ("additional_kwargs", {1: 2}, "additional_kwargs: expected string keys"),
-        ("additional_kwargs", {"input": "x"}, "additional_kwargs: 'input' is set by"),
+        ("additional_kwargs", {"input": "x"}, "input"),
+        ("additional_kwargs", {"additional_kwargs": {}}, "additional_kwargs"),
+        ("additional_kwargs", {"api_key": SECRET}, "api_key"),
         ("additional_kwargs", {"dimensions": 0}, "dimensions: value is below"),
         ("timeout", 5, "Extra inputs are not permitted"),
     ],
 )
 def test_invalid_setup_parameter_rejected(key: str, value: Any, message: str) -> None:
-    with pytest.raises(ValueError, match=message):
+    with pytest.raises(ValueError, match=message) as error:
         _provide(SETUP, **{"connection": "conn", "model": MODEL, key: value})
+    assert SECRET not in str(error.value)
 
 
 @pytest.mark.parametrize(
@@ -347,17 +399,19 @@ def test_integer_parse_error_keeps_rule_without_value(
 @pytest.mark.parametrize(
     ("key", "value", "message"),
     [
-        ("model", " ", "model must not be blank"),
+        ("model", None, "model"),
+        ("model", " ", "model: value must not be blank"),
         ("encoding_format", None, "encoding_format: explicit null is not allowed"),
         ("dimensions", 0, "dimensions: value is below"),
-        # Per-call values must have the declared type.
-        ("dimensions", "256", "dimensions: "),
-        ("user", 5, "Unknown embedding parameters: .'user'"),
-        ("additional_kwargs", None, "additional_kwargs: explicit null is not allowed"),
-        ("additional_kwargs", {"input": "x"}, "additional_kwargs: 'input' is set by"),
-        ("additional_kwargs", "not-a-map", "additional_kwargs: expected a mapping"),
-        ("connection", "other", "Unknown embedding parameters: .'connection'"),
-        ("api_key", SECRET, "Unknown embedding parameters: .'api_key'"),
+        ("dimensions", MAX_INT + 1, "dimensions: value is above"),
+        ("dimensions", SECRET, "dimensions: invalid value"),
+        ("additional_kwargs", None, "additional_kwargs"),
+        ("additional_kwargs", {}, "additional_kwargs"),
+        ("additional_kwargs", {"user": SECRET}, "additional_kwargs"),
+        ("input", SECRET, "input"),
+        ("connection", "other", "connection"),
+        ("timeout", 5, "timeout"),
+        ("api_key", SECRET, "api_key"),
     ],
 )
 def test_invalid_per_call_value_sends_no_request(
@@ -372,9 +426,7 @@ def test_invalid_per_call_value_sends_no_request(
 
 def test_per_call_mapping_proxy_accepted(sdk: MagicMock) -> None:
     setup = _open_setup()
-    setup.embed(
-        "hello", additional_kwargs=MappingProxyType({"user": "u", "dimensions": 3})
-    )
+    setup.embed("hello", **MappingProxyType({"user": "u", "dimensions": 3}))
     sdk.return_value.embeddings.create.assert_called_once_with(
         model=MODEL,
         input="hello",
@@ -399,13 +451,22 @@ def _open_connection() -> Resource:
             {"model": MODEL, "encoding_format": None},
             {"model": MODEL, "dimensions": NOT_GIVEN},
         ),
-        # Unknown keyword arguments are ignored on direct calls.
         (
-            {"model": MODEL, "user": "u", "additional_kwargs": {"user": "u"}},
-            {"model": MODEL, "dimensions": NOT_GIVEN, "extra_body": {"user": "u"}},
+            {
+                "model": MODEL,
+                "dimensions": 4,
+                "user": "u",
+                "input_type": "query",
+                "omit": None,
+            },
+            {
+                "model": MODEL,
+                "dimensions": 4,
+                "extra_body": {"user": "u", "input_type": "query"},
+            },
         ),
     ],
-    ids=["zero-dimensions", "null-format", "extras-and-unknown"],
+    ids=["zero-dimensions", "null-format", "flat-extras"],
 )
 def test_direct_connection_call_builds_request(
     sdk: MagicMock, arguments: dict[str, Any], sent: dict[str, Any]
@@ -420,15 +481,9 @@ def test_direct_connection_call_builds_request(
 @pytest.mark.parametrize(
     ("arguments", "message"),
     [
-        (
-            {"model": MODEL, "additional_kwargs": {"input": "x"}},
-            "additional_kwargs: .'input'. duplicate request fields",
-        ),
-        (
-            {"model": "m1", "additional_kwargs": {"model": SECRET}},
-            "additional_kwargs: .'model'. duplicate request fields",
-        ),
-        ({"model": MODEL, "additional_kwargs": SECRET}, "expected a mapping"),
+        ({"model": MODEL, "input": SECRET}, "input"),
+        ({"model": MODEL, "api_key": SECRET}, "api_key"),
+        ({"model": MODEL, "default_headers": {"X-Key": SECRET}}, "default_headers"),
     ],
 )
 def test_invalid_direct_call_sends_no_request(

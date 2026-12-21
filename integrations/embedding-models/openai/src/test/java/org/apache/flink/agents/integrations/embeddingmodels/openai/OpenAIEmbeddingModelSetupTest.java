@@ -19,6 +19,7 @@
 package org.apache.flink.agents.integrations.embeddingmodels.openai;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.dataformat.yaml.YAMLMapper;
 import com.openai.client.OpenAIClient;
 import com.openai.core.JsonValue;
 import com.openai.core.ObjectMappers;
@@ -29,7 +30,10 @@ import com.openai.models.embeddings.EmbeddingCreateParams.EncodingFormat;
 import com.openai.services.blocking.EmbeddingService;
 import org.apache.flink.agents.api.chat.messages.TextBlock;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
+import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.resource.TestResourceContexts;
+import org.apache.flink.agents.api.yaml.YamlLoader;
+import org.apache.flink.agents.api.yaml.spec.DescriptorSpec;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -47,6 +51,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -125,6 +130,7 @@ class OpenAIEmbeddingModelSetupTest {
         ArgumentCaptor<EmbeddingCreateParams> captor =
                 ArgumentCaptor.forClass(EmbeddingCreateParams.class);
         verify(service).create(captor.capture());
+        clearInvocations(service);
         return captor.getValue();
     }
 
@@ -143,14 +149,16 @@ class OpenAIEmbeddingModelSetupTest {
     }
 
     @Test
-    @DisplayName("additional_kwargs entries override the named parameters, null clears one")
+    @DisplayName("Setup extras override named parameters before validation")
     void testAdditionalKwargsOverrideNamedParameters() throws Exception {
         OpenAIEmbeddingModelSetup setup =
                 setup(
+                        "model",
+                        " ",
                         "encoding_format",
                         "base64",
                         "dimensions",
-                        "256",
+                        0,
                         "additional_kwargs",
                         map(
                                 "model",
@@ -158,7 +166,7 @@ class OpenAIEmbeddingModelSetupTest {
                                 "encoding_format",
                                 "float",
                                 "dimensions",
-                                64,
+                                "64",
                                 "user",
                                 "u1",
                                 "service_tier",
@@ -166,6 +174,10 @@ class OpenAIEmbeddingModelSetupTest {
                                 "omitted",
                                 null));
         assertThat(setup.getModel()).isEqualTo("override-model");
+        assertThat(setup.getParameters())
+                .containsEntry("user", "u1")
+                .containsEntry("dimensions", 64)
+                .doesNotContainKeys("connection", "additional_kwargs");
         EmbeddingCreateParams request = request(setup, Map.of());
         assertThat(request.modelOrThrow().asString()).isEqualTo("override-model");
         assertThat(request.encodingFormat()).contains(EncodingFormat.FLOAT);
@@ -181,44 +193,101 @@ class OpenAIEmbeddingModelSetupTest {
     }
 
     @Test
+    @DisplayName("A YAML setup can supply the model and replace invalid dimensions via extras")
+    void testYamlSetup() throws Exception {
+        DescriptorSpec spec =
+                new YAMLMapper()
+                        .readValue(
+                                "name: search\nclazz: openai\ntype: java\nconnection: conn\n"
+                                        + "dimensions: 0\nadditional_kwargs:\n"
+                                        + "  model: 123\n"
+                                        + "  dimensions: '512'\n  user: indexer\n",
+                                DescriptorSpec.class);
+        OpenAIEmbeddingModelSetup setup =
+                new OpenAIEmbeddingModelSetup(
+                        YamlLoader.buildDescriptor(spec, ResourceType.EMBEDDING_MODEL),
+                        TestResourceContexts.fromGetResource((name, type) -> connection));
+        setup.open();
+        EmbeddingCreateParams request = request(setup, Map.of("user", "batch"));
+        assertThat(setup.getModel()).isEqualTo("123");
+        assertThat(request.modelOrThrow().asString()).isEqualTo("123");
+        assertThat(request.dimensions()).contains(512L);
+        assertThat(request._additionalBodyProperties())
+                .isEqualTo(Map.of("user", JsonValue.from("batch")));
+    }
+
+    @Test
     @DisplayName("Per-call values override the setup key by key and do not change it")
     void testPerCallValuesOverrideSetup() throws Exception {
         OpenAIEmbeddingModelSetup setup =
-                setup("dimensions", 8, "additional_kwargs", Map.of("setup_only", 1));
+                setup("dimensions", 8, "additional_kwargs", Map.of("setup_only", 1, "user", "u1"));
         Map<String, Object> before = setup.getParameters();
         EmbeddingCreateParams request =
                 request(
                         setup,
                         Map.of(
                                 "model",
-                                "per-call-model",
+                                456L,
                                 "encoding_format",
                                 "base64",
                                 "dimensions",
                                 "256",
-                                "additional_kwargs",
-                                Map.of("per_call", 2, "user", "u2")));
-        assertThat(request.modelOrThrow().asString()).isEqualTo("per-call-model");
+                                "per_call",
+                                2,
+                                "user",
+                                "u2"));
+        assertThat(request.modelOrThrow().asString()).isEqualTo("456");
         assertThat(request.encodingFormat()).contains(EncodingFormat.BASE64);
         assertThat(request.dimensions()).contains(256L);
         assertThat(request.user()).isEmpty();
         assertThat(request._additionalBodyProperties())
-                .isEqualTo(Map.of("per_call", JsonValue.from(2), "user", JsonValue.from("u2")));
+                .isEqualTo(
+                        Map.of(
+                                "setup_only", JsonValue.from(1),
+                                "per_call", JsonValue.from(2),
+                                "user", JsonValue.from("u2")));
+        assertThat(setup.getModel()).isEqualTo(MODEL);
         assertThat(setup.getParameters()).isEqualTo(before);
     }
 
     @Test
-    @DisplayName("A per-call null sends no dimensions")
-    void testPerCallNullClearsDimensions() throws Exception {
-        EmbeddingCreateParams request = request(setup("dimensions", 8), map("dimensions", null));
-        assertThat(request.dimensions()).isEmpty();
+    @DisplayName("Flat overrides preserve unrelated extras and clear fields for one call only")
+    void testFlatOverridesAndClears() throws Exception {
+        Map<String, Integer> custom = Map.of("a", 1, "b", 2);
+        OpenAIEmbeddingModelSetup setup =
+                setup(
+                        "dimensions",
+                        8,
+                        "additional_kwargs",
+                        Map.of("user", "indexer", "custom", custom));
+        EmbeddingCreateParams first = request(setup, Map.of("user", "batch"));
+        assertThat(first.dimensions()).contains(8L);
+        assertThat(first._additionalBodyProperties())
+                .isEqualTo(
+                        Map.of("user", JsonValue.from("batch"), "custom", JsonValue.from(custom)));
+
+        EmbeddingCreateParams cleared =
+                request(setup, map("dimensions", null, "user", null, "custom", Map.of("a", 3)));
+        assertThat(cleared.dimensions()).isEmpty();
+        assertThat(cleared._additionalBodyProperties())
+                .isEqualTo(Map.of("custom", JsonValue.from(Map.of("a", 3))));
+
+        EmbeddingCreateParams next = request(setup, Map.of());
+        assertThat(next.dimensions()).contains(8L);
+        assertThat(next._additionalBodyProperties())
+                .isEqualTo(
+                        Map.of(
+                                "user",
+                                JsonValue.from("indexer"),
+                                "custom",
+                                JsonValue.from(custom)));
     }
 
     static Stream<Arguments> convertedPerCallDimensions() {
         // A Python int reaches Java as a Long.
         return Stream.of(
                 Arguments.of(Map.of("dimensions", 4L), 4L),
-                Arguments.of(Map.of("additional_kwargs", Map.of("dimensions", "5")), 5L));
+                Arguments.of(Map.of("dimensions", "5"), 5L));
     }
 
     @ParameterizedTest
@@ -251,38 +320,51 @@ class OpenAIEmbeddingModelSetupTest {
     }
 
     @Test
-    @DisplayName("A direct call sends extras once and ignores unknown parameters")
-    void testDirectConnectionCallSendsOneModel() throws Exception {
+    @DisplayName("A direct call sends typed fields and flat extras exactly once")
+    void testDirectConnectionCallSendsFlatExtras() throws Exception {
         EmbeddingCreateParams request =
                 directRequest(
-                        Map.of(
+                        map(
                                 "model",
                                 "m1",
+                                "dimensions",
+                                4L,
                                 "user",
-                                "ignored",
-                                "additional_kwargs",
-                                Map.of("user", "u")));
+                                "u",
+                                "input_type",
+                                "query",
+                                "omit",
+                                null));
         JsonNode body = ObjectMappers.jsonMapper().valueToTree(request._body());
         assertThat(ObjectMappers.jsonMapper().writeValueAsString(request._body()))
+                .containsOnlyOnce("\"input\"")
                 .containsOnlyOnce("\"model\"")
-                .containsOnlyOnce("\"user\"");
+                .containsOnlyOnce("\"dimensions\"")
+                .containsOnlyOnce("\"encoding_format\"")
+                .containsOnlyOnce("\"user\"")
+                .containsOnlyOnce("\"input_type\"")
+                .doesNotContain("additional_kwargs", "omit");
+        assertThat(body.get("input").get(0).asText()).isEqualTo("hello");
         assertThat(body.get("model").asText()).isEqualTo("m1");
+        assertThat(body.get("dimensions").asInt()).isEqualTo(4);
         assertThat(body.get("user").asText()).isEqualTo("u");
+        assertThat(request._additionalBodyProperties())
+                .isEqualTo(
+                        Map.of("user", JsonValue.from("u"), "input_type", JsonValue.from("query")));
     }
 
     static Stream<Arguments> invalidDirectParameters() {
         return Stream.of(
                 Arguments.of(
                         map("model", MODEL, "dimensions", "4"), "dimensions: expected an integer"),
+                Arguments.of(map("model", MODEL, "input", "secret-value"), "input"),
+                Arguments.of(map("model", MODEL, "api_key", "secret-value"), "api_key"),
                 Arguments.of(
-                        map("model", MODEL, "additional_kwargs", Map.of("input", "x")),
-                        "additional_kwargs: 'input' duplicates a request field"),
+                        map("model", MODEL, "default_headers", Map.of("X-Key", "secret-value")),
+                        "default_headers"),
                 Arguments.of(
-                        map("model", MODEL, "additional_kwargs", Map.of("model", "secret-value")),
-                        "additional_kwargs: 'model' duplicates a request field"),
-                Arguments.of(
-                        map("model", MODEL, "additional_kwargs", "secret-value"),
-                        "additional_kwargs: expected a map"));
+                        map("model", MODEL, "meta", new Object()),
+                        "value for key 'meta' cannot be sent as JSON"));
     }
 
     @ParameterizedTest
@@ -293,7 +375,8 @@ class OpenAIEmbeddingModelSetupTest {
             assertThatThrownBy(() -> connection.embed(blocks, parameters))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining(message)
-                    .hasMessageNotContaining("secret-value");
+                    .hasMessageNotContaining("secret-value")
+                    .hasNoCause();
         }
         verifyNoInteractions(service);
     }
@@ -301,29 +384,30 @@ class OpenAIEmbeddingModelSetupTest {
     static Stream<Arguments> invalidSetupParameters() {
         return Stream.of(
                 Arguments.of("model", null, "model: required option is missing"),
-                Arguments.of("model", " ", "Embedding model setup model must not be blank."),
-                Arguments.of("model", 5, "model: expected a string"),
+                Arguments.of("model", " ", "model: value must not be blank"),
                 Arguments.of("encoding_format", "hex", "encoding_format: expected one of"),
                 Arguments.of("encoding_format", null, "encoding_format: explicit null"),
                 Arguments.of("dimensions", 0, "dimensions: value is below"),
                 Arguments.of("dimensions", 256.0, "dimensions: "),
                 Arguments.of("user", "u1", "Unknown resource parameter: user"),
-                Arguments.of("additional_kwargs", null, "additional_kwargs: explicit null"),
+                Arguments.of("additional_kwargs", null, "additional_kwargs: expected a map"),
                 Arguments.of("additional_kwargs", "not-a-map", "additional_kwargs: expected"),
                 Arguments.of(
                         "additional_kwargs",
                         Map.of(1, 2),
                         "additional_kwargs: expected string keys"),
+                Arguments.of("additional_kwargs", Map.of("input", "secret-value"), "input"),
+                Arguments.of("additional_kwargs", Map.of("api_key", "secret-value"), "api_key"),
                 Arguments.of(
                         "additional_kwargs",
-                        Map.of("input", "x"),
-                        "additional_kwargs: 'input' is set by embed()"),
+                        Map.of("additional_kwargs", Map.of()),
+                        "additional_kwargs"),
                 Arguments.of(
                         "additional_kwargs", Map.of("dimensions", 0), "dimensions: value is below"),
                 Arguments.of(
                         "additional_kwargs",
                         Map.of("k", new Object()),
-                        "additional_kwargs value for key 'k' cannot be sent as JSON"),
+                        "value for key 'k' cannot be sent as JSON"),
                 Arguments.of("timeout", 5, "Unknown resource parameter: timeout"));
     }
 
@@ -333,26 +417,27 @@ class OpenAIEmbeddingModelSetupTest {
     void testInvalidSetupParameterRejected(String key, Object value, String message) {
         assertThatThrownBy(() -> setup(key, value))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining(message);
+                .hasMessageContaining(message)
+                .hasMessageNotContaining("secret-value");
     }
 
     // The per-call rules are the setup's, so a few values show that they are applied.
     static Stream<Arguments> invalidPerCallParameters() {
         return Stream.of(
-                Arguments.of("model", " ", "model must not be blank"),
+                Arguments.of("model", null, "model"),
+                Arguments.of("model", " ", "model: value must not be blank"),
                 Arguments.of("encoding_format", null, "encoding_format: explicit null"),
                 Arguments.of("dimensions", 0, "dimensions: value is below"),
-                Arguments.of("additional_kwargs", Map.of("dimensions", "x"), "dimensions: "),
-                Arguments.of("user", "u1", "Unknown embedding parameter: user"),
-                Arguments.of("additional_kwargs", null, "additional_kwargs: explicit null"),
+                Arguments.of("dimensions", 2147483648L, "dimensions: "),
+                Arguments.of("additional_kwargs", null, "additional_kwargs"),
+                Arguments.of("additional_kwargs", Map.of(), "additional_kwargs"),
                 Arguments.of(
-                        "additional_kwargs",
-                        Map.of("input", "x"),
-                        "additional_kwargs: 'input' is set by embed()"),
-                Arguments.of("connection", "other", "Unknown embedding parameter: connection"),
-                // The setup passes a null key through for the connection to reject.
-                Arguments.of(null, "x", "Unknown embedding parameter: null"),
-                Arguments.of("api_key", "secret-value", "Unknown embedding parameter: api_key"));
+                        "additional_kwargs", Map.of("user", "secret-value"), "additional_kwargs"),
+                Arguments.of("input", "secret-value", "input"),
+                Arguments.of("connection", "other", "connection"),
+                Arguments.of(null, "x", "expected string keys"),
+                Arguments.of("timeout", 5, "timeout"),
+                Arguments.of("api_key", "secret-value", "api_key"));
     }
 
     @ParameterizedTest
