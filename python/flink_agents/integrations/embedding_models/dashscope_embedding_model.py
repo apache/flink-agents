@@ -33,7 +33,7 @@ from flink_agents.api.chat_message import (
     UrlSource,
     VideoBlock,
 )
-from flink_agents.api.configuration import AllowedValues, NumericRange
+from flink_agents.api.configuration import AllowedValues, NonBlank, NumericRange
 from flink_agents.api.embedding_models.embedding_model import (
     BaseEmbeddingModelConnection,
     BaseEmbeddingModelSetup,
@@ -338,6 +338,7 @@ class DashScopeEmbeddingSetupConfiguration(BaseEmbeddingModelSetupConfiguration)
         "model",
         str,
         DEFAULT_MODEL,
+        constraint=NonBlank(),
         description=(
             "DashScope embedding model name. Null uses the default, which is"
             f" {DEFAULT_MULTIMODAL_MODEL} for api_type='multimodal'."

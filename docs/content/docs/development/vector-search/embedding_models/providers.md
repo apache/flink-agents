@@ -128,6 +128,7 @@ Pass overrides directly to the setup's `embed()`, for example
 `setup.embed("query", dimension=256)`. The setup converts and validates the
 supplied options for this call only. It rejects `additional_kwargs` even when
 empty or `None`. `model` and `api_type` cannot be `None` on a call.
+Model IDs are converted to strings before the setup checks for blank names.
 
 To switch from a text setup to multimodal, supply the model for that API and
 clear any inherited `text_type`. For example,

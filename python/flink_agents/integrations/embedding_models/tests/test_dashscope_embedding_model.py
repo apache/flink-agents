@@ -186,8 +186,8 @@ def test_text_embedding_sends_parameters_and_returns_vector(
     [
         (
             {"api_type": "multimodal", "text_type": "document"},
-            {"api_type": "text", "text_type": "query", "model": "effective"},
-            {"api_type": "text", "text_type": "query", "model": "effective"},
+            {"api_type": "text", "text_type": "query", "model": 123},
+            {"api_type": "text", "text_type": "query", "model": "123"},
             "/text-embedding/text-embedding",
         ),
         (
@@ -310,7 +310,6 @@ def test_setup_rejects_invalid_options(options: dict, error: str) -> None:
         ({}, {"api_type": None}, "api_type: explicit null"),
         ({}, {"model": None}, "model: explicit null"),
         ({}, {"model": "   "}, "must not be blank"),
-        ({}, {"model": 42}, "model: expected a string"),
         ({}, {"api_type": "multimodal", "text_type": "query"}, "text_type is not"),
         ({"text_type": "query"}, {"api_type": "multimodal"}, "text_type is not"),
         ({"api_type": "multimodal"}, {"text_type": "query"}, "text_type is not"),
@@ -480,16 +479,18 @@ def test_setup_model_and_override_reach_request(
         **model_options,
     )
     setup.open()
-    for overrides in [{}, {"model": "override-model"}]:
+    for overrides, expected in [
+        ({}, setup.model),
+        ({"model": "override-model"}, "override-model"),
+        ({"model": 456}, "456"),
+    ]:
         responses.append(
             httpx.Response(
                 200, json={"output": {"embeddings": [{"index": 0, "embedding": [0.1]}]}}
             )
         )
         setup.embed("first", **overrides)
-        assert json.loads(requests[-1].content)["model"] == overrides.get(
-            "model", setup.model
-        )
+        assert json.loads(requests[-1].content)["model"] == expected
 
 
 @pytest.mark.parametrize("api_type", ["text", "multimodal"])
