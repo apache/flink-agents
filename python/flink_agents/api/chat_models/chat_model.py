@@ -565,7 +565,11 @@ class BaseChatModelSetupConfiguration(ResourceConfiguration):
             if key in normalized and normalized[key] is not None:
                 try:
                     normalized[key] = TypeAdapter(
-                        value_type, config=ConfigDict(arbitrary_types_allowed=True)
+                        value_type,
+                        config=ConfigDict(
+                            arbitrary_types_allowed=True,
+                            hide_input_in_errors=True,
+                        ),
                     ).validate_python(normalized[key])
                 except ValidationError as error:
                     raise ValidationError.from_exception_data(
@@ -574,6 +578,7 @@ class BaseChatModelSetupConfiguration(ResourceConfiguration):
                             {**detail, "loc": (key, *detail["loc"])}
                             for detail in error.errors(include_url=False)
                         ],
+                        hide_input=True,
                     ) from error
         super().__init__(normalized)
 

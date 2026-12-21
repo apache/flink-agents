@@ -45,6 +45,7 @@ import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -302,7 +303,7 @@ class OpenAIEmbeddingModelSetupTest {
                 Arguments.of("model", null, "model: required option is missing"),
                 Arguments.of("model", " ", "Embedding model setup model must not be blank."),
                 Arguments.of("model", 5, "model: expected a string"),
-                Arguments.of("encoding_format", "hex", "encoding_format: value is not in allowed"),
+                Arguments.of("encoding_format", "hex", "encoding_format: expected one of"),
                 Arguments.of("encoding_format", null, "encoding_format: explicit null"),
                 Arguments.of("dimensions", 0, "dimensions: value is below"),
                 Arguments.of("dimensions", 256.0, "dimensions: "),
@@ -361,10 +362,39 @@ class OpenAIEmbeddingModelSetupTest {
             throws Exception {
         OpenAIEmbeddingModelSetup setup = setup();
         for (List<TextBlock> blocks : List.of(List.of(new TextBlock("a")), List.<TextBlock>of())) {
-            assertThatThrownBy(() -> setup.embed(blocks, map(key, value)))
+            Throwable error = catchThrowable(() -> setup.embed(blocks, map(key, value)));
+            assertThat(error)
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining(message)
                     .hasMessageNotContaining("secret-value");
+            Throwable cause = error.getCause();
+            while (cause != null) {
+                assertThat(cause.getMessage()).doesNotContain("secret-value");
+                cause = cause.getCause();
+            }
+        }
+        verifyNoInteractions(service);
+    }
+
+    @Test
+    @DisplayName("Nested additional_kwargs validation never echoes secret values or causes")
+    void testNestedAdditionalKwargsNeverLeakValues() throws Exception {
+        String secret = "{{SECRET_tqk3d2ab}}";
+        OpenAIEmbeddingModelSetup setup = setup();
+        for (Map<String, Object> parameters :
+                List.<Map<String, Object>>of(
+                        map("additional_kwargs", map("dimensions", secret)),
+                        map("additional_kwargs", map("encoding_format", secret)),
+                        map("additional_kwargs", map("input", secret)))) {
+            Throwable error = catchThrowable(() -> setup.embed("hello", parameters));
+            assertThat(error)
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageNotContaining(secret);
+            Throwable cause = error.getCause();
+            while (cause != null) {
+                assertThat(cause.getMessage()).doesNotContain(secret);
+                cause = cause.getCause();
+            }
         }
         verifyNoInteractions(service);
     }

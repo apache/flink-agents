@@ -161,3 +161,42 @@ def test_converts_resource_arguments() -> None:
 def test_rejects_invalid_conversions(key: str, value: object) -> None:
     with pytest.raises(ValidationError, match=key):
         Options.from_arguments({"host": "demo", key: value})
+
+
+SECRET_INPUT = "resource-parameter-sentinel-value"
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("count", SECRET_INPUT),
+        ("weight", SECRET_INPUT),
+        ("mode", SECRET_INPUT),
+        ("timeout", SECRET_INPUT),
+        ("format", SECRET_INPUT),
+    ],
+)
+def test_default_messages_omit_input_values(key: str, value: object) -> None:
+    error = None
+    try:
+        Options.from_arguments({"host": "demo", key: value})
+    except ValidationError as exc:
+        error = exc
+    assert error is not None
+    assert SECRET_INPUT not in str(error)
+    assert key in str(error)
+    assert error.__cause__ is None
+    assert error.__context__ is None
+
+
+def test_default_messages_omit_nested_map_values() -> None:
+    error = None
+    try:
+        Options.from_arguments(
+            {"host": "demo", "default_headers": {"X-Secret": SECRET_INPUT}}
+        )
+    except ValidationError as exc:
+        error = exc
+    assert error is not None
+    assert SECRET_INPUT not in str(error)
+    assert "default_headers" in str(error)

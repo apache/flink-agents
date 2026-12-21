@@ -26,7 +26,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Annotated, Any, Mapping, Sequence
 from uuid import UUID
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.chat_message import ChatMessage, MessageRole
@@ -218,6 +218,8 @@ class RouterDeclaration(BaseModel):
     ``flink_agents.plan.routing.model_router.ModelRouter``; it applies the same rules
     again after configuration is merged into the arguments.
     """
+
+    model_config = ConfigDict(hide_input_in_errors=True)
 
     candidates: list[str]
     candidate_descriptions: dict[str, str] = Field(default_factory=dict)

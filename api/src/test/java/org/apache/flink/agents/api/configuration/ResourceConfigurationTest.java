@@ -24,13 +24,18 @@ import java.math.BigInteger;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
+import static org.assertj.core.api.Assertions.catchThrowable;
 
 class ResourceConfigurationTest {
+    private static final String SECRET = "secret-sentinel-9f3a";
+
     private enum Mode {
         FAST;
 
@@ -48,8 +53,17 @@ class ResourceConfigurationTest {
                         .defaultValue(2L)
                         .constraint(NumericRange.atLeast(1L))
                         .build();
+        public static final ResourceOption<Integer> PORT =
+                ResourceOption.builder("port", Integer.class)
+                        .constraint(NumericRange.closed(1, 65535))
+                        .build();
         public static final ResourceOption<String> LABEL =
                 ResourceOption.builder("label", String.class).build();
+        public static final ResourceOption<String> FORMAT =
+                ResourceOption.builder("format", String.class)
+                        .constraint(
+                                new AllowedValues<>(new LinkedHashSet<>(List.of("json", "text"))))
+                        .build();
 
         public static final ResourceOption<Boolean> ENABLED =
                 ResourceOption.builder("enabled", boolean.class).build();
@@ -182,6 +196,104 @@ class ResourceConfigurationTest {
             assertThatIllegalArgumentException()
                     .isThrownBy(() -> new Options(Map.of("host", "demo", "enabled", value)))
                     .withMessageContaining("enabled");
+        }
+    }
+
+    @Test
+    void conversionErrorsNeverEchoValuesOrChainThem() {
+        Map<ResourceOption<?>, String> invalidValues = new HashMap<>();
+        invalidValues.put(Options.COUNT, "expected an integer");
+        invalidValues.put(Options.PORT, "expected an integer");
+        invalidValues.put(Options.RATIO, "expected a number");
+        invalidValues.put(Options.WEIGHT, "expected a number");
+        invalidValues.put(Options.ENABLED, "expected true or false");
+        invalidValues.put(Options.MODE, "expected one of [FAST]");
+        invalidValues.put(Options.TIMEOUT, "expected a duration");
+        invalidValues.put(Options.SETTINGS, "expected java.util.Map");
+        invalidValues.put(Options.FORMAT, "expected one of [json, text]");
+
+        for (Map.Entry<ResourceOption<?>, String> entry : invalidValues.entrySet()) {
+            ResourceOption<?> option = entry.getKey();
+            String key = option.getKey();
+            Map<String, Object> arguments = new HashMap<>();
+            arguments.put("host", "demo");
+            arguments.put(key, SECRET);
+
+            assertValueFree(catchThrowable(() -> new Options(arguments)), key, entry.getValue());
+            assertValueFree(
+                    catchThrowable(() -> ResourceConfiguration.parse(option, SECRET)),
+                    key,
+                    entry.getValue());
+        }
+
+        // A container passed as a scalar option is rejected without printing its contents.
+        for (ResourceOption<?> option :
+                Arrays.asList(Options.COUNT, Options.PORT, Options.RATIO, Options.WEIGHT)) {
+            Map<String, Object> secretMap = Map.of("nested", SECRET);
+            Map<String, Object> arguments = new HashMap<>();
+            arguments.put("host", "demo");
+            arguments.put(option.getKey(), secretMap);
+            assertValueFree(
+                    catchThrowable(() -> new Options(arguments)), option.getKey(), "expected");
+            assertValueFree(
+                    catchThrowable(() -> ResourceConfiguration.parse(option, secretMap)),
+                    option.getKey(),
+                    "expected");
+        }
+    }
+
+    @Test
+    void constraintViolationsExplainTheRuleWithoutEchoingValues() {
+        assertValueFree(
+                catchThrowable(() -> new Options(Map.of("host", "demo", "count", -12345L))),
+                "count",
+                "below minimum 1");
+        assertValueFree(
+                catchThrowable(() -> ResourceConfiguration.parse(Options.COUNT, -12345L)),
+                "count",
+                "below minimum 1");
+        assertValueFree(
+                catchThrowable(() -> new Options(Map.of("host", "demo", "port", 70000))),
+                "port",
+                "above maximum 65535");
+        assertValueFree(
+                catchThrowable(() -> ResourceConfiguration.parse(Options.PORT, 0)),
+                "port",
+                "below minimum 1");
+        assertValueFree(
+                catchThrowable(() -> new Options(Map.of("host", "demo", "format", SECRET))),
+                "format",
+                "expected one of [json, text]");
+        assertValueFree(
+                catchThrowable(() -> ResourceConfiguration.parse(Options.FORMAT, SECRET)),
+                "format",
+                "expected one of [json, text]");
+    }
+
+    @Test
+    void missingRequiredAndUnknownKeysNeverEchoValues() {
+        assertValueFree(
+                catchThrowable(() -> new Options(Map.of())), "host", "required option is missing");
+        assertValueFree(
+                catchThrowable(() -> ResourceConfiguration.parse(Options.HOST, null)),
+                "host",
+                "required option is missing");
+        assertValueFree(
+                catchThrowable(() -> new Options(Map.of("host", "demo", "api_keey", SECRET))),
+                "api_keey",
+                "Unknown resource parameter");
+    }
+
+    private static void assertValueFree(Throwable error, String key, String expectedDetail) {
+        assertThat(error).isInstanceOf(IllegalArgumentException.class);
+        assertThat(error.getMessage())
+                .contains(key)
+                .contains(expectedDetail)
+                .doesNotContain(SECRET);
+        Throwable cause = error.getCause();
+        while (cause != null) {
+            assertThat(cause.getMessage()).doesNotContain(SECRET);
+            cause = cause.getCause();
         }
     }
 

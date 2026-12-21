@@ -89,7 +89,7 @@ public class AgentConfigurationTest {
         assertTrue(
                 assertThrows(IllegalArgumentException.class, () -> config.get(option))
                         .getMessage()
-                        .contains("allowed values"));
+                        .contains("expected one of [FILE]"));
     }
 
     @Test

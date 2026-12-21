@@ -81,6 +81,7 @@ import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
 
 /** Tests for Anthropic request construction, structured output and response conversion. */
 class AnthropicChatModelConnectionTest {
@@ -210,6 +211,33 @@ class AnthropicChatModelConnectionTest {
                 .as("%s = %s", key, value)
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining(key);
+    }
+
+    @Test
+    void validationErrorsNeverEchoSecretValuesOrCauses() {
+        String secret = "{{SECRET_4b7n1p9c}}";
+        for (Map.Entry<String, Object> invalid :
+                List.<Map.Entry<String, Object>>of(
+                        Map.entry("timeout", secret),
+                        Map.entry("max_retries", secret),
+                        Map.entry("default_headers", Map.of("X-Key", secret + "\n")),
+                        Map.entry("default_headers", Map.of("bad name", secret)),
+                        Map.entry("api_keey", secret))) {
+            Map<String, Object> args = new HashMap<>(descriptor().getInitialArguments());
+            args.put(invalid.getKey(), invalid.getValue());
+            ResourceDescriptor input =
+                    new ResourceDescriptor(AnthropicChatModelConnection.class.getName(), args);
+            Throwable error = catchThrowable(() -> new AnthropicChatModelConnection(input, NOOP));
+            assertThat(error)
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining(invalid.getKey())
+                    .hasMessageNotContaining(secret);
+            Throwable cause = error.getCause();
+            while (cause != null) {
+                assertThat(cause.getMessage()).doesNotContain(secret);
+                cause = cause.getCause();
+            }
+        }
     }
 
     private static HttpServer messagesServer(HttpHandler capture) throws IOException {

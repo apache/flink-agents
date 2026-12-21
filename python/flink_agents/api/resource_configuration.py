@@ -43,7 +43,10 @@ def _parse_integer(value: Any) -> int:
     if isinstance(value, int) and not isinstance(value, bool):
         return value
     if isinstance(value, str):
-        return int(value)
+        try:
+            return int(value)
+        except ValueError:
+            pass
     msg = "Expected an integer or a decimal integer string"
     raise ValueError(msg)
 
@@ -69,7 +72,20 @@ def _parse_enum(enum_type: type[Enum], value: Any) -> Enum:
                 str(member.value).casefold(),
             }:
                 return member
-    return enum_type(value)
+    try:
+        return enum_type(value)
+    except (TypeError, ValueError):
+        names = ", ".join(member.name for member in enum_type)
+        msg = f"expected one of [{names}]"
+        raise ValueError(msg) from None
+
+
+def _parse_resource_duration(value: Any) -> timedelta:
+    try:
+        return parse_duration(value)
+    except ValueError:
+        msg = "expected a duration such as '30 s', '1000' (milliseconds), or 'PT30S'"
+        raise ValueError(msg) from None
 
 
 def _reject_boolean_number(value: Any) -> Any:
@@ -109,7 +125,9 @@ def _argument_model(
             elif value_type is str:
                 value_type = Annotated[str, BeforeValidator(_parse_string)]
             elif value_type is timedelta:
-                value_type = Annotated[timedelta, BeforeValidator(parse_duration)]
+                value_type = Annotated[
+                    timedelta, BeforeValidator(_parse_resource_duration)
+                ]
             elif isinstance(value_type, type) and issubclass(value_type, Enum):
                 value_type = Annotated[
                     value_type, BeforeValidator(partial(_parse_enum, value_type))
@@ -127,7 +145,11 @@ def _argument_model(
             )
     model = create_model(
         cls.__name__,
-        __config__=ConfigDict(extra="forbid", arbitrary_types_allowed=True),
+        __config__=ConfigDict(
+            extra="forbid",
+            arbitrary_types_allowed=True,
+            hide_input_in_errors=True,
+        ),
         **fields,
     )
     return model, names

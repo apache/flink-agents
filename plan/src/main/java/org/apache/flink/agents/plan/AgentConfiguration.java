@@ -28,6 +28,7 @@ import org.apache.flink.configuration.ConfigurationUtils;
 import javax.annotation.Nullable;
 
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -103,7 +104,7 @@ public class AgentConfiguration implements Configuration {
         if (Duration.class.equals(option.getType())) {
             final Duration parsed;
             try {
-                parsed = DurationUtils.parse(value);
+                parsed = DurationUtils.parseValueFree(value);
             } catch (IllegalArgumentException e) {
                 throw invalidDuration(option.getKey(), e);
             }
@@ -194,7 +195,15 @@ public class AgentConfiguration implements Configuration {
             return Boolean.parseBoolean(rawValue.toString());
         }
         if (type.isEnum()) {
-            return ConfigurationUtils.convertValue(rawValue, type);
+            try {
+                return ConfigurationUtils.convertValue(rawValue, type);
+            } catch (IllegalArgumentException e) {
+                throw new IllegalArgumentException(
+                        "expected one of "
+                                + Arrays.stream(type.getEnumConstants())
+                                        .map(constant -> ((Enum<?>) constant).name())
+                                        .collect(Collectors.joining(", ", "[", "]")));
+            }
         }
         throw new ClassCastException(
                 "Unsupported type conversion from "
@@ -205,7 +214,7 @@ public class AgentConfiguration implements Configuration {
 
     private static Object normalizeDurationValue(Object value) {
         if (value instanceof Duration) {
-            return DurationUtils.format(DurationUtils.parse(value));
+            return DurationUtils.format(DurationUtils.parseValueFree(value));
         }
         return value;
     }
@@ -213,7 +222,7 @@ public class AgentConfiguration implements Configuration {
     private static IllegalArgumentException invalidDuration(
             String key, IllegalArgumentException cause) {
         return new IllegalArgumentException(
-                "Invalid duration for '" + key + "': " + cause.getMessage(), cause);
+                "Invalid duration for '" + key + "': " + cause.getMessage());
     }
 
     private static List<Map<String, Object>> traceLogTargetConfig(Object value) {

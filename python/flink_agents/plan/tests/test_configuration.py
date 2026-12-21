@@ -41,7 +41,7 @@ def test_get_checks_enum_subset_after_parsing() -> None:
     config = AgentConfiguration({"logger": "file"})
     assert config.get(option) is LoggerType.FILE
     config.set_str("logger", "slf4j")
-    with pytest.raises(ValueError, match="logger: value is not in allowed values"):
+    with pytest.raises(ValueError, match="logger: expected one of \\[file\\]"):
         config.get(option)
 
 
@@ -58,7 +58,7 @@ def test_get_validates_converted_and_absent_values() -> None:
     with pytest.raises(ValueError, match="count: value is below minimum"):
         config.get(count)
     config.set_str("mode", "2")
-    with pytest.raises(ValueError, match="mode: value is not in allowed"):
+    with pytest.raises(ValueError, match="mode: expected one of"):
         config.get(mode)
 
 
@@ -384,11 +384,15 @@ def test_trace_log_typed_constructor_input_is_json_native() -> None:
 
 def test_duration_options_round_trip_through_plan_json() -> None:
     config = AgentConfiguration()
-    assert config.get(AgentExecutionOptions.MODEL_RETRY_WAIT_INTERVAL) == timedelta(seconds=1)
+    assert config.get(AgentExecutionOptions.MODEL_RETRY_WAIT_INTERVAL) == timedelta(
+        seconds=1
+    )
     assert config.get(AgentExecutionOptions.ASYNC_BATCH_TIMEOUT) == timedelta(
         milliseconds=-1
     )
-    assert config.get(ShortTermMemoryOptions.SHORT_TERM_MEMORY_STATE_TTL) == timedelta(0)
+    assert config.get(ShortTermMemoryOptions.SHORT_TERM_MEMORY_STATE_TTL) == timedelta(
+        0
+    )
     assert is_positive(config.get(AgentExecutionOptions.ASYNC_BATCH_TIMEOUT)) is False
 
     config.set(AgentExecutionOptions.MODEL_RETRY_WAIT_INTERVAL, timedelta(seconds=30))

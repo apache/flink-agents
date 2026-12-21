@@ -164,7 +164,9 @@ class ConfigOptionContractTest {
         assertThatThrownBy(() -> builder.constraint(NumericRange.atMost(5)))
                 .hasMessageContaining("already has a constraint");
         assertThatThrownBy(() -> builder.defaultValue(2).build())
-                .hasMessageContaining("allowed values");
+                .hasMessageContaining("expected one of")
+                .hasMessageContaining("1")
+                .hasMessageContaining("3");
         assertThatThrownBy(() -> new AllowedValues<>(Set.of())).hasMessageContaining("nonempty");
     }
 

@@ -42,7 +42,8 @@ from flink_agents.api.resource_option import ResourceOption
 from flink_agents.api.stability import experimental
 
 _REQUEST_PARAMS = TypeAdapter(
-    dict[StrictStr, JsonValue], config=ConfigDict(allow_inf_nan=False)
+    dict[StrictStr, JsonValue],
+    config=ConfigDict(allow_inf_nan=False, hide_input_in_errors=True),
 )
 
 

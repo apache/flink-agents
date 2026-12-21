@@ -279,17 +279,21 @@ def test_per_call_values_override_setup_for_one_request(sdk: MagicMock) -> None:
     ("key", "value", "message"),
     [
         ("model", 5, "model: expected a string"),
-        ("encoding_format", "hex", "encoding_format: value is not in allowed values"),
-        ("encoding_format", None, "encoding_format: "),
+        (
+            "encoding_format",
+            "hex",
+            "encoding_format: expected one of \\[float, base64\\]",
+        ),
+        ("encoding_format", None, "Input should be a valid string"),
         ("dimensions", 0, "dimensions: value is below"),
         ("dimensions", MAX_INT + 1, "dimensions: value is above"),
-        ("user", " ", "Unknown resource parameter: user"),
-        ("additional_kwargs", None, "additional_kwargs: "),
-        ("additional_kwargs", "not-a-map", "additional_kwargs: "),
+        ("user", " ", "Extra inputs are not permitted"),
+        ("additional_kwargs", None, "Input should be a valid dictionary"),
+        ("additional_kwargs", "not-a-map", "Input should be a valid dictionary"),
         ("additional_kwargs", {1: 2}, "additional_kwargs: expected string keys"),
         ("additional_kwargs", {"input": "x"}, "additional_kwargs: 'input' is set by"),
         ("additional_kwargs", {"dimensions": 0}, "dimensions: value is below"),
-        ("timeout", 5, "Unknown resource parameter: timeout"),
+        ("timeout", 5, "Extra inputs are not permitted"),
     ],
 )
 def test_invalid_setup_parameter_rejected(key: str, value: Any, message: str) -> None:
@@ -317,13 +321,12 @@ INTEGER_RULE = "Expected an integer or a decimal integer string"
 @pytest.mark.parametrize(
     ("clazz", "key", "value", "message"),
     [
-        (CONNECTION, "max_retries", True, f"max_retries: {INTEGER_RULE}"),
-        (CONNECTION, "max_retries", SECRET, "max_retries: invalid value"),
-        (SETUP, "dimensions", 256.0, f"dimensions: {INTEGER_RULE}"),
-        (SETUP, "dimensions", SECRET, "dimensions: invalid value"),
-        # int() quotes the value with escapes, so it differs from the input text.
-        (CONNECTION, "max_retries", "x\n" + SECRET, "max_retries: invalid value"),
-        (SETUP, "dimensions", "x\n" + SECRET, "dimensions: invalid value"),
+        (CONNECTION, "max_retries", True, INTEGER_RULE),
+        (CONNECTION, "max_retries", SECRET, INTEGER_RULE),
+        (SETUP, "dimensions", 256.0, INTEGER_RULE),
+        (SETUP, "dimensions", SECRET, INTEGER_RULE),
+        (CONNECTION, "max_retries", "x\n" + SECRET, INTEGER_RULE),
+        (SETUP, "dimensions", "x\n" + SECRET, INTEGER_RULE),
     ],
 )
 def test_integer_parse_error_keeps_rule_without_value(

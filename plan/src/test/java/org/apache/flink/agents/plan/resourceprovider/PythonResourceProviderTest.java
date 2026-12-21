@@ -146,8 +146,7 @@ class PythonResourceProviderTest {
 
         assertThat(failure)
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage(
-                        "structured_output_strategy: Expected one of [AUTO, NATIVE, PROMPT], got 'invalid'");
+                .hasMessage("structured_output_strategy: expected one of [AUTO, NATIVE, PROMPT]");
         verify(pythonResource).close();
     }
 
@@ -166,8 +165,7 @@ class PythonResourceProviderTest {
 
         assertThat(failure)
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage(
-                        "structured_output_strategy: Expected one of [AUTO, NATIVE, PROMPT], got 'invalid'");
+                .hasMessage("structured_output_strategy: expected one of [AUTO, NATIVE, PROMPT]");
         assertThat(failure.getSuppressed()).containsExactly(closeFailure);
         verify(pythonResource).close();
     }
