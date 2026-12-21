@@ -147,6 +147,41 @@ class BaseEmbeddingModelSetupTest {
     }
 
     @ParameterizedTest
+    @MethodSource("unsupportedExtras")
+    void configurationsWithoutRequestOptionsRejectExplicitExtras(Object extras) {
+        Map<String, Object> arguments =
+                new HashMap<>(Map.of("connection", "conn", "model", "original"));
+        arguments.put("additional_kwargs", extras);
+
+        assertThatThrownBy(() -> new ProviderConfiguration(arguments, List.of()))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("additional_kwargs");
+    }
+
+    static Stream<Object> unsupportedExtras() {
+        return Stream.of(Map.of("model", "replacement"), Map.of(), null);
+    }
+
+    @ParameterizedTest
+    @MethodSource("invalidRequestOptions")
+    void rejectsInvalidRequestOptionsAtInitialization(ResourceOption<?> invalid) {
+        Map<String, Object> arguments = Map.of("connection", "conn", "model", "m");
+        List<ResourceOption<?>> options = List.of(ProviderConfiguration.MODEL, invalid);
+
+        assertThatThrownBy(() -> new ProviderConfiguration(arguments, options))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining(invalid.getKey());
+    }
+
+    static Stream<ResourceOption<?>> invalidRequestOptions() {
+        return Stream.of(
+                ProviderConfiguration.CONNECTION,
+                ProviderConfiguration.ADDITIONAL_KWARGS,
+                ResourceOption.builder("dimensons", Integer.class).build(),
+                ResourceOption.builder("dimensions", Integer.class).build());
+    }
+
+    @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void convertsDeclaredModelAtSetupAndPerCall(boolean fromExtras) throws Exception {
         Map<String, Object> arguments =
@@ -282,7 +317,11 @@ class BaseEmbeddingModelSetupTest {
                         .build();
 
         ProviderConfiguration(Map<String, Object> arguments) {
-            super(arguments, List.of(MODEL, DIMENSIONS));
+            this(arguments, List.of(MODEL, DIMENSIONS));
+        }
+
+        ProviderConfiguration(Map<String, Object> arguments, List<ResourceOption<?>> options) {
+            super(arguments, options);
         }
     }
 

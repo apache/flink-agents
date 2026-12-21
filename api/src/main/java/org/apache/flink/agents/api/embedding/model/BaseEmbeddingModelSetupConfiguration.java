@@ -60,20 +60,32 @@ public class BaseEmbeddingModelSetupConfiguration extends ResourceConfiguration 
 
     private final List<ResourceOption<?>> requestOptions;
 
-    /** Parse all supplied arguments, rejecting keys not declared by the concrete configuration. */
+    /** Parse a setup without request options. It does not accept {@code additional_kwargs}. */
     protected BaseEmbeddingModelSetupConfiguration(Map<String, Object> arguments) {
         this(arguments, List.of());
     }
 
     /**
-     * Declare the options sent to the connection. Matching setup extras override named options
-     * before conversion and validation. Other extras remain available to the provider.
+     * Declare the options sent to the connection. Each must be a non-reserved option declared on
+     * this configuration. Matching setup extras override named options before conversion and
+     * validation. Other extras remain available to the provider.
      */
     @Experimental(since = ApiVersions.V1_0_0)
     protected BaseEmbeddingModelSetupConfiguration(
             Map<String, Object> arguments, List<ResourceOption<?>> requestOptions) {
-        super(setupArguments(arguments, requestOptions));
+        this(arguments, requestOptions, false);
+    }
+
+    // TODO: Remove this overload once OpenAI and Ollama use the shared request options.
+    @Internal
+    protected BaseEmbeddingModelSetupConfiguration(
+            Map<String, Object> arguments,
+            List<ResourceOption<?>> requestOptions,
+            boolean providerHandlesAdditionalKwargs) {
+        super(setupArguments(arguments, requestOptions, providerHandlesAdditionalKwargs));
         this.requestOptions = List.copyOf(requestOptions);
+        // get() verifies the exact declaration, not just a matching key.
+        this.requestOptions.forEach(this::get);
         if (get(CONNECTION).isBlank()) {
             throw new IllegalArgumentException(
                     "Embedding model setup connection must not be blank.");
@@ -103,26 +115,33 @@ public class BaseEmbeddingModelSetupConfiguration extends ResourceConfiguration 
     }
 
     private static Map<String, Object> setupArguments(
-            Map<String, Object> arguments, List<ResourceOption<?>> options) {
+            Map<String, Object> arguments,
+            List<ResourceOption<?>> options,
+            boolean providerHandlesAdditionalKwargs) {
         // ResourceConfiguration converts values to strings; a resource reference must keep its
         // declared type rather than silently accepting a number as a name.
         Object connection = arguments.get(CONNECTION.getKey());
         if (connection != null && !(connection instanceof String)) {
             throw new IllegalArgumentException(CONNECTION.getKey() + ": expected a string");
         }
+        String extrasKey = ADDITIONAL_KWARGS.getKey();
         if (options.isEmpty()) {
+            if (!providerHandlesAdditionalKwargs && arguments.containsKey(extrasKey)) {
+                throw new IllegalArgumentException(
+                        extrasKey + " is not supported by this embedding setup.");
+            }
             return arguments;
         }
-        String extrasKey = ADDITIONAL_KWARGS.getKey();
         Object raw = arguments.getOrDefault(extrasKey, Map.of());
         if (!(raw instanceof Map)) {
             throw new IllegalArgumentException(extrasKey + ": expected a map");
         }
         Map<?, ?> extras = new HashMap<>((Map<?, ?>) raw);
-        checkRequestKeys(extras);
+        extras.keySet().forEach(BaseEmbeddingModelSetupConfiguration::checkRequestKey);
         Map<String, Object> merged = new HashMap<>(arguments);
         for (ResourceOption<?> option : options) {
             String key = option.getKey();
+            checkRequestKey(key);
             if (extras.containsKey(key)) {
                 merged.put(key, extras.remove(key));
             }
@@ -135,22 +154,20 @@ public class BaseEmbeddingModelSetupConfiguration extends ResourceConfiguration 
         return merged;
     }
 
-    private static void checkRequestKeys(Map<?, ?> parameters) {
-        for (Object key : parameters.keySet()) {
-            if (!(key instanceof String)) {
-                throw new IllegalArgumentException("additional_kwargs: expected string keys");
-            }
-            if (ADDITIONAL_KWARGS.getKey().equals(key)) {
-                throw new IllegalArgumentException(
-                        "additional_kwargs is only allowed at the top level of setup initialization.");
-            }
-            if (CONNECTION.getKey().equals(key)
-                    || "resource_context".equals(key)
-                    || "self".equals(key)
-                    || "content".equals(key)
-                    || "input".equals(key)) {
-                throw new IllegalArgumentException("Embedding parameters cannot override " + key);
-            }
+    private static void checkRequestKey(Object key) {
+        if (!(key instanceof String)) {
+            throw new IllegalArgumentException("additional_kwargs: expected string keys");
+        }
+        if (ADDITIONAL_KWARGS.getKey().equals(key)) {
+            throw new IllegalArgumentException(
+                    "additional_kwargs is only allowed at the top level of setup initialization.");
+        }
+        if (CONNECTION.getKey().equals(key)
+                || "resource_context".equals(key)
+                || "self".equals(key)
+                || "content".equals(key)
+                || "input".equals(key)) {
+            throw new IllegalArgumentException("Embedding parameters cannot override " + key);
         }
     }
 
@@ -171,7 +188,7 @@ public class BaseEmbeddingModelSetupConfiguration extends ResourceConfiguration 
         if (requestOptions.isEmpty()) {
             return arguments;
         }
-        checkRequestKeys(arguments);
+        arguments.keySet().forEach(BaseEmbeddingModelSetupConfiguration::checkRequestKey);
         Map<String, Object> overrides = new HashMap<>(arguments);
         for (ResourceOption<?> option : requestOptions) {
             String key = option.getKey();

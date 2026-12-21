@@ -375,6 +375,7 @@ class DashScopeEmbeddingSetupConfiguration(BaseEmbeddingModelSetupConfiguration)
         )
     )
 
+    _handles_additional_kwargs = True
     _MODEL_OPTIONS = (API_TYPE, TEXT_TYPE, DIMENSION, INSTRUCT)
 
     def __init__(self, arguments: Mapping[str, Any]) -> None:

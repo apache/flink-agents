@@ -65,7 +65,10 @@ public final class OllamaEmbeddingSetupConfiguration extends BaseEmbeddingModelS
             List.of(MODEL, TRUNCATE, KEEP_ALIVE);
 
     private OllamaEmbeddingSetupConfiguration(Map<String, Object> arguments) {
-        super(normalizeModel(mergeModelParameters(arguments)));
+        super(
+                normalizeModel(mergeModelParameters(arguments)),
+                List.of(),
+                /* providerHandlesAdditionalKwargs= */ true);
         if (get(MODEL).isBlank()) {
             throw new IllegalArgumentException("Embedding model setup model must not be blank.");
         }

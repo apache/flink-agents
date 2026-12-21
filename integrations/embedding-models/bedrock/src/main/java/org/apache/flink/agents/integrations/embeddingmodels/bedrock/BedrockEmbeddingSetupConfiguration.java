@@ -55,11 +55,6 @@ public final class BedrockEmbeddingSetupConfiguration extends BaseEmbeddingModel
 
     private BedrockEmbeddingSetupConfiguration(Map<String, Object> arguments) {
         super(normalizeModel(arguments));
-        // Keep rejecting extras until the setup consumes the inherited option.
-        if (arguments.containsKey(ADDITIONAL_KWARGS.getKey())) {
-            throw new IllegalArgumentException(
-                    "Unknown resource parameter: " + ADDITIONAL_KWARGS.getKey());
-        }
         if (get(MODEL).isBlank()) {
             throw new IllegalArgumentException("Embedding model setup model must not be blank.");
         }

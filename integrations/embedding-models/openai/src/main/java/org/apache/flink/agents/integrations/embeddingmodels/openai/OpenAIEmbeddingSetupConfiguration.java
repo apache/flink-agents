@@ -78,7 +78,10 @@ public final class OpenAIEmbeddingSetupConfiguration extends BaseEmbeddingModelS
                     ADDITIONAL_KWARGS.getKey());
 
     private OpenAIEmbeddingSetupConfiguration(Map<String, Object> arguments) {
-        super(checkModel(mergeModelParameters(arguments)));
+        super(
+                checkModel(mergeModelParameters(arguments)),
+                List.of(),
+                /* providerHandlesAdditionalKwargs= */ true);
         if (get(MODEL).isBlank()) {
             throw new IllegalArgumentException("Embedding model setup model must not be blank.");
         }

@@ -51,6 +51,51 @@ class _ProviderSetup(BaseEmbeddingModelSetup):
     dimensions: int | None = None
 
 
+@pytest.mark.parametrize("extras", [{"model": "replacement"}, {}, None])
+def test_legacy_configuration_rejects_explicit_extras(extras: Any) -> None:
+    class LegacyConfiguration(BaseEmbeddingModelSetupConfiguration):
+        MODEL = _ProviderSetupConfiguration.MODEL
+
+    class LegacySetup(BaseEmbeddingModelSetup):
+        _setup_configuration = LegacyConfiguration
+
+        @property
+        def model_kwargs(self) -> dict[str, Any]:
+            return {"model": self.model}
+
+    assert LegacySetup(connection="conn").model_kwargs == {"model": "default"}
+    with pytest.raises(ValueError, match="additional_kwargs"):
+        LegacySetup(connection="conn", model="original", additional_kwargs=extras)
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "connection",
+        "additional_kwargs",
+        "resource_context",
+        "self",
+        "input",
+        "content",
+        "dimensons",
+    ],
+)
+def test_rejects_invalid_request_options_at_initialization(key: str) -> None:
+    class InvalidConfiguration(_ProviderSetupConfiguration):
+        OPTIONS = ("model", key)
+
+    with pytest.raises(ValueError, match=key):
+        InvalidConfiguration.from_arguments({"connection": "conn"})
+
+
+def test_request_option_must_have_a_setup_field() -> None:
+    class IncompleteSetup(BaseEmbeddingModelSetup):
+        _setup_configuration = _ProviderSetupConfiguration
+
+    with pytest.raises(ValueError, match="dimensions"):
+        IncompleteSetup(connection="conn")
+
+
 @pytest.mark.parametrize(
     "arguments",
     [{"model": 123}, {"model": " ", "additional_kwargs": {"model": 123}}],

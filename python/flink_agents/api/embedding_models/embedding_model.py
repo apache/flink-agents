@@ -16,7 +16,7 @@
 # limitations under the License.
 #################################################################################
 from abc import ABC, abstractmethod
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Annotated, Any, ClassVar, Dict, Generic, Sequence, TypeVar, cast
 
@@ -137,8 +137,8 @@ class BaseEmbeddingModelConnection(Resource, ABC):
         """
 
 
-def _check_request_keys(parameters: Mapping[str, Any]) -> None:
-    for key in parameters:
+def _check_request_keys(keys: Iterable[str]) -> None:
+    for key in keys:
         if not isinstance(key, str):
             msg = "additional_kwargs: expected string keys"
             raise ValueError(msg)  # noqa: TRY004 - Pydantic validation failure
@@ -173,7 +173,10 @@ class BaseEmbeddingModelSetupConfiguration(ResourceConfiguration):
         description="Additional embedding parameters supplied at setup initialization.",
     )
     OPTIONS: Annotated[ClassVar[tuple[str, ...]], Experimental(since=V1_0_0)] = ()
-    """Declared request option keys, including the provider's model."""
+    """Non-reserved resource option keys exposed on the setup, including the model."""
+
+    # TODO: Remove once OpenAI, Ollama and DashScope use the shared request options.
+    _handles_additional_kwargs: ClassVar[bool] = False
 
     @classmethod
     def _apply_additional_kwargs(cls, arguments: Mapping[str, Any]) -> dict[str, Any]:
@@ -228,8 +231,21 @@ class BaseEmbeddingModelSetupConfiguration(ResourceConfiguration):
             msg = f"{self.CONNECTION.get_key()}: expected a string"
             raise ValueError(msg)
         if self.OPTIONS:
+            _check_request_keys(self.OPTIONS)
             arguments = self._apply_additional_kwargs(arguments)
+        elif (
+            not self._handles_additional_kwargs
+            and self.ADDITIONAL_KWARGS.get_key() in arguments
+        ):
+            msg = "additional_kwargs is not supported by this embedding setup."
+            raise ValueError(msg)
         super().__init__(arguments)
+        if self.OPTIONS:
+            declared = self._as_arguments()
+            for key in self.OPTIONS:
+                if key not in declared:
+                    msg = f"Undeclared resource option: {key}"
+                    raise ValueError(msg)
         if not self.get(self.CONNECTION).strip():
             msg = "Embedding model setup connection must not be blank."
             raise ValueError(msg)
@@ -269,9 +285,15 @@ class BaseEmbeddingModelSetup(Resource, ABC):
     @model_validator(mode="before")
     @classmethod
     def _parse_setup_options(cls, values: Any) -> Any:
-        if cls._setup_configuration is None:
+        config = cls._setup_configuration
+        if config is None:
             return values
-        return cls._setup_configuration._parse_resource_arguments(values)
+        parsed = config._parse_resource_arguments(values)
+        for key in config.OPTIONS:
+            if key not in cls.model_fields:
+                msg = f"Missing embedding setup field for request option: {key}"
+                raise ValueError(msg)
+        return parsed
 
     @field_validator("model")
     @classmethod

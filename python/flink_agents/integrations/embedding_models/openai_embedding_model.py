@@ -211,6 +211,7 @@ class OpenAIEmbeddingSetupConfiguration(BaseEmbeddingModelSetupConfiguration):
         ),
     )
 
+    _handles_additional_kwargs = True
     # Named request parameters; additional_kwargs entries override them.
     _MODEL_OPTIONS: ClassVar[tuple[ResourceOption, ...]] = (
         MODEL,

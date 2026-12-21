@@ -128,6 +128,7 @@ class OllamaEmbeddingSetupConfiguration(BaseEmbeddingModelSetupConfiguration):
         ),
     )
 
+    _handles_additional_kwargs = True
     # Named parameters sent with each request; additional_kwargs entries override them.
     _MODEL_KEYS = ("model", "truncate", "keep_alive")
 
