@@ -126,8 +126,7 @@ public final class KafkaActionStateCleanupTool {
             configuration.set(KAFKA_REPLICATION_FACTOR, replicationFactor);
         }
         options.properties.forEach(
-                (name, value) ->
-                        configuration.setStr(KafkaClientProperties.PREFIX + name, value));
+                (name, value) -> configuration.setStr(KafkaClientProperties.PREFIX + name, value));
 
         try (KafkaActionStateCleanupCoordinator coordinator =
                 KafkaActionStateCleanupCoordinator.create(configuration)) {

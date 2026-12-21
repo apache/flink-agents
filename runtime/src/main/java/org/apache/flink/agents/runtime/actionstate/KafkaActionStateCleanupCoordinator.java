@@ -147,9 +147,7 @@ public final class KafkaActionStateCleanupCoordinator implements AutoCloseable {
         Properties properties = KafkaClientProperties.from(configuration);
         properties.put(
                 BOOTSTRAP_SERVERS_CONFIG,
-                requireText(
-                        configuration.get(KAFKA_BOOTSTRAP_SERVERS),
-                        "Kafka bootstrap servers"));
+                requireText(configuration.get(KAFKA_BOOTSTRAP_SERVERS), "Kafka bootstrap servers"));
         return properties;
     }
 
