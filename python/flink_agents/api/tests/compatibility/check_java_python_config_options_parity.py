@@ -263,18 +263,24 @@ def assert_trace_log_target_factories_match_java(jvm: Any) -> None:
     factories = (
         ("all", None),
         ("events", "event"),
+        ("agent_runs", "agent_run"),
         ("actions", "action"),
         ("tools", "tool"),
         ("llms", "llm"),
         ("parsers", "parser"),
         ("subagents", "subagent"),
     )
+
+    def java_factory(name: str) -> Any:
+        first, *rest = name.split("_")
+        return getattr(java_target, first + "".join(word.title() for word in rest))
+
     for plural, singular in factories:
         for level in (None, *TraceLogLevel):
             python_args = [] if level is None else [level]
             java_args = [] if level is None else [getattr(java_level, level.name)]
             python_target = getattr(TraceLogTarget, plural)(*python_args)
-            target = getattr(java_target, plural)(*java_args)
+            target = java_factory(plural)(*java_args)
             assert _serialize_targets([python_target])[0] == _normalize_java_collection(
                 target
             ), (plural, level)
@@ -283,7 +289,7 @@ def assert_trace_log_target_factories_match_java(jvm: Any) -> None:
                     python_target = getattr(TraceLogTarget, singular)(
                         name, *python_args
                     )
-                    target = getattr(java_target, singular)(name, *java_args)
+                    target = java_factory(singular)(name, *java_args)
                     assert _serialize_targets([python_target])[0] == (
                         _normalize_java_collection(target)
                     ), (singular, name, level)
@@ -340,7 +346,9 @@ def assert_trace_log_target_validation_matches_java(jvm: Any) -> None:
         [{"scope": {"embedding": "search"}}],
         [{"scope": {"entityType": "event", "entityName": "*"}}],
     ]
-    for category in ("event", "action", "tool", "llm", "parser", "subagent"):
+    for category in (
+        "event", "agent_run", "action", "tool", "llm", "parser", "subagent"
+    ):
         examples.extend(
             [{"scope": {category: name}}] for name in ("named", "com.example.*", "*")
         )

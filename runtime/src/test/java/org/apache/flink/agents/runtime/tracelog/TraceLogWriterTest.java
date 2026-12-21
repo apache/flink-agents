@@ -257,7 +257,10 @@ class TraceLogWriterTest {
     }
 
     private static TraceContext actionContext(String name) {
-        return TraceContext.forAction(TraceContext.forInputRun("key", "agent"), name, "input-id");
+        return TraceContext.forAction(
+                TraceContext.forAgentRun("run-1", "key", "agent", "attempt-1", Map.of()),
+                name,
+                "input-id");
     }
 
     private static TraceRecord inputRecord(TraceContext sourceContext) {

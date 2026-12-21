@@ -207,12 +207,15 @@ class AgentConfigOptions:
     # Duplicate scopes (including EVENT_ONLY and its Event type alias) merge
     # omitted with explicit level and accept identical explicit levels;
     # differing explicit levels for the same scope are rejected at startup.
-    # Omitting targets defaults to EVENT_ONLY at STANDARD. An explicit list
+    # Omitting targets selects Events and Agent Runs at STANDARD. An explicit list
     # replaces that default; an empty list selects none.
     TRACE_LOG_TARGETS = ConfigOption(
         key="trace-log.targets",
         config_type=list,
-        default=[TraceLogTarget.events(TraceLogLevel.STANDARD)],
+        default=[
+            TraceLogTarget.events(TraceLogLevel.STANDARD),
+            TraceLogTarget.agent_runs(TraceLogLevel.STANDARD),
+        ],
     )
 
     TRACE_LOG_MAX_STRING_LENGTH = ConfigOption(

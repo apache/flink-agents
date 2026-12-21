@@ -278,7 +278,8 @@ class Slf4jTraceLoggerTest {
         logger.setTruncatedRecordsCounter(truncatedRecords);
         TraceContext actionContext =
                 TraceContext.forAction(
-                        TraceContext.forInputRun("business-key", "agent-name"),
+                        TraceContext.forAgentRun(
+                                "run-1", "business-key", "agent-name", "attempt-1", Map.of()),
                         "action-name",
                         "input-id");
         TraceContext toolContext =

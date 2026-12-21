@@ -41,10 +41,9 @@ import org.apache.flink.agents.runtime.operator.ActionTask;
  *       including a worker-to-mailbox handoff.
  *   <li>{@code onActionFailed} reports that processing a task failed. It is not a phase exit and
  *       does not imply an open phase.
- *   <li>{@code onActionStarted} fires at most once per action execution, before the first real
- *       invocation and never on a re-preparation; the gate is checkpointed with the task, so a
- *       failover replay re-emits {@code onRecordStart} for the resumed round but not {@code
- *       onActionStarted}.
+ *   <li>{@code onActionStarted} fires once per execution attempt before the first invocation.
+ *       Re-preparing a suspended task preserves its attempt. Replaying an Action after a failover
+ *       starts a new attempt unless its completed result is reused.
  * </ul>
  *
  * <p>Exception contract: the framework allows a listener to inspect state and throw when necessary;

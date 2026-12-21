@@ -174,20 +174,21 @@ for the agent-run begin event and custom Event listeners.
 | `trace-log.standard.max-array-elements` | 20 | int | Maximum elements retained in each attribute array at `STANDARD` level. `0` disables this limit. No effect at `VERBOSE`. |
 | `trace-log.standard.max-depth` | 5 | int | Nesting depth at which attribute objects are summarized at `STANDARD` level. `0` disables this limit. No effect at `VERBOSE`. |
 | `trace-log.standard.max-string-length` | 2000 | int | Maximum characters retained in each attribute string at `STANDARD` level. `0` disables this limit. No effect at `VERBOSE`. |
-| `trace-log.targets` | `[{scope: EVENT_ONLY, level: STANDARD}]` | List of objects | Select Trace Log entities and their recording levels. Each target requires `scope` and may specify `level`; see [Trace log targets](#trace-log-targets). |
+| `trace-log.targets` | `[{scope: EVENT_ONLY, level: STANDARD}, {scope: {agent_run: "*"}, level: STANDARD}]` | List of objects | Select Trace Log entities and their recording levels. Each target requires `scope` and may specify `level`; see [Trace log targets](#trace-log-targets). |
 
 #### Trace log targets
 
 `trace-log.targets` is a list of target objects. Omitting the option records Events
-at `STANDARD`. An explicit list replaces this default; an empty list records nothing.
+and Agent Runs at `STANDARD`. An explicit list replaces this default; an empty list
+records nothing.
 
 Each target has the following fields:
 
 - `scope` (required): `EVENT_ONLY`, `ALL`, a category selector with exactly one of
-  `event`, `action`, `tool`, `llm`, `parser`, or `subagent`, or a generic selector with
-  `entityType` and optional `entityName`. Do not mix category and generic fields.
-  A category value of `"*"`, or a generic selector without `entityName`, selects the
-  whole entity type. `EVENT_ONLY` is equivalent to `{event: "*"}`.
+  `event`, `agent_run`, `action`, `tool`, `llm`, `parser`, or `subagent`, or a generic
+  selector with `entityType` and optional `entityName`. Do not mix category and generic
+  fields. A category value of `"*"`, or a generic selector without `entityName`, selects
+  the whole entity type. `EVENT_ONLY` is equivalent to `{event: "*"}`.
 - `level` (optional): `OFF`, `STANDARD`, or `VERBOSE`. An omitted level inherits
   from matching scopes; it does not automatically mean `STANDARD`. In YAML, quote
   `level: "OFF"` so Python does not interpret it as a boolean.

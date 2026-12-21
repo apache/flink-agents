@@ -27,6 +27,8 @@ import org.apache.flink.runtime.metrics.groups.UnregisteredMetricGroups;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static java.util.concurrent.TimeUnit.MILLISECONDS;
@@ -51,7 +53,7 @@ class BuiltInInputRunMetricsTest {
     void completedRunIsSuccessfulAndLatencyIncludesQueueTime() {
         setTimeMillis(100L);
         Event inputEvent = new InputEvent("input");
-        TraceContext inputRun = TraceContext.forInputRun("key", "agent");
+        TraceContext inputRun = agentRun("key");
 
         metrics.inputEventReceived(inputEvent);
         setTimeMillis(130L);
@@ -88,7 +90,7 @@ class BuiltInInputRunMetricsTest {
     @Test
     void restoredRunRebuildsActiveGaugeWithoutRecordingHistoricalSamples() {
         setTimeMillis(300L);
-        TraceContext inputRun = TraceContext.forInputRun("key", "agent");
+        TraceContext inputRun = agentRun("key");
 
         metrics.restoreActiveInputRuns(1L);
         metrics.identifyRestoredActiveInputRun(inputRun.getInputRunId());
@@ -106,7 +108,7 @@ class BuiltInInputRunMetricsTest {
     @Test
     void restoredRunIdentifiedBeforeCountIsNotCountedTwice() {
         setTimeMillis(300L);
-        TraceContext inputRun = TraceContext.forInputRun("key", "agent");
+        TraceContext inputRun = agentRun("key");
 
         // The operator restores action tasks, identifying their runs, before it counts the
         // restored processing keys.
@@ -123,7 +125,7 @@ class BuiltInInputRunMetricsTest {
     @Test
     void restoredPendingInputRecordsLocallyObservedOutcomeAndProcessingLatency() {
         Event inputEvent = new InputEvent("restored-pending");
-        TraceContext inputRun = TraceContext.forInputRun("key", "agent");
+        TraceContext inputRun = agentRun("key");
 
         metrics.restorePendingInputEvents(1L);
         metrics.pendingInputEventDequeued();
@@ -144,7 +146,7 @@ class BuiltInInputRunMetricsTest {
 
     @Test
     void duplicateTerminalForIdentifiedRestoredRunDoesNotConsumeAnonymousRun() {
-        TraceContext identifiedRun = TraceContext.forInputRun("key-1", "agent");
+        TraceContext identifiedRun = agentRun("key-1");
 
         metrics.restoreActiveInputRuns(2L);
         metrics.identifyRestoredActiveInputRun(identifiedRun.getInputRunId());
@@ -161,14 +163,14 @@ class BuiltInInputRunMetricsTest {
     void terminalFailureIsAttributedToMatchingRunForSameKey() {
         setTimeMillis(100L);
         Event firstInput = new InputEvent("first");
-        TraceContext firstRun = TraceContext.forInputRun("key", "agent");
+        TraceContext firstRun = agentRun("key");
         metrics.inputEventReceived(firstInput);
         metrics.inputRunStarted(firstInput, firstRun);
         assertThat(gauge(BuiltInInputRunMetrics.NUM_ACTIVE_INPUT_RUNS)).isEqualTo(1L);
 
         setTimeMillis(110L);
         Event secondInput = new InputEvent("second");
-        TraceContext secondRun = TraceContext.forInputRun("key", "agent");
+        TraceContext secondRun = agentRun("key");
         metrics.inputEventReceived(secondInput);
         metrics.inputRunStarted(secondInput, secondRun);
         assertThat(gauge(BuiltInInputRunMetrics.NUM_ACTIVE_INPUT_RUNS)).isEqualTo(2L);
@@ -203,7 +205,7 @@ class BuiltInInputRunMetricsTest {
     @Test
     void duplicateTerminalNotificationDoesNotUnderflowActiveGauge() {
         Event inputEvent = new InputEvent("input");
-        TraceContext inputRun = TraceContext.forInputRun("key", "agent");
+        TraceContext inputRun = agentRun("key");
         metrics.inputEventReceived(inputEvent);
         metrics.inputRunStarted(inputEvent, inputRun);
 
@@ -235,5 +237,14 @@ class BuiltInInputRunMetricsTest {
         Histogram histogram = histogram(name);
         assertThat(histogram.getCount()).isEqualTo(count);
         assertThat(histogram.getStatistics().getMax()).isEqualTo(max);
+    }
+
+    private static TraceContext agentRun(String businessKey) {
+        return TraceContext.forAgentRun(
+                UUID.randomUUID().toString(),
+                businessKey,
+                "agent",
+                UUID.randomUUID().toString(),
+                Map.of());
     }
 }

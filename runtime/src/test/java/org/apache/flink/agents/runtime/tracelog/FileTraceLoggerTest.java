@@ -216,7 +216,8 @@ class FileTraceLoggerTest {
         UUID upstreamEventId = UUID.randomUUID();
         TraceContext actionContext =
                 TraceContext.forAction(
-                        TraceContext.forInputRun("order-1", "agent"),
+                        TraceContext.forAgentRun(
+                                "run-1", "order-1", "agent", "attempt-1", Map.of()),
                         "custom_action",
                         upstreamEventId.toString());
         TraceRecord record =
@@ -757,7 +758,12 @@ class FileTraceLoggerTest {
         logger.setTruncatedRecordsCounter(truncatedRecords);
         TraceContext actionContext =
                 TraceContext.forAction(
-                        TraceContext.forInputRun("long-business-key", "long-agent-name"),
+                        TraceContext.forAgentRun(
+                                "run-1",
+                                "long-business-key",
+                                "long-agent-name",
+                                "attempt-1",
+                                Map.of()),
                         "long-action-name",
                         "long-trigger-event-id");
         TraceRecord record =

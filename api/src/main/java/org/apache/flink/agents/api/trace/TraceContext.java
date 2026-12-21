@@ -74,11 +74,23 @@ public final class TraceContext implements Serializable {
                         : new LinkedHashMap<>(entityMetadata);
     }
 
-    /** Creates a run scope for one input, without identifying an Event or execution. */
+    /** Identifies a single processing attempt for an existing logical Agent Run. */
     @Internal
-    public static TraceContext forInputRun(String businessKey, @Nullable String agentName) {
+    public static TraceContext forAgentRun(
+            String inputRunId,
+            @Nullable String businessKey,
+            @Nullable String agentName,
+            String executionId,
+            Map<String, Object> metadata) {
         return new TraceContext(
-                UUID.randomUUID().toString(), businessKey, agentName, null, null, null, null, null);
+                requireNonEmpty(inputRunId, "inputRunId"),
+                businessKey,
+                agentName,
+                requireNonEmpty(executionId, "executionId"),
+                null,
+                ExecutionReporter.EntityTypes.AGENT_RUN,
+                agentName == null || agentName.isEmpty() ? "_agent_run" : agentName,
+                metadata);
     }
 
     /** Creates an Action execution in the same run, linked to its triggering Event. */
@@ -97,6 +109,25 @@ public final class TraceContext implements Serializable {
                         "triggerEventId", requireNonEmpty(triggerEventId, "triggerEventId")));
     }
 
+    /** Starts a fresh attempt when a checkpointed Action is dispatched for replay. */
+    @Internal
+    public TraceContext restartAction(boolean previouslyStarted) {
+        Map<String, Object> metadata = new LinkedHashMap<>(entityMetadata);
+        if (previouslyStarted) {
+            metadata.put("recovered", true);
+            metadata.put("previousExecutionId", executionId);
+        }
+        return new TraceContext(
+                inputRunId,
+                businessKey,
+                agentName,
+                UUID.randomUUID().toString(),
+                null,
+                ExecutionReporter.EntityTypes.ACTION,
+                entityName,
+                metadata);
+    }
+
     /**
      * Describes an Event using its existing identity and the available run and source references.
      *
@@ -113,7 +144,9 @@ public final class TraceContext implements Serializable {
             @Nullable String upstreamActionName) {
         Map<String, Object> metadata = new LinkedHashMap<>();
         metadata.put("eventId", requireNonEmpty(eventId, "eventId"));
-        if (sourceContext != null && sourceContext.executionId != null) {
+        if (sourceContext != null
+                && sourceContext.executionId != null
+                && !ExecutionReporter.EntityTypes.AGENT_RUN.equals(sourceContext.entityType)) {
             metadata.put("producerExecutionId", sourceContext.executionId);
         }
         if (upstreamEventId != null) {
@@ -169,6 +202,9 @@ public final class TraceContext implements Serializable {
         }
         if (EVENT_ENTITY_TYPE.equals(entityType)) {
             throw new IllegalArgumentException("An Event is not a child execution.");
+        }
+        if (ExecutionReporter.EntityTypes.AGENT_RUN.equals(entityType)) {
+            throw new IllegalArgumentException("An Agent Run is not a child execution.");
         }
         return new TraceContext(
                 inputRunId,

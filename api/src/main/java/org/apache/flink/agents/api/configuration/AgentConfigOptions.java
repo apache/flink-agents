@@ -21,7 +21,6 @@ import org.apache.flink.agents.api.logger.LoggerType;
 import org.apache.flink.agents.api.logger.TraceLogLevel;
 import org.apache.flink.agents.api.logger.TraceLogTarget;
 
-import java.util.Collections;
 import java.util.List;
 
 /** The set of configuration options for agents parameters. */
@@ -154,13 +153,13 @@ public class AgentConfigOptions {
      * each target requires {@code scope}: either {@code EVENT_ONLY}, {@code ALL}, or an object with
      * required {@code entityType} and optional {@code entityName}. A scope may also use one
      * category selector, such as {@code {event: OrderCreated}} or {@code {tool: "*"}} for all
-     * Tools. The categories are {@code event}, {@code action}, {@code llm}, {@code tool}, {@code
-     * parser}, and {@code subagent}; custom types use the generic {@code entityType}/{@code
-     * entityName} form. Do not mix the two forms. Names match exactly, except a suffix {@code .*}:
-     * {@code com.foo.*} matches both {@code com.foo} and names beginning with {@code com.foo.}. A
-     * target's optional {@code level} is {@code OFF}, {@code STANDARD}, or {@code VERBOSE}. {@code
-     * OFF} suppresses matching records; the other levels affect attributes, while identities,
-     * relationships, timestamps, and statuses remain complete.
+     * Tools. The categories are {@code event}, {@code agent_run}, {@code action}, {@code llm},
+     * {@code tool}, {@code parser}, and {@code subagent}; custom types use the generic {@code
+     * entityType}/{@code entityName} form. Do not mix the two forms. Names match exactly, except a
+     * suffix {@code .*}: {@code com.foo.*} matches both {@code com.foo} and names beginning with
+     * {@code com.foo.}. A target's optional {@code level} is {@code OFF}, {@code STANDARD}, or
+     * {@code VERBOSE}. {@code OFF} suppresses matching records; the other levels affect attributes,
+     * while identities, relationships, timestamps, and statuses remain complete.
      *
      * <p>Matching scopes are checked from most to least specific: exact name, matching namespace
      * prefixes from longest to shortest, entity type, then {@code ALL}. {@code EVENT_ONLY} is an
@@ -175,8 +174,8 @@ public class AgentConfigOptions {
      * rejected at startup. This also applies to {@code EVENT_ONLY} and its equivalent Event type
      * scope.
      *
-     * <p>Defaults to {@code EVENT_ONLY} with {@code STANDARD} level. An explicit list replaces this
-     * default; an explicitly empty list records no entities.
+     * <p>Defaults to Events and Agent Runs at {@code STANDARD} level. An explicit list replaces
+     * this default; an explicitly empty list records no entities.
      */
     @SuppressWarnings({"unchecked", "rawtypes"})
     public static final ConfigOption<List<TraceLogTarget>> TRACE_LOG_TARGETS =
@@ -184,8 +183,9 @@ public class AgentConfigOptions {
                     new ConfigOption<>(
                             "trace-log.targets",
                             List.class,
-                            Collections.singletonList(
-                                    TraceLogTarget.events(TraceLogLevel.STANDARD)));
+                            List.of(
+                                    TraceLogTarget.events(TraceLogLevel.STANDARD),
+                                    TraceLogTarget.agentRuns(TraceLogLevel.STANDARD)));
 
     /**
      * The maximum string length for logged attributes at STANDARD level. Strings exceeding this
