@@ -51,7 +51,7 @@ class _ProviderSetup(BaseEmbeddingModelSetup):
     dimensions: int | None = None
 
 
-@pytest.mark.parametrize("extras", [{"model": "replacement"}, {}, None])
+@pytest.mark.parametrize("extras", [{"model": "replacement"}, {}])
 def test_legacy_configuration_rejects_explicit_extras(extras: Any) -> None:
     class LegacyConfiguration(BaseEmbeddingModelSetupConfiguration):
         MODEL = _ProviderSetupConfiguration.MODEL

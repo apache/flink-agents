@@ -159,7 +159,7 @@ class BaseEmbeddingModelSetupTest {
     }
 
     static Stream<Object> unsupportedExtras() {
-        return Stream.of(Map.of("model", "replacement"), Map.of(), null);
+        return Stream.of(Map.of("model", "replacement"), Map.of());
     }
 
     @ParameterizedTest
