@@ -60,20 +60,15 @@ public final class OllamaEmbeddingSetupConfiguration extends BaseEmbeddingModelS
                                     + " server default.")
                     .build();
 
-    @SuppressWarnings("unchecked")
-    public static final ResourceOption<Map<String, Object>> ADDITIONAL_KWARGS =
-            ResourceOption.builder(
-                            "additional_kwargs", (Class<Map<String, Object>>) (Class<?>) Map.class)
-                    .defaultValue(Map.of())
-                    .description("Additional Ollama parameters overriding named setup parameters.")
-                    .build();
-
     /** Named parameters sent with each request; additional_kwargs entries override them. */
     private static final List<ResourceOption<?>> MODEL_OPTIONS =
             List.of(MODEL, TRUNCATE, KEEP_ALIVE);
 
     private OllamaEmbeddingSetupConfiguration(Map<String, Object> arguments) {
-        super(normalizeModel(mergeModelParameters(arguments)));
+        super(
+                normalizeModel(mergeModelParameters(arguments)),
+                List.of(),
+                /* providerHandlesAdditionalKwargs= */ true);
         if (get(MODEL).isBlank()) {
             throw new IllegalArgumentException("Embedding model setup model must not be blank.");
         }

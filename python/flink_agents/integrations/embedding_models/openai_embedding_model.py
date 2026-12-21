@@ -210,16 +210,8 @@ class OpenAIEmbeddingSetupConfiguration(BaseEmbeddingModelSetupConfiguration):
             " model default."
         ),
     )
-    ADDITIONAL_KWARGS: ClassVar[ResourceOption[dict]] = ResourceOption(
-        "additional_kwargs",
-        dict,
-        {},
-        description=(
-            "Additional OpenAI request body parameters overriding named setup"
-            " parameters."
-        ),
-    )
 
+    _handles_additional_kwargs = True
     # Named request parameters; additional_kwargs entries override them.
     _MODEL_OPTIONS: ClassVar[tuple[ResourceOption, ...]] = (
         MODEL,
@@ -296,7 +288,9 @@ class OpenAIEmbeddingSetupConfiguration(BaseEmbeddingModelSetupConfiguration):
             msg = "additional_kwargs: expected string keys"
             raise ValueError(msg)
         if "input" in extras:
-            msg = "additional_kwargs: 'input' is set by embed() and cannot be overridden"
+            msg = (
+                "additional_kwargs: 'input' is set by embed() and cannot be overridden"
+            )
             raise ValueError(msg)
 
     @classmethod
@@ -667,10 +661,6 @@ class OpenAIEmbeddingModelSetup(BaseEmbeddingModelSetup):
     dimensions: int | None = Field(
         default=None,
         description=OpenAIEmbeddingSetupConfiguration.DIMENSIONS.get_description(),
-    )
-    additional_kwargs: Dict[str, Any] = Field(
-        default_factory=OpenAIEmbeddingSetupConfiguration.ADDITIONAL_KWARGS.get_default_value,
-        description=OpenAIEmbeddingSetupConfiguration.ADDITIONAL_KWARGS.get_description(),
     )
 
     def __init__(

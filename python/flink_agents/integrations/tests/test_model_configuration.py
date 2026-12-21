@@ -107,10 +107,13 @@ def test_dashscope_embedding_experimental_options():
     configuration = ResourceDescriptor(clazz=path).clazz._setup_configuration
     hints = get_type_hints(configuration, include_extras=True)
     marker = Experimental(since=V1_0_0)
-    assert {name for name, hint in hints.items() if marker in get_args(hint)} == {
-        "API_TYPE",
-        "INSTRUCT",
+    experimental_options = {
+        name
+        for name, hint in hints.items()
+        if marker in get_args(hint)
+        and isinstance(getattr(configuration, name), ResourceOption)
     }
+    assert experimental_options == {"API_TYPE", "INSTRUCT"}
 
 
 @pytest.mark.parametrize(

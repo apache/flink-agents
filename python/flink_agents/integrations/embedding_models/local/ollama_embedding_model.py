@@ -127,13 +127,8 @@ class OllamaEmbeddingSetupConfiguration(BaseEmbeddingModelSetupConfiguration):
             " server default."
         ),
     )
-    ADDITIONAL_KWARGS: ClassVar[ResourceOption[dict]] = ResourceOption(
-        "additional_kwargs",
-        dict,
-        {},
-        description="Additional Ollama parameters overriding named setup parameters.",
-    )
 
+    _handles_additional_kwargs = True
     # Named parameters sent with each request; additional_kwargs entries override them.
     _MODEL_KEYS = ("model", "truncate", "keep_alive")
 
@@ -338,10 +333,6 @@ class OllamaEmbeddingModelSetup(BaseEmbeddingModelSetup):
     keep_alive: int | float | str | None = Field(
         default=OllamaEmbeddingSetupConfiguration.KEEP_ALIVE.get_default_value(),
         description=OllamaEmbeddingSetupConfiguration.KEEP_ALIVE.get_description(),
-    )
-    additional_kwargs: Dict[str, Any] = Field(
-        default_factory=OllamaEmbeddingSetupConfiguration.ADDITIONAL_KWARGS.get_default_value,
-        description=OllamaEmbeddingSetupConfiguration.ADDITIONAL_KWARGS.get_description(),
     )
 
     def __init__(

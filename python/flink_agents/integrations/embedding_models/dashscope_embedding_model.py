@@ -374,13 +374,8 @@ class DashScopeEmbeddingSetupConfiguration(BaseEmbeddingModelSetupConfiguration)
             ),
         )
     )
-    ADDITIONAL_KWARGS: ClassVar[ResourceOption[dict]] = ResourceOption(
-        "additional_kwargs",
-        dict,
-        {},
-        description="Additional DashScope parameters overriding named model parameters.",
-    )
 
+    _handles_additional_kwargs = True
     _MODEL_OPTIONS = (API_TYPE, TEXT_TYPE, DIMENSION, INSTRUCT)
 
     def __init__(self, arguments: Mapping[str, Any]) -> None:
@@ -457,10 +452,6 @@ class DashScopeEmbeddingModelSetup(BaseEmbeddingModelSetup):
     instruct: str | None = Field(
         default=DashScopeEmbeddingSetupConfiguration.INSTRUCT.get_default_value(),
         description=DashScopeEmbeddingSetupConfiguration.INSTRUCT.get_description(),
-    )
-    additional_kwargs: Dict[str, Any] = Field(
-        default_factory=DashScopeEmbeddingSetupConfiguration.ADDITIONAL_KWARGS.get_default_value,
-        description=DashScopeEmbeddingSetupConfiguration.ADDITIONAL_KWARGS.get_description(),
     )
 
     def __init__(
