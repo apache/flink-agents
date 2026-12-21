@@ -43,6 +43,7 @@ from flink_agents.api.chat_models.chat_model import (
     NativeStructuredOutputSupport,
 )
 from flink_agents.api.chat_result import ChatResult, TokenUsage
+from flink_agents.api.configuration import NonBlank
 from flink_agents.api.resource import ResourceName
 from flink_agents.api.resource_configuration import ResourceConfiguration
 from flink_agents.api.resource_option import ResourceOption
@@ -147,15 +148,24 @@ class AzureOpenAIConnectionConfiguration(ResourceConfiguration):
     RESOURCE_NAME: ClassVar[str] = ResourceName.ChatModel.AZURE_OPENAI_CONNECTION
 
     API_KEY: ClassVar[ResourceOption[str]] = ResourceOption(
-        "api_key", str, required=True, description="Azure OpenAI API key."
+        "api_key",
+        str,
+        required=True,
+        constraint=NonBlank(),
+        description="Azure OpenAI API key.",
     )
     API_VERSION: ClassVar[ResourceOption[str]] = ResourceOption(
-        "api_version", str, required=True, description="Azure OpenAI REST API version."
+        "api_version",
+        str,
+        required=True,
+        constraint=NonBlank(),
+        description="Azure OpenAI REST API version.",
     )
     AZURE_ENDPOINT: ClassVar[ResourceOption[str]] = ResourceOption(
         "azure_endpoint",
         str,
         required=True,
+        constraint=NonBlank(),
         description="Azure OpenAI resource or gateway URL.",
     )
     TIMEOUT: ClassVar[ResourceOption[float]] = (
@@ -166,23 +176,16 @@ class AzureOpenAIConnectionConfiguration(ResourceConfiguration):
     )
 
     def __init__(self, arguments: Mapping[str, Any]) -> None:
-        """Check required strings before resource option conversion."""
-        for option in (self.API_KEY, self.API_VERSION, self.AZURE_ENDPOINT):
-            key = option.get_key()
-            value = arguments.get(key)
-            if not isinstance(value, str) or not value.strip():
-                # A model-level error would include the entire input and its API key.
-                raise ValidationError.from_exception_data(
-                    type(self).__name__,
-                    [
-                        {
-                            "type": "value_error",
-                            "loc": (key,),
-                            "ctx": {"error": "expected a non-blank string"},
-                        }
-                    ],
-                )
-        super().__init__(arguments)
+        """Keep credentials out of serialized validation errors."""
+        try:
+            super().__init__(arguments)
+        except ValidationError as exc:
+            # A missing field can include the entire input, including the API key.
+            raise ValidationError.from_exception_data(
+                exc.title,
+                exc.errors(include_input=False, include_url=False),
+                hide_input=True,
+            ) from None
 
 
 class AzureOpenAIChatModelConnection(BaseChatModelConnection):

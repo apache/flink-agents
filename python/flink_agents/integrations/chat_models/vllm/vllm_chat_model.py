@@ -66,10 +66,7 @@ class VLLMConnectionConfiguration(OpenAICompatibleConnectionConfiguration):
         options = dict(arguments)
         for key in ("api_key", "api_base_url"):
             value = options.get(key)
-            if value is not None and not isinstance(value, str):
-                msg = f"{key}: expected a string"
-                raise ValueError(msg)
-            if not value or not value.strip():
+            if value is None or (isinstance(value, str) and not value.strip()):
                 options.pop(key, None)
         super().__init__(options)
 

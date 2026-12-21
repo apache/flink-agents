@@ -130,15 +130,14 @@ class OpenAIEmbeddingModelConnectionTest {
     }
 
     static Stream<Arguments> invalidParameters() {
-        String nonBlank = "' must be a non-blank string";
         String stringHeaders = "default_headers: expected string names and values";
         return Stream.of(
                 Arguments.of("api_key", null, "api_key: required option is missing"),
-                Arguments.of("api_key", " ", "'api_key" + nonBlank),
-                Arguments.of("api_key", List.of(SECRET), "'api_key" + nonBlank),
+                Arguments.of("api_key", " ", "api_key: value must not be blank"),
+                Arguments.of("api_key", List.of(SECRET), "api_key: expected a string"),
                 Arguments.of("base_url", null, "base_url: explicit null"),
-                Arguments.of("base_url", " ", "'base_url" + nonBlank),
-                Arguments.of("base_url", 8080, "'base_url" + nonBlank),
+                Arguments.of("base_url", " ", "base_url: value must not be blank"),
+                Arguments.of("base_url", 8080, "base_url: expected a string"),
                 Arguments.of("default_headers", "x", "default_headers: "),
                 Arguments.of("default_headers", Map.of("X-Key", 5), stringHeaders),
                 Arguments.of("default_headers", Map.of(5, "x"), stringHeaders),

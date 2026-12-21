@@ -29,6 +29,7 @@ from pydantic import (
     BeforeValidator,
     ConfigDict,
     Field,
+    StrictStr,
     create_model,
 )
 from typing_extensions import Self
@@ -40,10 +41,6 @@ from flink_agents.api.resource_option import ResourceOption
 from flink_agents.api.stability import stable
 
 T = TypeVar("T")
-
-
-def _parse_string(value: Any) -> str | None:
-    return None if value is None else str(value)
 
 
 def _parse_boolean(value: Any) -> bool:
@@ -121,7 +118,7 @@ def _argument_model(
             elif value_type is bool:
                 value_type = Annotated[bool, BeforeValidator(_parse_boolean)]
             elif value_type is str:
-                value_type = Annotated[str, BeforeValidator(_parse_string)]
+                value_type = StrictStr
             elif value_type is timedelta:
                 value_type = Annotated[
                     timedelta, BeforeValidator(_parse_resource_duration)
@@ -161,7 +158,7 @@ class ResourceConfiguration:
 
     Declare ResourceOption class attributes on the configuration. Missing arguments
     use their defaults. Explicit None is accepted only for an optional option with
-    no non-null default.
+    no non-null default. String options require string inputs.
     """
 
     RESOURCE_NAME: ClassVar[str]

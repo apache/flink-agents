@@ -22,6 +22,7 @@ import org.apache.flink.agents.api.annotation.ApiVersions;
 import org.apache.flink.agents.api.annotation.Experimental;
 import org.apache.flink.agents.api.annotation.Internal;
 import org.apache.flink.agents.api.annotation.Stable;
+import org.apache.flink.agents.api.configuration.NonBlank;
 import org.apache.flink.agents.api.configuration.ResourceConfiguration;
 import org.apache.flink.agents.api.configuration.ResourceOption;
 
@@ -36,9 +37,8 @@ import java.util.Map;
  * add their own options and RESOURCE_NAME. This shared configuration does not identify a concrete
  * resource.
  *
- * <p>Providers declare {@code model} as a string option with a {@link
- * org.apache.flink.agents.api.configuration.NonBlank} constraint. Its default and requiredness
- * depend on the provider.
+ * <p>Providers declare {@code model} as a string option with a {@link NonBlank} constraint. Its
+ * default and requiredness depend on the provider.
  */
 @Stable(since = ApiVersions.V1_0_0)
 public class BaseEmbeddingModelSetupConfiguration extends ResourceConfiguration {
@@ -46,6 +46,7 @@ public class BaseEmbeddingModelSetupConfiguration extends ResourceConfiguration 
     public static final ResourceOption<String> CONNECTION =
             ResourceOption.builder("connection", String.class)
                     .required()
+                    .constraint(new NonBlank())
                     .description("Referenced embedding model connection resource name.")
                     .build();
 
@@ -86,10 +87,6 @@ public class BaseEmbeddingModelSetupConfiguration extends ResourceConfiguration 
         this.requestOptions = List.copyOf(requestOptions);
         // get() verifies the exact declaration, not just a matching key.
         this.requestOptions.forEach(this::get);
-        if (get(CONNECTION).isBlank()) {
-            throw new IllegalArgumentException(
-                    "Embedding model setup connection must not be blank.");
-        }
     }
 
     /** Parse the shared configuration, rejecting unknown parameters. */
@@ -118,12 +115,6 @@ public class BaseEmbeddingModelSetupConfiguration extends ResourceConfiguration 
             Map<String, Object> arguments,
             List<ResourceOption<?>> options,
             boolean providerHandlesAdditionalKwargs) {
-        // ResourceConfiguration converts values to strings; a resource reference must keep its
-        // declared type rather than silently accepting a number as a name.
-        Object connection = arguments.get(CONNECTION.getKey());
-        if (connection != null && !(connection instanceof String)) {
-            throw new IllegalArgumentException(CONNECTION.getKey() + ": expected a string");
-        }
         String extrasKey = ADDITIONAL_KWARGS.getKey();
         if (options.isEmpty()) {
             if (!providerHandlesAdditionalKwargs && arguments.containsKey(extrasKey)) {

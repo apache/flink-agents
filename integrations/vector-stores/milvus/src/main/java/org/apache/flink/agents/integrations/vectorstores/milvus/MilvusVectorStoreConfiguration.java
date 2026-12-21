@@ -27,6 +27,7 @@ import io.milvus.v2.common.IndexParam.MetricType;
 import org.apache.flink.agents.api.annotation.ApiVersions;
 import org.apache.flink.agents.api.annotation.Experimental;
 import org.apache.flink.agents.api.configuration.AllowedValues;
+import org.apache.flink.agents.api.configuration.NonBlank;
 import org.apache.flink.agents.api.configuration.NumericRange;
 import org.apache.flink.agents.api.configuration.ResourceConfiguration;
 import org.apache.flink.agents.api.configuration.ResourceOption;
@@ -54,25 +55,30 @@ public final class MilvusVectorStoreConfiguration extends ResourceConfiguration 
 
     public static final ResourceOption<String> EMBEDDING_MODEL =
             ResourceOption.builder("embedding_model", String.class)
+                    .constraint(new NonBlank())
                     .description(
                             "Embedding model resource for text queries and documents without vectors.")
                     .build();
     public static final ResourceOption<String> URI =
             ResourceOption.builder("uri", String.class)
                     .defaultValue("http://localhost:19530")
+                    .constraint(new NonBlank())
                     .description("Milvus HTTP or HTTPS endpoint with an optional database path.")
                     .build();
     public static final ResourceOption<String> TOKEN =
             ResourceOption.builder("token", String.class)
+                    .constraint(new NonBlank())
                     .description(
                             "Milvus access token. Mutually exclusive with username and password.")
                     .build();
     public static final ResourceOption<String> USERNAME =
             ResourceOption.builder("username", String.class)
+                    .constraint(new NonBlank())
                     .description("Milvus user name for password authentication.")
                     .build();
     public static final ResourceOption<String> PASSWORD =
             ResourceOption.builder("password", String.class)
+                    .constraint(new NonBlank())
                     .description("Milvus password. Requires username.")
                     .build();
 
@@ -229,11 +235,6 @@ public final class MilvusVectorStoreConfiguration extends ResourceConfiguration 
     private static Map<String, Object> normalize(@Nullable Map<String, Object> arguments) {
         if (arguments == null) {
             return Map.of();
-        }
-        // Check the original values before ResourceConfiguration converts them to strings.
-        for (var option : List.of(EMBEDDING_MODEL, URI, TOKEN, USERNAME, PASSWORD)) {
-            String key = option.getKey();
-            StringValidationUtils.optionalNonBlank(arguments.get(key), key);
         }
         checkIdentifier(
                 COLLECTION.getKey(),

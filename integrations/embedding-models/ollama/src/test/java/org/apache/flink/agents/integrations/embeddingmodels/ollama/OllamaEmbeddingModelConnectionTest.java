@@ -178,7 +178,7 @@ class OllamaEmbeddingModelConnectionTest {
                 setup.open();
                 setup.embed("first");
                 setup.embed("second", Map.of("model", "override-model"));
-                setup.embed("third", Map.of("model", 456L));
+                setup.embed("third", Map.of("model", "456"));
             }
             List<String> models = new ArrayList<>();
             for (OllamaEmbedRequest request : capturedRequests(clients, 6)) {
@@ -209,15 +209,12 @@ class OllamaEmbeddingModelConnectionTest {
                                     Map.of("connection", "conn")),
                             TestResourceContexts.fromGetResource((a, b) -> connection));
             setup.open();
-            for (Object model : new Object[] {null, "", "   "}) {
+            for (Object model : new Object[] {null, "", "   ", 42}) {
                 Map<String, Object> params = new HashMap<>();
                 params.put("model", model);
                 assertThrows(IllegalArgumentException.class, () -> connection.embed("one", params));
                 assertThrows(IllegalArgumentException.class, () -> setup.embed("one", params));
             }
-            assertThrows(
-                    IllegalArgumentException.class,
-                    () -> connection.embed("one", Map.of("model", 42)));
             assertThrows(IllegalArgumentException.class, () -> connection.embed("one", Map.of()));
             verify(clients.constructed().get(0), never()).embed(any());
         }

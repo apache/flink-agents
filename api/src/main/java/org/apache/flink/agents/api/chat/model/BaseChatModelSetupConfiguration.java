@@ -116,7 +116,7 @@ public class BaseChatModelSetupConfiguration extends ResourceConfiguration {
     @Experimental(since = ApiVersions.V1_0_0)
     protected BaseChatModelSetupConfiguration(
             Map<String, Object> arguments, List<ResourceOption<?>> options) {
-        super(setupArguments(arguments, options));
+        super(applyAdditionalKwargs(arguments, options));
         this.options = List.copyOf(options);
         for (ResourceOption<List<String>> option :
                 List.of(TOOLS, SUBAGENTS, SKILLS, ALLOWED_COMMANDS, ALLOWED_SCRIPT_DIRS)) {
@@ -132,19 +132,6 @@ public class BaseChatModelSetupConfiguration extends ResourceConfiguration {
         }
     }
 
-    private static Map<String, Object> setupArguments(
-            Map<String, Object> arguments, List<ResourceOption<?>> options) {
-        Object connection = arguments.get(CONNECTION.getKey());
-        if (connection != null && !(connection instanceof String)) {
-            throw new IllegalArgumentException("connection: expected a string");
-        }
-        // TODO: Drop the empty-options guard once all providers declare their request options.
-        if (options.isEmpty()) {
-            return arguments;
-        }
-        return applyAdditionalKwargs(arguments, options);
-    }
-
     private static void checkReservedParameters(Map<?, ?> parameters) {
         for (String key : RESERVED_PARAMETERS) {
             if (parameters.containsKey(key)) {
@@ -155,6 +142,10 @@ public class BaseChatModelSetupConfiguration extends ResourceConfiguration {
 
     private static Map<String, Object> applyAdditionalKwargs(
             Map<String, Object> arguments, List<ResourceOption<?>> options) {
+        // TODO: Drop the empty-options guard once all providers declare their request options.
+        if (options.isEmpty()) {
+            return arguments;
+        }
         String key = ADDITIONAL_KWARGS.getKey();
         Object raw = arguments.getOrDefault(key, Map.of());
         if (!(raw instanceof Map)) {

@@ -128,7 +128,7 @@ Pass overrides directly to the setup's `embed()`, for example
 `setup.embed("query", dimension=256)`. The setup converts and validates the
 supplied options for this call only. It rejects `additional_kwargs` even when
 empty or `None`. `model` and `api_type` cannot be `None` on a call.
-Model IDs are converted to strings before the setup checks for blank names.
+Model IDs must be non-blank strings.
 
 To switch from a text setup to multimodal, supply the model for that API and
 clear any inherited `text_type`. For example,
@@ -202,10 +202,9 @@ Unknown parameters are rejected when the connection is created. The connection d
 | `dimensions` | int | None | Output embedding dimensions: 256, 512, or 1024. Other values are rejected |
 | `additional_kwargs` | Map | `{}` | Initialization only. Entries for `model` and `dimensions` override the named parameters before validation. |
 
-The setup accepts only `model` and `dimensions` as request parameters. It
-converts model IDs to strings before rejecting blank names. Other
-keys, including `normalize`, are rejected in setup extras and in per-call
-overrides. Pass overrides directly, for example
+The setup accepts only `model` and `dimensions` as request parameters. Model
+IDs must be non-blank strings. Other keys, including `normalize`, are rejected
+in setup extras and in per-call overrides. Pass overrides directly, for example
 `setup.embed("query", Map.of("dimensions", 512))` in Java or
 `setup.embed("query", dimensions=512)` from Python using the Java setup.
 The size is validated before contacting Bedrock. Passing a null dimension
@@ -330,7 +329,7 @@ Unknown parameters are rejected when the connection is created.
 
 {{< /tabs >}}
 
-Unknown top-level setup parameters are rejected. Use `additional_kwargs` only when creating the setup. Its entries override the matching named parameters before validation. The setup converts model IDs to strings before checking for blank names. Ollama receives `model`, `truncate`, and `keep_alive` as request fields and the remaining entries as model `options`.
+Unknown top-level setup parameters are rejected. Use `additional_kwargs` only when creating the setup. Its entries override the matching named parameters before validation. Model IDs must be non-blank strings. Ollama receives `model`, `truncate`, and `keep_alive` as request fields and the remaining entries as model `options`.
 
 Pass overrides directly to `setup.embed`, never in `additional_kwargs` (even an empty map or null). For example, with `keep_alive="5m"`, the following calls disable truncation for one request, keep the five-minute duration, and send only `num_ctx` in `options`:
 
@@ -572,7 +571,7 @@ setup.embed("third");             // 512 dimensions, user "indexer"
 {{< /tab >}}
 {{< /tabs >}}
 
-The setup converts and validates overrides as it does at creation, even for an empty batch. Both languages convert model IDs to strings before rejecting blank names and accept a decimal integer string such as `"256"` for `dimensions`. A null or `None` `dimensions` or extra field is omitted from the request; `model` and `encoding_format` cannot be null. The input always comes from `embed`'s content. Do not pass `input`, resource references, or connection settings such as `api_key` as request fields. Only supply extra JSON fields supported by your endpoint.
+The setup converts and validates overrides as it does at creation, even for an empty batch. Model IDs must be non-blank strings. Both languages accept a decimal integer string such as `"256"` for `dimensions`. A null or `None` `dimensions` or extra field is omitted from the request; `model` and `encoding_format` cannot be null. The input always comes from `embed`'s content. Do not pass `input`, resource references, or connection settings such as `api_key` as request fields. Only supply extra JSON fields supported by your endpoint.
 
 Calling the connection's `embed` directly skips setup parsing and validation. Supply the resolved `model`, optional integer `dimensions`, `encoding_format` (`"float"` when null or omitted), and any extra body fields in the same flat form. The connection rejects input overrides and client settings such as `api_key`. It sends other non-null extras as request body fields, so supply only fields intended for the endpoint. In Python, call `open()` before calling the connection's `embed` directly and `close()` when done; an unopened or closed connection raises a `RuntimeError`.
 

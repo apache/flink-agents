@@ -20,14 +20,13 @@ package org.apache.flink.agents.integrations.embeddingmodels.openai;
 
 import org.apache.flink.agents.api.annotation.ApiVersions;
 import org.apache.flink.agents.api.annotation.Stable;
+import org.apache.flink.agents.api.configuration.NonBlank;
 import org.apache.flink.agents.api.configuration.NumericRange;
 import org.apache.flink.agents.api.configuration.ResourceConfiguration;
 import org.apache.flink.agents.api.configuration.ResourceOption;
 import org.apache.flink.agents.api.resource.ResourceName;
-import org.apache.flink.agents.api.utils.StringValidationUtils;
 
 import java.time.Duration;
-import java.util.List;
 import java.util.Map;
 
 /**
@@ -48,6 +47,7 @@ public final class OpenAIEmbeddingConnectionConfiguration extends ResourceConfig
     public static final ResourceOption<String> API_KEY =
             ResourceOption.builder("api_key", String.class)
                     .required()
+                    .constraint(new NonBlank())
                     .description(
                             "OpenAI API key; must be non-blank. For an OpenAI-compatible server"
                                     + " without authentication, pass a placeholder such as"
@@ -57,6 +57,7 @@ public final class OpenAIEmbeddingConnectionConfiguration extends ResourceConfig
     public static final ResourceOption<String> BASE_URL =
             ResourceOption.builder("base_url", String.class)
                     .defaultValue("https://api.openai.com/v1")
+                    .constraint(new NonBlank())
                     .description(
                             "http or https base URL of the OpenAI API or of an OpenAI-compatible"
                                     + " server.")
@@ -109,12 +110,6 @@ public final class OpenAIEmbeddingConnectionConfiguration extends ResourceConfig
     }
 
     static OpenAIEmbeddingConnectionConfiguration fromArguments(Map<String, Object> arguments) {
-        if (arguments == null) {
-            arguments = Map.of();
-        }
-        for (ResourceOption<String> option : List.of(API_KEY, BASE_URL)) {
-            StringValidationUtils.optionalNonBlank(arguments.get(option.getKey()), option.getKey());
-        }
-        return new OpenAIEmbeddingConnectionConfiguration(arguments);
+        return new OpenAIEmbeddingConnectionConfiguration(arguments == null ? Map.of() : arguments);
     }
 }

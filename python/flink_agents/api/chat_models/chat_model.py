@@ -553,7 +553,6 @@ class BaseChatModelSetupConfiguration(ResourceConfiguration):
         """Parse shared and inherited options without coercing resource names."""
         normalized = self._apply_additional_kwargs(arguments)
         value_types = {
-            "connection": str,
             "prompt": Prompt | str,
             "tools": List[str] | List[Tool],
             "subagents": List[str],

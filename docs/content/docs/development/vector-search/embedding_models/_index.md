@@ -307,11 +307,9 @@ configuration, or has no corresponding Python setup field.
 Configurations without request options reject an explicit `additional_kwargs`
 (even an empty map) unless the provider handles it directly.
 
-Declare `model` as a string option with the `NonBlank` constraint. As with
-chat models, the option parser converts the effective model ID to a string
-before checking it, both at initialization and on each override. For example,
-`123` becomes `"123"`. Blank names are rejected, and valid names are not
-trimmed. The connection reference must already be a non-blank string.
+Declare `model` as a string option with the `NonBlank` constraint. The effective
+model ID and connection reference must be non-blank strings. The parser preserves
+whitespace in valid names. In YAML, quote numeric names such as `model: "123"`.
 
 For these setups, entries in `additional_kwargs` override named setup options
 before validation. `getParameters()` / `model_kwargs` returns the flat result.

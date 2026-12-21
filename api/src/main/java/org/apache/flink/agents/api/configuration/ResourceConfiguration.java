@@ -35,7 +35,8 @@ import java.util.stream.Collectors;
 /**
  * Parses initialization arguments against the concrete class's public static final resource
  * options. Declare their owner in a RESOURCE_NAME class constant. A missing key uses its default;
- * an explicit null is accepted only for an optional option without a non-null default.
+ * an explicit null is accepted only for an optional option without a non-null default. String
+ * options require string inputs.
  */
 @Stable(since = ApiVersions.V1_0_0)
 public abstract class ResourceConfiguration {
@@ -116,6 +117,9 @@ public abstract class ResourceConfiguration {
     }
 
     private static Object convert(Object raw, Class<?> type) {
+        if (type == String.class && !(raw instanceof String)) {
+            throw new IllegalArgumentException("expected a string");
+        }
         if ((type == Integer.class || type == Long.class)
                 && !(raw instanceof String
                         || raw instanceof Byte

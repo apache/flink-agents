@@ -216,6 +216,9 @@ def test_connection_resolves_and_forwards_options(monkeypatch) -> None:
     ("key", "value"),
     [
         ("api_key", "  "),
+        ("api_key", False),
+        ("api_base_url", 0),
+        ("api_base_url", ""),
         ("api_base_url", 42),
         ("max_retries", 1.5),
         ("max_retries", True),

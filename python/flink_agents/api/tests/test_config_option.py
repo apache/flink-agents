@@ -31,11 +31,11 @@ from flink_agents.api.resource_configuration import ResourceConfiguration
 from flink_agents.api.resource_option import ResourceOption
 
 
-def test_non_blank_checks_converted_strings_without_trimming() -> None:
+def test_non_blank_checks_strings_without_trimming() -> None:
     class Options(ResourceConfiguration):
         NAME = ResourceOption("name", str, constraint=NonBlank())
 
-    for raw, expected in [(None, None), (42, "42"), ("  value  ", "  value  ")]:
+    for raw, expected in [(None, None), ("42", "42"), ("  value  ", "  value  ")]:
         assert Options.from_arguments({"name": raw}).get(Options.NAME) == expected
     for blank in ("", " ", "\t\n", "\u00a0\u0085\u2007\u202f\u3000"):
         with pytest.raises(ValueError, match="name: value must not be blank"):

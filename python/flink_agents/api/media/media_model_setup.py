@@ -39,6 +39,7 @@ from flink_agents.api.chat_message import (
     TextBlock,
     VideoBlock,
 )
+from flink_agents.api.configuration import NonBlank
 from flink_agents.api.media.media_model_connection import BaseMediaModelConnection
 from flink_agents.api.media.media_result import MediaResult
 from flink_agents.api.resource import Resource, ResourceType
@@ -65,21 +66,16 @@ class BaseMediaModelSetupConfiguration(ResourceConfiguration):
         "connection",
         str,
         required=True,
+        constraint=NonBlank(),
         description="Registered media model connection name.",
     )
     MODEL: ResourceOption[str] = ResourceOption(
-        "model", str, required=True, description="Media model identifier."
+        "model",
+        str,
+        required=True,
+        constraint=NonBlank(),
+        description="Media model identifier.",
     )
-
-    def __init__(self, arguments: Mapping[str, Any]) -> None:
-        """Require explicit names without coercing other types to strings."""
-        for option in (self.CONNECTION, self.MODEL):
-            key = option.get_key()
-            value = arguments.get(key)
-            if value is not None and (not isinstance(value, str) or not value.strip()):
-                msg = f"{key} must be a non-blank string."
-                raise ValueError(msg)
-        super().__init__(arguments)
 
 
 @experimental(since=V1_0_0)

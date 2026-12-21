@@ -90,7 +90,7 @@ def test_connection_without_host_fails_at_creation() -> None:
     ("host", "message"),
     [
         ("", "host: expected a non-empty URL"),
-        (11434, "host: expected a string"),
+        (11434, "host"),
         (None, "host"),
     ],
 )
@@ -175,8 +175,8 @@ def test_setup_model_defaults(arguments: dict[str, Any]) -> None:
 @pytest.mark.parametrize(
     ("arguments", "message"),
     [
-        ({"connection": 3}, "connection: expected a string"),
-        ({"connection": "  "}, "Embedding model setup connection must not be blank."),
+        ({"connection": 3}, "connection"),
+        ({"connection": "  "}, "connection: value must not be blank"),
         ({"connection": "conn", "model": " "}, "model: value must not be blank"),
     ],
 )
@@ -294,9 +294,9 @@ def test_flat_overrides_are_converted_and_isolated_per_call(client: MagicMock) -
     setup = _setup_over(
         OllamaEmbeddingModelConnection(host=HOST),
         keep_alive="5m",
-        additional_kwargs={"model": 123},
+        additional_kwargs={"model": "123"},
     )
-    setup.embed("first", model=456, truncate="false", num_ctx=2048)
+    setup.embed("first", model="456", truncate="false", num_ctx=2048)
     setup.embed("second", keep_alive=None)
     setup.embed("third")
 

@@ -22,11 +22,11 @@ import org.apache.flink.agents.api.annotation.ApiVersions;
 import org.apache.flink.agents.api.annotation.Experimental;
 import org.apache.flink.agents.api.annotation.Stable;
 import org.apache.flink.agents.api.configuration.AllowedValues;
+import org.apache.flink.agents.api.configuration.NonBlank;
 import org.apache.flink.agents.api.configuration.NumericRange;
 import org.apache.flink.agents.api.configuration.ResourceConfiguration;
 import org.apache.flink.agents.api.configuration.ResourceOption;
 import org.apache.flink.agents.api.resource.ResourceName;
-import org.apache.flink.agents.api.utils.StringValidationUtils;
 import software.amazon.awssdk.core.retry.RetryMode;
 
 import java.util.Map;
@@ -38,6 +38,7 @@ public final class BedrockConnectionConfiguration extends ResourceConfiguration 
 
     public static final ResourceOption<String> REGION =
             ResourceOption.builder("region", String.class)
+                    .constraint(new NonBlank())
                     .description(
                             "AWS region for Bedrock. Omit to use the AWS SDK region provider chain.")
                     .build();
@@ -84,7 +85,6 @@ public final class BedrockConnectionConfiguration extends ResourceConfiguration 
             throw new IllegalArgumentException(
                     "Set model on BedrockChatModelSetup or pass it to chat().");
         }
-        StringValidationUtils.optionalNonBlank(arguments.get(REGION.getKey()), REGION.getKey());
         return new BedrockConnectionConfiguration(arguments);
     }
 }

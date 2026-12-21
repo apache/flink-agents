@@ -24,7 +24,6 @@ import org.apache.flink.agents.api.annotation.Stable;
 import org.apache.flink.agents.api.configuration.NumericRange;
 import org.apache.flink.agents.api.configuration.ResourceConfiguration;
 import org.apache.flink.agents.api.configuration.ResourceOption;
-import org.apache.flink.agents.api.utils.StringValidationUtils;
 
 import java.time.Duration;
 import java.util.Map;
@@ -64,12 +63,6 @@ public abstract class OpenAICompatibleConnectionConfiguration extends ResourceCo
             ResourceOption<String> baseUrlOption) {
         super(arguments == null ? Map.of() : arguments);
         this.timeout = OpenAIChatCompletionsUtils.normalizeTimeout(get(TIMEOUT));
-        if (arguments != null) {
-            StringValidationUtils.optionalNonBlank(
-                    arguments.get(apiKeyOption.getKey()), apiKeyOption.getKey());
-            StringValidationUtils.optionalNonBlank(
-                    arguments.get(baseUrlOption.getKey()), baseUrlOption.getKey());
-        }
         this.apiKey = get(apiKeyOption);
         this.apiBaseUrl = get(baseUrlOption);
         Map<?, ?> headers = get(DEFAULT_HEADERS);

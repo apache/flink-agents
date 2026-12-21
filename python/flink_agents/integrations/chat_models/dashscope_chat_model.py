@@ -75,7 +75,6 @@ from flink_agents.integrations.common.dashscope.configuration import (
     REGION_OPTION,
     TIMEOUT_OPTION,
     WORKSPACE_OPTION,
-    validate_connection_strings,
 )
 from flink_agents.integrations.common.dashscope.utils import (
     DashScopeClientMixin,
@@ -408,11 +407,6 @@ class DashScopeConnectionConfiguration(ResourceConfiguration):
     REGION: ClassVar[ResourceOption[str]] = REGION_OPTION
     WORKSPACE: ClassVar[ResourceOption[str]] = WORKSPACE_OPTION
     BASE_URL: ClassVar[ResourceOption[str]] = BASE_URL_OPTION
-
-    def __init__(self, arguments: Mapping[str, Any]) -> None:
-        """Validate credentials and gateway settings before conversion."""
-        validate_connection_strings(arguments)
-        super().__init__(arguments)
 
 
 class DashScopeChatModelConnection(DashScopeClientMixin, BaseChatModelConnection):

@@ -874,7 +874,7 @@ def test_declarative_dashscope_setups_resolve_and_preserve_connection_lifetime(
     ):
         with pytest.raises(ValidationError):
             setup_cls(model="m")
-        with pytest.raises(ValueError, match="non-blank"):
+        with pytest.raises(ValueError, match="connection: value must not be blank"):
             setup_cls(connection="   ", model="m")
 
     connections = {

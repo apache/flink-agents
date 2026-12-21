@@ -183,7 +183,7 @@ class BaseEmbeddingModelSetupTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
-    void convertsDeclaredModelAtSetupAndPerCall(boolean fromExtras) throws Exception {
+    void rejectsNumericModelAtSetup(boolean fromExtras) {
         Map<String, Object> arguments =
                 fromExtras
                         ? Map.of(
@@ -194,15 +194,9 @@ class BaseEmbeddingModelSetupTest {
                                 "additional_kwargs",
                                 Map.of("model", 123))
                         : Map.of("connection", "conn", "model", 123);
-        var connection = mock(BaseEmbeddingModelConnection.class);
-        var setup = openSetup(arguments, connection);
-        assertThat(setup.getModel()).isEqualTo("123");
-
-        List<TextBlock> blocks = List.of(new TextBlock("query"));
-        setup.embed(blocks, Map.of("model", 456L));
-        verify(connection).embed(blocks, Map.of("model", "456"));
-        setup.embed(blocks);
-        verify(connection).embed(blocks, Map.of("model", "123"));
+        assertThatThrownBy(() -> new ProviderConfiguration(arguments))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("model: expected a string");
     }
 
     @Test
@@ -268,6 +262,7 @@ class BaseEmbeddingModelSetupTest {
                 List.<Map<String, Object>>of(
                         Map.of("dimensions", 0),
                         Map.of("dimensions", 4294967808L),
+                        Map.of("model", 456L),
                         Map.of("model", " "),
                         Map.of("input", "override"),
                         Map.of("self", "override"),

@@ -186,7 +186,7 @@ def test_text_embedding_sends_parameters_and_returns_vector(
     [
         (
             {"api_type": "multimodal", "text_type": "document"},
-            {"api_type": "text", "text_type": "query", "model": 123},
+            {"api_type": "text", "text_type": "query", "model": "123"},
             {"api_type": "text", "text_type": "query", "model": "123"},
             "/text-embedding/text-embedding",
         ),
@@ -306,8 +306,9 @@ def test_setup_rejects_invalid_options(options: dict, error: str) -> None:
         ({}, {"additional_kwargs": {"dimension": 256}}, "additional_kwargs"),
         ({}, {"text_type": "queries"}, "text_type"),
         ({}, {"api_type": "x"}, "api_type"),
-        ({}, {"api_type": Path("multimodal")}, "api_type"),
+        ({}, {"api_type": Path("multimodal")}, "api_type: expected a string"),
         ({}, {"api_type": None}, "api_type: explicit null"),
+        ({}, {"model": 456}, "model"),
         ({}, {"model": None}, "model: explicit null"),
         ({}, {"model": "   "}, "must not be blank"),
         ({}, {"api_type": "multimodal", "text_type": "query"}, "text_type is not"),
@@ -482,7 +483,7 @@ def test_setup_model_and_override_reach_request(
     for overrides, expected in [
         ({}, setup.model),
         ({"model": "override-model"}, "override-model"),
-        ({"model": 456}, "456"),
+        ({"model": "456"}, "456"),
     ]:
         responses.append(
             httpx.Response(
