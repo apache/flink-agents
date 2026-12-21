@@ -19,10 +19,38 @@
 
 from typing import Any
 
+from pydantic.json_schema import GenerateJsonSchema, JsonSchemaValue
+from pydantic_core import core_schema
+
 from flink_agents.api.stability import Deprecated, Experimental, Stable
 
 _CLASSIFICATION = ("x-stability", "x-since", "x-in-progress")
 _LIFECYCLE_KEYS = {*_CLASSIFICATION, "x-deprecated-since", "x-replacement"}
+
+
+class _YamlJsonSchemaGenerator(GenerateJsonSchema):
+    """Keep YAML lifecycle declarations independent of Python and referenced types."""
+
+    def handle_ref_overrides(self, json_schema: JsonSchemaValue) -> JsonSchemaValue:
+        """Keep field overrides even when they match the referenced type."""
+        result = super().handle_ref_overrides(json_schema)
+        for key in json_schema.keys() - result.keys():
+            if key in _LIFECYCLE_KEYS or key == "deprecated":
+                result[key] = json_schema[key]
+        return result
+
+    def model_schema(self, schema: core_schema.ModelSchema) -> JsonSchemaValue:
+        """Undo Pydantic's automatic deprecation of Python-deprecated models."""
+        result = super().model_schema(schema)
+        cls = schema["cls"]
+        if hasattr(cls, "__deprecated__"):
+            # Pydantic sets deprecated=True after applying json_schema_extra.
+            extra = cls.model_config.get("json_schema_extra")
+            if isinstance(extra, dict) and "deprecated" in extra:
+                result["deprecated"] = extra["deprecated"]
+            else:
+                result.pop("deprecated", None)
+        return result
 
 
 def _lifecycle_metadata(

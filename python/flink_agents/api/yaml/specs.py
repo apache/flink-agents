@@ -43,7 +43,10 @@ from flink_agents.api.tools.tool_parameter_injection import (
     normalize_injected_args,
 )
 from flink_agents.api.yaml import Language as Language
-from flink_agents.api.yaml._lifecycle import _apply_field_lifecycles
+from flink_agents.api.yaml._lifecycle import (
+    _apply_field_lifecycles,
+    _YamlJsonSchemaGenerator,
+)
 from flink_agents.api.yaml.aliases import _clazz_alias_metadata, _event_alias_metadata
 
 
@@ -358,7 +361,9 @@ def export() -> str:
     contract. The output is checked in at ``docs/yaml-schema.json``;
     keep it in sync by re-running this helper after editing the specs.
     """
-    schema = YamlAgentsDocument.model_json_schema()
+    schema = YamlAgentsDocument.model_json_schema(
+        schema_generator=_YamlJsonSchemaGenerator
+    )
     schema["$comment"] = (
         "Generated from python/flink_agents/api/yaml/specs.py. Do not edit manually."
     )

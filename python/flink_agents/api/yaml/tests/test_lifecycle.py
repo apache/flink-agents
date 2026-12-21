@@ -30,6 +30,7 @@ from flink_agents.api.stability import (
     Experimental,
     Internal,
     Stable,
+    deprecated,
     stable,
 )
 from flink_agents.api.yaml import Language, specs
@@ -115,6 +116,35 @@ def test_yaml_defaults_and_overrides(monkeypatch: pytest.MonkeyPatch) -> None:
     assert Document(sample={"name": "n", "old": "v"}).sample.old == "v"
 
 
+def test_ref_preserves_explicit_field_lifecycle(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    metadata = _lifecycle_metadata(
+        Stable(since="1.0.0"), Deprecated(since="1.3.0"), replacement="new"
+    )
+
+    class Child(BaseModel):
+        model_config = ConfigDict(json_schema_extra=metadata)
+
+    class Document(specs.YamlAgentsDocument):
+        model_config = ConfigDict(
+            json_schema_extra=_lifecycle_metadata(Experimental(since="1.0.0"))
+        )
+        inherited: Child
+        explicit: Child = Field(json_schema_extra=metadata)
+        later: Child = Field(
+            json_schema_extra=_lifecycle_metadata(Stable(since="1.1.0"))
+        )
+
+    monkeypatch.setattr(specs, "YamlAgentsDocument", Document)
+    fields = json.loads(specs.export())["properties"]
+    assert fields["inherited"]["x-stability"] == "experimental"
+    assert "deprecated" not in fields["inherited"]
+    assert fields["explicit"] == {"$ref": "#/$defs/Child", **metadata}
+    assert fields["later"]["x-stability"] == "stable"
+    assert fields["later"]["x-since"] == "1.1.0"
+
+
 def test_invalid_marker_reports_nested_field(monkeypatch: pytest.MonkeyPatch) -> None:
     class Sample(BaseModel):
         label: str = Field(json_schema_extra=_lifecycle_metadata(Experimental()))
@@ -128,14 +158,48 @@ def test_invalid_marker_reports_nested_field(monkeypatch: pytest.MonkeyPatch) ->
 
 
 def test_python_markers_do_not_classify_yaml(monkeypatch: pytest.MonkeyPatch) -> None:
+    @deprecated(since="1.2.0")
     @stable(since="1.0.0")
     class Document(specs.YamlAgentsDocument):
         code_only: Annotated[str, Stable(since="1.0.0")]
 
     monkeypatch.setattr(specs, "YamlAgentsDocument", Document)
     schema = json.loads(specs.export())
+    assert "deprecated" not in schema
     assert "x-stability" not in schema
     assert "x-stability" not in schema["properties"]["code_only"]
+
+
+def test_yaml_deprecation_is_independent_of_python(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    @deprecated(since="1.2.0")
+    class Shared(BaseModel):
+        model_config = ConfigDict(
+            json_schema_extra=_lifecycle_metadata(Stable(since="1.0.0"))
+        )
+
+    @deprecated(since="1.2.0")
+    class DeprecatedShared(BaseModel):
+        model_config = ConfigDict(
+            json_schema_extra=_lifecycle_metadata(
+                Stable(since="1.0.0"), Deprecated(since="1.3.0")
+            )
+        )
+
+    class Document(specs.YamlAgentsDocument):
+        shared: Shared
+        deprecated_shared: DeprecatedShared
+
+    monkeypatch.setattr(specs, "YamlAgentsDocument", Document)
+    models = json.loads(specs.export())["$defs"]
+    for name in ("Shared", "DeprecatedShared"):
+        assert models[name]["x-stability"] == "stable"
+        assert models[name]["x-since"] == "1.0.0"
+    assert "deprecated" not in models["Shared"]
+    assert "x-deprecated-since" not in models["Shared"]
+    assert models["DeprecatedShared"]["deprecated"] is True
+    assert models["DeprecatedShared"]["x-deprecated-since"] == "1.3.0"
 
 
 @pytest.mark.parametrize("value", [0, "", None])
@@ -153,6 +217,7 @@ def test_unclassified_field_rejects_non_boolean_deprecated(
 def test_deprecated_false_leaves_model_and_field_unclassified(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    @deprecated(since="1.2.0")
     class Document(specs.YamlAgentsDocument):
         model_config = ConfigDict(json_schema_extra={"deprecated": False})
         label: str = Field(json_schema_extra={"deprecated": False})
