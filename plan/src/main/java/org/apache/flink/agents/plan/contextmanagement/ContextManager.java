@@ -21,16 +21,19 @@ package org.apache.flink.agents.plan.contextmanagement;
 import org.apache.flink.agents.api.chat.contextmanagement.ContextManagementOptions;
 import org.apache.flink.agents.api.chat.contextmanagement.ContextManagementPolicy;
 import org.apache.flink.agents.api.chat.messages.ChatMessage;
+import org.apache.flink.agents.api.configuration.ConfigOption;
 import org.apache.flink.agents.api.configuration.ReadableConfiguration;
 
 import java.util.List;
+import java.util.function.IntConsumer;
 
 /**
  * The context management of the built-in chat action: which policy an agent declares, and what a
  * policy makes of the messages of a request before they are sent to a model.
  *
  * <p>The chat action hands over the stored messages and the policy. Which steps a policy turns on,
- * and their order, is decided here. Tool result truncation is the only step so far.
+ * and their order, is decided here: tool result masking first, then tool result truncation, which
+ * cuts the results that masking kept.
  */
 public final class ContextManager {
 
@@ -41,20 +44,61 @@ public final class ContextManager {
      * when none of them is set.
      *
      * @throws IllegalArgumentException if a configured value is not an integer or is out of range,
-     *     named by its configuration key
+     *     or the step of masking is set without masking; the message names the configuration key
      */
     public static ContextManagementPolicy defaultPolicy(ReadableConfiguration config) {
-        String key = ContextManagementOptions.TOOL_RESULTS_MAX_CHARS.getKey();
+        ContextManagementPolicy.Builder policy = ContextManagementPolicy.builder();
+        set(
+                config,
+                ContextManagementOptions.TOOL_RESULTS_MAX_CHARS,
+                ContextManagementPolicy.MIN_TOOL_RESULT_MAX_CHARS,
+                policy,
+                policy::toolResultMaxChars);
+        set(
+                config,
+                ContextManagementOptions.TOOL_RESULTS_KEEP_LAST_ROUNDS,
+                1,
+                policy,
+                policy::toolResultKeepLastRounds);
+        String keepLastKey = ContextManagementOptions.TOOL_RESULTS_KEEP_LAST_ROUNDS.getKey();
+        String stepKey = ContextManagementOptions.TOOL_RESULTS_MASK_STEP_ROUNDS.getKey();
+        if (config.getStr(stepKey, null) != null && config.getStr(keepLastKey, null) == null) {
+            // The policy has the same rule, in the names of its fields. Here both options are
+            // named by their keys.
+            throw new IllegalArgumentException(
+                    stepKey + " is set without " + keepLastKey + ", which switches masking on");
+        }
+        set(
+                config,
+                ContextManagementOptions.TOOL_RESULTS_MASK_STEP_ROUNDS,
+                1,
+                policy,
+                policy::toolResultMaskStepRounds);
+        return policy.build();
+    }
+
+    /**
+     * Sets the value of an option in the policy, when the option is set. The policy is built with
+     * each value, so a value it does not accept is reported by the key of its option.
+     */
+    private static void set(
+            ReadableConfiguration config,
+            ConfigOption<Integer> option,
+            int min,
+            ContextManagementPolicy.Builder policy,
+            IntConsumer setter) {
+        String key = option.getKey();
         try {
-            Integer maxChars = config.get(ContextManagementOptions.TOOL_RESULTS_MAX_CHARS);
-            return maxChars == null
-                    ? ContextManagementPolicy.disabled()
-                    : ContextManagementPolicy.builder().toolResultMaxChars(maxChars).build();
+            Integer value = config.get(option);
+            if (value != null) {
+                setter.accept(value);
+                policy.build();
+            }
         } catch (NumberFormatException e) {
             throw new IllegalArgumentException(
                     key
                             + " must be an integer between "
-                            + ContextManagementPolicy.MIN_TOOL_RESULT_MAX_CHARS
+                            + min
                             + " and "
                             + Integer.MAX_VALUE
                             + ", got '"
@@ -72,6 +116,6 @@ public final class ContextManager {
      */
     public static List<ChatMessage> apply(
             List<ChatMessage> messages, ContextManagementPolicy policy) {
-        return ToolResultTruncation.apply(messages, policy);
+        return ToolResultTruncation.apply(ToolResultMasking.apply(messages, policy), policy);
     }
 }
