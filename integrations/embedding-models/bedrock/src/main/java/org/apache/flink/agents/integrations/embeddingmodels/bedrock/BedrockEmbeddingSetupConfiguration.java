@@ -22,6 +22,7 @@ import org.apache.flink.agents.api.annotation.ApiVersions;
 import org.apache.flink.agents.api.annotation.Experimental;
 import org.apache.flink.agents.api.annotation.Stable;
 import org.apache.flink.agents.api.configuration.AllowedValues;
+import org.apache.flink.agents.api.configuration.NonBlank;
 import org.apache.flink.agents.api.configuration.ResourceOption;
 import org.apache.flink.agents.api.embedding.model.BaseEmbeddingModelSetupConfiguration;
 import org.apache.flink.agents.api.resource.ResourceName;
@@ -41,6 +42,7 @@ public final class BedrockEmbeddingSetupConfiguration extends BaseEmbeddingModel
     public static final ResourceOption<String> MODEL =
             ResourceOption.builder("model", String.class)
                     .defaultValue("amazon.titan-embed-text-v2:0")
+                    .constraint(new NonBlank())
                     .description(
                             "Bedrock model ID; requests use the Titan Text Embeddings V2 format."
                                     + " Null uses the default.")

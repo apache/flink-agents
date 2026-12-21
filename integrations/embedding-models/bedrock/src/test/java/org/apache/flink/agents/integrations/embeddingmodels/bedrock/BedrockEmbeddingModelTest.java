@@ -541,21 +541,21 @@ class BedrockEmbeddingModelTest {
 
         assertThatThrownBy(() -> new BedrockEmbeddingModelSetup(desc, NOOP))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("Embedding model setup model must not be blank.");
+                .hasMessage("model: value must not be blank");
     }
 
     @Test
-    @DisplayName("Setup rejects a non-string model rather than converting it")
-    void testSetupNonStringModelRejected() {
+    @DisplayName("Setup converts a numeric model ID to a string")
+    void testSetupConvertsModelId() {
         ResourceDescriptor desc =
                 ResourceDescriptor.Builder.newBuilder(BedrockEmbeddingModelSetup.class.getName())
                         .addInitialArgument("connection", "conn")
-                        .addInitialArgument("model", 1)
+                        .addInitialArgument("model", 123)
                         .build();
 
-        assertThatThrownBy(() -> new BedrockEmbeddingModelSetup(desc, NOOP))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("model: expected a string");
+        BedrockEmbeddingModelSetup setup = new BedrockEmbeddingModelSetup(desc, NOOP);
+        assertThat(setup.getModel()).isEqualTo("123");
+        assertThat(setup.getParameters()).containsEntry("model", "123");
     }
 
     @ParameterizedTest
@@ -652,17 +652,20 @@ class BedrockEmbeddingModelTest {
                 setup.open();
                 setup.embed("first");
                 setup.embed("second", Map.of("model", "override-model"));
+                setup.embed("third", Map.of("model", 456L));
             }
             ArgumentCaptor<InvokeModelRequest> requests =
                     ArgumentCaptor.forClass(InvokeModelRequest.class);
-            verify(client, times(4)).invokeModel(requests.capture());
+            verify(client, times(6)).invokeModel(requests.capture());
             assertThat(requests.getAllValues())
                     .extracting(InvokeModelRequest::modelId)
                     .containsExactly(
                             "amazon.titan-embed-text-v2:0",
                             "override-model",
+                            "456",
                             " custom-model ",
-                            "override-model");
+                            "override-model",
+                            "456");
         } finally {
             conn.close();
         }
@@ -682,7 +685,7 @@ class BedrockEmbeddingModelTest {
                                     Map.of("connection", "conn")),
                             TestResourceContexts.fromGetResource((a, b) -> conn));
             setup.open();
-            for (Object model : new Object[] {null, "", "   ", 42}) {
+            for (Object model : new Object[] {null, "", "   "}) {
                 Map<String, Object> params = new HashMap<>();
                 params.put("model", model);
                 assertThatThrownBy(
@@ -696,6 +699,9 @@ class BedrockEmbeddingModelTest {
                         .isInstanceOf(IllegalArgumentException.class)
                         .hasMessageContaining("model");
             }
+            assertThatThrownBy(() -> conn.embed("one", Map.of("model", 42)))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("non-empty 'model'");
             assertThatThrownBy(() -> conn.embed("one", Map.of()))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("non-empty 'model'");

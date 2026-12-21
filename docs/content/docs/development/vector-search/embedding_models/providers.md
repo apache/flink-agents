@@ -197,7 +197,8 @@ Unknown parameters are rejected when the connection is created. The connection d
 | `dimensions` | int | None | Output embedding dimensions: 256, 512, or 1024. Other values are rejected |
 | `additional_kwargs` | Map | `{}` | Initialization only. Entries for `model` and `dimensions` override the named parameters before validation. |
 
-The setup accepts only `model` and `dimensions` as request parameters. Other
+The setup accepts only `model` and `dimensions` as request parameters. It
+converts model IDs to strings before rejecting blank names. Other
 keys, including `normalize`, are rejected in setup extras and in per-call
 overrides. Pass overrides directly, for example
 `setup.embed("query", Map.of("dimensions", 512))` in Java or
