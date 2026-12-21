@@ -23,7 +23,7 @@ from enum import Enum
 from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, field_validator
-from typing_extensions import override
+from typing_extensions import Protocol, override, runtime_checkable
 
 from flink_agents.api.resource import ResourceType, SerializableResource
 from flink_agents.api.stability import internal
@@ -60,6 +60,14 @@ class ToolType(Enum):
     FUNCTION = "function"
     REMOTE_FUNCTION = "remote_function"
     MCP = "mcp"
+
+
+@internal
+@runtime_checkable
+class MCPServerNameProvider(Protocol):
+    """Identify the MCP server that advertised a tool, if known."""
+
+    mcp_server_name: str | None
 
 
 class ToolMetadata(BaseModel):

@@ -19,7 +19,9 @@
 
 import asyncio
 from collections.abc import Callable
+from concurrent.futures import CancelledError
 from copy import copy
+from types import MappingProxyType
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -48,6 +50,7 @@ from flink_agents.api.yaml.loader import build_agents
 from flink_agents.plan.actions.tool_call_action import process_tool_request
 from flink_agents.plan.agent_plan import AgentPlan
 from flink_agents.plan.configuration import AgentConfiguration
+from flink_agents.plan.exceptions import UncapturableException
 from flink_agents.plan.function import JavaFunction, PythonFunction
 from flink_agents.plan.hook import Hook as PlanHook
 from flink_agents.plan.hooks import _ToolHookContext
@@ -310,6 +313,22 @@ def test_argument_replacement_preserves_target(arguments, expected) -> None:
     metadata = ToolMetadata(name="search", description="", args_schema={})
     wrapped = HookedTool(Echo(metadata=metadata), (prepare,), (finish,))
     assert wrapped.call("old", old=True).get_text() == "ok"
+
+
+@pytest.mark.parametrize(
+    "kwargs", [{"order_id": "a"}, MappingProxyType({"order_id": "a"})]
+)
+def test_replaced_kwargs_are_mutable_and_independent(kwargs) -> None:
+    def replace(ctx: ToolHookContext) -> ToolHookContext:
+        return ctx.replace_arguments(kwargs=kwargs)
+
+    def update(ctx: ToolHookContext) -> ToolHookContext:
+        ctx.request.kwargs["order_id"] = "b"
+        return ctx
+
+    wrapped = HookedTool(QueryOrderTool(), (replace, update), ())
+    assert wrapped.call() == "b"
+    assert kwargs["order_id"] == "a"
 
 
 def test_hooks_isolate_caller_arguments_and_post_hook_snapshots() -> None:
@@ -742,6 +761,55 @@ def test_missing_rejection_reason_stops_tool_execution(monkeypatch) -> None:
     with pytest.raises(HookExecutionError) as caught:
         tool.call(order_id="x", tenant_id="t")
     assert isinstance(caught.value.__cause__, TypeError)
+
+
+def _failing_search(query: str) -> str:
+    msg = f"Lookup failed for {query}"
+    raise ValueError(msg)
+
+
+def test_post_hooks_can_observe_or_replace_function_tool_failure() -> None:
+    tool = FunctionTool(func=PythonFunction.from_callable(_failing_search))
+    with pytest.raises(ValueError, match="Lookup failed for flink"):
+        HookedTool(tool, (lambda ctx: ctx,), ()).call(query="flink")
+
+    observed = []
+
+    def audit(ctx: ToolHookContext) -> ToolHookContext:
+        observed.append(ctx.result)
+        return ctx
+
+    failed = HookedTool(tool, (), (audit,)).call(query="flink")
+    assert failed.is_error()
+    assert failed.error_message == "Lookup failed for flink"
+    assert observed == [failed]
+
+    def recover(ctx: ToolHookContext) -> ToolHookContext:
+        return ctx.set_result(ToolResponse.text("fallback"))
+
+    recovered = HookedTool(tool, (), (audit, recover)).call(query="flink")
+    assert recovered.get_text() == "fallback"
+    assert observed == [failed, failed]
+
+
+@pytest.mark.parametrize(
+    ("tool_class", "error"),
+    [
+        (FunctionTool, CancelledError()),
+        (FunctionTool, InterruptedError()),
+        (FunctionTool, UncapturableException()),
+        (Tool, ValueError("custom tool failed")),
+        (Tool, NotImplementedError("unsupported call")),
+    ],
+)
+def test_propagated_exceptions_skip_post_hooks(tool_class, error: Exception) -> None:
+    delegate = MagicMock(spec=tool_class, metadata=None, resource_context=None)
+    delegate.call.side_effect = error
+    post = MagicMock()
+    with pytest.raises(type(error)) as caught:
+        HookedTool(delegate, (), (post,)).call()
+    assert caught.value is error
+    post.assert_not_called()
 
 
 def test_post_failure_preserves_cause() -> None:

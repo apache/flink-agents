@@ -50,7 +50,9 @@ public final class HookTarget implements Serializable {
 
     @Nullable
     @JsonProperty(FIELD_PATTERN)
-    private final Pattern pattern;
+    private final String pattern;
+
+    @Nullable private transient volatile Pattern compiledPattern;
 
     @Nullable
     @JsonProperty(FIELD_MCP_SERVER)
@@ -83,7 +85,7 @@ public final class HookTarget implements Serializable {
         }
         this.resourceType = resourceType;
         this.names = names == null ? List.of() : names;
-        this.pattern = pattern == null ? null : Pattern.compile(pattern);
+        this.pattern = pattern;
         this.mcpServer = mcpServer;
     }
 
@@ -105,8 +107,7 @@ public final class HookTarget implements Serializable {
 
     /** Select tools whose full resource name matches the regular expression. */
     public static HookTarget toolsMatching(String pattern) {
-        return new HookTarget(
-                ResourceType.TOOL, null, requireNonBlank(pattern, FIELD_PATTERN), null);
+        return matchingTools(pattern, null);
     }
 
     /** Select all tools discovered from the named MCP server. */
@@ -117,11 +118,26 @@ public final class HookTarget implements Serializable {
 
     /** Select tools from the named MCP server whose full name matches the expression. */
     public static HookTarget mcpTools(String serverName, String pattern) {
-        return new HookTarget(
-                ResourceType.TOOL,
-                null,
-                requireNonBlank(pattern, FIELD_PATTERN),
-                requireNonBlank(serverName, FIELD_MCP_SERVER));
+        return matchingTools(pattern, requireNonBlank(serverName, FIELD_MCP_SERVER));
+    }
+
+    private static HookTarget matchingTools(String pattern, @Nullable String mcpServer) {
+        HookTarget target =
+                new HookTarget(
+                        ResourceType.TOOL,
+                        null,
+                        requireNonBlank(pattern, FIELD_PATTERN),
+                        mcpServer);
+        // Validate local declarations. Plans may carry another language's regex.
+        target.compiledPattern();
+        return target;
+    }
+
+    private Pattern compiledPattern() {
+        if (compiledPattern == null) {
+            compiledPattern = Pattern.compile(pattern);
+        }
+        return compiledPattern;
     }
 
     @Internal
@@ -139,7 +155,7 @@ public final class HookTarget implements Serializable {
     public boolean matches(String name, @Nullable String mcpServerName) {
         return (mcpServer == null || mcpServer.equals(mcpServerName))
                 && (names.isEmpty() || names.contains(name))
-                && (pattern == null || pattern.matcher(name).matches());
+                && (pattern == null || compiledPattern().matcher(name).matches());
     }
 
     @Override

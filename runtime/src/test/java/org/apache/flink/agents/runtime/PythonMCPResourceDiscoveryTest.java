@@ -164,7 +164,6 @@ class PythonMCPResourceDiscoveryTest {
 
         assertThat(cache.getResource("server", MCP_SERVER)).isSameAs(server);
         assertThat(cache.getResource("tool", TOOL)).isSameAs(tool);
-        assertThat(cache.mcpServerForTool("tool")).isEqualTo("server");
         assertThat(cache.getResource("prompt", PROMPT)).isSameAs(prompt);
 
         cache.close();

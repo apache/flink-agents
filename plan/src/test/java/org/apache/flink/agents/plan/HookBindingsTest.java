@@ -36,6 +36,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.regex.PatternSyntaxException;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -79,12 +80,31 @@ public class HookBindingsTest {
                 "{\"resource_type\":\"tool\",\"pattern\":\" \"}",
                 "{\"resource_type\":\"tool\",\"names\":[]}",
                 "{\"resource_type\":\"tool\",\"names\":[\"a\"],\"pattern\":\"a.*\"}",
-                "{\"resource_type\":\"tool\",\"names\":[\"a\"],\"mcp_server\":\"git\"}",
-                "{\"resource_type\":\"tool\",\"pattern\":\"[\"}"
+                "{\"resource_type\":\"tool\",\"names\":[\"a\"],\"mcp_server\":\"git\"}"
             })
     void rejectsInvalidPlanTargets(String json) {
         assertThatThrownBy(() -> MAPPER.readValue(json, HookTarget.class))
                 .hasRootCauseInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void validatesPatternsAtDeclaration() {
+        assertThatThrownBy(() -> HookTarget.toolsMatching("["))
+                .isInstanceOf(PatternSyntaxException.class);
+        assertThatThrownBy(() -> HookTarget.mcpTools("git", "["))
+                .isInstanceOf(PatternSyntaxException.class);
+    }
+
+    @Test
+    void preservesPythonPatternUntilMatching() throws Exception {
+        String json =
+                "{\"resource_type\":\"tool\",\"pattern\":\"(?P<name>search)\",\"mcp_server\":\"git\"}";
+        HookTarget target = MAPPER.readValue(json, HookTarget.class);
+        assertThat(MAPPER.readTree(MAPPER.writeValueAsBytes(target)))
+                .isEqualTo(MAPPER.readTree(json));
+        assertThat(target.matches("search", "other")).isFalse();
+        assertThatThrownBy(() -> target.matches("search", "git"))
+                .isInstanceOf(PatternSyntaxException.class);
     }
 
     @Test

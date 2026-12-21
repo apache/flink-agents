@@ -19,11 +19,12 @@
 
 import re
 from abc import ABC, abstractmethod
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping, MutableMapping, Sequence
 from dataclasses import dataclass
+from functools import cached_property
 from typing import Annotated, Any, Callable, TypeVar
 
-from pydantic import BaseModel, Field, PrivateAttr, field_validator
+from pydantic import BaseModel, Field, field_validator
 
 from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.function import (
@@ -65,7 +66,7 @@ class ToolCallRequest:
 
     tool_name: str | None
     args: tuple[Any, ...]
-    kwargs: Mapping[str, Any]
+    kwargs: MutableMapping[str, Any]
 
 
 @experimental(since=V1_0_0)
@@ -94,6 +95,7 @@ class ToolHookContext(HookContext, ABC):
     ) -> "ToolHookContext":
         """Replace all arguments before execution, preserving the target tool.
 
+        Keyword arguments are shallow-copied into a mutable dictionary.
         Omitted positional or keyword arguments become empty.
         """
 
@@ -150,7 +152,6 @@ class HookTarget(BaseModel, frozen=True, extra="forbid"):
     )
     pattern: _Name | None = Field(default=None, exclude_if=lambda v: v is None)
     mcp_server: _Name | None = Field(default=None, exclude_if=lambda v: v is None)
-    _compiled_pattern: re.Pattern[str] | None = PrivateAttr(default=None)
 
     @classmethod
     def tools(cls, names: list[str] | None = None) -> "HookTarget":
@@ -163,7 +164,7 @@ class HookTarget(BaseModel, frozen=True, extra="forbid"):
         if pattern is None:
             msg = "Expected a tool name pattern"
             raise ValueError(msg)
-        return cls(resource_type=ResourceType.TOOL, pattern=pattern)
+        return cls._matching_tools(pattern, None)
 
     @classmethod
     def mcp_tools(cls, server_name: str, pattern: str | None = None) -> "HookTarget":
@@ -171,13 +172,22 @@ class HookTarget(BaseModel, frozen=True, extra="forbid"):
         if server_name is None:
             msg = "Expected an MCP server name"
             raise ValueError(msg)
-        return cls(
+        if pattern is None:
+            return cls(resource_type=ResourceType.TOOL, mcp_server=server_name)
+        return cls._matching_tools(pattern, server_name)
+
+    @classmethod
+    def _matching_tools(cls, pattern: str, server_name: str | None) -> "HookTarget":
+        target = cls(
             resource_type=ResourceType.TOOL, mcp_server=server_name, pattern=pattern
         )
+        # Validate local declarations. Plans may carry another language's regex.
+        _ = target._compiled_pattern
+        return target
 
     @internal
     def model_post_init(self, context: Any) -> None:
-        """Validate the selection and compile the pattern once on creation."""
+        """Validate the structure of the selection."""
         if self.resource_type != ResourceType.TOOL:
             msg = "Expected hook target resource_type 'tool'"
             raise ValueError(msg)
@@ -186,12 +196,16 @@ class HookTarget(BaseModel, frozen=True, extra="forbid"):
         ):
             msg = "Tool names cannot be combined with pattern or mcp_server"
             raise ValueError(msg)
-        if self.pattern is not None:
-            try:
-                self._compiled_pattern = re.compile(self.pattern)
-            except re.error as e:
-                msg = f"Invalid tool name pattern '{self.pattern}': {e}"
-                raise ValueError(msg) from e
+
+    @cached_property
+    def _compiled_pattern(self) -> re.Pattern[str] | None:
+        if self.pattern is None:
+            return None
+        try:
+            return re.compile(self.pattern)
+        except re.error as e:
+            msg = f"Invalid tool name pattern '{self.pattern}': {e}"
+            raise ValueError(msg) from e
 
     def _matches(self, name: str, mcp_server_name: str | None) -> bool:
         return (

@@ -83,7 +83,7 @@ def discover_mcp_resources(cache: "ResourceCache") -> None:
                 cache._local_mcp_server_for_tool(tool.name),
             )
             tool.mcp_server_name = server_name
-            cache._put_mcp_tool(tool.name, tool, server_name)
+            cache.put(tool.name, ResourceType.TOOL, tool)
 
 
 def _check_name_free(

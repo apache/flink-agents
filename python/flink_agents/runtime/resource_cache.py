@@ -20,6 +20,7 @@ from typing import Any, Dict
 from flink_agents.api.hooks import HookBinding
 from flink_agents.api.resource import Resource, ResourceType
 from flink_agents.api.subagent import SubagentSetup
+from flink_agents.api.tools.tool import MCPServerNameProvider
 from flink_agents.plan.configuration import AgentConfiguration
 from flink_agents.plan.function import JavaFunction
 from flink_agents.plan.hook import Hook
@@ -73,7 +74,6 @@ class ResourceCache:
             else AgentConfiguration()
         )
         self._parent = parent
-        self._mcp_tool_owners: dict[str, str] = {}
         self._cache: Dict[ResourceType, Dict[str, Resource]] = {}
         self._subagent_executors: dict[int, SubagentExecutor] = {}
         self._j_resource_adapter: Any = None
@@ -147,15 +147,11 @@ class ResourceCache:
         self._initialize_hook(resource)
         self._cache.setdefault(type, {})[name] = resource
         if type == ResourceType.TOOL:
-            self._mcp_tool_owners.pop(name, None)
             self._tool_hook_resolver.invalidate(name)
 
-    def _put_mcp_tool(self, name: str, tool: Resource, server_name: str) -> None:
-        self.put(name, ResourceType.TOOL, tool)
-        self._mcp_tool_owners[name] = server_name
-
     def _local_mcp_server_for_tool(self, name: str) -> str | None:
-        return self._mcp_tool_owners.get(name)
+        tool = self._cache.get(ResourceType.TOOL, {}).get(name)
+        return tool.mcp_server_name if isinstance(tool, MCPServerNameProvider) else None
 
     def _mcp_server_for_tool(self, name: str) -> str | None:
         if self._parent is not None and not self._has_local_resource(
@@ -278,7 +274,6 @@ class ResourceCache:
                 first_failure = first_or_logged(
                     failure_of(resource.close), first_failure, "resource"
                 )
-        self._mcp_tool_owners.clear()
         self._tool_hook_resolver.clear()
         self._cache.clear()
         self._subagent_executors.clear()

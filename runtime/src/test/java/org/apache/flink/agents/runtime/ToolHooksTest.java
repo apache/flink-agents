@@ -42,6 +42,7 @@ import org.apache.flink.agents.api.tools.ToolType;
 import org.apache.flink.agents.api.yaml.YamlLoader;
 import org.apache.flink.agents.plan.AgentPlan;
 import org.apache.flink.agents.plan.JavaFunction;
+import org.apache.flink.agents.plan.resource.python.PythonMCPTool;
 import org.apache.flink.agents.plan.resource.python.PythonResourceAdapter;
 import org.apache.flink.agents.plan.subagent.SubagentConstants;
 import org.apache.flink.agents.plan.tools.AsyncTool;
@@ -125,6 +126,14 @@ public class ToolHooksTest {
                 Map.of());
     }
 
+    private static Tool mcpTool(String serverName) {
+        PythonMCPTool tool = mock(PythonMCPTool.class);
+        when(tool.getMcpServerName()).thenReturn(serverName);
+        when(tool.getMetadata()).thenReturn(new ToolMetadata("search", "Search", "{}"));
+        when(tool.call(any())).thenReturn(ToolResponse.text("q"));
+        return tool;
+    }
+
     private static ToolParameters args(String query) {
         return new ToolParameters(Map.of("query", query));
     }
@@ -197,7 +206,7 @@ public class ToolHooksTest {
                                 List.of("named"));
         try (ResourceCache cache = open(agent, null)) {
             cache.put("remote", ResourceType.MCP_SERVER, mock(Resource.class));
-            cache.putMcpTool("lookup", searchTool(), "remote");
+            cache.put("lookup", ResourceType.TOOL, mcpTool("remote"));
             cache.validateToolHookBindings();
             Tool original = (Tool) cache.getResource("lookup", ResourceType.TOOL);
             assertThat(original.call(args("q")).getText()).isEqualTo("q:tag:named");
@@ -220,9 +229,9 @@ public class ToolHooksTest {
                 ResourceCache cache = open(child, parent)) {
             assertThatThrownBy(cache::validateToolHookBindings).hasMessageContaining("remote");
             parent.put("remote", ResourceType.MCP_SERVER, mock(Resource.class));
-            parent.putMcpTool("lookup", searchTool(), "remote");
-            parent.putMcpTool("look_up", searchTool(), "another");
-            parent.putMcpTool("search", searchTool(), "remote");
+            parent.put("lookup", ResourceType.TOOL, mcpTool("remote"));
+            parent.put("look_up", ResourceType.TOOL, mcpTool("another"));
+            parent.put("search", ResourceType.TOOL, mcpTool("remote"));
             cache.validateToolHookBindings();
             try (ResourceCache sibling = open(child, parent)) {
                 sibling.put("remote", ResourceType.MCP_SERVER, mock(Resource.class));

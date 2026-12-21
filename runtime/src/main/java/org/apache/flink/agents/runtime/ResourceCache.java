@@ -23,6 +23,7 @@ import org.apache.flink.agents.api.hooks.HookBinding;
 import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.subagent.SubagentSetup;
+import org.apache.flink.agents.api.tools.MCPServerNameProvider;
 import org.apache.flink.agents.plan.AgentConfiguration;
 import org.apache.flink.agents.plan.hooks.Hook;
 import org.apache.flink.agents.plan.resource.python.PythonResourceAdapter;
@@ -70,7 +71,6 @@ public class ResourceCache implements AutoCloseable {
     private volatile PythonActionExecutor pythonActionExecutor;
     private final ResourceContextImpl resourceContext;
     private final ResourceCache parent;
-    private final Map<String, String> mcpToolOwners = new ConcurrentHashMap<>();
     private final ToolHookResolver toolHookResolver;
     private final ClassLoader userClassLoader;
 
@@ -421,19 +421,16 @@ public class ResourceCache implements AutoCloseable {
         initializeHook(resource);
         cache.computeIfAbsent(type, k -> new ConcurrentHashMap<>()).put(name, resource);
         if (type == ResourceType.TOOL) {
-            mcpToolOwners.remove(name);
             toolHookResolver.invalidate(name);
         }
     }
 
-    void putMcpTool(String name, Resource tool, String serverName) {
-        put(name, ResourceType.TOOL, tool);
-        mcpToolOwners.put(name, serverName);
-    }
-
     @Nullable
     String localMcpServerForTool(String name) {
-        return mcpToolOwners.get(name);
+        Resource tool = cache.getOrDefault(ResourceType.TOOL, Map.of()).get(name);
+        return tool instanceof MCPServerNameProvider
+                ? ((MCPServerNameProvider) tool).getMcpServerName()
+                : null;
     }
 
     @Nullable
@@ -530,7 +527,6 @@ public class ResourceCache implements AutoCloseable {
                 }
             }
         }
-        mcpToolOwners.clear();
         toolHookResolver.clear();
         cache.clear();
         subagentExecutors.clear();

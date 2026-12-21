@@ -117,7 +117,7 @@ public class JavaMCPResourceDiscovery {
                 }
                 checkNameFree(
                         cache, TOOL, toolName, serverName, cache.localMcpServerForTool(toolName));
-                cache.putMcpTool(toolName, tool, serverName);
+                cache.put(toolName, TOOL, tool);
             }
 
             Method supportsPromptsMethod = mcpServer.getClass().getMethod("supportsPrompts");

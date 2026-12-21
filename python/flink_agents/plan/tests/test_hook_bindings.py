@@ -213,7 +213,7 @@ def test_local_registration_order_and_child_scope() -> None:
         {"resource_type": "tool", "mcp_server": True},
         {"resource_type": "tool", "names": ["a"], "pattern": "a.*"},
         {"resource_type": "tool", "names": ["a"], "mcp_server": "git"},
-        {"resource_type": "tool", "pattern": "["},
+        {"resource_type": "tool", "pattern": " "},
     ],
 )
 def test_invalid_plan_target(target: dict) -> None:
@@ -232,6 +232,17 @@ def test_plan_binding_rejects_non_string_fields(point, hooks) -> None:
 def test_invalid_target_pattern_fails_at_declaration() -> None:
     with pytest.raises(ValueError, match="Invalid tool name pattern"):
         HookTarget.tools_matching("[")
+    with pytest.raises(ValueError, match="Invalid tool name pattern"):
+        HookTarget.mcp_tools("git", "[")
+
+
+def test_preserves_java_pattern_until_matching() -> None:
+    data = {"resource_type": "tool", "pattern": "(?<name>search)", "mcp_server": "git"}
+    target = HookTarget.model_validate(data)
+    assert target.model_dump(mode="json") == data
+    assert not target._matches("search", "other")
+    with pytest.raises(ValueError, match="Invalid tool name pattern"):
+        target._matches("search", "git")
 
 
 @pytest.mark.parametrize("names", ["audit", "", {"audit"}, set(), False, [3], [" "]])

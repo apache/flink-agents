@@ -73,6 +73,8 @@ class SearchAgent(Agent):
     @hook
     @staticmethod
     def format_result(ctx: ToolHookContext) -> ToolHookContext:
+        if ctx.result.is_error():
+            return ctx
         return ctx.set_result(ToolResponse.text(f"Result: {ctx.result.get_text()}"))
 
     @tool(pre_hooks=["prepare"], post_hooks=["format_result"])
@@ -115,6 +117,9 @@ public class SearchAgent extends Agent {
 
     @Hook
     public static ToolHookContext formatResult(ToolHookContext ctx) {
+        if (ctx.getResult().isError()) {
+            return ctx;
+        }
         return ctx.setResult(ToolResponse.text("Result: " + ctx.getResult().getText()));
     }
 
@@ -249,6 +254,8 @@ agent.addHooks(
 - In Python, calling `tool.call()` directly returns a `ToolResponse` if a
   pre-hook supplies the result or any post-hook runs. Otherwise, it returns
   the tool's original value.
+- Python function tools with post-hooks convert ordinary exceptions to
+  `ToolResponse.error()` before running the hooks.
 - During recovery, hooks are skipped when the saved result of the entire
   tool call is reused. Otherwise, hooks may run again. See
   [Consistency]({{< ref "docs/operations/consistency#recovery-guarantees-and-user-responsibilities" >}})

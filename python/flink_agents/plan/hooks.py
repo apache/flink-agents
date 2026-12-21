@@ -70,7 +70,7 @@ class _ToolHookContext(ToolHookContext):
             msg = "Can only replace arguments before calling the tool"
             raise ValueError(msg)
         self._request = ToolCallRequest(
-            self.request.tool_name, args, {} if kwargs is None else kwargs
+            self.request.tool_name, args, {} if kwargs is None else dict(kwargs)
         )
         return self
 

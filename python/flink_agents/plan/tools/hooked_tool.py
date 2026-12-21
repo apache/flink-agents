@@ -31,9 +31,11 @@ from flink_agents.api.hooks import (
 )
 from flink_agents.api.metric_group import MetricGroup
 from flink_agents.api.tools.tool import Tool, ToolType
+from flink_agents.api.tools.tool_response import ToolResponse
 from flink_agents.plan.actions.tool_result_utils import to_tool_response
 from flink_agents.plan.exceptions import raise_if_framework_fault_or_cancellation
 from flink_agents.plan.hooks import _ToolHookContext, _validate_hook_output
+from flink_agents.plan.tools.function_tool import FunctionTool
 
 _JSON_ARGUMENTS = TypeAdapter(
     dict[str, JsonValue],
@@ -146,7 +148,13 @@ class HookedTool(Tool):
         snapshot = self._validate_and_snapshot(context.request)
         result = context.result
         if result is None:
-            result = self._delegate.call(
-                *context.request.args, **context.request.kwargs
-            )
+            try:
+                result = self._delegate.call(
+                    *context.request.args, **context.request.kwargs
+                )
+            except Exception as error:
+                if not self._post or not isinstance(self._delegate, FunctionTool):
+                    raise
+                raise_if_framework_fault_or_cancellation(error)
+                result = ToolResponse.error(str(error) or type(error).__name__)
         return self._after(snapshot, result)

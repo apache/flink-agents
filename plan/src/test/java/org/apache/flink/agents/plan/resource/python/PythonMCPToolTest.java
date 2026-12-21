@@ -57,6 +57,7 @@ class PythonMCPToolTest {
 
         ToolResponse response = tool.call(new ToolParameters(Map.of("query", "flink")));
 
+        assertThat(tool.getMcpServerName()).isEqualTo("search-server");
         assertThat(response.isError()).isTrue();
         assertThat(response.getError()).isEqualTo("retry with a narrower query");
         assertThat(response.getExecutionTimeMs()).isEqualTo(7L);
