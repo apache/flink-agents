@@ -29,7 +29,7 @@ import org.apache.flink.agents.plan.AgentPlan;
 import org.apache.flink.agents.runtime.memory.MemoryObjectImpl;
 import org.apache.flink.agents.runtime.timer.TimerOperation;
 import org.apache.flink.agents.runtime.timer.TimerOperationSerializer;
-import org.apache.flink.agents.runtime.trace.AgentRunTrace;
+import org.apache.flink.agents.runtime.tracelog.AgentRunTrace;
 import org.apache.flink.annotation.VisibleForTesting;
 import org.apache.flink.api.common.state.ListState;
 import org.apache.flink.api.common.state.ListStateDescriptor;

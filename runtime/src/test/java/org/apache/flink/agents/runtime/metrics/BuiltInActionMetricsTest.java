@@ -74,6 +74,7 @@ class BuiltInActionMetricsTest {
                                 .getStatistics()
                                 .getMax())
                 .isEqualTo(35L);
+        assertThat(metricGroup.getCounter("numOfActionsExecuted").getCount()).isEqualTo(1L);
         assertThat(gauge(BuiltInActionMetrics.NUM_ACTIVE_ACTION_EXECUTIONS)).isZero();
     }
 
@@ -103,7 +104,7 @@ class BuiltInActionMetricsTest {
 
     @Test
     void restoredActionIsPendingUntilTheNewAttemptStarts() {
-        TraceContext action = actionExecution().restartAction(true);
+        TraceContext action = actionExecution().restartAction(true, "attempt-2");
 
         metrics.restoreActionTask();
         assertThat(gauge(BuiltInActionMetrics.NUM_PENDING_ACTION_TASKS)).isEqualTo(1L);
@@ -122,11 +123,12 @@ class BuiltInActionMetricsTest {
                                 .getHistogram(BuiltInActionMetrics.ACTION_EXECUTION_LATENCY_MS)
                                 .getCount())
                 .isZero();
+        assertThat(metricGroup.getCounter("numOfActionsExecuted").getCount()).isEqualTo(1L);
     }
 
     @Test
     void reusingARestoredActionDoesNotChangeTheActiveCountOrLatency() {
-        TraceContext action = actionExecution().restartAction(true);
+        TraceContext action = actionExecution().restartAction(true, "attempt-2");
 
         metrics.executionRecordObserved(
                 TraceRecords.started(actionExecution(), "2026-01-01T00:00:00Z"));
@@ -142,6 +144,7 @@ class BuiltInActionMetricsTest {
                                 .getHistogram(BuiltInActionMetrics.ACTION_EXECUTION_LATENCY_MS)
                                 .getCount())
                 .isZero();
+        assertThat(metricGroup.getCounter("numOfActionsExecuted").getCount()).isEqualTo(1L);
     }
 
     private long gauge(String name) {

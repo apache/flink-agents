@@ -204,6 +204,8 @@ class ActionExecutionOperatorInFlightCheckpointTest {
                 TraceContext previous = originalStarts.get(context.getEntityName());
                 assertThat(context.getInputRunId()).isEqualTo(previous.getInputRunId());
                 assertThat(context.getExecutionId()).isNotEqualTo(previous.getExecutionId());
+                assertThat(context.getParentExecutionId())
+                        .isEqualTo(replayedRuns.get(0).getContext().getExecutionId());
                 if (finishLaterTasks || !CheckpointAgent.QUEUED.equals(context.getEntityName())) {
                     assertThat(context.getEntityMetadata())
                             .containsEntry("recovered", true)

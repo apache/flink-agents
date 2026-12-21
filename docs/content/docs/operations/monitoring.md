@@ -395,7 +395,7 @@ Every record has the top-level integer `schemaVersion`, currently `1`. Incompati
 | `level` | The resolved `STANDARD` or `VERBOSE` level. |
 | `inputRunId`, `businessKey`, `agentName` | Available run identity and agent context. |
 | `entityType`, `entityName` | The observed entity's type and name. For an Event, its routing type is the entity name. |
-| `executionId`, `parentExecutionId` | Identity of an Agent Run attempt, Action execution, or component call, and its containing execution when available. Absent for Events; Agent Runs and top-level Actions have no parent. |
+| `executionId`, `parentExecutionId` | Identity of an Agent Run attempt, Action execution, or component call, and its containing execution when available. Absent for Events; Agent Runs have no parent, and Actions reference their Agent Run attempt. |
 | `durationMs` | Elapsed time in milliseconds on terminal (`success` or `failed`) execution records when the start was observed. |
 | `entityMetadata` | Identity, relationship, and execution metadata, such as Event ID, producer, upstream Event, triggering Event, configured model, or token usage. |
 | `status`, `problemCategory` | Progress or outcome, and optional failure classification. These fields are absent for Events. |

@@ -58,6 +58,14 @@ class AgentTraceSpansTest {
     }
 
     private static List<TraceRecord> sampleRun() {
+        return sampleRun(null);
+    }
+
+    private static List<TraceRecord> sampleRun(String attemptExecutionId) {
+        String actionParent =
+                attemptExecutionId == null
+                        ? ""
+                        : "\"parentExecutionId\":\"" + attemptExecutionId + "\",";
         return List.of(
                 record(
                         "{\"schemaVersion\":1,\"attributes\":{},\"timestamp\":\"2026-01-15T10:30:00Z\",\"inputRunId\":\""
@@ -65,7 +73,9 @@ class AgentTraceSpansTest {
                                 + "\",\"businessKey\":\"order-1001\",\"agentName\":\"ReActAgent\","
                                 + "\"executionId\":\""
                                 + ACTION
-                                + "\",\"entityType\":\"action\","
+                                + "\","
+                                + actionParent
+                                + "\"entityType\":\"action\","
                                 + "\"entityName\":\"review\","
                                 + "\"status\":\"started\"}"),
                 record(
@@ -118,7 +128,9 @@ class AgentTraceSpansTest {
                                 + RUN
                                 + "\",\"executionId\":\""
                                 + ACTION
-                                + "\",\"entityType\":\"action\","
+                                + "\","
+                                + actionParent
+                                + "\"entityType\":\"action\","
                                 + "\"entityName\":\"review\","
                                 + "\"status\":\"success\"}"));
     }
@@ -175,7 +187,7 @@ class AgentTraceSpansTest {
 
     @Test
     void explicitAttemptOwnsTheRootSpanAndDefinesItsBoundariesAndOutcome() {
-        List<TraceRecord> records = new ArrayList<>(sampleRun());
+        List<TraceRecord> records = new ArrayList<>(sampleRun("attempt"));
         records.add(runRecord("attempt", "failed", "2026-01-15T10:31:00Z"));
         records.add(runRecord("attempt", "started", "2026-01-15T10:29:00Z"));
         AgentTraceSpans assembler = new AgentTraceSpans("test-service");
@@ -196,20 +208,34 @@ class AgentTraceSpansTest {
     }
 
     @Test
-    void replayedAttemptsAreSeparateRootsOfOneTraceEvenWithAnIncompleteFirstAttempt() {
-        List<TraceRecord> records = new ArrayList<>(sampleRun());
-        records.add(runRecord("second", "success", "2026-01-15T10:30:07Z"));
+    void replayedAttemptsOwnTheirActionsEvenWithoutStartAndNeverClaimOrphanAttemptWork() {
+        List<TraceRecord> records = new ArrayList<>(sampleRun("second"));
         records.add(runRecord("first", "started", "2026-01-15T10:28:00Z"));
-        records.add(runRecord("second", "started", "2026-01-15T10:29:00Z"));
-        List<SpanData> spans = new AgentTraceSpans("test-service").assemble(records);
-        assertThat(spans).hasSize(5);
+        // Attempt "second" lost its start record; its terminal timestamp is after "action review".
+        records.add(runRecord("second", "success", "2026-01-15T10:30:07Z"));
+        records.add(
+                record(
+                        "{\"schemaVersion\":1,\"attributes\":{},\"timestamp\":\"2026-01-15T10:27:00Z\","
+                                + "\"inputRunId\":\""
+                                + RUN
+                                + "\",\"executionId\":\"act-orphan\","
+                                + "\"parentExecutionId\":\"unrecorded-attempt\","
+                                + "\"entityType\":\"action\",\"entityName\":\"orphan\","
+                                + "\"status\":\"started\"}"));
+        List<ConverterDiagnostic> diagnostics = new ArrayList<>();
+        List<SpanData> spans = new AgentTraceSpans("test-service").assemble(records, diagnostics);
         assertThat(spans).extracting(SpanData::getTraceId).containsOnly(OTelIds.traceId(RUN));
         assertThat(spans)
                 .filteredOn(span -> !span.getParentSpanContext().isValid())
                 .extracting(span -> span.getStatus().getStatusCode())
-                .containsExactlyInAnyOrder(StatusCode.UNSET, StatusCode.OK);
+                .containsExactlyInAnyOrder(StatusCode.UNSET, StatusCode.UNSET, StatusCode.OK);
         assertThat(spanNamed(spans, "action review").getParentSpanId())
                 .isEqualTo(OTelIds.spanId("second"));
+        assertThat(spanNamed(spans, "action orphan").getParentSpanId())
+                .isEqualTo(OTelIds.runRootSpanId(RUN));
+        assertThat(diagnostics)
+                .extracting(ConverterDiagnostic::getCode)
+                .contains(ConverterDiagnostic.MISSING_START, ConverterDiagnostic.MISSING_PARENT);
     }
 
     @Test

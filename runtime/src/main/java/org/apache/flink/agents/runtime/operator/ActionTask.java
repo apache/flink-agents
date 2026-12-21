@@ -176,9 +176,9 @@ public abstract class ActionTask implements Serializable {
         this.executionStartedNotified = source.executionStartedNotified;
     }
 
-    /** A restored task re-enters the Action body. A local continuation keeps its attempt. */
-    void restartExecution() {
-        traceContext = traceContext.restartAction(executionStartedNotified);
+    /** A restored task re-enters the Action body under the restored run attempt. */
+    void restartExecution(@Nullable String parentExecutionId) {
+        traceContext = traceContext.restartAction(executionStartedNotified, parentExecutionId);
         executionStartedNotified = false;
     }
 

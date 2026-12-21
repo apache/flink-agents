@@ -370,10 +370,16 @@ def test_trace_tree_reads_runtime_event_lineage(tmp_path: Path) -> None:
         and record["entityName"] == "process_input"
         and record["status"] == "started"
     }
+    run_starts = {
+        record["inputRunId"]: record
+        for record in records
+        if record["entityType"] == "agent_run" and record["status"] == "started"
+    }
 
     assert input_events
     assert len(output_events) == len(input_events)
     assert len(actions) == len(input_events)
+    assert len(run_starts) == len(input_events)
 
     reader_result = subprocess.run(
         [
@@ -410,7 +416,10 @@ def test_trace_tree_reads_runtime_event_lineage(tmp_path: Path) -> None:
         )
         assert output_event["inputRunId"] == input_event["inputRunId"]
         assert action_record["inputRunId"] == input_event["inputRunId"]
-        assert "parentExecutionId" not in action_record
+        assert (
+            action_record["parentExecutionId"]
+            == run_starts[action_record["inputRunId"]]["executionId"]
+        )
 
         upstream_node = trace_forest["nodes"][metadata["upstreamEventId"]]
         process_action = next(

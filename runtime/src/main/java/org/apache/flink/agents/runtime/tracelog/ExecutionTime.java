@@ -16,7 +16,7 @@
  * limitations under the License.
  */
 
-package org.apache.flink.agents.runtime.trace;
+package org.apache.flink.agents.runtime.tracelog;
 
 import org.apache.flink.annotation.Internal;
 

@@ -37,8 +37,7 @@ class BuiltInMetricsTest {
         FlinkAgentsMetricGroupImpl metricGroup =
                 new FlinkAgentsMetricGroupImpl(
                         UnregisteredMetricGroups.createUnregisteredOperatorMetricGroup());
-        BuiltInMetrics metrics =
-                new BuiltInMetrics(metricGroup, new AgentPlan(Map.of()), ignored -> true);
+        BuiltInMetrics metrics = new BuiltInMetrics(metricGroup, new AgentPlan(Map.of()));
         TraceContext event =
                 TraceContext.forEvent(
                         TraceContext.forAgentRun("run-1", "key", "agent", "attempt-1", Map.of()),
@@ -46,14 +45,16 @@ class BuiltInMetricsTest {
                         "event-id",
                         null,
                         null);
-
-        metrics.markExecutionRecord(
-                "action",
+        TraceRecord eventRecord =
                 TraceRecord.create(
                         event,
                         null,
                         null,
-                        Map.of("status", TraceRecord.Statuses.SUCCESS, "entityType", "tool")));
+                        Map.of("status", TraceRecord.Statuses.SUCCESS, "entityType", "tool"));
+
+        metrics.markExecutionRecord(eventRecord);
+        metrics.createComponentMetricListener("action", ignored -> true)
+                .onExecutionReported(eventRecord);
 
         assertThat(
                         metricGroup
@@ -69,20 +70,18 @@ class BuiltInMetricsTest {
         MetricGroup parentMetricGroup =
                 UnregisteredMetricGroups.createUnregisteredOperatorMetricGroup();
         FlinkAgentsMetricGroupImpl metricGroup = new FlinkAgentsMetricGroupImpl(parentMetricGroup);
-        BuiltInMetrics metrics =
-                new BuiltInMetrics(metricGroup, new AgentPlan(Map.of()), ignored -> false);
+        BuiltInMetrics metrics = new BuiltInMetrics(metricGroup, new AgentPlan(Map.of()));
         TraceContext restoredAction =
                 TraceContext.forAction(
                                 TraceContext.forAgentRun(
                                         "run-1", "key", "agent", "attempt-1", Map.of()),
                                 "restored_action",
                                 "trigger-event")
-                        .restartAction(true);
+                        .restartAction(true, "attempt-2");
 
         metrics.restoreActionTask(restoredAction);
         metrics.markActionTaskDequeued(restoredAction, false);
-        metrics.markExecutionRecord("restored_action", TraceRecords.reused(restoredAction));
-        metrics.markActionExecuted("restored_action");
+        metrics.markExecutionRecord(TraceRecords.reused(restoredAction));
 
         FlinkAgentsMetricGroupImpl actionMetricGroup =
                 metricGroup.getSubGroup("action", "restored_action");
@@ -97,5 +96,6 @@ class BuiltInMetricsTest {
                                 .getValue())
                 .isEqualTo(0L);
         assertThat(actionMetricGroup.getCounter("numOfActionsExecuted").getCount()).isEqualTo(1L);
+        assertThat(metricGroup.getCounter("numOfActionsExecuted").getCount()).isEqualTo(1L);
     }
 }

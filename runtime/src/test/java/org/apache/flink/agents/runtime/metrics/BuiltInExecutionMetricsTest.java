@@ -26,6 +26,7 @@ import org.apache.flink.agents.api.trace.TraceRecord;
 import org.apache.flink.agents.plan.AgentPlan;
 import org.apache.flink.agents.runtime.context.RunnerContextImpl;
 import org.apache.flink.agents.runtime.context.RunnerContextImpl.ExecutionReportingContext;
+import org.apache.flink.agents.runtime.lifecycle.ComponentExecutionListener;
 import org.apache.flink.api.common.serialization.SerializerConfigImpl;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.metrics.MetricGroup;
@@ -48,7 +49,7 @@ class BuiltInExecutionMetricsTest {
     private static final String ACTION_NAME = "chat_model_action";
 
     private FlinkAgentsMetricGroupImpl metricGroup;
-    private BuiltInExecutionMetrics metrics;
+    private ComponentExecutionListener listener;
 
     @BeforeEach
     void setUp() {
@@ -56,7 +57,9 @@ class BuiltInExecutionMetricsTest {
                 UnregisteredMetricGroups.createUnregisteredOperatorMetricGroup();
         metricGroup = new FlinkAgentsMetricGroupImpl(parentMetricGroup);
         Set<String> registeredTools = Set.of("search", "fetch", "load_skill");
-        metrics = new BuiltInExecutionMetrics(metricGroup, registeredTools::contains);
+        listener =
+                new BuiltInExecutionMetrics(metricGroup)
+                        .createListener(ACTION_NAME, registeredTools::contains);
     }
 
     @Test
@@ -83,9 +86,7 @@ class BuiltInExecutionMetricsTest {
                 "key",
                 "obs",
                 false,
-                new ExecutionReportingContext(
-                        action,
-                        List.of(record -> metrics.executionRecordObserved(ACTION_NAME, record))));
+                new ExecutionReportingContext(action, List.of(listener)));
 
         runner.reportExecutionStartedAt(
                 "call-a", "llm", "primary_model", Map.of(), Instant.EPOCH.toString());
@@ -398,8 +399,7 @@ class BuiltInExecutionMetricsTest {
     void invalidRecordTimestampStillCountsOutcomeWithoutLatency() {
         TraceContext tool = execution(ExecutionReporter.EntityTypes.TOOL, "search", Map.of());
 
-        metrics.executionRecordObserved(
-                ACTION_NAME,
+        listener.onExecutionReported(
                 new TraceRecord(
                         tool, "invalid", TraceRecord.Statuses.FAILED, null, null, Map.of()));
 
@@ -417,8 +417,7 @@ class BuiltInExecutionMetricsTest {
     }
 
     private void observe(String status, TraceContext traceContext, Double durationMs) {
-        metrics.executionRecordObserved(
-                ACTION_NAME,
+        listener.onExecutionReported(
                 new TraceRecord(
                         traceContext,
                         Instant.EPOCH.toString(),

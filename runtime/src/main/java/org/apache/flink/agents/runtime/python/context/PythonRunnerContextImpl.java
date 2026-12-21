@@ -28,7 +28,7 @@ import org.apache.flink.agents.plan.AgentPlan;
 import org.apache.flink.agents.runtime.ResourceCache;
 import org.apache.flink.agents.runtime.context.RunnerContextImpl;
 import org.apache.flink.agents.runtime.metrics.FlinkAgentsMetricGroupImpl;
-import org.apache.flink.agents.runtime.trace.ExecutionTime;
+import org.apache.flink.agents.runtime.tracelog.ExecutionTime;
 import org.apache.flink.api.common.typeutils.TypeSerializer;
 
 import javax.annotation.concurrent.NotThreadSafe;

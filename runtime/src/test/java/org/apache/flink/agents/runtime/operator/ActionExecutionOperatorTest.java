@@ -2455,6 +2455,15 @@ public class ActionExecutionOperatorTest {
             operator.waitInFlightEventsFinished();
         }
 
+        TraceRecord runStarted =
+                RecordingTraceLogger.records().stream()
+                        .filter(
+                                r ->
+                                        "agent_run".equals(r.getContext().getEntityType())
+                                                && TraceRecord.Statuses.STARTED.equals(
+                                                        r.getStatus()))
+                        .findFirst()
+                        .orElseThrow();
         TraceRecord action1Started = findExecutionRecord("action1", TraceRecord.Statuses.STARTED);
         TraceRecord action1Finished = findExecutionRecord("action1", TraceRecord.Statuses.SUCCESS);
         TraceRecord action2Started = findExecutionRecord("action2", TraceRecord.Statuses.STARTED);
@@ -2463,6 +2472,8 @@ public class ActionExecutionOperatorTest {
         assertThat(action1Started.getContext().getInputRunId()).isNotBlank();
         assertThat(action1Started.getContext().getBusinessKey()).isEqualTo("1");
         assertThat(action1Started.getContext().getEntityType()).isEqualTo("action");
+        assertThat(action1Started.getContext().getParentExecutionId())
+                .isEqualTo(runStarted.getContext().getExecutionId());
         assertThat(action1Started.getStatus()).isEqualTo(TraceRecord.Statuses.STARTED);
         assertThat(action1Finished.getContext().getExecutionId())
                 .isEqualTo(action1Started.getContext().getExecutionId());
@@ -2472,7 +2483,8 @@ public class ActionExecutionOperatorTest {
 
         assertThat(action2Started.getContext().getInputRunId())
                 .isEqualTo(action1Started.getContext().getInputRunId());
-        assertThat(action2Started.getContext().getParentExecutionId()).isNull();
+        assertThat(action2Started.getContext().getParentExecutionId())
+                .isEqualTo(runStarted.getContext().getExecutionId());
         assertThat(action2Finished.getContext().getExecutionId())
                 .isEqualTo(action2Started.getContext().getExecutionId());
 

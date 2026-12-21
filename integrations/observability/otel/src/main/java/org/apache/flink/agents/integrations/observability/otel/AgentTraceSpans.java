@@ -42,8 +42,6 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.NavigableMap;
-import java.util.TreeMap;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -52,8 +50,7 @@ import java.util.concurrent.TimeUnit;
  *
  * <ul>
  *   <li>one input run = one Trace, with one {@code invoke_agent} root per observed attempt. A run
- *       without root records gets a single synthetic root spanning its observed executions.
- *       Top-level Actions follow the latest attempt that started by their observation time;
+ *       without root records gets a single synthetic root spanning its observed executions;
  *   <li>each execution ({@code action} / {@code llm} / {@code parser} / {@code tool}) = one span,
  *       parented via {@code parentExecutionId}, or the run root when there is none or the parent
  *       has no records;
@@ -180,20 +177,14 @@ public final class AgentTraceSpans {
         List<SpanData> spans = new ArrayList<>();
         for (Map.Entry<String, RunAccumulator> entry : runs.entrySet()) {
             RunAccumulator run = entry.getValue();
-            if (run.attempts.isEmpty()) {
+            List<SpanData> runSpans = new ArrayList<>(run.executions.size());
+            for (ExecutionSpanBuilder execution : run.executions.values()) {
+                runSpans.add(buildExecutionSpan(execution, run, diagnostics));
+            }
+            if (run.attemptCount == 0 || run.needsSyntheticRoot) {
                 spans.add(buildRunRootSpan(entry.getKey(), run));
             }
-            for (ExecutionSpanBuilder attempt : run.attempts.values()) {
-                SpanData root = buildExecutionSpan(attempt, run, diagnostics);
-                spans.add(root);
-                run.rootsByStart.merge(
-                        root.getStartEpochNanos(),
-                        root.getSpanId(),
-                        (a, b) -> a.compareTo(b) < 0 ? a : b);
-            }
-            for (ExecutionSpanBuilder execution : run.executions.values()) {
-                spans.add(buildExecutionSpan(execution, run, diagnostics));
-            }
+            spans.addAll(runSpans);
         }
         return spans;
     }
@@ -374,7 +365,9 @@ public final class AgentTraceSpans {
         } else if (parentId != null && run.executions.containsKey(parentId)) {
             parent = spanContext(inputRunId, OTelIds.spanId(parentId));
         } else {
-            parent = spanContext(inputRunId, run.rootSpanId(inputRunId, startNanos));
+            parent =
+                    spanContext(
+                            inputRunId, run.fallbackRootSpanId(inputRunId, entityType, parentId));
             if (parentId != null) {
                 // The parent has no records, e.g. Trace Log targets that keep tool calls but not
                 // Actions; attach to the run root rather than to a span that never arrives.
@@ -548,11 +541,12 @@ public final class AgentTraceSpans {
         }
     }
 
-    /** Attempts and children share a trace but have independent execution identities. */
+    /** Attempts and children share a trace and link directly via {@code parentExecutionId}. */
     private static final class RunAccumulator {
-        private final Map<String, ExecutionSpanBuilder> attempts = new LinkedHashMap<>();
         private final Map<String, ExecutionSpanBuilder> executions = new LinkedHashMap<>();
-        private final NavigableMap<Long, String> rootsByStart = new TreeMap<>();
+        private int attemptCount;
+        private String soleAttemptId;
+        private boolean needsSyntheticRoot;
         private long minEpochNanos = Long.MAX_VALUE;
         private long maxEpochNanos = Long.MIN_VALUE;
         private String agentName;
@@ -560,10 +554,15 @@ public final class AgentTraceSpans {
 
         void accept(TraceRecord record) {
             TraceContext context = record.getContext();
-            boolean root = ExecutionReporter.EntityTypes.AGENT_RUN.equals(context.getEntityType());
-            (root ? attempts : executions)
-                    .computeIfAbsent(context.getExecutionId(), id -> new ExecutionSpanBuilder())
+            String executionId = context.getExecutionId();
+            boolean isNew = !executions.containsKey(executionId);
+            executions
+                    .computeIfAbsent(executionId, id -> new ExecutionSpanBuilder())
                     .accept(record);
+            if (isNew && ExecutionReporter.EntityTypes.AGENT_RUN.equals(context.getEntityType())) {
+                attemptCount++;
+                soleAttemptId = attemptCount == 1 ? executionId : null;
+            }
             long nanos = epochNanos(record.getTimestamp());
             minEpochNanos = Math.min(minEpochNanos, nanos);
             maxEpochNanos = Math.max(maxEpochNanos, nanos);
@@ -575,14 +574,13 @@ public final class AgentTraceSpans {
             }
         }
 
-        // Root Actions carry the logical run ID. On replay, use the most recent attempt
-        // that started before the child. Clock skew can put a child before the first root.
-        String rootSpanId(String inputRunId, long childStart) {
-            if (rootsByStart.isEmpty()) {
-                return OTelIds.runRootSpanId(inputRunId);
+        String fallbackRootSpanId(String inputRunId, String entityType, String parentId) {
+            if ((!ExecutionReporter.EntityTypes.ACTION.equals(entityType) || parentId == null)
+                    && soleAttemptId != null) {
+                return OTelIds.spanId(soleAttemptId);
             }
-            Map.Entry<Long, String> root = rootsByStart.floorEntry(childStart);
-            return (root == null ? rootsByStart.firstEntry() : root).getValue();
+            needsSyntheticRoot = true;
+            return OTelIds.runRootSpanId(inputRunId);
         }
     }
 }
