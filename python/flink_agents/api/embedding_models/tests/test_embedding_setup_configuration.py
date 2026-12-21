@@ -24,7 +24,7 @@ from unittest.mock import MagicMock, call
 
 import pytest
 
-from flink_agents.api.configuration import NumericRange
+from flink_agents.api.configuration import NonBlank, NumericRange
 from flink_agents.api.embedding_models.embedding_model import (
     BaseEmbeddingModelConnection,
     BaseEmbeddingModelSetup,
@@ -37,7 +37,9 @@ from flink_agents.api.resource_option import ResourceOption
 class _ProviderSetupConfiguration(BaseEmbeddingModelSetupConfiguration):
     RESOURCE_NAME: ClassVar[str] = "test.ProviderSetup"
 
-    MODEL: ClassVar[ResourceOption[str]] = ResourceOption("model", str, "default")
+    MODEL: ClassVar[ResourceOption[str]] = ResourceOption(
+        "model", str, "default", constraint=NonBlank()
+    )
     DIMENSIONS: ClassVar[ResourceOption[int]] = ResourceOption(
         "dimensions", int, constraint=NumericRange.at_least(1)
     )
@@ -47,6 +49,25 @@ class _ProviderSetupConfiguration(BaseEmbeddingModelSetupConfiguration):
 class _ProviderSetup(BaseEmbeddingModelSetup):
     _setup_configuration = _ProviderSetupConfiguration
     dimensions: int | None = None
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [{"model": 123}, {"model": " ", "additional_kwargs": {"model": 123}}],
+)
+def test_converts_declared_model_at_setup_and_per_call(
+    arguments: dict[str, Any],
+) -> None:
+    setup = _ProviderSetup(connection="conn", **arguments)
+    assert setup.model == "123"
+    connection = MagicMock(spec=BaseEmbeddingModelConnection)
+    setup.connection = connection
+    setup.embed("first", model=456)
+    setup.embed("next")
+    assert connection.embed.call_args_list == [
+        call("first", model="456"),
+        call("next", model="123"),
+    ]
 
 
 def test_flat_parameters_are_converted_and_isolated_per_call() -> None:

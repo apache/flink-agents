@@ -306,6 +306,12 @@ If an existing provider declares its own `additional_kwargs` resource option,
 remove that declaration and inherit it instead. Declaring the same option key
 in both the provider and its base configuration prevents setup creation.
 
+Declare `model` as a string option with the `NonBlank` constraint. As with
+chat models, the option parser converts the effective model ID to a string
+before checking it, both at initialization and on each override. For example,
+`123` becomes `"123"`. Blank names are rejected, and valid names are not
+trimmed. The connection reference must already be a non-blank string.
+
 For these setups, entries in `additional_kwargs` override named setup options
 before validation. `getParameters()` / `model_kwargs` returns the flat result.
 Pass overrides directly to `embed`, not inside `additional_kwargs` (even an

@@ -60,8 +60,13 @@ public abstract class BaseEmbeddingModelSetup extends Resource {
                         descriptor.getInitialArguments()),
                 resourceContext);
         Object value = descriptor.getInitialArguments().get("model");
-        BaseEmbeddingModelSetupConfiguration.checkModel(value);
+        if (value != null && !(value instanceof String)) {
+            throw new IllegalArgumentException("model: expected a string");
+        }
         this.model = (String) value;
+        if (model != null && model.isBlank()) {
+            throw new IllegalArgumentException("Embedding model setup model must not be blank.");
+        }
     }
 
     /**

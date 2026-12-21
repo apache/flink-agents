@@ -19,6 +19,7 @@
 package org.apache.flink.agents.api.embedding.model;
 
 import org.apache.flink.agents.api.chat.messages.TextBlock;
+import org.apache.flink.agents.api.configuration.NonBlank;
 import org.apache.flink.agents.api.configuration.NumericRange;
 import org.apache.flink.agents.api.configuration.ResourceOption;
 import org.apache.flink.agents.api.resource.ResourceContext;
@@ -109,8 +110,8 @@ class BaseEmbeddingModelSetupTest {
     }
 
     @Test
-    @DisplayName("A non-string model is rejected rather than converted")
-    void testNonStringModelRejected() {
+    @DisplayName("The legacy descriptor constructor still requires a string model")
+    void testDescriptorRejectsNonStringModel() {
         IllegalArgumentException error =
                 assertThrows(
                         IllegalArgumentException.class,
@@ -143,6 +144,30 @@ class BaseEmbeddingModelSetupTest {
                                         Map.of("connection", "conn", "model", "m")));
 
         assertEquals("Unknown resource parameter: model", error.getMessage());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void convertsDeclaredModelAtSetupAndPerCall(boolean fromExtras) throws Exception {
+        Map<String, Object> arguments =
+                fromExtras
+                        ? Map.of(
+                                "connection",
+                                "conn",
+                                "model",
+                                " ",
+                                "additional_kwargs",
+                                Map.of("model", 123))
+                        : Map.of("connection", "conn", "model", 123);
+        var connection = mock(BaseEmbeddingModelConnection.class);
+        var setup = openSetup(arguments, connection);
+        assertThat(setup.getModel()).isEqualTo("123");
+
+        List<TextBlock> blocks = List.of(new TextBlock("query"));
+        setup.embed(blocks, Map.of("model", 456L));
+        verify(connection).embed(blocks, Map.of("model", "456"));
+        setup.embed(blocks);
+        verify(connection).embed(blocks, Map.of("model", "123"));
     }
 
     @Test
@@ -247,7 +272,10 @@ class BaseEmbeddingModelSetupTest {
 
     private static class ProviderConfiguration extends BaseEmbeddingModelSetupConfiguration {
         public static final ResourceOption<String> MODEL =
-                ResourceOption.builder("model", String.class).required().build();
+                ResourceOption.builder("model", String.class)
+                        .required()
+                        .constraint(new NonBlank())
+                        .build();
         public static final ResourceOption<Integer> DIMENSIONS =
                 ResourceOption.builder("dimensions", Integer.class)
                         .constraint(NumericRange.atLeast(1))

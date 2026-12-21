@@ -150,23 +150,14 @@ def _check_request_keys(parameters: Mapping[str, Any]) -> None:
             raise ValueError(msg)
 
 
-def _check_model(model: Any) -> None:
-    if model is not None and not isinstance(model, str):
-        msg = "model: expected a string"
-        raise ValueError(msg)
-    if model is not None and not model.strip():
-        msg = "Embedding model setup model must not be blank."
-        raise ValueError(msg)
-
-
 @stable(since=V1_0_0)
 class BaseEmbeddingModelSetupConfiguration(ResourceConfiguration):
     """Common embedding model setup parameters.
 
     Provider configurations inherit these declarations and add their own options
     and ``RESOURCE_NAME``. This shared configuration does not identify a concrete
-    resource. Providers declare ``model`` themselves because its default and
-    requiredness differ per provider.
+    resource. Providers declare ``model`` as a string option with a ``NonBlank``
+    constraint and their own default or requiredness.
     """
 
     CONNECTION: ClassVar[ResourceOption[str]] = ResourceOption(
@@ -201,7 +192,6 @@ class BaseEmbeddingModelSetupConfiguration(ResourceConfiguration):
         # Only at initialization can a null model select the provider default.
         if "model" in cls.OPTIONS and merged.get("model") is None:
             merged.pop("model", None)
-        _check_model(merged.get("model"))
         return merged
 
     @classmethod
@@ -209,7 +199,6 @@ class BaseEmbeddingModelSetupConfiguration(ResourceConfiguration):
     def parse_parameters(cls, arguments: Mapping[str, Any]) -> dict[str, Any]:
         """Parse only the declared request options supplied for this call."""
         _check_request_keys(arguments)
-        _check_model(arguments.get("model"))
         named = {key: arguments[key] for key in cls.OPTIONS if key in arguments}
         if not named:
             return dict(arguments)
@@ -286,9 +275,13 @@ class BaseEmbeddingModelSetup(Resource, ABC):
 
     @field_validator("model")
     @classmethod
-    def _reject_blank_model(cls, value: str) -> str:
-        """Reject a model name that is empty or whitespace only."""
-        _check_model(value)
+    def _validate_legacy_model(cls, value: str) -> str:
+        """Check setups that do not yet validate the model through a request option."""
+        if cls._setup_configuration is not None and cls._setup_configuration.OPTIONS:
+            return value
+        if not value.strip():
+            msg = "Embedding model setup model must not be blank."
+            raise ValueError(msg)
         return value
 
     @classmethod

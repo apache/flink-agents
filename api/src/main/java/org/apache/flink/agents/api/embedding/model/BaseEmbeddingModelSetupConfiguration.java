@@ -36,8 +36,9 @@ import java.util.Map;
  * add their own options and RESOURCE_NAME. This shared configuration does not identify a concrete
  * resource.
  *
- * <p>Providers declare {@code model} themselves because its default and requiredness differ per
- * provider.
+ * <p>Providers declare {@code model} as a string option with a {@link
+ * org.apache.flink.agents.api.configuration.NonBlank} constraint. Its default and requiredness
+ * depend on the provider.
  */
 @Stable(since = ApiVersions.V1_0_0)
 public class BaseEmbeddingModelSetupConfiguration extends ResourceConfiguration {
@@ -130,7 +131,6 @@ public class BaseEmbeddingModelSetupConfiguration extends ResourceConfiguration 
                 merged.remove(key, null);
             }
         }
-        checkModel(merged.get("model"));
         merged.put(extrasKey, extras);
         return merged;
     }
@@ -154,15 +154,6 @@ public class BaseEmbeddingModelSetupConfiguration extends ResourceConfiguration 
         }
     }
 
-    static void checkModel(@Nullable Object value) {
-        if (value != null && !(value instanceof String)) {
-            throw new IllegalArgumentException("model: expected a string");
-        }
-        if (value != null && ((String) value).isBlank()) {
-            throw new IllegalArgumentException("Embedding model setup model must not be blank.");
-        }
-    }
-
     Map<String, Object> requestParameters() {
         Map<String, Object> parameters = new HashMap<>(get(ADDITIONAL_KWARGS));
         for (ResourceOption<?> option : requestOptions) {
@@ -181,7 +172,6 @@ public class BaseEmbeddingModelSetupConfiguration extends ResourceConfiguration 
             return arguments;
         }
         checkRequestKeys(arguments);
-        checkModel(arguments.get("model"));
         Map<String, Object> overrides = new HashMap<>(arguments);
         for (ResourceOption<?> option : requestOptions) {
             String key = option.getKey();
