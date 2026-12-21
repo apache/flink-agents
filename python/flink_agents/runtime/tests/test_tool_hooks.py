@@ -448,6 +448,55 @@ def test_java_hook_rewrites_optional_positional_only_arguments(
     assert tool.call(*original) == "ok"
 
 
+def test_java_pre_hook_isolates_nested_positional_defaults() -> None:
+    defaults = {"tags": []}
+
+    class SearchTool(Tool):
+        @classmethod
+        def tool_type(cls) -> ToolType:
+            return ToolType.FUNCTION
+
+        def call(self, options=defaults, limit=5, /) -> tuple[list[str], int]:
+            return options["tags"], limit
+
+    def add_tag(ctx: ToolHookContext) -> ToolHookContext:
+        ctx.request.args[0]["tags"].append("new")
+        return ctx
+
+    delegate = SearchTool()
+    adapter = MagicMock()
+    adapter.invokeJavaToolHook.return_value = {"kwargs": {"limit": 10}}
+    pre = _java_tool_hook(adapter, delegate)
+    tool = HookedTool(delegate, (pre, add_tag), ())
+    assert tool.call() == (["new"], 10)
+    assert tool.call() == (["new"], 10)
+    assert defaults == {"tags": []}
+
+
+def _find(query: str, limit: int = 5, /) -> str:
+    return f"{query}:{limit}"
+
+
+def test_java_pre_hook_supplies_positional_only_function_argument() -> None:
+    delegate = FunctionTool(func=PythonFunction.from_callable(_find))
+    adapter = MagicMock()
+    adapter.invokeJavaToolHook.return_value = {"kwargs": {"query": "a", "limit": 10}}
+    pre = _java_tool_hook(adapter, delegate)
+    assert HookedTool(delegate, (pre,), ()).call("a") == "a:10"
+
+
+def test_java_pre_hook_cannot_skip_required_positional_only_argument() -> None:
+    delegate = FunctionTool(func=PythonFunction.from_callable(_find))
+    adapter = MagicMock()
+    adapter.invokeJavaToolHook.return_value = {"kwargs": {"limit": 10}}
+    pre = _java_tool_hook(adapter, delegate)
+    with pytest.raises(HookExecutionError) as caught:
+        HookedTool(delegate, (pre,), ()).call("a")
+    assert "Missing required positional-only argument: query" in str(
+        caught.value.__cause__
+    )
+
+
 def _search(query: str, /) -> str:
     return query
 

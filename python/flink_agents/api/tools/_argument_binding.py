@@ -19,6 +19,7 @@
 
 import inspect
 from collections.abc import Callable, Mapping
+from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any
 
@@ -136,7 +137,7 @@ class _BoundToolArguments:
                 if param.default is param.empty:
                     msg = f"Missing required positional-only argument: {param.name}"
                     raise TypeError(msg)
-                args.append(param.default)
+                args.append(deepcopy(param.default))
         args.reverse()
         if len(args) == len(self.positional_only):
             for name in self.positional_names[len(args) :]:

@@ -153,9 +153,16 @@ class FunctionTool(Tool):
     def _bind_arguments(
         self, args: tuple, kwargs: Mapping[str, Any]
     ) -> _BoundToolArguments:
-        # The schema accepts named values even for positional-only parameters.
+        # Keep all-keyword calls intact since the schema accepts them.
+        positional_only = ()
+        if args and self._schema is not None:
+            positional_only = tuple(
+                p
+                for p in self._schema.signature.parameters.values()
+                if p.kind is p.POSITIONAL_ONLY
+            )
         return _BoundToolArguments.from_positional(
-            self._named_arguments(args, {}), kwargs
+            self._named_arguments(args, {}), kwargs, positional_only
         )
 
     def _named_arguments(self, args: tuple, kwargs: dict) -> dict:
