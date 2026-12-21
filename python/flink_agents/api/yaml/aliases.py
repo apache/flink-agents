@@ -41,11 +41,17 @@ language.
 """
 
 from dataclasses import dataclass
-from typing import Dict
+from typing import Annotated, Dict
 
 from flink_agents.api.events.event_type import EventType
 from flink_agents.api.resource import ResourceName, ResourceType
-from flink_agents.api.stability import Deprecated, Experimental, Stable
+from flink_agents.api.stability import (
+    Deprecated,
+    Experimental,
+    Internal,
+    Stable,
+    internal,
+)
 from flink_agents.api.yaml import Language
 from flink_agents.api.yaml._lifecycle import _lifecycle_metadata
 
@@ -228,8 +234,12 @@ def _alias_targets() -> dict[ResourceType, dict[str, dict[str, str]]]:
     }
 
 
-EVENT_ALIASES: Dict[str, str] = _targets(_EVENT_ALIAS_DEFINITIONS)
-CLAZZ_ALIASES: Dict[ResourceType, Dict[str, Dict[str, str]]] = _alias_targets()
+EVENT_ALIASES: Annotated[Dict[str, str], Internal()] = _targets(
+    _EVENT_ALIAS_DEFINITIONS
+)
+CLAZZ_ALIASES: Annotated[Dict[ResourceType, Dict[str, Dict[str, str]]], Internal()] = (
+    _alias_targets()
+)
 
 
 def _alias_metadata(entries: dict[str, str | _Alias], path: str) -> dict[str, object]:
@@ -257,6 +267,7 @@ def _clazz_alias_metadata() -> dict[str, dict[str, dict[str, object]]]:
     return result
 
 
+@internal
 def resolve_event_type(name: str) -> str:
     """Replace an event alias with its fully-qualified event type string,
     or pass through if no alias matches.
@@ -264,6 +275,7 @@ def resolve_event_type(name: str) -> str:
     return EVENT_ALIASES.get(name, name)
 
 
+@internal
 def resolve_clazz(
     name: str, resource_type: ResourceType, language: Language = "python"
 ) -> str:
