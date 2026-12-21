@@ -117,19 +117,24 @@ Unknown connection and setup parameters are rejected.
 | `text_type` | str | None | `"query"` or `"document"` for the text API. Rejected with `api_type="multimodal"`. |
 | `dimension` | int | None | Positive number of output vector dimensions (model-dependent) |
 | `instruct` | str | None | Task instruction for queries. The text API ignores it unless `text_type="query"`. |
-| `additional_kwargs` | dict | `{}` | Additional DashScope model parameters |
+| `additional_kwargs` | dict | `{}` | Additional DashScope parameters at initialization only. Omit this field or pass a map, not `None`. |
 
 Entries in `additional_kwargs` that match `model`, `api_type`, `text_type`,
-`dimension` or `instruct` override that parameter before validation. Other entries
-are not checked when the setup is created, so a misspelled name there is not reported.
+`dimension` or `instruct` override that parameter before validation. The setup
+selects the default model using the resulting `api_type`. Additional provider
+fields are passed through; misspellings in these fields may not be reported.
 
-Keyword arguments to `embed()` apply to that call only. Overrides of `model`,
-`api_type`, `text_type`, `dimension` and `instruct` are checked by the same rules as
-when the setup is created, before any request: `model` and `api_type` must not be
-`None`, `model` must not be blank, and `text_type` is rejected if the call's effective
-`api_type` is `multimodal`. Other keyword arguments are passed through unchecked.
-When a call changes `api_type`,
-also pass a `model` for that API.
+Pass overrides directly to the setup's `embed()`, for example
+`setup.embed("query", dimension=256)`. The setup converts and validates the
+supplied options for this call only. It rejects `additional_kwargs` even when
+empty or `None`. `model` and `api_type` cannot be `None` on a call.
+Model IDs are converted to strings before the setup checks for blank names.
+
+To switch from a text setup to multimodal, supply the model for that API and
+clear any inherited `text_type`. For example,
+`setup.embed("query", api_type="multimodal", model="qwen3-vl-embedding", text_type=None)`.
+Leaving a non-null `text_type` in the merged parameters fails before dispatch.
+The next call still uses the original text setup.
 
 Validation errors from setup and connection creation, and from these per-call checks,
 name the parameter but not its value. Errors from the DashScope SDK or service are
