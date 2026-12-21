@@ -272,7 +272,6 @@ class BaseEmbeddingModelSetup(Resource, ABC):
     model: str = Field(description="Name of the embedding model to use.")
     additional_kwargs: Dict[str, Any] = Field(
         default_factory=dict,
-        exclude=True,
         description=BaseEmbeddingModelSetupConfiguration.ADDITIONAL_KWARGS.get_description(),
     )
 

@@ -305,10 +305,7 @@ class. Include `model` in the request options, but not `connection` or
 Setup creation fails if a request option is reserved, isn't declared on the
 configuration, or has no corresponding Python setup field.
 Configurations without request options reject an explicit `additional_kwargs`
-(even an empty map) unless the provider already handles it itself.
-If an existing provider declares its own `additional_kwargs` resource option,
-remove that declaration and inherit it instead. Declaring the same option key
-in both the provider and its base configuration prevents setup creation.
+(even an empty map) unless the provider handles it directly.
 
 Declare `model` as a string option with the `NonBlank` constraint. As with
 chat models, the option parser converts the effective model ID to a string
@@ -325,10 +322,9 @@ nullable option, and a map replaces the previous value rather than merging
 its entries. Providers decide which additional fields they support.
 Do not use `connection`, `resource_context`, `self`, `content` or `input`
 as request options. The resource and method arguments own those names.
-Use `model_kwargs` rather than `model_dump()` for resolved Python request
-parameters; the setup-only `additional_kwargs` field is excluded from dumps.
 
-Custom setups that build their own request parameters can override the getter:
+Custom setups can override the getter to choose which parameters to forward
+to the connection:
 
 {{< tabs "Custom Embedding Setup" >}}
 

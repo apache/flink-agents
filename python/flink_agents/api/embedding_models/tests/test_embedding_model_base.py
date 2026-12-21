@@ -16,27 +16,16 @@
 # limitations under the License.
 #################################################################################
 from typing import Any, Dict
-from unittest.mock import MagicMock
 
 import pytest
 
-from flink_agents.api.embedding_models.embedding_model import (
-    BaseEmbeddingModelConnection,
-    BaseEmbeddingModelSetup,
-)
+from flink_agents.api.embedding_models.embedding_model import BaseEmbeddingModelSetup
 
 
 class _MinimalEmbeddingModelSetup(BaseEmbeddingModelSetup):
     @property
     def model_kwargs(self) -> Dict[str, Any]:
-        return self.model_dump(exclude={"connection"}, exclude_none=True)
-
-
-def test_custom_projection_does_not_gain_setup_only_fields() -> None:
-    connection = MagicMock(spec=BaseEmbeddingModelConnection)
-    setup = _MinimalEmbeddingModelSetup(connection=connection, model="model")
-    setup.embed("query")
-    connection.embed.assert_called_once_with("query", model="model")
+        return {"model": self.model}
 
 
 @pytest.mark.parametrize("model", ["", "   "])
