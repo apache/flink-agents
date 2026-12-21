@@ -17,7 +17,7 @@
 #################################################################################
 import logging
 import re
-from typing import Any, Dict, List, Mapping, Sequence
+from typing import Any, ClassVar, Dict, List, Mapping, Sequence
 
 from openai import NOT_GIVEN, AzureOpenAI
 
@@ -26,7 +26,7 @@ from openai import NOT_GIVEN, AzureOpenAI
 # has existed at this path since the structured-output support in openai 1.66.3 (the
 # pinned minimum). A future openai bump that moves it will fail loudly on import here.
 from openai.lib._pydantic import to_strict_json_schema
-from pydantic import Field, PrivateAttr
+from pydantic import Field, PrivateAttr, ValidationError, model_validator
 from typing_extensions import override
 
 from flink_agents.api.agents.types import (
@@ -35,6 +35,7 @@ from flink_agents.api.agents.types import (
     native_output_model,
     render_output_schema,
 )
+from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.chat_message import ChatMessage
 from flink_agents.api.chat_models.chat_model import (
     BaseChatModelConnection,
@@ -42,16 +43,23 @@ from flink_agents.api.chat_models.chat_model import (
     NativeStructuredOutputSupport,
 )
 from flink_agents.api.chat_result import ChatResult, TokenUsage
+from flink_agents.api.resource import ResourceName
+from flink_agents.api.resource_configuration import ResourceConfiguration
+from flink_agents.api.resource_option import ResourceOption
+from flink_agents.api.stability import stable
 from flink_agents.api.tools.tool import Tool
 from flink_agents.integrations.chat_models.chat_model_utils import to_openai_tool
+from flink_agents.integrations.chat_models.openai.openai_chat_model import (
+    MAX_OPENAI_RETRIES,
+    MAX_OPENAI_TIMEOUT_SECONDS,
+    OpenAICompatibleConnectionConfiguration,
+)
 from flink_agents.integrations.chat_models.openai.openai_utils import (
     convert_from_openai_message,
     convert_to_openai_messages,
 )
 
 logger = logging.getLogger(__name__)
-MAX_OPENAI_TIMEOUT_SECONDS = 2_147_483.647
-MAX_OPENAI_RETRIES = 2_147_483_647
 
 _RESERVED_KWARG_KEYS = frozenset(
     {
@@ -132,66 +140,82 @@ def _native_response_format(output_schema: Any) -> Dict[str, Any] | None:
     }
 
 
+@stable(since=V1_0_0)
+class AzureOpenAIConnectionConfiguration(ResourceConfiguration):
+    """Initialization parameters for an Azure OpenAI connection."""
+
+    RESOURCE_NAME: ClassVar[str] = ResourceName.ChatModel.AZURE_OPENAI_CONNECTION
+
+    API_KEY: ClassVar[ResourceOption[str]] = ResourceOption(
+        "api_key", str, required=True, description="Azure OpenAI API key."
+    )
+    API_VERSION: ClassVar[ResourceOption[str]] = ResourceOption(
+        "api_version", str, required=True, description="Azure OpenAI REST API version."
+    )
+    AZURE_ENDPOINT: ClassVar[ResourceOption[str]] = ResourceOption(
+        "azure_endpoint",
+        str,
+        required=True,
+        description="Azure OpenAI resource or gateway URL.",
+    )
+    TIMEOUT: ClassVar[ResourceOption[float]] = (
+        OpenAICompatibleConnectionConfiguration.TIMEOUT
+    )
+    MAX_RETRIES: ClassVar[ResourceOption[int]] = (
+        OpenAICompatibleConnectionConfiguration.MAX_RETRIES
+    )
+
+    def __init__(self, arguments: Mapping[str, Any]) -> None:
+        """Check required strings before resource option conversion."""
+        for option in (self.API_KEY, self.API_VERSION, self.AZURE_ENDPOINT):
+            key = option.get_key()
+            value = arguments.get(key)
+            if not isinstance(value, str) or not value.strip():
+                # A model-level error would include the entire input and its API key.
+                raise ValidationError.from_exception_data(
+                    type(self).__name__,
+                    [
+                        {
+                            "type": "value_error",
+                            "loc": (key,),
+                            "ctx": {"error": "expected a non-blank string"},
+                        }
+                    ],
+                )
+        super().__init__(arguments)
+
+
 class AzureOpenAIChatModelConnection(BaseChatModelConnection):
-    """The connection to the Azure OpenAI LLM.
+    """Connect to an Azure OpenAI endpoint using its API key and REST API version."""
 
-    Attributes:
-    ----------
-    api_key : str
-        The Azure OpenAI API key.
-    api_version : str
-        Azure OpenAI REST API version to use.
-        See more: https://learn.microsoft.com/en-us/azure/ai-services/openai/reference#rest-api-versioning
-    azure_endpoint : str
-        Supported Azure OpenAI endpoints. Example: https://{your-resource-name}.openai.azure.com
-    timeout : float
-        The number of seconds to wait for an API call before it times out.
-    max_retries : int
-        The number of times to retry the API call upon failure.
-    """
-
-    api_key: str = Field(default=None, description="The Azure OpenAI API key.")
+    api_key: str = Field(
+        repr=False,
+        description=AzureOpenAIConnectionConfiguration.API_KEY.get_description(),
+    )
     api_version: str = Field(
-        default=None,
-        description="Azure OpenAI REST API version to use.",
+        description=AzureOpenAIConnectionConfiguration.API_VERSION.get_description(),
     )
     azure_endpoint: str = Field(
-        default=None,
-        description="Supported Azure OpenAI endpoints. Example: https://{your-resource-name}.openai.azure.com",
+        description=AzureOpenAIConnectionConfiguration.AZURE_ENDPOINT.get_description(),
     )
     timeout: float = Field(
-        default=60.0,
-        description="The number of seconds to wait for an API call before it times out. Set to 0 to disable timeouts.",
+        default=AzureOpenAIConnectionConfiguration.TIMEOUT.get_default_value(),
+        description=AzureOpenAIConnectionConfiguration.TIMEOUT.get_description(),
         ge=0,
         le=MAX_OPENAI_TIMEOUT_SECONDS,
         allow_inf_nan=False,
     )
     max_retries: int = Field(
-        default=3,
-        description="The number of times to retry the API call upon failure.",
+        default=AzureOpenAIConnectionConfiguration.MAX_RETRIES.get_default_value(),
+        description=AzureOpenAIConnectionConfiguration.MAX_RETRIES.get_description(),
         ge=0,
         le=MAX_OPENAI_RETRIES,
     )
 
-    def __init__(
-        self,
-        *,
-        api_key: str | None = None,
-        api_version: str | None = None,
-        azure_endpoint: str | None = None,
-        timeout: float = 60.0,
-        max_retries: int = 3,
-        **kwargs: Any,
-    ) -> None:
-        """Init method."""
-        super().__init__(
-            api_key=api_key,
-            api_version=api_version,
-            azure_endpoint=azure_endpoint,
-            timeout=timeout,
-            max_retries=max_retries,
-            **kwargs,
-        )
+    @model_validator(mode="before")
+    @classmethod
+    def _parse_connection_options(cls, values: Any) -> Any:
+        return AzureOpenAIConnectionConfiguration._parse_resource_arguments(values)
 
     _client: AzureOpenAI | None = PrivateAttr(default=None)
 
@@ -281,8 +305,6 @@ class AzureOpenAIChatModelConnection(BaseChatModelConnection):
         carried as a query parameter, so the ``v1`` literal is sent as
         ``?api-version=v1`` rather than selecting Azure's ``/openai/v1`` endpoint.
         """
-        if not self.api_version:
-            return False
         if not _API_VERSION_DATE_PREFIX.match(self.api_version):
             return False
         return self.api_version[:10] >= _MIN_STRUCTURED_OUTPUT_API_VERSION

@@ -50,11 +50,8 @@ import org.apache.flink.agents.api.chat.messages.ToolCallBlock;
 import org.apache.flink.agents.api.chat.messages.ToolResultBlock;
 import org.apache.flink.agents.api.chat.messages.UnsupportedContentBlockException;
 import org.apache.flink.agents.api.chat.messages.UrlSource;
-import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.integrations.chatmodels.common.PojoJsonSchemaGenerator;
 
-import java.math.BigDecimal;
-import java.math.BigInteger;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -66,9 +63,8 @@ import java.util.stream.Collectors;
 
 /**
  * Static helpers for converting between Flink Agents {@link ChatMessage} and OpenAI Chat
- * Completions API message types, plus shared parsing/validation of common connection arguments
- * ({@code timeout}, {@code max_retries}) and the native response format for an output schema. No
- * tool-definition conversion — that stays per-connection.
+ * Completions API message types, configuring SDK timeouts, and building the native response format
+ * for an output schema. Each connection converts its own tool definitions.
  *
  * <p>Used by both {@code OpenAICompletionsConnection} (OpenAI / OpenAI-compatible providers) and
  * {@code AzureOpenAIChatModelConnection} (Azure OpenAI). Both rely on the same openai-java SDK
@@ -88,16 +84,9 @@ final class OpenAIChatCompletionsUtils {
     private OpenAIChatCompletionsUtils() {}
 
     /**
-     * Resolve a resource duration timeout argument and normalize it to the SDK's millisecond
-     * precision. Zero disables timeouts; positive durations are rounded up to avoid becoming zero.
+     * Normalize the timeout to the SDK's millisecond precision. Zero disables timeouts. Round
+     * positive durations up so that a sub-millisecond timeout still has a deadline.
      */
-    static Duration parseTimeout(ResourceDescriptor descriptor) {
-        Duration duration =
-                descriptor.getDurationArgument(
-                        "timeout", Duration.ofSeconds(DEFAULT_TIMEOUT_SECONDS));
-        return normalizeTimeout(duration);
-    }
-
     static Duration normalizeTimeout(Duration duration) {
         if (duration.isNegative() || duration.compareTo(Duration.ofMillis(Integer.MAX_VALUE)) > 0) {
             throw new IllegalArgumentException(
@@ -126,44 +115,6 @@ final class OpenAIChatCompletionsUtils {
                 .write(timeout)
                 .request(timeout)
                 .build();
-    }
-
-    /**
-     * Resolve and validate the {@code max_retries} argument. Requires an exact non-negative integer
-     * within int range, matching Python-side validation (pydantic rejects fractional values for int
-     * fields).
-     */
-    static int parseMaxRetries(ResourceDescriptor descriptor) {
-        Number raw = descriptor.getArgument("max_retries");
-        if (raw == null) {
-            return DEFAULT_MAX_RETRIES;
-        }
-        BigDecimal value = toBigDecimal(raw, "max_retries");
-        try {
-            BigInteger retries = value.toBigIntegerExact();
-            if (retries.signum() < 0
-                    || retries.compareTo(BigInteger.valueOf(Integer.MAX_VALUE)) > 0) {
-                throw new IllegalArgumentException(
-                        "max_retries must be a non-negative integer, got: " + raw);
-            }
-            return retries.intValueExact();
-        } catch (ArithmeticException e) {
-            throw new IllegalArgumentException(
-                    "max_retries must be a non-negative integer, got: " + raw, e);
-        }
-    }
-
-    private static BigDecimal toBigDecimal(Number raw, String argumentName) {
-        if ((raw instanceof Double || raw instanceof Float)
-                && !Double.isFinite(raw.doubleValue())) {
-            throw new IllegalArgumentException(argumentName + " must be finite, got: " + raw);
-        }
-        try {
-            return new BigDecimal(raw.toString());
-        } catch (NumberFormatException e) {
-            throw new IllegalArgumentException(
-                    argumentName + " must be a finite number, got: " + raw, e);
-        }
     }
 
     // Strict mode requires additionalProperties false on every object, so the native schema

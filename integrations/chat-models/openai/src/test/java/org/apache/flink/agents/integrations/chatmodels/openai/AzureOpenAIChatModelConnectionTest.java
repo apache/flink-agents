@@ -29,12 +29,14 @@ import com.openai.core.JsonMissing;
 import com.openai.core.JsonValue;
 import com.openai.core.ObjectMappers;
 import com.openai.errors.BadRequestException;
+import com.openai.errors.InternalServerException;
 import com.openai.models.ChatModel;
 import com.openai.models.ResponseFormatJsonSchema;
 import com.openai.models.chat.completions.ChatCompletion;
 import com.openai.models.chat.completions.ChatCompletionCreateParams;
 import com.openai.models.chat.completions.ChatCompletionMessage;
 import com.openai.models.completions.CompletionUsage;
+import com.sun.net.httpserver.HttpServer;
 import org.apache.flink.agents.api.chat.messages.ChatMessage;
 import org.apache.flink.agents.api.chat.messages.ChatResult;
 import org.apache.flink.agents.api.chat.messages.MessageRole;
@@ -42,14 +44,17 @@ import org.apache.flink.agents.api.chat.model.BaseChatModelConnection;
 import org.apache.flink.agents.api.chat.model.NativeStructuredOutputSupport;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
+import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.resource.TestResourceContexts;
 import org.apache.flink.agents.api.tools.Tool;
 import org.apache.flink.agents.api.tools.ToolMetadata;
 import org.apache.flink.agents.api.tools.ToolParameters;
 import org.apache.flink.agents.api.tools.ToolResponse;
 import org.apache.flink.agents.api.tools.ToolType;
+import org.apache.flink.agents.api.yaml.YamlLoader;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -58,6 +63,10 @@ import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
+import java.math.BigDecimal;
+import java.net.InetSocketAddress;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -65,6 +74,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 
@@ -73,9 +83,8 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * Unit tests for {@link AzureOpenAIChatModelConnection} — constructor validation and request
- * building, with no network access. End-to-end tests against a real Azure OpenAI deployment live in
- * {@link AzureOpenAIChatModelIT}.
+ * Tests for {@link AzureOpenAIChatModelConnection} using a local HTTP server for gateway requests.
+ * Tests against a real Azure OpenAI deployment live in {@link AzureOpenAIChatModelIT}.
  */
 class AzureOpenAIChatModelConnectionTest {
 
@@ -174,14 +183,16 @@ class AzureOpenAIChatModelConnectionTest {
                 .toString();
     }
 
+    private static ResourceDescriptor.Builder requiredArguments() {
+        return connectionDescriptor()
+                .addInitialArgument("api_key", "test-key")
+                .addInitialArgument("api_version", CAPABLE_API_VERSION)
+                .addInitialArgument("azure_endpoint", "https://example.openai.azure.com");
+    }
+
     private static AzureOpenAIChatModelConnection connection(String apiVersion) {
-        ResourceDescriptor desc =
-                connectionDescriptor()
-                        .addInitialArgument("api_key", "test-key")
-                        .addInitialArgument("api_version", apiVersion)
-                        .addInitialArgument("azure_endpoint", "https://example.openai.azure.com")
-                        .build();
-        return new AzureOpenAIChatModelConnection(desc, NOOP);
+        return new AzureOpenAIChatModelConnection(
+                requiredArguments().addInitialArgument("api_version", apiVersion).build(), NOOP);
     }
 
     private static AzureOpenAIChatModelConnection connection() {
@@ -200,23 +211,32 @@ class AzureOpenAIChatModelConnectionTest {
         return new AzureOpenAIChatModelConnection(desc, NOOP);
     }
 
-    @Test
-    void testConnectionArgumentDefaultsAndZeroTimeout() {
-        AzureOpenAIChatModelConnection connection =
-                new AzureOpenAIChatModelConnection(
-                        connectionDescriptor()
-                                .addInitialArgument("api_key", "test-key")
-                                .addInitialArgument("api_version", "2024-02-01")
-                                .addInitialArgument(
-                                        "azure_endpoint", "https://example.openai.azure.com")
-                                .addInitialArgument("timeout", Duration.ZERO)
-                                .addInitialArgument("max_retries", 0)
-                                .build(),
-                        NOOP);
-        assertThat(connection).isInstanceOf(BaseChatModelConnection.class);
-        assertThat(connection.getTimeout()).isEqualTo(Duration.ZERO);
-        assertThat(connection.getMaxRetries()).isZero();
-        OpenAIClientTestUtils.assertNoTimeoutConfigured(connection);
+    @ParameterizedTest
+    @MethodSource("transportOptions")
+    void configuresTimeoutAndRetries(
+            Object timeout, Object retries, Duration expectedTimeout, int expectedRetries)
+            throws Exception {
+        ResourceDescriptor descriptor =
+                requiredArguments()
+                        .addInitialArgument("timeout", timeout)
+                        .addInitialArgument("max_retries", retries)
+                        .build();
+        AzureOpenAIChatModelConnection conn = new AzureOpenAIChatModelConnection(descriptor, NOOP);
+        try {
+            assertThat(conn.getTimeout()).isEqualTo(expectedTimeout);
+            assertThat(conn.getMaxRetries()).isEqualTo(expectedRetries);
+            OpenAIClientTestUtils.assertTimeoutConfigured(conn, expectedTimeout);
+        } finally {
+            conn.close();
+        }
+    }
+
+    private static Stream<Arguments> transportOptions() {
+        return Stream.of(
+                Arguments.of(Duration.ZERO, 0, Duration.ZERO, 0),
+                Arguments.of(Duration.ofNanos(1_000), "2", Duration.ofMillis(1), 2),
+                Arguments.of(120, Integer.MAX_VALUE, Duration.ofMillis(120), Integer.MAX_VALUE),
+                Arguments.of("PT1.5S", 1, Duration.ofMillis(1500), 1));
     }
 
     /**
@@ -283,16 +303,112 @@ class AzureOpenAIChatModelConnectionTest {
     }
 
     @Test
-    @DisplayName("Constructor succeeds with all required args (no network call yet)")
-    void testConstructorAllRequiredArgs() {
-        ResourceDescriptor desc =
-                connectionDescriptor()
-                        .addInitialArgument("api_key", "test-key")
-                        .addInitialArgument("api_version", "2024-02-01")
-                        .addInitialArgument("azure_endpoint", "https://example.openai.azure.com")
-                        .build();
-        AzureOpenAIChatModelConnection conn = new AzureOpenAIChatModelConnection(desc, NOOP);
-        assertThat(conn).isInstanceOf(BaseChatModelConnection.class);
+    void usesDefaultTimeoutAndRetries() throws Exception {
+        AzureOpenAIChatModelConnection conn = connection();
+        try {
+            assertThat(conn).isInstanceOf(BaseChatModelConnection.class);
+            assertThat(conn.getMaxRetries()).isEqualTo(3);
+            OpenAIClientTestUtils.assertTimeoutConfigured(conn, Duration.ofSeconds(60));
+        } finally {
+            conn.close();
+        }
+    }
+
+    private static Stream<Arguments> invalidConnectionOptions() {
+        return Stream.of(
+                Arguments.of("api_key", " "),
+                Arguments.of("api_key", Map.of("key", "test-key")),
+                Arguments.of("api_version", ""),
+                Arguments.of("api_version", 2024),
+                Arguments.of("azure_endpoint", " "),
+                Arguments.of("azure_endpoint", List.of("https://example.openai.azure.com")),
+                Arguments.of("azure_url_path_mode", "unknown"),
+                Arguments.of("azure_url_path_mode", " "),
+                Arguments.of("azure_url_path_mode", new StringBuilder("LEGACY")),
+                Arguments.of("azure_url_path_mode", null),
+                Arguments.of("timeout", null),
+                Arguments.of("timeout", -1),
+                Arguments.of("timeout", Duration.ofMillis(Integer.MAX_VALUE).plusMillis(1)),
+                Arguments.of("max_retries", null),
+                Arguments.of("max_retries", -1),
+                Arguments.of("max_retries", 1.0),
+                Arguments.of("max_retries", 1.5),
+                Arguments.of("max_retries", Double.NaN),
+                Arguments.of("max_retries", Double.POSITIVE_INFINITY),
+                Arguments.of("max_retries", new BigDecimal("2.0000000000000000000000001")),
+                Arguments.of("max_retries", 2147483648L),
+                Arguments.of("max_retry", 1),
+                Arguments.of("default_headers", Map.of()));
+    }
+
+    @ParameterizedTest
+    @MethodSource("invalidConnectionOptions")
+    void rejectsInvalidConnectionOptions(String key, Object value) {
+        ResourceDescriptor descriptor = requiredArguments().addInitialArgument(key, value).build();
+        assertThatThrownBy(() -> new AzureOpenAIChatModelConnection(descriptor, NOOP))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining(key)
+                .hasMessageNotContaining("test-key");
+    }
+
+    @Test
+    void yamlConfiguresLegacyGatewayAndDisablesRetries(@TempDir Path dir) throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        List<String> paths = new CopyOnWriteArrayList<>();
+        AtomicReference<String> apiKey = new AtomicReference<>();
+        server.createContext(
+                "/",
+                exchange -> {
+                    paths.add(exchange.getRequestURI().toString());
+                    apiKey.set(exchange.getRequestHeaders().getFirst("api-key"));
+                    exchange.sendResponseHeaders(503, -1);
+                    exchange.close();
+                });
+        server.start();
+        try {
+            Path yaml = dir.resolve("agent.yaml");
+            Files.writeString(
+                    yaml,
+                    "agents:\n"
+                            + "  - name: example\n"
+                            + "    chat_model_connections:\n"
+                            + "      - name: connection\n"
+                            + "        clazz: azure_openai\n"
+                            + "        type: java\n"
+                            + "        api_key: test-key\n"
+                            + "        api_version: '2024-10-21'\n"
+                            + "        azure_endpoint: http://127.0.0.1:"
+                            + server.getAddress().getPort()
+                            + "\n"
+                            + "        azure_url_path_mode: ' legacy '\n"
+                            + "        timeout: 1500 ms\n"
+                            + "        max_retries: '0'\n");
+            ResourceDescriptor descriptor =
+                    (ResourceDescriptor)
+                            YamlLoader.buildAgents(yaml)
+                                    .getAgents()
+                                    .get("example")
+                                    .getResources()
+                                    .get(ResourceType.CHAT_MODEL_CONNECTION)
+                                    .get("connection");
+            AzureOpenAIChatModelConnection conn =
+                    new AzureOpenAIChatModelConnection(descriptor, NOOP);
+            try {
+                OpenAIClientTestUtils.assertTimeoutConfigured(conn, Duration.ofMillis(1500));
+                assertThatThrownBy(() -> conn.chat(userMessage(), List.of(), params(null)))
+                        .isInstanceOf(InternalServerException.class);
+                assertThat(paths)
+                        .containsExactly(
+                                "/openai/deployments/"
+                                        + DEPLOYMENT
+                                        + "/chat/completions?api-version=2024-10-21");
+                assertThat(apiKey.get()).isEqualTo("test-key");
+            } finally {
+                conn.close();
+            }
+        } finally {
+            server.stop(0);
+        }
     }
 
     @Test

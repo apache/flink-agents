@@ -106,8 +106,10 @@ public final class ResourceName {
                 "org.apache.flink.agents.integrations.chatmodels.openai.OpenAIResponsesModelSetup";
 
         // Azure OpenAI
+        @Stable(since = ApiVersions.V1_0_0)
         public static final String AZURE_OPENAI_CONNECTION =
                 "org.apache.flink.agents.integrations.chatmodels.openai.AzureOpenAIChatModelConnection";
+
         public static final String AZURE_OPENAI_SETUP =
                 "org.apache.flink.agents.integrations.chatmodels.openai.AzureOpenAIChatModelSetup";
 
@@ -142,8 +144,10 @@ public final class ResourceName {
                     "flink_agents.integrations.chat_models.anthropic.anthropic_chat_model.AnthropicChatModelSetup";
 
             // Azure OpenAI
+            @Stable(since = ApiVersions.V1_0_0)
             public static final String AZURE_OPENAI_CONNECTION =
                     "flink_agents.integrations.chat_models.azure.azure_openai_chat_model.AzureOpenAIChatModelConnection";
+
             public static final String AZURE_OPENAI_SETUP =
                     "flink_agents.integrations.chat_models.azure.azure_openai_chat_model.AzureOpenAIChatModelSetup";
 
