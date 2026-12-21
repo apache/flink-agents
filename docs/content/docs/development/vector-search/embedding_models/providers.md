@@ -304,9 +304,9 @@ Unknown parameters are rejected when the connection is created.
 | Parameter           | Type | Default              | Description |
 |---------------------|------|----------------------|-------------|
 | `connection`        | str  | Required             | Registered connection Resource name; must not be blank |
-| `model`             | str  | `"nomic-embed-text"` | Embedding model name; omitted or `None` uses this setup default |
-| `truncate`          | bool | `True`               | Whether Ollama truncates inputs that exceed the model's context length; if `False`, such inputs fail |
-| `keep_alive`        | str / float | None          | How long the model stays loaded after a request: an Ollama duration such as `"5m"` or `"-1m"`, or a number of seconds; omitted or `None` uses the Ollama server's default (5 minutes unless `OLLAMA_KEEP_ALIVE` is set). Ollama validates the duration when a request is made |
+| `model`             | str  | `"nomic-embed-text"` | Non-blank embedding model name; omitted or `None` at initialization uses this setup default |
+| `truncate`          | bool | `True`               | Whether Ollama truncates inputs that exceed the model's context length; if `False`, such inputs fail. `None` is rejected |
+| `keep_alive`        | str / int / float | None    | How long the model stays loaded after a request: an Ollama duration such as `"5m"` or `"-1m"`, or a finite number of seconds; omitted or `None` uses the Ollama server's default (5 minutes unless `OLLAMA_KEEP_ALIVE` is set). Ollama validates the duration when a request is made |
 | `additional_kwargs` | dict | `{}`                 | Additional Ollama parameters sent with each request, such as `num_ctx`; entries named `model`, `truncate`, or `keep_alive` override the named parameters. Keys must be strings; `None` is rejected |
 
 {{< /tab >}}
@@ -316,16 +316,25 @@ Unknown parameters are rejected when the connection is created.
 | Parameter           | Type    | Default              | Description |
 |---------------------|---------|----------------------|-------------|
 | `connection`        | String  | Required             | Registered connection Resource name; must not be blank |
-| `model`             | String  | `"nomic-embed-text"` | Embedding model name; omitted or null uses this setup default |
-| `truncate`          | boolean | `true`               | Whether Ollama truncates inputs that exceed the model's context length; if `false`, such inputs fail |
-| `keep_alive`        | String / Number | None         | How long the model stays loaded after a request: an Ollama duration such as `"5m"` or `"-1m"`, or a number of seconds, sent as a duration such as `"300s"`; omitted or null uses the Ollama server's default (5 minutes unless `OLLAMA_KEEP_ALIVE` is set). Ollama validates the duration when a request is made |
+| `model`             | String  | `"nomic-embed-text"` | Non-blank embedding model name; omitted or null at initialization uses this setup default |
+| `truncate`          | boolean | `true`               | Whether Ollama truncates inputs that exceed the model's context length; if `false`, such inputs fail. Null is rejected |
+| `keep_alive`        | String / Number | None         | How long the model stays loaded after a request: an Ollama duration such as `"5m"` or `"-1m"`, or a finite number of seconds, sent as a duration such as `"300s"`; omitted or null uses the Ollama server's default (5 minutes unless `OLLAMA_KEEP_ALIVE` is set). Ollama validates the duration when a request is made |
 | `additional_kwargs` | Map     | `{}`                 | Additional Ollama parameters sent with each request, such as `num_ctx`; entries named `model`, `truncate`, or `keep_alive` override the named parameters. Keys must be strings; null is rejected |
 
 {{< /tab >}}
 
 {{< /tabs >}}
 
-Unknown parameters are rejected when the setup is created.
+Unknown top-level setup parameters are rejected. Use `additional_kwargs` only when creating the setup. Its entries override the matching named parameters before validation. The setup converts model IDs to strings before checking for blank names. Ollama receives `model`, `truncate`, and `keep_alive` as request fields and the remaining entries as model `options`.
+
+Pass overrides directly to `setup.embed`, never in `additional_kwargs` (even an empty map or null). For example, with `keep_alive="5m"`, the following calls disable truncation for one request, keep the five-minute duration, and send only `num_ctx` in `options`:
+
+- Python: `setup.embed("query", truncate=False, num_ctx=2048)`
+- Java: `setup.embed("query", Map.of("truncate", false, "num_ctx", 2048))`
+
+Omitting a field inherits its setup value. To use the server's duration for one call, pass `keep_alive=None` in Python or `Collections.singletonMap("keep_alive", null)` in Java. The next call uses `"5m"` again. A setup rejects a null `model` or `truncate` override before contacting Ollama.
+
+Direct connection calls require a non-blank `model` and flat, provider-ready arguments. Only a direct connection call can pass a null `truncate` to use the server default.
 
 #### Usage Example
 {{< tabs "Ollama Usage Example" >}}
