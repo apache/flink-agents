@@ -778,12 +778,10 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
                         && idle
                         && stateManager.hasMoreActionTasks()) {
                     mailboxExecutor.submit(
-                            () ->
-                                    tryProcessActionTaskForKey(
-                                            key, owner.getBusinessKey(), owner.getInputRunId()),
+                            () -> tryProcessActionTaskForKey(key, owner.getBusinessKey()),
                             "process timer action task");
                 }
-                maybeFinishCurrentInput(key, owner.getInputRunId());
+                maybeFinishCurrentInput(key);
             } catch (Throwable failure) {
                 abortActiveRun(key, activeRun, failure);
                 throw failure;
@@ -813,24 +811,18 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
     /** Resolves one context key for an input and reuses it for the entire agent run. */
     private void processInputEvent(Object key, Event inputEvent) throws Exception {
         final String contextKey;
-        final ExecutionTime started = ExecutionTime.now();
-        final TraceContext attemptContext;
+        final ActiveRun activeRun;
         try {
             contextKey = resolveContextKey(key);
-            AgentRunTrace trace = new AgentRunTrace(inputEvent);
-            attemptContext = trace.prepareAttempt(contextKey, agentPlan.getAgentName(), started);
-            stateManager.setAgentRunTrace(trace);
+            activeRun = startActiveRun(key, contextKey, inputEvent);
         } catch (Exception e) {
             builtInMetrics.markInputEventFailed(inputEvent);
             throw e;
         }
-        builtInMetrics.markInputRunStarted(inputEvent, attemptContext);
-        ActiveRun activeRun =
-                startActiveRun(key, inputEvent.getId().toString(), attemptContext, started);
         try {
             TraceContext eventTraceContext =
                     TraceContext.forEvent(
-                            attemptContext,
+                            activeRun.traceContext,
                             inputEvent.getType(),
                             inputEvent.getId().toString(),
                             null,
@@ -978,10 +970,7 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
             // Kick mail for the normal engine only: it has no workers, so processActionTaskForKey
             // runs from the mail. The parallel engine's addTask above already dispatched permits.
             mailboxExecutor.submit(
-                    () ->
-                            tryProcessActionTaskForKey(
-                                    key, contextKey, eventTraceContext.getInputRunId()),
-                    "process action task");
+                    () -> tryProcessActionTaskForKey(key, contextKey), "process action task");
         }
     }
 
@@ -1042,10 +1031,9 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
     }
 
     /** Kick mail used only on the normal engine to drive queued-task processing for a key. */
-    private void tryProcessActionTaskForKey(
-            Object key, String contextKey, @Nullable String inputRunId) {
+    private void tryProcessActionTaskForKey(Object key, String contextKey) {
         try {
-            processActionTaskForKey(key, contextKey, inputRunId);
+            processActionTaskForKey(key, contextKey);
         } catch (Throwable t) {
             // MailboxExecutor.submit() stores task failures in its Future. Catch Throwable and
             // rethrow via execute() so Errors fail the task instead of leaving the key in-flight.
@@ -1058,7 +1046,7 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
         }
     }
 
-    private void maybeFinishCurrentInput(Object key, @Nullable String inputRunId) throws Exception {
+    private void maybeFinishCurrentInput(Object key) throws Exception {
         setCurrentKey(key);
         ActiveRun activeRun = activeRuns.get(key);
         if (activeRun == null
@@ -1094,16 +1082,7 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
             checkState(
                     eventRouter.getKeySegmentQueue().removeKey(key),
                     "Current key" + key + " is missing from the segmentedQueue.");
-            builtInMetrics.markInputRunCompleted(inputRunId);
-            ExecutionTime end = ExecutionTime.now();
-            traceLogWriter.appendAndFlush(
-                    new TraceRecord(
-                            finishedRun.traceContext,
-                            end.timestamp,
-                            TraceRecord.Statuses.SUCCESS,
-                            null,
-                            end.millisSince(finishedRun.started),
-                            null));
+            completeActiveRun(finishedRun);
         } catch (Throwable failure) {
             abortActiveRun(key, activeRun, failure);
             throw failure;
@@ -1115,8 +1094,7 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
         processPendingWatermarks();
     }
 
-    private void processActionTaskForKey(Object key, String contextKey, @Nullable String inputRunId)
-            throws Exception {
+    private void processActionTaskForKey(Object key, String contextKey) throws Exception {
         ActiveRun activeRun = activeRuns.get(key);
         if (activeRun == null) {
             return;
@@ -1127,7 +1105,7 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
 
             ActionTask actionTask = pollNextActionTask();
             if (actionTask == null) {
-                maybeFinishCurrentInput(key, inputRunId);
+                maybeFinishCurrentInput(key);
                 return;
             }
             processActionTask(key, contextKey, actionTask);
@@ -1319,10 +1297,7 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
 
         boolean currentInputEventFinished = false;
         if (isFinished) {
-            actionTask
-                    .getRunnerContext()
-                    .getBuiltInMetrics()
-                    .markActionExecuted(actionTask.action.getName());
+            builtInMetrics.markActionExecuted(actionTask.action.getName());
             // Apply all effects before deciding whether this run can finish.
             applyActionStateUpdates(actionTask);
             currentInputEventFinished = !stateManager.hasMoreActionTasks();
@@ -1345,15 +1320,12 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
 
         // 3. Process the next InputEvent or next action task
         if (currentInputEventFinished) {
-            maybeFinishCurrentInput(key, actionTask.getTraceContext().getInputRunId());
+            maybeFinishCurrentInput(key);
         } else if (stateManager.hasMoreActionTasks()) {
             // If the current key has additional action tasks remaining, we should submit a new mail
             // to continue processing them.
             mailboxExecutor.submit(
-                    () ->
-                            tryProcessActionTaskForKey(
-                                    key, contextKey, actionTask.getTraceContext().getInputRunId()),
-                    "process action task");
+                    () -> tryProcessActionTaskForKey(key, contextKey), "process action task");
         }
     }
 
@@ -1878,7 +1850,6 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
                 });
 
         Iterable<Object> keys = stateManager.getProcessingKeys();
-        long activeInputRuns = 0L;
         if (keys != null) {
             int maxParallelism = getRuntimeContext().getTaskInfo().getMaxNumberOfParallelSubtasks();
             KeyGroupRange currentSubtaskKeyGroupRange =
@@ -1895,15 +1866,9 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
                 }
                 setCurrentKey(key);
                 String contextKey = resolveContextKey(key);
-                AgentRunTrace trace = stateManager.restoreAgentRunTrace();
-                ExecutionTime started = ExecutionTime.now();
-                TraceContext attemptContext =
-                        trace.prepareAttempt(contextKey, agentPlan.getAgentName(), started);
-                stateManager.setAgentRunTrace(trace);
-                builtInMetrics.restoreInputRun(attemptContext);
+                startActiveRun(key, contextKey, null);
                 recoveringTimerKeys.add(key);
                 eventRouter.getKeySegmentQueue().addKeyToLastSegment(key);
-                startActiveRun(key, null, attemptContext, started);
                 // Align with the task-level replay: re-emit the record start for the resumed round
                 // so listeners observe a paired start/finished bracket as well. Emitted before
                 // either engine dispatches, so no callback for this record can precede it.
@@ -1921,16 +1886,14 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
                         mailboxExecutor.execute(
                                 () ->
                                         runWithParallelExecutionLock(
-                                                () ->
-                                                        tryProcessActionTaskForKey(
-                                                                key, contextKey, trace.inputRunId)),
+                                                () -> tryProcessActionTaskForKey(key, contextKey)),
                                 "resume waiting run");
                     }
                 } else {
                     // The normal engine has no workers; the kick mail drives
                     // processActionTaskForKey.
                     mailboxExecutor.submit(
-                            () -> tryProcessActionTaskForKey(key, contextKey, trace.inputRunId),
+                            () -> tryProcessActionTaskForKey(key, contextKey),
                             "process action task");
                 }
             }
@@ -1938,9 +1901,7 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
             // Each recovered key has one active input record occupying in-flight budget; queued
             // pending records for these keys are added below.
             inFlightInputRecords = ownedKeys.size();
-            activeInputRuns = ownedKeys.size();
         }
-        builtInMetrics.restoreActiveInputRuns(activeInputRuns);
 
         long[] pendingInputEvents = {0L};
         // Recovered pending input records will each be dequeued, processed, and decremented when
@@ -1964,11 +1925,6 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
                 getKeyedStateBackend(),
                 (key, state) -> {
                     setCurrentKey(key);
-                    for (TimerOperation registration : state.values()) {
-                        if (registration.getMode() == TimerMode.CURRENT_RUN_WAIT_FOR_TRIGGER) {
-                            builtInMetrics.restoreInputRun(registration.restoreOwnerContext());
-                        }
-                    }
                     reregisterCurrentKeyTimers();
                 });
     }
@@ -2396,11 +2352,7 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
                         .completeAction();
             }
             if (lifecyclePrepared) {
-                // Scope-aware: an action inside a graph call reports to that call's metrics.
-                actionTask
-                        .getRunnerContext()
-                        .getBuiltInMetrics()
-                        .markActionExecuted(actionTask.action.getName());
+                builtInMetrics.markActionExecuted(actionTask.action.getName());
             }
             applyActionStateUpdates(actionTask);
             if (submittedTask == null) {
@@ -2411,9 +2363,7 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
         @Override
         public void finishGroup(@Nullable ParallelExecutionTask lastCommitted) throws Exception {
             if (lastCommitted != null) {
-                Work committed = (Work) lastCommitted;
-                maybeFinishCurrentInput(
-                        key, committed.actionTask.getTraceContext().getInputRunId());
+                maybeFinishCurrentInput(key);
             }
         }
     }
@@ -2445,22 +2395,36 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
         }
     }
 
-    private ActiveRun startActiveRun(
-            Object key,
-            @Nullable String rootEventId,
-            TraceContext traceContext,
-            ExecutionTime started) {
+    private ActiveRun startActiveRun(Object key, String contextKey, @Nullable Event inputEvent)
+            throws Exception {
+        AgentRunTrace trace =
+                inputEvent != null
+                        ? new AgentRunTrace(inputEvent)
+                        : stateManager.restoreAgentRunTrace();
+        ExecutionTime started = ExecutionTime.now();
+        TraceContext traceContext =
+                trace.prepareAttempt(contextKey, agentPlan.getAgentName(), started);
+        stateManager.setAgentRunTrace(trace);
+        String rootEventId = inputEvent != null ? inputEvent.getId().toString() : null;
         ActiveRun activeRun = new ActiveRun(nextRecordIndex++, rootEventId, traceContext, started);
         activeRuns.put(key, activeRun);
-        traceLogWriter.appendAndFlush(
-                new TraceRecord(
-                        traceContext,
-                        started.timestamp,
-                        TraceRecord.Statuses.STARTED,
-                        null,
-                        null,
-                        null));
+        if (inputEvent != null) {
+            builtInMetrics.markInputRunStarted(inputEvent, traceContext);
+        } else {
+            builtInMetrics.restoreInputRun(traceContext);
+        }
+        traceLogWriter.appendAndFlush(TraceRecords.started(traceContext, started.timestamp));
         return activeRun;
+    }
+
+    private void completeActiveRun(ActiveRun finishedRun) {
+        builtInMetrics.markInputRunCompleted(finishedRun.traceContext.getInputRunId());
+        ExecutionTime end = ExecutionTime.now();
+        traceLogWriter.appendAndFlush(
+                TraceRecords.succeeded(
+                        finishedRun.traceContext,
+                        end.timestamp,
+                        end.millisSince(finishedRun.started)));
     }
 
     private void abortActiveRun(Object key, @Nullable ActiveRun run, Throwable failure) {
@@ -2470,13 +2434,12 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
         builtInMetrics.markInputRunFailed(run.traceContext.getInputRunId());
         ExecutionTime end = ExecutionTime.now();
         traceLogWriter.appendAndFlush(
-                new TraceRecord(
+                TraceRecords.failed(
                         run.traceContext,
                         end.timestamp,
-                        TraceRecord.Statuses.FAILED,
-                        null,
                         end.millisSince(run.started),
-                        TraceRecords.errorAttributes(failure)));
+                        failure,
+                        null));
     }
 
     /** An active agent run and its scheduling order for continuation-based execution. */

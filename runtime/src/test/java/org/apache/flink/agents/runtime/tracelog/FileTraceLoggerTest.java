@@ -769,8 +769,9 @@ class FileTraceLoggerTest {
         TraceRecord record =
                 TraceRecords.failed(
                         actionContext,
-                        "LongErrorType",
-                        "long error message",
+                        "2026-01-01T00:00:01Z",
+                        10.0,
+                        new RuntimeException("long error message"),
                         "long-problem-category");
 
         logger.append(record, TraceLogLevel.STANDARD);

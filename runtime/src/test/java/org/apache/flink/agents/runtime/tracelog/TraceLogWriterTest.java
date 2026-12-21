@@ -123,7 +123,8 @@ class TraceLogWriterTest {
                                 List.of(Map.of("scope", "ALL", "level", "OFF"))));
         SimpleCounter writeFailures = openWithWriteFailureCounter(writer);
 
-        writer.appendAndFlush(TraceRecords.started(actionContext("process")));
+        writer.appendAndFlush(
+                TraceRecords.started(actionContext("process"), "2026-01-01T00:00:00Z"));
         writer.appendAndFlush(inputRecord(null));
 
         verify(mockLogger, times(0)).append(any(), any());
@@ -145,13 +146,15 @@ class TraceLogWriterTest {
         List<TraceRecord> records =
                 List.of(
                         inputRecord(null),
-                        TraceRecords.started(action),
+                        TraceRecords.started(action, "2026-01-01T00:00:00Z"),
                         TraceRecords.started(
                                 action.childExecution(
-                                        UUID.randomUUID().toString(), "tool", "lookup", null)),
+                                        UUID.randomUUID().toString(), "tool", "lookup", null),
+                                "2026-01-01T00:00:00Z"),
                         TraceRecords.started(
                                 action.childExecution(
-                                        UUID.randomUUID().toString(), "tool", "other", null)));
+                                        UUID.randomUUID().toString(), "tool", "other", null),
+                                "2026-01-01T00:00:00Z"));
 
         records.forEach(writer::appendAndFlush);
 

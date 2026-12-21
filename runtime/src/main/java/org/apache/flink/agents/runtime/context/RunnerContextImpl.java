@@ -64,7 +64,6 @@ import org.apache.flink.agents.runtime.memory.MemoryEventBuilder;
 import org.apache.flink.agents.runtime.memory.MemoryEventSettings;
 import org.apache.flink.agents.runtime.memory.MemoryObjectImpl;
 import org.apache.flink.agents.runtime.memory.MemoryValueObservation;
-import org.apache.flink.agents.runtime.metrics.BuiltInMetrics;
 import org.apache.flink.agents.runtime.metrics.FlinkAgentsMetricGroupImpl;
 import org.apache.flink.agents.runtime.subagent.InternalSubagentSetup;
 import org.apache.flink.agents.runtime.subgraph.SubgraphCallManager;
@@ -219,7 +218,6 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
     protected final Runnable mailboxThreadChecker;
     protected final AgentPlan agentPlan;
     protected final ResourceCache resourceCache;
-    protected final BuiltInMetrics builtInMetrics;
 
     protected MemoryContext memoryContext;
     protected String actionName;
@@ -291,13 +289,6 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
         this.mailboxThreadChecker = mailboxThreadChecker;
         this.agentPlan = agentPlan;
         this.resourceCache = resourceCache;
-        this.builtInMetrics =
-                agentMetricGroup == null
-                        ? null
-                        : new BuiltInMetrics(
-                                agentMetricGroup,
-                                agentPlan,
-                                toolName -> resourceCache.hasResource(toolName, ResourceType.TOOL));
         this.memoryEventSettings = MemoryEventSettings.from(agentPlan.getConfigData());
         this.ltmObservationConfigured =
                 memoryEventSettings.generate(MemoryEventSettings.MemoryOp.LONG_TERM_UPDATE)
@@ -308,11 +299,6 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
 
     public void setLongTermMemory(InteranlBaseLongTermMemory ltm) {
         this.ltm = ltm;
-    }
-
-    /** The metrics in effect: the child plan's while inside a sub-agent call, else the root's. */
-    public BuiltInMetrics getBuiltInMetrics() {
-        return resourceScope != null ? resourceScope.getBuiltInMetrics() : builtInMetrics;
     }
 
     /**
@@ -2087,20 +2073,10 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
 
         private final AgentPlan childPlan;
         private final ResourceCache childResourceCache;
-        private final BuiltInMetrics builtInMetrics;
 
-        public ResourceScope(
-                FlinkAgentsMetricGroupImpl agentMetricGroup,
-                AgentPlan childPlan,
-                ResourceCache childResourceCache) {
+        public ResourceScope(AgentPlan childPlan, ResourceCache childResourceCache) {
             this.childPlan = childPlan;
             this.childResourceCache = childResourceCache;
-            this.builtInMetrics =
-                    new BuiltInMetrics(
-                            agentMetricGroup,
-                            childPlan,
-                            toolName ->
-                                    childResourceCache.hasResource(toolName, ResourceType.TOOL));
         }
 
         public AgentPlan getChildPlan() {
@@ -2114,10 +2090,6 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
         @Nullable
         public String getScopeName() {
             return childResourceCache.getScope();
-        }
-
-        public BuiltInMetrics getBuiltInMetrics() {
-            return builtInMetrics;
         }
     }
 }
