@@ -15,6 +15,13 @@
 #  See the License for the specific language governing permissions and
 # limitations under the License.
 #################################################################################
+"""Declare agent actions and resources.
+
+Resource declarations on an Agent require ``@staticmethod``. The resource
+decorator can appear above or below it. For instance-specific resources,
+use ``add_resource()`` in ``__init__``.
+"""
+
 from dataclasses import dataclass
 from typing import Callable
 
@@ -47,7 +54,7 @@ class ActionDeclaration:
         Optional action name override; ``None`` means use the attribute name.
     """
 
-    trigger_conditions: tuple
+    trigger_conditions: tuple[str, ...]
     func: Function
     name: str | None = None
 

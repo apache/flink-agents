@@ -34,7 +34,8 @@ import java.lang.annotation.Target;
 @Retention(RetentionPolicy.RUNTIME)
 public @interface Tool {
     /**
-     * The description of the tool. If not provided, the field/method name will be used.
+     * Describes a tool declared on a method. The description defaults to an empty string. For
+     * fields, the plan uses the tool's own metadata and ignores this attribute.
      *
      * @return the description of the tool
      */

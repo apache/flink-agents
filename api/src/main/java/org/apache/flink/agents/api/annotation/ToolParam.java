@@ -34,9 +34,9 @@ import java.lang.annotation.Target;
 public @interface ToolParam {
 
     /**
-     * Whether the tool argument is required.
-     *
-     * @return true if the argument is required, false otherwise.
+     * Whether the argument must be supplied when no {@link #defaultValue()} is declared. If false
+     * and no default is declared, {@link #nullable()} must be true and an omitted argument receives
+     * {@code null}.
      */
     boolean required() default true;
 
@@ -60,13 +60,15 @@ public @interface ToolParam {
     String NO_DEFAULT = "\u0000";
 
     /**
-     * The default value as JSON (including quotes for strings). Applied only when omitted.
-     *
-     * @return a string representing the default value of the argument.
+     * JSON value used when the argument is omitted, including quotes for strings. Declaring a
+     * default makes the argument optional even when {@link #required()} is true.
      */
     String defaultValue() default NO_DEFAULT;
 
-    /** Whether an explicitly supplied null is accepted. */
+    /**
+     * Whether the argument accepts an explicit {@code null}. This alone does not allow omission.
+     * Primitive parameters cannot be nullable.
+     */
     boolean nullable() default false;
 
     /** Inclusive numeric bounds, expressed as decimal numbers. */

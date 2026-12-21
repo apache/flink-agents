@@ -24,8 +24,8 @@ import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 
 /**
- * Declares an MCP server using a public static method with no arguments that returns a {@link
- * org.apache.flink.agents.api.resource.ResourceDescriptor}.
+ * Declares an MCP server under the annotated method's name. Annotate a public static, zero-argument
+ * method returning a {@code ResourceDescriptor}.
  *
  * <p>Building the agent plan reads the descriptor without contacting the server. At startup, the
  * operator discovers the server's tools and prompts and registers each as a resource. Closing a
@@ -42,28 +42,21 @@ import java.lang.annotation.Target;
  *     }
  * }
  * }</pre>
- *
- * <p>This is the Java equivalent of Python's {@code @mcp_server} decorator.
  */
 @Target(ElementType.METHOD)
 @Retention(RetentionPolicy.RUNTIME)
 public @interface MCPServer {
     /**
-     * Specifies the implementation language for the MCP server connection.
-     *
-     * <p>Supported values:
+     * Selects the MCP client implementation. Values are case-insensitive. The agent plan rejects
+     * unsupported values during construction.
      *
      * <ul>
-     *   <li><b>"auto"</b> (default): Automatically selects the language based on JDK version. Uses
-     *       Python for JDK 16 and below, and Java for JDK 17+.
-     *   <li><b>"python"</b>: Forces the use of Python-based MCP server implementation.
-     *   <li><b>"java"</b>: Forces the use of Java-based MCP server implementation.
+     *   <li>{@code auto} (default): Uses Java on JDK 17 or later and Python on earlier JDKs.
+     *   <li>{@code java}: Uses Java and requires JDK 17 or later.
+     *   <li>{@code python}: Uses Python regardless of the JDK version.
      * </ul>
      *
-     * <p>The language selection affects how the agent plan communicates with the MCP server and
-     * which runtime dependencies are required.
-     *
-     * @return the language identifier ("auto", "python", or "java")
+     * @return the implementation language or {@code auto}
      */
     String lang() default "auto";
 }

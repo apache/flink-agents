@@ -31,9 +31,13 @@ from flink_agents.api.chat_models.chat_model import BaseChatModelSetup
 from flink_agents.api.chat_result import ChatResult
 from flink_agents.api.decorators import (
     action,
+    chat_model_connection,
     chat_model_setup,
     embedding_model_connection,
     embedding_model_setup,
+    mcp_server,
+    prompt,
+    skills,
     tool,
     vector_store,
 )
@@ -46,6 +50,7 @@ from flink_agents.api.events.event import Event, InputEvent, OutputEvent
 from flink_agents.api.events.event_type import EventType
 from flink_agents.api.function import JavaFunction
 from flink_agents.api.function import PythonFunction as ApiPythonFunction
+from flink_agents.api.prompts.prompt import LocalPrompt
 from flink_agents.api.resource import (
     JavaResourceDescriptor,
     ResourceDescriptor,
@@ -53,6 +58,7 @@ from flink_agents.api.resource import (
     ResourceType,
 )
 from flink_agents.api.runner_context import RunnerContext
+from flink_agents.api.skills import Skills
 from flink_agents.api.tools import InjectedArg
 from flink_agents.api.tools.function_tool import FunctionTool as ApiFunctionTool
 from flink_agents.api.vector_stores.vector_store import (
@@ -60,7 +66,7 @@ from flink_agents.api.vector_stores.vector_store import (
     Document,
 )
 from flink_agents.plan.actions.action import Action
-from flink_agents.plan.agent_plan import AgentPlan
+from flink_agents.plan.agent_plan import SKILLS_CONFIG, AgentPlan
 from flink_agents.plan.configuration import AgentConfiguration
 from flink_agents.plan.function import PythonFunction
 from flink_agents.plan.resource_provider import (
@@ -519,8 +525,82 @@ def decorated_query_order(order_id: str, tenant_id: str) -> str:
     return f"{tenant_id}:{order_id}"
 
 
-def test_agent_plan_serializes_and_deserializes_tool_injected_args() -> None:
-    agent_plan = AgentPlan.from_agent(AgentWithInjectedTool(), AgentConfiguration())
+class AgentWithOuterStaticMethod(Agent):
+    @staticmethod
+    @chat_model_connection
+    def connection() -> ResourceDescriptor:
+        return ResourceDescriptor(clazz="custom.vendor.Connection")
+
+    @staticmethod
+    @prompt
+    def greeting() -> LocalPrompt:
+        return LocalPrompt(template="Hello")
+
+    @staticmethod
+    @mcp_server
+    def server() -> ResourceDescriptor:
+        return ResourceDescriptor(clazz=ResourceName.MCP_SERVER)
+
+    @staticmethod
+    @skills
+    def local_skills() -> Skills:
+        return Skills.from_local_dir("/tmp/skills")
+
+
+def test_staticmethod_discovers_resource_decorators_on_inner_functions() -> None:
+    plan = AgentPlan.from_agent(AgentWithOuterStaticMethod(), AgentConfiguration())
+    providers = plan.resource_providers
+    assert "connection" in providers[ResourceType.CHAT_MODEL_CONNECTION]
+    assert "greeting" in providers[ResourceType.PROMPT]
+    assert "server" in providers[ResourceType.MCP_SERVER]
+    assert SKILLS_CONFIG in providers[ResourceType.SKILLS]
+
+
+@pytest.mark.parametrize(
+    "decorator", [chat_model_connection, prompt, mcp_server, skills, tool]
+)
+def test_resource_declaration_requires_staticmethod(decorator) -> None:
+    class InstanceAgent(Agent):
+        @decorator
+        def resource(self) -> None:
+            pytest.fail("Invalid resource declarations must not be invoked")
+
+    with pytest.raises(TypeError, match="resource.*@staticmethod"):
+        AgentPlan.from_agent(InstanceAgent(), AgentConfiguration())
+
+
+def test_zero_argument_prompt_requires_staticmethod() -> None:
+    class PromptAgent(Agent):
+        @prompt
+        def greeting() -> LocalPrompt:
+            return LocalPrompt(template="Hello")
+
+    with pytest.raises(TypeError, match="greeting.*@staticmethod"):
+        AgentPlan.from_agent(PromptAgent(), AgentConfiguration())
+
+
+def test_classmethod_cannot_hide_a_resource_declaration() -> None:
+    class ClassAgent(Agent):
+        @classmethod
+        @chat_model_connection
+        def connection(cls) -> ResourceDescriptor:
+            pytest.fail("Invalid resource declarations must not be invoked")
+
+    with pytest.raises(TypeError, match="connection.*@staticmethod"):
+        AgentPlan.from_agent(ClassAgent(), AgentConfiguration())
+
+
+class AgentWithInnerToolDecorator(Agent):
+    query_order = staticmethod(decorated_query_order)
+
+
+@pytest.mark.parametrize(
+    "agent_class", [AgentWithInjectedTool, AgentWithInnerToolDecorator]
+)
+def test_agent_plan_serializes_and_deserializes_tool_injected_args(
+    agent_class: type[Agent],
+) -> None:
+    agent_plan = AgentPlan.from_agent(agent_class(), AgentConfiguration())
     json_value = agent_plan.model_dump_json(serialize_as_any=True)
 
     raw_plan = json.loads(json_value)

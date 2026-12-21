@@ -583,21 +583,19 @@ public class AgentPlan implements Serializable {
                 }
                 annotationSkills.put(method.getName(), (Skills) value);
             } else if (method.isAnnotationPresent(MCPServer.class)) {
-                // Check the MCPServer annotation version to determine which version to use.
-                MCPServer MCPServerAnnotation = method.getAnnotation(MCPServer.class);
-                String lang = MCPServerAnnotation.lang();
+                String lang = method.getAnnotation(MCPServer.class).lang();
                 int javaVersion = Runtime.version().feature();
-
                 if (lang.equalsIgnoreCase("auto")) {
                     lang = javaVersion >= 17 ? "java" : "python";
-                } else if (lang.equalsIgnoreCase("java") && javaVersion < 17) {
-                    throw new UnsupportedOperationException(
-                            "Java version is less than 17, please use python MCP server.");
                 }
 
                 if (lang.equalsIgnoreCase("java")) {
+                    if (javaVersion < 17) {
+                        throw new UnsupportedOperationException(
+                                "Java version is less than 17, please use python MCP server.");
+                    }
                     extractJavaMCPServer(method);
-                } else {
+                } else if (lang.equalsIgnoreCase("python")) {
                     LOG.warn(
                             "Using the Python MCP server with cross-language support. The Java version is "
                                     + javaVersion);
@@ -615,6 +613,11 @@ public class AgentPlan implements Serializable {
                                 return builder.build();
                             },
                             true);
+                } else {
+                    throw new IllegalArgumentException(
+                            String.format(
+                                    "Unsupported @MCPServer language '%s' on method '%s'. Expected auto, java, or python.",
+                                    lang, method.getName()));
                 }
             }
         }
