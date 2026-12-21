@@ -20,12 +20,14 @@ package org.apache.flink.agents.api.yaml.spec;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import org.apache.flink.agents.api.annotation.Internal;
 import org.apache.flink.agents.api.hooks.HookContext;
 import org.apache.flink.agents.api.yaml.Language;
 
 import java.util.List;
 
 /** Named hook function reference. Java methods may declare a specialized context parameter. */
+@Internal
 public final class HookSpec {
     private final String name;
     private final String function;

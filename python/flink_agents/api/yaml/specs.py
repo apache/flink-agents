@@ -296,6 +296,7 @@ class ActionSpec(BaseModel):
     type: Language | None = None
 
 
+@internal
 class HookSpec(BaseModel):
     """Named function implementing a hook."""
 
@@ -351,6 +352,7 @@ class _McpTools(BaseModel, frozen=True, extra="forbid"):
     mcp_tools: _McpToolsByServer | _McpToolsByServerAndPattern
 
 
+@internal
 class HookTargetSpec(RootModel[_Tools | _MatchingTools | _McpTools], frozen=True):
     """A single YAML selector for a hook binding."""
 
@@ -377,6 +379,7 @@ class HookTargetSpec(RootModel[_Tools | _MatchingTools | _McpTools], frozen=True
         return self._target
 
 
+@internal
 class HookBindingSpec(BaseModel, extra="forbid"):
     """Agent-scoped hooks for a tool selection."""
 

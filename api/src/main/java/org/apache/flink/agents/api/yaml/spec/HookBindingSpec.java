@@ -20,12 +20,14 @@ package org.apache.flink.agents.api.yaml.spec;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import org.apache.flink.agents.api.annotation.Internal;
 import org.apache.flink.agents.api.hooks.HookBinding;
 import org.apache.flink.agents.api.hooks.ToolHookPoint;
 
 import java.util.List;
 
 /** An agent-scoped YAML binding of named hooks to a resource selection. */
+@Internal
 public final class HookBindingSpec {
     private final HookBinding binding;
 

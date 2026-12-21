@@ -20,6 +20,7 @@ package org.apache.flink.agents.api.yaml.spec;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.databind.JsonNode;
+import org.apache.flink.agents.api.annotation.Internal;
 import org.apache.flink.agents.api.hooks.HookTarget;
 
 import java.util.ArrayList;
@@ -27,6 +28,7 @@ import java.util.List;
 import java.util.Map;
 
 /** A single YAML selector for a hook binding. */
+@Internal
 public final class HookTargetSpec {
     private static final String FIELD_SERVER = "server";
     private static final String FIELD_PATTERN = "pattern";
