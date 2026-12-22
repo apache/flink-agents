@@ -42,6 +42,7 @@ final class FakeOpenAICompletionsEndpoint implements AutoCloseable {
 
     private final HttpServer server;
     private volatile String lastRequestBody;
+    private volatile String lastQuery;
 
     private FakeOpenAICompletionsEndpoint(HttpServer server) {
         this.server = server;
@@ -87,6 +88,7 @@ final class FakeOpenAICompletionsEndpoint implements AutoCloseable {
         server.createContext(
                 "/",
                 exchange -> {
+                    endpoint.lastQuery = exchange.getRequestURI().getQuery();
                     endpoint.lastRequestBody =
                             new String(
                                     exchange.getRequestBody().readAllBytes(),
@@ -103,6 +105,10 @@ final class FakeOpenAICompletionsEndpoint implements AutoCloseable {
 
     String lastRequestBody() {
         return lastRequestBody;
+    }
+
+    String lastQuery() {
+        return lastQuery;
     }
 
     String baseUrl() {

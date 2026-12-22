@@ -35,8 +35,7 @@ import org.apache.flink.agents.api.resource.ResourceDescriptor;
  *       with {@code --api-key}.
  * </ul>
  *
- * <p>All other connection arguments ({@code timeout}, {@code max_retries}, {@code default_headers})
- * behave exactly as in {@link OpenAICompletionsConnection}.
+ * <p>All other options behave as in {@link OpenAICompletionsConnection}.
  *
  * <p>Example usage:
  *

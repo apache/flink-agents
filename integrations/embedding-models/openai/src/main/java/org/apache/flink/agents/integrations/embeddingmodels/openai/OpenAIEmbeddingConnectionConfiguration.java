@@ -19,6 +19,7 @@
 package org.apache.flink.agents.integrations.embeddingmodels.openai;
 
 import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
 import org.apache.flink.agents.api.annotation.Stable;
 import org.apache.flink.agents.api.configuration.NonBlank;
 import org.apache.flink.agents.api.configuration.NumericRange;
@@ -34,8 +35,9 @@ import java.util.Map;
  *
  * <p>{@code timeout} accepts a {@link Duration}, a duration string such as {@code "30 s"} or {@code
  * "PT30S"}, or an integer number of milliseconds; it must be between 0 and {@code
- * Integer.MAX_VALUE} milliseconds, and 0 disables timeouts. {@code default_headers} must map string
- * names to string values; HTTP rules for header names and values are left to the SDK.
+ * Integer.MAX_VALUE} milliseconds, and 0 disables timeouts. {@code default_headers} and {@code
+ * default_query} must map string names to string values; HTTP rules for header names and values are
+ * left to the SDK.
  */
 @Stable(since = ApiVersions.V1_0_0)
 public final class OpenAIEmbeddingConnectionConfiguration extends ResourceConfiguration {
@@ -87,9 +89,22 @@ public final class OpenAIEmbeddingConnectionConfiguration extends ResourceConfig
                                     + " and OpenAI-Project.")
                     .build();
 
+    @Experimental(since = ApiVersions.V1_0_0)
+    @SuppressWarnings("unchecked")
+    public static final ResourceOption<Map<String, String>> DEFAULT_QUERY =
+            ResourceOption.builder(
+                            "default_query", (Class<Map<String, String>>) (Class<?>) Map.class)
+                    .description("URL query parameters for every request.")
+                    .build();
+
     private OpenAIEmbeddingConnectionConfiguration(Map<String, Object> arguments) {
         super(arguments);
-        Duration timeout = get(TIMEOUT);
+        validateTimeout(get(TIMEOUT));
+        validateStringMap(DEFAULT_HEADERS.getKey(), get(DEFAULT_HEADERS));
+        validateStringMap(DEFAULT_QUERY.getKey(), get(DEFAULT_QUERY));
+    }
+
+    static void validateTimeout(Duration timeout) {
         if (timeout.isNegative() || timeout.compareTo(MAX_TIMEOUT) > 0) {
             throw new IllegalArgumentException(
                     TIMEOUT.getKey()
@@ -97,13 +112,15 @@ public final class OpenAIEmbeddingConnectionConfiguration extends ResourceConfig
                             + Integer.MAX_VALUE
                             + " ms");
         }
-        Map<?, ?> headers = get(DEFAULT_HEADERS);
-        if (headers != null) {
-            headers.forEach(
+    }
+
+    static void validateStringMap(String key, Map<?, ?> values) {
+        if (values != null) {
+            values.forEach(
                     (name, value) -> {
                         if (!(name instanceof String) || !(value instanceof String)) {
                             throw new IllegalArgumentException(
-                                    "default_headers: expected string names and values");
+                                    key + ": expected string names and values");
                         }
                     });
         }

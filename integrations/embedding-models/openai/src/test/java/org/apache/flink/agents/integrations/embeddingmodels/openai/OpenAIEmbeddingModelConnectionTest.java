@@ -77,6 +77,7 @@ class OpenAIEmbeddingModelConnectionTest {
         assertThat(options.maxRetries()).isEqualTo(3);
         assertThat(options.headers().values("OpenAI-Organization")).isEmpty();
         assertThat(options.headers().values("OpenAI-Project")).isEmpty();
+        assertThat(options.queryParams().isEmpty()).isTrue();
     }
 
     @Test
@@ -91,6 +92,8 @@ class OpenAIEmbeddingModelConnectionTest {
                                 "http://host/v1#f",
                                 "max_retries",
                                 0,
+                                "default_query",
+                                Map.of("route", "shared"),
                                 "default_headers",
                                 Map.of(
                                         "OpenAI-Organization",
@@ -103,6 +106,7 @@ class OpenAIEmbeddingModelConnectionTest {
                                         "")));
         assertThat(options.baseUrl()).isEqualTo("http://host/v1#f");
         assertThat(options.maxRetries()).isZero();
+        assertThat(options.queryParams().values("route")).containsExactly("shared");
         assertThat(options.headers().values("OpenAI-Organization")).containsExactly("org-1");
         assertThat(options.headers().values("X-Space")).containsExactly("a b");
         assertThat(options.headers().values("X-Tab")).containsExactly("a\tb");
@@ -138,6 +142,10 @@ class OpenAIEmbeddingModelConnectionTest {
                 Arguments.of("base_url", null, "base_url: explicit null"),
                 Arguments.of("base_url", " ", "base_url: value must not be blank"),
                 Arguments.of("base_url", 8080, "base_url: expected a string"),
+                Arguments.of(
+                        "default_query",
+                        Map.of("version", 1),
+                        "default_query: expected string names and values"),
                 Arguments.of("default_headers", "x", "default_headers: "),
                 Arguments.of("default_headers", Map.of("X-Key", 5), stringHeaders),
                 Arguments.of("default_headers", Map.of(5, "x"), stringHeaders),

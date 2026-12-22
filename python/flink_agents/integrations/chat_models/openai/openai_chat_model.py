@@ -58,7 +58,7 @@ from flink_agents.api.configuration import AllowedValues, NonBlank, NumericRange
 from flink_agents.api.resource import ResourceName
 from flink_agents.api.resource_configuration import ResourceConfiguration
 from flink_agents.api.resource_option import ResourceOption
-from flink_agents.api.stability import Experimental, stable
+from flink_agents.api.stability import Experimental, experimental, stable
 from flink_agents.api.tools.tool import Tool
 from flink_agents.integrations.chat_models.chat_model_utils import to_openai_tool
 from flink_agents.integrations.chat_models.openai.openai_utils import (
@@ -147,6 +147,15 @@ def _native_response_format(output_schema: Any) -> Dict[str, Any] | None:
     }
 
 
+def _validate_string_map(key: str, values: dict | None) -> None:
+    """Require string names and values for HTTP headers and query parameters."""
+    if values is not None and any(
+        not isinstance(k, str) or not isinstance(v, str) for k, v in values.items()
+    ):
+        msg = f"{key}: expected string names and values"
+        raise ValueError(msg)
+
+
 @stable(since=V1_0_0)
 class OpenAICompatibleConnectionConfiguration(ResourceConfiguration):
     """Transport options shared by OpenAI and compatible chat clients."""
@@ -168,6 +177,11 @@ class OpenAICompatibleConnectionConfiguration(ResourceConfiguration):
     DEFAULT_HEADERS: ClassVar[ResourceOption[dict]] = ResourceOption(
         "default_headers", dict, description="Extra HTTP headers for every request."
     )
+    DEFAULT_QUERY: Annotated[ResourceOption[dict], Experimental(since=V1_0_0)] = (
+        ResourceOption(
+            "default_query", dict, description="URL query parameters for every request."
+        )
+    )
     REUSE_CLIENT: Annotated[ResourceOption[bool], Experimental(since=V1_0_0)] = (
         ResourceOption(
             "reuse_client", bool, True, description="Reuse the client between requests."
@@ -180,14 +194,10 @@ class OpenAICompatibleConnectionConfiguration(ResourceConfiguration):
     )
 
     def __init__(self, arguments: Mapping[str, Any]) -> None:
-        """Validate HTTP headers and the optional custom transport."""
+        """Validate HTTP options and the optional custom transport."""
         super().__init__(arguments)
-        headers = self.get(self.DEFAULT_HEADERS)
-        if headers is not None and any(
-            not isinstance(k, str) or not isinstance(v, str) for k, v in headers.items()
-        ):
-            msg = "default_headers: expected string names and values"
-            raise ValueError(msg)
+        _validate_string_map("default_headers", self.get(self.DEFAULT_HEADERS))
+        _validate_string_map("default_query", self.get(self.DEFAULT_QUERY))
         client = self.get(self.HTTP_CLIENT)
         if client is not None and not isinstance(client, httpx.Client | httpx2.Client):
             msg = "http_client: expected an httpx.Client or httpx2.Client"
@@ -239,6 +249,8 @@ class OpenAIChatModelConnection(BaseChatModelConnection):
         How long to wait, in seconds, for an API call before failing.
     default_headers : Optional[Dict[str, str]]
         The default headers for API requests.
+    default_query : Optional[Dict[str, str]]
+        URL query parameters for every request. ``extra_query`` overrides matching keys.
     reuse_client : bool
         Whether to reuse the OpenAI client between requests.
     http_client : httpx.Client | httpx2.Client | None
@@ -265,6 +277,11 @@ class OpenAIChatModelConnection(BaseChatModelConnection):
     default_headers: Dict[str, str] | None = Field(
         default=None,
         description=OpenAIConnectionConfiguration.DEFAULT_HEADERS.get_description(),
+    )
+    default_query: Dict[str, str] | None = Field(
+        default=None,
+        repr=False,
+        description=OpenAIConnectionConfiguration.DEFAULT_QUERY.get_description(),
     )
     reuse_client: bool = Field(
         default=OpenAIConnectionConfiguration.REUSE_CLIENT.get_default_value(),
@@ -324,6 +341,7 @@ class OpenAIChatModelConnection(BaseChatModelConnection):
             "max_retries": self.max_retries,
             "timeout": None if self.timeout == 0 else self.timeout,
             "default_headers": self.default_headers,
+            "default_query": self.default_query,
             "http_client": self._http_client,
         }
 
@@ -441,9 +459,7 @@ class OpenAIChatModelConnection(BaseChatModelConnection):
             Model response message. When the response carries a finish reason,
             it is available as ``ChatResult.finish_reason``.
         """
-        # Snapshotted before the native branch below, so the feasibility check is
-        # asked with the parameters as they arrived, before strict is popped below.
-        raw_kwargs = dict(kwargs)
+        native = self._can_apply_native_structured_output(output_schema, tools, kwargs)
 
         # A framework parameter for the tool definitions, not a request field.
         strict = kwargs.pop("strict", False)
@@ -457,26 +473,34 @@ class OpenAIChatModelConnection(BaseChatModelConnection):
                     tool_spec["function"]["strict"] = strict
                     tool_spec["function"]["parameters"]["additionalProperties"] = False
 
-        # Native structured output applies only for a BaseModel schema; a RowTypeInfo
-        # schema carries no response_format.
-        #
-        # The feasibility check is shared with the structured-output query rather than
-        # restated, so the branch applies whenever the query answers other than
-        # INFEASIBLE. Model capability is not asked: a caller that hands this
-        # connection a schema has already chosen to send it.
-        if self._can_apply_native_structured_output(output_schema, tools, raw_kwargs):
-            kwargs["response_format"] = _native_response_format(output_schema)
+        # Only declared options are SDK arguments. Compatible servers can accept
+        # additional JSON fields that the SDK does not recognize.
+        request = {
+            key: kwargs.pop(key)
+            for key in OpenAISetupConfiguration.OPTIONS
+            if key in kwargs
+        }
+        # Omit cleared HTTP options to inherit the connection defaults.
+        for key in ("extra_headers", "extra_query", "timeout"):
+            if request.get(key) is None:
+                request.pop(key, None)
+        if request.get("timeout") == 0:
+            request["timeout"] = None  # The SDK disables timeouts with None.
+        if native:
+            kwargs.pop("response_format", None)
+            request["response_format"] = _native_response_format(output_schema)
 
         response = self.client.chat.completions.create(
             messages=convert_to_openai_messages(messages),
             tools=tool_specs or NOT_GIVEN,
-            **kwargs,
+            extra_body=kwargs or None,
+            **request,
         )
 
         choice = response.choices[0]
         return ChatResult(
             message=convert_from_openai_message(choice.message),
-            model=kwargs.get("model"),
+            model=request.get("model"),
             response_id=response.id,
             usage=TokenUsage(
                 prompt_tokens=response.usage.prompt_tokens,
@@ -531,6 +555,29 @@ class OpenAICompatibleSetupConfiguration(BaseChatModelSetupConfiguration):
         )
     )
 
+    EXTRA_HEADERS: Annotated[ResourceOption[dict], Experimental(since=V1_0_0)] = (
+        ResourceOption(
+            "extra_headers",
+            dict,
+            description="HTTP headers that override connection defaults.",
+        )
+    )
+    EXTRA_QUERY: Annotated[ResourceOption[dict], Experimental(since=V1_0_0)] = (
+        ResourceOption(
+            "extra_query",
+            dict,
+            description="URL query parameters that override matching connection defaults.",
+        )
+    )
+    TIMEOUT: Annotated[ResourceOption[float], Experimental(since=V1_0_0)] = (
+        ResourceOption(
+            "timeout",
+            float,
+            constraint=NumericRange.closed(0.0, MAX_OPENAI_TIMEOUT_SECONDS),
+            description="Override the connection timeout in seconds. Zero disables timeouts.",
+        )
+    )
+
     OPTIONS = (
         "model",
         "temperature",
@@ -539,7 +586,26 @@ class OpenAICompatibleSetupConfiguration(BaseChatModelSetupConfiguration):
         "parallel_tool_calls",
         "strict",
         "reasoning_effort",
+        EXTRA_HEADERS.get_key(),
+        EXTRA_QUERY.get_key(),
+        TIMEOUT.get_key(),
     )
+
+    def __init__(self, arguments: Mapping[str, Any]) -> None:
+        """Validate HTTP options after applying additional_kwargs."""
+        super().__init__(arguments)
+        _validate_string_map("extra_headers", self.get(self.EXTRA_HEADERS))
+        _validate_string_map("extra_query", self.get(self.EXTRA_QUERY))
+
+    @classmethod
+    @override
+    @experimental(since=V1_0_0)
+    def parse_parameters(cls, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        """Validate the HTTP options supplied for this call."""
+        overrides = super().parse_parameters(arguments)
+        _validate_string_map("extra_headers", overrides.get("extra_headers"))
+        _validate_string_map("extra_query", overrides.get("extra_query"))
+        return overrides
 
 
 @stable(since=V1_0_0)
@@ -575,6 +641,20 @@ class OpenAICompatibleChatModelSetup(BaseChatModelSetup):
 
     _setup_configuration: ClassVar[type[OpenAICompatibleSetupConfiguration]]
 
+    extra_headers: dict[str, str] | None = Field(
+        default=None,
+        repr=False,
+        description=OpenAICompatibleSetupConfiguration.EXTRA_HEADERS.get_description(),
+    )
+    extra_query: dict[str, str] | None = Field(
+        default=None,
+        repr=False,
+        description=OpenAICompatibleSetupConfiguration.EXTRA_QUERY.get_description(),
+    )
+    timeout: float | None = Field(
+        default=None,
+        description=OpenAICompatibleSetupConfiguration.TIMEOUT.get_description(),
+    )
     temperature: float | None = Field(
         default=None,
         description=OpenAICompatibleSetupConfiguration.TEMPERATURE.get_description(),
@@ -621,8 +701,14 @@ class OpenAIChatModelSetup(OpenAICompatibleChatModelSetup):
         Allow the model to request multiple tool calls in one turn.
     store : bool
         Store the completion for later retrieval. Defaults to False.
+    extra_headers : Optional[Dict[str, str]]
+        HTTP headers that override matching connection defaults.
+    extra_query : Optional[Dict[str, str]]
+        Additional URL query parameters.
+    timeout : Optional[float]
+        Override the connection timeout in seconds. Zero disables timeouts.
     additional_kwargs : Dict[str, Any]
-        Additional kwargs for the OpenAI API.
+        Additional request body fields for the OpenAI API.
     strict : bool
         Whether to enforce strict schemas for function tools.
     reasoning_effort : Optional[str]

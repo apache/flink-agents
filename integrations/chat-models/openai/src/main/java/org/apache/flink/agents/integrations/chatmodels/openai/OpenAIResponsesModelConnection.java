@@ -59,6 +59,8 @@ import static org.apache.flink.agents.integrations.chatmodels.openai.OpenAIRespo
  *       timeouts. See {@link ResourceDescriptor#getDurationArgument(String, Duration)} for inputs.
  *   <li><b>max_retries</b> (optional): Maximum number of retry attempts; must be non-negative
  *       (default: 3)
+ *   <li><b>default_query</b> (optional): URL query parameters for every request. {@code
+ *       extra_query} overrides matching keys.
  *   <li><b>default_headers</b> (optional): Map of default headers to include in all requests
  * </ul>
  *
@@ -85,10 +87,17 @@ public class OpenAIResponsesModelConnection extends BaseChatModelConnection {
 
     public OpenAIResponsesModelConnection(
             ResourceDescriptor descriptor, ResourceContext resourceContext) {
-        super(descriptor, resourceContext);
+        this(
+                descriptor,
+                resourceContext,
+                new OpenAIResponsesConnectionConfiguration(descriptor.getInitialArguments()));
+    }
 
-        OpenAIResponsesConnectionConfiguration configuration =
-                new OpenAIResponsesConnectionConfiguration(descriptor.getInitialArguments());
+    OpenAIResponsesModelConnection(
+            ResourceDescriptor descriptor,
+            ResourceContext resourceContext,
+            OpenAIConnectionConfiguration configuration) {
+        super(descriptor, resourceContext);
         this.timeout = configuration.timeout();
         this.maxRetries = configuration.get(OpenAIResponsesConnectionConfiguration.MAX_RETRIES);
         this.client = configuration.createClient();
@@ -104,7 +113,9 @@ public class OpenAIResponsesModelConnection extends BaseChatModelConnection {
         String modelName =
                 StringValidationUtils.requireNonBlank(requestParams.remove("model"), "model");
         ResponseCreateParams params = buildRequest(messages, tools, requestParams, modelName);
-        Response response = client.responses().create(params);
+        Response response =
+                client.responses()
+                        .create(params, OpenAIChatCompletionsUtils.requestOptions(modelParams));
         ChatMessage result = OpenAIResponsesUtils.convertResponse(response);
 
         return new ChatResult(
@@ -143,6 +154,8 @@ public class OpenAIResponsesModelConnection extends BaseChatModelConnection {
                 ResponseCreateParams.builder()
                         .model(ChatModel.of(modelName))
                         .inputOfResponse(inputItems);
+        OpenAIChatCompletionsUtils.applyHttpParameters(
+                modelParams, builder::putAdditionalHeader, builder::putAdditionalQueryParam);
 
         if (tools != null && !tools.isEmpty()) {
             modelParams.remove("tools");

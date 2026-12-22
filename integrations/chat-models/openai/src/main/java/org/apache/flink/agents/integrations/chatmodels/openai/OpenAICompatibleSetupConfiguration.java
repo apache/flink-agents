@@ -24,6 +24,7 @@ import org.apache.flink.agents.api.chat.model.BaseChatModelSetupConfiguration;
 import org.apache.flink.agents.api.configuration.NumericRange;
 import org.apache.flink.agents.api.configuration.ResourceOption;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -50,6 +51,27 @@ public abstract class OpenAICompatibleSetupConfiguration extends BaseChatModelSe
                     .description("Enable strict schema adherence for function tools.")
                     .build();
 
+    @Experimental(since = ApiVersions.V1_0_0)
+    @SuppressWarnings("unchecked")
+    public static final ResourceOption<Map<String, String>> EXTRA_HEADERS =
+            ResourceOption.builder(
+                            "extra_headers", (Class<Map<String, String>>) (Class<?>) Map.class)
+                    .description("HTTP headers that override connection defaults.")
+                    .build();
+
+    @Experimental(since = ApiVersions.V1_0_0)
+    @SuppressWarnings("unchecked")
+    public static final ResourceOption<Map<String, String>> EXTRA_QUERY =
+            ResourceOption.builder("extra_query", (Class<Map<String, String>>) (Class<?>) Map.class)
+                    .description("URL query parameters that override matching connection defaults.")
+                    .build();
+
+    @Experimental(since = ApiVersions.V1_0_0)
+    public static final ResourceOption<Duration> TIMEOUT =
+            ResourceOption.builder("timeout", Duration.class)
+                    .description("Override the connection timeout. Zero disables timeouts.")
+                    .build();
+
     static final Set<String> REASONING_EFFORTS =
             Set.of("none", "minimal", "low", "medium", "high", "xhigh", "max");
 
@@ -57,7 +79,14 @@ public abstract class OpenAICompatibleSetupConfiguration extends BaseChatModelSe
 
     static List<ResourceOption<?>> modelOptions(ResourceOption<?>... providerOptions) {
         List<ResourceOption<?>> options =
-                new ArrayList<>(List.of(TEMPERATURE, PARALLEL_TOOL_CALLS, STRICT));
+                new ArrayList<>(
+                        List.of(
+                                TEMPERATURE,
+                                PARALLEL_TOOL_CALLS,
+                                STRICT,
+                                EXTRA_HEADERS,
+                                EXTRA_QUERY,
+                                TIMEOUT));
         options.addAll(List.of(providerOptions));
         return List.copyOf(options);
     }
@@ -68,6 +97,27 @@ public abstract class OpenAICompatibleSetupConfiguration extends BaseChatModelSe
             List<ResourceOption<?>> modelOptions) {
         super(arguments, modelOptions);
         this.modelOption = modelOption;
+        validateRequestOptions(get(EXTRA_HEADERS), get(EXTRA_QUERY), get(TIMEOUT));
+    }
+
+    @Override
+    @Experimental(since = ApiVersions.V1_0_0)
+    protected Map<String, Object> parseParameters(Map<String, Object> arguments) {
+        Map<String, Object> overrides = super.parseParameters(arguments);
+        validateRequestOptions(
+                (Map<?, ?>) overrides.get(EXTRA_HEADERS.getKey()),
+                (Map<?, ?>) overrides.get(EXTRA_QUERY.getKey()),
+                (Duration) overrides.get(TIMEOUT.getKey()));
+        return overrides;
+    }
+
+    private static void validateRequestOptions(
+            Map<?, ?> headers, Map<?, ?> query, Duration timeout) {
+        OpenAICompatibleConnectionConfiguration.validateStringMap(EXTRA_HEADERS.getKey(), headers);
+        OpenAICompatibleConnectionConfiguration.validateStringMap(EXTRA_QUERY.getKey(), query);
+        if (timeout != null) {
+            OpenAIChatCompletionsUtils.validateTimeout(timeout);
+        }
     }
 
     String model() {
