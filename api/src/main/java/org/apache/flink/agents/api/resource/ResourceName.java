@@ -341,6 +341,7 @@ public final class ResourceName {
                     "flink_agents.integrations.vector_stores.chroma.chroma_vector_store.ChromaVectorStore";
 
             // Mem0 (gateway to Mem0's native vector stores: pgvector, milvus, qdrant, redis, ...)
+            @Experimental(since = ApiVersions.V1_0_0)
             public static final String MEM0_VECTOR_STORE =
                     "flink_agents.integrations.vector_stores.mem0.mem0_vector_store.Mem0VectorStore";
 

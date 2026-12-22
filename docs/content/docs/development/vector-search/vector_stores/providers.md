@@ -469,9 +469,9 @@ The Mem0 integration currently has a Python implementation only. To use it from 
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `embedding_model` | str | Required | Reference to embedding model resource name |
+| `embedding_model` | str | `None` | Model resource name for text queries and documents without vectors. |
 | `provider` | str | Required | Mem0 vector store provider name (e.g. `"chroma"`, `"qdrant"`, `"pgvector"`, `"milvus"`) |
-| `provider_config` | dict | `{}` | Provider-specific config dict passed to Mem0's `VectorStoreFactory` (e.g. host, port, credentials). `collection_name` is injected automatically and need not be set |
+| `provider_config` | dict | `{}` | Provider settings, such as `embedding_model_dims` for Qdrant. The selected collection overrides `collection_name` (`table_name` for Baidu). |
 | `collection` | str | `"flink_agents_mem0_vs"` | Default collection used when a caller does not specify one |
 
 #### Usage Example
@@ -483,7 +483,6 @@ The Mem0 integration currently has a Python implementation only. To use it from 
 ```python
 class MyAgent(Agent):
 
-    # Embedding model setup (required for vector store)
     @embedding_model_connection
     @staticmethod
     def openai_connection() -> ResourceDescriptor:
