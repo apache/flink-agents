@@ -102,6 +102,8 @@ public final class Aliases {
         chatConnPython.put("anthropic", ResourceName.ChatModel.Python.ANTHROPIC_CONNECTION);
         chatConnPython.put("dashscope", ResourceName.ChatModel.Python.DASHSCOPE_CONNECTION);
         chatConnPython.put("azure_openai", ResourceName.ChatModel.Python.AZURE_OPENAI_CONNECTION);
+        chatConnPython.put(
+                "litellm_router", ResourceName.ChatModel.Python.LITELLM_ROUTER_CONNECTION);
         chatConnPython.put("vllm", ResourceName.ChatModel.Python.VLLM_CONNECTION);
         chatConnPython.put("watsonx", ResourceName.ChatModel.Python.WATSONX_CONNECTION);
         ca.put(ResourceType.CHAT_MODEL_CONNECTION, buildLangBuckets(chatConnJava, chatConnPython));
@@ -123,6 +125,7 @@ public final class Aliases {
         chatPython.put("anthropic", ResourceName.ChatModel.Python.ANTHROPIC_SETUP);
         chatPython.put("dashscope", ResourceName.ChatModel.Python.DASHSCOPE_SETUP);
         chatPython.put("azure_openai", ResourceName.ChatModel.Python.AZURE_OPENAI_SETUP);
+        chatPython.put("litellm_router", ResourceName.ChatModel.Python.LITELLM_ROUTER_SETUP);
         chatPython.put("vllm", ResourceName.ChatModel.Python.VLLM_SETUP);
         chatPython.put("watsonx", ResourceName.ChatModel.Python.WATSONX_SETUP);
         ca.put(ResourceType.CHAT_MODEL, buildLangBuckets(chatJava, chatPython));

@@ -777,6 +777,7 @@ Common chat-model aliases:
 | `azure_openai`       | Azure OpenAI (Python)       | Azure OpenAI (Java)         |
 | `bedrock`            | —                           | Bedrock (Java)              |
 | `dashscope`          | Alibaba Cloud Model Studio (DashScope, Python) | —                           |
+| `litellm_router`     | LiteLLM Router (Python)     | —                           |
 | `vllm`               | vLLM (Python)               | vLLM (Java)                 |
 | `watsonx`            | IBM watsonx.ai (Python)     | IBM watsonx.ai (Java)       |
 
