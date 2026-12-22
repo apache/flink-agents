@@ -17,9 +17,11 @@
  */
 package org.apache.flink.agents.runtime.actionstate;
 
+import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
+import com.fasterxml.jackson.annotation.JsonValue;
 import com.fasterxml.jackson.core.JsonGenerator;
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.databind.DeserializationContext;
@@ -33,9 +35,12 @@ import com.fasterxml.jackson.databind.annotation.JsonSerialize;
 import com.fasterxml.jackson.databind.module.SimpleModule;
 import com.fasterxml.jackson.databind.util.StdConverter;
 import org.apache.flink.agents.api.Event;
+import org.apache.flink.agents.api.OutputEvent;
+import org.apache.flink.agents.api.agents.Agent;
 import org.apache.flink.agents.api.agents.OutputSchema;
 import org.apache.flink.agents.api.context.MemoryUpdate;
 import org.apache.flink.agents.api.event.ChatRequestEvent;
+import org.apache.flink.agents.api.event.ChatResponseEvent;
 import org.apache.flink.agents.api.utils.JacksonMapperFactory;
 import org.apache.flink.agents.runtime.operator.ActionTask;
 import org.apache.flink.api.common.serialization.SerializerConfigImpl;
@@ -50,6 +55,7 @@ import java.io.IOException;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.UUID;
 
 /**
  * Backend-agnostic serializer/deserializer for {@link ActionState}.
@@ -61,7 +67,9 @@ import java.util.Map;
 public final class ActionStateSerde {
 
     /**
-     * Recovery-compat contract for the {@link MemoryUpdate#getValue() MemoryUpdate.value} envelope.
+     * Recovery-compat contract for the envelope around {@link MemoryUpdate#getValue()
+     * MemoryUpdate.value}, {@link OutputEvent#getOutput() OutputEvent.output} and {@link
+     * ChatResponseEvent#getStructuredOutput() ChatResponseEvent.structured_output}.
      *
      * <p>A non-null value is written on disk as {@code
      * {"serde":"kryo","version":1,"payload":<b64>}} where {@code payload} is the base64 of the
@@ -71,9 +79,9 @@ public final class ActionStateSerde {
      * upgrade. Bump {@code version} if the payload encoding ever changes; Kryo is pinned within a
      * Flink major release (supplied by the cluster).
      */
-    private static final String MEMORY_UPDATE_SERDE = "kryo";
+    private static final String ENVELOPE_SERDE = "kryo";
 
-    private static final int MEMORY_UPDATE_VERSION = 1;
+    private static final int ENVELOPE_VERSION = 1;
     private static final String ENVELOPE_SERDE_FIELD = "serde";
     private static final String ENVELOPE_VERSION_FIELD = "version";
     private static final String ENVELOPE_PAYLOAD_FIELD = "payload";
@@ -128,6 +136,12 @@ public final class ActionStateSerde {
         // Preserve the concrete runtime type of the untyped MemoryUpdate.value across durable
         // recovery by wrapping it in a versioned Kryo envelope.
         mapper.addMixIn(MemoryUpdate.class, MemoryUpdateValueMixin.class);
+
+        // An output payload leaves the operator without passing through user code again, so replay
+        // must hand back the type the action emitted. The built-in ReAct agent forwards structured
+        // chat output straight into an OutputEvent, so it needs the same treatment.
+        mapper.addMixIn(OutputEvent.class, OutputEventMixin.class);
+        mapper.addMixIn(ChatResponseEvent.class, ChatResponseEventMixin.class);
 
         return mapper;
     }
@@ -223,21 +237,19 @@ public final class ActionStateSerde {
      * Binds the Kryo envelope (de)serializer to the {@code value} property of {@link MemoryUpdate}.
      */
     abstract static class MemoryUpdateValueMixin {
-        @JsonSerialize(using = MemoryUpdateValueSerializer.class)
-        @JsonDeserialize(using = MemoryUpdateValueDeserializer.class)
+        @JsonSerialize(using = KryoValueSerializer.class)
+        @JsonDeserialize(using = KryoValueDeserializer.class)
         Object value;
     }
 
-    /**
-     * Writes a non-null {@link MemoryUpdate} value as the {@code {serde,version,payload}} envelope.
-     */
-    static class MemoryUpdateValueSerializer extends JsonSerializer<Object> {
+    /** Writes a non-null value as the {@code {serde,version,payload}} envelope. */
+    static class KryoValueSerializer extends JsonSerializer<Object> {
         @Override
         public void serialize(Object value, JsonGenerator gen, SerializerProvider provider)
                 throws IOException {
             gen.writeStartObject();
-            gen.writeStringField(ENVELOPE_SERDE_FIELD, MEMORY_UPDATE_SERDE);
-            gen.writeNumberField(ENVELOPE_VERSION_FIELD, MEMORY_UPDATE_VERSION);
+            gen.writeStringField(ENVELOPE_SERDE_FIELD, ENVELOPE_SERDE);
+            gen.writeNumberField(ENVELOPE_VERSION_FIELD, ENVELOPE_VERSION);
             gen.writeStringField(
                     ENVELOPE_PAYLOAD_FIELD,
                     Base64.getEncoder().encodeToString(kryoSerialize(value)));
@@ -245,8 +257,69 @@ public final class ActionStateSerde {
         }
     }
 
+    /** Binds the output payload envelope to the attribute values of {@link OutputEvent}. */
+    abstract static class OutputEventMixin {
+        @JsonCreator
+        OutputEventMixin(
+                @JsonProperty("id") UUID id,
+                @JsonProperty("attributes")
+                        @JsonDeserialize(contentUsing = KryoValueDeserializer.class)
+                        Map<String, Object> attributes) {}
+
+        @JsonSerialize(contentUsing = KryoValueSerializer.class)
+        abstract Map<String, Object> getAttributes();
+    }
+
+    /** Binds the envelope to the structured output, leaving the other attributes as JSON. */
+    abstract static class ChatResponseEventMixin {
+        @JsonCreator
+        ChatResponseEventMixin(
+                @JsonProperty("id") UUID id,
+                @JsonProperty("attributes")
+                        @JsonDeserialize(converter = StructuredOutputReader.class)
+                        Map<String, Object> attributes) {}
+
+        @JsonSerialize(converter = StructuredOutputWriter.class)
+        abstract Map<String, Object> getAttributes();
+    }
+
+    /** Marks the structured output for the envelope in a copy of the attributes. */
+    static class StructuredOutputWriter
+            extends StdConverter<Map<String, Object>, Map<String, Object>> {
+        @Override
+        public Map<String, Object> convert(Map<String, Object> attributes) {
+            Map<String, Object> copy = new LinkedHashMap<>(attributes);
+            copy.computeIfPresent(Agent.STRUCTURED_OUTPUT, (name, value) -> new KryoValue(value));
+            return copy;
+        }
+    }
+
+    /** Restores the structured output from its envelope. */
+    static class StructuredOutputReader
+            extends StdConverter<Map<String, Object>, Map<String, Object>> {
+        @Override
+        public Map<String, Object> convert(Map<String, Object> attributes) {
+            attributes.computeIfPresent(
+                    Agent.STRUCTURED_OUTPUT,
+                    (name, value) -> OBJECT_MAPPER.convertValue(value, KryoValue.class).value);
+            return attributes;
+        }
+    }
+
+    /** A single attribute value written as the envelope. */
+    static class KryoValue {
+        @JsonValue
+        @JsonSerialize(using = KryoValueSerializer.class)
+        final Object value;
+
+        @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+        KryoValue(@JsonDeserialize(using = KryoValueDeserializer.class) Object value) {
+            this.value = value;
+        }
+    }
+
     /** Reads the Kryo envelope back to the concrete value and version-checks it. */
-    static class MemoryUpdateValueDeserializer extends JsonDeserializer<Object> {
+    static class KryoValueDeserializer extends JsonDeserializer<Object> {
         @Override
         public Object deserialize(JsonParser p, DeserializationContext ctxt) throws IOException {
             JsonNode node = ctxt.readTree(p);
@@ -256,13 +329,11 @@ public final class ActionStateSerde {
             // tolerate. Reject it instead of silently binding it to a wrong-typed stock value.
             if (!isEnvelope(node)) {
                 throw new IOException(
-                        "Expected a Kryo-envelope MemoryUpdate value but found: "
-                                + node.getNodeType());
+                        "Expected a Kryo-envelope value but found: " + node.getNodeType());
             }
             int version = node.get(ENVELOPE_VERSION_FIELD).asInt();
-            if (version != MEMORY_UPDATE_VERSION) {
-                throw new IOException(
-                        "Unsupported MemoryUpdate value envelope version: " + version);
+            if (version != ENVELOPE_VERSION) {
+                throw new IOException("Unsupported value envelope version: " + version);
             }
             return kryoDeserialize(
                     Base64.getDecoder().decode(node.get(ENVELOPE_PAYLOAD_FIELD).asText()));
@@ -270,7 +341,7 @@ public final class ActionStateSerde {
 
         private static boolean isEnvelope(JsonNode n) {
             return n.isObject()
-                    && MEMORY_UPDATE_SERDE.equals(n.path(ENVELOPE_SERDE_FIELD).asText())
+                    && ENVELOPE_SERDE.equals(n.path(ENVELOPE_SERDE_FIELD).asText())
                     && n.has(ENVELOPE_VERSION_FIELD)
                     && n.path(ENVELOPE_PAYLOAD_FIELD).isTextual();
         }
