@@ -15,7 +15,7 @@
 #  See the License for the specific language governing permissions and
 # limitations under the License.
 #################################################################################
-"""Exercise the schema exporter with test-only YAML declarations."""
+"""Verify lifecycle metadata for YAML declarations and test models."""
 
 import json
 import subprocess
@@ -33,7 +33,7 @@ from flink_agents.api.stability import (
     deprecated,
     stable,
 )
-from flink_agents.api.yaml import Language, specs
+from flink_agents.api.yaml import Language, aliases, specs
 from flink_agents.api.yaml._lifecycle import _lifecycle_metadata
 
 
@@ -56,6 +56,32 @@ print(export(), end="")
         [sys.executable, "-c", script], check=True, stdout=subprocess.PIPE, text=True
     )
     assert result.stdout == specs.export()
+
+
+def test_yaml_field_lifecycles() -> None:
+    schema = json.loads(specs.export())
+    models = schema["$defs"]
+    for name, model in {"YamlAgentsDocument": schema, **models}.items():
+        for entry in (model, *model.get("properties", {}).values()):
+            assert entry["x-stability"] in {"stable", "experimental"}, name
+
+
+def test_yaml_export_does_not_change_shared_python_schemas() -> None:
+    specs.export()
+    plain = specs.YamlAgentsDocument.model_json_schema()["$defs"]
+    for name in specs._DEFINITION_LIFECYCLES:
+        model = plain[name]
+        for entry in (model, *model.get("properties", {}).values()):
+            assert "x-stability" not in entry, name
+            assert "x-since" not in entry, name
+
+
+def test_event_alias_lifecycles() -> None:
+    schema = json.loads(specs.export())
+    events = schema["x-event-aliases"]
+    assert events.keys() == aliases.EVENT_ALIASES.keys()
+    for name, entry in events.items():
+        assert entry["x-stability"] in {"stable", "experimental"}, name
 
 
 def test_yaml_defaults_and_overrides(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -161,6 +187,7 @@ def test_python_markers_do_not_classify_yaml(monkeypatch: pytest.MonkeyPatch) ->
     @deprecated(since="1.2.0")
     @stable(since="1.0.0")
     class Document(specs.YamlAgentsDocument):
+        model_config = ConfigDict(json_schema_extra=None)
         code_only: Annotated[str, Stable(since="1.0.0")]
 
     monkeypatch.setattr(specs, "YamlAgentsDocument", Document)
@@ -207,6 +234,7 @@ def test_unclassified_field_rejects_non_boolean_deprecated(
     monkeypatch: pytest.MonkeyPatch, value: object
 ) -> None:
     class Document(specs.YamlAgentsDocument):
+        model_config = ConfigDict(json_schema_extra=None)
         label: str = Field(json_schema_extra={"deprecated": value})
 
     monkeypatch.setattr(specs, "YamlAgentsDocument", Document)

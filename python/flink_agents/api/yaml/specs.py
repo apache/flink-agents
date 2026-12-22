@@ -42,7 +42,7 @@ from pydantic import (
 from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.chat_message import DataContentBlock
 from flink_agents.api.hooks import HookTarget
-from flink_agents.api.stability import Experimental, Internal, internal
+from flink_agents.api.stability import Experimental, Internal, Stable, internal
 from flink_agents.api.tools.tool_parameter_injection import (
     InjectedArg,
     normalize_injected_args,
@@ -68,7 +68,9 @@ class DescriptorSpec(BaseModel):
     wrapping is done by ``loader._build_descriptor``.
     """
 
-    model_config = ConfigDict(extra="allow")
+    model_config = ConfigDict(
+        extra="allow", json_schema_extra=_lifecycle_metadata(Stable(since=V1_0_0))
+    )
 
     name: str
     clazz: str
@@ -79,7 +81,10 @@ class DescriptorSpec(BaseModel):
 class InternalSubagentSpec(BaseModel):
     """Reference a child Agent in this file or already registered in the environment."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(
+        extra="forbid",
+        json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0)),
+    )
 
     name: str
     agent: Annotated[str, Field(pattern=r"\S")]
@@ -120,7 +125,9 @@ class PromptMessage(BaseModel):
     ``document``), so a prompt can carry media next to its text.
     """
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(
+        extra="forbid", json_schema_extra=_lifecycle_metadata(Stable(since=V1_0_0))
+    )
 
     role: MessageRole = MessageRole.USER
     content: str | Annotated[List[DataContentBlock], Field(min_length=1)]
@@ -132,7 +139,9 @@ class PromptSpec(BaseModel):
     role-tagged ``messages``. Exactly one of the two fields must be set.
     """
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(
+        extra="forbid", json_schema_extra=_lifecycle_metadata(Stable(since=V1_0_0))
+    )
 
     name: str
     text: str | None = None
@@ -184,13 +193,18 @@ class ToolSpec(BaseModel):
     ``java.util.List<String>``).
     """
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(
+        extra="forbid", json_schema_extra=_lifecycle_metadata(Stable(since=V1_0_0))
+    )
 
     name: str
     function: str | None = None
     type: Language | None = None
     parameter_types: List[str] | None = None
-    injected_args: Dict[str, InjectedArg | dict] = Field(default_factory=dict)
+    injected_args: Dict[str, InjectedArg | dict] = Field(
+        default_factory=dict,
+        json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0)),
+    )
     pre_hooks: _ToolHooks = Field(
         default_factory=list,
         json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0)),
@@ -215,7 +229,9 @@ class PackageSkillSpec(BaseModel):
     resource path relative to that package's root.
     """
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(
+        extra="forbid", json_schema_extra=_lifecycle_metadata(Stable(since=V1_0_0))
+    )
 
     package: str
     resource: str
@@ -225,7 +241,9 @@ class PackageSkillSpec(BaseModel):
 class UrlSkillSpec(BaseModel):
     """A URL-backed skill archive with optional integrity and transport policy."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(
+        extra="forbid", json_schema_extra=_lifecycle_metadata(Stable(since=V1_0_0))
+    )
 
     url: str
     sha256: str | None = None
@@ -251,7 +269,9 @@ class SkillsSpec(BaseModel):
     the corresponding Java or Python runtime bridge at execution time.
     """
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(
+        extra="forbid", json_schema_extra=_lifecycle_metadata(Stable(since=V1_0_0))
+    )
 
     name: str
     paths: List[str] = Field(default_factory=list)
@@ -295,7 +315,9 @@ class ActionSpec(BaseModel):
     validation occurs when the plan is applied.
     """
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(
+        extra="forbid", json_schema_extra=_lifecycle_metadata(Stable(since=V1_0_0))
+    )
 
     name: str
     function: str | None = None
@@ -425,7 +447,9 @@ class AgentSpec(BaseModel):
     at the file level (siblings of ``agents:``) are merged in by the loader.
     """
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(
+        extra="forbid", json_schema_extra=_lifecycle_metadata(Stable(since=V1_0_0))
+    )
 
     name: str
     description: str | None = None
@@ -445,18 +469,42 @@ class AgentSpec(BaseModel):
 
     chat_model_connections: List[DescriptorSpec] = Field(default_factory=list)
     chat_model_setups: List[DescriptorSpec] = Field(default_factory=list)
-    decision_model_connections: List[DescriptorSpec] = Field(default_factory=list)
-    decision_model_setups: List[DescriptorSpec] = Field(default_factory=list)
+    decision_model_connections: List[DescriptorSpec] = Field(
+        default_factory=list,
+        json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0)),
+    )
+    decision_model_setups: List[DescriptorSpec] = Field(
+        default_factory=list,
+        json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0)),
+    )
     embedding_model_connections: List[DescriptorSpec] = Field(default_factory=list)
     embedding_model_setups: List[DescriptorSpec] = Field(default_factory=list)
     vector_stores: List[DescriptorSpec] = Field(default_factory=list)
-    media_model_connections: List[DescriptorSpec] = Field(default_factory=list)
-    media_model_setups: List[DescriptorSpec] = Field(default_factory=list)
-    rerank_model_connections: List[DescriptorSpec] = Field(default_factory=list)
-    rerank_model_setups: List[DescriptorSpec] = Field(default_factory=list)
+    media_model_connections: List[DescriptorSpec] = Field(
+        default_factory=list,
+        json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0)),
+    )
+    media_model_setups: List[DescriptorSpec] = Field(
+        default_factory=list,
+        json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0)),
+    )
+    rerank_model_connections: List[DescriptorSpec] = Field(
+        default_factory=list,
+        json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0)),
+    )
+    rerank_model_setups: List[DescriptorSpec] = Field(
+        default_factory=list,
+        json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0)),
+    )
     mcp_servers: List[DescriptorSpec] = Field(default_factory=list)
-    model_routers: List[DescriptorSpec] = Field(default_factory=list)
-    subagents: List[SubagentSpec] = Field(default_factory=list)
+    model_routers: List[DescriptorSpec] = Field(
+        default_factory=list,
+        json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0)),
+    )
+    subagents: List[SubagentSpec] = Field(
+        default_factory=list,
+        json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0)),
+    )
 
     @field_validator(
         "hook_bindings",
@@ -481,7 +529,9 @@ class YamlAgentsDocument(BaseModel):
     referenced from any agent by name string.
     """
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(
+        extra="forbid", json_schema_extra=_lifecycle_metadata(Stable(since=V1_0_0))
+    )
 
     agents: List[AgentSpec] = Field(default_factory=list)
 
@@ -508,18 +558,42 @@ class YamlAgentsDocument(BaseModel):
 
     chat_model_connections: List[DescriptorSpec] = Field(default_factory=list)
     chat_model_setups: List[DescriptorSpec] = Field(default_factory=list)
-    decision_model_connections: List[DescriptorSpec] = Field(default_factory=list)
-    decision_model_setups: List[DescriptorSpec] = Field(default_factory=list)
+    decision_model_connections: List[DescriptorSpec] = Field(
+        default_factory=list,
+        json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0)),
+    )
+    decision_model_setups: List[DescriptorSpec] = Field(
+        default_factory=list,
+        json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0)),
+    )
     embedding_model_connections: List[DescriptorSpec] = Field(default_factory=list)
     embedding_model_setups: List[DescriptorSpec] = Field(default_factory=list)
     vector_stores: List[DescriptorSpec] = Field(default_factory=list)
-    media_model_connections: List[DescriptorSpec] = Field(default_factory=list)
-    media_model_setups: List[DescriptorSpec] = Field(default_factory=list)
-    rerank_model_connections: List[DescriptorSpec] = Field(default_factory=list)
-    rerank_model_setups: List[DescriptorSpec] = Field(default_factory=list)
+    media_model_connections: List[DescriptorSpec] = Field(
+        default_factory=list,
+        json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0)),
+    )
+    media_model_setups: List[DescriptorSpec] = Field(
+        default_factory=list,
+        json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0)),
+    )
+    rerank_model_connections: List[DescriptorSpec] = Field(
+        default_factory=list,
+        json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0)),
+    )
+    rerank_model_setups: List[DescriptorSpec] = Field(
+        default_factory=list,
+        json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0)),
+    )
     mcp_servers: List[DescriptorSpec] = Field(default_factory=list)
-    model_routers: List[DescriptorSpec] = Field(default_factory=list)
-    subagents: List[DescriptorSpec] = Field(default_factory=list)
+    model_routers: List[DescriptorSpec] = Field(
+        default_factory=list,
+        json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0)),
+    )
+    subagents: List[DescriptorSpec] = Field(
+        default_factory=list,
+        json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0)),
+    )
 
     @field_validator("tools")
     @classmethod
@@ -530,6 +604,21 @@ class YamlAgentsDocument(BaseModel):
                 raise ValueError(msg)
         return tools
 
+
+# Apply these lifecycles only to the YAML export. Shared models and enums
+# have their own code API classifications and may appear in other schemas.
+_DEFINITION_LIFECYCLES = {
+    "MessageRole": _lifecycle_metadata(Stable(since=V1_0_0)),
+    "TextBlock": _lifecycle_metadata(Stable(since=V1_0_0)),
+    "ImageBlock": _lifecycle_metadata(Experimental(since=V1_0_0)),
+    "AudioBlock": _lifecycle_metadata(Experimental(since=V1_0_0)),
+    "VideoBlock": _lifecycle_metadata(Experimental(since=V1_0_0)),
+    "DocumentBlock": _lifecycle_metadata(Experimental(since=V1_0_0)),
+    "UrlSource": _lifecycle_metadata(Experimental(since=V1_0_0)),
+    "Base64Source": _lifecycle_metadata(Experimental(since=V1_0_0)),
+    "InjectedArg": _lifecycle_metadata(Experimental(since=V1_0_0)),
+    "ToolParameterSource": _lifecycle_metadata(Experimental(since=V1_0_0)),
+}
 
 _DISCRIMINATED_DEFS = (
     "TextBlock",
@@ -559,6 +648,8 @@ def export() -> str:
     schema["$comment"] = (
         "Generated from python/flink_agents/api/yaml/specs.py. Do not edit manually."
     )
+    for name, metadata in _DEFINITION_LIFECYCLES.items():
+        schema["$defs"][name].update(metadata)
     _apply_field_lifecycles(schema)
     schema["x-clazz-aliases"] = _clazz_alias_metadata()
     schema["x-event-aliases"] = _event_alias_metadata()

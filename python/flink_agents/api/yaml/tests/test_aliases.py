@@ -111,21 +111,6 @@ def test_azure_openai_alias_lifecycle() -> None:
             }
 
 
-def test_event_alias_lifecycle(monkeypatch: pytest.MonkeyPatch) -> None:
-    definitions = {
-        "sample": _Alias("sample.Event", Stable(since="1.0.0")),
-        "legacy": "legacy.Event",
-    }
-    monkeypatch.setattr(aliases, "_EVENT_ALIAS_DEFINITIONS", definitions)
-    monkeypatch.setattr(aliases, "EVENT_ALIASES", aliases._targets(definitions))
-    assert resolve_event_type("sample") == "sample.Event"
-    assert resolve_event_type("legacy") == "legacy.Event"
-    assert resolve_event_type("custom") == "custom"
-    assert json.loads(export())["x-event-aliases"] == {
-        "sample": {"x-stability": "stable", "x-since": "1.0.0"}
-    }
-
-
 @pytest.mark.parametrize(
     ("stability", "deprecated", "message"),
     [
