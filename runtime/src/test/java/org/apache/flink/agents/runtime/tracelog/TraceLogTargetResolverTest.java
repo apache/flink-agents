@@ -19,8 +19,8 @@
 package org.apache.flink.agents.runtime.tracelog;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.apache.flink.agents.api.configuration.AgentConfigOptions;
 import org.apache.flink.agents.api.logger.TraceLogLevel;
+import org.apache.flink.agents.api.logger.TraceLogOptions;
 import org.apache.flink.agents.api.logger.TraceLogTarget;
 import org.apache.flink.agents.api.trace.TraceContext;
 import org.apache.flink.agents.api.trace.TraceRecord;
@@ -426,7 +426,7 @@ class TraceLogTargetResolverTest {
     void typedTargetsAndFlatMapsKeepTheSameInheritanceThroughPlanJson() throws Exception {
         AgentConfiguration typed = new AgentConfiguration();
         typed.set(
-                AgentConfigOptions.TRACE_LOG_TARGETS,
+                TraceLogOptions.TARGETS,
                 List.of(
                         TraceLogTarget.events(TraceLogLevel.OFF),
                         TraceLogTarget.tools(TraceLogLevel.VERBOSE),
@@ -447,8 +447,8 @@ class TraceLogTargetResolverTest {
                                         target(Map.of("tool", "com.foo.visible"), "STANDARD"),
                                         entity("custom", null, "VERBOSE"),
                                         entity("custom", "step", null))));
-        assertThat(fromMap.get(AgentConfigOptions.TRACE_LOG_TARGETS))
-                .isEqualTo(typed.get(AgentConfigOptions.TRACE_LOG_TARGETS));
+        assertThat(fromMap.get(TraceLogOptions.TARGETS))
+                .isEqualTo(typed.get(TraceLogOptions.TARGETS));
         ObjectMapper mapper = new ObjectMapper();
         for (AgentConfiguration config : List.of(typed, fromMap)) {
             AgentPlan restored =
@@ -460,8 +460,7 @@ class TraceLogTargetResolverTest {
                             config.getConfData(),
                             restored.getConfigData(),
                             Map.<String, Object>of(
-                                    "trace-log.targets",
-                                    config.get(AgentConfigOptions.TRACE_LOG_TARGETS)))) {
+                                    "trace-log.targets", config.get(TraceLogOptions.TARGETS)))) {
                 TraceLogTargetResolver resolver = new TraceLogTargetResolver(data);
                 assertThat(resolver.resolve("event", "OrderCreated")).isNull();
                 assertThat(resolver.resolve("tool", "search")).isEqualTo(TraceLogLevel.VERBOSE);

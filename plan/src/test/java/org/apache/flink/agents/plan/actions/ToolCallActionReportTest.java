@@ -19,7 +19,6 @@ package org.apache.flink.agents.plan.actions;
 
 import org.apache.flink.agents.api.Event;
 import org.apache.flink.agents.api.agents.AgentExecutionOptions;
-import org.apache.flink.agents.api.configuration.ConfigOption;
 import org.apache.flink.agents.api.configuration.ReadableConfiguration;
 import org.apache.flink.agents.api.context.AsyncFuture;
 import org.apache.flink.agents.api.context.DurableCallable;
@@ -36,6 +35,7 @@ import org.apache.flink.agents.api.tools.ToolResponse;
 import org.apache.flink.agents.api.tools.ToolType;
 import org.apache.flink.agents.api.trace.ExecutionReporter;
 import org.apache.flink.agents.api.trace.ToolExecutionMetadataKeys;
+import org.apache.flink.agents.plan.AgentConfiguration;
 import org.apache.flink.agents.plan.ChatFixtures;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -1180,49 +1180,10 @@ class ToolCallActionReportTest {
     }
 
     private static ReadableConfiguration toolCallConfig(boolean async, int parallelism) {
-        return new ReadableConfiguration() {
-            @Override
-            @SuppressWarnings("unchecked")
-            public <T> T get(ConfigOption<T> option) {
-                if (option == AgentExecutionOptions.TOOL_CALL_ASYNC) {
-                    return (T) Boolean.valueOf(async);
-                }
-                if (option == AgentExecutionOptions.ASYNC_BATCH_PARALLELISM) {
-                    return (T) Integer.valueOf(parallelism);
-                }
-                return option.getDefaultValue();
-            }
-
-            @Override
-            public Integer getInt(String key, Integer defaultValue) {
-                return defaultValue;
-            }
-
-            @Override
-            public Long getLong(String key, Long defaultValue) {
-                return defaultValue;
-            }
-
-            @Override
-            public Float getFloat(String key, Float defaultValue) {
-                return defaultValue;
-            }
-
-            @Override
-            public Double getDouble(String key, Double defaultValue) {
-                return defaultValue;
-            }
-
-            @Override
-            public Boolean getBool(String key, Boolean defaultValue) {
-                return defaultValue;
-            }
-
-            @Override
-            public String getStr(String key, String defaultValue) {
-                return defaultValue;
-            }
-        };
+        AgentConfiguration config = new AgentConfiguration();
+        config.set(AgentExecutionOptions.TOOL_CALL_ASYNC, async);
+        config.set(AgentExecutionOptions.ASYNC_BATCH_PARALLELISM, parallelism);
+        return config;
     }
 
     private static Map<String, Object> toolCall(String id) {

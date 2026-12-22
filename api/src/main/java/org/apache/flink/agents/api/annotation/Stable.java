@@ -35,6 +35,7 @@ import java.lang.annotation.Target;
  * <p>This annotation is not inherited by subclasses or overriding methods. Retiring an API adds
  * {@link Deprecated} without replacing this marker. Java binary compatibility is not guaranteed.
  */
+@Internal
 @Documented
 @Target({ElementType.TYPE, ElementType.METHOD, ElementType.CONSTRUCTOR, ElementType.FIELD})
 @Retention(RetentionPolicy.RUNTIME)

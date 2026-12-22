@@ -24,8 +24,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.Event;
 import org.apache.flink.agents.api.InputEvent;
 import org.apache.flink.agents.api.OutputEvent;
-import org.apache.flink.agents.api.configuration.AgentConfigOptions;
-import org.apache.flink.agents.api.configuration.AgentConfigOptions.ConditionEvaluationFailureStrategy;
+import org.apache.flink.agents.api.agents.AgentExecutionOptions;
+import org.apache.flink.agents.api.agents.AgentExecutionOptions.ConditionEvaluationFailureStrategy;
 import org.apache.flink.agents.api.context.RunnerContext;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.plan.AgentConfiguration;
@@ -349,7 +349,7 @@ class ActionMatcherTest {
             byName.put(action.getName(), action);
         }
         AgentConfiguration config = new AgentConfiguration();
-        config.set(AgentConfigOptions.CONDITION_EVALUATION_FAILURE_STRATEGY, failureStrategy);
+        config.set(AgentExecutionOptions.CONDITION_EVALUATION_FAILURE_STRATEGY, failureStrategy);
         return new AgentPlan(byName, Map.<ResourceType, Map<String, ResourceProvider>>of(), config);
     }
 

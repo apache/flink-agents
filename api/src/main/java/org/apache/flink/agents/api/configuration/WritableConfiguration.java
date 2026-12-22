@@ -17,61 +17,15 @@
  */
 package org.apache.flink.agents.api.configuration;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Stable;
+
 /** Write access to a configuration object. */
+@Stable(since = ApiVersions.V1_0_0)
 public interface WritableConfiguration {
-    /**
-     * Set the string configuration value using the key.
-     *
-     * @param key The configuration key to set
-     * @param value The string value to set for the key
-     */
-    void setStr(String key, String value);
-
-    /**
-     * Set the integer configuration value using the key.
-     *
-     * @param key The configuration key to set
-     * @param value The integer value to set for the key
-     */
-    void setInt(String key, int value);
-
-    /**
-     * Set the long configuration value using the key.
-     *
-     * @param key The configuration key to set
-     * @param value The long value to set for the key
-     */
-    void setLong(String key, long value);
-
-    /**
-     * Set the float configuration value using the key.
-     *
-     * @param key The configuration key to set
-     * @param value The float value to set for the key
-     */
-    void setFloat(String key, float value);
-
-    /**
-     * Set the double configuration value using the key.
-     *
-     * @param key The configuration key to set
-     * @param value The double value to set for the key
-     */
-    void setDouble(String key, double value);
-
-    /**
-     * Set the boolean configuration value using the key.
-     *
-     * @param key The configuration key to set
-     * @param value The boolean value to set for the key
-     */
-    void setBool(String key, boolean value);
-
-    /**
-     * Set the configuration value using the ConfigOption.
-     *
-     * @param option The config option to set
-     * @param value The value to set for the key
-     */
+    /** Sets a typed value. Option constraints are checked when the option is read. */
     <T> void set(ConfigOption<T> option, T value);
+
+    /** Stores a string by key without applying option constraints. */
+    void setString(String key, String value);
 }

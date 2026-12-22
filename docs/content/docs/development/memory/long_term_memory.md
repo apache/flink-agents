@@ -63,7 +63,7 @@ Set the chat model, embedding model, and vector store to enable Mem0 Long-Term M
 from pyflink.datastream import StreamExecutionEnvironment
 
 from flink_agents.api.execution_environment import AgentsExecutionEnvironment
-from flink_agents.api.core_options import AgentConfigOptions
+from flink_agents.api.core_options import AgentExecutionOptions
 from flink_agents.api.memory.long_term_memory import LongTermMemoryOptions
 
 env = StreamExecutionEnvironment.get_execution_environment()
@@ -71,7 +71,7 @@ agents_env = AgentsExecutionEnvironment.get_execution_environment(env)
 agents_config = agents_env.get_config()
 
 # Set job identifier (maps to Mem0 user_id)
-agents_config.set(AgentConfigOptions.JOB_IDENTIFIER, "my_job")
+agents_config.set(AgentExecutionOptions.JOB_IDENTIFIER, "my_job")
 
 # Configure Mem0 Long-Term Memory
 agents_config.set(
@@ -98,7 +98,7 @@ AgentsExecutionEnvironment agentsEnv =
 Configuration agentsConfig = agentsEnv.getConfig();
 
 // Set job identifier (maps to Mem0 user_id)
-agentsConfig.set(AgentConfigOptions.JOB_IDENTIFIER, "my_job");
+agentsConfig.set(AgentExecutionOptions.JOB_IDENTIFIER, "my_job");
 
 // Configure Mem0 Long-Term Memory
 agentsConfig.set(
@@ -503,7 +503,7 @@ from pyflink.datastream import StreamExecutionEnvironment
 from flink_agents.api.agents.agent import Agent
 from flink_agents.api.decorators import action
 from flink_agents.api.execution_environment import AgentsExecutionEnvironment
-from flink_agents.api.core_options import AgentConfigOptions
+from flink_agents.api.core_options import AgentExecutionOptions
 from flink_agents.api.events.event import InputEvent, OutputEvent, Event
 from flink_agents.api.events.event_type import EventType
 from flink_agents.api.memory.long_term_memory import LongTermMemoryOptions
@@ -538,7 +538,7 @@ class PersonalizedAssistant(Agent):
 env = StreamExecutionEnvironment.get_execution_environment()
 agents_env = AgentsExecutionEnvironment.get_execution_environment(env)
 agents_config = agents_env.get_config()
-agents_config.set(AgentConfigOptions.JOB_IDENTIFIER, "personalized_assistant")
+agents_config.set(AgentExecutionOptions.JOB_IDENTIFIER, "personalized_assistant")
 agents_config.set(LongTermMemoryOptions.Mem0.CHAT_MODEL_SETUP, "my_chat_model")
 agents_config.set(LongTermMemoryOptions.Mem0.EMBEDDING_MODEL_SETUP, "my_embedding_model")
 agents_config.set(LongTermMemoryOptions.Mem0.VECTOR_STORE, "my_vector_store")

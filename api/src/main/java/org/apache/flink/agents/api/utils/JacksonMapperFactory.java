@@ -20,7 +20,7 @@ package org.apache.flink.agents.api.utils;
 
 import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
-import org.apache.flink.annotation.Internal;
+import org.apache.flink.agents.api.annotation.Internal;
 
 /** Creates independently configurable JSON mappers for Flink Agents. */
 @Internal

@@ -29,7 +29,10 @@ from flink_agents.api.resource_context import ResourceContext
 from flink_agents.api.resource_option import ResourceOption
 from flink_agents.api.stability import Experimental, Stable
 from flink_agents.plan.configuration import AgentConfiguration
-from flink_agents.plan.resource_provider import PythonResourceProvider
+from flink_agents.plan.resource_provider import (
+    PythonResourceProvider,
+    get_resource_class,
+)
 
 
 @pytest.mark.parametrize(
@@ -67,10 +70,11 @@ def test_resource_options_cover_constructor_and_match_runtime_defaults(
         context, AgentConfiguration()
     )
     assert resource.resource_context is context
+    resource_class = type(resource)
     configuration = (
-        descriptor.clazz._setup_configuration
+        resource_class._setup_configuration
         if "connection" in arguments
-        else descriptor.clazz._configuration
+        else resource_class._configuration
     )
     assert path == configuration.RESOURCE_NAME
     stable = group in (ResourceName.ChatModel, ResourceName.EmbeddingModel)
@@ -85,13 +89,13 @@ def test_resource_options_cover_constructor_and_match_runtime_defaults(
                 assert vars(base)["__flink_agents_stability__"] == marker
                 assert option.get_description()
                 options[option.get_key()] = option
-    assert options.keys() == descriptor.clazz.model_fields.keys() - {"resource_context"}
+    assert options.keys() == resource_class.model_fields.keys() - {"resource_context"}
     required = {key for key, option in options.items() if option.is_required()}
     assert required == arguments.keys()
     for key, option in options.items():
         expected = arguments.get(key, option.get_default_value())
         if name == "DASHSCOPE_CONNECTION" and key == "timeout":
-            assert descriptor.clazz.model_fields[key].default == expected
+            assert resource_class.model_fields[key].default == expected
         if name == "DASHSCOPE_CONNECTION" and key == "api_key":
             assert expected is None
             expected = "worker-key"
@@ -99,12 +103,12 @@ def test_resource_options_cover_constructor_and_match_runtime_defaults(
         if option.is_required():
             for invalid in (None, " ", 42):
                 with pytest.raises(ValidationError, match=key):
-                    descriptor.clazz(**{**arguments, key: invalid})
+                    resource_class(**{**arguments, key: invalid})
 
 
 def test_dashscope_embedding_experimental_options():
     path = ResourceName.EmbeddingModel.DASHSCOPE_SETUP
-    configuration = ResourceDescriptor(clazz=path).clazz._setup_configuration
+    configuration = get_resource_class(*path.rsplit(".", 1))._setup_configuration
     hints = get_type_hints(configuration, include_extras=True)
     marker = Experimental(since=V1_0_0)
     experimental_options = {
@@ -140,7 +144,7 @@ def test_dashscope_embedding_experimental_options():
     ],
 )
 def test_connection_rejects_invalid_options(path, arguments):
-    resource = ResourceDescriptor(clazz=path).clazz
+    resource = get_resource_class(*path.rsplit(".", 1))
     with pytest.raises(ValueError):
         resource(**arguments)
 
@@ -188,7 +192,7 @@ def test_decision_connection_errors_do_not_include_credentials(path, field, inva
     ],
 )
 def test_dashscope_validates_named_options_and_overrides_identically(path, key, value):
-    resource = ResourceDescriptor(clazz=path).clazz
+    resource = get_resource_class(*path.rsplit(".", 1))
     arguments = {"model": "test", "connection": "server"}
     configuration = resource._setup_configuration
     for options in ({key: value}, {"additional_kwargs": {key: value}}):
@@ -209,7 +213,7 @@ def test_dashscope_validates_named_options_and_overrides_identically(path, key, 
     ],
 )
 def test_dashscope_setup_binds_effective_model(path):
-    setup = ResourceDescriptor(clazz=path).clazz
+    setup = get_resource_class(*path.rsplit(".", 1))
     extras = {"model": "effective", "custom": 1}
     resource = setup(connection="server", additional_kwargs=extras)
     assert resource.model == "effective"

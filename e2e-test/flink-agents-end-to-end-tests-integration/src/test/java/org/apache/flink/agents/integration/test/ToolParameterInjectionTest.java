@@ -39,7 +39,7 @@ public class ToolParameterInjectionTest {
         DataStream<String> inputStream = env.fromElements("order-1", "order-2");
         AgentsExecutionEnvironment agentsEnv =
                 AgentsExecutionEnvironment.getExecutionEnvironment(env);
-        agentsEnv.getConfig().setStr("tenant_id", "tenant-java");
+        agentsEnv.getConfig().setString("tenant_id", "tenant-java");
 
         DataStream<Object> outputStream =
                 agentsEnv

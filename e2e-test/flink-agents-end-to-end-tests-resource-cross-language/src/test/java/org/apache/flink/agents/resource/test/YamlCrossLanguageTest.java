@@ -21,8 +21,8 @@ package org.apache.flink.agents.resource.test;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.AgentsExecutionEnvironment;
-import org.apache.flink.agents.api.configuration.AgentConfigOptions;
 import org.apache.flink.agents.api.event.ToolRequestEvent;
+import org.apache.flink.agents.api.logger.TraceLogOptions;
 import org.apache.flink.api.java.functions.KeySelector;
 import org.apache.flink.streaming.api.datastream.DataStream;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
@@ -53,7 +53,7 @@ public class YamlCrossLanguageTest {
                         "Reply with just the word cat.");
 
         AgentsExecutionEnvironment agents = AgentsExecutionEnvironment.getExecutionEnvironment(env);
-        agents.getConfig().set(AgentConfigOptions.TRACE_LOG_OUTPUT_BASE_DIR, traces.toString());
+        agents.getConfig().set(TraceLogOptions.BASE_DIR, traces.toString());
         agents.loadYaml(
                 Path.of(getClass().getResource("/yaml/yaml_cross_language_agent.yaml").toURI()));
         DataStream<Object> output =

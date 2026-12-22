@@ -58,10 +58,7 @@ public final class PythonRerankModelSetup extends BaseRerankModelSetup
             throw new IllegalStateException("Invalid rerank setup metadata from Python");
         }
         Map<?, ?> names = (Map<?, ?>) metadata;
-        Map<String, Object> arguments = new HashMap<>();
-        if (descriptor.getInitialArguments() != null) {
-            arguments.putAll(descriptor.getInitialArguments());
-        }
+        Map<String, Object> arguments = new HashMap<>(descriptor.getInitialArguments());
         arguments.put("connection", names.get("connection"));
         arguments.put("model", names.get("model"));
         return ResourceDescriptor.fromJson(

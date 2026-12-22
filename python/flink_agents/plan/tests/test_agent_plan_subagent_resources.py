@@ -89,7 +89,6 @@ def test_external_descriptor_is_rebuilt_after_plan_json_round_trip() -> None:
 
     provider = restored.resource_providers[ResourceType.AGENT]["reviewer"]
     assert isinstance(provider, PythonResourceProvider)
-    assert provider.descriptor.clazz is TestSubagentSetup
 
     resolved = provider.provide(resource_context=None, config=AgentConfiguration())
     assert isinstance(resolved, TestSubagentSetup)

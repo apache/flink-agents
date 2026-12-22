@@ -28,10 +28,15 @@ from flink_agents.api.resource import (
     ResourceName,
     ResourceType,
     SerializableResource,
-    get_resource_class,
 )
 from flink_agents.api.resource_context import ResourceContext
 from flink_agents.plan.configuration import AgentConfiguration
+
+
+def get_resource_class(module_path: str, class_name: str) -> type[Resource]:
+    """Load a Python resource class by module and class name."""
+    module = importlib.import_module(module_path)
+    return getattr(module, class_name)
 
 
 class ResourceProvider(BaseModel, ABC):
@@ -107,18 +112,7 @@ _BUILT_IN_TOOLS = {
 
 
 class PythonResourceProvider(ResourceProvider):
-    """Python Resource provider that carries resource meta to crate
-     Resource object in runtime.
-
-    Attributes:
-    ----------
-    module : str
-        The module name of the resource.
-    clazz : str
-        The class name of the resource.
-    kwargs : Dict[str, Any]
-        The initialization arguments of the resource.
-    """
+    """Create a Python resource from its declaration."""
 
     descriptor: ResourceDescriptor
 
@@ -145,10 +139,12 @@ class PythonResourceProvider(ResourceProvider):
             and not descriptor.target_module
         ):
             resource_type = ResourceType.TOOL
+        if resource_type is None:
+            resource_type = get_resource_class(
+                descriptor.target_module, descriptor.target_clazz
+            ).resource_type()
         return PythonResourceProvider(
-            name=name,
-            type=resource_type or descriptor.clazz.resource_type(),
-            descriptor=descriptor,
+            name=name, type=resource_type, descriptor=descriptor
         )
 
     def provide(
@@ -159,9 +155,10 @@ class PythonResourceProvider(ResourceProvider):
             return _provide_builtin_tool(
                 self.name, self.descriptor, resource_context, config
             )
-        return _instantiate(
-            self.descriptor.clazz, self.descriptor, resource_context, config
+        cls = get_resource_class(
+            self.descriptor.target_module, self.descriptor.target_clazz
         )
+        return _instantiate(cls, self.descriptor, resource_context, config)
 
 
 def _provide_builtin_tool(

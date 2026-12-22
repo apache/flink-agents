@@ -21,9 +21,9 @@ import org.apache.flink.agents.api.Event;
 import org.apache.flink.agents.api.InputEvent;
 import org.apache.flink.agents.api.OutputEvent;
 import org.apache.flink.agents.api.agents.AgentExecutionOptions;
-import org.apache.flink.agents.api.configuration.AgentConfigOptions;
 import org.apache.flink.agents.api.context.MemoryObject;
 import org.apache.flink.agents.api.context.RunnerContext;
+import org.apache.flink.agents.api.logger.TraceLogOptions;
 import org.apache.flink.agents.plan.AgentPlan;
 import org.apache.flink.agents.plan.JavaFunction;
 import org.apache.flink.agents.plan.actions.Action;
@@ -115,7 +115,7 @@ public class BatchExecutionTest {
                         List.of(FINISH_EVENT));
         AgentPlan plan = new AgentPlan(Map.of(firstAction, first, "finish", finish), Map.of());
         plan.getConfig().set(AgentExecutionOptions.PARALLEL_EXECUTION_ENABLED, parallel);
-        plan.getConfig().set(AgentConfigOptions.TRACE_LOG_TARGETS, Collections.emptyList());
+        plan.getConfig().set(TraceLogOptions.TARGETS, Collections.emptyList());
         return plan;
     }
 

@@ -35,7 +35,9 @@ from flink_agents.integrations.chat_models.anthropic.anthropic_chat_model import
     AnthropicChatModelConnection,
     AnthropicChatModelSetup,
 )
+from flink_agents.plan.configuration import AgentConfiguration
 from flink_agents.plan.function import PythonFunction
+from flink_agents.plan.resource_provider import PythonResourceProvider
 from flink_agents.plan.tools.function_tool import FunctionTool
 
 
@@ -307,9 +309,10 @@ chat_model_setups:
     server = resources[ResourceType.CHAT_MODEL_CONNECTION]["server"]
     chat = resources[ResourceType.CHAT_MODEL]["chat"]
     context = MagicMock(spec=ResourceContext)
-    connection = server.clazz(resource_context=context, **server.arguments)
+    config = AgentConfiguration()
+    connection = PythonResourceProvider.get("server", server).provide(context, config)
     context.get_resource.return_value = connection
-    setup = chat.clazz(resource_context=context, **chat.arguments)
+    setup = PythonResourceProvider.get("chat", chat).provide(context, config)
 
     messages = [ChatMessage.user("hi")]
     tools = [FunctionTool(func=PythonFunction.from_callable(_add))]

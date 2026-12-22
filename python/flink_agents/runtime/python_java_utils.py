@@ -54,7 +54,7 @@ from flink_agents.api.rerank_models.rerank_model import (
     RerankDocument,
     RerankQuery,
 )
-from flink_agents.api.resource import Resource, ResourceType, get_resource_class
+from flink_agents.api.resource import Resource, ResourceType
 from flink_agents.api.tools.tool import Tool, ToolMetadata
 from flink_agents.api.vector_stores.vector_store import (
     BaseVectorStore,
@@ -78,7 +78,10 @@ from flink_agents.plan.resource.java.java_resource_wrapper import (
     JavaResourceContextWrapper,
     JavaTool,
 )
-from flink_agents.plan.resource_provider import JAVA_RESOURCE_MAPPING
+from flink_agents.plan.resource_provider import (
+    JAVA_RESOURCE_MAPPING,
+    get_resource_class,
+)
 from flink_agents.runtime.memory.event_attachment_utils import load_event_attachments
 
 if TYPE_CHECKING:

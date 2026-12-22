@@ -17,12 +17,19 @@
  */
 package org.apache.flink.agents.api.resource;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Stable;
+
+import javax.annotation.Nullable;
+
 import java.util.HashMap;
 import java.util.Map;
 
 /** Declares a Python implementation without exposing its Java runtime wrapper. */
+@Stable(since = ApiVersions.V1_0_0)
 public final class PythonResourceDescriptor extends ResourceDescriptor {
-    public PythonResourceDescriptor(String module, String clazz, Map<String, Object> arguments) {
+    public PythonResourceDescriptor(
+            String module, String clazz, @Nullable Map<String, Object> arguments) {
         super(module, clazz, arguments);
         // Python plans omit the module for framework-provided tools.
         if ("".equals(module) && ResourceName.Tool.isPlaceholder(clazz)) {
@@ -39,7 +46,7 @@ public final class PythonResourceDescriptor extends ResourceDescriptor {
     }
 
     /** Builder accepting the fully qualified Python implementation class. */
-    public static class Builder {
+    public static final class Builder {
         private final String module;
         private final String clazz;
         private final Map<String, Object> arguments = new HashMap<>();
@@ -57,13 +64,13 @@ public final class PythonResourceDescriptor extends ResourceDescriptor {
             return new Builder(clazz);
         }
 
-        public Builder addInitialArgument(String name, Object value) {
+        public Builder addInitialArgument(String name, @Nullable Object value) {
             arguments.put(name, value);
             return this;
         }
 
         public PythonResourceDescriptor build() {
-            return new PythonResourceDescriptor(module, clazz, new HashMap<>(arguments));
+            return new PythonResourceDescriptor(module, clazz, arguments);
         }
     }
 }

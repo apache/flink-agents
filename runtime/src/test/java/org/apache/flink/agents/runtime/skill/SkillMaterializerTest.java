@@ -19,6 +19,7 @@
 package org.apache.flink.agents.runtime.skill;
 
 import com.sun.net.httpserver.HttpServer;
+import org.apache.flink.agents.api.skills.SkillOptions;
 import org.apache.flink.agents.plan.AgentConfiguration;
 import org.apache.flink.agents.runtime.skill.repository.SkillMaterializer;
 import org.apache.logging.log4j.LogManager;
@@ -1033,15 +1034,15 @@ class SkillMaterializerTest {
             boolean strings, long download, long entry, long total, int entries) {
         AgentConfiguration config = new AgentConfiguration();
         if (strings) {
-            config.setStr("skill.max-download-bytes", String.valueOf(download));
-            config.setStr("skill.max-uncompressed-entry-bytes", String.valueOf(entry));
-            config.setStr("skill.max-uncompressed-total-bytes", String.valueOf(total));
-            config.setStr("skill.max-archive-entries", String.valueOf(entries));
+            config.setString("skill.max-download-bytes", String.valueOf(download));
+            config.setString("skill.max-uncompressed-entry-bytes", String.valueOf(entry));
+            config.setString("skill.max-uncompressed-total-bytes", String.valueOf(total));
+            config.setString("skill.max-archive-entries", String.valueOf(entries));
         } else {
-            config.setLong("skill.max-download-bytes", download);
-            config.setLong("skill.max-uncompressed-entry-bytes", entry);
-            config.setLong("skill.max-uncompressed-total-bytes", total);
-            config.setInt("skill.max-archive-entries", entries);
+            config.set(SkillOptions.MAX_DOWNLOAD_BYTES, download);
+            config.set(SkillOptions.MAX_UNCOMPRESSED_ENTRY_BYTES, entry);
+            config.set(SkillOptions.MAX_UNCOMPRESSED_TOTAL_BYTES, total);
+            config.set(SkillOptions.MAX_ARCHIVE_ENTRIES, entries);
         }
         SkillMaterializer.Limits limits = SkillMaterializer.Limits.fromConfig(config);
         assertEquals(download, limits.maxDownloadBytes);
@@ -1053,7 +1054,7 @@ class SkillMaterializerTest {
     @Test
     void limitsFromConfigSetsOneKeyAndDefaultsTheRest() {
         AgentConfiguration config = new AgentConfiguration();
-        config.setInt("skill.max-archive-entries", 7);
+        config.set(SkillOptions.MAX_ARCHIVE_ENTRIES, 7);
 
         SkillMaterializer.Limits limits = SkillMaterializer.Limits.fromConfig(config);
 
@@ -1072,7 +1073,7 @@ class SkillMaterializerTest {
     void limitsFromConfigRejectsNonPositiveValues(String key) {
         for (String value : new String[] {"0", "-1"}) {
             AgentConfiguration config = new AgentConfiguration();
-            config.setStr(key, value);
+            config.setString(key, value);
             assertThrows(
                     IllegalArgumentException.class,
                     () -> SkillMaterializer.Limits.fromConfig(config),
@@ -1087,7 +1088,7 @@ class SkillMaterializerTest {
     })
     void limitsFromConfigRejectsValuesTooLargeForType(String key, String value) {
         AgentConfiguration config = new AgentConfiguration();
-        config.setStr(key, value);
+        config.setString(key, value);
         assertThrows(
                 NumberFormatException.class, () -> SkillMaterializer.Limits.fromConfig(config));
     }

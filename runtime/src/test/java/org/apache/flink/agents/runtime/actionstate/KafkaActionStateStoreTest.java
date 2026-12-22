@@ -19,7 +19,7 @@ package org.apache.flink.agents.runtime.actionstate;
 
 import org.apache.flink.agents.api.Event;
 import org.apache.flink.agents.api.InputEvent;
-import org.apache.flink.agents.api.configuration.AgentConfigOptions;
+import org.apache.flink.agents.api.configuration.ActionStateStoreOptions;
 import org.apache.flink.agents.plan.AgentConfiguration;
 import org.apache.flink.agents.plan.actions.Action;
 import org.apache.kafka.clients.consumer.Consumer;
@@ -94,9 +94,22 @@ public class KafkaActionStateStoreTest {
     private Map<String, ActionState> actionStates;
 
     @Test
+    void dataTopicReplicationFactorDoesNotWrapWhenConvertedToShort() {
+        assertThat(KafkaActionStateStore.dataTopicReplicationFactor(-1)).isEqualTo((short) -1);
+        assertThat(KafkaActionStateStore.dataTopicReplicationFactor(Short.MAX_VALUE))
+                .isEqualTo(Short.MAX_VALUE);
+        for (int value : new int[] {-2, 0, 32768, 65537}) {
+            assertThatThrownBy(() -> KafkaActionStateStore.dataTopicReplicationFactor(value))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("action-state-store.kafka.replication-factor")
+                    .hasMessageContaining(Integer.toString(value));
+        }
+    }
+
+    @Test
     void testRejectsBlankCleanupControlTopicBeforeConnecting() {
         AgentConfiguration configuration = new AgentConfiguration();
-        configuration.set(AgentConfigOptions.KAFKA_ACTION_STATE_CLEANUP_CONTROL_TOPIC, "  ");
+        configuration.set(ActionStateStoreOptions.KAFKA_CLEANUP_CONTROL_TOPIC, "  ");
 
         assertThatThrownBy(
                         () ->
@@ -109,9 +122,8 @@ public class KafkaActionStateStoreTest {
     @Test
     void testRejectsTombstonesWithCleanupControlTopicBeforeConnecting() {
         AgentConfiguration configuration = new AgentConfiguration();
-        configuration.set(
-                AgentConfigOptions.KAFKA_ACTION_STATE_CLEANUP_CONTROL_TOPIC, "control-topic");
-        configuration.set(AgentConfigOptions.KAFKA_ACTION_STATE_TOMBSTONE_ENABLED, true);
+        configuration.set(ActionStateStoreOptions.KAFKA_CLEANUP_CONTROL_TOPIC, "control-topic");
+        configuration.set(ActionStateStoreOptions.KAFKA_TOMBSTONE_ENABLED, true);
 
         assertThatThrownBy(
                         () ->
@@ -179,7 +191,7 @@ public class KafkaActionStateStoreTest {
     private KafkaActionStateStore tombstoneEnabledStore(
             Map<String, ActionState> states, Producer<String, ActionState> producer) {
         AgentConfiguration config = new AgentConfiguration();
-        config.set(AgentConfigOptions.KAFKA_ACTION_STATE_TOMBSTONE_ENABLED, true);
+        config.set(ActionStateStoreOptions.KAFKA_TOMBSTONE_ENABLED, true);
         return new KafkaActionStateStore(
                 states,
                 config,
@@ -1328,7 +1340,7 @@ public class KafkaActionStateStoreTest {
     @ValueSource(booleans = {false, true})
     void testPruneSeparatesTypedKeysWithSameStringForm(boolean tombstoneEnabled) throws Exception {
         AgentConfiguration config = new AgentConfiguration();
-        config.set(AgentConfigOptions.KAFKA_ACTION_STATE_TOMBSTONE_ENABLED, tombstoneEnabled);
+        config.set(ActionStateStoreOptions.KAFKA_TOMBSTONE_ENABLED, tombstoneEnabled);
         KafkaActionStateStore collisionStore =
                 new KafkaActionStateStore(
                         actionStates,

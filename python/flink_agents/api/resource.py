@@ -15,28 +15,29 @@
 #  See the License for the specific language governing permissions and
 # limitations under the License.
 #################################################################################
-import importlib
 from abc import ABC, abstractmethod
 from enum import Enum
-from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Dict, Literal, Type
+from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Dict, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
 from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.resource_context import ResourceContext
-from flink_agents.api.stability import Experimental, Stable, experimental
+from flink_agents.api.stability import (
+    Experimental,
+    Stable,
+    experimental,
+    internal,
+    stable,
+)
 
 if TYPE_CHECKING:
     from flink_agents.api.metric_group import MetricGroup
 
 
+@stable(since=V1_0_0)
 class ResourceType(Enum):
-    """Type enum of resource.
-
-    Currently, support chat_model, decision_model, tool, embedding_model,
-    vector_store, media_model, media_model_connection, rerank_model,
-    rerank_model_connection, prompt, mcp_server, skills, model_router, agent.
-    """
+    """Resource categories used to register and look up resources by name."""
 
     CHAT_MODEL = "chat_model"
     CHAT_MODEL_CONNECTION = "chat_model_connection"
@@ -58,10 +59,17 @@ class ResourceType(Enum):
 
     # Keep enum assignments unannotated so type checkers infer their literal values.
     if not TYPE_CHECKING:
+        DECISION_MODEL: Annotated[str, Experimental(since=V1_0_0)]
+        DECISION_MODEL_CONNECTION: Annotated[str, Experimental(since=V1_0_0)]
+        MEDIA_MODEL: Annotated[str, Experimental(since=V1_0_0)]
+        MEDIA_MODEL_CONNECTION: Annotated[str, Experimental(since=V1_0_0)]
         RERANK_MODEL: Annotated[str, Experimental(since=V1_0_0)]
         RERANK_MODEL_CONNECTION: Annotated[str, Experimental(since=V1_0_0)]
+        MODEL_ROUTER: Annotated[str, Experimental(since=V1_0_0)]
+        AGENT: Annotated[str, Experimental(since=V1_0_0)]
 
 
+@internal
 def check_model_name_collision(
     name: str, resource_type: ResourceType, resources: dict
 ) -> None:
@@ -75,18 +83,16 @@ def check_model_name_collision(
         raise ValueError(msg)
 
 
+@stable(since=V1_0_0)
 class Resource(BaseModel, ABC):
-    """Base abstract class of all kinds of resources, includes chat model,
-    prompt, tools and so on.
+    """Base class for resources used by agents during action execution.
 
-    Resource extends BaseModel only for decreasing the complexity of attribute
-    declaration of subclasses, this not represents Resource object is serializable.
+    Resources use Pydantic for field declarations. Use SerializableResource
+    for instances that must be serialized into the plan.
 
     Attributes:
-    ----------
-    resource_context : ResourceContext
-        Get other resource object declared in the same Agent. The first argument is
-        resource name and the second argument is resource type.
+        resource_context: Runtime context for accessing other resources, or
+            None before binding. It is excluded from the serialized plan.
     """
 
     model_config = ConfigDict(
@@ -103,6 +109,7 @@ class Resource(BaseModel, ABC):
     def resource_type(cls) -> ResourceType:
         """Return resource type of class."""
 
+    @internal
     def set_metric_group(self, metric_group: "MetricGroup") -> None:
         """Set the metric group for this resource.
 
@@ -125,25 +132,27 @@ class Resource(BaseModel, ABC):
         return self._metric_group
 
     def open(self) -> None:
-        """Open the resource."""
+        """Initialize the resource before first use.
+
+        The action metric group may not yet be bound.
+        """
 
     def close(self) -> None:
         """Close the resource."""
 
 
+@stable(since=V1_0_0)
 class SerializableResource(Resource, ABC):
-    """Resource which is serializable."""
+    """Base class for instances registered and serialized into the plan."""
 
     @model_validator(mode="after")
-    def validate_serializable(self) -> "SerializableResource":
+    def _validate_serializable(self) -> "SerializableResource":
         """Ensure resource is serializable."""
         self.model_dump_json()
         return self
 
 
-MODEL_ROUTER_PLACEHOLDER = "MODEL_ROUTER_PLACEHOLDER"
-
-
+@stable(since=V1_0_0)
 class ResourceDescriptor(BaseModel):
     """Descriptor for Resource instances, storing metadata for serialization and
     instantiation.
@@ -154,7 +163,6 @@ class ResourceDescriptor(BaseModel):
         arguments: Dictionary containing resource initialization parameters.
     """
 
-    _clazz: Type[Resource] = None
     language: Literal["python", "java"] = "python"
     _default_language: ClassVar[str] = "python"
     target_module: str
@@ -179,16 +187,15 @@ class ResourceDescriptor(BaseModel):
                     module and class.
             target_module: The module name of the resource class.
             target_clazz: The class name of the resource.
-            arguments: Dictionary containing resource initialization parameters.
+            arguments: Initialization parameters, copied shallowly. None is treated
+                as an empty dictionary. Keyword arguments override matching entries.
             language: Serialized implementation language; must match this descriptor.
-            **kwargs: Additional keywords arguments for resource initialization,
-            will merge into arguments.
+            **kwargs: Additional resource initialization parameters.
 
         Usage:
-            descriptor = ResourceDescriptor(clazz="flink_agents.integrations.chat_models
-                                            .ollama_chat_model.OllamaChatModelConnection",
-                                            param1="value1",
-                                            param2="value2")
+            descriptor = ResourceDescriptor(
+                clazz=ResourceName.ChatModel.OLLAMA_CONNECTION,
+            )
         """
         language = language or self._default_language
         if language != self._default_language:
@@ -247,45 +254,8 @@ class ResourceDescriptor(BaseModel):
             raise ValueError(msg)
         return self
 
-    @property
-    def clazz(self) -> Type[Resource]:
-        """Get the class of the resource."""
-        if self.language != "python":
-            msg = "A Java resource class can only be loaded by the Java provider"
-            raise TypeError(msg)
-        if self._clazz is None:
-            module = importlib.import_module(self.target_module)
-            self._clazz = getattr(module, self.target_clazz)
-        return self._clazz
 
-    def __eq__(self, other: object) -> bool:
-        """Compare ResourceDescriptor objects, ignoring private _clazz field.
-
-        This ensures that deserialized objects (with _clazz=None) can be compared
-        equal to runtime objects (with _clazz set) as long as their serializable
-        fields match.
-        """
-        if not isinstance(other, ResourceDescriptor):
-            return False
-        return (
-            self.language == other.language
-            and self.target_module == other.target_module
-            and self.target_clazz == other.target_clazz
-            and self.arguments == other.arguments
-        )
-
-    def __hash__(self) -> int:
-        """Generate hash for ResourceDescriptor."""
-        return hash(
-            (
-                self.language,
-                self.target_module,
-                self.target_clazz,
-                tuple(sorted(self.arguments.items())),
-            )
-        )
-
-
+@stable(since=V1_0_0)
 class JavaResourceDescriptor(ResourceDescriptor):
     """Declare a Java implementation without importing a Python wrapper class."""
 
@@ -293,27 +263,12 @@ class JavaResourceDescriptor(ResourceDescriptor):
     _default_language: ClassVar[str] = "java"
 
 
-def get_resource_class(module_path: str, class_name: str) -> Type[Resource]:
-    """Get Resource class from separate module path and class name.
-
-    Args:
-        module_path: Python module path (e.g., 'your.module.path').
-        class_name: Class name (e.g., 'YourResourceClass').
-
-    Returns:
-        The Resource class type.
-    """
-    module = importlib.import_module(module_path)
-    return getattr(module, class_name)
-
-
+@stable(since=V1_0_0)
 class ResourceName:
-    """Hierarchical resource class names for pointing a resource implementation in
-    ResourceDescriptor.
+    """Resource implementation names for use in ResourceDescriptor.
 
-    Structure:
-        - Python implementation: ResourceType.PROVIDER_RESOURCEKIND
-        - Java implementation: ResourceType.Java.PROVIDER_RESOURCEKIND
+    Within a resource group, Python names are declared directly and Java names
+    in a nested Java class.
 
     Example usage:
         # Python implementation
@@ -453,6 +408,7 @@ class ResourceName:
                 "org.apache.flink.agents.integrations.chatmodels.watsonx.WatsonxChatModelSetup"
             )
 
+    @experimental(since=V1_0_0)
     class DecisionModel:
         """Python implementations of DecisionModel."""
 
@@ -561,6 +517,7 @@ class ResourceName:
             # PostgreSQL pgvector
             PGVECTOR_VECTOR_STORE = "org.apache.flink.agents.integrations.vectorstores.pgvector.PgVectorVectorStore"
 
+    @experimental(since=V1_0_0)
     class ModelRouter:
         """ModelRouter resource names."""
 
@@ -575,6 +532,7 @@ class ResourceName:
 
             MODEL_ROUTER = "MODEL_ROUTER_PLACEHOLDER"
 
+    @experimental(since=V1_0_0)
     class MediaModel:
         """MediaModel resource names."""
 
@@ -600,6 +558,7 @@ class ResourceName:
             "dashscope_media_model.DashScopeVideoGenerationModelSetup"
         )
 
+    @experimental(since=V1_0_0)
     class RerankModel:
         """RerankModel resource names."""
 
@@ -620,7 +579,7 @@ class ResourceName:
 # Framework-owned resources can be declared without an implementation module.
 _PLACEHOLDERS = frozenset(
     {
-        MODEL_ROUTER_PLACEHOLDER,
+        ResourceName.ModelRouter.MODEL_ROUTER,
         ResourceName.Tool.BASH,
         ResourceName.Tool.LOAD_SKILL,
         ResourceName.Tool.VECTOR_STORE_SEARCH,

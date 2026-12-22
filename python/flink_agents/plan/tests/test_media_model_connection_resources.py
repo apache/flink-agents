@@ -48,13 +48,14 @@ from flink_agents.runtime.resource_cache import ResourceCache
 
 
 class _MediaAgent(Agent):
-    def __init__(self, descriptor: ResourceDescriptor) -> None:
-        super().__init__()
-        self._descriptor = descriptor
-
     @media_model_connection
-    def media(self) -> ResourceDescriptor:
-        return self._descriptor
+    @staticmethod
+    def media() -> ResourceDescriptor:
+        return ResourceDescriptor(
+            clazz=ResourceName.MediaModel.DASHSCOPE_CONNECTION,
+            workspace="workspace-1",
+            timeout=12,
+        )
 
 
 @pytest.mark.parametrize("registration", ["decorator", "agent", "environment"])
@@ -76,13 +77,8 @@ def test_media_model_connection_plan_and_shared_client_lifecycle(
         client_factory,
     )
     monkeypatch.setenv("DASHSCOPE_API_KEY", "submitter-key")
-    descriptor = ResourceDescriptor(
-        clazz=ResourceName.MediaModel.DASHSCOPE_CONNECTION,
-        workspace="workspace-1",
-        timeout=12,
-    )
     if registration == "decorator":
-        agent = _MediaAgent(descriptor)
+        agent = _MediaAgent()
     else:
         agent = Agent()
         if registration == "agent":
@@ -93,7 +89,9 @@ def test_media_model_connection_plan_and_shared_client_lifecycle(
                 lambda _: AgentConfiguration(),
             )
             owner = RemoteExecutionEnvironment(env=Mock())
-        owner.add_resource("media", ResourceType.MEDIA_MODEL_CONNECTION, descriptor)
+        owner.add_resource(
+            "media", ResourceType.MEDIA_MODEL_CONNECTION, _MediaAgent.media()
+        )
 
     if registration == "environment":
         # Keep environment merging and Python plan compilation real; replace the
@@ -117,7 +115,6 @@ def test_media_model_connection_plan_and_shared_client_lifecycle(
     connections = restored.resource_providers[ResourceType.MEDIA_MODEL_CONNECTION]
     assert set(connections) == {"media"}
     assert isinstance(connections["media"], PythonResourceProvider)
-    assert connections["media"].descriptor.clazz is DashScopeMediaModelConnection
     assert connections["media"].descriptor.arguments == {
         "workspace": "workspace-1",
         "timeout": 12,

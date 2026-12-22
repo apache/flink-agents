@@ -16,7 +16,11 @@
 # limitations under the License.
 #################################################################################
 
+from typing import Annotated
+
 from packaging import version
+
+from flink_agents.api.stability import Internal, internal
 
 
 def _normalize_version(version_str: str) -> str:
@@ -53,6 +57,7 @@ def _normalize_version(version_str: str) -> str:
     return ".".join(parts[:3])
 
 
+@internal
 class FlinkVersionManager:
     """Manager for Apache Flink version compatibility checks.
 
@@ -168,4 +173,6 @@ class FlinkVersionManager:
 
 
 # Global singleton instance for Flink version management
-flink_version_manager = FlinkVersionManager()
+flink_version_manager: Annotated[FlinkVersionManager, Internal()] = (
+    FlinkVersionManager()
+)

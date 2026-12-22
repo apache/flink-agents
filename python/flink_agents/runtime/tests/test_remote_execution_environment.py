@@ -33,6 +33,7 @@ from pyflink.datastream import KeyedStream, StreamExecutionEnvironment
 from pyflink.table import DataTypes, Schema, StreamTableEnvironment
 
 from flink_agents.api.agents.agent import Agent
+from flink_agents.api.configuration import ConfigOption
 from flink_agents.api.events.event import Event
 from flink_agents.api.resource import ResourceType
 from flink_agents.api.runner_context import RunnerContext
@@ -222,7 +223,7 @@ def test_remote_execution_environment_prioritizes_legacy_config() -> None:
             # Verify that configuration was loaded from flink-conf.yaml (legacy)
             config = remote_env.get_config()
             assert config.get_str("database.host") == "legacy-host"
-            assert config.get_int("database.port") == 1234
+            assert config.get(ConfigOption("database.port", int)) == 1234
 
         finally:
             # Restore original environment variable
@@ -265,7 +266,7 @@ def test_remote_execution_environment_flink_2_ignores_legacy_config() -> None:
 
             config = remote_env.get_config()
             assert config.get_str("database.host") == "config-host"
-            assert config.get_int("database.port") == 9999
+            assert config.get(ConfigOption("database.port", int)) == 9999
 
         finally:
             if original_env is None:
@@ -431,10 +432,10 @@ def test_apply_rejects_structure_before_java_validation() -> None:
 
 def _verify_config(config: AgentConfiguration) -> None:
     assert config.get_str("database.host") == "localhost"
-    assert config.get_int("database.port") == 5432
+    assert config.get(ConfigOption("database.port", int)) == 5432
     assert config.get_str("api.endpoint") == "/api/v1"
-    assert config.get_float("api.timeout") == 30.0
-    assert config.get_bool("debug") is True
+    assert config.get(ConfigOption("api.timeout", float)) == 30.0
+    assert config.get(ConfigOption("debug", bool)) is True
 
 
 def test_to_datastream_submits_java_validated_plan_json() -> None:

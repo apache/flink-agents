@@ -20,6 +20,7 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
+from pydantic import ValidationError
 
 from flink_agents.api.chat_message import ChatMessage, MessageRole
 from flink_agents.api.prompts.prompt import LocalPrompt
@@ -31,6 +32,9 @@ from flink_agents.api.resource import (
 )
 from flink_agents.api.resource_context import ResourceContext
 from flink_agents.plan.configuration import AgentConfiguration
+from flink_agents.plan.resource.java.java_resource_wrapper import (
+    JavaResourceContextWrapper,
+)
 from flink_agents.plan.resource_provider import (
     JavaResourceProvider,
     JavaSerializableResourceProvider,
@@ -62,6 +66,24 @@ def test_unsupported_java_tool_identifies_registration_and_missing_mapping() -> 
     assert "FunctionTool" in message
 
 
+def test_java_resource_context_accepts_resource_type_keyword() -> None:
+    adapter = Mock()
+    context = JavaResourceContextWrapper(adapter)
+
+    prompt = context.get_resource(name="prompt", resource_type=ResourceType.PROMPT)
+
+    assert prompt is adapter.getResource.return_value
+    adapter.getResource.assert_called_once_with("prompt", ResourceType.PROMPT.value)
+
+
+def test_serializable_resource_rejects_non_serializable_field_on_creation() -> None:
+    class CustomPrompt(LocalPrompt):
+        payload: object
+
+    with pytest.raises(ValidationError, match="Unable to serialize"):
+        CustomPrompt(template="Hello", payload=object())
+
+
 class ContextDependentPrompt(LocalPrompt):
     def open(self) -> None:
         self.resource_context.get_resource("dependency", ResourceType.PROMPT)
@@ -84,6 +106,7 @@ def test_serializable_provider_binds_context_before_open(deserialize: bool) -> N
     else:
         assert provided is resource
     assert provided.resource_context is context
+    assert "resource_context" not in provided.model_dump()
     provided.open()
     context.get_resource.assert_called_once_with("dependency", ResourceType.PROMPT)
 
@@ -158,6 +181,21 @@ class MockChatModelImpl(Resource):
     @classmethod
     def resource_type(cls) -> ResourceType:
         return ResourceType.CHAT_MODEL
+
+
+def test_explicit_resource_type_defers_loading_until_provide() -> None:
+    descriptor = ResourceDescriptor(clazz="missing_resource_module.Chat")
+    provider = PythonResourceProvider.get("chat", descriptor, ResourceType.CHAT_MODEL)
+    restored = PythonResourceProvider.model_validate_json(provider.model_dump_json())
+
+    with pytest.raises(ModuleNotFoundError, match="missing_resource_module"):
+        restored.provide(Mock(spec=ResourceContext), AgentConfiguration())
+
+
+def test_provider_infers_type_when_omitted() -> None:
+    descriptor = ResourceDescriptor(clazz=f"{__name__}.MockChatModelImpl")
+    provider = PythonResourceProvider.get("chat", descriptor)
+    assert provider.type == ResourceType.CHAT_MODEL
 
 
 @pytest.fixture(scope="module")

@@ -19,20 +19,23 @@
 package org.apache.flink.agents.api.resource;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Internal;
+import org.apache.flink.agents.api.annotation.Stable;
 import org.apache.flink.agents.api.metrics.FlinkAgentsMetricGroup;
 
-/**
- * Base interface for all kinds of resources, including chat models, tools, prompts and so on.
- *
- * <p>Resources are components that can be used by agents during action execution.
- */
+import javax.annotation.Nullable;
+
+/** Base class for resources used by agents during action execution. */
+@Stable(since = ApiVersions.V1_0_0)
 public abstract class Resource {
-    protected ResourceContext resourceContext;
+    /** The resource context bound by the framework, or null if not yet bound. */
+    @Nullable protected ResourceContext resourceContext;
 
     /** The metric group bound to this resource, injected by RunnerContext.getResource(). */
-    private transient FlinkAgentsMetricGroup metricGroup;
+    @Nullable private transient FlinkAgentsMetricGroup metricGroup;
 
-    protected Resource(ResourceDescriptor descriptor, ResourceContext resourceContext) {
+    protected Resource(ResourceDescriptor descriptor, @Nullable ResourceContext resourceContext) {
         this.resourceContext = resourceContext;
     }
 
@@ -51,6 +54,7 @@ public abstract class Resource {
      * @return the bound resource context, or {@code null} if not bound
      */
     @JsonIgnore
+    @Nullable
     public ResourceContext getResourceContext() {
         return resourceContext;
     }
@@ -60,6 +64,7 @@ public abstract class Resource {
      *
      * @param metricGroup the metric group to bind
      */
+    @Internal
     public void setMetricGroup(FlinkAgentsMetricGroup metricGroup) {
         this.metricGroup = metricGroup;
     }
@@ -69,11 +74,12 @@ public abstract class Resource {
      *
      * @return the bound metric group, or null if not set
      */
+    @Nullable
     protected FlinkAgentsMetricGroup getMetricGroup() {
         return metricGroup;
     }
 
-    /** Open the resource. */
+    /** Initializes the resource before first use. The action metric group may not yet be bound. */
     public void open() throws Exception {}
 
     /** Close the resource. */

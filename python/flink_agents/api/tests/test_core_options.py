@@ -99,17 +99,22 @@ def _collect_config_options(options_class: type) -> dict[str, ConfigOption]:
 
 def test_agent_config_options_are_explicitly_declared() -> None:
     from flink_agents.api.core_options import (
-        AgentConfigOptions,
+        ActionStateStoreOptions,
+        AgentExecutionOptions,
         ConditionEvaluationFailureStrategy,
+        TraceLogOptions,
     )
 
-    options = _collect_config_options(AgentConfigOptions)
-    assert options["TRACE_LOG_OUTPUT_BASE_DIR"].get_key() == "trace-log.base-dir"
+    options = _collect_config_options(ActionStateStoreOptions)
+    assert TraceLogOptions.BASE_DIR.get_key() == "trace-log.base-dir"
     assert options["KAFKA_BOOTSTRAP_SERVERS"].get_default_value() == "localhost:9092"
-    cleanup_control_topic = options["KAFKA_ACTION_STATE_CLEANUP_CONTROL_TOPIC"]
-    assert cleanup_control_topic.get_key() == "kafkaActionStateCleanupControlTopic"
+    cleanup_control_topic = options["KAFKA_CLEANUP_CONTROL_TOPIC"]
+    assert (
+        cleanup_control_topic.get_key()
+        == "action-state-store.kafka.cleanup-control-topic"
+    )
     assert cleanup_control_topic.get_default_value() is None
-    condition_failure = options["CONDITION_EVALUATION_FAILURE_STRATEGY"]
+    condition_failure = AgentExecutionOptions.CONDITION_EVALUATION_FAILURE_STRATEGY
     assert (
         condition_failure.get_key()
         == "action.trigger-condition.evaluate-failure-strategy"
@@ -131,21 +136,28 @@ def test_agent_execution_options_include_parallel_tool_call_options() -> None:
     assert options["ASYNC_BATCH_PARALLELISM"].get_default_value() == os.cpu_count()
     assert options["ASYNC_BATCH_TIMEOUT"].get_key() == "async.batch.timeout"
     assert options["ASYNC_BATCH_TIMEOUT"].get_type() is timedelta
-    assert options["ASYNC_BATCH_TIMEOUT"].get_default_value() == timedelta(milliseconds=-1)
+    assert options["ASYNC_BATCH_TIMEOUT"].get_default_value() == timedelta(
+        milliseconds=-1
+    )
     assert options["MODEL_RETRY_WAIT_INTERVAL"].get_type() is timedelta
-    assert options["MODEL_RETRY_WAIT_INTERVAL"].get_default_value() == timedelta(seconds=1)
+    assert options["MODEL_RETRY_WAIT_INTERVAL"].get_default_value() == timedelta(
+        seconds=1
+    )
 
 
 def test_short_term_memory_options_are_explicitly_declared() -> None:
     from flink_agents.api.memory.short_term_memory import ShortTermMemoryOptions
 
     options = _collect_config_options(ShortTermMemoryOptions)
-    assert options["SHORT_TERM_MEMORY_STATE_TTL"].get_key() == "short-term-memory.state-ttl"
+    assert (
+        options["SHORT_TERM_MEMORY_STATE_TTL"].get_key()
+        == "short-term-memory.state-ttl"
+    )
     assert options["SHORT_TERM_MEMORY_STATE_TTL"].get_default_value() == timedelta(0)
 
 
 def test_unknown_agent_config_option_raises_attribute_error() -> None:
-    from flink_agents.api.core_options import AgentConfigOptions
+    from flink_agents.api.core_options import AgentExecutionOptions
 
     with pytest.raises(AttributeError):
-        _ = AgentConfigOptions.UNKNOWN_OPTION
+        _ = AgentExecutionOptions.UNKNOWN_OPTION

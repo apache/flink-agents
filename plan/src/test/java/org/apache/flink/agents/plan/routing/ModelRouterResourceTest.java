@@ -82,17 +82,14 @@ class ModelRouterResourceTest {
                 ModelRouter.resourceDescriptor(
                         new ResourceDescriptor(null, "example.OtherRouter", arguments));
         assertThat(provided.getClazz()).isEqualTo(ModelRouter.class.getName());
-        assertThat(provided.getModule()).isNull();
-        assertThat(provided.getInitialArguments()).isSameAs(arguments);
+        assertThat(provided.getModule()).isEmpty();
+        assertThat(provided.getInitialArguments()).isEqualTo(arguments);
         // Already named: returned as it is.
         assertThat(ModelRouter.resourceDescriptor(provided)).isSameAs(provided);
-        // A descriptor without arguments keeps none, so the plan can still report it by name.
         assertThat(
-                        ModelRouter.resourceDescriptor(
-                                        new ResourceDescriptor(
-                                                "some.Other", (Map<String, Object>) null))
+                        ModelRouter.resourceDescriptor(new ResourceDescriptor("some.Other", null))
                                 .getInitialArguments())
-                .isNull();
+                .isEmpty();
         // A descriptor of another language is not this resource's to name: it stays as it is,
         // for the Java provider to reject.
         ResourceDescriptor python =

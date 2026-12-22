@@ -34,23 +34,34 @@ public final class ShortTermMemoryOptions {
      * be at least 1 ms and are truncated to milliseconds.
      */
     public static final ConfigOption<Duration> SHORT_TERM_MEMORY_STATE_TTL =
-            new ConfigOption<>("short-term-memory.state-ttl", Duration.class, Duration.ZERO);
+            ConfigOption.builder("short-term-memory.state-ttl", Duration.class)
+                    .defaultValue(Duration.ZERO)
+                    .description(
+                            "Short-term memory TTL. Non-positive values disable expiration. "
+                                    + "Positive values must be at least 1 ms and are truncated to "
+                                    + "milliseconds.")
+                    .build();
 
     /** Update policy for short-term memory TTL, consulted only when TTL is enabled. */
     public static final ConfigOption<TtlUpdate> SHORT_TERM_MEMORY_STATE_TTL_UPDATE_TYPE =
-            new ConfigOption<>(
-                    "short-term-memory.state-ttl.update-type",
-                    TtlUpdate.class,
-                    TtlUpdate.ON_READ_AND_WRITE);
+            ConfigOption.builder("short-term-memory.state-ttl.update-type", TtlUpdate.class)
+                    .defaultValue(TtlUpdate.ON_READ_AND_WRITE)
+                    .description(
+                            "When TTL is enabled, refresh expiration on creation and writes "
+                                    + "(ON_CREATE_AND_WRITE), or also on reads (ON_READ_AND_WRITE).")
+                    .build();
 
     /**
      * Visibility policy for expired short-term memory state, consulted only when TTL is enabled.
      */
     public static final ConfigOption<TtlVisibility> SHORT_TERM_MEMORY_STATE_TTL_VISIBILITY =
-            new ConfigOption<>(
-                    "short-term-memory.state-ttl.visibility",
-                    TtlVisibility.class,
-                    TtlVisibility.NEVER_RETURN_EXPIRED);
+            ConfigOption.builder("short-term-memory.state-ttl.visibility", TtlVisibility.class)
+                    .defaultValue(TtlVisibility.NEVER_RETURN_EXPIRED)
+                    .description(
+                            "When TTL is enabled, never return expired state "
+                                    + "(NEVER_RETURN_EXPIRED), or allow it until cleanup "
+                                    + "(RETURN_EXPIRED_IF_NOT_CLEANED_UP).")
+                    .build();
 
     /** Defines when short-term memory state TTL is refreshed. */
     public enum TtlUpdate {

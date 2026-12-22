@@ -102,6 +102,10 @@ Declare Resources on an Agent using Python decorators or Java annotations. The
 method name becomes the Resource name, and the setup refers to its connection by
 that name.
 
+In Python, declare resources on an Agent with `@staticmethod`. For resources
+that depend on instance parameters, call `self.add_resource()` in `__init__`
+after `super().__init__()`.
+
 In Java, `@ChatModelSetup`, `@VectorStore`, and `@Prompt` apply only to public
 static, zero-argument methods. Chat model setups and vector stores return a
 `ResourceDescriptor`; prompts return a `Prompt` instance. To migrate a field

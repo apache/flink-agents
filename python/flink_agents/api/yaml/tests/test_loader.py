@@ -1294,10 +1294,10 @@ def test_media_model_connections_support_agent_and_shared_resources() -> None:
     shared_connection = shared[ResourceType.MEDIA_MODEL_CONNECTION]["shared_media"]
     for descriptor in (own, shared_connection):
         assert isinstance(descriptor, ResourceDescriptor)
-        assert descriptor.clazz.__module__ == (
+        assert descriptor.target_module == (
             "flink_agents.integrations.media_models.dashscope_media_model"
         )
-        assert descriptor.clazz.__name__ == "DashScopeMediaModelConnection"
+        assert descriptor.target_clazz == "DashScopeMediaModelConnection"
         assert descriptor.arguments == {"timeout": 12}
 
 
@@ -1327,13 +1327,13 @@ def test_media_model_setups_support_agent_and_shared_resources(
     agents, shared, _ = build_agents(source)
     narrator = shared[ResourceType.MEDIA_MODEL]["shared_narrator"]
     poster = agents["media_agent"].resources[ResourceType.MEDIA_MODEL]["poster_image"]
-    assert narrator.clazz.__name__ == "DashScopeSpeechSynthesisModelSetup"
+    assert narrator.target_clazz == "DashScopeSpeechSynthesisModelSetup"
     assert narrator.arguments == {
         "connection": "shared_media",
         "model": "cosyvoice-v3-plus",
         "voice": "longanyang",
     }
-    assert poster.clazz.__name__ == "DashScopeImageGenerationModelSetup"
+    assert poster.target_clazz == "DashScopeImageGenerationModelSetup"
     assert poster.arguments == {
         "connection": "shared_media",
         "model": "qwen-image-3.0",
@@ -1377,9 +1377,9 @@ def test_rerank_models_support_agent_and_shared_resources() -> None:
             f"{scope}_connection"
         ]
         setup = resources[ResourceType.RERANK_MODEL][f"{scope}_ranker"]
-        assert connection.clazz.__name__ == "DashScopeRerankModelConnection"
+        assert connection.target_clazz == "DashScopeRerankModelConnection"
         assert connection.arguments == {"timeout": 12}
-        assert setup.clazz.__name__ == "DashScopeRerankModelSetup"
+        assert setup.target_clazz == "DashScopeRerankModelSetup"
         assert setup.arguments == {
             "connection": f"{scope}_connection",
             "model": "qwen3-rerank",

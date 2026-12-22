@@ -725,25 +725,71 @@ public class AgentPlanTest {
                 .isEqualTo("DashScopeRerankModelSetup");
     }
 
-    /** Test agent with explicit Python MCP server declaration. */
-    public static class TestAgentWithPythonMCPServer extends Agent {
-        @MCPServer(lang = "python")
-        public static ResourceDescriptor testMcpServer() {
-            return ResourceDescriptor.Builder.newBuilder(
-                            "flink_agents.integrations.mcp.mcp.MCPServer")
-                    .addInitialArgument("endpoint", "http://127.0.0.1:8000/mcp")
-                    .addInitialArgument("timeout", Duration.ofSeconds(30))
-                    .build();
+    private static ResourceDescriptor mcpServerDescriptor() {
+        return ResourceDescriptor.Builder.newBuilder(ResourceName.MCP_SERVER)
+                .addInitialArgument("endpoint", "http://127.0.0.1:8000/mcp")
+                .addInitialArgument("timeout", Duration.ofSeconds(30))
+                .build();
+    }
+
+    /** Test agent with automatic and explicit MCP server language selection. */
+    public static class AgentWithMCPServers extends Agent {
+        @MCPServer
+        public static ResourceDescriptor automatic() {
+            return mcpServerDescriptor();
+        }
+
+        @MCPServer(lang = "PyThOn")
+        public static ResourceDescriptor pythonServer() {
+            return mcpServerDescriptor();
         }
     }
 
     @Test
-    public void testPythonMCPServerUsesPythonResourceProviderAtCompileTime() throws Exception {
-        AgentPlan plan = new AgentPlan(new TestAgentWithPythonMCPServer());
+    public void testMCPServerLanguageSelection() throws Exception {
+        AgentPlan plan = new AgentPlan(new AgentWithMCPServers());
+        Map<String, ResourceProvider> servers =
+                plan.getResourceProviders().get(ResourceType.MCP_SERVER);
+        assertThat(servers.get("pythonServer")).isInstanceOf(PythonResourceProvider.class);
+        assertThat(servers.get("automatic"))
+                .isInstanceOf(
+                        Runtime.version().feature() >= 17
+                                ? JavaResourceProvider.class
+                                : PythonResourceProvider.class);
+    }
 
-        ResourceProvider provider =
-                plan.getResourceProviders().get(ResourceType.MCP_SERVER).get("testMcpServer");
-        assertThat(provider).isInstanceOf(PythonResourceProvider.class);
+    public static class AgentWithJavaMCPServer extends Agent {
+        @MCPServer(lang = "JAVA")
+        public static ResourceDescriptor javaServer() {
+            return mcpServerDescriptor();
+        }
+    }
+
+    @Test
+    public void testExplicitJavaMCPServerRequiresJava17() throws Exception {
+        Agent agent = new AgentWithJavaMCPServer();
+        if (Runtime.version().feature() < 17) {
+            assertThatThrownBy(() -> new AgentPlan(agent))
+                    .isInstanceOf(UnsupportedOperationException.class);
+        } else {
+            AgentPlan plan = new AgentPlan(agent);
+            assertThat(plan.getResourceProviders().get(ResourceType.MCP_SERVER).get("javaServer"))
+                    .isInstanceOf(JavaResourceProvider.class);
+        }
+    }
+
+    public static class AgentWithInvalidMCPServerLanguage extends Agent {
+        @MCPServer(lang = "jvaa")
+        public static ResourceDescriptor invalidServer() {
+            throw new AssertionError("Invalid language must be rejected before invocation");
+        }
+    }
+
+    @Test
+    public void testRejectsInvalidMCPServerLanguage() {
+        assertThatThrownBy(() -> new AgentPlan(new AgentWithInvalidMCPServerLanguage()))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContainingAll("invalidServer", "jvaa", "auto", "java", "python");
     }
 
     @Test

@@ -346,41 +346,44 @@ class SkillOptions:
 
     The download limit applies to URL skill sources; the extraction limits
     apply to every skill archive that is extracted, including local ``.zip``
-    sources.
+    sources. All limits must be positive and cannot be disabled.
     """
 
-    # The maximum number of bytes accepted from a single skill archive download
-    # over HTTP(S). Must be strictly positive; there is no unlimited setting.
-    # Defaults to 64 MiB.
     MAX_DOWNLOAD_BYTES = ConfigOption(
         key="skill.max-download-bytes",
         config_type=int,
         default=64 * 1024 * 1024,
+        description=(
+            "Maximum bytes downloaded for one skill archive over HTTP(S). Must be "
+            "positive."
+        ),
     )
 
-    # The maximum uncompressed size in bytes of a single entry when a skill
-    # archive is extracted. Must be strictly positive; there is no unlimited
-    # setting. Defaults to 64 MiB.
     MAX_UNCOMPRESSED_ENTRY_BYTES = ConfigOption(
         key="skill.max-uncompressed-entry-bytes",
         config_type=int,
         default=64 * 1024 * 1024,
+        description=(
+            "Maximum uncompressed size of a single archive entry. Must be positive."
+        ),
     )
 
-    # The maximum cumulative uncompressed size in bytes across all entries of one
-    # skill archive extraction. Must be strictly positive; there is no unlimited
-    # setting. Defaults to 256 MiB.
     MAX_UNCOMPRESSED_TOTAL_BYTES = ConfigOption(
         key="skill.max-uncompressed-total-bytes",
         config_type=int,
         default=256 * 1024 * 1024,
+        description=(
+            "Maximum combined uncompressed size of all entries in one archive. Must "
+            "be positive."
+        ),
     )
 
-    # The maximum number of entries permitted in one skill archive, including
-    # directory entries. Must be strictly positive; there is no unlimited setting.
-    # Defaults to 1000.
     MAX_ARCHIVE_ENTRIES = ConfigOption(
         key="skill.max-archive-entries",
         config_type=int,
         default=1_000,
+        description=(
+            "Maximum number of entries in one skill archive, including directory "
+            "entries. Must be positive."
+        ),
     )

@@ -148,7 +148,7 @@ class ConfigOptionContractTest {
         assertThatThrownBy(() -> builder.build().validate(null)).hasMessageContaining("required");
         assertThatThrownBy(() -> builder.defaultValue("url").build())
                 .hasMessageContaining("defaults");
-        assertThat(new ConfigOption<>("optional", String.class, null).validate(null)).isNull();
+        assertThat(ConfigOption.builder("optional", String.class).build().validate(null)).isNull();
     }
 
     @Test

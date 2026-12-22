@@ -17,39 +17,67 @@
  */
 package org.apache.flink.agents.api.configuration;
 
-/**
- * Config options controlling memory observation events.
- *
- * <p>Resolution order per operation: the operation's own sub-key if explicitly configured, else the
- * {@code memory.generate-event} master switch if explicitly configured, else the operation's
- * built-in default (writes and all long-term ops: on; short-term/sensory reads: off).
- */
-public class MemoryEventOptions {
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
 
-    /** Master switch. Fallback for unset sub-switches; when unset itself, per-op defaults apply. */
+/** Memory observation events. An operation setting overrides the master switch. */
+@Experimental(since = ApiVersions.V1_0_0)
+public class MemoryEventOptions {
     public static final ConfigOption<Boolean> MEMORY_GENERATE_EVENT =
-            new ConfigOption<>("memory.generate-event", Boolean.class, null);
+            ConfigOption.builder("memory.generate-event", Boolean.class)
+                    .description(
+                            "Fallback value for operation-specific memory-event switches that are unset.")
+                    .build();
 
     public static final ConfigOption<Boolean> SHORT_TERM_WRITE =
-            new ConfigOption<>("memory.generate-event.short-term-write", Boolean.class, null);
+            ConfigOption.builder("memory.generate-event.short-term-write", Boolean.class)
+                    .description(
+                            "Emit Events describing short-term memory writes. Overrides "
+                                    + "memory.generate-event. If both are unset, defaults to on.")
+                    .build();
 
     public static final ConfigOption<Boolean> SHORT_TERM_READ =
-            new ConfigOption<>("memory.generate-event.short-term-read", Boolean.class, null);
+            ConfigOption.builder("memory.generate-event.short-term-read", Boolean.class)
+                    .description(
+                            "Emit Events describing short-term memory reads. Overrides "
+                                    + "memory.generate-event. If both are unset, defaults to off.")
+                    .build();
 
     public static final ConfigOption<Boolean> SENSORY_WRITE =
-            new ConfigOption<>("memory.generate-event.sensory-write", Boolean.class, null);
+            ConfigOption.builder("memory.generate-event.sensory-write", Boolean.class)
+                    .description(
+                            "Emit Events describing sensory memory writes. Overrides "
+                                    + "memory.generate-event. If both are unset, defaults to on.")
+                    .build();
 
     public static final ConfigOption<Boolean> SENSORY_READ =
-            new ConfigOption<>("memory.generate-event.sensory-read", Boolean.class, null);
+            ConfigOption.builder("memory.generate-event.sensory-read", Boolean.class)
+                    .description(
+                            "Emit Events describing sensory memory reads. Overrides "
+                                    + "memory.generate-event. If both are unset, defaults to off.")
+                    .build();
 
     public static final ConfigOption<Boolean> LONG_TERM_UPDATE =
-            new ConfigOption<>("memory.generate-event.long-term-update", Boolean.class, null);
+            ConfigOption.builder("memory.generate-event.long-term-update", Boolean.class)
+                    .description(
+                            "Emit Events describing long-term memory additions, updates, deletions, and "
+                                    + "memory-set deletion. Overrides memory.generate-event. If both are unset, "
+                                    + "defaults to on.")
+                    .build();
 
     public static final ConfigOption<Boolean> LONG_TERM_GET =
-            new ConfigOption<>("memory.generate-event.long-term-get", Boolean.class, null);
+            ConfigOption.builder("memory.generate-event.long-term-get", Boolean.class)
+                    .description(
+                            "Emit Events describing long-term memory reads. Overrides "
+                                    + "memory.generate-event. If both are unset, defaults to on.")
+                    .build();
 
     public static final ConfigOption<Boolean> LONG_TERM_SEARCH =
-            new ConfigOption<>("memory.generate-event.long-term-search", Boolean.class, null);
+            ConfigOption.builder("memory.generate-event.long-term-search", Boolean.class)
+                    .description(
+                            "Emit Events describing long-term memory searches. Overrides "
+                                    + "memory.generate-event. If both are unset, defaults to on.")
+                    .build();
 
     private MemoryEventOptions() {}
 }

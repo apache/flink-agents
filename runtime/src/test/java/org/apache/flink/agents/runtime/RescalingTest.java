@@ -24,8 +24,8 @@ import org.apache.flink.agents.api.InputEvent;
 import org.apache.flink.agents.api.OutputEvent;
 import org.apache.flink.agents.api.agents.Agent;
 import org.apache.flink.agents.api.annotation.Action;
-import org.apache.flink.agents.api.configuration.AgentConfigOptions;
 import org.apache.flink.agents.api.context.RunnerContext;
+import org.apache.flink.agents.api.logger.TraceLogOptions;
 import org.apache.flink.agents.plan.AgentPlan;
 import org.apache.flink.api.common.JobID;
 import org.apache.flink.api.common.functions.MapFunction;
@@ -345,7 +345,7 @@ public class RescalingTest extends TestLogger {
         // insert agent topology
         AgentPlan agentPlan = new AgentPlan(new TestAgent());
         // This bulk state-recovery test does not verify per-event trace logs.
-        agentPlan.getConfig().set(AgentConfigOptions.TRACE_LOG_TARGETS, Collections.emptyList());
+        agentPlan.getConfig().set(TraceLogOptions.TARGETS, Collections.emptyList());
         DataStream<Tuple2<Integer, Integer>> visits =
                 CompileUtils.connectToAgent((KeyedStream<Integer, Integer>) input, agentPlan)
                         .map(

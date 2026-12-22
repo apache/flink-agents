@@ -46,6 +46,7 @@ import java.util.Map;
  * unitless value that is not microsecond-aligned is rejected the same way. This parser does not
  * truncate to a coarser unit.
  */
+@Internal
 public final class DurationUtils {
 
     private static final String EXPECTED_DURATION_TEXT =

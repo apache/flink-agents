@@ -333,7 +333,7 @@ def test_per_call_values_override_setup_for_one_request(sdk: MagicMock) -> None:
             "hex",
             "encoding_format: expected one of \\[float, base64\\]",
         ),
-        ("encoding_format", None, "Input should be a valid string"),
+        ("encoding_format", None, "Explicit None is not allowed"),
         ("dimensions", 0, "dimensions: value is below"),
         ("dimensions", MAX_INT + 1, "dimensions: value is above"),
         ("user", " ", "Extra inputs are not permitted"),
