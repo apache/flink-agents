@@ -111,7 +111,10 @@ ctx.sendEvent(
 
 A ReAct Agent emits the parsed object as its output. In a custom Action, read the
 structured output from a successful `ChatResponseEvent`, as shown below.
-For a `RowTypeInfo`, the result is a `Row`.
+For a `RowTypeInfo`, the result is a `Row`. In Java, each field uses its declared
+type. For example, a JSON value of `7` becomes a `Long` for a `LONG` field. Use
+JSON numbers for numeric fields. Missing fields and incompatible values cause a
+parse failure. An explicit `null` remains `null` and extra fields are ignored.
 
 {{< tabs "Read the Result" >}}
 

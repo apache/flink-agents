@@ -761,13 +761,14 @@ class ChatModelActionEscalationTest {
                 .hasSize(1);
     }
 
-    @Test
-    void aJsonNullAnswerUnderARowSchemaIsRejectedAndEscalates() throws Exception {
+    @ParameterizedTest
+    @ValueSource(strings = {"null", "{\"answer\":42}"})
+    void invalidRowOutputEscalatesToTheNextTier(String invalidAnswer) throws Exception {
         OutputSchema schema =
                 new OutputSchema(
                         new RowTypeInfo(
                                 new TypeInformation<?>[] {Types.STRING}, new String[] {"answer"}));
-        FakeChatModel small = new FakeChatModel(ChatFixtures.response("null"));
+        FakeChatModel small = new FakeChatModel(ChatFixtures.response(invalidAnswer));
         FakeChatModel big = new FakeChatModel(ChatFixtures.response("{\"answer\":\"42\"}"));
         FakeRunnerContext ctx =
                 new FakeRunnerContext(decisionTiers())

@@ -17,10 +17,8 @@
  */
 package org.apache.flink.agents.plan.actions;
 
-import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.exc.MismatchedInputException;
 import org.apache.flink.agents.api.Event;
 import org.apache.flink.agents.api.agents.OutputSchema;
 import org.apache.flink.agents.api.chat.contextmanagement.ContextManagementPolicy;
@@ -45,8 +43,6 @@ import org.apache.flink.agents.plan.routing.ModelRoutingExecutionException;
 import org.apache.flink.agents.plan.routing.ModelRoutingExecutor;
 import org.apache.flink.agents.plan.routing.ModelRoutingResolver;
 import org.apache.flink.agents.plan.routing.ResolvedModelRoute;
-import org.apache.flink.api.java.typeutils.RowTypeInfo;
-import org.apache.flink.types.Row;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -285,40 +281,15 @@ public class ChatModelAction {
         return trimmed;
     }
 
-    @SuppressWarnings("unchecked")
     static Object generateStructuredOutput(ChatResult response, Object outputSchema)
             throws JsonProcessingException {
-        String output = response.getText();
-        output = cleanLlmResponse(output);
-        Object structuredOutput;
+        String output = cleanLlmResponse(response.getText());
         if (outputSchema instanceof Class) {
-            structuredOutput = mapper.readValue(String.valueOf(output), (Class<?>) outputSchema);
+            return mapper.readValue(output, (Class<?>) outputSchema);
         } else if (outputSchema instanceof OutputSchema) {
-            RowTypeInfo info = ((OutputSchema) outputSchema).getSchema();
-            Map<String, Object> fields = mapper.readValue(String.valueOf(output), Map.class);
-            if (fields == null) {
-                // A bare JSON null parses but carries no fields: a parse failure like any other.
-                throw MismatchedInputException.from(
-                        (JsonParser) null, Map.class, "JSON null where an object was expected");
-            }
-            structuredOutput = Row.withNames();
-            for (String name : info.getFieldNames()) {
-                if (!fields.containsKey(name)) {
-                    // A missing field is a parse failure, so a tiered route can escalate on it.
-                    throw MismatchedInputException.from(
-                            (JsonParser) null,
-                            Map.class,
-                            String.format(
-                                    "Model output is missing field '%s' required by the output schema.",
-                                    name));
-                }
-                ((Row) structuredOutput).setField(name, fields.get(name));
-            }
-        } else {
-            throw new RuntimeException(
-                    String.format("Unsupported output schema %s.", outputSchema));
+            return new RowJsonCodec(((OutputSchema) outputSchema).getSchema()).deserialize(output);
         }
-        return structuredOutput;
+        throw new RuntimeException(String.format("Unsupported output schema %s.", outputSchema));
     }
 
     private static boolean handleHardLimitExceeded(
