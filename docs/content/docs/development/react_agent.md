@@ -398,7 +398,37 @@ ReActAgent myReActAgent =
 
 {{< /tabs >}}
 
-Every skill found in the sources becomes available, and the resolved names are appended after any explicitly named ones. A single `Skills` object may declare several sources; to combine sources held in separate objects, gather them into one `Skills`, declare further `@Skills`/`@skills` methods, or register them on the agent with `addResource(..., ResourceType.SKILLS, ...)`.
+Every skill found in the sources becomes available, and the resolved names are appended after any explicitly named ones. Each factory method builds sources of one kind. To pass sources of different kinds, such as a local directory and a URL, combine them into one `Skills`:
+
+{{< tabs "Combine Skill Sources" >}}
+
+{{< tab "Python" >}}
+```python
+my_react_agent = ReActAgent(
+    chat_model=chat_model_descriptor,
+    skills=Skills.combine(
+        Skills.from_local_dir("./skills"),
+        Skills.from_url("https://example.com/skills.zip"),
+    ),
+)
+```
+{{< /tab >}}
+
+{{< tab "Java" >}}
+```java
+ReActAgent myReActAgent =
+        ReActAgent.builder(chatModelDescriptor)
+                .skills(
+                        Skills.combine(
+                                Skills.fromLocalDir("./skills"),
+                                Skills.fromUrl("https://example.com/skills.zip")))
+                .build();
+```
+{{< /tab >}}
+
+{{< /tabs >}}
+
+You can also declare further `@Skills`/`@skills` methods, or register sources on the agent with `addResource(..., ResourceType.SKILLS, ...)`.
 
 **Which declaration wins.** Sources reach the agent from three levels. `@Skills`/`@skills` methods are merged first, then the execution environment's `SKILLS` resources, then the agent's own. A declaration from a later level wins when two of them resolve to the same skill name.
 

@@ -27,6 +27,9 @@ Use one of the factory methods to construct a :class:`Skills` resource:
 * :meth:`Skills.from_package` for resources inside installed packages
 * :meth:`Skills.from_classpath` for resources in the Flink user-code classpath
 
+:meth:`Skills.combine` joins sources built by different factory methods into
+one resource.
+
 Example::
 
     @skills
@@ -334,6 +337,15 @@ class Skills(SerializableResource):
                 for pkg, res in pairs
             ]
         )
+
+    @classmethod
+    def combine(cls, *skills: Skills) -> Skills:
+        """Combine the sources of several Skills resources into one.
+
+        Sources keep their argument order. Use this to declare sources of
+        different kinds, such as a local directory and a URL, as one value.
+        """
+        return cls(sources=[source for s in skills for source in s.sources])
 
     @classmethod
     @override

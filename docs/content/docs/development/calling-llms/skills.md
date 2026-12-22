@@ -133,8 +133,9 @@ public class MathAgent extends Agent {
 
 {{< /tabs >}}
 
-Declare multiple `@skills` / `@Skills` methods to combine sources. Identical source
-entries are de-duplicated. Java processes these methods by method name; Python
+To combine sources, return `Skills.combine(...)` from one method or declare
+multiple `@skills` / `@Skills` methods. Identical source entries are
+de-duplicated. Java processes these methods by method name; Python
 uses declaration order. If sources contain the same skill name, the later source
 wins.
 

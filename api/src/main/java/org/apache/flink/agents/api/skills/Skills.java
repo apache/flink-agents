@@ -49,6 +49,9 @@ import java.util.stream.Collectors;
  *   <li>{@link #fromPackage(String, String)} for resources in installed Python packages
  * </ul>
  *
+ * <p>{@link #combine(Skills...)} joins sources built by different factory methods into one
+ * resource.
+ *
  * <p>Cross-language sources are resolved through the runtime bridge during execution. Declaring a
  * Python package source requires an embedded Python runtime on the task.
  *
@@ -180,6 +183,17 @@ public class Skills extends SerializableResource {
                 List.of(
                         new SkillSourceSpec(
                                 "package", Map.of("package", packageName, "resource", resource))));
+    }
+
+    /**
+     * Combine the sources of several {@link Skills} resources into one, in argument order. Use this
+     * to declare sources of different kinds, such as a local directory and a URL, as one value.
+     */
+    public static Skills combine(Skills... skills) {
+        return new Skills(
+                Arrays.stream(skills)
+                        .flatMap(s -> s.getSources().stream())
+                        .collect(Collectors.toList()));
     }
 
     @JsonProperty("sources")
