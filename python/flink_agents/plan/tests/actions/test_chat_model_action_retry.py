@@ -337,6 +337,37 @@ class TestChatModelActionRetry:
         )
         ctx.report_execution_failed.assert_not_called()
 
+    @pytest.mark.parametrize(
+        ("fields", "expected"),
+        [
+            ({"model_group": "primary"}, {"requestedGroup": "primary"}),
+            ({"provider_fallback": False}, {"fallback": False}),
+            (
+                {
+                    "model_group": "\u00a0",
+                    "reported_model_group": "\u202f\u0085",
+                    "provider_fallback": True,
+                },
+                {"fallback": True},
+            ),
+            ({"model_group": " ", "provider_fallback": "true"}, {}),
+        ],
+    )
+    def test_optional_provider_routing_fields(self, fields, expected):
+        chat_model = MagicMock()
+        chat_model.chat.return_value = ChatResult(
+            message=ChatMessage.assistant("hello"),
+            metadata={**fields, "unrelated": "private"},
+        )
+        ctx, _, _, _ = _create_mock_runner_context(chat_model)
+        asyncio.run(chat(uuid4(), "test-model", [], {}, None, ctx))
+        metadata = dict(_LLM_METADATA)
+        if expected:
+            metadata["providerRouting"] = expected
+        ctx.report_execution_succeeded.assert_called_once_with(
+            ANY, ExecutionEntityTypes.LLM, "test-model", metadata
+        )
+
     @pytest.mark.parametrize("metrics_available", [False, True])
     @pytest.mark.parametrize(
         ("usage", "expected_usage", "records_metrics"),

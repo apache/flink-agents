@@ -27,5 +27,10 @@ public final class LLMExecutionMetadataKeys {
     public static final String MODEL = "model";
     public static final String USAGE = "usage";
 
+    public static final String PROVIDER_ROUTING = "providerRouting";
+    public static final String REQUESTED_GROUP = "requestedGroup";
+    public static final String REPORTED_GROUP = "reportedGroup";
+    public static final String FALLBACK = "fallback";
+
     private LLMExecutionMetadataKeys() {}
 }

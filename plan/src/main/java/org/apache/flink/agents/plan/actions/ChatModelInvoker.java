@@ -22,6 +22,7 @@ import com.fasterxml.jackson.databind.exc.InvalidDefinitionException;
 import org.apache.flink.agents.api.agents.AgentExecutionOptions;
 import org.apache.flink.agents.api.chat.messages.ChatMessage;
 import org.apache.flink.agents.api.chat.messages.ChatResult;
+import org.apache.flink.agents.api.chat.messages.ChatResultMetadataKeys;
 import org.apache.flink.agents.api.chat.messages.TokenUsage;
 import org.apache.flink.agents.api.chat.model.BaseChatModelSetup;
 import org.apache.flink.agents.api.context.DurableCallable;
@@ -736,6 +737,22 @@ public final class ChatModelInvoker {
         if (!usage.isEmpty()) {
             metadata.put(LLMExecutionMetadataKeys.USAGE, usage);
         }
+        Map<String, Object> routing = new HashMap<>();
+        Object requested = response.getMetadata().get(ChatResultMetadataKeys.MODEL_GROUP);
+        if (isNonBlankGroup(requested)) {
+            routing.put(LLMExecutionMetadataKeys.REQUESTED_GROUP, requested);
+        }
+        Object reported = response.getMetadata().get(ChatResultMetadataKeys.REPORTED_MODEL_GROUP);
+        if (isNonBlankGroup(reported)) {
+            routing.put(LLMExecutionMetadataKeys.REPORTED_GROUP, reported);
+        }
+        Object fallback = response.getMetadata().get(ChatResultMetadataKeys.PROVIDER_FALLBACK);
+        if (fallback instanceof Boolean) {
+            routing.put(LLMExecutionMetadataKeys.FALLBACK, fallback);
+        }
+        if (!routing.isEmpty()) {
+            metadata.put(LLMExecutionMetadataKeys.PROVIDER_ROUTING, routing);
+        }
         ExecutionReporters.succeeded(
                 ctx, executionId, ExecutionReporter.EntityTypes.LLM, model, metadata);
         if (requestMetricGroup != null
@@ -745,5 +762,17 @@ public final class ChatModelInvoker {
             chatModel.recordTokenMetrics(
                     requestMetricGroup, response.getModel(), prompt, completion);
         }
+    }
+
+    private static boolean isNonBlankGroup(Object value) {
+        // Python str.strip() also treats nonbreaking spaces and NEXT LINE as whitespace.
+        return value instanceof String
+                && ((String) value)
+                        .codePoints()
+                        .anyMatch(
+                                c ->
+                                        !Character.isWhitespace(c)
+                                                && !Character.isSpaceChar(c)
+                                                && c != 0x85);
     }
 }

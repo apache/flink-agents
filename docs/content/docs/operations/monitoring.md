@@ -100,6 +100,7 @@ These metrics describe LLM, Tool, Skill, MCP Server and sub-agent calls that the
 | Scope | Metrics | Description | Type |
 |-------|---------|-------------|------|
 | **Model Resource** | action.\<action_name\>.model_resource.\<resource_name\>.numOfLlmCallsSucceeded | Model invocations that returned successfully. [1] [6] | Counter |
+| **Model Resource** | action.\<action_name\>.model_resource.\<resource_name\>.numOfLlmCallsSucceededWithProviderFallback | Successful invocations for which the provider reported a fallback. Each invocation counts once, even if the provider tried several backups. [1] [6] | Counter |
 | **Model Resource** | action.\<action_name\>.model_resource.\<resource_name\>.numOfLlmCallsFailed | Model invocations that failed. [1] [6] | Counter |
 | **Model Resource** | action.\<action_name\>.model_resource.\<resource_name\>.llmCallLatencyMs | Time for one model invocation, excluding structured-output parsing and retry waits. [1] | Histogram |
 | **Model Resource** | action.\<action_name\>.model_resource.\<resource_name\>.retryCount | Additional invocations made by framework retries (`model.max-retries > 0`); recorded only when a retry occurs. See [model.retry-wait-interval]({{< ref "docs/operations/configuration#model-calls-tools-and-retries" >}}). | Counter |
@@ -122,6 +123,8 @@ These metrics describe LLM, Tool, Skill, MCP Server and sub-agent calls that the
 4. Only delegations the model requests through the reserved `_subagent_` name are reported, under the Subagent scope keyed by the registered sub-agent name and not also under a Tool scope. A `_subagent_` name that does not resolve is counted under `tool=unknown`. For delegations dispatched together in one batch, the latency includes their overlap.
 5. A Tool call has a latency sample only when its callable started in the current task attempt.
 6. During recovery, a result replayed from durable state counts as another outcome, without implying another provider request or Tool invocation. A replayed LLM response keeps its outcome and may produce a near-zero latency sample; a replayed Tool result keeps its outcome and has no latency sample.
+
+The fallback counter appears when a successful call first reports whether it used a fallback. Divide it by `numOfLlmCallsSucceeded` for the same resource and time window to measure the share of confirmed fallbacks. Calls with unknown routing count only toward the total. Both counters include replayed outcomes. A provider fallback can succeed without increasing Flink's `retryCount`.
 
 #### Token Usage Metrics
 
@@ -451,6 +454,8 @@ An LLM call uses its configured ChatModel Resource as `entityName`:
 ```
 
 `entityMetadata.model` is the model or deployment configured on the Resource, not a provider-confirmed model identity. A successful LLM record includes `entityMetadata.usage` when the model integration returns token counts; each count is optional, zero is kept, and `usage` is omitted when neither count is available. Each retry reports its own usage, and a response replayed from durable state reports its usage again.
+
+When a successful call returns provider routing information, `entityMetadata.providerRouting` can include `requestedGroup`, `reportedGroup` and the boolean `fallback`. For example, `{"requestedGroup":"primary","reportedGroup":"backup","fallback":true}` means the provider used a fallback and reported the group `backup`. Group names can be aliases. An absent `fallback` means the outcome is unknown. These fields describe routing inside one model call, independently of Flink's `ModelRoutingEvent`.
 
 An Action execution or component call can have several records sharing its `executionId`, one per status such as `created`, `started`, `success`, `failed` or `reused`; correlate them by `executionId` and use timestamps rather than file order for latency. Records are best effort: one can be missing or repeated, and failover or replay can give a component call a new ID, so a missing record does not prove that a call never ran.
 
