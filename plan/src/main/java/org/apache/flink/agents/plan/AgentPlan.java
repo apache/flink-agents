@@ -224,11 +224,11 @@ public class AgentPlan implements Serializable {
 
     private void writeObject(ObjectOutputStream out) throws IOException {
         String serializedStr = MAPPER.writeValueAsString(this);
-        out.writeUTF(serializedStr);
+        out.writeObject(serializedStr);
     }
 
     private void readObject(ObjectInputStream in) throws IOException, ClassNotFoundException {
-        String serializedStr = in.readUTF();
+        String serializedStr = (String) in.readObject();
         AgentPlan agentPlan = MAPPER.readValue(serializedStr, AgentPlan.class);
         this.actions = Collections.unmodifiableMap(new LinkedHashMap<>(agentPlan.getActions()));
         this.resourceProviders = agentPlan.getResourceProviders();
