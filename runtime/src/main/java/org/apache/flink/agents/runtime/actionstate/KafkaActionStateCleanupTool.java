@@ -38,6 +38,7 @@ import java.util.Set;
 
 import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.KAFKA_BOOTSTRAP_SERVERS;
 import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.KAFKA_CLEANUP_CONTROL_TOPIC;
+import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.KAFKA_PROPERTIES;
 import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.KAFKA_REPLICATION_FACTOR;
 import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.KAFKA_TOPIC;
 
@@ -121,12 +122,11 @@ public final class KafkaActionStateCleanupTool {
         configuration.set(KAFKA_BOOTSTRAP_SERVERS, required(options, "bootstrap-servers"));
         configuration.set(KAFKA_CLEANUP_CONTROL_TOPIC, required(options, "control-topic"));
         configuration.set(KAFKA_TOPIC, plan.getTopic());
-        if (options.containsKey("replication-factor")) {
+        if (options.contains("replication-factor")) {
             int replicationFactor = Integer.parseInt(options.get("replication-factor"));
             configuration.set(KAFKA_REPLICATION_FACTOR, replicationFactor);
         }
-        options.properties.forEach(
-                (name, value) -> configuration.setStr(KafkaClientProperties.PREFIX + name, value));
+        configuration.set(KAFKA_PROPERTIES, options.properties);
 
         try (KafkaActionStateCleanupCoordinator coordinator =
                 KafkaActionStateCleanupCoordinator.create(configuration)) {

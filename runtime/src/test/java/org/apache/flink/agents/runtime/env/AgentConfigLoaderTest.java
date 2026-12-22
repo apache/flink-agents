@@ -77,6 +77,48 @@ class AgentConfigLoaderTest {
                 .hasMessageContaining("action-state-store.fluss.num-buckets");
     }
 
+    @Test
+    void loadsNestedKafkaClientPropertiesAsMapOption() throws Exception {
+        Files.writeString(
+                new File(tmpDir, FLINK_CONF_FILENAME).toPath(),
+                "agent:\n"
+                        + "  action-state-store:\n"
+                        + "    backend: kafka\n"
+                        + "    kafka:\n"
+                        + "      properties:\n"
+                        + "        security.protocol: SASL_SSL\n"
+                        + "        max.request.size: 1048576\n");
+        AgentConfiguration config =
+                AgentConfigLoader.loadAgentConfiguration(tmpDir.getAbsolutePath());
+        assertThat(config.get(ActionStateStoreOptions.KAFKA_PROPERTIES))
+                .containsOnly(
+                        entry("security.protocol", "SASL_SSL"),
+                        entry("max.request.size", "1048576"));
+    }
+
+    @Test
+    void loadsFlattenedKafkaClientPropertiesAsMapOption() throws Exception {
+        Files.writeString(
+                new File(tmpDir, FLINK_CONF_FILENAME).toPath(),
+                "agent.action-state-store.kafka.properties.security.protocol: SASL_SSL\n"
+                        + "agent.action-state-store.kafka.properties.sasl.mechanism: PLAIN\n");
+        AgentConfiguration config =
+                AgentConfigLoader.loadAgentConfiguration(tmpDir.getAbsolutePath());
+        assertThat(config.get(ActionStateStoreOptions.KAFKA_PROPERTIES))
+                .containsOnly(
+                        entry("security.protocol", "SASL_SSL"), entry("sasl.mechanism", "PLAIN"));
+    }
+
+    @Test
+    void loadsEmptyKafkaClientPropertiesMap() throws Exception {
+        Files.writeString(
+                new File(tmpDir, FLINK_CONF_FILENAME).toPath(),
+                "agent:\n" + "  action-state-store:\n" + "    kafka:\n" + "      properties: {}\n");
+        AgentConfiguration config =
+                AgentConfigLoader.loadAgentConfiguration(tmpDir.getAbsolutePath());
+        assertThat(config.get(ActionStateStoreOptions.KAFKA_PROPERTIES)).isEmpty();
+    }
+
     @ParameterizedTest
     @CsvSource({"1000,1000", "\"1000\",1000", "0,0", "\"0\",0", "-1000,-1000", "\"-1000\",-1000"})
     void durationIntegersAndStringsHaveTheSameUnits(String yamlValue, long millis)

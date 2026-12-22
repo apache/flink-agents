@@ -122,11 +122,35 @@ class AgentConfiguration(BaseModel, Configuration):
             value = _parse_targets(
                 self.conf_data.get(option.get_key(), option.get_default_value())
             )
+        elif option.get_type() is dict:
+            value = self._get_map_value(option)
         else:
             value = self._get_value_with_type(
                 option.get_key(), option.get_type(), option.get_default_value()
             )
         return option.validate(value)
+
+    def _get_map_value(self, option: ConfigOption) -> dict[str, str | None] | None:
+        """Read a map option from an explicit map or flattened prefixed entries."""
+        key = option.get_key()
+        exact = self.conf_data.get(key)
+        if exact is not None:
+            if not isinstance(exact, dict):
+                msg = f"{key}: expected dict"
+                raise ValueError(msg)
+            return {
+                _map_key(key, name): _map_string_value(value)
+                for name, value in exact.items()
+            }
+        prefix = f"{key}."
+        collected = {
+            name[len(prefix) :]: _map_string_value(value)
+            for name, value in self.conf_data.items()
+            if isinstance(name, str) and name.startswith(prefix)
+        }
+        if collected:
+            return collected
+        return option.get_default_value()
 
     @override
     def set_str(self, key: str, value: str) -> None:
@@ -136,6 +160,19 @@ class AgentConfiguration(BaseModel, Configuration):
     def set(self, option: ConfigOption[T], value: T) -> None:
         if option.get_key() == _TRACE_LOG_TARGETS_KEY:
             stored = _serialize_targets(value)
+        elif option.get_type() is dict and isinstance(value, dict):
+            key = option.get_key()
+            prefix = f"{key}."
+            for existing in [
+                name
+                for name in self.conf_data
+                if isinstance(name, str) and name.startswith(prefix)
+            ]:
+                del self.conf_data[existing]
+            stored = {
+                _map_key(key, name): _map_string_value(item)
+                for name, item in value.items()
+            }
         elif option.get_type() is timedelta:
             stored = format_duration(_parse_duration_option(option.get_key(), value))
         else:
@@ -170,6 +207,21 @@ class AgentConfiguration(BaseModel, Configuration):
                 sub_key = key[len(prefix) :]
                 result[sub_key] = value
         return result
+
+
+def _map_key(option_key: str, name: Any) -> str:
+    if name is None:
+        msg = f"{option_key}: map keys must not be null"
+        raise ValueError(msg)
+    return str(name)
+
+
+def _map_string_value(value: Any) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return str(value)
 
 
 def _parse_duration_option(key: str, value: Any) -> timedelta:

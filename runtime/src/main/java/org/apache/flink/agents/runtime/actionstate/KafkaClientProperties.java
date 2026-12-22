@@ -17,45 +17,39 @@
  */
 package org.apache.flink.agents.runtime.actionstate;
 
+import org.apache.flink.agents.api.configuration.ActionStateStoreOptions;
 import org.apache.flink.agents.plan.AgentConfiguration;
 import org.apache.flink.annotation.Internal;
 import org.apache.flink.util.Preconditions;
 
+import java.util.Map;
 import java.util.Properties;
 
-/**
- * Collects Kafka client properties configured through agent configuration keys with the {@code
- * properties.} prefix, following the Flink Kafka SQL connector convention.
- */
+/** Collects the Kafka client properties declared by {@link ActionStateStoreOptions}. */
 @Internal
 final class KafkaClientProperties {
 
-    static final String PREFIX = "properties.";
-
     private KafkaClientProperties() {}
 
-    /** Returns the configured pass-through Kafka client properties with the prefix removed. */
+    /** Returns the configured pass-through Kafka client properties. */
     static Properties from(AgentConfiguration configuration) {
         Preconditions.checkNotNull(configuration, "Agent configuration must not be null");
+        Map<String, String> configured =
+                configuration.get(ActionStateStoreOptions.KAFKA_PROPERTIES);
         Properties properties = new Properties();
-        configuration
-                .getConfData()
-                .forEach(
-                        (key, value) -> {
-                            if (!key.startsWith(PREFIX)) {
-                                return;
-                            }
-                            String name = key.substring(PREFIX.length());
-                            Preconditions.checkArgument(
-                                    !name.trim().isEmpty(),
-                                    "Kafka client property name must not be blank: %s",
-                                    key);
-                            Preconditions.checkArgument(
-                                    value != null,
-                                    "Kafka client property %s must not be null",
-                                    key);
-                            properties.setProperty(name, value.toString());
-                        });
+        if (configured == null) {
+            return properties;
+        }
+        configured.forEach(
+                (name, value) -> {
+                    Preconditions.checkArgument(
+                            name != null && !name.trim().isEmpty(),
+                            "Kafka client property name must not be blank: %s",
+                            name);
+                    Preconditions.checkArgument(
+                            value != null, "Kafka client property %s must not be null", name);
+                    properties.setProperty(name, value);
+                });
         return properties;
     }
 }

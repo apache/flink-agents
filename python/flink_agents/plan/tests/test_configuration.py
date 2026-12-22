@@ -84,6 +84,41 @@ def test_map_values_remain_intact_through_plan_json() -> None:
     assert restored.config.get_conf_data() == config.get_conf_data()
 
 
+def test_map_option_collects_flattened_entries_as_strings() -> None:
+    option = ConfigOption("custom.properties", dict, {})
+    config = AgentConfiguration(
+        {
+            "custom.properties.security.protocol": "SASL_SSL",
+            "custom.properties.max.request.size": 1048576,
+            "custom.properties.enabled": True,
+        }
+    )
+    assert config.get(option) == {
+        "security.protocol": "SASL_SSL",
+        "max.request.size": "1048576",
+        "enabled": "true",
+    }
+
+
+def test_map_option_reads_explicit_map_and_replaces_flattened_entries() -> None:
+    option = ConfigOption("custom.properties", dict, {})
+    config = AgentConfiguration({"custom.properties.old": "value"})
+    config.set(option, {"security.protocol": "SASL_SSL"})
+    assert config.get(option) == {"security.protocol": "SASL_SSL"}
+    assert "custom.properties.old" not in config.get_conf_data()
+    assert config.get_conf_data()["custom.properties"] == {
+        "security.protocol": "SASL_SSL"
+    }
+
+
+def test_map_option_explicit_empty_map_overrides_default_and_rejects_non_map() -> None:
+    option = ConfigOption("custom.properties", dict, {"security.protocol": "PLAINTEXT"})
+    assert AgentConfiguration({"custom.properties": {}}).get(option) == {}
+    config = AgentConfiguration({"custom.properties": "not-a-map"})
+    with pytest.raises(ValueError, match="custom.properties: expected dict"):
+        config.get(option)
+
+
 def test_get_bool_converts_string_values() -> None:
     """String booleans convert on read, including values loaded from legacy files."""
     config = AgentConfiguration({"enabled": "true", "disabled": "false"})

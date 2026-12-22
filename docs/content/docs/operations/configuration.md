@@ -343,14 +343,31 @@ topic without changing its settings. The partition-count and replication-factor
 options apply only when creating a topic.
 
 The Kafka Action State Store, its cleanup coordinator, and the cleanup tool accept
-Kafka client properties through keys prefixed with `properties.`. The prefix is
-removed and the remaining name and value are passed to every Kafka client they
-create, so settings such as `properties.security.protocol`,
-`properties.sasl.mechanism`, and `properties.sasl.jaas.config` work for SASL/SSL
-clusters. Values are passed as strings. `kafkaBootstrapServers` takes precedence
-over `properties.bootstrap.servers`, and settings managed by the store itself
-(serializers, partitioning, producer acks, and consumer group and offset handling)
-cannot be overridden.
+Kafka client properties through the map-valued option
+`action-state-store.kafka.properties`. Each entry is passed to every Kafka client
+they create, so settings such as `security.protocol`, `sasl.mechanism`, and
+`sasl.jaas.config` work for SASL/SSL clusters. Values are passed as strings.
+`action-state-store.kafka.bootstrap-servers` takes precedence over an entry named
+`bootstrap.servers`, and settings managed by the store itself (serializers,
+partitioning, producer acks, and consumer group and offset handling) cannot be
+overridden.
+
+```yaml
+agent:
+  action-state-store:
+    backend: kafka
+    kafka:
+      topic: my-topic
+      properties:
+        security.protocol: SASL_SSL
+        sasl.mechanism: PLAIN
+        sasl.jaas.config: >-
+          org.apache.kafka.common.security.plain.PlainLoginModule required
+          username="app" password="secret";
+```
+
+Flattened keys under the same prefix, such as
+`action-state-store.kafka.properties.security.protocol`, are also accepted.
 
 | Key                                 | Default                  | Type    | Description                                                                 |
 |-------------------------------------|--------------------------|---------|-----------------------------------------------------------------------------|
@@ -360,7 +377,7 @@ cannot be overridden.
 | `action-state-store.kafka.num-partitions` | 64 | Integer | Partition count for a new Kafka data topic. Use `-1` for the broker default or a positive integer. Does not change an existing topic. |
 | `action-state-store.kafka.replication-factor` | 1 | Integer | Replication factor for a new data topic. Use `-1` for the broker default or `1` to `32767`. Creating a cleanup control topic requires a positive value. Does not change an existing topic. |
 | `action-state-store.kafka.bootstrap-servers` | "localhost:9092" | String | Bootstrap servers for the Kafka Action State Store. |
-| `action-state-store.kafka.properties` | (none) | Map | Kafka client property passed to the Kafka Action State Store and cleanup clients. Use for SASL/SSL settings. Store-managed settings take precedence. |
+| `action-state-store.kafka.properties` | `{}` | Map<String, String> | Kafka client properties passed to the Kafka Action State Store and cleanup clients. Use for SASL/SSL settings. Store-managed settings take precedence. |
 
 ##### Changes to an existing Kafka store
 

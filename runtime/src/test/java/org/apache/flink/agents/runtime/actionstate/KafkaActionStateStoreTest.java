@@ -574,12 +574,15 @@ public class KafkaActionStateStoreTest {
     }
 
     @Test
-    void testPassesPrefixedKafkaClientPropertiesToClients() {
+    void testPassesConfiguredKafkaClientPropertiesToClients() {
         AgentConfiguration config = new AgentConfiguration();
-        config.setStr("properties.security.protocol", "SASL_SSL");
-        config.setStr("properties.sasl.mechanism", "PLAIN");
-        config.setStr("properties.sasl.jaas.config", "login-module");
-        config.setStr("properties.bootstrap.servers", "ignored:9092");
+        config.set(
+                ActionStateStoreOptions.KAFKA_PROPERTIES,
+                Map.of(
+                        "security.protocol", "SASL_SSL",
+                        "sasl.mechanism", "PLAIN",
+                        "sasl.jaas.config", "login-module",
+                        "bootstrap.servers", "ignored:9092"));
         KafkaActionStateStore configuredStore =
                 new KafkaActionStateStore(
                         actionStates,
@@ -607,13 +610,35 @@ public class KafkaActionStateStoreTest {
     }
 
     @Test
+    void testCollectsFlattenedKafkaClientProperties() {
+        AgentConfiguration config = new AgentConfiguration();
+        config.setString("action-state-store.kafka.properties.security.protocol", "SASL_SSL");
+        config.setString("action-state-store.kafka.properties.sasl.jaas.config", "login-module");
+
+        assertThat(KafkaClientProperties.from(config))
+                .containsEntry("security.protocol", "SASL_SSL")
+                .containsEntry("sasl.jaas.config", "login-module");
+    }
+
+    @Test
     void testRejectsBlankKafkaClientPropertyName() {
         AgentConfiguration config = new AgentConfiguration();
-        config.setStr("properties.", "value");
+        config.set(ActionStateStoreOptions.KAFKA_PROPERTIES, Map.of(" ", "value"));
 
         assertThatThrownBy(() -> KafkaClientProperties.from(config))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("must not be blank");
+    }
+
+    @Test
+    void testRejectsNullKafkaClientPropertyValue() {
+        Map<String, Object> data = new HashMap<>();
+        data.put("action-state-store.kafka.properties.security.protocol", null);
+        AgentConfiguration config = new AgentConfiguration(data);
+
+        assertThatThrownBy(() -> KafkaClientProperties.from(config))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("must not be null");
     }
 
     @Test
