@@ -1,0 +1,76 @@
+<!--
+Licensed to the Apache Software Foundation (ASF) under one
+or more contributor license agreements.  See the NOTICE file
+distributed with this work for additional information
+regarding copyright ownership.  The ASF licenses this file
+to you under the Apache License, Version 2.0 (the
+"License"); you may not use this file except in compliance
+with the License.  You may obtain a copy of the License at
+
+  http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing,
+software distributed under the License is distributed on an
+"AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+KIND, either express or implied.  See the License for the
+specific language governing permissions and limitations
+under the License.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="827" viewBox="0 0 900 827"
+     role="img" aria-labelledby="title desc">
+  <title id="title">Receive approval results through an input stream</title>
+  <desc id="desc">Business events and approval results are merged and keyed before reaching the Agent. The approval system writes the approver's decision to the result stream.</desc>
+  <style>
+    text {
+      font: 25px "Chalkboard SE", "Comic Sans MS", "Segoe Print", sans-serif;
+      text-anchor: middle;
+      fill: #1e1e1e;
+      stroke: none;
+      transform-box: fill-box;
+      transform-origin: center;
+      transform: skewX(-6deg) scaleX(1.06);
+    }
+    .links text { font-size: 19px }
+    .links path { stroke-width: 3.4 }
+  </style>
+  <rect width="900" height="827" fill="#f8f9fa"/>
+  <g fill="none" stroke="#1e1e1e" stroke-width="3.8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M82 34 Q74 34 74 42 L75 90 Q75 98 83 98 L317 97 Q325 97 325 89
+             L324 42 Q324 34 316 34 Z"/>
+    <text x="199" y="75">Business events</text>
+    <path d="M584 34 Q576 34 576 42 L577 90 Q577 98 585 98 L819 97 Q827 97 827 89
+             L826 42 Q826 34 818 34 Z"/>
+    <text x="701" y="75">Approval results</text>
+    <text x="450" y="199">union</text>
+    <path d="M333 328 Q325 328 325 336 L325 384 Q325 392 333 392 L567 393 Q575 393 575 385
+             L575 336 Q575 328 567 328 Z"/>
+    <text x="450" y="369">Agent</text>
+
+    <path d="M77 547 Q69 547 69 555 L68 603 Q68 611 76 611 L273 612 Q281 612 281 604
+             L281 554 Q281 546 273 546 Z"/>
+    <text x="175" y="588">Downstream</text>
+    <path d="M602 547 Q594 547 594 555 L595 604 Q595 612 603 612 L834 611 Q842 611 842 603
+             L842 554 Q842 546 834 546 Z"/>
+    <text x="718" y="588">Approval system</text>
+    <path d="M602 729 Q594 729 594 737 L594 786 Q594 794 602 794 L833 793 Q841 793 841 785
+             L842 738 Q842 730 834 730 Z"/>
+    <text x="718" y="770">Human</text>
+
+    <g class="links">
+      <path d="M215 109 L390 187 M382 178 L390 187 378 189"/>
+      <path d="M685 109 L510 187 M518 178 L510 187 522 189"/>
+      <path d="M450 216 L449 317 M443 306 L449 317 456 306"/>
+      <text x="505" y="268">keyBy</text>
+      <path d="M564 404 L718 535 M705 533 L718 535 714 523"/>
+      <text x="513" y="492">request approval</text>
+      <path d="M804 535 L803 109 M797 120 L803 109 810 120"/>
+      <text x="698" y="308">write decision</text>
+      <path d="M336 404 L175 535 M180 523 L175 535 188 533"/>
+      <text x="187" y="457">result</text>
+      <path d="M645 623 L646 718 M639 707 L646 718 652 707"/>
+      <text x="602" y="677">notify</text>
+      <path d="M682 718 L681 623 M675 634 L681 623 688 634"/>
+      <text x="773" y="677">approve or deny</text>
+    </g>
+  </g>
+</svg>
