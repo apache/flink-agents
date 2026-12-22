@@ -476,6 +476,9 @@ class AzureOpenAIChatModelConnection(BaseChatModelConnection):
             tool_specs = [to_openai_tool(metadata=tool.metadata) for tool in tools]
 
         _check_extra_body(kwargs, use_native=use_native)
+        # Like the Java client, send logprobs only when enabled.
+        if kwargs.get("logprobs") is False:
+            del kwargs["logprobs"]
         if use_native:
             if kwargs.get("response_format") is not None:
                 native_model = native_output_model(output_schema)

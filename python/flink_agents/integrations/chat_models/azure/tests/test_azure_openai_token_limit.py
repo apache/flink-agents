@@ -20,6 +20,7 @@
 import json
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
+from unittest.mock import MagicMock
 
 import httpx
 import pytest
@@ -28,11 +29,14 @@ from pydantic import ValidationError
 
 from flink_agents.api.chat_message import ChatMessage
 from flink_agents.api.resource import ResourceType
+from flink_agents.api.resource_context import ResourceContext
 from flink_agents.api.yaml.loader import build_agents
 from flink_agents.integrations.chat_models.azure.azure_openai_chat_model import (
     AzureOpenAIChatModelConnection,
     AzureOpenAIChatModelSetup,
 )
+from flink_agents.plan.configuration import AgentConfiguration
+from flink_agents.plan.resource_provider import PythonResourceProvider
 
 _ENDPOINT = "https://example.openai.azure.com"
 _API_VERSION = "2024-10-21"
@@ -168,7 +172,6 @@ def test_flat_overrides_apply_to_one_request() -> None:
         "messages": [{"role": "user", "content": "hi"}],
         "temperature": 0.5,
         "max_completion_tokens": 2_147_483_647,
-        "logprobs": False,
         "seed": 7,
         "user": "base",
         "metadata": {"setup": "yes"},
@@ -189,6 +192,22 @@ def test_flat_overrides_apply_to_one_request() -> None:
     assert cleared.model is None
 
 
+def test_logprobs_can_be_disabled_for_one_request() -> None:
+    bodies: List[bytes] = []
+    setup = AzureOpenAIChatModelSetup(
+        connection="conn", model="deployment", logprobs=True
+    )
+    setup._resolved_connection = _connection(bodies)
+    messages = [ChatMessage.user("hi")]
+
+    setup.chat(messages, tools=[], logprobs=False)
+    setup.chat(messages, tools=[])
+
+    disabled, restored = [json.loads(body) for body in bodies]
+    assert "logprobs" not in disabled
+    assert restored["logprobs"] is True
+
+
 def test_sdk_extra_body_respects_request_and_model_fields() -> None:
     bodies: List[bytes] = []
     setup = AzureOpenAIChatModelSetup(connection="conn", model="deployment")
@@ -203,6 +222,7 @@ def test_sdk_extra_body_respects_request_and_model_fields() -> None:
         "additional_kwargs",
         "model",
         "model_of_azure_deployment",
+        "logprobs",
         "max_completion_tokens",
     ):
         with pytest.raises(ValueError, match=f"extra_body.*{key}"):
@@ -307,7 +327,20 @@ def test_yaml_max_completion_tokens_reaches_request_body(tmp_path: Path) -> None
 
     agents, _, _ = build_agents(path)
     descriptor = agents["a"].resources[ResourceType.CHAT_MODEL]["azure"]
-    body = _sent_body(descriptor.clazz(**descriptor.arguments))
+    bodies: List[bytes] = []
+    context = MagicMock(spec=ResourceContext)
+    context.get_resource.return_value = _connection(bodies)
+    setup = PythonResourceProvider.get("azure", descriptor).provide(
+        context, AgentConfiguration()
+    )
+    setup.open()
+    setup.chat([ChatMessage.user("hi")], tools=[])
+
+    context.get_resource.assert_called_once_with(
+        "azure_conn", ResourceType.CHAT_MODEL_CONNECTION
+    )
+    (request,) = bodies
+    body = json.loads(request, object_pairs_hook=_reject_duplicates)
 
     assert body["max_completion_tokens"] == 256
     assert "max_tokens" not in body

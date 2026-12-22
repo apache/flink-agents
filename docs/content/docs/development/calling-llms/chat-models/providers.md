@@ -724,9 +724,17 @@ nonblank deployment name and omit `model_of_azure_deployment` if the backing
 model is unknown. Fractional or out-of-range `max_completion_tokens` values
 in the setup or its call overrides now fail before the request.
 
-In Python, reserve `extra_body` for SDK extensions. It cannot override a
-declared model option, a request or tool field, a generated `response_format`,
-or a parameter already supplied at the top level.
+Both clients send `logprobs` only when enabled. If the setup enables it,
+disabling it for one call omits the field from that request.
+
+For a custom field that the Python SDK does not recognize, use
+`additional_kwargs={"extra_body": {"custom_option": 7}}` in Python. In Java,
+put `custom_option` directly in the `additional_kwargs` map. Both send
+`"custom_option": 7` at the top level of the request body.
+
+Python's `extra_body` cannot override a declared model option, a request or
+tool field, a generated `response_format`, or a parameter already supplied at
+the top level.
 
 {{< hint info >}}
 Azure OpenAI accepts `max_completion_tokens` from API version `2024-10-21` (and `2024-09-01-preview`) and on the v1 API, and documents `max_tokens` as deprecated. Some older models don't accept it: Microsoft's FAQ names `gpt-4` (`turbo-2024-04-09`). For such a deployment, an older `api_version`, or a gateway that only takes `max_tokens`, leave `max_completion_tokens` unset and pass the limit as `additional_kwargs={"max_tokens": ...}` (in Java, an `additional_kwargs` map with `max_tokens`). It is sent as given, under that name. Don't set both: each is sent as configured.
