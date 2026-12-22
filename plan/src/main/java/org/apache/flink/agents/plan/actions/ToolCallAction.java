@@ -584,7 +584,7 @@ public class ToolCallAction {
         ToolParameterSource source = injection.getSource();
         switch (source) {
             case CONFIG:
-                Object value = ctx.getConfig().get(new ConfigOption<>(key, Object.class, null));
+                Object value = ctx.getConfig().get(ConfigOption.builder(key, Object.class).build());
                 if (value == null) {
                     throw new IllegalArgumentException(
                             "Missing config for injected tool parameter: " + key);

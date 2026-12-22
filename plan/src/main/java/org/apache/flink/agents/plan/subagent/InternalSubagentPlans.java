@@ -52,10 +52,7 @@ public final class InternalSubagentPlans {
         if (!isInternal(descriptor)) {
             return descriptor;
         }
-        Map<String, Object> args =
-                descriptor.getInitialArguments() == null
-                        ? new HashMap<>()
-                        : new HashMap<>(descriptor.getInitialArguments());
+        Map<String, Object> args = new HashMap<>(descriptor.getInitialArguments());
         Object agent = args.remove(InternalSubagentResourceDescriptorBuilder.AGENT);
         if (!(agent instanceof Agent)
                 || args.containsKey(InternalSubagentResourceDescriptorBuilder.PLAN)) {

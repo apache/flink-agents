@@ -42,7 +42,7 @@ from flink_agents.api.agents.agent import Agent
 from flink_agents.api.chat_message import ChatMessage
 from flink_agents.api.chat_models.chat_model import BaseChatModelSetup
 from flink_agents.api.chat_result import ChatResult, TokenUsage
-from flink_agents.api.core_options import AgentConfigOptions, AgentExecutionOptions
+from flink_agents.api.core_options import AgentExecutionOptions, TraceLogOptions
 from flink_agents.api.decorators import action, chat_model_setup
 from flink_agents.api.events.chat_event import ChatRequestEvent, ChatResponseEvent
 from flink_agents.api.events.event import Event, InputEvent, OutputEvent
@@ -283,7 +283,7 @@ def _run_trace_logging_pipeline(
     agents_env.get_config().set(AgentExecutionOptions.NUM_ASYNC_THREADS, 2)
 
     if targets is not None:
-        agents_env.get_config().set(AgentConfigOptions.TRACE_LOG_TARGETS, targets)
+        agents_env.get_config().set(TraceLogOptions.TARGETS, targets)
 
     if input_path is None:
         input_path = Path(__file__).parent / "../resources/input/input_data.txt"

@@ -40,9 +40,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-import static org.apache.flink.agents.api.configuration.AgentConfigOptions.TRACE_LOG_OUTPUT_BASE_DIR;
-import static org.apache.flink.agents.api.configuration.AgentConfigOptions.TRACE_LOG_OUTPUT_TYPE;
-import static org.apache.flink.agents.api.configuration.AgentConfigOptions.TRACE_LOG_TARGETS;
+import static org.apache.flink.agents.api.logger.TraceLogOptions.BASE_DIR;
+import static org.apache.flink.agents.api.logger.TraceLogOptions.OUTPUT_TYPE;
+import static org.apache.flink.agents.api.logger.TraceLogOptions.TARGETS;
 
 /** Selects trace records and owns the operator-scoped output logger lifecycle. */
 @Internal
@@ -72,7 +72,7 @@ public final class TraceLogWriter implements AutoCloseable {
     public static TraceLogWriter forTraceLogger(
             @Nullable TraceLogger traceLogger, TraceLogScope scope) {
         return forTraceLogger(
-                traceLogger, Map.of(TRACE_LOG_TARGETS.getKey(), List.of(Map.of("scope", scope))));
+                traceLogger, Map.of(TARGETS.getKey(), List.of(Map.of("scope", scope))));
     }
 
     @VisibleForTesting
@@ -155,8 +155,8 @@ public final class TraceLogWriter implements AutoCloseable {
 
     private static TraceLogger createTraceLogger(AgentPlan agentPlan) {
         // A configured output directory selects FILE; otherwise use the configured output type.
-        LoggerType loggerType = agentPlan.getConfig().get(TRACE_LOG_OUTPUT_TYPE);
-        String baseLogDir = agentPlan.getConfig().get(TRACE_LOG_OUTPUT_BASE_DIR);
+        LoggerType loggerType = agentPlan.getConfig().get(OUTPUT_TYPE);
+        String baseLogDir = agentPlan.getConfig().get(BASE_DIR);
         if (baseLogDir != null && !baseLogDir.trim().isEmpty()) {
             loggerType = LoggerType.FILE;
         }

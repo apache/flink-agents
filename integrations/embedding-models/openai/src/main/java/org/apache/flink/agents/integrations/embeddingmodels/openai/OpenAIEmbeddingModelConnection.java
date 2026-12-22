@@ -41,12 +41,12 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
-import static org.apache.flink.agents.integrations.embeddingmodels.openai.OpenAIEmbeddingSetupConfiguration.ADDITIONAL_KWARGS;
 import static org.apache.flink.agents.integrations.embeddingmodels.openai.OpenAIEmbeddingSetupConfiguration.DIMENSIONS;
 import static org.apache.flink.agents.integrations.embeddingmodels.openai.OpenAIEmbeddingSetupConfiguration.ENCODING_FORMAT;
 import static org.apache.flink.agents.integrations.embeddingmodels.openai.OpenAIEmbeddingSetupConfiguration.MODEL;
@@ -80,9 +80,13 @@ import static org.apache.flink.agents.integrations.embeddingmodels.openai.OpenAI
  */
 public class OpenAIEmbeddingModelConnection extends BaseEmbeddingModelConnection {
 
-    /** Request fields the connection sets itself. */
-    private static final Set<String> REQUEST_FIELDS =
-            Set.of("input", MODEL.getKey(), ENCODING_FORMAT.getKey(), DIMENSIONS.getKey());
+    private static final Set<String> CONNECTION_KEYS =
+            Set.of(
+                    OpenAIEmbeddingConnectionConfiguration.API_KEY.getKey(),
+                    OpenAIEmbeddingConnectionConfiguration.BASE_URL.getKey(),
+                    OpenAIEmbeddingConnectionConfiguration.TIMEOUT.getKey(),
+                    OpenAIEmbeddingConnectionConfiguration.MAX_RETRIES.getKey(),
+                    OpenAIEmbeddingConnectionConfiguration.DEFAULT_HEADERS.getKey());
 
     private final OpenAIClient client;
 
@@ -152,13 +156,12 @@ public class OpenAIEmbeddingModelConnection extends BaseEmbeddingModelConnection
      * <p>The setup validates and resolves its parameters, including per-call overrides, before
      * calling this method. A direct caller supplies resolved parameters: {@code model}, {@code
      * encoding_format} ({@code "float"} when null or omitted; base64 responses are decoded), {@code
-     * dimensions} (an integer; null or omitted sends none), and {@code additional_kwargs}, whose
-     * non-null entries are sent as extra request body properties. Other parameters are ignored, and
-     * value rules are left to the SDK and OpenAI. An empty batch returns no embeddings without a
-     * request.
+     * dimensions} (an integer; null or omitted sends none), and flat extra request body properties
+     * such as {@code user}. Null extras are omitted. Value rules are left to the SDK and OpenAI. An
+     * empty batch returns no embeddings without a request.
      *
      * @throws IllegalArgumentException if a parameter cannot be converted for the request, or an
-     *     {@code additional_kwargs} entry duplicates a request field
+     *     input override or connection option is supplied
      */
     @Override
     public EmbeddingResult<List<float[]>> embed(
@@ -274,37 +277,45 @@ public class OpenAIEmbeddingModelConnection extends BaseEmbeddingModelConnection
         return EmbeddingModelUtils.toFloatArray(value.asFloats());
     }
 
-    /**
-     * Converts an {@code additional_kwargs} value, naming the key if the SDK cannot serialize it.
-     */
+    /** Converts an extra body value, naming only its key if the SDK cannot serialize it. */
     static JsonValue toJsonValue(String key, Object value) {
         try {
             return JsonValue.from(value);
         } catch (RuntimeException e) {
+            // Do not chain the conversion failure: its message can contain the value.
             throw new IllegalArgumentException(
-                    "additional_kwargs"
-                            + " value for key '"
-                            + key
-                            + "' cannot be sent as JSON: "
-                            + e.getMessage(),
-                    e);
+                    "OpenAI embedding value for key '" + key + "' cannot be sent as JSON");
+        }
+    }
+
+    static void rejectConnectionOptions(Map<String, Object> parameters) {
+        for (String key : CONNECTION_KEYS) {
+            if (parameters.containsKey(key)) {
+                throw new IllegalArgumentException(
+                        key + ": set this option on the OpenAI embedding connection only");
+            }
         }
     }
 
     static EmbeddingCreateParams buildParams(List<String> texts, Map<String, Object> parameters) {
+        if (parameters.containsKey("input")) {
+            throw new IllegalArgumentException("input is set by embed() and cannot be overridden");
+        }
+        rejectConnectionOptions(parameters);
+        Map<String, Object> extras = new HashMap<>(parameters);
         EmbeddingCreateParams.Builder builder =
                 EmbeddingCreateParams.builder().inputOfArrayOfStrings(texts);
-        Object model = parameters.get(MODEL.getKey());
+        Object model = extras.remove(MODEL.getKey());
         if (model != null) {
             builder.model(model.toString());
         }
-        Object encodingFormat = parameters.get(ENCODING_FORMAT.getKey());
+        Object encodingFormat = extras.remove(ENCODING_FORMAT.getKey());
         builder.encodingFormat(
                 EmbeddingCreateParams.EncodingFormat.of(
                         encodingFormat == null
                                 ? ENCODING_FORMAT.getDefaultValue()
                                 : encodingFormat.toString()));
-        Object dimensions = parameters.get(DIMENSIONS.getKey());
+        Object dimensions = extras.remove(DIMENSIONS.getKey());
         if (dimensions != null) {
             if (!(dimensions instanceof Integer
                     || dimensions instanceof Long
@@ -314,24 +325,13 @@ public class OpenAIEmbeddingModelConnection extends BaseEmbeddingModelConnection
             }
             builder.dimensions(((Number) dimensions).longValue());
         }
-        Object extras = parameters.get(ADDITIONAL_KWARGS.getKey());
-        if (extras != null) {
-            if (!(extras instanceof Map)) {
-                throw new IllegalArgumentException(ADDITIONAL_KWARGS.getKey() + ": expected a map");
+        for (Map.Entry<?, ?> entry : extras.entrySet()) {
+            if (!(entry.getKey() instanceof String)) {
+                throw new IllegalArgumentException("Embedding parameters: expected string keys");
             }
-            for (Map.Entry<?, ?> entry : ((Map<?, ?>) extras).entrySet()) {
-                String key = String.valueOf(entry.getKey());
-                if (REQUEST_FIELDS.contains(key)) {
-                    // The SDK would send the field twice.
-                    throw new IllegalArgumentException(
-                            ADDITIONAL_KWARGS.getKey()
-                                    + ": '"
-                                    + key
-                                    + "' duplicates a request field");
-                }
-                if (entry.getValue() != null) {
-                    builder.putAdditionalBodyProperty(key, toJsonValue(key, entry.getValue()));
-                }
+            if (entry.getValue() != null) {
+                String key = (String) entry.getKey();
+                builder.putAdditionalBodyProperty(key, toJsonValue(key, entry.getValue()));
             }
         }
         return builder.build();

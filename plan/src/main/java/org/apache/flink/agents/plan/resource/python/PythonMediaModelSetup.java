@@ -131,10 +131,7 @@ public final class PythonMediaModelSetup {
             String connectionName,
             String model,
             @Nullable String voice) {
-        Map<String, Object> mergedArgs =
-                descriptor.getInitialArguments() != null
-                        ? new HashMap<>(descriptor.getInitialArguments())
-                        : new HashMap<>();
+        Map<String, Object> mergedArgs = new HashMap<>(descriptor.getInitialArguments());
         mergedArgs.put(KEY_CONNECTION, connectionName);
         mergedArgs.put(KEY_MODEL, model);
         if (voice != null) {

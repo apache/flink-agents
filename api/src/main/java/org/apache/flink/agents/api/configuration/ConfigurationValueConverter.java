@@ -17,6 +17,7 @@
  */
 package org.apache.flink.agents.api.configuration;
 
+import org.apache.commons.lang3.ClassUtils;
 import org.apache.flink.agents.api.annotation.Internal;
 
 import java.time.Duration;
@@ -27,11 +28,21 @@ import java.util.function.BiFunction;
 public final class ConfigurationValueConverter {
     private ConfigurationValueConverter() {}
 
-    /** Converts a non-null option value, delegating unmatched types to the caller. */
+    /** Returns the wrapper class for a primitive type or the original reference type. */
+    @SuppressWarnings("unchecked")
+    public static <T> Class<T> boxedType(Class<T> type) {
+        // A primitive class literal such as int.class has type Class<Integer>.
+        return (Class<T>) ClassUtils.primitiveToWrapper(type);
+    }
+
+    /**
+     * Converts a non-null option value, delegating unmatched types to the caller. Conversion errors
+     * never include the supplied value or retain a cause that could contain it.
+     */
     public static Object convert(
             Object raw, Class<?> type, BiFunction<Object, Class<?>, Object> fallback) {
         if (type == Duration.class) {
-            return DurationUtils.parse(raw);
+            return DurationUtils.parseValueFree(raw);
         }
         if (type.isInstance(raw)) {
             return raw;
@@ -40,16 +51,32 @@ public final class ConfigurationValueConverter {
             return raw.toString();
         }
         if (type == Integer.class) {
-            return Integer.parseInt(raw.toString());
+            try {
+                return Integer.parseInt(raw.toString());
+            } catch (NumberFormatException e) {
+                throw new NumberFormatException("expected an integer");
+            }
         }
         if (type == Long.class) {
-            return Long.parseLong(raw.toString());
+            try {
+                return Long.parseLong(raw.toString());
+            } catch (NumberFormatException e) {
+                throw new NumberFormatException("expected an integer");
+            }
         }
         if (type == Float.class) {
-            return Float.parseFloat(raw.toString());
+            try {
+                return Float.parseFloat(raw.toString());
+            } catch (NumberFormatException e) {
+                throw new NumberFormatException("expected a number");
+            }
         }
         if (type == Double.class) {
-            return Double.parseDouble(raw.toString());
+            try {
+                return Double.parseDouble(raw.toString());
+            } catch (NumberFormatException e) {
+                throw new NumberFormatException("expected a number");
+            }
         }
         return fallback.apply(raw, type);
     }

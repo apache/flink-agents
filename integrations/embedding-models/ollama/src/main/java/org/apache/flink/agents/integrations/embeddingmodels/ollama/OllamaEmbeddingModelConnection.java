@@ -30,6 +30,7 @@ import org.apache.flink.agents.api.embedding.model.EmbeddingTokenUsage;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -93,10 +94,10 @@ public class OllamaEmbeddingModelConnection extends BaseEmbeddingModelConnection
      * <p>The parameters must include a non-blank string named {@code model}. Default models are
      * supplied by the setup. {@code truncate} must be a boolean. {@code keep_alive} must be an
      * Ollama duration string or a finite number of seconds, which is sent as a duration in seconds
-     * such as {@code "300s"}. An omitted {@code truncate} sends true; an explicit null {@code
-     * truncate} and an omitted or null {@code keep_alive} use the server default. Every other
-     * parameter is sent as an Ollama model option. The model must already be available on the
-     * Ollama server; it is not pulled.
+     * such as {@code "300s"}. An omitted {@code truncate} sends true. Only a direct connection call
+     * may pass a null {@code truncate} to use the server default. An omitted or null {@code
+     * keep_alive} also uses the server default. Pass model options as flat parameters. The model
+     * must already be available on the Ollama server; it is not pulled.
      */
     @Override
     public EmbeddingResult<List<float[]>> embed(
@@ -137,8 +138,6 @@ public class OllamaEmbeddingModelConnection extends BaseEmbeddingModelConnection
     private static OllamaEmbedRequest buildRequest(
             String model, List<String> texts, Map<String, Object> parameters) {
         OllamaEmbedRequest request = new OllamaEmbedRequest(model, texts);
-        // Truncate by default, matching the setup default. Only an explicit per-call null
-        // leaves the choice to the server.
         request.setTruncate(true);
         Map<String, Object> options = new HashMap<>();
         for (Map.Entry<String, Object> entry : parameters.entrySet()) {
@@ -149,12 +148,11 @@ public class OllamaEmbeddingModelConnection extends BaseEmbeddingModelConnection
             }
             if (TRUNCATE.equals(key)) {
                 if (parameter != null && !(parameter instanceof Boolean)) {
-                    throw new IllegalArgumentException(
-                            TRUNCATE + ": expected a boolean, got '" + parameter + "'");
+                    throw new IllegalArgumentException(TRUNCATE + ": expected a boolean");
                 }
                 request.setTruncate((Boolean) parameter);
             } else if (KEEP_ALIVE.equals(key)) {
-                request.setKeepAlive(OllamaEmbeddingSetupConfiguration.toDuration(parameter));
+                request.setKeepAlive(toDuration(parameter));
             } else {
                 options.put(key, parameter);
             }
@@ -163,5 +161,13 @@ public class OllamaEmbeddingModelConnection extends BaseEmbeddingModelConnection
             request.setOptions(options);
         }
         return request;
+    }
+
+    private static String toDuration(Object keepAlive) {
+        OllamaEmbeddingSetupConfiguration.validateKeepAlive(keepAlive);
+        if (keepAlive instanceof Number) {
+            return new BigDecimal(keepAlive.toString()).stripTrailingZeros().toPlainString() + "s";
+        }
+        return (String) keepAlive;
     }
 }

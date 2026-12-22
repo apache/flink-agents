@@ -23,6 +23,7 @@ from pydantic import BaseModel
 from flink_agents.api.agents.types import OutputSchema
 from flink_agents.api.chat_message import ChatMessage, MessageRole
 from flink_agents.api.chat_models.chat_model import NativeStructuredOutputSupport
+from flink_agents.api.tools.tool import Tool, ToolMetadata
 from flink_agents.integrations.chat_models.openai.openai_chat_model import (
     OpenAIChatModelConnection,
 )
@@ -55,7 +56,7 @@ def test_connection_honors_explicit_arguments() -> None:
 
 
 def test_setup_requires_model() -> None:
-    with pytest.raises(ValueError, match="model is required for vLLM"):
+    with pytest.raises(ValueError, match="model"):
         VLLMChatModelSetup(connection="vllm")
 
 
@@ -67,12 +68,12 @@ def test_connection_defaults_whitespace_only_arguments() -> None:
 
 
 def test_setup_rejects_whitespace_only_model() -> None:
-    with pytest.raises(ValueError, match="model is required for vLLM"):
+    with pytest.raises(ValueError, match="model"):
         VLLMChatModelSetup(connection="vllm", model=" ")
 
 
 def test_setup_rejects_empty_model() -> None:
-    with pytest.raises(ValueError, match="model is required for vLLM"):
+    with pytest.raises(ValueError, match="model"):
         VLLMChatModelSetup(connection="vllm", model="")
 
 
@@ -195,3 +196,71 @@ def test_setup_carries_served_model_name() -> None:
     assert kwargs["model"] == "Qwen/Qwen2.5-7B-Instruct"
     assert kwargs["temperature"] == 0.3
     assert kwargs["max_completion_tokens"] == 512
+
+
+def test_vllm_defaults_ignore_openai_environment(monkeypatch) -> None:
+    monkeypatch.setenv("OPENAI_API_KEY", "not-for-vllm")
+    monkeypatch.setenv("OPENAI_API_BASE_URL", "http://elsewhere.example")
+    conn = VLLMChatModelConnection(api_key=None, api_base_url=" ")
+    assert conn.api_key == DEFAULT_VLLM_API_KEY
+    assert conn.api_base_url == DEFAULT_VLLM_API_BASE_URL
+    assert conn.max_retries == 3
+    assert conn.timeout == 60.0
+
+
+@pytest.mark.parametrize(
+    "key", ["model", "unknown", "max_retries", "timeout", "api_key"]
+)
+def test_invalid_connection_parameters(key) -> None:
+    with pytest.raises(ValueError, match=key):
+        VLLMChatModelConnection(**{key: -1})
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("top_p", 0),
+        ("top_p", 1.1),
+        ("store", False),
+        ("logprobs", True),
+        ("top_logprobs", 1),
+        ("parallel_tool_calls", "maybe"),
+    ],
+)
+def test_invalid_setup_parameters(key, value) -> None:
+    with pytest.raises(ValueError, match=key):
+        VLLMChatModelSetup(connection="conn", model="served", **{key: value})
+
+
+def test_vllm_omits_openai_defaults_and_validates_overrides() -> None:
+    conn, client = _connection_with_mock_client()
+    setup = VLLMChatModelSetup(
+        connection="conn",
+        model="gpt-6-luna",
+        additional_kwargs={"top_p": "0.7", "parallel_tool_calls": "false"},
+    )
+    setup._resolved_connection = conn
+    tool = MagicMock(spec=Tool)
+    tool.metadata = ToolMetadata(
+        name="echo",
+        description="Test tool",
+        args_schema={"type": "object", "properties": {}},
+    )
+    setup.chat([ChatMessage.user("hi")], tools=[tool])
+    sent = client.chat.completions.create.call_args.kwargs
+    assert "store" not in sent
+    assert "reasoning_effort" not in sent
+    assert sent["top_p"] == 0.7
+    assert sent["parallel_tool_calls"] is False
+    setup.chat([ChatMessage.user("hi")], tools=[], top_p=1)
+    sent = client.chat.completions.create.call_args.kwargs
+    assert "parallel_tool_calls" not in sent
+    assert sent["top_p"] == 1.0
+    with pytest.raises(ValueError, match="top_p"):
+        setup.chat([ChatMessage.user("hi")], tools=[], top_p=0)
+    with pytest.raises(ValueError, match="additional_kwargs"):
+        setup.chat([ChatMessage.user("hi")], tools=[], additional_kwargs={"top_p": 1})
+    assert (
+        VLLMChatModelSetup.model_validate(setup.model_dump()).model_kwargs
+        == setup.model_kwargs
+    )

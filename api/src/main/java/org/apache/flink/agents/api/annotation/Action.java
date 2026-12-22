@@ -50,6 +50,7 @@ import java.lang.annotation.Target;
  * <p>The API preserves entries as raw strings. Entries are classified and condition expressions are
  * validated when the agent plan is built.
  */
+@Stable(since = ApiVersions.V1_0_0)
 @Target({ElementType.METHOD, ElementType.FIELD})
 @Retention(RetentionPolicy.RUNTIME)
 public @interface Action {

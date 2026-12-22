@@ -40,10 +40,10 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 
-import static org.apache.flink.agents.api.configuration.AgentConfigOptions.FLUSS_ACTION_STATE_DATABASE;
-import static org.apache.flink.agents.api.configuration.AgentConfigOptions.FLUSS_ACTION_STATE_TABLE;
-import static org.apache.flink.agents.api.configuration.AgentConfigOptions.FLUSS_ACTION_STATE_TABLE_BUCKETS;
-import static org.apache.flink.agents.api.configuration.AgentConfigOptions.FLUSS_BOOTSTRAP_SERVERS;
+import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.FLUSS_BOOTSTRAP_SERVERS;
+import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.FLUSS_DATABASE;
+import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.FLUSS_NUM_BUCKETS;
+import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.FLUSS_TABLE;
 import static org.apache.flink.agents.runtime.actionstate.ActionStateTestUtils.createKeyEncoder;
 import static org.apache.flink.agents.runtime.actionstate.ActionStateTestUtils.generateKey;
 import static org.apache.flink.agents.runtime.utils.TestEvents.occurrence;
@@ -356,9 +356,9 @@ public class FlussActionStateStoreIntegrationTest {
             String database, String table, int buckets) {
         AgentConfiguration config = new AgentConfiguration();
         config.set(FLUSS_BOOTSTRAP_SERVERS, FLUSS_CLUSTER.getBootstrapServers());
-        config.set(FLUSS_ACTION_STATE_DATABASE, database);
-        config.set(FLUSS_ACTION_STATE_TABLE, table);
-        config.set(FLUSS_ACTION_STATE_TABLE_BUCKETS, buckets);
+        config.set(FLUSS_DATABASE, database);
+        config.set(FLUSS_TABLE, table);
+        config.set(FLUSS_NUM_BUCKETS, buckets);
         return config;
     }
 

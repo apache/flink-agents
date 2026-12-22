@@ -31,6 +31,7 @@ from flink_agents.api.decision_models import (
     ScoreQuestion,
 )
 from flink_agents.integrations.decision_models.decision_model_utils import (
+    validate_connection_arguments,
     validate_result,
 )
 
@@ -170,3 +171,18 @@ def test_score_legend_must_retain_original_json_meanings(meaning):
 
     with pytest.raises(ValueError, match="must retain the requested score levels"):
         validate_result(request, result)
+
+
+@pytest.mark.parametrize(
+    ("key", "value", "detail"),
+    [
+        ("api_key", 1, "expected a string"),
+        ("base_url", 1, "expected a string"),
+        ("base_url", " ", "expected a non-blank string"),
+    ],
+)
+def test_connection_argument_errors_name_the_parameter(
+    key: str, value: object, detail: str
+) -> None:
+    with pytest.raises(ValueError, match=f"^{key}: {detail}"):
+        validate_connection_arguments({key: value})

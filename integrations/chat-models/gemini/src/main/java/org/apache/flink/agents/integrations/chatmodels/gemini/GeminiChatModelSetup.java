@@ -21,15 +21,7 @@ import org.apache.flink.agents.api.chat.model.BaseChatModelSetup;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
-
-import static org.apache.flink.agents.integrations.chatmodels.gemini.GeminiSetupConfiguration.ADDITIONAL_KWARGS;
-import static org.apache.flink.agents.integrations.chatmodels.gemini.GeminiSetupConfiguration.MAX_OUTPUT_TOKENS;
 import static org.apache.flink.agents.integrations.chatmodels.gemini.GeminiSetupConfiguration.MODEL;
-import static org.apache.flink.agents.integrations.chatmodels.gemini.GeminiSetupConfiguration.TEMPERATURE;
 
 /**
  * Chat model setup for the Google Gemini {@code generateContent} API.
@@ -52,18 +44,11 @@ import static org.apache.flink.agents.integrations.chatmodels.gemini.GeminiSetup
  * }</pre>
  */
 public class GeminiChatModelSetup extends BaseChatModelSetup {
-    private final Double temperature;
-    private final Long maxOutputTokens;
-    private final Map<String, Object> additionalArguments;
-
     public GeminiChatModelSetup(ResourceDescriptor descriptor, ResourceContext resourceContext) {
         this(
                 descriptor,
                 resourceContext,
-                GeminiSetupConfiguration.fromArguments(
-                        descriptor.getInitialArguments() == null
-                                ? Map.of()
-                                : configurationArguments(descriptor)));
+                GeminiSetupConfiguration.fromArguments(configurationArguments(descriptor)));
     }
 
     private GeminiChatModelSetup(
@@ -72,32 +57,5 @@ public class GeminiChatModelSetup extends BaseChatModelSetup {
             GeminiSetupConfiguration configuration) {
         super(descriptor, resourceContext, configuration);
         this.model = configuration.get(MODEL);
-        this.temperature = configuration.get(TEMPERATURE);
-        this.maxOutputTokens = configuration.get(MAX_OUTPUT_TOKENS);
-        this.additionalArguments = copyAdditionalArguments(configuration.get(ADDITIONAL_KWARGS));
-    }
-
-    private static Map<String, Object> copyAdditionalArguments(Map<String, Object> arguments) {
-        Map<String, Object> copy = new HashMap<>(arguments);
-        Object stops = arguments.get("stop_sequences");
-        if (stops instanceof List) {
-            copy.put("stop_sequences", new ArrayList<>((List<?>) stops));
-        }
-        return copy;
-    }
-
-    @Override
-    public Map<String, Object> getParameters() {
-        Map<String, Object> parameters = new HashMap<>();
-        parameters.put(MODEL.getKey(), model);
-        if (temperature != null) {
-            parameters.put(TEMPERATURE.getKey(), temperature);
-        }
-        parameters.put(MAX_OUTPUT_TOKENS.getKey(), maxOutputTokens);
-        if (!additionalArguments.isEmpty()) {
-            parameters.put(
-                    ADDITIONAL_KWARGS.getKey(), copyAdditionalArguments(additionalArguments));
-        }
-        return parameters;
     }
 }

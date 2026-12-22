@@ -392,6 +392,25 @@ public class JavaResourceAdapterTest {
                 .containsExactly("system", "user");
     }
 
+    @Test
+    void getToolMetadataFlattensTheInstanceTheCallerHolds() {
+        FunctionTool tool = mock(FunctionTool.class);
+        when(tool.getMetadata())
+                .thenReturn(new ToolMetadata("add", "Add two numbers", "{\"type\":\"object\"}"));
+        JavaResourceAdapter adapter =
+                new JavaResourceAdapter(
+                        mock(ResourceContext.class),
+                        Thread.currentThread().getContextClassLoader());
+
+        // Flattened for the bridge: the Python wrapper rebuilds its ToolMetadata from these
+        // strings, because a call on a non-main interpreter thread must not hand back Java
+        // objects.
+        assertThat(adapter.getToolMetadata(tool))
+                .containsEntry("name", "add")
+                .containsEntry("description", "Add two numbers")
+                .containsEntry("inputSchema", "{\"type\":\"object\"}");
+    }
+
     @Tool(description = "Return explicit media content.")
     public static org.apache.flink.agents.api.tools.ToolResponse mediaResultTool() {
         return org.apache.flink.agents.api.tools.ToolResponse.success(

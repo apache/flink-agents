@@ -41,6 +41,28 @@ class Options(ResourceConfiguration):
     MODE = ResourceOption("mode", Mode)
     TIMEOUT = ResourceOption("timeout", timedelta)
     LABEL = ResourceOption("optional-label", str)
+    PAYLOAD = ResourceOption("payload", object, default="")
+
+
+def test_resolves_inherited_and_declared_options() -> None:
+    class ServerOptions(Options):
+        PORT = ResourceOption("port", int, required=True)
+
+    server = ServerOptions.from_arguments({"host": "demo", "port": "8080"})
+    assert server.get(Options.HOST) == "demo"
+    assert server.get(ServerOptions.PORT) == 8080
+
+
+def test_partial_arguments_validate_only_supplied_values():
+    assert Options._parse_partial_arguments({"count": "3", "optional-label": None}) == {
+        "count": 3,
+        "optional-label": None,
+    }
+    for arguments in ({"count": None}, {"host": None}, {"count": 0}, {"extra": 1}):
+        with pytest.raises(ValidationError):
+            Options._parse_partial_arguments(arguments)
+    with pytest.raises(ValidationError, match="host"):
+        Options.from_arguments({"count": 3})
 
 
 def test_resolves_declared_values_and_defaults() -> None:
@@ -53,6 +75,15 @@ def test_resolves_declared_values_and_defaults() -> None:
     )
     assert explicit.get(Options.COUNT) == 3
     assert explicit.get(Options.LABEL) is None
+
+
+def test_object_default_applies_only_to_missing_arguments() -> None:
+    defaults = Options.from_arguments({"host": "demo"})
+    assert defaults.get(Options.PAYLOAD) == ""
+    explicit = Options.from_arguments({"host": "demo", "payload": False})
+    assert explicit.get(Options.PAYLOAD) is False
+    with pytest.raises(ValidationError, match="payload"):
+        Options.from_arguments({"host": "demo", "payload": None})
 
 
 def test_resource_arguments_keep_context_separate_from_options() -> None:
@@ -90,8 +121,9 @@ def test_checks_missing_unknown_and_duplicate_keys() -> None:
 
 def test_rejects_foreign_option_with_same_key() -> None:
     options = Options.from_arguments({"host": "demo"})
-    with pytest.raises(ValueError, match="count"):
-        options.get(ResourceOption("count", str))
+    foreign = ResourceOption("host", str, required=True)
+    with pytest.raises(ValueError, match="host"):
+        options.get(foreign)
 
 
 @pytest.mark.parametrize(("value", "expected"), [(" 3 ", 3), ("1_000", 1000)])
@@ -149,3 +181,42 @@ def test_converts_resource_arguments() -> None:
 def test_rejects_invalid_conversions(key: str, value: object) -> None:
     with pytest.raises(ValidationError, match=key):
         Options.from_arguments({"host": "demo", key: value})
+
+
+SECRET_INPUT = "resource-parameter-sentinel-value"
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("count", SECRET_INPUT),
+        ("weight", SECRET_INPUT),
+        ("mode", SECRET_INPUT),
+        ("timeout", SECRET_INPUT),
+        ("format", SECRET_INPUT),
+    ],
+)
+def test_default_messages_omit_input_values(key: str, value: object) -> None:
+    error = None
+    try:
+        Options.from_arguments({"host": "demo", key: value})
+    except ValidationError as exc:
+        error = exc
+    assert error is not None
+    assert SECRET_INPUT not in str(error)
+    assert key in str(error)
+    assert error.__cause__ is None
+    assert error.__context__ is None
+
+
+def test_default_messages_omit_nested_map_values() -> None:
+    error = None
+    try:
+        Options.from_arguments(
+            {"host": "demo", "default_headers": {"X-Secret": SECRET_INPUT}}
+        )
+    except ValidationError as exc:
+        error = exc
+    assert error is not None
+    assert SECRET_INPUT not in str(error)
+    assert "default_headers" in str(error)

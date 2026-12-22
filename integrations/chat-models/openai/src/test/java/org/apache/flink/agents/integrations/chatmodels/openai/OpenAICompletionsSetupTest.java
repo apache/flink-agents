@@ -115,7 +115,7 @@ class OpenAICompletionsSetupTest {
 
         assertThatThrownBy(() -> new OpenAICompletionsSetup(desc, NOOP))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("Chat model setup model must not be blank.");
+                .hasMessageContaining("model: value must not be blank");
     }
 
     @Test
@@ -135,11 +135,11 @@ class OpenAICompletionsSetupTest {
 
         assertThatThrownBy(() -> new OpenAICompletionsSetup(desc, NOOP))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("max_completion_tokens must be greater than 0");
+                .hasMessageContaining("max_completion_tokens");
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"none", "low", "medium", "high"})
+    @ValueSource(strings = {"none", "minimal", "low", "medium", "high", "xhigh", "max"})
     @DisplayName("Each accepted reasoning_effort, none included, is sent as configured")
     void testAcceptedReasoningEffortSent(String effort) throws Exception {
         OpenAICompletionsSetup setup =
@@ -149,14 +149,14 @@ class OpenAICompletionsSetupTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"minimal", "xhigh", "None", ""})
-    @DisplayName("Constructor rejects a reasoning_effort outside none, low, medium and high")
+    @ValueSource(strings = {"invalid", "None", ""})
+    @DisplayName("Constructor rejects an unknown reasoning_effort")
     void testUnknownReasoningEffortRejected(String effort) {
         ResourceDescriptor desc = base().addInitialArgument("reasoning_effort", effort).build();
 
         assertThatThrownBy(() -> new OpenAICompletionsSetup(desc, NOOP))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("reasoning_effort must be one of: none, low, medium, high");
+                .hasMessageContaining("reasoning_effort");
     }
 
     @Test
@@ -241,8 +241,8 @@ class OpenAICompletionsSetupTest {
                         .build();
 
         assertThat(opened(desc).getParameters())
-                .doesNotContainKey("reasoning_effort")
-                .containsEntry("additional_kwargs", Map.of("reasoning_effort", "high"));
+                .containsEntry("reasoning_effort", "high")
+                .doesNotContainKey("additional_kwargs");
         assertThat(requestBody(desc).path("reasoning_effort").asText()).isEqualTo("high");
     }
 
@@ -368,7 +368,7 @@ class OpenAICompletionsSetupTest {
     }
 
     /** Minimal tool stub; only its name and its presence in the tools list matter. */
-    private static class StubTool extends Tool {
+    static class StubTool extends Tool {
         StubTool(String name) {
             super(new ToolMetadata(name, "stub", "{\"type\":\"object\"}"));
         }

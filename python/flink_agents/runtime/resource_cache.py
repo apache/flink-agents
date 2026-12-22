@@ -102,6 +102,10 @@ class ResourceCache:
 
         Chat models and routers share a namespace: either local declaration
         shadows both types in parent scopes. Other resource types inherit by type.
+
+        Resources discovered from MCP servers, Python-owned or Java-owned, are
+        reported here once the operator start registers them, so this method
+        answers for them without opening anything.
         """
         return self._has_local_resource(name, type) or (
             self._parent is not None

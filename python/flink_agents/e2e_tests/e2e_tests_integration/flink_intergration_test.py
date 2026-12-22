@@ -36,7 +36,7 @@ from pyflink.datastream.connectors.file_system import (
 from pyflink.table import DataTypes, Schema, StreamTableEnvironment, TableDescriptor
 from pyflink.table.types import DataType
 
-from flink_agents.api.core_options import AgentConfigOptions
+from flink_agents.api.core_options import TraceLogOptions
 from flink_agents.api.execution_environment import AgentsExecutionEnvironment
 from flink_agents.e2e_tests.e2e_tests_integration.flink_integration_agent import (
     DataStreamAgent,
@@ -76,7 +76,7 @@ def test_bounded_workflow_with_async_actions_and_keyed_memory(
         for key in [1, 2, 1, 2, 1, 2]
     ]
     agents_env = AgentsExecutionEnvironment.get_execution_environment(env)
-    agents_env.get_config().set(AgentConfigOptions.TRACE_LOG_TARGETS, [])
+    agents_env.get_config().set(TraceLogOptions.TARGETS, [])
     output = (
         agents_env.from_datastream(env.from_collection(inputs), MyKeySelector())
         .apply(DataStreamAgent())

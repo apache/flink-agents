@@ -38,10 +38,8 @@ import org.apache.flink.agents.api.chat.messages.UnsupportedContentBlockExceptio
 import org.apache.flink.agents.api.chat.model.BaseChatModelConnection;
 import org.apache.flink.agents.api.chat.model.NativeStructuredOutputSupport;
 import org.apache.flink.agents.api.configuration.ResourceConfiguration;
-import org.apache.flink.agents.api.configuration.ResourceOption;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
-import org.apache.flink.agents.api.utils.StringValidationUtils;
 import org.apache.flink.agents.integrations.chatmodels.common.PojoJsonSchemaGenerator;
 
 import java.time.Duration;
@@ -56,7 +54,6 @@ import static org.apache.flink.agents.integrations.chatmodels.anthropic.Anthropi
 import static org.apache.flink.agents.integrations.chatmodels.anthropic.AnthropicConnectionConfiguration.DEFAULT_HEADERS;
 import static org.apache.flink.agents.integrations.chatmodels.anthropic.AnthropicConnectionConfiguration.MAX_RETRIES;
 import static org.apache.flink.agents.integrations.chatmodels.anthropic.AnthropicConnectionConfiguration.TIMEOUT;
-import static org.apache.flink.agents.integrations.chatmodels.anthropic.AnthropicSetupConfiguration.ADDITIONAL_KWARGS;
 import static org.apache.flink.agents.integrations.chatmodels.anthropic.AnthropicSetupConfiguration.EFFORT;
 import static org.apache.flink.agents.integrations.chatmodels.anthropic.AnthropicSetupConfiguration.MAX_TOKENS;
 import static org.apache.flink.agents.integrations.chatmodels.anthropic.AnthropicSetupConfiguration.MODEL;
@@ -173,9 +170,7 @@ public class AnthropicChatModelConnection extends BaseChatModelConnection {
             Object outputSchema,
             List<org.apache.flink.agents.api.tools.Tool> tools,
             Map<String, Object> modelParams) {
-        Map<String, Object> extras = modelParams == null ? Map.of() : additionalKwargs(modelParams);
-        if (!canApplyNativeStructuredOutput(
-                outputSchema, AnthropicSetupConfiguration.outputConfig(extras))) {
+        if (!canApplyNativeStructuredOutput(outputSchema, outputConfig(modelParams))) {
             return NativeStructuredOutputSupport.INFEASIBLE;
         }
         return modelSupportsNativeStructuredOutput(effectiveModelFor(modelParams))
@@ -290,29 +285,11 @@ public class AnthropicChatModelConnection extends BaseChatModelConnection {
         }
     }
 
-    private static <T> T requestOption(ResourceOption<T> option, Map<String, Object> arguments) {
-        return arguments.containsKey(option.getKey())
-                ? ResourceConfiguration.parse(option, arguments.get(option.getKey()))
-                : null;
-    }
-
-    /** Prefer dedicated options and remove the corresponding raw field before serialization. */
-    private static <T> T optionWithFallback(
-            ResourceOption<T> option, Map<String, Object> modelParams, Map<String, Object> extras) {
-        T value = requestOption(option, modelParams);
-        Object fallback = extras.remove(option.getKey());
-        return value == null && fallback != null
-                ? ResourceConfiguration.parse(option, fallback)
-                : value;
-    }
-
-    private static Map<String, Object> additionalKwargs(Map<String, Object> modelParams) {
-        Map<String, Object> kwargs = requestOption(ADDITIONAL_KWARGS, modelParams);
-        if (kwargs == null) {
-            return Map.of();
-        }
-        AnthropicSetupConfiguration.validateAdditionalKwargs(kwargs);
-        return kwargs;
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> outputConfig(Map<String, Object> parameters) {
+        return parameters == null
+                ? Map.of()
+                : (Map<String, Object>) parameters.getOrDefault("output_config", Map.of());
     }
 
     MessageCreateParams buildRequest(
@@ -320,11 +297,14 @@ public class AnthropicChatModelConnection extends BaseChatModelConnection {
             List<org.apache.flink.agents.api.tools.Tool> tools,
             Map<String, Object> rawModelParams,
             Object outputSchema) {
-        Map<String, Object> modelParams = rawModelParams != null ? rawModelParams : Map.of();
-
-        String modelName =
-                StringValidationUtils.requireNonBlank(
-                        modelParams.get(MODEL.getKey()), MODEL.getKey());
+        Map<String, Object> extras =
+                rawModelParams == null
+                        ? new LinkedHashMap<>()
+                        : new LinkedHashMap<>(rawModelParams);
+        String modelName = (String) extras.remove(MODEL.getKey());
+        if (modelName == null) {
+            throw new IllegalArgumentException("model is required for Anthropic Messages");
+        }
 
         List<TextBlockParam> systemBlocks = AnthropicChatUtils.extractSystemMessages(messages);
 
@@ -343,7 +323,7 @@ public class AnthropicChatModelConnection extends BaseChatModelConnection {
             builder.systemOfTextBlockParams(systemBlocks);
         }
 
-        boolean strictToolsEnabled = Boolean.TRUE.equals(requestOption(STRICT_TOOLS, modelParams));
+        boolean strictToolsEnabled = Boolean.TRUE.equals(extras.remove(STRICT_TOOLS.getKey()));
 
         if (tools != null && !tools.isEmpty()) {
             for (Tool tool : AnthropicChatUtils.convertTools(tools, strictToolsEnabled)) {
@@ -351,24 +331,18 @@ public class AnthropicChatModelConnection extends BaseChatModelConnection {
             }
         }
 
-        Long maxTokens = requestOption(MAX_TOKENS, modelParams);
+        Object maxTokens = extras.remove(MAX_TOKENS.getKey());
         if (maxTokens != null) {
-            builder.maxTokens(maxTokens);
+            builder.maxTokens(ResourceConfiguration.parse(MAX_TOKENS, maxTokens));
         }
 
-        if (modelParams.containsKey("json_prefill")) {
-            throw new IllegalArgumentException("json_prefill is no longer supported.");
-        }
-
-        Map<String, Object> extras = new LinkedHashMap<>(additionalKwargs(modelParams));
-        List<String> stops = optionWithFallback(STOP_SEQUENCES, modelParams, extras);
+        @SuppressWarnings("unchecked")
+        List<String> stops = (List<String>) extras.remove(STOP_SEQUENCES.getKey());
         if (stops != null) {
-            AnthropicSetupConfiguration.validateStopSequences(stops, STOP_SEQUENCES.getKey());
             builder.stopSequences(stops);
         }
-        String effort = optionWithFallback(EFFORT, modelParams, extras);
-        Map<String, Object> outputConfig = AnthropicSetupConfiguration.outputConfig(extras);
-        applyOutputConfig(builder, outputSchema, outputConfig, effort);
+        String effort = (String) extras.remove(EFFORT.getKey());
+        applyOutputConfig(builder, outputSchema, outputConfig(extras), effort);
         extras.remove("output_config");
 
         extras.forEach(

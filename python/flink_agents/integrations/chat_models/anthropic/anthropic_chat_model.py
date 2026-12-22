@@ -19,7 +19,6 @@ import base64
 import binascii
 import re
 import uuid
-from copy import deepcopy
 from types import MappingProxyType
 from typing import Annotated, Any, ClassVar, Dict, List, Mapping, Sequence
 
@@ -57,7 +56,7 @@ from flink_agents.api.chat_models.chat_model import (
     NativeStructuredOutputSupport,
 )
 from flink_agents.api.chat_result import ChatResult, TokenUsage
-from flink_agents.api.configuration import AllowedValues, NumericRange
+from flink_agents.api.configuration import AllowedValues, NonBlank, NumericRange
 from flink_agents.api.resource import ResourceName
 from flink_agents.api.resource_configuration import ResourceConfiguration
 from flink_agents.api.resource_option import ResourceOption
@@ -345,7 +344,11 @@ class AnthropicSetupConfiguration(BaseChatModelSetupConfiguration):
     RESOURCE_NAME: ClassVar[str] = ResourceName.ChatModel.ANTHROPIC_SETUP
 
     MODEL: ClassVar[ResourceOption[str]] = ResourceOption(
-        "model", str, DEFAULT_ANTHROPIC_MODEL, description="Anthropic model name."
+        "model",
+        str,
+        DEFAULT_ANTHROPIC_MODEL,
+        constraint=NonBlank(),
+        description="Anthropic model name.",
     )
     MAX_TOKENS: ClassVar[ResourceOption[int]] = ResourceOption(
         "max_tokens",
@@ -373,33 +376,27 @@ class AnthropicSetupConfiguration(BaseChatModelSetupConfiguration):
             description="Enforce the input schema for each tool.",
         )
     )
-    ADDITIONAL_KWARGS: Annotated[ResourceOption[dict], Experimental(since=V1_0_0)] = (
-        ResourceOption(
-            "additional_kwargs",
-            dict,
-            {},
-            description="Additional Anthropic Messages API body parameters.",
-        )
-    )
+
+    OPTIONS = ("model", "max_tokens", "effort", "stop_sequences", "strict_tools")
 
     def __init__(self, arguments: Mapping[str, Any]) -> None:
-        """An omitted or null model selects the setup default."""
-        model = arguments.get("model")
-        if model is None:
-            arguments = {**arguments, "model": self.MODEL.get_default_value()}
-        elif not isinstance(model, str):
-            msg = "model: expected a string"
-            raise ValueError(msg)
-        elif not model.strip():
-            msg = "Chat model setup model must not be blank."
-            raise ValueError(msg)
-        if arguments.get("stop_sequences") is not None:
-            _validate_stops(arguments["stop_sequences"])
+        """Validate the effective Anthropic request options."""
         super().__init__(arguments)
-        _validate_extra_body("additional_kwargs", self.get(self.ADDITIONAL_KWARGS))
+        _validate_stops(self.get(self.STOP_SEQUENCES))
+        _validate_body(self.get(self.ADDITIONAL_KWARGS))
+
+    @classmethod
+    def parse_parameters(cls, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        """Validate per-call overrides, including stop sequences and body fields."""
+        overrides = super().parse_parameters(arguments)
+        _validate_stops(overrides.get("stop_sequences"))
+        _validate_body(overrides)
+        return overrides
 
 
 def _validate_stops(stops: Any) -> None:
+    if stops is None:
+        return
     if not isinstance(stops, list) or any(
         not isinstance(value, str) for value in stops
     ):
@@ -429,41 +426,20 @@ def _validate_default_headers(headers: Any) -> None:
             raise ValueError(msg)
 
 
-def _validate_extra_body(name: str, body: Mapping[str, Any]) -> None:
-    _require_string_keys(name, body)
-    for key in (
-        "model",
-        "max_tokens",
-        "messages",
-        "system",
-        "tools",
-        "strict_tools",
-        "json_prefill",
-    ):
+def _validate_body(body: Mapping[str, Any]) -> None:
+    for key in ("system", "json_prefill"):
         if key in body:
-            msg = f"{name} cannot override {key}"
+            msg = f"Unsupported Anthropic parameter: {key}"
             raise ValueError(msg)
-    if "stop_sequences" in body:
-        _validate_stops(body["stop_sequences"])
-    if (
-        "effort" in body
-        and AnthropicSetupConfiguration.EFFORT.validate(body["effort"]) is None
-    ):
-        msg = f"{name}.effort must not be null"
-        raise ValueError(msg)
     if "output_config" in body:
-        _require_string_keys(f"{name}.output_config", body["output_config"])
+        _require_string_keys("output_config", body["output_config"])
 
 
 def _has_output_format(options: Mapping[str, Any] | None) -> bool:
     """Only an explicit format conflicts with a derived schema."""
     if options is None:
         return False
-    for source in (
-        options,
-        options.get("additional_kwargs"),
-        options.get("extra_body"),
-    ):
+    for source in (options, options.get("extra_body")):
         if isinstance(source, Mapping):
             config = source.get("output_config")
             if isinstance(config, Mapping) and "format" in config:
@@ -474,60 +450,50 @@ def _has_output_format(options: Mapping[str, Any] | None) -> bool:
 def _request_options(options: Mapping[str, Any]) -> Dict[str, Any]:
     """Prepare a fresh set of SDK arguments, preserving the caller's nested maps."""
     kwargs = dict(options)
-    if "model" in kwargs:
-        _require_non_blank("model", kwargs["model"])
-    for option in (
-        AnthropicSetupConfiguration.MAX_TOKENS,
-        AnthropicSetupConfiguration.STRICT_TOOLS,
-    ):
-        key = option.get_key()
-        if key in kwargs and option.validate(kwargs[key]) is None:
-            msg = f"{key} must not be null"
-            raise ValueError(msg)
-    if "json_prefill" in kwargs:
-        msg = "json_prefill is no longer supported"
+    if kwargs.get("model") is None:
+        msg = "model is required for Anthropic Messages"
         raise ValueError(msg)
-
-    extras = kwargs.pop("additional_kwargs", {})
     body = kwargs.pop("extra_body", None)
-    _validate_extra_body("additional_kwargs", extras)
     if body is not None:
-        _validate_extra_body("extra_body", body)
-
-    effort = AnthropicSetupConfiguration.EFFORT.validate(kwargs.pop("effort", None))
-    stops = kwargs.pop("stop_sequences", None)
-    config = kwargs.pop("output_config", {})
-    _require_string_keys("output_config", config)
-
-    extra_body = {key: value for key, value in extras.items() if key not in kwargs}
-    if body:
-        extra_body.update(body)
+        _require_string_keys("extra_body", body)
+        _validate_body(body)
+        if "effort" in body and "effort" not in kwargs:
+            AnthropicSetupConfiguration.EFFORT.validate(body["effort"])
+        if "stop_sequences" in body and "stop_sequences" not in kwargs:
+            _validate_stops(body["stop_sequences"])
+        for key in ("model", "max_tokens", "strict_tools", "messages", "tools"):
+            if key in body:
+                msg = f"extra_body cannot override {key}"
+                raise ValueError(msg)
+    extras = dict(body or {})
 
     # Send a single output_config so the SDK cannot overwrite a derived format.
-    extra_body.pop("output_config", None)
-    output = {
-        **extras.get("output_config", {}),
-        **config,
-        **(body or {}).get("output_config", {}),
-    }
-    nested_effort = extra_body.pop("effort", None)
-    if effort is None:
-        effort = nested_effort
+    output = {**kwargs.pop("output_config", {}), **extras.pop("output_config", {})}
+    effort = kwargs.pop("effort", extras.pop("effort", None))
     if effort is not None:
         output["effort"] = effort
+    stops = kwargs.pop("stop_sequences", extras.pop("stop_sequences", None))
+
+    # Keep SDK controls separate from arbitrary Messages API body fields.
+    request = {
+        key: kwargs.pop(key)
+        for key in (
+            "model",
+            "max_tokens",
+            "strict_tools",
+            "extra_headers",
+            "extra_query",
+            "timeout",
+        )
+        if key in kwargs
+    }
     if output:
-        kwargs["output_config"] = output
-
-    nested_stops = extra_body.pop("stop_sequences", None)
-    if stops is None:
-        stops = nested_stops
+        request["output_config"] = output
     if stops is not None:
-        _validate_stops(stops)
-        kwargs["stop_sequences"] = list(stops)
-
-    if extra_body:
-        kwargs["extra_body"] = extra_body
-    return kwargs
+        request["stop_sequences"] = stops
+    if kwargs or extras:
+        request["extra_body"] = {**kwargs, **extras}
+    return request
 
 
 class AnthropicChatModelConnection(BaseChatModelConnection):
@@ -752,10 +718,6 @@ class AnthropicChatModelSetup(BaseChatModelSetup):
         default=AnthropicSetupConfiguration.STRICT_TOOLS.get_default_value(),
         description=AnthropicSetupConfiguration.STRICT_TOOLS.get_description(),
     )
-    additional_kwargs: Dict[str, Any] = Field(
-        default_factory=AnthropicSetupConfiguration.ADDITIONAL_KWARGS.get_default_value,
-        description=AnthropicSetupConfiguration.ADDITIONAL_KWARGS.get_description(),
-    )
 
     def __init__(
         self,
@@ -769,8 +731,7 @@ class AnthropicChatModelSetup(BaseChatModelSetup):
         additional_kwargs: Mapping[str, Any] = _EMPTY_KWARGS,
         **kwargs: Any,
     ) -> None:
-        """Initialize the setup without sharing caller-owned request parameters."""
-        _require_string_keys("additional_kwargs", additional_kwargs)
+        """Initialize the setup from the declared model and common options."""
         super().__init__(
             connection=connection,
             model=model,
@@ -778,22 +739,6 @@ class AnthropicChatModelSetup(BaseChatModelSetup):
             effort=effort,
             stop_sequences=stop_sequences,
             strict_tools=strict_tools,
-            additional_kwargs=deepcopy(dict(additional_kwargs)),
+            additional_kwargs=additional_kwargs,
             **kwargs,
         )
-
-    @property
-    def model_kwargs(self) -> Dict[str, Any]:
-        """Get model-specific keyword arguments for a single request."""
-        parameters: Dict[str, Any] = {
-            "model": self.model,
-            "max_tokens": self.max_tokens,
-            "strict_tools": self.strict_tools,
-        }
-        if self.effort is not None:
-            parameters["effort"] = self.effort
-        if self.stop_sequences is not None:
-            parameters["stop_sequences"] = list(self.stop_sequences)
-        if self.additional_kwargs:
-            parameters["additional_kwargs"] = deepcopy(self.additional_kwargs)
-        return parameters

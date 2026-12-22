@@ -33,48 +33,54 @@ classes in the default package are not supported.
 For Java resources, the loader resolves the alias to the Java FQN and
 creates a JavaResourceDescriptor. Plan selects the execution wrapper.
 
-The Java ``router`` alias is the one entry that is not a class path: a Java
-model router declaration carries a placeholder, and the Java plan names the
-class.
+The ``router`` alias is the entry that is not a class path: its declaration
+carries a placeholder (``ResourceName.ModelRouter.MODEL_ROUTER``, in both
+languages), and the plan names the built-in implementation class. The ``mcp``
+alias resolves directly to the built-in implementation for the declared
+language.
 """
 
-from typing import Dict
+from dataclasses import dataclass
+from typing import Annotated, Dict
 
-from flink_agents.api.events.chat_event import (
-    ChatRequestEvent,
-    ChatResponseEvent,
-)
-from flink_agents.api.events.context_retrieval_event import (
-    ContextRetrievalRequestEvent,
-    ContextRetrievalResponseEvent,
-)
-from flink_agents.api.events.decision_event import (
-    DecisionRequestEvent,
-    DecisionResponseEvent,
-)
-from flink_agents.api.events.event import InputEvent, OutputEvent
-from flink_agents.api.events.tool_event import (
-    ToolRequestEvent,
-    ToolResponseEvent,
-)
+from flink_agents.api.events.event_type import EventType
 from flink_agents.api.resource import ResourceName, ResourceType
-from flink_agents.api.yaml.specs import Language
+from flink_agents.api.stability import (
+    Deprecated,
+    Experimental,
+    Internal,
+    Stable,
+    internal,
+)
+from flink_agents.api.yaml import Language
+from flink_agents.api.yaml._lifecycle import _lifecycle_metadata
 
-EVENT_ALIASES: Dict[str, str] = {
-    "input": InputEvent.EVENT_TYPE,
-    "output": OutputEvent.EVENT_TYPE,
-    "chat_request": ChatRequestEvent.EVENT_TYPE,
-    "chat_response": ChatResponseEvent.EVENT_TYPE,
-    "decision_request": DecisionRequestEvent.EVENT_TYPE,
-    "decision_response": DecisionResponseEvent.EVENT_TYPE,
-    "tool_request": ToolRequestEvent.EVENT_TYPE,
-    "tool_response": ToolResponseEvent.EVENT_TYPE,
-    "context_retrieval_request": ContextRetrievalRequestEvent.EVENT_TYPE,
-    "context_retrieval_response": ContextRetrievalResponseEvent.EVENT_TYPE,
+
+@dataclass(frozen=True)
+class _Alias:
+    """Lifecycle of the YAML name in its mapping, independent of the target."""
+
+    target: str
+    stability: Stable | Experimental
+    deprecated: Deprecated | None = None
+    replacement: str | None = None
+
+
+# TODO: Remove plain string support once all event and resource aliases use _Alias.
+_EVENT_ALIAS_DEFINITIONS: dict[str, str | _Alias] = {
+    "input": EventType.InputEvent,
+    "output": EventType.OutputEvent,
+    "chat_request": EventType.ChatRequestEvent,
+    "chat_response": EventType.ChatResponseEvent,
+    "decision_request": EventType.DecisionRequestEvent,
+    "decision_response": EventType.DecisionResponseEvent,
+    "tool_request": EventType.ToolRequestEvent,
+    "tool_response": EventType.ToolResponseEvent,
+    "context_retrieval_request": EventType.ContextRetrievalRequestEvent,
+    "context_retrieval_response": EventType.ContextRetrievalResponseEvent,
 }
 
-# resource_type -> language -> alias -> fully-qualified class path
-CLAZZ_ALIASES: Dict[ResourceType, Dict[str, Dict[str, str]]] = {
+_CLAZZ_ALIAS_DEFINITIONS: dict[ResourceType, dict[str, dict[str, str | _Alias]]] = {
     ResourceType.CHAT_MODEL_CONNECTION: {
         "python": {
             "ollama": ResourceName.ChatModel.OLLAMA_CONNECTION,
@@ -169,8 +175,13 @@ CLAZZ_ALIASES: Dict[ResourceType, Dict[str, Dict[str, str]]] = {
         },
     },
     ResourceType.MCP_SERVER: {
+        # Each bucket names the built-in implementation for its language directly:
+        # `type` already fixes the language, so no placeholder step is needed.
         "python": {
-            "mcp": ResourceName.MCP_SERVER,
+            "mcp": "flink_agents.integrations.mcp.mcp.MCPServer",
+        },
+        "java": {
+            "mcp": "org.apache.flink.agents.integrations.mcp.MCPServer",
         },
     },
     ResourceType.MODEL_ROUTER: {
@@ -207,6 +218,56 @@ CLAZZ_ALIASES: Dict[ResourceType, Dict[str, Dict[str, str]]] = {
 }
 
 
+def _targets(entries: dict[str, str | _Alias]) -> dict[str, str]:
+    return {
+        name: entry.target if isinstance(entry, _Alias) else entry
+        for name, entry in entries.items()
+    }
+
+
+def _alias_targets() -> dict[ResourceType, dict[str, dict[str, str]]]:
+    return {
+        resource_type: {
+            language: _targets(entries) for language, entries in languages.items()
+        }
+        for resource_type, languages in _CLAZZ_ALIAS_DEFINITIONS.items()
+    }
+
+
+EVENT_ALIASES: Annotated[Dict[str, str], Internal()] = _targets(
+    _EVENT_ALIAS_DEFINITIONS
+)
+CLAZZ_ALIASES: Annotated[Dict[ResourceType, Dict[str, Dict[str, str]]], Internal()] = (
+    _alias_targets()
+)
+
+
+def _alias_metadata(entries: dict[str, str | _Alias], path: str) -> dict[str, object]:
+    return {
+        name: _lifecycle_metadata(
+            entry.stability, entry.deprecated, entry.replacement, path=f"{path}.{name}"
+        )
+        for name, entry in entries.items()
+        if isinstance(entry, _Alias)
+    }
+
+
+def _event_alias_metadata() -> dict[str, object]:
+    return _alias_metadata(_EVENT_ALIAS_DEFINITIONS, "x-event-aliases")
+
+
+def _clazz_alias_metadata() -> dict[str, dict[str, dict[str, object]]]:
+    """Include only mappings with an explicit lifecycle declaration."""
+    result: dict[str, dict[str, dict[str, object]]] = {}
+    for resource_type, languages in _CLAZZ_ALIAS_DEFINITIONS.items():
+        for language, entries in languages.items():
+            path = f"x-clazz-aliases.{resource_type.value}.{language}"
+            if metadata := _alias_metadata(entries, path):
+                result.setdefault(resource_type.value, {})[language] = metadata
+    return result
+
+
+@internal
 def resolve_event_type(name: str) -> str:
     """Replace an event alias with its fully-qualified event type string,
     or pass through if no alias matches.
@@ -214,6 +275,7 @@ def resolve_event_type(name: str) -> str:
     return EVENT_ALIASES.get(name, name)
 
 
+@internal
 def resolve_clazz(
     name: str, resource_type: ResourceType, language: Language = "python"
 ) -> str:
@@ -225,8 +287,9 @@ def resolve_clazz(
     short alias registered only for the other language. Java classes in the
     default package are not supported.
 
-    The Java ``router`` alias returns the declaration placeholder instead of a
-    class path; see the module docstring.
+    The ``router`` alias returns the declaration placeholder instead of a class
+    path; see the module docstring. The ``mcp`` alias returns the built-in
+    implementation class for the declared language directly.
     """
     bucket = CLAZZ_ALIASES.get(resource_type, {}).get(language, {})
     resolved = bucket.get(name)

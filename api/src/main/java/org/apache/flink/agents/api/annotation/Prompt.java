@@ -29,6 +29,7 @@ import java.lang.annotation.Target;
  * <p>Annotate a public static, zero-argument method returning a {@link
  * org.apache.flink.agents.api.prompt.Prompt} instance. The method name becomes the resource name.
  */
+@Stable(since = ApiVersions.V1_0_0)
 @Target(ElementType.METHOD)
 @Retention(RetentionPolicy.RUNTIME)
 public @interface Prompt {}

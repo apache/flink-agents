@@ -23,10 +23,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.Event;
 import org.apache.flink.agents.api.InputEvent;
 import org.apache.flink.agents.api.agents.Agent;
+import org.apache.flink.agents.api.agents.AgentExecutionOptions;
+import org.apache.flink.agents.api.agents.AgentExecutionOptions.ConditionEvaluationFailureStrategy;
 import org.apache.flink.agents.api.chat.model.routing.ModelRouter;
 import org.apache.flink.agents.api.chat.model.routing.Strategies;
-import org.apache.flink.agents.api.configuration.AgentConfigOptions;
-import org.apache.flink.agents.api.configuration.AgentConfigOptions.ConditionEvaluationFailureStrategy;
 import org.apache.flink.agents.api.context.RunnerContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceType;
@@ -481,7 +481,7 @@ class AgentPlanCrossLanguageTest {
                 .isInstanceOf(ExpressionCondition.class);
         assertThat(
                         restored.getConfig()
-                                .get(AgentConfigOptions.CONDITION_EVALUATION_FAILURE_STRATEGY))
+                                .get(AgentExecutionOptions.CONDITION_EVALUATION_FAILURE_STRATEGY))
                 .isEqualTo(ConditionEvaluationFailureStrategy.FAIL);
     }
 

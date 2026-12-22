@@ -78,10 +78,10 @@ import static org.apache.flink.agents.api.agents.Agent.STRUCTURED_OUTPUT;
  *       per-request uniqueness comes from the store's (key, sequence, event, action) scoping, and
  *       the id must stay deterministic across recovery re-processing), so recovery replays the
  *       persisted decision instead of re-running a possibly non-deterministic strategy. This replay
- *       guarantee requires an action-state store to be configured ({@code actionStateStoreBackend},
- *       see {@code AgentConfigOptions#ACTION_STATE_STORE_BACKEND}); without one — the default — the
- *       decision and the chat call re-execute together on recovery, which is self-consistent but
- *       re-derives the decision.
+ *       guarantee requires an action-state store to be configured ({@code
+ *       action-state-store.backend}, see {@code ActionStateStoreOptions#BACKEND}); without one —
+ *       the default — the decision and the chat call re-execute together on recovery, which is
+ *       self-consistent but re-derives the decision.
  *   <li><b>Once per reasoning loop</b> — the selected concrete model is saved in the tool-request
  *       context and reused by tool rounds with no re-routing; {@link ModelRoutingExecutor} keeps
  *       the routing metadata block across the tool loop, keyed by the initial request: the next

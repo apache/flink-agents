@@ -37,9 +37,9 @@ from flink_agents.api.events.chat_event import ChatRequestEvent
 from flink_agents.api.events.event import InputEvent
 from flink_agents.api.prompts.prompt import Prompt
 from flink_agents.api.resource import (
-    MODEL_ROUTER_PLACEHOLDER,
     JavaResourceDescriptor,
     ResourceDescriptor,
+    ResourceName,
     ResourceType,
 )
 from flink_agents.api.skills import Skills
@@ -508,7 +508,7 @@ def test_model_router_xor_and_descriptor_validation() -> None:
         _sample_router(),
         ResourceDescriptor(clazz="flink_agents.plan.routing.model_router.ModelRouter"),
         ResourceDescriptor(clazz="flink_agents.api.chat_models.routing.ModelRouter"),
-        JavaResourceDescriptor(clazz=MODEL_ROUTER_PLACEHOLDER),
+        JavaResourceDescriptor(clazz=ResourceName.ModelRouter.Java.MODEL_ROUTER),
         JavaResourceDescriptor(
             clazz="org.apache.flink.agents.plan.routing.ModelRouter"
         ),
@@ -522,7 +522,7 @@ def test_model_router_xor_and_descriptor_validation() -> None:
     with pytest.raises(TypeError, match="Python descriptor"):
         ReActAgent(
             model_router=JavaResourceDescriptor(
-                clazz=MODEL_ROUTER_PLACEHOLDER, candidates=["small"]
+                clazz=ResourceName.ModelRouter.Java.MODEL_ROUTER, candidates=["small"]
             )
         )
 

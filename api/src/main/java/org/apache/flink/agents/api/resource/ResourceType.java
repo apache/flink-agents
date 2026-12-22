@@ -20,21 +20,23 @@ package org.apache.flink.agents.api.resource;
 
 import org.apache.flink.agents.api.annotation.ApiVersions;
 import org.apache.flink.agents.api.annotation.Experimental;
+import org.apache.flink.agents.api.annotation.Internal;
+import org.apache.flink.agents.api.annotation.Stable;
 
-/**
- * Type enum of resource.
- *
- * <p>Currently, support chat models, decision models, embedding models, media models, media model
- * connections, rerank models and connections, vector stores, tools, and prompts.
- */
+/** Resource categories used to register and look up resources by name. */
+@Stable(since = ApiVersions.V1_0_0)
 public enum ResourceType {
     CHAT_MODEL("chat_model"),
     CHAT_MODEL_CONNECTION("chat_model_connection"),
+    @Experimental(since = ApiVersions.V1_0_0)
     DECISION_MODEL("decision_model"),
+    @Experimental(since = ApiVersions.V1_0_0)
     DECISION_MODEL_CONNECTION("decision_model_connection"),
     EMBEDDING_MODEL("embedding_model"),
     EMBEDDING_MODEL_CONNECTION("embedding_model_connection"),
+    @Experimental(since = ApiVersions.V1_0_0)
     MEDIA_MODEL("media_model"),
+    @Experimental(since = ApiVersions.V1_0_0)
     MEDIA_MODEL_CONNECTION("media_model_connection"),
     @Experimental(since = ApiVersions.V1_0_0)
     RERANK_MODEL("rerank_model"),
@@ -45,7 +47,9 @@ public enum ResourceType {
     TOOL("tool"),
     MCP_SERVER("mcp_server"),
     SKILLS("skills"),
+    @Experimental(since = ApiVersions.V1_0_0)
     MODEL_ROUTER("model_router"),
+    @Experimental(since = ApiVersions.V1_0_0)
     AGENT("agent");
 
     private final String value;
@@ -65,6 +69,7 @@ public enum ResourceType {
      * @return the corresponding ResourceType
      * @throws IllegalArgumentException if no matching ResourceType is found
      */
+    @Internal
     public static ResourceType fromValue(String value) {
         for (ResourceType type : ResourceType.values()) {
             if (type.value.equals(value)) {

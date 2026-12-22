@@ -115,16 +115,9 @@ public enum StructuredOutputStrategy {
             try {
                 return valueOf(((String) value).toUpperCase(Locale.ROOT));
             } catch (IllegalArgumentException e) {
-                throw new IllegalArgumentException(
-                        String.format(
-                                "Unknown structured output strategy '%s'. Expected one of: AUTO, NATIVE, PROMPT.",
-                                value),
-                        e);
+                throw new IllegalArgumentException("expected one of [AUTO, NATIVE, PROMPT]");
             }
         }
-        throw new IllegalArgumentException(
-                String.format(
-                        "Unsupported structured output strategy type '%s'. Expected a StructuredOutputStrategy or its name.",
-                        value.getClass().getName()));
+        throw new IllegalArgumentException("expected a StructuredOutputStrategy or its name");
     }
 }

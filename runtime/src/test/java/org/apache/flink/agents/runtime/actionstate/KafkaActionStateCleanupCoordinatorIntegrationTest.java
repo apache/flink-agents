@@ -39,10 +39,10 @@ import java.util.Properties;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
-import static org.apache.flink.agents.api.configuration.AgentConfigOptions.KAFKA_ACTION_STATE_CLEANUP_CONTROL_TOPIC;
-import static org.apache.flink.agents.api.configuration.AgentConfigOptions.KAFKA_ACTION_STATE_TOPIC;
-import static org.apache.flink.agents.api.configuration.AgentConfigOptions.KAFKA_ACTION_STATE_TOPIC_NUM_PARTITIONS;
-import static org.apache.flink.agents.api.configuration.AgentConfigOptions.KAFKA_BOOTSTRAP_SERVERS;
+import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.KAFKA_BOOTSTRAP_SERVERS;
+import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.KAFKA_CLEANUP_CONTROL_TOPIC;
+import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.KAFKA_NUM_PARTITIONS;
+import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.KAFKA_TOPIC;
 import static org.apache.flink.agents.runtime.actionstate.ActionStateTestUtils.createKeyEncoder;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -68,8 +68,8 @@ class KafkaActionStateCleanupCoordinatorIntegrationTest {
 
             AgentConfiguration configuration = new AgentConfiguration();
             configuration.set(KAFKA_BOOTSTRAP_SERVERS, kafka.getBootstrapServers());
-            configuration.set(KAFKA_ACTION_STATE_TOPIC, dataTopic);
-            configuration.set(KAFKA_ACTION_STATE_TOPIC_NUM_PARTITIONS, 2);
+            configuration.set(KAFKA_TOPIC, dataTopic);
+            configuration.set(KAFKA_NUM_PARTITIONS, 2);
             try (KafkaActionStateStore ignored =
                     new KafkaActionStateStore(configuration, createKeyEncoder(128))) {
                 // Exercise the exact topic configuration created by the production store.
@@ -112,7 +112,7 @@ class KafkaActionStateCleanupCoordinatorIntegrationTest {
                             List.of(
                                     new KafkaActionStateRecoveryMarker(
                                             dataTopic, topicId, Map.of(0, 2L, 1, 1L))));
-            configuration.set(KAFKA_ACTION_STATE_CLEANUP_CONTROL_TOPIC, controlTopic);
+            configuration.set(KAFKA_CLEANUP_CONTROL_TOPIC, controlTopic);
 
             try (KafkaActionStateCleanupCoordinator coordinator =
                     KafkaActionStateCleanupCoordinator.create(configuration)) {

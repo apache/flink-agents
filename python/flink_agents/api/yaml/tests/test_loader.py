@@ -775,6 +775,8 @@ agents:
         shared_resources[ResourceType.MCP_SERVER]["shared_mcp"],
         agents["a"].resources[ResourceType.MCP_SERVER]["local_mcp"],
     ]:
+        # The loader resolves the alias directly to the built-in Python
+        # implementation, because `type` already fixes the language.
         assert descriptor.language == "python"
         assert descriptor.target_module == "flink_agents.integrations.mcp.mcp"
         assert descriptor.target_clazz == "MCPServer"
@@ -856,11 +858,58 @@ def test_build_agents_rejects_unknown_alias(
         build_agents(source)
 
 
-def test_build_agents_rejects_type_java_for_unsupported_resource(
-    tmp_path: Path,
-) -> None:
-    # MCP_SERVER has no Python-side Java wrapper, so type=java must error.
-    yaml_text = (
+def test_build_agents_resolves_java_mcp_alias_at_both_scopes(tmp_path: Path) -> None:
+    source = tmp_path / "mcp-java.yaml"
+    source.write_text(
+        """mcp_servers:
+  - name: shared_mcp
+    clazz: mcp
+    type: java
+    endpoint: http://127.0.0.1:8000/mcp
+agents:
+  - name: a
+    mcp_servers:
+      - name: local_mcp
+        clazz: mcp
+        type: java
+        endpoint: http://127.0.0.1:8001/mcp
+"""
+    )
+
+    agents, shared_resources, _ = build_agents(source)
+
+    for descriptor in [
+        shared_resources[ResourceType.MCP_SERVER]["shared_mcp"],
+        agents["a"].resources[ResourceType.MCP_SERVER]["local_mcp"],
+    ]:
+        # The loader resolves the alias directly to the built-in Java
+        # implementation, because `type` already fixes the language.
+        assert descriptor.language == "java"
+        assert descriptor.target_module == ""
+        assert descriptor.target_clazz == "org.apache.flink.agents.integrations.mcp.MCPServer"
+
+
+def test_build_agents_accepts_custom_java_mcp_class(tmp_path: Path) -> None:
+    source = tmp_path / "custom-java-mcp.yaml"
+    source.write_text(
+        "agents:\n"
+        "  - name: a\n"
+        "    mcp_servers:\n"
+        "      - name: custom_mcp\n"
+        "        type: java\n"
+        "        clazz: com.example.CustomMCPServer\n"
+        "        endpoint: http://127.0.0.1:8000/mcp\n"
+    )
+
+    agents, _, _ = build_agents(source)
+    descriptor = agents["a"].resources[ResourceType.MCP_SERVER]["custom_mcp"]
+    assert descriptor.language == "java"
+    assert descriptor.target_clazz == "com.example.CustomMCPServer"
+
+
+def test_build_agents_rejects_unknown_java_alias_for_mcp(tmp_path: Path) -> None:
+    source = tmp_path / "unknown-java-mcp.yaml"
+    source.write_text(
         "agents:\n"
         "  - name: a\n"
         "    mcp_servers:\n"
@@ -868,10 +917,10 @@ def test_build_agents_rejects_type_java_for_unsupported_resource(
         "        type: java\n"
         "        clazz: anything\n"
     )
-    p = tmp_path / "bad_java.yaml"
-    p.write_text(yaml_text)
-    with pytest.raises(ValueError, match="java"):
-        build_agents(p)
+    with pytest.raises(
+        ValueError, match=r"Unknown Java alias 'anything' for mcp_server"
+    ):
+        build_agents(source)
 
 
 def test_clazz_alias_resolves_per_section(tmp_path: Path) -> None:
@@ -1245,10 +1294,10 @@ def test_media_model_connections_support_agent_and_shared_resources() -> None:
     shared_connection = shared[ResourceType.MEDIA_MODEL_CONNECTION]["shared_media"]
     for descriptor in (own, shared_connection):
         assert isinstance(descriptor, ResourceDescriptor)
-        assert descriptor.clazz.__module__ == (
+        assert descriptor.target_module == (
             "flink_agents.integrations.media_models.dashscope_media_model"
         )
-        assert descriptor.clazz.__name__ == "DashScopeMediaModelConnection"
+        assert descriptor.target_clazz == "DashScopeMediaModelConnection"
         assert descriptor.arguments == {"timeout": 12}
 
 
@@ -1278,13 +1327,13 @@ def test_media_model_setups_support_agent_and_shared_resources(
     agents, shared, _ = build_agents(source)
     narrator = shared[ResourceType.MEDIA_MODEL]["shared_narrator"]
     poster = agents["media_agent"].resources[ResourceType.MEDIA_MODEL]["poster_image"]
-    assert narrator.clazz.__name__ == "DashScopeSpeechSynthesisModelSetup"
+    assert narrator.target_clazz == "DashScopeSpeechSynthesisModelSetup"
     assert narrator.arguments == {
         "connection": "shared_media",
         "model": "cosyvoice-v3-plus",
         "voice": "longanyang",
     }
-    assert poster.clazz.__name__ == "DashScopeImageGenerationModelSetup"
+    assert poster.target_clazz == "DashScopeImageGenerationModelSetup"
     assert poster.arguments == {
         "connection": "shared_media",
         "model": "qwen-image-3.0",
@@ -1328,9 +1377,9 @@ def test_rerank_models_support_agent_and_shared_resources() -> None:
             f"{scope}_connection"
         ]
         setup = resources[ResourceType.RERANK_MODEL][f"{scope}_ranker"]
-        assert connection.clazz.__name__ == "DashScopeRerankModelConnection"
+        assert connection.target_clazz == "DashScopeRerankModelConnection"
         assert connection.arguments == {"timeout": 12}
-        assert setup.clazz.__name__ == "DashScopeRerankModelSetup"
+        assert setup.target_clazz == "DashScopeRerankModelSetup"
         assert setup.arguments == {
             "connection": f"{scope}_connection",
             "model": "qwen3-rerank",

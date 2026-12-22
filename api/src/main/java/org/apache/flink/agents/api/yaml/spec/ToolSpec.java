@@ -23,6 +23,7 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.apache.flink.agents.api.annotation.Internal;
 import org.apache.flink.agents.api.tools.ToolParameterInjection;
 import org.apache.flink.agents.api.yaml.Language;
 
@@ -37,6 +38,7 @@ import java.util.Map;
  * tools are reflected from the callable signature).
  */
 @JsonIgnoreProperties(ignoreUnknown = false)
+@Internal
 public final class ToolSpec {
     private final String name;
     private final String function;

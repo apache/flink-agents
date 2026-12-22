@@ -17,12 +17,16 @@
 #################################################################################
 """Typed declarations for Resource initialization parameters."""
 
-from typing import TypeVar
+from typing import TypeVar, final
 
+from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.configuration import ConfigOption
+from flink_agents.api.stability import stable
 
 T = TypeVar("T")
 
 
+@stable(since=V1_0_0)
+@final
 class ResourceOption(ConfigOption[T]):
     """A typed initialization parameter of a Resource."""

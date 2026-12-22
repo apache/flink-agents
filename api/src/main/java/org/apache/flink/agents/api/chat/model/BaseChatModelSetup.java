@@ -75,9 +75,9 @@ public abstract class BaseChatModelSetup extends Resource {
     @Internal @Nullable protected BaseChatModelConnection connection;
     protected final List<Tool> tools = new ArrayList<>();
     private final List<SkillSourceSpec> skillsSources;
+    private final BaseChatModelSetupConfiguration setupConfiguration;
 
-    // TODO: Remove this entry point after provider and cross-language subclasses migrate to
-    // parsed configurations.
+    // TODO: Remove this constructor and its model checks once all setups use parsed configurations.
     @Internal
     public BaseChatModelSetup(ResourceDescriptor descriptor, ResourceContext resourceContext) {
         this(descriptor, resourceContext, extractCommonConfiguration(descriptor));
@@ -91,6 +91,8 @@ public abstract class BaseChatModelSetup extends Resource {
         }
     }
 
+    // TODO: Remove both extractCommonConfiguration helpers and COMMON_OPTIONS once the legacy
+    // constructor and PythonChatModelSetup no longer need to parse just the shared options.
     /** Parse shared options without interpreting the provider's model declaration. */
     @Internal
     protected static BaseChatModelSetupConfiguration extractCommonConfiguration(
@@ -116,6 +118,7 @@ public abstract class BaseChatModelSetup extends Resource {
             ResourceDescriptor descriptor,
             ResourceContext resourceContext,
             BaseChatModelSetupConfiguration configuration) {
+        this.setupConfiguration = configuration;
         this.resourceContext = resourceContext;
         this.skillsSources = toSkillSourceSpecs(descriptor.getArgument(SKILLS_SOURCES_ARGUMENT));
         this.connectionName = configuration.get(BaseChatModelSetupConfiguration.CONNECTION);
@@ -249,7 +252,10 @@ public abstract class BaseChatModelSetup extends Resource {
         return specs;
     }
 
-    public abstract Map<String, Object> getParameters();
+    /** Return a fresh map of effective setup parameters for the connection. */
+    public Map<String, Object> getParameters() {
+        return setupConfiguration.modelParameters();
+    }
 
     /**
      * Record token usage metrics for the given model on the provided metric group.
@@ -338,6 +344,10 @@ public abstract class BaseChatModelSetup extends Resource {
      * tool_choice}, {@code tool_choice_option} and {@code parallel_tool_calls}, at the top level
      * and inside a nested {@code additional_kwargs} map.
      *
+     * <p>For providers declaring request options, pass overrides directly. The setup validates
+     * supplied options before merging them. An explicit null replaces a nullable option for this
+     * call. The {@code additional_kwargs} map is accepted only at setup initialization.
+     *
      * @param messages the messages to send
      * @param tools the tools to bind to the request
      * @param modelParams parameters for this call, merged over {@link #getParameters()}, may be
@@ -356,9 +366,9 @@ public abstract class BaseChatModelSetup extends Resource {
         Preconditions.checkNotNull(
                 connection,
                 "Connection is not initialized. Ensure open() is called before chat().");
-        Map<String, Object> params = this.getParameters();
-        if (modelParams != null) {
-            params.putAll(modelParams);
+        Map<String, Object> params = getParameters();
+        if (modelParams != null && !modelParams.isEmpty()) {
+            params.putAll(setupConfiguration.parseParameters(modelParams));
         }
         if (tools.isEmpty()) {
             params = withoutToolOnlyParams(params);
@@ -372,11 +382,13 @@ public abstract class BaseChatModelSetup extends Resource {
     private static Map<String, Object> withoutToolOnlyParams(Map<String, Object> params) {
         Map<String, Object> stripped = new HashMap<>(params);
         stripped.keySet().removeAll(TOOL_ONLY_PARAMS);
-        Object nested = stripped.get("additional_kwargs");
+        // TODO: Drop nested filtering once all setups pass flat parameters to the connection.
+        String key = BaseChatModelSetupConfiguration.ADDITIONAL_KWARGS.getKey();
+        Object nested = stripped.get(key);
         if (nested instanceof Map) {
             Map<Object, Object> nestedCopy = new HashMap<>((Map<?, ?>) nested);
             nestedCopy.keySet().removeAll(TOOL_ONLY_PARAMS);
-            stripped.put("additional_kwargs", nestedCopy);
+            stripped.put(key, nestedCopy);
         }
         return stripped;
     }

@@ -21,12 +21,14 @@ package org.apache.flink.agents.api.yaml.spec;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import org.apache.flink.agents.api.annotation.Internal;
 
 import java.util.Collections;
 import java.util.List;
 
 /** Top-level YAML document. */
 @JsonIgnoreProperties(ignoreUnknown = false)
+@Internal
 public final class YamlAgentsDocument {
     private final List<AgentSpec> agents;
     private final List<PromptSpec> prompts;

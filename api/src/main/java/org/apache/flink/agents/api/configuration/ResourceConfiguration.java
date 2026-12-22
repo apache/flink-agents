@@ -17,8 +17,9 @@
  */
 package org.apache.flink.agents.api.configuration;
 
-import org.apache.commons.lang3.ClassUtils;
+import org.apache.flink.agents.api.annotation.ApiVersions;
 import org.apache.flink.agents.api.annotation.Internal;
+import org.apache.flink.agents.api.annotation.Stable;
 
 import javax.annotation.Nullable;
 
@@ -36,6 +37,7 @@ import java.util.stream.Collectors;
  * options. Declare their owner in a RESOURCE_NAME class constant. A missing key uses its default;
  * an explicit null is accepted only for an optional option without a non-null default.
  */
+@Stable(since = ApiVersions.V1_0_0)
 public abstract class ResourceConfiguration {
     private static final ClassValue<Map<String, ResourceOption<?>>> OPTIONS =
             new ClassValue<>() {
@@ -105,9 +107,10 @@ public abstract class ResourceConfiguration {
         }
         Object value;
         try {
-            value = convert(raw, ClassUtils.primitiveToWrapper(option.getType()));
+            value = convert(raw, ConfigurationValueConverter.boxedType(option.getType()));
         } catch (IllegalArgumentException e) {
-            throw new IllegalArgumentException(option.getKey() + ": " + e.getMessage(), e);
+            // Conversion errors are value-free and are not chained so no cause can expose input.
+            throw new IllegalArgumentException(option.getKey() + ": " + e.getMessage());
         }
         return option.validate((T) value);
     }
@@ -135,7 +138,7 @@ public abstract class ResourceConfiguration {
             if ("false".equalsIgnoreCase(text)) {
                 return false;
             }
-            throw new IllegalArgumentException("Expected true or false, got '" + text + "'");
+            throw new IllegalArgumentException("expected true or false");
         }
         if (type.isEnum()) {
             String text = raw.toString();
@@ -145,18 +148,21 @@ public abstract class ResourceConfiguration {
                 }
             }
             throw new IllegalArgumentException(
-                    "Expected one of "
+                    "expected one of "
                             + Arrays.stream(type.getEnumConstants())
                                     .map(constant -> ((Enum<?>) constant).name())
-                                    .collect(Collectors.joining(", ", "[", "]"))
-                            + ", got '"
-                            + text
-                            + "'");
+                                    .collect(Collectors.joining(", ", "[", "]")));
         }
         return raw;
     }
 
-    /** Returns the parsed value of an option declared by this configuration. */
+    /**
+     * Returns the parsed value for the exact option instance declared by this class or a
+     * superclass.
+     *
+     * @throws IllegalArgumentException if the instance is undeclared, even if its key matches a
+     *     declared option
+     */
     @Nullable
     @SuppressWarnings("unchecked")
     public final <T> T get(ResourceOption<T> option) {

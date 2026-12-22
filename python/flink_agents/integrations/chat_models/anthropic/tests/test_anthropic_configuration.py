@@ -35,7 +35,9 @@ from flink_agents.integrations.chat_models.anthropic.anthropic_chat_model import
     AnthropicChatModelConnection,
     AnthropicChatModelSetup,
 )
+from flink_agents.plan.configuration import AgentConfiguration
 from flink_agents.plan.function import PythonFunction
+from flink_agents.plan.resource_provider import PythonResourceProvider
 from flink_agents.plan.tools.function_tool import FunctionTool
 
 
@@ -79,7 +81,10 @@ def test_sdk_retry_limit_and_default_timeout(options, expected):
         assert client.timeout == 60.0
 
 
-@pytest.mark.parametrize("options", [{}, {"model": None}])
+@pytest.mark.parametrize(
+    "options",
+    [{}, {"model": None}, {"model": "custom", "additional_kwargs": {"model": None}}],
+)
 def test_setup_defaults_survive_round_trip(options):
     setup = AnthropicChatModelSetup("server", **options)
     restored = AnthropicChatModelSetup.model_validate(setup.model_dump())
@@ -95,7 +100,6 @@ def test_setup_defaults_survive_round_trip(options):
     [
         ("model", ""),
         ("model", "  "),
-        ("model", 42),
         ("max_tokens", None),
         ("max_tokens", 0),
         ("max_tokens", 1.5),
@@ -107,22 +111,30 @@ def test_setup_defaults_survive_round_trip(options):
         ("stop_sequences", [1]),
         ("strict_tools", None),
         ("strict_tools", "yes"),
-        ("additional_kwargs", None),
-        ("additional_kwargs", "foo"),
-        ("additional_kwargs", {1: "foo"}),
         ("json_prefill", True),
     ],
 )
-def test_invalid_setup_and_overrides_fail_before_the_request(key, value):
+def test_rejects_invalid_setup_options(key, value):
     with pytest.raises(ValueError, match=key):
         AnthropicChatModelSetup("server", **{key: value})
 
-    connection = AnthropicChatModelConnection("test-key")
-    connection._client = MagicMock()
-    args = {"model": "claude-sonnet-4-6", "max_tokens": 128, key: value}
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("model", None),
+        ("effort", "maximum"),
+        ("stop_sequences", "END"),
+        ("output_config", "invalid"),
+    ],
+)
+def test_rejects_invalid_call_options_before_connection(key, value):
+    setup = AnthropicChatModelSetup("server")
+    connection = MagicMock(spec=AnthropicChatModelConnection)
+    setup._resolved_connection = connection
     with pytest.raises(ValueError, match=key):
-        connection.chat([ChatMessage.user("hi")], **args)
-    connection.client.messages.create.assert_not_called()
+        setup.chat([], tools=[], **{key: value})
+    connection.chat.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -132,7 +144,10 @@ def test_invalid_setup_and_overrides_fail_before_the_request(key, value):
         ("model", {"extra_body": {"model": "claude-opus-4-7"}}),
         ("max_tokens", {"extra_body": {"max_tokens": 0}}),
         ("json_prefill", {"extra_body": {"json_prefill": True}}),
-        ("output_config", {"output_config": "invalid"}),
+        ("messages", {"extra_body": {"messages": []}}),
+        ("tools", {"extra_body": {"tools": []}}),
+        ("effort", {"extra_body": {"effort": "unknown"}}),
+        ("stop_sequences", {"extra_body": {"stop_sequences": [1]}}),
         ("output_config", {"extra_body": {"output_config": {0: "invalid"}}}),
     ],
 )
@@ -140,25 +155,18 @@ def test_rejects_invalid_request_options(key, options):
     connection = AnthropicChatModelConnection("test-key")
     connection._client = MagicMock()
     with pytest.raises(ValueError, match=key):
-        connection.chat([ChatMessage.user("hi")], **options)
+        connection.chat(
+            [ChatMessage.user("hi")], **{"model": "claude-sonnet-4-6", **options}
+        )
     connection.client.messages.create.assert_not_called()
 
 
 @pytest.mark.parametrize(
     "extra",
     [
-        {"effort": "unknown"},
-        {"effort": None},
-        {"stop_sequences": [1]},
-        {"stop_sequences": None},
-        {"output_config": "invalid"},
+        {"max_tokens": -1},
         {"output_config": {1: "invalid"}},
-        {"model": "test"},
-        {"max_tokens": 10},
-        {"messages": []},
         {"system": "override"},
-        {"tools": []},
-        {"strict_tools": True},
         {"json_prefill": False},
     ],
 )
@@ -166,10 +174,47 @@ def test_rejects_invalid_additional_kwargs(extra):
     key = next(iter(extra))
     with pytest.raises(ValueError, match=key):
         AnthropicChatModelSetup("server", additional_kwargs=extra)
-    with pytest.raises(ValueError, match=key):
-        AnthropicChatModelConnection("test-key").chat(
-            [ChatMessage.user("hi")], additional_kwargs=extra
-        )
+
+
+def test_flat_overrides_apply_to_one_request():
+    setup = AnthropicChatModelSetup(
+        "server",
+        model=" ",
+        max_tokens=0,
+        effort="invalid",
+        stop_sequences=[1],
+        additional_kwargs={
+            "model": "claude-opus-4-7",
+            "max_tokens": "32",
+            "strict_tools": True,
+            "effort": "low",
+            "stop_sequences": None,
+            "thinking": {"type": "enabled", "budget_tokens": 16},
+        },
+    )
+    connection = MagicMock(spec=AnthropicChatModelConnection)
+    setup._resolved_connection = connection
+    messages = [ChatMessage.user("hi")]
+    initial = setup.model_kwargs
+    assert initial == {
+        "model": "claude-opus-4-7",
+        "max_tokens": 32,
+        "strict_tools": True,
+        "effort": "low",
+        "thinking": {"type": "enabled", "budget_tokens": 16},
+    }
+    setup.chat(
+        messages, tools=[], max_tokens="64", effort=None, thinking={"type": "disabled"}
+    )
+    expected = {
+        **initial,
+        "max_tokens": 64,
+        "effort": None,
+        "thinking": {"type": "disabled"},
+    }
+    connection.chat.assert_called_with(messages, tools=[], **expected)
+    setup.chat(messages, tools=[])
+    connection.chat.assert_called_with(messages, tools=[], **initial)
 
 
 @pytest.mark.parametrize(
@@ -184,24 +229,6 @@ def test_rejects_invalid_additional_kwargs(extra):
 def test_setup_rejects_unknown_options(key, value):
     with pytest.raises(ValueError, match=key):
         AnthropicChatModelSetup("server", **{key: value})
-
-
-def test_setup_copies_nested_arguments_and_stop_sequences():
-    stops = ["end"]
-    extras = {"output_config": {"effort": "low"}, "thinking": {"type": "adaptive"}}
-    setup = AnthropicChatModelSetup(
-        "server", additional_kwargs=extras, stop_sequences=stops
-    )
-    stops.clear()
-    extras["output_config"].clear()
-    params = setup.model_kwargs
-    params["stop_sequences"].append("changed")
-    params["additional_kwargs"]["thinking"].clear()
-    assert setup.model_kwargs["stop_sequences"] == ["end"]
-    assert setup.model_kwargs["additional_kwargs"] == {
-        "output_config": {"effort": "low"},
-        "thinking": {"type": "adaptive"},
-    }
 
 
 @pytest.fixture
@@ -265,14 +292,15 @@ chat_model_setups:
     model: claude-opus-4-6
     max_tokens: "256"
     strict_tools: true
-    effort: high
-    stop_sequences: [END]
+    effort: invalid
+    stop_sequences: [123]
     additional_kwargs:
       thinking:
         type: adaptive
       cache_control:
         type: ephemeral
-      stop_sequences: [legacy]
+      effort: high
+      stop_sequences: [END]
       output_config:
         effort: low
 """
@@ -281,9 +309,10 @@ chat_model_setups:
     server = resources[ResourceType.CHAT_MODEL_CONNECTION]["server"]
     chat = resources[ResourceType.CHAT_MODEL]["chat"]
     context = MagicMock(spec=ResourceContext)
-    connection = server.clazz(resource_context=context, **server.arguments)
+    config = AgentConfiguration()
+    connection = PythonResourceProvider.get("server", server).provide(context, config)
     context.get_resource.return_value = connection
-    setup = chat.clazz(resource_context=context, **chat.arguments)
+    setup = PythonResourceProvider.get("chat", chat).provide(context, config)
 
     messages = [ChatMessage.user("hi")]
     tools = [FunctionTool(func=PythonFunction.from_callable(_add))]
@@ -341,7 +370,7 @@ def test_passthrough_and_generated_format_share_output_config(endpoint):
             [ChatMessage.user("hi")],
             model="claude-sonnet-4-6",
             max_tokens=32,
-            additional_kwargs=extras,
+            **extras,
             output_schema=OutputSchema(output_schema=_Answer),
         )
     finally:
@@ -404,7 +433,7 @@ def test_default_headers_and_legacy_body_parameters(endpoint):
         connection.chat(
             messages,
             **options,
-            additional_kwargs=extras,
+            **extras,
             extra_headers={"X-Gateway-Tenant": "tenant-b"},
         )
         connection.chat(messages, **options)

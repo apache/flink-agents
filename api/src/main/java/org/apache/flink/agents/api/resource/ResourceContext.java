@@ -18,6 +18,10 @@
 
 package org.apache.flink.agents.api.resource;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
+import org.apache.flink.agents.api.annotation.Internal;
+import org.apache.flink.agents.api.annotation.Stable;
 import org.apache.flink.agents.api.skills.SkillSourceSpec;
 import org.apache.flink.agents.api.tools.Tool;
 
@@ -29,17 +33,24 @@ import java.util.List;
  *
  * <p>Mirrors the Python {@code flink_agents.api.resource_context.ResourceContext}.
  */
+@Stable(since = ApiVersions.V1_0_0)
 public interface ResourceContext {
 
-    /** Get another resource declared in the same Agent. */
+    /**
+     * Gets a resource visible in the current scope, including inherited resources.
+     *
+     * @throws Exception if the resource cannot be found or initialized
+     */
     Resource getResource(String name, ResourceType type) throws Exception;
 
     /**
-     * Get an executable tool view of a subagent declared in this resource scope.
+     * Gets a tool view of a subagent in this scope. Across languages, the view may expose only
+     * metadata while the owning runtime executes the tool.
      *
      * @param subagentName the AGENT resource name, without the callable prefix
      * @throws UnsupportedOperationException if this context does not support subagent tools
      */
+    @Experimental(since = ApiVersions.V1_0_0)
     Tool getSubagentTool(String subagentName) throws Exception;
 
     /**
@@ -66,6 +77,7 @@ public interface ResourceContext {
      *
      * <p>Returns an empty list if no skills are configured or the sources are not loaded.
      */
+    @Internal
     default List<String> resolveSkillNamesForSources(List<SkillSourceSpec> sources)
             throws Exception {
         return Collections.emptyList();

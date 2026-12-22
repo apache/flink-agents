@@ -44,6 +44,10 @@ class JavaResourceAdapter(Protocol):
         """Format a Java prompt into flat message maps, resolving its role in Java."""
         ...
 
+    def getToolMetadata(self, tool: Any) -> dict[str, str]:
+        """Flatten the metadata of a Java tool instance the caller holds."""
+        ...
+
     def chatWithExplicitTools(
         self, model: Any, messages: list[Any], tools: list[Any], model_params: dict
     ) -> Any:

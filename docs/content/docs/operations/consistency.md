@@ -72,31 +72,31 @@ Set the backend to `kafka` and provide the broker address and a dedicated topic:
 {{< tabs "Kafka Action State Store" >}}
 {{< tab "Python" >}}
 ```python
-from flink_agents.api.core_options import AgentConfigOptions
+from flink_agents.api.core_options import ActionStateStoreOptions
 
 config = agents_env.get_config()
-config.set(AgentConfigOptions.ACTION_STATE_STORE_BACKEND, "kafka")
-config.set(AgentConfigOptions.KAFKA_BOOTSTRAP_SERVERS, "kafka:9092")
-config.set(AgentConfigOptions.KAFKA_ACTION_STATE_TOPIC, "orders-agent-action-state")
+config.set(ActionStateStoreOptions.BACKEND, "kafka")
+config.set(ActionStateStoreOptions.KAFKA_BOOTSTRAP_SERVERS, "kafka:9092")
+config.set(ActionStateStoreOptions.KAFKA_TOPIC, "orders-agent-action-state")
 ```
 {{< /tab >}}
 {{< tab "Java" >}}
 ```java
-import org.apache.flink.agents.api.configuration.AgentConfigOptions;
+import org.apache.flink.agents.api.configuration.ActionStateStoreOptions;
 import org.apache.flink.agents.api.configuration.Configuration;
 
 Configuration config = agentsEnv.getConfig();
-config.set(AgentConfigOptions.ACTION_STATE_STORE_BACKEND, "kafka");
-config.set(AgentConfigOptions.KAFKA_BOOTSTRAP_SERVERS, "kafka:9092");
-config.set(AgentConfigOptions.KAFKA_ACTION_STATE_TOPIC, "orders-agent-action-state");
+config.set(ActionStateStoreOptions.BACKEND, "kafka");
+config.set(ActionStateStoreOptions.KAFKA_BOOTSTRAP_SERVERS, "kafka:9092");
+config.set(ActionStateStoreOptions.KAFKA_TOPIC, "orders-agent-action-state");
 ```
 {{< /tab >}}
 {{< tab "YAML" >}}
 ```yaml
 agent:
-  actionStateStoreBackend: kafka
-  kafkaBootstrapServers: "kafka:9092"
-  kafkaActionStateTopic: orders-agent-action-state
+  action-state-store.backend: kafka
+  action-state-store.kafka.bootstrap-servers: "kafka:9092"
+  action-state-store.kafka.topic: orders-agent-action-state
 ```
 {{< /tab >}}
 {{< /tabs >}}
@@ -114,34 +114,34 @@ Set the backend to `fluss` and provide the server address and a dedicated table:
 {{< tabs "Fluss Action State Store" >}}
 {{< tab "Python" >}}
 ```python
-from flink_agents.api.core_options import AgentConfigOptions
+from flink_agents.api.core_options import ActionStateStoreOptions
 
 config = agents_env.get_config()
-config.set(AgentConfigOptions.ACTION_STATE_STORE_BACKEND, "fluss")
-config.set(AgentConfigOptions.FLUSS_BOOTSTRAP_SERVERS, "fluss:9123")
-config.set(AgentConfigOptions.FLUSS_ACTION_STATE_DATABASE, "flink_agents")
-config.set(AgentConfigOptions.FLUSS_ACTION_STATE_TABLE, "orders_agent_action_state")
+config.set(ActionStateStoreOptions.BACKEND, "fluss")
+config.set(ActionStateStoreOptions.FLUSS_BOOTSTRAP_SERVERS, "fluss:9123")
+config.set(ActionStateStoreOptions.FLUSS_DATABASE, "flink_agents")
+config.set(ActionStateStoreOptions.FLUSS_TABLE, "orders_agent_action_state")
 ```
 {{< /tab >}}
 {{< tab "Java" >}}
 ```java
-import org.apache.flink.agents.api.configuration.AgentConfigOptions;
+import org.apache.flink.agents.api.configuration.ActionStateStoreOptions;
 import org.apache.flink.agents.api.configuration.Configuration;
 
 Configuration config = agentsEnv.getConfig();
-config.set(AgentConfigOptions.ACTION_STATE_STORE_BACKEND, "fluss");
-config.set(AgentConfigOptions.FLUSS_BOOTSTRAP_SERVERS, "fluss:9123");
-config.set(AgentConfigOptions.FLUSS_ACTION_STATE_DATABASE, "flink_agents");
-config.set(AgentConfigOptions.FLUSS_ACTION_STATE_TABLE, "orders_agent_action_state");
+config.set(ActionStateStoreOptions.BACKEND, "fluss");
+config.set(ActionStateStoreOptions.FLUSS_BOOTSTRAP_SERVERS, "fluss:9123");
+config.set(ActionStateStoreOptions.FLUSS_DATABASE, "flink_agents");
+config.set(ActionStateStoreOptions.FLUSS_TABLE, "orders_agent_action_state");
 ```
 {{< /tab >}}
 {{< tab "YAML" >}}
 ```yaml
 agent:
-  actionStateStoreBackend: fluss
-  flussBootstrapServers: "fluss:9123"
-  flussActionStateDatabase: flink_agents
-  flussActionStateTable: orders_agent_action_state
+  action-state-store.backend: fluss
+  action-state-store.fluss.bootstrap-servers: "fluss:9123"
+  action-state-store.fluss.database: flink_agents
+  action-state-store.fluss.table: orders_agent_action_state
 ```
 {{< /tab >}}
 {{< /tabs >}}
@@ -255,7 +255,7 @@ based on the recovery history you need to retain:
 
 | Method | Cleanup behavior | When to use it | Recovery impact |
 | --- | --- | --- | --- |
-| No tombstones (default) | With `kafkaActionStateTombstoneEnabled=false`, completed work is removed from the in-memory cache, while its Kafka records remain. | Kafka storage growth is acceptable and you need to retain older recovery points. | Cache cleanup alone does not invalidate older recovery points. Kafka retention or manual deletion can still remove required data. |
+| No tombstones (default) | With `action-state-store.kafka.tombstone-enabled=false`, completed work is removed from the in-memory cache, while its Kafka records remain. | Kafka storage growth is acceptable and you need to retain older recovery points. | Cache cleanup alone does not invalidate older recovery points. Kafka retention or manual deletion can still remove required data. |
 | Per-key tombstones | The store automatically writes deletion markers for execution records covered by each completed checkpoint. Kafka can reclaim those records through background compaction. | The job only needs the latest completed checkpoint, or repeating affected Actions is acceptable. | The triggering checkpoint remains usable. Restoring an earlier checkpoint or savepoint may repeat completed Actions. |
 | Checkpoint-aligned cleanup | An administrator selects the oldest recovery point to retain. The tool records a cleanup boundary in a separate control topic, then deletes older Kafka data no longer needed by the selected recovery point. | You need to retain a selected checkpoint or savepoint while reclaiming space from older recovery data. | The selected point remains usable. With the control topic configured, recovery points requiring data below the boundary are rejected. |
 
@@ -265,7 +265,7 @@ finished.
 
 #### Cleanup steps
 
-For per-key tombstones, set `kafkaActionStateTombstoneEnabled=true` before starting
+For per-key tombstones, set `action-state-store.kafka.tombstone-enabled=true` before starting
 the job.
 
 ##### Checkpoint-aligned Kafka cleanup
@@ -283,7 +283,7 @@ first follow [Switching from per-key tombstones](#switching-from-per-key-tombsto
   and use `cleanup.policy=compact` without delete retention. Dedicate it to the
   same logical Agent operator and physical data topic; do not share it across
   operators.
-- Before enabling `kafkaActionStateCleanupControlTopic` on the job, the control
+- Before enabling `action-state-store.kafka.cleanup-control-topic` on the job, the control
   topic must exist and contain a committed cleanup boundary. Recovery fails if
   the topic or its committed history is missing.
 - The `plan` command accepts only versioned Kafka recovery markers. Legacy map
@@ -299,8 +299,8 @@ For the first cleanup of an existing job:
    that it matches the selected recovery point and Action State Store.
 3. Apply the plan with a separate cleanup control topic dedicated to that Action
    State Store.
-4. After `apply` succeeds, set `kafkaActionStateCleanupControlTopic` to that topic
-   and `kafkaActionStateTombstoneEnabled=false`, then restart from the
+4. After `apply` succeeds, set `action-state-store.kafka.cleanup-control-topic` to that topic
+   and `action-state-store.kafka.tombstone-enabled=false`, then restart from the
    **same selected recovery point**.
 
 {{< details title="Command examples" >}}
@@ -361,7 +361,7 @@ To switch a job from per-key tombstones to checkpoint-aligned cleanup:
 
 1. Stop the job cleanly and wait for pending tombstone writes to finish.
 2. Restore the newest recovery point that is still valid under the tombstone
-   policy. Set `kafkaActionStateTombstoneEnabled=false` and leave the cleanup
+   policy. Set `action-state-store.kafka.tombstone-enabled=false` and leave the cleanup
    control-topic option unset.
 3. Complete and retain a new checkpoint or savepoint, then stop the job again.
 4. Use that new recovery point for the first cleanup plan and apply operation.

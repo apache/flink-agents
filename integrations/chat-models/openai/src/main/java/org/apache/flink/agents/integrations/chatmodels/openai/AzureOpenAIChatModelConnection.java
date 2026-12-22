@@ -52,6 +52,12 @@ import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 
+import static org.apache.flink.agents.integrations.chatmodels.openai.AzureOpenAIConnectionConfiguration.API_KEY;
+import static org.apache.flink.agents.integrations.chatmodels.openai.AzureOpenAIConnectionConfiguration.API_VERSION;
+import static org.apache.flink.agents.integrations.chatmodels.openai.AzureOpenAIConnectionConfiguration.AZURE_ENDPOINT;
+import static org.apache.flink.agents.integrations.chatmodels.openai.AzureOpenAIConnectionConfiguration.AZURE_URL_PATH_MODE;
+import static org.apache.flink.agents.integrations.chatmodels.openai.AzureOpenAIConnectionConfiguration.MAX_RETRIES;
+
 /**
  * Chat model integration for Azure OpenAI Service. Built on the openai-java SDK using its built-in
  * Azure support ({@link AzureOpenAIServiceVersion}, {@link AzureApiKeyCredential}).
@@ -70,10 +76,10 @@ import java.util.regex.Pattern;
  * <p>Optional connection arguments:
  *
  * <ul>
- *   <li><b>timeout</b> (optional): API request timeout (default: 60 seconds); zero disables
- *       timeouts. See {@link ResourceDescriptor#getDurationArgument(String, Duration)} for inputs.
- *   <li><b>max_retries</b> (Number): retry attempts on failure; must be non-negative, otherwise
- *       ignored (SDK default applies)
+ *   <li><b>timeout</b>: request timeout up to 2147483647 ms (default 60 seconds). Unitless integers
+ *       are milliseconds. Zero disables timeouts.
+ *   <li><b>max_retries</b>: number of retries after the first attempt (default 3). Zero disables
+ *       retries.
  *   <li><b>azure_url_path_mode</b> (String): one of {@code "AUTO"}, {@code "LEGACY"}, or {@code
  *       "UNIFIED"} (default {@code "AUTO"}). Controls how the SDK constructs Azure OpenAI request
  *       URLs. In {@code AUTO} mode the SDK only treats the endpoint as Azure when its hostname
@@ -156,48 +162,21 @@ public class AzureOpenAIChatModelConnection extends BaseChatModelConnection {
             ResourceDescriptor descriptor, ResourceContext resourceContext) {
         super(descriptor, resourceContext);
 
-        String apiKey = descriptor.getArgument("api_key");
-        if (apiKey == null || apiKey.isBlank()) {
-            throw new IllegalArgumentException("api_key should not be null or empty.");
-        }
-
-        String apiVersion = descriptor.getArgument("api_version");
-        if (apiVersion == null || apiVersion.isBlank()) {
-            throw new IllegalArgumentException("api_version should not be null or empty.");
-        }
-        this.apiVersion = apiVersion;
-
-        String azureEndpoint = descriptor.getArgument("azure_endpoint");
-        if (azureEndpoint == null || azureEndpoint.isBlank()) {
-            throw new IllegalArgumentException("azure_endpoint should not be null or empty.");
-        }
-
-        OpenAIOkHttpClient.Builder clientBuilder =
+        AzureOpenAIConnectionConfiguration configuration =
+                new AzureOpenAIConnectionConfiguration(descriptor.getInitialArguments());
+        this.apiVersion = configuration.get(API_VERSION);
+        this.timeout = configuration.timeout();
+        this.maxRetries = configuration.get(MAX_RETRIES);
+        this.client =
                 OpenAIOkHttpClient.builder()
-                        .baseUrl(azureEndpoint)
-                        .credential(AzureApiKeyCredential.create(apiKey))
-                        .azureServiceVersion(AzureOpenAIServiceVersion.fromString(apiVersion));
-
-        this.timeout = OpenAIChatCompletionsUtils.parseTimeout(descriptor);
-        clientBuilder.timeout(OpenAIChatCompletionsUtils.toSdkTimeout(this.timeout));
-
-        this.maxRetries = OpenAIChatCompletionsUtils.parseMaxRetries(descriptor);
-        clientBuilder.maxRetries(this.maxRetries);
-
-        String azureUrlPathMode = descriptor.getArgument("azure_url_path_mode");
-        if (azureUrlPathMode != null && !azureUrlPathMode.isBlank()) {
-            try {
-                clientBuilder.azureUrlPathMode(
-                        AzureUrlPathMode.valueOf(azureUrlPathMode.trim().toUpperCase()));
-            } catch (IllegalArgumentException e) {
-                throw new IllegalArgumentException(
-                        "azure_url_path_mode must be one of AUTO, LEGACY, or UNIFIED; got: "
-                                + azureUrlPathMode,
-                        e);
-            }
-        }
-
-        this.client = clientBuilder.build();
+                        .baseUrl(configuration.get(AZURE_ENDPOINT))
+                        .credential(AzureApiKeyCredential.create(configuration.get(API_KEY)))
+                        .azureServiceVersion(AzureOpenAIServiceVersion.fromString(apiVersion))
+                        .azureUrlPathMode(
+                                AzureUrlPathMode.valueOf(configuration.get(AZURE_URL_PATH_MODE)))
+                        .timeout(OpenAIChatCompletionsUtils.toSdkTimeout(timeout))
+                        .maxRetries(maxRetries)
+                        .build();
     }
 
     // visible for testing

@@ -33,6 +33,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -45,6 +47,11 @@ class OpenAISetupRequestParametersTest {
             TestResourceContexts.fromGetResource((a, b) -> null);
 
     private static BaseChatModelSetup setup(boolean responses, Map<String, Object> arguments) {
+        return setup(responses, arguments, NOOP);
+    }
+
+    private static BaseChatModelSetup setup(
+            boolean responses, Map<String, Object> arguments, ResourceContext context) {
         ResourceDescriptor.Builder builder =
                 ResourceDescriptor.Builder.newBuilder(
                                 responses
@@ -54,13 +61,27 @@ class OpenAISetupRequestParametersTest {
                         .addInitialArgument("model", "gpt-6-luna");
         arguments.forEach(builder::addInitialArgument);
         return responses
-                ? new OpenAIResponsesModelSetup(builder.build(), NOOP)
-                : new OpenAICompletionsSetup(builder.build(), NOOP);
+                ? new OpenAIResponsesModelSetup(builder.build(), context)
+                : new OpenAICompletionsSetup(builder.build(), context);
     }
 
     private static JsonNode request(boolean responses, Map<String, Object> arguments)
             throws Exception {
-        BaseChatModelSetup setup = setup(responses, arguments);
+        return request(responses, arguments, Map.of());
+    }
+
+    private static JsonNode request(
+            boolean responses, Map<String, Object> arguments, Map<String, Object> overrides)
+            throws Exception {
+        return request(responses, arguments, overrides, false);
+    }
+
+    private static JsonNode request(
+            boolean responses,
+            Map<String, Object> arguments,
+            Map<String, Object> overrides,
+            boolean withTools)
+            throws Exception {
         try (FakeOpenAIErrorEndpoint endpoint = FakeOpenAIErrorEndpoint.rejectingWith400()) {
             ResourceDescriptor descriptor =
                     ResourceDescriptor.Builder.newBuilder(
@@ -75,13 +96,21 @@ class OpenAISetupRequestParametersTest {
                             ? new OpenAIResponsesModelConnection(descriptor, NOOP)
                             : new OpenAICompletionsConnection(descriptor, NOOP);
             try {
-                assertThatThrownBy(
-                                () ->
-                                        connection.chat(
-                                                List.of(new ChatMessage(MessageRole.USER, "hi")),
-                                                List.of(),
-                                                setup.getParameters()))
-                        .isInstanceOf(BadRequestException.class);
+                BaseChatModelSetup setup =
+                        setup(
+                                responses,
+                                arguments,
+                                TestResourceContexts.fromGetResource((name, type) -> connection));
+                setup.open();
+                setup.chat(
+                        List.of(new ChatMessage(MessageRole.USER, "hi")),
+                        withTools
+                                ? List.of(new OpenAICompletionsSetupTest.StubTool("echo"))
+                                : List.of(),
+                        overrides,
+                        null);
+                throw new AssertionError("Expected the test endpoint to reject the request");
+            } catch (BadRequestException expected) {
                 return ObjectMappers.jsonMapper()
                         .reader()
                         .with(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY)
@@ -99,8 +128,42 @@ class OpenAISetupRequestParametersTest {
         assertThat(body.has("temperature")).isFalse();
         assertThat(body.has("reasoning")).isFalse();
         assertThat(body.has("reasoning_effort")).isFalse();
+        assertStore(body, false);
+        assertThat(body.has("top_p")).isFalse();
+        assertThat(body.has("parallel_tool_calls")).isFalse();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void explicitNullOverridesReachTheSdk(boolean responses) throws Exception {
+        Map<String, Object> overrides = new HashMap<>();
+        overrides.put("temperature", null);
+        overrides.put("top_p", null);
+        overrides.put("parallel_tool_calls", null);
         if (responses) {
-            assertStore(body, false);
+            overrides.put("max_output_tokens", null);
+            overrides.put("reasoning", null);
+            overrides.put("instructions", null);
+        } else {
+            overrides.put("max_completion_tokens", null);
+            overrides.put("reasoning_effort", null);
+        }
+
+        // The default model normally gets reasoning_effort="none" when tools are present.
+        JsonNode body = request(responses, Map.of("temperature", 0.7), overrides, true);
+        for (String key : overrides.keySet()) {
+            assertThat(body.path(key).isNull()).as(key).isTrue();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void rejectsNullOverridesForModelAndDefaultedOptions(boolean responses) {
+        for (String key : List.of("model", "strict", "store")) {
+            assertThatThrownBy(
+                            () -> request(responses, Map.of(), Collections.singletonMap(key, null)))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining(key);
         }
     }
 
@@ -173,24 +236,272 @@ class OpenAISetupRequestParametersTest {
     void invalidExplicitOutputLimitIsRejected(int limit) {
         assertThatThrownBy(() -> setup(true, Map.of("max_output_tokens", limit)))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("max_output_tokens must be greater than 0");
-    }
-
-    @Test
-    void legacyMaxTokensNameIsNotSent() throws Exception {
-        JsonNode body = request(true, Map.of("max_tokens", 2048));
-        assertThat(body.has("max_tokens")).isFalse();
-        assertThat(body.has("max_output_tokens")).isFalse();
+                .hasMessageContaining("max_output_tokens");
     }
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
-    void explicitStoreReachesRequest(boolean store) throws Exception {
-        assertStore(request(true, Map.of("store", store)), store);
-        assertStore(request(true, Map.of("additional_kwargs", Map.of("store", store))), store);
-        assertStore(
-                request(true, Map.of("store", !store, "additional_kwargs", Map.of("store", store))),
-                store);
+    void rejectsUnknownSetupParameters(boolean responses) {
+        assertThatThrownBy(() -> setup(responses, Map.of("max_tokens", 2048)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("max_tokens");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void setupExtrasSelectDefaultModelBeforeCallOverrides(boolean responses) throws Exception {
+        Map<String, Object> extras = new HashMap<>();
+        extras.put("model", null);
+        extras.put("metadata", Map.of("tag", "setup"));
+        Map<String, Object> arguments = Map.of("model", "other", "additional_kwargs", extras);
+        JsonNode body = request(responses, arguments, Map.of("temperature", "0.7"), true);
+        assertThat(body.path("model").textValue()).isEqualTo("gpt-6-luna");
+        assertTemperature(body, 0.7);
+        assertThat(body.path("metadata").path("tag").textValue()).isEqualTo("setup");
+        assertThat(body.has("additional_kwargs")).isFalse();
+        if (!responses) {
+            assertThat(body.path("reasoning_effort").textValue()).isEqualTo("none");
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void explicitStoreReachesRequest(boolean responses) throws Exception {
+        for (boolean store : List.of(true, false)) {
+            assertStore(request(responses, Map.of("store", store)), store);
+            Map<String, Object> setup =
+                    Map.of("store", !store, "additional_kwargs", Map.of("store", store));
+            assertStore(request(responses, setup), store);
+            assertStore(request(responses, setup, Map.of("store", !store)), !store);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void samplingAndToolOptionsReachTheRequest(boolean responses) throws Exception {
+        Map<String, Object> setup =
+                Map.of(
+                        "top_p",
+                        0.5,
+                        "parallel_tool_calls",
+                        true,
+                        "additional_kwargs",
+                        Map.of("top_p", "0", "parallel_tool_calls", "false"));
+        JsonNode body = request(responses, setup, Map.of(), true);
+        assertThat(body.path("top_p").isNumber()).isTrue();
+        assertThat(body.path("top_p").doubleValue()).isZero();
+        assertThat(body.path("parallel_tool_calls").isBoolean()).isTrue();
+        assertThat(body.path("parallel_tool_calls").booleanValue()).isFalse();
+        Map<String, Object> overrides = Map.of("top_p", 1, "parallel_tool_calls", true);
+        JsonNode overridden = request(responses, setup, overrides, true);
+        assertThat(overridden.path("top_p").doubleValue()).isEqualTo(1.0);
+        assertThat(overridden.path("parallel_tool_calls").booleanValue()).isTrue();
+        assertThat(request(responses, setup, overrides).has("parallel_tool_calls")).isFalse();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void rejectsInvalidSamplingAndToolOptions(boolean responses) {
+        for (Object value : List.of(-0.1, 1.1, Double.NaN, true)) {
+            assertThatThrownBy(() -> setup(responses, Map.of("top_p", value)))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("top_p");
+            assertThatThrownBy(() -> request(responses, Map.of(), Map.of("top_p", value)))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("top_p");
+        }
+        for (String name : List.of("parallel_tool_calls", "store")) {
+            assertThatThrownBy(
+                            () ->
+                                    setup(
+                                            responses,
+                                            Map.of("additional_kwargs", Map.of(name, "maybe"))))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining(name);
+            assertThatThrownBy(() -> request(responses, Map.of(), Map.of(name, "maybe")))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining(name);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void validatesNamedOptionsInSetupAndOverrides(boolean responses) {
+        String limit = responses ? "max_output_tokens" : "max_completion_tokens";
+        for (Object invalid : List.of(1.5, 4294967297L, -1, true)) {
+            assertThatThrownBy(() -> setup(responses, Map.of(limit, invalid)))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining(limit);
+            assertThatThrownBy(
+                            () ->
+                                    setup(
+                                            responses,
+                                            Map.of("additional_kwargs", Map.of(limit, invalid))))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining(limit);
+            assertThatThrownBy(() -> request(responses, Map.of(), Map.of(limit, invalid)))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining(limit);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void validatesConnectionOptionsBeforeCreatingTheClient(boolean responses) {
+        for (Map.Entry<String, Object> invalid :
+                Map.<String, Object>of(
+                                "model",
+                                "wrong-owner",
+                                "api_base_url",
+                                " ",
+                                "default_headers",
+                                Map.of("X-Test", 2),
+                                "max_retries",
+                                1.5)
+                        .entrySet()) {
+            ResourceDescriptor descriptor =
+                    ResourceDescriptor.Builder.newBuilder(
+                                    responses
+                                            ? OpenAIResponsesModelConnection.class.getName()
+                                            : OpenAICompletionsConnection.class.getName())
+                            .addInitialArgument("api_key", "test-key")
+                            .addInitialArgument(invalid.getKey(), invalid.getValue())
+                            .build();
+            assertThatThrownBy(
+                            () -> {
+                                if (responses) {
+                                    new OpenAIResponsesModelConnection(descriptor, NOOP);
+                                } else {
+                                    new OpenAICompletionsConnection(descriptor, NOOP);
+                                }
+                            })
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining(invalid.getKey());
+        }
+    }
+
+    @Test
+    void completionsOverridesReachTheSdkOnce() throws Exception {
+        Map<String, Object> extras =
+                Map.of("model", "other", "max_completion_tokens", "42", "seed", 7);
+        Map<String, Object> arguments =
+                Map.of("max_completion_tokens", 1, "additional_kwargs", extras);
+        JsonNode body = request(false, arguments);
+        assertThat(body.path("model").textValue()).isEqualTo("other");
+        assertThat(body.path("max_completion_tokens").intValue()).isEqualTo(42);
+        assertThat(body.path("seed").intValue()).isEqualTo(7);
+        JsonNode overridden = request(false, arguments, Map.of("max_completion_tokens", 7));
+        assertThat(overridden.path("max_completion_tokens").intValue()).isEqualTo(7);
+    }
+
+    @Test
+    void logProbabilitiesAreOnlyAvailableAsProviderExtras() throws Exception {
+        for (String name : List.of("logprobs", "top_logprobs")) {
+            assertThatThrownBy(() -> setup(false, Map.of(name, 1)))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining(name);
+        }
+        JsonNode body =
+                request(
+                        false,
+                        Map.of("additional_kwargs", Map.of("logprobs", true, "top_logprobs", 3)));
+        assertThat(body.path("logprobs").booleanValue()).isTrue();
+        assertThat(body.path("top_logprobs").intValue()).isEqualTo(3);
+
+        JsonNode perCall =
+                request(
+                        false,
+                        Map.of("additional_kwargs", Map.of("seed", 7, "top_logprobs", 1)),
+                        Map.of("logprobs", true, "top_logprobs", 3));
+        assertThat(perCall.path("logprobs").booleanValue()).isTrue();
+        assertThat(perCall.path("top_logprobs").intValue()).isEqualTo(3);
+        assertThat(perCall.path("seed").intValue()).isEqualTo(7);
+    }
+
+    @Test
+    void completionsUseOnlyReasoningEffort() throws Exception {
+        assertThatThrownBy(() -> setup(false, Map.of("reasoning", Map.of("effort", "high"))))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("reasoning");
+        JsonNode body = request(false, Map.of("reasoning_effort", "high"));
+        assertThat(body.path("reasoning_effort").textValue()).isEqualTo("high");
+        assertThat(body.has("reasoning")).isFalse();
+    }
+
+    @Test
+    void responsesSendAndReplaceTheEntireReasoningObject() throws Exception {
+        Map<String, Object> options =
+                Map.of("reasoning", Map.of("effort", "xhigh", "summary", "auto"));
+        JsonNode body = request(true, options);
+        assertThat(body.has("reasoning_effort")).isFalse();
+        assertThat(body.path("reasoning").path("effort").textValue()).isEqualTo("xhigh");
+        assertThat(body.path("reasoning").path("summary").textValue()).isEqualTo("auto");
+
+        JsonNode overridden =
+                request(true, options, Map.of("reasoning", Map.of("effort", "max")))
+                        .path("reasoning");
+        assertThat(overridden.path("effort").textValue()).isEqualTo("max");
+        assertThat(overridden.has("summary")).isFalse();
+    }
+
+    @Test
+    void responsesValidateReasoningInSetupExtrasAndCalls() {
+        for (Object invalid :
+                List.of(
+                        "high",
+                        Map.of("summary", "invalid"),
+                        Map.of("effort", 1),
+                        Map.of(1, "high"))) {
+            Map<String, Object> options = Map.of("reasoning", invalid);
+            assertThatThrownBy(() -> setup(true, options))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("reasoning");
+            assertThatThrownBy(() -> setup(true, Map.of("additional_kwargs", options)))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("reasoning");
+            assertThatThrownBy(() -> request(true, Map.of(), options))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("reasoning");
+            // Validation errors must identify the option without echoing caller values.
+            assertThatThrownBy(() -> setup(true, options))
+                    .hasMessageNotContaining("invalid")
+                    .hasMessageNotContaining("summary=")
+                    .hasMessageNotContaining("effort=");
+        }
+    }
+
+    @Test
+    void responsesOverridesReachTheSdkOnce() throws Exception {
+        JsonNode body =
+                request(
+                        true,
+                        Map.of(
+                                "instructions",
+                                "first",
+                                "reasoning",
+                                Map.of("summary", "detailed"),
+                                "additional_kwargs",
+                                Map.of(
+                                        "instructions",
+                                        "second",
+                                        "store",
+                                        "true",
+                                        "reasoning",
+                                        Map.of("effort", "low"))));
+        assertThat(body.path("instructions").textValue()).isEqualTo("second");
+        assertThat(body.path("reasoning").path("effort").textValue()).isEqualTo("low");
+        assertThat(body.path("reasoning").has("summary")).isFalse();
+        assertStore(body, true);
+
+        Map<String, Object> extras =
+                Map.of("metadata", Map.of("tag", "setup"), "truncation", "auto");
+        JsonNode perCall =
+                request(
+                        true,
+                        Map.of("additional_kwargs", extras),
+                        Map.of("metadata", Map.of("tag", "call")));
+        assertThat(perCall.path("metadata").path("tag").textValue()).isEqualTo("call");
+        assertThat(perCall.path("truncation").textValue()).isEqualTo("auto");
     }
 
     private static void assertStore(JsonNode body, boolean expected) {

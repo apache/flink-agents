@@ -83,9 +83,12 @@ class OpenAIResourceDurationCrossLanguageTest {
                                             : ResourceType.CHAT_MODEL_CONNECTION)
                             .get("connection");
             if (testCase.get("expected_millis").isNull()) {
+                // Conversion failures are reported value-free and are not chained, so the
+                // IllegalArgumentException is thrown directly rather than wrapped as a cause.
                 assertThatThrownBy(() -> provider.provide(null))
                         .as(name)
-                        .hasRootCauseInstanceOf(IllegalArgumentException.class)
+                        .isInstanceOf(IllegalArgumentException.class)
+                        .hasNoCause()
                         .hasStackTraceContaining("timeout");
                 continue;
             }

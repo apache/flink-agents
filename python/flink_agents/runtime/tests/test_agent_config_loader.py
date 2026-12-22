@@ -23,11 +23,13 @@ from pathlib import Path
 import pytest
 import yaml
 
+from flink_agents.api.configuration import ConfigOption
 from flink_agents.api.core_options import (
-    AgentConfigOptions,
+    ActionStateStoreOptions,
     AgentExecutionOptions,
     LoggerType,
     ReActLoopBudgetOptions,
+    TraceLogOptions,
 )
 from flink_agents.api.memory.short_term_memory import ShortTermMemoryOptions
 from flink_agents.api.trace_log import TraceLogLevel, TraceLogTarget
@@ -220,10 +222,8 @@ def test_legacy_file_values_are_strings_and_convert_on_read(tmp_path, flink_1):
         "trace-log.base-dir": "/tmp/agent-traces",
         "trace-log.pretty-print": "true",
     }
-    assert conf.get(AgentConfigOptions.TRACE_LOG_OUTPUT_BASE_DIR) == (
-        "/tmp/agent-traces"
-    )
-    assert conf.get(AgentConfigOptions.TRACE_LOG_OUTPUT_PRETTY_PRINT) is True
+    assert conf.get(TraceLogOptions.BASE_DIR) == ("/tmp/agent-traces")
+    assert conf.get(TraceLogOptions.PRETTY_PRINT) is True
 
 
 def test_legacy_false_string_is_not_truthy(tmp_path, flink_1):
@@ -231,7 +231,7 @@ def test_legacy_false_string_is_not_truthy(tmp_path, flink_1):
 
     conf = load_agent_configuration(str(tmp_path))
 
-    assert conf.get(AgentConfigOptions.TRACE_LOG_OUTPUT_PRETTY_PRINT) is False
+    assert conf.get(TraceLogOptions.PRETTY_PRINT) is False
 
 
 def test_config_yaml_accepts_nested_and_flattened_keys(tmp_path, flink_2):
@@ -267,9 +267,9 @@ def test_config_yaml_uses_file_order(
 
     conf = load_agent_configuration(str(tmp_path))
 
-    assert conf.get(AgentConfigOptions.TRACE_LOG_OUTPUT_PRETTY_PRINT) is flat_first
+    assert conf.get(TraceLogOptions.PRETTY_PRINT) is flat_first
     assert conf.get_str("job-identifier") == "demo"
-    assert conf.get_int("model.max-retries") == 3
+    assert conf.get(AgentExecutionOptions.MODEL_MAX_RETRIES) == 3
 
 
 @pytest.mark.parametrize("flink_version", [FLINK_1_20, FLINK_2_3])
@@ -286,7 +286,7 @@ def test_config_yaml_uses_file_order_within_agent_section(
 
     conf = load_agent_configuration(str(tmp_path))
 
-    assert conf.get(AgentConfigOptions.TRACE_LOG_OUTPUT_PRETTY_PRINT) is flat_first
+    assert conf.get(TraceLogOptions.PRETTY_PRINT) is flat_first
 
 
 def test_config_yaml_nested_mapping_is_flattened(tmp_path, flink_2):
@@ -334,7 +334,9 @@ def _parse_legacy_conf(tmp_path: Path, *lines: str) -> dict[str, str]:
 
 
 def test_duplicate_key_overrides_earlier_value(tmp_path):
-    assert _parse_legacy_conf(tmp_path, "key: first", "key: second") == {"key": "second"}
+    assert _parse_legacy_conf(tmp_path, "key: first", "key: second") == {
+        "key": "second"
+    }
 
 
 def test_value_containing_colon_space_is_kept_whole(tmp_path):
@@ -353,7 +355,9 @@ def test_comments_are_dropped(tmp_path):
 
 
 def test_lines_without_key_value_pair_are_skipped(tmp_path, caplog):
-    conf = _parse_legacy_conf(tmp_path, "key:value", "nested:", "key-only", "valid: yes")
+    conf = _parse_legacy_conf(
+        tmp_path, "key:value", "nested:", "key-only", "valid: yes"
+    )
 
     assert conf == {"valid": "yes"}
     assert "missing space after ':'" in caplog.text
@@ -419,12 +423,12 @@ def test_load_configuration_from_file() -> None:
 
         # Test that nested configuration is properly flattened
         assert config.get_str("database.host") == "localhost"
-        assert config.get_int("database.port") == 5432
+        assert config.get(ConfigOption("database.port", int)) == 5432
         assert config.get_str("database.credentials.username") == "admin"
         assert config.get_str("database.credentials.password") == "secret"
         assert config.get_str("api.endpoint") == "/api/v1"
-        assert config.get_float("api.timeout") == 30.0
-        assert config.get_bool("debug") is True
+        assert config.get(ConfigOption("api.timeout", float)) == 30.0
+        assert config.get(ConfigOption("debug", bool)) is True
     finally:
         config_file = Path(config_file)
         config_file.unlink()
@@ -480,7 +484,7 @@ def test_agent_keys_follow_file_order(tmp_path: Path, flat_first: bool) -> None:
     config = _load_yaml_config(config_file)
 
     assert config.get_str("job-identifier") == ("nested" if flat_first else "flat")
-    assert config.get_bool("debug") is True
+    assert config.get(ConfigOption("debug", bool)) is True
 
 
 def test_load_empty_configuration_file(tmp_path: Path) -> None:
@@ -541,13 +545,13 @@ def test_trace_log_output_type_from_yaml(
         encoding="utf-8",
     )
     config = _load_yaml_config(config_file)
-    assert config.get(AgentConfigOptions.TRACE_LOG_OUTPUT_TYPE) is expected
+    assert config.get(TraceLogOptions.OUTPUT_TYPE) is expected
 
-    config.set(AgentConfigOptions.TRACE_LOG_OUTPUT_TYPE, expected)
+    config.set(TraceLogOptions.OUTPUT_TYPE, expected)
     serialized = config.model_dump_json()
     assert json.loads(serialized)["conf_data"]["trace-log.output-type"] == value.lower()
     restored = AgentConfiguration.model_validate_json(serialized)
-    assert restored.get(AgentConfigOptions.TRACE_LOG_OUTPUT_TYPE) is expected
+    assert restored.get(TraceLogOptions.OUTPUT_TYPE) is expected
 
 
 @pytest.mark.parametrize(
@@ -583,15 +587,15 @@ def test_trace_log_targets_survive_yaml_and_plan_json(
         encoding="utf-8",
     )
     config = _load_yaml_config(config_file)
-    assert config.get(AgentConfigOptions.TRACE_LOG_TARGETS) == expected
+    assert config.get(TraceLogOptions.TARGETS) == expected
 
     typed_config = AgentConfiguration()
-    typed_config.set(AgentConfigOptions.TRACE_LOG_TARGETS, expected)
+    typed_config.set(TraceLogOptions.TARGETS, expected)
     assert config.get_conf_data() == typed_config.get_conf_data()
     plan = AgentPlan(actions={}, config=config)
     serialized = plan.model_dump_json(serialize_as_any=True)
     restored = AgentPlan.model_validate_json(serialized)
-    assert restored.config.get(AgentConfigOptions.TRACE_LOG_TARGETS) == expected
+    assert restored.config.get(TraceLogOptions.TARGETS) == expected
     assert json.loads(serialized)["config"]["conf_data"] == config.get_conf_data()
 
 
@@ -615,7 +619,9 @@ def test_duration_yaml_integer_and_string_values(tmp_path, flink_2, value):
     restored = AgentPlan.model_validate_json(
         AgentPlan(actions={}, config=config).model_dump_json()
     )
-    assert restored.config.get(AgentExecutionOptions.MODEL_RETRY_WAIT_INTERVAL) == expected
+    assert (
+        restored.config.get(AgentExecutionOptions.MODEL_RETRY_WAIT_INTERVAL) == expected
+    )
 
 
 @pytest.mark.parametrize("value", ["1000.0", "true", "false"])
@@ -640,3 +646,26 @@ def test_nested_budget_defaults_loaded_from_yaml(tmp_path):
     assert conf.get(ReActLoopBudgetOptions.LOOP_MAX_TIME) == timedelta(seconds=60)
     assert conf.get(ReActLoopBudgetOptions.LOOP_MAX_TOKENS) == 100
     assert conf.get(ReActLoopBudgetOptions.LOOP_BUDGET_MODE) == BudgetMode.HARD
+
+
+@pytest.mark.parametrize("buckets", [0, 1])
+def test_nested_action_state_options(
+    tmp_path: Path, flink_2: None, buckets: int
+) -> None:
+    _write_config_yaml(
+        tmp_path,
+        "agent:",
+        "  action-state-store:",
+        "    backend: fluss",
+        "    fluss:",
+        "      table: orders",
+        f"      num-buckets: {buckets}",
+    )
+    config = load_agent_configuration(str(tmp_path))
+    assert config.get(ActionStateStoreOptions.BACKEND) == "fluss"
+    assert config.get(ActionStateStoreOptions.FLUSS_TABLE) == "orders"
+    if buckets == 1:
+        assert config.get(ActionStateStoreOptions.FLUSS_NUM_BUCKETS) == 1
+        return
+    with pytest.raises(ValueError, match="action-state-store.fluss.num-buckets"):
+        config.get(ActionStateStoreOptions.FLUSS_NUM_BUCKETS)

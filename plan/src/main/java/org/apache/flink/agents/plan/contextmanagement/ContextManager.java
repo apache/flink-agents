@@ -58,7 +58,7 @@ public final class ContextManager {
                             + " and "
                             + Integer.MAX_VALUE
                             + ", got '"
-                            + config.getStr(key, null)
+                            + config.getString(key, null)
                             + "'",
                     e);
         } catch (IllegalArgumentException e) {

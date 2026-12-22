@@ -321,6 +321,25 @@ public class JavaResourceAdapter {
                 .collect(Collectors.toList());
     }
 
+    /**
+     * Flatten the metadata of a Java tool instance the caller already holds.
+     *
+     * <p>Backs {@code JavaMCPServer} in Python, which wraps the tool instances the Java server
+     * advertises. The fields cross as strings, because a call originating on a non-main interpreter
+     * thread must not hand back Java objects.
+     *
+     * @param tool the Java tool the caller holds
+     * @return the tool name, description, and input schema
+     */
+    public Map<String, String> getToolMetadata(Tool tool) {
+        ToolMetadata metadata = tool.getMetadata();
+        Map<String, String> result = new HashMap<>();
+        result.put("name", metadata.getName());
+        result.put("description", metadata.getDescription());
+        result.put("inputSchema", metadata.getInputSchema());
+        return result;
+    }
+
     /** Encode a tool response so pemja only receives strings, booleans, lists, and maps. */
     private Map<String, Object> toolResponseToMap(ToolResponse response) {
         Map<String, Object> result = new HashMap<>();

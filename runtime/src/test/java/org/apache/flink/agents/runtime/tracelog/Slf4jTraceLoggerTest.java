@@ -28,10 +28,10 @@ import org.apache.flink.agents.api.chat.messages.ChatMessage;
 import org.apache.flink.agents.api.chat.messages.ImageBlock;
 import org.apache.flink.agents.api.chat.messages.TextBlock;
 import org.apache.flink.agents.api.chat.messages.UrlSource;
-import org.apache.flink.agents.api.configuration.AgentConfigOptions;
 import org.apache.flink.agents.api.event.ChatRequestEvent;
 import org.apache.flink.agents.api.logger.LoggerType;
 import org.apache.flink.agents.api.logger.TraceLogLevel;
+import org.apache.flink.agents.api.logger.TraceLogOptions;
 import org.apache.flink.agents.api.logger.TraceLoggerConfig;
 import org.apache.flink.agents.api.logger.TraceLoggerOpenParams;
 import org.apache.flink.agents.api.trace.TraceContext;
@@ -162,7 +162,7 @@ class Slf4jTraceLoggerTest {
                         .loggerType(LoggerType.SLF4J)
                         .property(
                                 TraceLoggerConfig.AGENT_CONFIG_PROPERTY_KEY,
-                                Map.of(AgentConfigOptions.TRACE_LOG_MAX_STRING_LENGTH.getKey(), 5))
+                                Map.of(TraceLogOptions.MAX_STRING_LENGTH.getKey(), 5))
                         .build();
         logger = new Slf4jTraceLogger(config);
         logger.open(openParams);
@@ -238,7 +238,7 @@ class Slf4jTraceLoggerTest {
     @Test
     void testStandardLevelTruncatesOnlyEventAttributes() throws Exception {
         Map<String, Object> agentConfig = new HashMap<>();
-        agentConfig.put(AgentConfigOptions.TRACE_LOG_MAX_STRING_LENGTH.getKey(), 10);
+        agentConfig.put(TraceLogOptions.MAX_STRING_LENGTH.getKey(), 10);
         TraceLoggerConfig config =
                 TraceLoggerConfig.builder()
                         .loggerType(LoggerType.SLF4J)
@@ -266,7 +266,7 @@ class Slf4jTraceLoggerTest {
     @Test
     void testExecutionTruncationPreservesRelationshipsAndProblemCategory() throws Exception {
         Map<String, Object> agentConfig = new HashMap<>();
-        agentConfig.put(AgentConfigOptions.TRACE_LOG_MAX_STRING_LENGTH.getKey(), 5);
+        agentConfig.put(TraceLogOptions.MAX_STRING_LENGTH.getKey(), 5);
         TraceLoggerConfig config =
                 TraceLoggerConfig.builder()
                         .loggerType(LoggerType.SLF4J)
@@ -316,7 +316,7 @@ class Slf4jTraceLoggerTest {
     @Test
     void testEnablePrettyPrint() throws Exception {
         Map<String, Object> agentConfig = new HashMap<>();
-        agentConfig.put(AgentConfigOptions.TRACE_LOG_OUTPUT_PRETTY_PRINT.getKey(), true);
+        agentConfig.put(TraceLogOptions.PRETTY_PRINT.getKey(), true);
         TraceLoggerConfig config =
                 TraceLoggerConfig.builder()
                         .loggerType(LoggerType.SLF4J)
@@ -342,7 +342,7 @@ class Slf4jTraceLoggerTest {
     void testPrettyPrintAcceptsStringValue(String prettyPrint) throws Exception {
         // Legacy flink-conf.yaml values reach the logger as strings.
         Map<String, Object> agentConfig = new HashMap<>();
-        agentConfig.put(AgentConfigOptions.TRACE_LOG_OUTPUT_PRETTY_PRINT.getKey(), prettyPrint);
+        agentConfig.put(TraceLogOptions.PRETTY_PRINT.getKey(), prettyPrint);
         TraceLoggerConfig config =
                 TraceLoggerConfig.builder()
                         .loggerType(LoggerType.SLF4J)

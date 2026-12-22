@@ -34,6 +34,7 @@ import java.lang.annotation.Target;
  * org.apache.flink.agents.api.skills.Skills} (different package). When importing both, one of them
  * must be referenced by its fully-qualified name.
  */
+@Stable(since = ApiVersions.V1_0_0)
 @Target(ElementType.METHOD)
 @Retention(RetentionPolicy.RUNTIME)
 public @interface Skills {}

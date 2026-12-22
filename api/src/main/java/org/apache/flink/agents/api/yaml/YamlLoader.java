@@ -22,6 +22,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import org.apache.flink.agents.api.AgentsExecutionEnvironment;
 import org.apache.flink.agents.api.agents.Agent;
+import org.apache.flink.agents.api.annotation.Internal;
 import org.apache.flink.agents.api.chat.messages.ChatMessage;
 import org.apache.flink.agents.api.function.Function;
 import org.apache.flink.agents.api.function.JavaFunction;
@@ -60,6 +61,7 @@ import java.util.Map;
 import java.util.stream.Collectors;
 
 /** YAML loader entry points and helpers. */
+@Internal
 public final class YamlLoader {
 
     private YamlLoader() {}

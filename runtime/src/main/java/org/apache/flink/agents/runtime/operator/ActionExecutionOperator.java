@@ -118,7 +118,7 @@ import java.util.Set;
 import java.util.function.IntPredicate;
 import java.util.stream.Collectors;
 
-import static org.apache.flink.agents.api.configuration.AgentConfigOptions.JOB_IDENTIFIER;
+import static org.apache.flink.agents.api.agents.AgentExecutionOptions.JOB_IDENTIFIER;
 import static org.apache.flink.agents.plan.actions.Utils.requiredVersions;
 import static org.apache.flink.agents.plan.actions.Utils.supportAsync;
 import static org.apache.flink.util.Preconditions.checkArgument;
@@ -1154,9 +1154,6 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
         // Check if action is already completed
         if (actionState != null && actionState.isCompleted()) {
             // Action has completed, skip execution and replay memory/events
-            // TODO: unlike the executed path below (and the parallel engine's Work.commit), this
-            //  replay path never calls contextManager.removeBundle(actionTask); the bundle lingers
-            //  until close. Bounded during recovery, but asymmetric.
             LOG.debug(
                     "Skipping already completed action: {} for key: {}",
                     actionTask.action.getName(),
@@ -1459,7 +1456,7 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
         durableExecManager.handleRecovery(getOperatorStateBackend(), ownershipFilter);
 
         // Resolve the agent's stable job identifier:
-        //  - If the user set it via AgentConfigOptions.JOB_IDENTIFIER, use that.
+        //  - If the user set it via AgentExecutionOptions.JOB_IDENTIFIER, use that.
         //  - Otherwise fall back to the current Flink JobID, cached in operator
         //    state so the value remains stable across job restarts (Flink
         //    generates a fresh JobID on each restart).

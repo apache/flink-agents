@@ -63,10 +63,7 @@ class OpenAIResponsesModelConnectionTest {
 
     private static OpenAIResponsesModelConnection connection() {
         ResourceDescriptor desc =
-                connectionDescriptor()
-                        .addInitialArgument("api_key", "test-key")
-                        .addInitialArgument("model", "gpt-4o")
-                        .build();
+                connectionDescriptor().addInitialArgument("api_key", "test-key").build();
         return new OpenAIResponsesModelConnection(desc, NOOP);
     }
 
@@ -76,7 +73,6 @@ class OpenAIResponsesModelConnectionTest {
                                 OpenAIResponsesModelConnection.class.getName())
                         .addInitialArgument("api_key", "test-key")
                         .addInitialArgument("api_base_url", apiBaseUrl)
-                        .addInitialArgument("model", "gpt-4o")
                         .build();
         return new OpenAIResponsesModelConnection(desc, NOOP);
     }
@@ -89,6 +85,18 @@ class OpenAIResponsesModelConnectionTest {
 
     private static List<ChatMessage> userMessage() {
         return List.of(new ChatMessage(MessageRole.USER, "hi"));
+    }
+
+    @Test
+    void rejectsFractionalTokenLimit() throws IOException {
+        try (FakeOpenAIErrorEndpoint endpoint = FakeOpenAIErrorEndpoint.rejectingWith400()) {
+            OpenAIResponsesModelConnection connection = connection(endpoint.baseUrl());
+            Map<String, Object> parameters = params("gpt-4o");
+            parameters.put("max_output_tokens", 2.5);
+            assertThatThrownBy(() -> connection.chat(userMessage(), List.of(), parameters))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("max_output_tokens");
+        }
     }
 
     @Test

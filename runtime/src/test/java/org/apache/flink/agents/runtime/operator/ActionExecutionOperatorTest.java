@@ -24,7 +24,7 @@ import org.apache.flink.agents.api.EventContext;
 import org.apache.flink.agents.api.InputEvent;
 import org.apache.flink.agents.api.OutputEvent;
 import org.apache.flink.agents.api.agents.AgentExecutionOptions;
-import org.apache.flink.agents.api.configuration.AgentConfigOptions;
+import org.apache.flink.agents.api.configuration.ActionStateStoreOptions;
 import org.apache.flink.agents.api.context.DurableCallable;
 import org.apache.flink.agents.api.context.MemoryObject;
 import org.apache.flink.agents.api.context.MemoryRef;
@@ -35,6 +35,7 @@ import org.apache.flink.agents.api.event.ToolRequestEvent;
 import org.apache.flink.agents.api.listener.EventListener;
 import org.apache.flink.agents.api.logger.LoggerType;
 import org.apache.flink.agents.api.logger.TraceLogLevel;
+import org.apache.flink.agents.api.logger.TraceLogOptions;
 import org.apache.flink.agents.api.logger.TraceLogTarget;
 import org.apache.flink.agents.api.logger.TraceLogger;
 import org.apache.flink.agents.api.logger.TraceLoggerConfig;
@@ -210,7 +211,7 @@ public class ActionExecutionOperatorTest {
     @Test
     void testDefaultStoreUsesKeyedStateBackendSerializer() throws Exception {
         AgentConfiguration config = new AgentConfiguration();
-        config.set(AgentConfigOptions.ACTION_STATE_STORE_BACKEND, "kafka");
+        config.set(ActionStateStoreOptions.BACKEND, "kafka");
         AtomicReference<ActionStateKeyEncoder> capturedEncoder = new AtomicReference<>();
 
         try (MockedConstruction<KafkaActionStateStore> stores =
@@ -2377,14 +2378,15 @@ public class ActionExecutionOperatorTest {
 
     private static AgentConfiguration traceEnabledConfig() {
         AgentConfiguration config = new AgentConfiguration();
-        config.set(AgentConfigOptions.TRACE_LOG_TARGETS, List.of(TraceLogTarget.all()));
+        config.set(TraceLogOptions.TARGETS, List.of(TraceLogTarget.all()));
         return config;
     }
 
     @Test
     void testEventListenersFromAgentConfig() throws Exception {
         final AgentConfiguration config = traceEnabledConfig();
-        config.set(AgentConfigOptions.EVENT_LISTENERS, List.of(TestEventListener.class.getName()));
+        config.set(
+                AgentExecutionOptions.EVENT_LISTENERS, List.of(TestEventListener.class.getName()));
         final AgentPlan agentPlan = TestAgent.getAgentPlanWithConfig(config);
 
         try (KeyedOneInputStreamOperatorTestHarness<Long, Long, Object> testHarness =
@@ -2662,7 +2664,7 @@ public class ActionExecutionOperatorTest {
     void testActionFinishesBeforeItsOutputEventIsProcessed() throws Exception {
         AgentConfiguration config = traceEnabledConfig();
         config.set(
-                AgentConfigOptions.EVENT_LISTENERS,
+                AgentExecutionOptions.EVENT_LISTENERS,
                 List.of(FailingMiddleEventListener.class.getName()));
         AgentPlan agentPlan = TestAgent.getAgentPlanWithConfig(config);
 
@@ -2790,7 +2792,7 @@ public class ActionExecutionOperatorTest {
                 selectAction1Only ? new AgentConfiguration() : traceEnabledConfig();
         if (selectAction1Only) {
             config.set(
-                    AgentConfigOptions.TRACE_LOG_TARGETS,
+                    TraceLogOptions.TARGETS,
                     List.of(
                             TraceLogTarget.events(),
                             TraceLogTarget.action("action1", TraceLogLevel.VERBOSE)));
@@ -2860,9 +2862,9 @@ public class ActionExecutionOperatorTest {
     void testTraceLogBaseDirFromAgentConfig() throws Exception {
         String baseLogDir = "/tmp/flink-agents-test";
         AgentConfiguration config = new AgentConfiguration();
-        config.set(AgentConfigOptions.TRACE_LOG_OUTPUT_TYPE, LoggerType.FILE);
-        config.set(AgentConfigOptions.TRACE_LOG_OUTPUT_BASE_DIR, baseLogDir);
-        config.set(AgentConfigOptions.TRACE_LOG_OUTPUT_PRETTY_PRINT, true);
+        config.set(TraceLogOptions.OUTPUT_TYPE, LoggerType.FILE);
+        config.set(TraceLogOptions.BASE_DIR, baseLogDir);
+        config.set(TraceLogOptions.PRETTY_PRINT, true);
         AgentPlan agentPlan = TestAgent.getAgentPlanWithConfig(config);
 
         try (KeyedOneInputStreamOperatorTestHarness<Long, Long, Object> testHarness =
@@ -2888,10 +2890,8 @@ public class ActionExecutionOperatorTest {
             Map<String, Object> agentConfig =
                     (Map<String, Object>)
                             properties.get(TraceLoggerConfig.AGENT_CONFIG_PROPERTY_KEY);
-            assertThat(agentConfig.get(AgentConfigOptions.TRACE_LOG_OUTPUT_BASE_DIR.getKey()))
-                    .isEqualTo(baseLogDir);
-            assertThat(agentConfig.get(AgentConfigOptions.TRACE_LOG_OUTPUT_PRETTY_PRINT.getKey()))
-                    .isEqualTo(true);
+            assertThat(agentConfig.get(TraceLogOptions.BASE_DIR.getKey())).isEqualTo(baseLogDir);
+            assertThat(agentConfig.get(TraceLogOptions.PRETTY_PRINT.getKey())).isEqualTo(true);
         }
     }
 
@@ -3173,9 +3173,26 @@ public class ActionExecutionOperatorTest {
             testHarness.open();
             ActionExecutionOperator<Long, Object> operator =
                     (ActionExecutionOperator<Long, Object>) testHarness.getOperator();
+            List<ActionTask> reusedTasks = new ArrayList<>();
+            operator.addTaskLifecycleListener(
+                    new TaskLifecycleListener() {
+                        @Override
+                        public void onActionReused(ActionTask task) {
+                            reusedTasks.add(task);
+                        }
+                    });
 
             testHarness.processElement(new StreamRecord<>(inputValue));
             operator.waitInFlightEventsFinished();
+
+            // Both engines must release the task contexts before the operator closes.
+            assertThat(reusedTasks)
+                    .extracting(task -> task.getAction().getName())
+                    .containsExactlyInAnyOrder("action1", "action2");
+            Field field = ActionExecutionOperator.class.getDeclaredField("contextManager");
+            field.setAccessible(true);
+            ActionTaskContextManager contexts = (ActionTaskContextManager) field.get(operator);
+            assertThat(reusedTasks).noneMatch(contexts::hasContexts);
 
             List<StreamRecord<Object>> outputRecords =
                     (List<StreamRecord<Object>>) testHarness.getRecordOutput();

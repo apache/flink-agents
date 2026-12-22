@@ -20,17 +20,19 @@ package org.apache.flink.agents.plan;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.agents.AgentExecutionOptions;
-import org.apache.flink.agents.api.configuration.AgentConfigOptions;
-import org.apache.flink.agents.api.configuration.AgentConfigOptions.ConditionEvaluationFailureStrategy;
+import org.apache.flink.agents.api.agents.AgentExecutionOptions.ConditionEvaluationFailureStrategy;
 import org.apache.flink.agents.api.configuration.AllowedValues;
 import org.apache.flink.agents.api.configuration.ConfigOption;
 import org.apache.flink.agents.api.configuration.DurationUtils;
 import org.apache.flink.agents.api.configuration.NumericRange;
 import org.apache.flink.agents.api.logger.LoggerType;
 import org.apache.flink.agents.api.logger.TraceLogLevel;
+import org.apache.flink.agents.api.logger.TraceLogOptions;
 import org.apache.flink.agents.api.logger.TraceLogTarget;
 import org.apache.flink.agents.api.memory.ShortTermMemoryOptions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.time.Duration;
 import java.util.Collections;
@@ -40,6 +42,7 @@ import java.util.Map;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -50,8 +53,9 @@ public class AgentConfigurationTest {
     @Test
     void genericEnumSurvivesJsonRoundTrip() throws Exception {
         var modeOption =
-                new ConfigOption<>("custom.mode", ConditionEvaluationFailureStrategy.class, null);
-        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+                ConfigOption.builder("custom.mode", ConditionEvaluationFailureStrategy.class)
+                        .build();
+        var mapper = new ObjectMapper();
         var config = new AgentConfiguration();
         config.set(modeOption, ConditionEvaluationFailureStrategy.FAIL);
         var restored =
@@ -62,10 +66,39 @@ public class AgentConfigurationTest {
     }
 
     @Test
-    void getReturnsDefaultForPrimitiveDeclaration() {
-        ConfigOption<Integer> limit = new ConfigOption<>("limit", int.class, 3);
-        assertEquals(int.class, limit.getType());
-        assertEquals(3, new AgentConfiguration().get(limit));
+    void getReadsDefaultAndExplicitValuesForPrimitiveDeclarations() {
+        ConfigOption<Integer> count =
+                ConfigOption.builder("count", int.class).defaultValue(3).build();
+        ConfigOption<Boolean> enabled = ConfigOption.builder("enabled", boolean.class).build();
+        AgentConfiguration config = new AgentConfiguration();
+
+        assertEquals(int.class, count.getType());
+        assertEquals(3, config.get(count));
+
+        config.set(count, 4);
+        assertEquals(4, config.get(count));
+
+        config.set(enabled, false);
+        assertFalse(config.get(enabled));
+        config.setString("enabled", "true");
+        assertTrue(config.get(enabled));
+    }
+
+    @Test
+    void getConvertsStringsBeforeCheckingPrimitiveConstraints() {
+        ConfigOption<Long> limit =
+                ConfigOption.builder("limit", long.class)
+                        .constraint(NumericRange.atLeast(1L))
+                        .build();
+        AgentConfiguration config = new AgentConfiguration();
+        config.setString("limit", "42");
+        assertEquals(42L, config.get(limit));
+
+        config.setString("limit", "0");
+        assertThatThrownBy(() -> config.get(limit))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("limit")
+                .hasMessageContaining("below minimum");
     }
 
     @Test
@@ -83,13 +116,13 @@ public class AgentConfigurationTest {
                         .constraint(new AllowedValues<>(Set.of(LoggerType.FILE)))
                         .build();
         AgentConfiguration config = new AgentConfiguration();
-        config.setStr("logger", "file");
+        config.setString("logger", "file");
         assertEquals(LoggerType.FILE, config.get(option));
-        config.setStr("logger", "slf4j");
+        config.setString("logger", "slf4j");
         assertTrue(
                 assertThrows(IllegalArgumentException.class, () -> config.get(option))
                         .getMessage()
-                        .contains("allowed values"));
+                        .contains("expected one of [FILE]"));
     }
 
     @Test
@@ -106,14 +139,21 @@ public class AgentConfigurationTest {
                         .build();
         AgentConfiguration config = new AgentConfiguration();
         assertEquals(1, config.get(count));
+        assertEquals("fallback", config.getString("count", "fallback"));
         assertThrows(IllegalArgumentException.class, () -> config.get(choice));
-        config.setStr("count", "3");
-        assertEquals(3, config.get(count));
-        config.setStr("count", "0");
+
+        config.set(count, 0);
+        assertEquals("0", config.getString("count", null));
         assertThrows(IllegalArgumentException.class, () -> config.get(count));
-        config.setStr("choice", "2");
+
+        config.setString("count", "3");
+        assertEquals(3, config.get(count));
+        config.setString("count", "0");
+        assertThrows(IllegalArgumentException.class, () -> config.get(count));
+
+        config.setString("choice", "2");
         assertThrows(IllegalArgumentException.class, () -> config.get(choice));
-        config.setStr("choice", "1");
+        config.setString("choice", "1");
         assertEquals(1, config.get(choice));
     }
 
@@ -133,129 +173,26 @@ public class AgentConfigurationTest {
         assertEquals(config.getConfData(), restored.getConfig().getConfData());
     }
 
-    @Test
-    void testGetInt() {
-        Map<String, Object> data = new HashMap<>();
-        data.put("int_key", 42);
-        data.put("str_key", "123");
-        data.put("invalid_key", "not_an_int");
-        AgentConfiguration config = new AgentConfiguration(data);
-
-        assertEquals(Integer.valueOf(42), config.getInt("int_key", null));
-        assertEquals(Integer.valueOf(123), config.getInt("str_key", null));
-        assertNull(config.getInt("missing_key", null));
-        assertEquals(Integer.valueOf(999), config.getInt("missing_key", 999));
-
-        assertThrows(
-                NumberFormatException.class,
-                () -> {
-                    config.getInt("invalid_key", null);
-                });
+    @ParameterizedTest
+    @ValueSource(classes = {Integer.class, Long.class, Float.class, Double.class})
+    void rejectsInvalidNumericStrings(Class<? extends Number> type) {
+        AgentConfiguration config = new AgentConfiguration();
+        config.setString("number", "invalid");
+        ConfigOption<? extends Number> option = ConfigOption.builder("number", type).build();
+        assertThrows(NumberFormatException.class, () -> config.get(option));
     }
 
     @Test
-    void testGetLong() {
-        Map<String, Object> data = new HashMap<>();
-        data.put("long_key", 123456789012L);
-        data.put("str_long_key", "9876543210");
-        data.put("invalid_long_key", "not_a_long");
+    void testGetString() {
+        AgentConfiguration config =
+                new AgentConfiguration(
+                        Map.of("str_key", "hello", "int_key", 42, "float_key", 3.14));
 
-        AgentConfiguration config = new AgentConfiguration(data);
-
-        assertEquals(Long.valueOf(123456789012L), config.getLong("long_key", null));
-
-        assertEquals(Long.valueOf(9876543210L), config.getLong("str_long_key", null));
-
-        assertNull(config.getLong("missing_key", null));
-
-        assertEquals(Long.valueOf(999999999999L), config.getLong("missing_key", 999999999999L));
-
-        assertThrows(
-                NumberFormatException.class,
-                () -> {
-                    config.getLong("invalid_long_key", null);
-                });
-    }
-
-    @Test
-    void testGetFloat() {
-        Map<String, Object> data = new HashMap<>();
-        data.put("float_key", 3.14f);
-        data.put("int_key", 42);
-        data.put("str_key", "2.5");
-        data.put("invalid_key", "not_a_float");
-        AgentConfiguration config = new AgentConfiguration(data);
-
-        assertEquals(Float.valueOf(3.14f), config.getFloat("float_key", null));
-        assertEquals(Float.valueOf(42.0f), config.getFloat("int_key", null));
-        assertEquals(Float.valueOf(2.5f), config.getFloat("str_key", null));
-        assertNull(config.getFloat("missing_key", null));
-        assertEquals(Float.valueOf(1.23f), config.getFloat("missing_key", 1.23f));
-
-        assertThrows(
-                NumberFormatException.class,
-                () -> {
-                    config.getFloat("invalid_key", null);
-                });
-    }
-
-    @Test
-    void testGetDouble() {
-        Map<String, Object> data = new HashMap<>();
-        data.put("double_key", 3.14);
-        data.put("int_key", 42);
-        data.put("str_key", "2.5");
-        data.put("invalid_key", "not_a_double");
-
-        AgentConfiguration config = new AgentConfiguration(data);
-
-        assertEquals(Double.valueOf(3.14), config.getDouble("double_key", null));
-
-        assertEquals(Double.valueOf(42.0), config.getDouble("int_key", null));
-
-        assertEquals(Double.valueOf(2.5), config.getDouble("str_key", null));
-
-        assertNull(config.getDouble("missing_key", null));
-
-        assertEquals(Double.valueOf(1.23), config.getDouble("missing_key", 1.23));
-
-        assertThrows(
-                NumberFormatException.class,
-                () -> {
-                    config.getDouble("invalid_key", null);
-                });
-    }
-
-    @Test
-    void testGetBool() {
-        Map<String, Object> data = new HashMap<>();
-        data.put("true_key", true);
-        data.put("false_key", false);
-        data.put("str_key", "true");
-        AgentConfiguration config = new AgentConfiguration(data);
-
-        assertTrue(config.getBool("true_key", false));
-        assertFalse(config.getBool("false_key", true));
-        assertNull(config.getBool("missing_key", null));
-        assertTrue(config.getBool("missing_key", true));
-
-        // Note: Boolean.valueOf("true") is true in Java
-        assertTrue(config.getBool("str_key", null));
-    }
-
-    @Test
-    void testGetStr() {
-        Map<String, Object> data = new HashMap<>();
-        data.put("str_key", "hello");
-        data.put("int_key", 42);
-        data.put("float_key", 3.14);
-        AgentConfiguration config = new AgentConfiguration(data);
-
-        assertEquals("hello", config.getStr("str_key", null));
-        assertEquals("42", config.getStr("int_key", null));
-        assertEquals("3.14", config.getStr("float_key", null));
-        assertNull(config.getStr("missing_key", null));
-        assertEquals("default", config.getStr("missing_key", "default"));
+        assertEquals("hello", config.getString("str_key", null));
+        assertEquals("42", config.getString("int_key", null));
+        assertEquals("3.14", config.getString("float_key", null));
+        assertNull(config.getString("missing_key", null));
+        assertEquals("default", config.getString("missing_key", "default"));
     }
 
     @Test
@@ -269,13 +206,19 @@ public class AgentConfigurationTest {
         AgentConfiguration config = new AgentConfiguration(data);
 
         ConfigOption<String> strOption =
-                new ConfigOption<>("config.str", String.class, "default_str");
-        ConfigOption<Integer> intOption = new ConfigOption<>("config.int", Integer.class, 123);
-        ConfigOption<Long> longOption = new ConfigOption<>("config.int", Long.class, 123L);
-        ConfigOption<Float> floatOption = new ConfigOption<>("config.float", Float.class, 0.0f);
-        ConfigOption<Double> doubleOption = new ConfigOption<>("config.float", Double.class, 0.0);
+                ConfigOption.builder("config.str", String.class)
+                        .defaultValue("default_str")
+                        .build();
+        ConfigOption<Integer> intOption =
+                ConfigOption.builder("config.int", Integer.class).defaultValue(123).build();
+        ConfigOption<Long> longOption =
+                ConfigOption.builder("config.int", Long.class).defaultValue(123L).build();
+        ConfigOption<Float> floatOption =
+                ConfigOption.builder("config.float", Float.class).defaultValue(0.0f).build();
+        ConfigOption<Double> doubleOption =
+                ConfigOption.builder("config.float", Double.class).defaultValue(0.0).build();
         ConfigOption<Boolean> boolOption =
-                new ConfigOption<>("config.boolean", Boolean.class, false);
+                ConfigOption.builder("config.boolean", Boolean.class).defaultValue(false).build();
 
         assertEquals("config.value", config.get(strOption));
         assertEquals(Integer.valueOf(6789), config.get(intOption));
@@ -284,17 +227,19 @@ public class AgentConfigurationTest {
         assertEquals(Double.valueOf(45.5), config.get(doubleOption));
         assertEquals(Boolean.TRUE, config.get(boolOption));
 
-        ConfigOption<Integer> missingOption = new ConfigOption<>("missing.key1", Integer.class, 22);
+        ConfigOption<Integer> missingOption =
+                ConfigOption.builder("missing.key1", Integer.class).defaultValue(22).build();
         assertEquals(Integer.valueOf(22), config.get(missingOption));
 
-        ConfigOption<Integer> missingKey = new ConfigOption<>("missing.key2", Integer.class, null);
+        ConfigOption<Integer> missingKey =
+                ConfigOption.builder("missing.key2", Integer.class).build();
         assertNull(config.get(missingKey));
     }
 
     @Test
     void conditionFailureStrategyContract() {
         ConfigOption<ConditionEvaluationFailureStrategy> option =
-                AgentConfigOptions.CONDITION_EVALUATION_FAILURE_STRATEGY;
+                AgentExecutionOptions.CONDITION_EVALUATION_FAILURE_STRATEGY;
 
         assertEquals("action.trigger-condition.evaluate-failure-strategy", option.getKey());
         assertEquals(ConditionEvaluationFailureStrategy.class, option.getType());
@@ -307,10 +252,13 @@ public class AgentConfigurationTest {
     @Test
     void testGetWithDefaultValue() {
         ConfigOption<String> defaultStr =
-                new ConfigOption<>("default.str", String.class, "default_value");
-        ConfigOption<Integer> defaultInt = new ConfigOption<>("default.int", Integer.class, 100);
+                ConfigOption.builder("default.str", String.class)
+                        .defaultValue("default_value")
+                        .build();
+        ConfigOption<Integer> defaultInt =
+                ConfigOption.builder("default.int", Integer.class).defaultValue(100).build();
         ConfigOption<Double> defaultDouble =
-                new ConfigOption<>("default.double", Double.class, 2.5);
+                ConfigOption.builder("default.double", Double.class).defaultValue(2.5).build();
 
         AgentConfiguration config = new AgentConfiguration();
 
@@ -322,12 +270,14 @@ public class AgentConfigurationTest {
     @Test
     void testGetWithNullAndDefault() {
         ConfigOption<String> nullableStr =
-                new ConfigOption<>("nullable.str", String.class, "default");
+                ConfigOption.builder("nullable.str", String.class).defaultValue("default").build();
 
-        AgentConfiguration config = new AgentConfiguration();
-        config.setStr("nullable.str", null);
+        Map<String, Object> data = new HashMap<>();
+        data.put("nullable.str", null);
+        AgentConfiguration config = new AgentConfiguration(data);
 
         assertEquals("default", config.get(nullableStr));
+        assertEquals("fallback", config.getString("nullable.str", "fallback"));
     }
 
     @Test
@@ -335,20 +285,18 @@ public class AgentConfigurationTest {
         AgentConfiguration config = new AgentConfiguration();
         assertEquals(
                 List.of(TraceLogTarget.events(TraceLogLevel.STANDARD)),
-                config.get(AgentConfigOptions.TRACE_LOG_TARGETS));
-        assertEquals(LoggerType.SLF4J, config.get(AgentConfigOptions.TRACE_LOG_OUTPUT_TYPE));
+                config.get(TraceLogOptions.TARGETS));
+        assertEquals(LoggerType.SLF4J, config.get(TraceLogOptions.OUTPUT_TYPE));
 
-        config.set(AgentConfigOptions.TRACE_LOG_TARGETS, List.of());
-        config.set(AgentConfigOptions.TRACE_LOG_OUTPUT_TYPE, LoggerType.FILE);
+        config.set(TraceLogOptions.TARGETS, List.of());
+        config.set(TraceLogOptions.OUTPUT_TYPE, LoggerType.FILE);
         ObjectMapper mapper = new ObjectMapper();
         AgentPlan restored =
                 mapper.readValue(
                         mapper.writeValueAsString(new AgentPlan(Map.of(), Map.of(), config)),
                         AgentPlan.class);
-        assertTrue(restored.getConfig().get(AgentConfigOptions.TRACE_LOG_TARGETS).isEmpty());
-        assertEquals(
-                LoggerType.FILE,
-                restored.getConfig().get(AgentConfigOptions.TRACE_LOG_OUTPUT_TYPE));
+        assertTrue(restored.getConfig().get(TraceLogOptions.TARGETS).isEmpty());
+        assertEquals(LoggerType.FILE, restored.getConfig().get(TraceLogOptions.OUTPUT_TYPE));
     }
 
     @Test
@@ -372,13 +320,13 @@ public class AgentConfigurationTest {
                         TraceLogTarget.event("com.foo.*", TraceLogLevel.VERBOSE),
                         TraceLogTarget.action("process"),
                         TraceLogTarget.tools());
-        assertEquals(expected, config.get(AgentConfigOptions.TRACE_LOG_TARGETS));
+        assertEquals(expected, config.get(TraceLogOptions.TARGETS));
         ObjectMapper mapper = new ObjectMapper();
         AgentPlan restored =
                 mapper.readValue(
                         mapper.writeValueAsString(new AgentPlan(Map.of(), Map.of(), config)),
                         AgentPlan.class);
-        assertEquals(expected, restored.getConfig().get(AgentConfigOptions.TRACE_LOG_TARGETS));
+        assertEquals(expected, restored.getConfig().get(TraceLogOptions.TARGETS));
     }
 
     @Test
@@ -389,8 +337,8 @@ public class AgentConfigurationTest {
                         TraceLogTarget.tool("search"),
                         TraceLogTarget.entity("custom", "step", TraceLogLevel.OFF));
         AgentConfiguration config = new AgentConfiguration();
-        config.set(AgentConfigOptions.TRACE_LOG_TARGETS, targets);
-        assertEquals(targets, config.get(AgentConfigOptions.TRACE_LOG_TARGETS));
+        config.set(TraceLogOptions.TARGETS, targets);
+        assertEquals(targets, config.get(TraceLogOptions.TARGETS));
         assertEquals(
                 List.of(
                         Map.of("scope", Map.of("entityType", "tool"), "level", "VERBOSE"),
@@ -406,7 +354,7 @@ public class AgentConfigurationTest {
                 mapper.readValue(
                         mapper.writeValueAsString(new AgentPlan(Map.of(), Map.of(), config)),
                         AgentPlan.class);
-        assertEquals(targets, restored.getConfig().get(AgentConfigOptions.TRACE_LOG_TARGETS));
+        assertEquals(targets, restored.getConfig().get(TraceLogOptions.TARGETS));
         assertEquals(config.getConfData(), restored.getConfigData());
         assertEquals(
                 config.getConfData(),
@@ -417,8 +365,7 @@ public class AgentConfigurationTest {
     void explicitNullTraceLogTargetsAreRejectedAtTheConfigurationBoundary() {
         AgentConfiguration config = new AgentConfiguration();
         assertThrows(
-                IllegalArgumentException.class,
-                () -> config.set(AgentConfigOptions.TRACE_LOG_TARGETS, null));
+                IllegalArgumentException.class, () -> config.set(TraceLogOptions.TARGETS, null));
         assertThrows(
                 IllegalArgumentException.class,
                 () -> new AgentConfiguration(Collections.singletonMap("trace-log.targets", null)));

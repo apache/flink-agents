@@ -466,22 +466,6 @@ class OpenAIEmbeddingModelTest {
         assertThatThrownBy(() -> conn.embed("a", Map.of("model", "text-embedding-3-small")))
                 .isInstanceOf(RuntimeException.class)
                 .hasMessageContaining("malformed embedding at position 0");
-
-        OpenAIClient client2 = mock(OpenAIClient.class);
-        EmbeddingService service2 = mock(EmbeddingService.class);
-        OpenAIEmbeddingModelConnection conn2 = connectionWith(client2, service2);
-        // A per-call additional_kwargs value the SDK cannot serialize names its key.
-        assertThatThrownBy(
-                        () ->
-                                conn2.embed(
-                                        "hello",
-                                        Map.of(
-                                                "model",
-                                                "text-embedding-3-small",
-                                                "additional_kwargs",
-                                                Map.of("meta", new Object()))))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("value for key 'meta' cannot be sent as JSON");
     }
 
     @Test

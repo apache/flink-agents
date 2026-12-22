@@ -17,68 +17,25 @@
  */
 package org.apache.flink.agents.api.configuration;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Stable;
+
+import javax.annotation.Nullable;
+
 /** Read access to a configuration object. */
+@Stable(since = ApiVersions.V1_0_0)
 public interface ReadableConfiguration {
     /**
-     * Get the integer configuration value by key.
-     *
-     * @param key The configuration key to retrieve
-     * @param defaultValue The default value to return if key is not found
-     * @return The integer value associated with the key or the default value
+     * Returns the converted and validated value or the option's default. Returns null for an unset
+     * optional option without a default.
      */
-    Integer getInt(String key, Integer defaultValue);
-
-    /**
-     * Get the long configuration value by key.
-     *
-     * @param key The configuration key to retrieve
-     * @param defaultValue The default value to return if key is not found
-     * @return The long value associated with the key or the default value
-     */
-    Long getLong(String key, Long defaultValue);
-
-    /**
-     * Get the float configuration value by key.
-     *
-     * @param key The configuration key to retrieve
-     * @param defaultValue The default value to return if key is not found
-     * @return The float value associated with the key or the default value
-     */
-    Float getFloat(String key, Float defaultValue);
-
-    /**
-     * Get the double configuration value by key.
-     *
-     * @param key The configuration key to retrieve
-     * @param defaultValue The default value to return if key is not found
-     * @return The double value associated with the key or the default value
-     */
-    Double getDouble(String key, Double defaultValue);
-
-    /**
-     * Get the boolean configuration value by key.
-     *
-     * @param key The configuration key to retrieve
-     * @param defaultValue The default value to return if key is not found
-     * @return The boolean value associated with the key or the default value
-     */
-    Boolean getBool(String key, Boolean defaultValue);
-
-    /**
-     * Get the string configuration value by key.
-     *
-     * @param key The configuration key to retrieve
-     * @param defaultValue The default value to return if key is not found
-     * @return The string value associated with the key or the default value
-     */
-    String getStr(String key, String defaultValue);
-
-    /**
-     * Get the configuration value by ConfigOption.
-     *
-     * @param option The metadata of the option to read
-     * @param <T> The type of the configuration value
-     * @return The value of the given option
-     */
+    @Nullable
     <T> T get(ConfigOption<T> option);
+
+    /**
+     * Returns the stored value as text, or the supplied default if the value is absent or null.
+     * This lookup does not apply option defaults or constraints.
+     */
+    @Nullable
+    String getString(String key, @Nullable String defaultValue);
 }

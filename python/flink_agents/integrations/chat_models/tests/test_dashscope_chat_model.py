@@ -273,13 +273,62 @@ def test_effective_setup_roundtrip_and_request(open_setup, http_calls) -> None:
     assert body["parameters"]["top_p"] == 0.8
 
 
+def test_call_overrides_are_flat_and_scoped_to_one_request() -> None:
+    setup = DashScopeChatModelSetup(
+        connection="conn",
+        model=" ",
+        additional_kwargs={"model": "qwen-plus", "temperature": 0.8, "top_p": 0.9},
+    )
+    connection = MagicMock(spec=DashScopeChatModelConnection)
+    setup._resolved_connection = connection
+    messages = [ChatMessage.user("hi")]
+    initial = setup.model_kwargs
+    assert initial["model"] == "qwen-plus"
+    setup.chat(
+        messages,
+        tools=[],
+        model="qwen-max",
+        temperature=None,
+        top_p=0.5,
+        extract_reasoning="false",
+    )
+    connection.chat.assert_called_with(
+        messages,
+        tools=[],
+        **{
+            **initial,
+            "model": "qwen-max",
+            "temperature": None,
+            "top_p": 0.5,
+            "extract_reasoning": False,
+        },
+    )
+    setup.chat(messages, tools=[])
+    connection.chat.assert_called_with(messages, tools=[], **initial)
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("temperature", 2),
+        ("api_type", "invalid"),
+        ("task", "invalid"),
+    ],
+)
+def test_invalid_overrides_fail_before_calling_connection(key: str, value: Any) -> None:
+    setup = DashScopeChatModelSetup(connection="conn")
+    connection = MagicMock(spec=DashScopeChatModelConnection)
+    setup._resolved_connection = connection
+    with pytest.raises(ValueError, match=key):
+        setup.chat([], tools=[], **{key: value})
+    connection.chat.assert_not_called()
+
+
 @pytest.mark.parametrize(
     ("options", "key"),
     [
-        ({"additional_kwargs": None}, "additional_kwargs"),
-        ({"additional_kwargs": {1: "x"}}, "additional_kwargs"),
         ({"additional_kwargs": {"temperature": 2.0}}, "temperature"),
-        ({"additional_kwargs": {"model": 123}}, "model"),
+        ({"additional_kwargs": {"model": "  "}}, "model"),
         ({"additional_kwargs": {"task": "chat"}}, "task"),
         ({"task": "asr"}, "model.*task"),
         ({"task": "image_generation"}, "model.*task"),

@@ -301,13 +301,17 @@ choices in existing YAML. Do not require a separate cross-language confirmation
 when the user selects a bridge-supported Resource implementation; that Resource's
 selector already records the choice.
 
-In the current source, Java `AgentPlan` rejects MCP servers added through
-`Agent.addResource`; Java `YamlLoader` represents YAML `mcp_servers` through that
-path. Therefore, do not claim that a Java-loaded YAML application with
-`mcp_servers` is runnable, regardless of `type`. Use the documented Java
-`@MCPServer` programmatic definition for that application, or verify that the
-target version has removed this restriction. Do not invent a YAML/MCP bridge or
-adapter.
+Java `AgentPlan` registers MCP servers declared through `Agent.addResource` (the
+path the YAML loaders use) in either language: the `mcp` alias resolves directly
+to the built-in implementation class for the declared language (the built-in
+Java MCP server requires JDK 17+ at runtime), while custom Java implementations
+pass a fully-qualified class path. Discovery still happens at operator startup
+per provider language: a Java-owned MCP server is discovered by the Java
+resource cache, and at startup Python discovers its tools and prompts through
+`JavaMCPServer` and registers their wrappers in its own cache for ordinary
+lookup, so Python actions and chat models can resolve and call the discovered
+tools and prompts inside a Java-hosted job. Do not claim a Python-only runtime
+can execute a Java MCP server's tools.
 
 ## Name-resolution Pass
 

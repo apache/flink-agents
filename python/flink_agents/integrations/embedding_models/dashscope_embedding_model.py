@@ -20,7 +20,7 @@ from typing import Annotated, Any, ClassVar, Dict, Literal, Sequence, get_args
 from urllib.parse import urlsplit
 
 from dashscope.resources.embeddings import Embedding
-from pydantic import ConfigDict, Field, ValidationError
+from pydantic import Field
 
 from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.chat_message import (
@@ -33,7 +33,7 @@ from flink_agents.api.chat_message import (
     UrlSource,
     VideoBlock,
 )
-from flink_agents.api.configuration import AllowedValues, NumericRange
+from flink_agents.api.configuration import AllowedValues, NonBlank, NumericRange
 from flink_agents.api.embedding_models.embedding_model import (
     BaseEmbeddingModelConnection,
     BaseEmbeddingModelSetup,
@@ -54,10 +54,7 @@ from flink_agents.integrations.common.dashscope.configuration import (
     MAX_RETRIES_OPTION,
     REGION_OPTION,
     WORKSPACE_OPTION,
-    merge_model_options,
-    model_kwargs,
     validate_connection_strings,
-    without_values,
 )
 from flink_agents.integrations.common.dashscope.utils import (
     DashScopeClientMixin,
@@ -70,12 +67,9 @@ from flink_agents.integrations.common.dashscope.utils import (
 DEFAULT_TIMEOUT = 30.0
 DEFAULT_MODEL = "text-embedding-v4"
 DEFAULT_MULTIMODAL_MODEL = "qwen3-vl-embedding"
+_UNSET = object()
 _DashScopeApiType = Literal["text", "multimodal"]
 _DEFAULT_API_TYPE = "text"
-_MULTIMODAL_TEXT_TYPE_ERROR = (
-    "text_type is not supported with api_type='multimodal'. "
-    "Remove text_type or set api_type='text'."
-)
 _TEXT_PARAMETERS = ("text_type", "dimension", "output_type", "instruct")
 _MULTIMODAL_PARAMETERS = (
     "dimension",
@@ -86,6 +80,15 @@ _MULTIMODAL_PARAMETERS = (
     "res_level",
     "max_video_frames",
 )
+
+
+def _check_text_type(api_type: str | None, text_type: str | None) -> None:
+    if api_type == "multimodal" and text_type is not None:
+        msg = (
+            "text_type is not supported with api_type='multimodal'. "
+            "Remove text_type or set api_type='text'."
+        )
+        raise ValueError(msg)
 
 
 def _encode_embedding_content(content: str | DataContentBlock) -> dict[str, str]:
@@ -181,10 +184,7 @@ class DashScopeEmbeddingConnectionConfiguration(ResourceConfiguration):
                 message does not contain the value.
         """
         validate_connection_strings(arguments)
-        try:
-            super().__init__(arguments)
-        except ValidationError as exc:
-            raise without_values(exc) from None
+        super().__init__(arguments)
 
 
 class DashScopeEmbeddingModelConnection(
@@ -338,6 +338,7 @@ class DashScopeEmbeddingSetupConfiguration(BaseEmbeddingModelSetupConfiguration)
         "model",
         str,
         DEFAULT_MODEL,
+        constraint=NonBlank(),
         description=(
             "DashScope embedding model name. Null uses the default, which is"
             f" {DEFAULT_MULTIMODAL_MODEL} for api_type='multimodal'."
@@ -374,14 +375,23 @@ class DashScopeEmbeddingSetupConfiguration(BaseEmbeddingModelSetupConfiguration)
             ),
         )
     )
-    ADDITIONAL_KWARGS: ClassVar[ResourceOption[dict]] = ResourceOption(
-        "additional_kwargs",
-        dict,
-        {},
-        description="Additional DashScope parameters overriding named model parameters.",
-    )
 
-    _MODEL_OPTIONS = (API_TYPE, TEXT_TYPE, DIMENSION, INSTRUCT)
+    OPTIONS = ("model", "api_type", "text_type", "dimension", "instruct")
+
+    @classmethod
+    def _check_strings(cls, arguments: Mapping[str, Any]) -> None:
+        # API selection must see the same strings as the SDK, before any coercion.
+        for option in (cls.API_TYPE, cls.TEXT_TYPE, cls.INSTRUCT):
+            if option.get_key() in arguments:
+                option.validate(arguments[option.get_key()])
+
+    @classmethod
+    def _apply_additional_kwargs(cls, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        merged = super()._apply_additional_kwargs(arguments)
+        cls._check_strings(merged)
+        if merged.get("api_type") == "multimodal":
+            merged.setdefault("model", DEFAULT_MULTIMODAL_MODEL)
+        return merged
 
     def __init__(self, arguments: Mapping[str, Any]) -> None:
         """Validate the effective parameters after applying overrides.
@@ -389,16 +399,8 @@ class DashScopeEmbeddingSetupConfiguration(BaseEmbeddingModelSetupConfiguration)
         Raises:
             ValueError: If a parameter is unknown, missing, or has an invalid value.
         """
-        merged = merge_model_options(arguments, (self.MODEL, *self._MODEL_OPTIONS))
-        multimodal = merged.get("api_type") == "multimodal"
-        if merged.get("model") is None:
-            merged["model"] = DEFAULT_MULTIMODAL_MODEL if multimodal else DEFAULT_MODEL
-        try:
-            super().__init__(merged)
-        except ValidationError as exc:
-            raise without_values(exc) from None
-        if multimodal and self.get(self.TEXT_TYPE) is not None:
-            raise ValueError(_MULTIMODAL_TEXT_TYPE_ERROR)
+        super().__init__(arguments)
+        _check_text_type(self.get(self.API_TYPE), self.get(self.TEXT_TYPE))
 
 
 class DashScopeEmbeddingModelSetup(BaseEmbeddingModelSetup):
@@ -426,13 +428,10 @@ class DashScopeEmbeddingModelSetup(BaseEmbeddingModelSetup):
         Task instruction that helps the model understand a query. The text API
         ignores it unless ``text_type`` is "query".
     additional_kwargs : Dict[str, Any]
-        Additional parameters for the selected DashScope embedding API. Entries named
-        model, api_type, text_type, dimension, or instruct override the named
-        parameters and are validated; other entries are not checked (default: empty).
+        Setup-only extras for the selected API, overriding named parameters
+        before validation. Pass per-call overrides directly to ``embed``. When
+        switching to multimodal, clear an inherited ``text_type`` with ``None``.
     """
-
-    # Errors must not print additional_kwargs, which may contain an API key.
-    model_config = ConfigDict(hide_input_in_errors=True)
 
     _setup_configuration: ClassVar[type[DashScopeEmbeddingSetupConfiguration]] = (
         DashScopeEmbeddingSetupConfiguration
@@ -458,10 +457,6 @@ class DashScopeEmbeddingModelSetup(BaseEmbeddingModelSetup):
         default=DashScopeEmbeddingSetupConfiguration.INSTRUCT.get_default_value(),
         description=DashScopeEmbeddingSetupConfiguration.INSTRUCT.get_description(),
     )
-    additional_kwargs: Dict[str, Any] = Field(
-        default_factory=DashScopeEmbeddingSetupConfiguration.ADDITIONAL_KWARGS.get_default_value,
-        description=DashScopeEmbeddingSetupConfiguration.ADDITIONAL_KWARGS.get_description(),
-    )
 
     def __init__(
         self,
@@ -472,7 +467,7 @@ class DashScopeEmbeddingModelSetup(BaseEmbeddingModelSetup):
         text_type: str | None = None,
         dimension: int | None = None,
         instruct: str | None = None,
-        additional_kwargs: Dict[str, Any] | None = None,
+        additional_kwargs: Dict[str, Any] | object = _UNSET,
         **kwargs: Any,
     ) -> None:
         """Create a setup from its declared initialization parameters.
@@ -480,6 +475,8 @@ class DashScopeEmbeddingModelSetup(BaseEmbeddingModelSetup):
         Raises:
             ValueError: If a parameter is unknown, missing, or has an invalid value.
         """
+        if additional_kwargs is not _UNSET:
+            kwargs["additional_kwargs"] = additional_kwargs
         super().__init__(
             connection=connection,
             model=model,
@@ -487,47 +484,11 @@ class DashScopeEmbeddingModelSetup(BaseEmbeddingModelSetup):
             text_type=text_type,
             dimension=dimension,
             instruct=instruct,
-            additional_kwargs=additional_kwargs,
             **kwargs,
         )
 
-    def embed(
-        self, content: EmbeddingContent, **kwargs: Any
-    ) -> EmbeddingResult[list[float] | list[list[float]]]:
-        """Embed content, checking per-call overrides of declared model parameters.
-
-        Overrides of ``model``, ``api_type``, ``text_type``, ``dimension`` and
-        ``instruct`` are checked by the rules used at initialization, before any
-        request: ``model`` and ``api_type`` must not be ``None``, ``model`` must not
-        be blank, and the effective ``api_type`` and ``text_type`` must be
-        compatible. Other provider-specific parameters are passed through.
-
-        Raises:
-            ValueError: If an override of a declared model parameter is invalid.
-        """
-        options = self._setup_configuration
-        for option in (options.MODEL, *options._MODEL_OPTIONS):
-            key = option.get_key()
-            if key not in kwargs:
-                continue
-            value = kwargs[key]
-            if value is None and option.get_default_value() is not None:
-                msg = f"{key}: explicit null is not allowed"
-                raise ValueError(msg)
-            option.validate(value)
-        model = kwargs.get(options.MODEL.get_key())
-        if model is not None and not model.strip():
-            msg = "Embedding model setup model must not be blank."
-            raise ValueError(msg)
-        api_type = kwargs.get(options.API_TYPE.get_key(), self.api_type)
-        text_type = kwargs.get(options.TEXT_TYPE.get_key(), self.text_type)
-        if api_type == "multimodal" and text_type is not None:
-            raise ValueError(_MULTIMODAL_TEXT_TYPE_ERROR)
-        return super().embed(content, **kwargs)
-
-    @property
-    def model_kwargs(self) -> Dict[str, Any]:
-        """Return the effective named parameters and the additional DashScope ones."""
-        return model_kwargs(
-            self, self._setup_configuration._MODEL_OPTIONS, self.additional_kwargs
-        )
+    def _resolve_parameters(self, overrides: Mapping[str, Any]) -> dict[str, Any]:
+        self._setup_configuration._check_strings(overrides)
+        parameters = super()._resolve_parameters(overrides)
+        _check_text_type(parameters["api_type"], parameters.get("text_type"))
+        return parameters

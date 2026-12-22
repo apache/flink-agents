@@ -17,11 +17,16 @@
  */
 package org.apache.flink.agents.api.configuration;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Stable;
+
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /** Restricts a String, Integer, Long, or enum option to a nonempty set of values of its type. */
+@Stable(since = ApiVersions.V1_0_0)
 public final class AllowedValues<T> extends ValueConstraint<T> {
     private static final Set<Class<?>> SUPPORTED_SCALAR_TYPES =
             Set.of(String.class, Integer.class, Long.class);
@@ -69,7 +74,15 @@ public final class AllowedValues<T> extends ValueConstraint<T> {
     @Override
     void validate(String key, T value) {
         if (!values.contains(value)) {
-            throw new IllegalArgumentException(key + ": value is not in allowed values");
+            String allowed =
+                    values.stream()
+                            .map(
+                                    choice ->
+                                            choice instanceof Enum<?>
+                                                    ? ((Enum<?>) choice).name()
+                                                    : String.valueOf(choice))
+                            .collect(Collectors.joining(", ", "[", "]"));
+            throw new IllegalArgumentException(key + ": expected one of " + allowed);
         }
     }
 }

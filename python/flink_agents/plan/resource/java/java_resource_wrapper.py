@@ -98,6 +98,11 @@ class JavaPrompt(Prompt):
 
     j_prompt: Any = Field(exclude=True)
     j_resource_adapter: Any = Field(exclude=True)
+    # The AgentPlan resource name, filled in when discovery registers the
+    # wrapper. Formatting never reads it: the wrapper formats the instance it
+    # was built around, and a name-less conversion (Java hands Python a prompt
+    # it already holds) is still usable.
+    name: str = Field(default="", exclude=True)
 
     @override
     def format_string(self, **kwargs: str) -> str:
@@ -129,9 +134,9 @@ class JavaResourceContextWrapper(ResourceContext):
         self._j_resource_adapter = j_resource_adapter
 
     @override
-    def get_resource(self, name: str, type: ResourceType) -> Resource:
+    def get_resource(self, name: str, resource_type: ResourceType) -> Resource:
         """Get a resource by name and type."""
-        return self._j_resource_adapter.getResource(name, type.value)
+        return self._j_resource_adapter.getResource(name, resource_type.value)
 
     @override
     def get_subagent_tool(self, name: str) -> Tool:

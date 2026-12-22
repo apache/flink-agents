@@ -379,7 +379,9 @@ def _put_provider(
     providers: Dict[ResourceType, Dict[str, ResourceProvider]],
     provider: ResourceProvider,
 ) -> None:
-    providers.setdefault(provider.type, {})[provider.name] = provider
+    by_name = providers.setdefault(provider.type, {})
+    assert provider.name not in by_name, f"Duplicate resource name: {provider.name}"
+    by_name[provider.name] = provider
 
 
 def _descriptor_has_skills(descriptor: ResourceDescriptor) -> bool:
@@ -483,6 +485,36 @@ def _augment_router_candidates(
     return localized_all_owners, localized_skill_bearing_owners
 
 
+_RESOURCE_MARKERS = {
+    "_is_chat_model_setup": ResourceType.CHAT_MODEL,
+    "_is_chat_model_connection": ResourceType.CHAT_MODEL_CONNECTION,
+    "_is_decision_model_setup": ResourceType.DECISION_MODEL,
+    "_is_decision_model_connection": ResourceType.DECISION_MODEL_CONNECTION,
+    "_is_embedding_model_setup": ResourceType.EMBEDDING_MODEL,
+    "_is_embedding_model_connection": ResourceType.EMBEDDING_MODEL_CONNECTION,
+    "_is_vector_store": ResourceType.VECTOR_STORE,
+    "_is_media_model_connection": ResourceType.MEDIA_MODEL_CONNECTION,
+    "_is_media_model_setup": ResourceType.MEDIA_MODEL,
+    "_is_rerank_model_connection": ResourceType.RERANK_MODEL_CONNECTION,
+    "_is_rerank_model_setup": ResourceType.RERANK_MODEL,
+    "_is_tool": ResourceType.TOOL,
+    "_is_prompt": ResourceType.PROMPT,
+    "_is_mcp_server": ResourceType.MCP_SERVER,
+    "_is_skills": ResourceType.SKILLS,
+}
+
+
+def _get_decorated_resource_type(member: Any) -> ResourceType | None:
+    """Find the resource marker on a member or its wrapped function."""
+    for marker, resource_type in _RESOURCE_MARKERS.items():
+        if hasattr(member, marker) or (
+            isinstance(member, staticmethod | classmethod)
+            and hasattr(member.__func__, marker)
+        ):
+            return resource_type
+    return None
+
+
 def _get_resource_providers(
     agent: Agent,
     config: AgentConfiguration,
@@ -490,61 +522,27 @@ def _get_resource_providers(
 ) -> Dict[ResourceType, Dict[str, ResourceProvider]]:
     providers: Dict[ResourceType, Dict[str, ResourceProvider]] = {}
     skills_descriptors: Dict[str, Skills] = {}
-    # Phase 2B: collect all non-AGENT resources first (decorators + programmatic).
-    for name, value in agent.__class__.__dict__.items():
-        if (
-            hasattr(value, "_is_chat_model_setup")
-            or hasattr(value, "_is_chat_model_connection")
-            or hasattr(value, "_is_decision_model_setup")
-            or hasattr(value, "_is_decision_model_connection")
-            or hasattr(value, "_is_embedding_model_setup")
-            or hasattr(value, "_is_embedding_model_connection")
-            or hasattr(value, "_is_vector_store")
-            or hasattr(value, "_is_media_model_connection")
-            or hasattr(value, "_is_media_model_setup")
-            or hasattr(value, "_is_rerank_model_connection")
-            or hasattr(value, "_is_rerank_model_setup")
-        ):
-            if isinstance(value, staticmethod):
-                value = value.__func__
+    # Collect all non-AGENT resources first, before compiling child agents.
+    for name, member in agent.__class__.__dict__.items():
+        resource_type = _get_decorated_resource_type(member)
+        if resource_type is None:
+            continue
 
-            if callable(value):
-                descriptor = getattr(agent, name)()
-                resource_type = next(
-                    resource_type
-                    for marker, resource_type in {
-                        "_is_chat_model_setup": ResourceType.CHAT_MODEL,
-                        "_is_chat_model_connection": ResourceType.CHAT_MODEL_CONNECTION,
-                        "_is_decision_model_setup": ResourceType.DECISION_MODEL,
-                        "_is_decision_model_connection": ResourceType.DECISION_MODEL_CONNECTION,
-                        "_is_embedding_model_setup": ResourceType.EMBEDDING_MODEL,
-                        "_is_embedding_model_connection": ResourceType.EMBEDDING_MODEL_CONNECTION,
-                        "_is_vector_store": ResourceType.VECTOR_STORE,
-                        "_is_media_model_connection": ResourceType.MEDIA_MODEL_CONNECTION,
-                        "_is_media_model_setup": ResourceType.MEDIA_MODEL,
-                        "_is_rerank_model_connection": ResourceType.RERANK_MODEL_CONNECTION,
-                        "_is_rerank_model_setup": ResourceType.RERANK_MODEL,
-                    }.items()
-                    if hasattr(value, marker)
-                    or hasattr(agent.__class__.__dict__[name], marker)
-                )
-                provider = (
-                    JavaResourceProvider
-                    if descriptor.language == "java"
-                    else PythonResourceProvider
-                )
-                _put_provider(providers, provider.get(name, descriptor, resource_type))
+        if not isinstance(member, staticmethod):
+            msg = (
+                f"Resource declaration '{name}' requires @staticmethod. "
+                "Use add_resource() in __init__ for instance-specific resources."
+            )
+            raise TypeError(msg)
 
-        elif hasattr(value, "_is_tool"):
+        func = member.__func__
+        if resource_type == ResourceType.TOOL:
             _check_tool_name_not_reserved(name)
-            injected_args = getattr(value, "_injected_args", None)
-            if isinstance(value, staticmethod):
-                value = value.__func__
-                injected_args = injected_args or getattr(value, "_injected_args", None)
-
-            if callable(value):
-                # TODO: support other tool type.
-                tool = Tool.from_callable(func=value, injected_args=injected_args)
+            injected_args = getattr(member, "_injected_args", None) or getattr(
+                func, "_injected_args", None
+            )
+            if callable(func):
+                tool = Tool.from_callable(func=func, injected_args=injected_args)
                 _put_provider(
                     providers,
                     PythonSerializableResourceProvider.from_resource(
@@ -556,26 +554,25 @@ def _get_resource_providers(
                         ),
                     ),
                 )
-        elif hasattr(value, "_is_prompt"):
-            if isinstance(value, staticmethod):
-                value = value.__func__
-            prompt = value()
+        elif resource_type == ResourceType.PROMPT:
             _put_provider(
                 providers,
                 PythonSerializableResourceProvider.from_resource(
-                    name=name, resource=prompt
+                    name=name, resource=func()
                 ),
             )
-        elif hasattr(value, "_is_mcp_server"):
-            if isinstance(value, staticmethod):
-                value = value.__func__
-
-            descriptor = value()
-            _add_mcp_server(name, providers, descriptor)
-        elif hasattr(value, "_is_skills"):
-            if isinstance(value, staticmethod):
-                value = value.__func__
-            skills_descriptors[name] = value()
+        elif resource_type == ResourceType.MCP_SERVER:
+            _add_mcp_server(name, providers, func())
+        elif resource_type == ResourceType.SKILLS:
+            skills_descriptors[name] = func()
+        elif callable(func):
+            descriptor = func()
+            provider = (
+                JavaResourceProvider
+                if descriptor.language == "java"
+                else PythonResourceProvider
+            )
+            _put_provider(providers, provider.get(name, descriptor, resource_type))
 
     # Retrieve non-AGENT resources declared programmatically via add_resource.
     for name, prompt in agent.resources[ResourceType.PROMPT].items():
@@ -787,10 +784,20 @@ def _add_mcp_server(
 
     The server is not contacted here. Its tools and prompts are discovered when
     the operator starts, see ``flink_agents.runtime.mcp_resource_discovery``.
+
+    The ``mcp`` alias resolves directly to the built-in implementation for the
+    declared language, because the YAML ``type`` already fixes it, so the
+    descriptor always names a real class here.
+
+    A Java declaration is carried by a ``JavaResourceProvider`` for the Java
+    runtime, which owns its discovery; the Python runtime never provides it.
     """
-    _put_provider(
-        providers, PythonResourceProvider.get(name=name, descriptor=descriptor)
+    provider = (
+        JavaResourceProvider.get(name, descriptor, ResourceType.MCP_SERVER)
+        if descriptor.language == "java"
+        else PythonResourceProvider.get(name=name, descriptor=descriptor)
     )
+    _put_provider(providers, provider)
 
 
 SKILLS_CONFIG = "_skills_config"

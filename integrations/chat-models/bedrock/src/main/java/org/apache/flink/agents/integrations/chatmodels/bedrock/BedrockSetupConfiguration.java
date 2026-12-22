@@ -21,11 +21,12 @@ package org.apache.flink.agents.integrations.chatmodels.bedrock;
 import org.apache.flink.agents.api.annotation.ApiVersions;
 import org.apache.flink.agents.api.annotation.Stable;
 import org.apache.flink.agents.api.chat.model.BaseChatModelSetupConfiguration;
+import org.apache.flink.agents.api.configuration.NonBlank;
 import org.apache.flink.agents.api.configuration.NumericRange;
 import org.apache.flink.agents.api.configuration.ResourceOption;
 import org.apache.flink.agents.api.resource.ResourceName;
-import org.apache.flink.agents.api.utils.StringValidationUtils;
 
+import java.util.List;
 import java.util.Map;
 
 /** Initialization parameters for {@link BedrockChatModelSetup}. */
@@ -36,6 +37,7 @@ public final class BedrockSetupConfiguration extends BaseChatModelSetupConfigura
     public static final ResourceOption<String> MODEL =
             ResourceOption.builder("model", String.class)
                     .required()
+                    .constraint(new NonBlank())
                     .description("Bedrock model or inference profile ID for Converse.")
                     .build();
 
@@ -52,12 +54,10 @@ public final class BedrockSetupConfiguration extends BaseChatModelSetupConfigura
                     .build();
 
     private BedrockSetupConfiguration(Map<String, Object> arguments) {
-        super(arguments);
+        super(arguments, List.of(MODEL, TEMPERATURE, MAX_TOKENS));
     }
 
     static BedrockSetupConfiguration fromArguments(Map<String, Object> arguments) {
-        // Check the raw model before ResourceConfiguration can convert it to a string.
-        StringValidationUtils.requireNonBlank(arguments.get(MODEL.getKey()), MODEL.getKey());
         return new BedrockSetupConfiguration(arguments);
     }
 }

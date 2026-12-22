@@ -27,7 +27,6 @@ import org.apache.flink.agents.api.chat.messages.ImageBlock;
 import org.apache.flink.agents.api.chat.messages.TextBlock;
 import org.apache.flink.agents.api.context.RunnerContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
-import org.apache.flink.agents.api.resource.ResourceName;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.resource.TestResourceContexts;
 import org.apache.flink.agents.api.tools.ToolMetadata;
@@ -36,6 +35,7 @@ import org.apache.flink.agents.api.tools.ToolResponse;
 import org.apache.flink.agents.integrations.mcp.MCPPrompt;
 import org.apache.flink.agents.integrations.mcp.MCPServer;
 import org.apache.flink.agents.integrations.mcp.MCPTool;
+import org.apache.flink.agents.plan.resourceprovider.JavaResourceProvider;
 import org.apache.flink.agents.plan.resourceprovider.ResourceProvider;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.condition.DisabledOnJre;
@@ -79,7 +79,8 @@ class AgentPlanDeclareMCPServerTest {
 
         @org.apache.flink.agents.api.annotation.MCPServer
         public static ResourceDescriptor testMcpServer() {
-            return ResourceDescriptor.Builder.newBuilder(ResourceName.MCP_SERVER)
+            return ResourceDescriptor.Builder.newBuilder(
+                            "org.apache.flink.agents.integrations.mcp.MCPServer")
                     .addInitialArgument("endpoint", MCP_ENDPOINT)
                     .addInitialArgument("timeout", Duration.ofSeconds(30))
                     .build();
@@ -230,6 +231,7 @@ class AgentPlanDeclareMCPServerTest {
 
     @Test
     @DisabledOnJre(JRE.JAVA_11)
+    @DisplayName("Retrieve MCP tool at runtime - add tool")
     void retrieveMCPToolAdd() throws Exception {
         MCPServer server = instantiateMCPServer();
         try {
@@ -294,5 +296,23 @@ class AgentPlanDeclareMCPServerTest {
         } finally {
             server.close();
         }
+    }
+
+    @Test
+    @DisabledOnJre(JRE.JAVA_11)
+    @DisplayName("Renaming an MCP declaration keeps its arguments")
+    void renamingAnMCPDeclarationKeepsItsArguments() {
+        JavaResourceProvider provider =
+                (JavaResourceProvider)
+                        agentPlan
+                                .getResourceProviders()
+                                .get(ResourceType.MCP_SERVER)
+                                .get("testMcpServer");
+
+        // The rename builds a fresh descriptor, so the endpoint and timeout the
+        // annotation declared have to be carried over explicitly.
+        Map<String, Object> arguments = provider.getDescriptor().getInitialArguments();
+        assertEquals(MCP_ENDPOINT, arguments.get("endpoint"));
+        assertTrue(arguments.containsKey("timeout"));
     }
 }

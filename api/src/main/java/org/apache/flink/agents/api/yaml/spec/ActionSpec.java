@@ -22,6 +22,7 @@ import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.JsonNode;
+import org.apache.flink.agents.api.annotation.Internal;
 import org.apache.flink.agents.api.yaml.Language;
 
 import java.util.ArrayList;
@@ -35,6 +36,7 @@ import java.util.Map;
  * expression. Entries are classified and validated during {@code AgentPlan} construction.
  */
 @JsonIgnoreProperties(ignoreUnknown = false)
+@Internal
 public final class ActionSpec {
     private final String name;
     private final String function;

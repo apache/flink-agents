@@ -21,11 +21,12 @@ package org.apache.flink.agents.integrations.chatmodels.gemini;
 import org.apache.flink.agents.api.annotation.ApiVersions;
 import org.apache.flink.agents.api.annotation.Stable;
 import org.apache.flink.agents.api.chat.model.BaseChatModelSetupConfiguration;
+import org.apache.flink.agents.api.configuration.NonBlank;
 import org.apache.flink.agents.api.configuration.NumericRange;
 import org.apache.flink.agents.api.configuration.ResourceOption;
 import org.apache.flink.agents.api.resource.ResourceName;
 
-import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /** Initialization parameters for {@link GeminiChatModelSetup}. */
@@ -36,6 +37,7 @@ public final class GeminiSetupConfiguration extends BaseChatModelSetupConfigurat
     public static final ResourceOption<String> MODEL =
             ResourceOption.builder("model", String.class)
                     .defaultValue("gemini-3.1-pro-preview")
+                    .constraint(new NonBlank())
                     .description(
                             "Gemini model name. An omitted or null model uses the setup default.")
                     .build();
@@ -54,40 +56,11 @@ public final class GeminiSetupConfiguration extends BaseChatModelSetupConfigurat
                     .description("Maximum number of tokens to generate.")
                     .build();
 
-    @SuppressWarnings("unchecked")
-    public static final ResourceOption<Map<String, Object>> ADDITIONAL_KWARGS =
-            ResourceOption.builder(
-                            "additional_kwargs", (Class<Map<String, Object>>) (Class<?>) Map.class)
-                    .defaultValue(Map.of())
-                    .description("Additional Gemini parameters: top_k, top_p and stop_sequences.")
-                    .build();
-
     private GeminiSetupConfiguration(Map<String, Object> arguments) {
-        super(arguments);
-        if (get(MODEL).isBlank()) {
-            throw new IllegalArgumentException("Chat model setup model must not be blank.");
-        }
-        validateAdditionalKwargs(get(ADDITIONAL_KWARGS));
+        super(arguments, List.of(MODEL, TEMPERATURE, MAX_OUTPUT_TOKENS));
     }
 
     static GeminiSetupConfiguration fromArguments(Map<String, Object> arguments) {
-        Object model = arguments.get(MODEL.getKey());
-        if (model != null && !(model instanceof String)) {
-            throw new IllegalArgumentException("model: expected a string");
-        }
-        // A null model selects the same default as an omitted model.
-        if (model == null && arguments.containsKey(MODEL.getKey())) {
-            arguments = new HashMap<>(arguments);
-            arguments.remove(MODEL.getKey());
-        }
         return new GeminiSetupConfiguration(arguments);
-    }
-
-    static void validateAdditionalKwargs(Map<?, ?> kwargs) {
-        for (Object key : kwargs.keySet()) {
-            if (!(key instanceof String)) {
-                throw new IllegalArgumentException("additional_kwargs: expected string keys");
-            }
-        }
     }
 }

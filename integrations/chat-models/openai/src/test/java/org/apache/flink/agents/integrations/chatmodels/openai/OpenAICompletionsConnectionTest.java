@@ -193,7 +193,6 @@ class OpenAICompletionsConnectionTest {
         ResourceDescriptor desc =
                 ResourceDescriptor.Builder.newBuilder(OpenAICompletionsConnection.class.getName())
                         .addInitialArgument("api_key", "test-key")
-                        .addInitialArgument("model", "gpt-4o")
                         .build();
         return new OpenAICompletionsConnection(desc, NOOP);
     }
@@ -203,7 +202,6 @@ class OpenAICompletionsConnectionTest {
                 ResourceDescriptor.Builder.newBuilder(OpenAICompletionsConnection.class.getName())
                         .addInitialArgument("api_key", "test-key")
                         .addInitialArgument("api_base_url", apiBaseUrl)
-                        .addInitialArgument("model", "gpt-4o")
                         .build();
         return new OpenAICompletionsConnection(desc, NOOP);
     }
@@ -216,6 +214,16 @@ class OpenAICompletionsConnectionTest {
 
     private static List<ChatMessage> userMessage() {
         return List.of(new ChatMessage(MessageRole.USER, "hi"));
+    }
+
+    @Test
+    void rejectsFractionalTokenLimit() {
+        Map<String, Object> parameters = params("gpt-4o");
+        parameters.put("max_completion_tokens", 2.5);
+        assertThatThrownBy(
+                        () -> connection().buildRequest(userMessage(), List.of(), parameters, null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("max_completion_tokens");
     }
 
     @Test
@@ -569,7 +577,6 @@ class OpenAICompletionsConnectionTest {
                         ResourceDescriptor.Builder.newBuilder(
                                         OpenAICompletionsConnection.class.getName())
                                 .addInitialArgument("api_key", "test-key")
-                                .addInitialArgument("model", "gpt-4o")
                                 .build(),
                         NOOP) {
                     @Override

@@ -416,7 +416,9 @@ class MCPServer(Resource, ABC):
     )
     auth: AnyMCPAuth | None = None
     max_retries: int = MCPServerConfiguration.MAX_RETRIES.get_default_value()
-    initial_backoff: timedelta = MCPServerConfiguration.INITIAL_BACKOFF.get_default_value()
+    initial_backoff: timedelta = (
+        MCPServerConfiguration.INITIAL_BACKOFF.get_default_value()
+    )
     max_backoff: timedelta = MCPServerConfiguration.MAX_BACKOFF.get_default_value()
 
     session: ClientSession = Field(default=None, exclude=True)
@@ -437,15 +439,7 @@ class MCPServer(Resource, ABC):
             for key in ("resource_context", "session", "connection_context")
             if key in arguments
         }
-        try:
-            config = MCPServerConfiguration.from_arguments(arguments)
-        except ValueError as exc:
-            # Pydantic normally attaches the entire input to model-level errors,
-            # even with hide_input_in_errors enabled for their string form.
-            raise ValidationError.from_exception_data(
-                cls.__name__,
-                [{"type": "value_error", "loc": (), "ctx": {"error": str(exc)}}],
-            ) from None
+        config = MCPServerConfiguration.from_arguments(arguments)
         return {**config._as_arguments(), **internal}
 
     @classmethod

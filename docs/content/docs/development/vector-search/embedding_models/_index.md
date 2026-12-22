@@ -295,6 +295,37 @@ provider converts its supported block types directly and rejects unsupported one
 
 The setup class acts as a high-level configuration interface that defines which connection to use and how to configure the embedding model.
 
+Providers can use `BaseEmbeddingModelSetupConfiguration` to declare which model
+parameters are sent with each request. In Java, pass the list of request
+options to the configuration's superclass constructor and the parsed configuration
+to the setup. In Python, list the option keys in `OPTIONS`, expose the
+corresponding setup fields and set `_setup_configuration` to the configuration
+class. Include `model` in the request options, but not `connection` or
+`additional_kwargs`, which the configuration already declares.
+Setup creation fails if a request option is reserved, isn't declared on the
+configuration, or has no corresponding Python setup field.
+Configurations without request options reject an explicit `additional_kwargs`
+(even an empty map) unless the provider handles it directly.
+
+Declare `model` as a string option with the `NonBlank` constraint. As with
+chat models, the option parser converts the effective model ID to a string
+before checking it, both at initialization and on each override. For example,
+`123` becomes `"123"`. Blank names are rejected, and valid names are not
+trimmed. The connection reference must already be a non-blank string.
+
+For these setups, entries in `additional_kwargs` override named setup options
+before validation. `getParameters()` / `model_kwargs` returns the flat result.
+Pass overrides directly to `embed`, not inside `additional_kwargs` (even an
+empty or null map). Only supplied options are converted and validated for that
+call. An omitted option keeps its setup value, an explicit null clears a
+nullable option, and a map replaces the previous value rather than merging
+its entries. Providers decide which additional fields they support.
+Do not use `connection`, `resource_context`, `self`, `content` or `input`
+as request options. The resource and method arguments own those names.
+
+Custom setups can override the getter to choose which parameters to forward
+to the connection:
+
 {{< tabs "Custom Embedding Setup" >}}
 
 {{< tab "Python" >}}

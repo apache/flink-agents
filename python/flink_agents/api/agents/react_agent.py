@@ -46,11 +46,7 @@ from flink_agents.api.events.event import Event, InputEvent, OutputEvent
 from flink_agents.api.events.event_type import EventType
 from flink_agents.api.prompts.prompt import Prompt
 from flink_agents.api.react_loop_budget import ReActLoopBudget
-from flink_agents.api.resource import (
-    MODEL_ROUTER_PLACEHOLDER,
-    ResourceDescriptor,
-    ResourceType,
-)
+from flink_agents.api.resource import ResourceDescriptor, ResourceName, ResourceType
 from flink_agents.api.runner_context import RunnerContext
 from flink_agents.api.skills import Skills
 from flink_agents.api.stability import Experimental, internal, stable
@@ -82,14 +78,14 @@ _SKILLS_RESOURCE_NAME = "_react_agent_skills"
 _RESERVED_MODEL_NAMES = frozenset({_DEFAULT_CHAT_MODEL, _DEFAULT_MODEL_ROUTER})
 _PYTHON_ROUTER_TARGETS = frozenset(
     {
-        ("", MODEL_ROUTER_PLACEHOLDER),
+        ("", ResourceName.ModelRouter.MODEL_ROUTER),
         ("flink_agents.plan.routing.model_router", "ModelRouter"),
         ("flink_agents.api.chat_models.routing", "ModelRouter"),
     }
 )
 _JAVA_ROUTER_TARGETS = frozenset(
     {
-        MODEL_ROUTER_PLACEHOLDER,
+        ResourceName.ModelRouter.Java.MODEL_ROUTER,
         "org.apache.flink.agents.plan.routing.ModelRouter",
         "org.apache.flink.agents.api.chat.model.routing.ModelRouter",
     }

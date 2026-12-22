@@ -25,6 +25,7 @@ from typing_extensions import override
 
 from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.events.event import BuiltInAttribute, Event
+from flink_agents.api.events.event_type import EventType
 from flink_agents.api.stability import experimental
 
 
@@ -135,35 +136,35 @@ class MemoryEvent(Event):
 class ShortTermWriteEvent(MemoryEvent):
     """Memory observation event: a write to short-term memory."""
 
-    EVENT_TYPE: ClassVar[str] = "_short_term_write_event"
+    EVENT_TYPE: ClassVar[str] = EventType.ShortTermWriteEvent
 
 
 @experimental(since=V1_0_0)
 class ShortTermReadEvent(MemoryEvent):
     """Memory observation event: a read from short-term memory."""
 
-    EVENT_TYPE: ClassVar[str] = "_short_term_read_event"
+    EVENT_TYPE: ClassVar[str] = EventType.ShortTermReadEvent
 
 
 @experimental(since=V1_0_0)
 class SensoryWriteEvent(MemoryEvent):
     """Memory observation event: a write to sensory memory."""
 
-    EVENT_TYPE: ClassVar[str] = "_sensory_write_event"
+    EVENT_TYPE: ClassVar[str] = EventType.SensoryWriteEvent
 
 
 @experimental(since=V1_0_0)
 class SensoryReadEvent(MemoryEvent):
     """Memory observation event: a read from sensory memory."""
 
-    EVENT_TYPE: ClassVar[str] = "_sensory_read_event"
+    EVENT_TYPE: ClassVar[str] = EventType.SensoryReadEvent
 
 
 @experimental(since=V1_0_0)
 class LongTermUpdateEvent(MemoryEvent):
     """Long-term memory adds, updates, item deletes, and set clears."""
 
-    EVENT_TYPE: ClassVar[str] = "_long_term_update_event"
+    EVENT_TYPE: ClassVar[str] = EventType.LongTermUpdateEvent
 
     def __init__(
         self,
@@ -197,7 +198,7 @@ class LongTermUpdateEvent(MemoryEvent):
 class LongTermGetEvent(MemoryEvent):
     """Memory observation event: a long-term memory read by id."""
 
-    EVENT_TYPE: ClassVar[str] = "_long_term_get_event"
+    EVENT_TYPE: ClassVar[str] = EventType.LongTermGetEvent
 
 
 @experimental(since=V1_0_0)
@@ -208,7 +209,7 @@ class LongTermSearchEvent(MemoryEvent):
     list; ``results`` exposes that shape.
     """
 
-    EVENT_TYPE: ClassVar[str] = "_long_term_search_event"
+    EVENT_TYPE: ClassVar[str] = EventType.LongTermSearchEvent
 
     @property
     def results(self) -> Dict[str, Dict[str, List[Dict[str, Any]]]]:

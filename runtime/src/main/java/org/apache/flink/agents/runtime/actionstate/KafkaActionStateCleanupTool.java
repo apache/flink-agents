@@ -36,10 +36,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-import static org.apache.flink.agents.api.configuration.AgentConfigOptions.KAFKA_ACTION_STATE_CLEANUP_CONTROL_TOPIC;
-import static org.apache.flink.agents.api.configuration.AgentConfigOptions.KAFKA_ACTION_STATE_TOPIC;
-import static org.apache.flink.agents.api.configuration.AgentConfigOptions.KAFKA_ACTION_STATE_TOPIC_REPLICATION_FACTOR;
-import static org.apache.flink.agents.api.configuration.AgentConfigOptions.KAFKA_BOOTSTRAP_SERVERS;
+import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.KAFKA_BOOTSTRAP_SERVERS;
+import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.KAFKA_CLEANUP_CONTROL_TOPIC;
+import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.KAFKA_REPLICATION_FACTOR;
+import static org.apache.flink.agents.api.configuration.ActionStateStoreOptions.KAFKA_TOPIC;
 
 /** Command-line entry point for planning and applying checkpoint-aligned Kafka cleanup. */
 public final class KafkaActionStateCleanupTool {
@@ -117,12 +117,11 @@ public final class KafkaActionStateCleanupTool {
                         Files.readString(planPath, StandardCharsets.UTF_8));
         AgentConfiguration configuration = new AgentConfiguration();
         configuration.set(KAFKA_BOOTSTRAP_SERVERS, required(options, "bootstrap-servers"));
-        configuration.set(
-                KAFKA_ACTION_STATE_CLEANUP_CONTROL_TOPIC, required(options, "control-topic"));
-        configuration.set(KAFKA_ACTION_STATE_TOPIC, plan.getTopic());
+        configuration.set(KAFKA_CLEANUP_CONTROL_TOPIC, required(options, "control-topic"));
+        configuration.set(KAFKA_TOPIC, plan.getTopic());
         if (options.containsKey("replication-factor")) {
             int replicationFactor = Integer.parseInt(options.get("replication-factor"));
-            configuration.set(KAFKA_ACTION_STATE_TOPIC_REPLICATION_FACTOR, replicationFactor);
+            configuration.set(KAFKA_REPLICATION_FACTOR, replicationFactor);
         }
 
         try (KafkaActionStateCleanupCoordinator coordinator =

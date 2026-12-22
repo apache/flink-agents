@@ -117,19 +117,24 @@ Unknown connection and setup parameters are rejected.
 | `text_type` | str | None | `"query"` or `"document"` for the text API. Rejected with `api_type="multimodal"`. |
 | `dimension` | int | None | Positive number of output vector dimensions (model-dependent) |
 | `instruct` | str | None | Task instruction for queries. The text API ignores it unless `text_type="query"`. |
-| `additional_kwargs` | dict | `{}` | Additional DashScope model parameters |
+| `additional_kwargs` | dict | `{}` | Additional DashScope parameters at initialization only. Omit this field or pass a map, not `None`. |
 
 Entries in `additional_kwargs` that match `model`, `api_type`, `text_type`,
-`dimension` or `instruct` override that parameter before validation. Other entries
-are not checked when the setup is created, so a misspelled name there is not reported.
+`dimension` or `instruct` override that parameter before validation. The setup
+selects the default model using the resulting `api_type`. Additional provider
+fields are passed through; misspellings in these fields may not be reported.
 
-Keyword arguments to `embed()` apply to that call only. Overrides of `model`,
-`api_type`, `text_type`, `dimension` and `instruct` are checked by the same rules as
-when the setup is created, before any request: `model` and `api_type` must not be
-`None`, `model` must not be blank, and `text_type` is rejected if the call's effective
-`api_type` is `multimodal`. Other keyword arguments are passed through unchecked.
-When a call changes `api_type`,
-also pass a `model` for that API.
+Pass overrides directly to the setup's `embed()`, for example
+`setup.embed("query", dimension=256)`. The setup converts and validates the
+supplied options for this call only. It rejects `additional_kwargs` even when
+empty or `None`. `model` and `api_type` cannot be `None` on a call.
+Model IDs are converted to strings before the setup checks for blank names.
+
+To switch from a text setup to multimodal, supply the model for that API and
+clear any inherited `text_type`. For example,
+`setup.embed("query", api_type="multimodal", model="qwen3-vl-embedding", text_type=None)`.
+Leaving a non-null `text_type` in the merged parameters fails before dispatch.
+The next call still uses the original text setup.
 
 Validation errors from setup and connection creation, and from these per-call checks,
 name the parameter but not its value. Errors from the DashScope SDK or service are
@@ -195,8 +200,17 @@ Unknown parameters are rejected when the connection is created. The connection d
 | `connection` | String | Required | Registered connection Resource name; must not be blank |
 | `model` | String | `"amazon.titan-embed-text-v2:0"` | Embedding model ID; omitted or null uses this setup default. Requests use the Titan Text Embeddings V2 format, so other model families are not supported |
 | `dimensions` | int | None | Output embedding dimensions: 256, 512, or 1024. Other values are rejected |
+| `additional_kwargs` | Map | `{}` | Initialization only. Entries for `model` and `dimensions` override the named parameters before validation. |
 
-Unknown parameters are rejected when the setup is created.
+The setup accepts only `model` and `dimensions` as request parameters. It
+converts model IDs to strings before rejecting blank names. Other
+keys, including `normalize`, are rejected in setup extras and in per-call
+overrides. Pass overrides directly, for example
+`setup.embed("query", Map.of("dimensions", 512))` in Java or
+`setup.embed("query", dimensions=512)` from Python using the Java setup.
+The size is validated before contacting Bedrock. Passing a null dimension
+uses the model's default for that call; omitting it uses the setup value.
+Do not pass `additional_kwargs` to `embed`, even when empty or null.
 
 {{< /tab >}}
 
@@ -295,9 +309,9 @@ Unknown parameters are rejected when the connection is created.
 | Parameter           | Type | Default              | Description |
 |---------------------|------|----------------------|-------------|
 | `connection`        | str  | Required             | Registered connection Resource name; must not be blank |
-| `model`             | str  | `"nomic-embed-text"` | Embedding model name; omitted or `None` uses this setup default |
-| `truncate`          | bool | `True`               | Whether Ollama truncates inputs that exceed the model's context length; if `False`, such inputs fail |
-| `keep_alive`        | str / float | None          | How long the model stays loaded after a request: an Ollama duration such as `"5m"` or `"-1m"`, or a number of seconds; omitted or `None` uses the Ollama server's default (5 minutes unless `OLLAMA_KEEP_ALIVE` is set). Ollama validates the duration when a request is made |
+| `model`             | str  | `"nomic-embed-text"` | Non-blank embedding model name; omitted or `None` at initialization uses this setup default |
+| `truncate`          | bool | `True`               | Whether Ollama truncates inputs that exceed the model's context length; if `False`, such inputs fail. `None` is rejected |
+| `keep_alive`        | str / int / float | None    | How long the model stays loaded after a request: an Ollama duration such as `"5m"` or `"-1m"`, or a finite number of seconds; omitted or `None` uses the Ollama server's default (5 minutes unless `OLLAMA_KEEP_ALIVE` is set). Ollama validates the duration when a request is made |
 | `additional_kwargs` | dict | `{}`                 | Additional Ollama parameters sent with each request, such as `num_ctx`; entries named `model`, `truncate`, or `keep_alive` override the named parameters. Keys must be strings; `None` is rejected |
 
 {{< /tab >}}
@@ -307,16 +321,25 @@ Unknown parameters are rejected when the connection is created.
 | Parameter           | Type    | Default              | Description |
 |---------------------|---------|----------------------|-------------|
 | `connection`        | String  | Required             | Registered connection Resource name; must not be blank |
-| `model`             | String  | `"nomic-embed-text"` | Embedding model name; omitted or null uses this setup default |
-| `truncate`          | boolean | `true`               | Whether Ollama truncates inputs that exceed the model's context length; if `false`, such inputs fail |
-| `keep_alive`        | String / Number | None         | How long the model stays loaded after a request: an Ollama duration such as `"5m"` or `"-1m"`, or a number of seconds, sent as a duration such as `"300s"`; omitted or null uses the Ollama server's default (5 minutes unless `OLLAMA_KEEP_ALIVE` is set). Ollama validates the duration when a request is made |
+| `model`             | String  | `"nomic-embed-text"` | Non-blank embedding model name; omitted or null at initialization uses this setup default |
+| `truncate`          | boolean | `true`               | Whether Ollama truncates inputs that exceed the model's context length; if `false`, such inputs fail. Null is rejected |
+| `keep_alive`        | String / Number | None         | How long the model stays loaded after a request: an Ollama duration such as `"5m"` or `"-1m"`, or a finite number of seconds, sent as a duration such as `"300s"`; omitted or null uses the Ollama server's default (5 minutes unless `OLLAMA_KEEP_ALIVE` is set). Ollama validates the duration when a request is made |
 | `additional_kwargs` | Map     | `{}`                 | Additional Ollama parameters sent with each request, such as `num_ctx`; entries named `model`, `truncate`, or `keep_alive` override the named parameters. Keys must be strings; null is rejected |
 
 {{< /tab >}}
 
 {{< /tabs >}}
 
-Unknown parameters are rejected when the setup is created.
+Unknown top-level setup parameters are rejected. Use `additional_kwargs` only when creating the setup. Its entries override the matching named parameters before validation. The setup converts model IDs to strings before checking for blank names. Ollama receives `model`, `truncate`, and `keep_alive` as request fields and the remaining entries as model `options`.
+
+Pass overrides directly to `setup.embed`, never in `additional_kwargs` (even an empty map or null). For example, with `keep_alive="5m"`, the following calls disable truncation for one request, keep the five-minute duration, and send only `num_ctx` in `options`:
+
+- Python: `setup.embed("query", truncate=False, num_ctx=2048)`
+- Java: `setup.embed("query", Map.of("truncate", false, "num_ctx", 2048))`
+
+Omitting a field inherits its setup value. To use the server's duration for one call, pass `keep_alive=None` in Python or `Collections.singletonMap("keep_alive", null)` in Java. The next call uses `"5m"` again. A setup rejects a null `model` or `truncate` override before contacting Ollama.
+
+Direct connection calls require a non-blank `model` and flat, provider-ready arguments. Only a direct connection call can pass a null `truncate` to use the server default.
 
 #### Usage Example
 {{< tabs "Ollama Usage Example" >}}
@@ -425,8 +448,9 @@ class MyAgent(Agent):
         return ResourceDescriptor(
             clazz=ResourceName.EmbeddingModel.OPENAI_SETUP,
             connection="openai_connection",
-            model="your-embedding-model-here",
-            encoding_format="float"
+            model="text-embedding-3-small",
+            dimensions=512,
+            additional_kwargs={"user": "indexer"},
         )
 ```
 {{< /tab >}}
@@ -450,6 +474,7 @@ public class MyAgent extends Agent {
                 .addInitialArgument("connection", "openaiConnection")
                 .addInitialArgument("model", "text-embedding-3-small")
                 .addInitialArgument("dimensions", 512)
+                .addInitialArgument("additional_kwargs", Map.of("user", "indexer"))
                 .build();
     }
 
@@ -490,7 +515,7 @@ public class MyAgent extends Agent {
 
 {{< /tabs >}}
 
-`null` or `None` is rejected for every parameter that has a default, and for `api_key`. Note that `timeout` is a number of seconds in Python but a duration in Java, where a bare integer means milliseconds. Unknown parameters, including `model`, `request_timeout`, `organization`, and `project`, are rejected when the connection is created. In Python, our validation errors never contain parameter values; in Java, our errors for unknown parameters and for `default_headers` name the parameter but not its value. Errors raised by the OpenAI SDK or service are outside this guarantee.
+`null` or `None` is rejected for every parameter that has a default, and for `api_key`. Note that `timeout` is a number of seconds in Python but a duration in Java, where a bare integer means milliseconds. Unknown parameters, including `model`, `request_timeout`, `organization`, and `project`, are rejected when the connection is created. By default, framework-generated validation error messages omit user-provided parameter values in both languages. Errors raised by the OpenAI SDK or service are outside this guarantee.
 
 #### OpenAIEmbeddingModelSetup Parameters
 
@@ -504,7 +529,7 @@ public class MyAgent extends Agent {
 | `model`             | str  | Required  | OpenAI embedding model name, such as `"text-embedding-3-small"`; must not be blank. May instead be given as an `additional_kwargs` entry |
 | `encoding_format`   | str  | `"float"` | `"float"` or `"base64"`; base64 responses are decoded to floats |
 | `dimensions`        | int  | None      | Number of dimensions of the output embeddings, an integer from 1 to 2147483647 (text-embedding-3 and later models only); omitted uses the model default |
-| `additional_kwargs` | dict | `{}`      | Extra request body properties sent with each request, such as `user`; entries with a `None` value are omitted. Entries named `model`, `encoding_format`, or `dimensions` override the named parameters and are validated like them; `input` is rejected. Keys must be strings; `None` is rejected when the setup is created |
+| `additional_kwargs` | dict | `{}`      | Setup-only mapping with string keys. Entries override named parameters or supply extra request body fields such as `user`. The mapping itself cannot be `None` |
 
 {{< /tab >}}
 
@@ -516,17 +541,40 @@ public class MyAgent extends Agent {
 | `model`             | String  | Required  | OpenAI embedding model name, such as `"text-embedding-3-small"`; must not be blank. May instead be given as an `additional_kwargs` entry |
 | `encoding_format`   | String  | `"float"` | `"float"` or `"base64"`; base64 responses are decoded to floats |
 | `dimensions`        | Integer | None      | Number of dimensions of the output embeddings, an integer from 1 to 2147483647 (text-embedding-3 and later models only); omitted uses the model default |
-| `additional_kwargs` | Map     | `{}`      | Extra request body properties sent with each request, such as `user`; entries with a null value are omitted. Entries named `model`, `encoding_format`, or `dimensions` override the named parameters and are validated like them; `input` is rejected. Keys must be strings; null is rejected when the setup is created, and every value must be convertible to JSON |
+| `additional_kwargs` | Map     | `{}`      | Setup-only map with string keys. Entries override named parameters or supply extra request body fields such as `user`. The map itself cannot be null, and extra values must be convertible to JSON |
 
 {{< /tab >}}
 
 {{< /tabs >}}
 
-Unknown parameters, including `user`, are rejected when the setup is created; pass `user` in `additional_kwargs`. Unknown parameters are named without their values.
+#### Extra body fields and per-call overrides
 
-Parameters passed to the setup's `embed` override its parameters key by key; the setup validates them by the same rules before any request is sent, also for an empty batch. In Java, per-call values are converted as at creation, so a `Long` or `"256"` `dimensions` is accepted; in Python, per-call values must already have the declared type, so `dimensions` must be an `int`. A per-call `additional_kwargs` replaces the setup's map rather than merging with it, except that setup entries named `model`, `encoding_format`, or `dimensions` stay in effect until that parameter is overridden. A null or `None` `dimensions` sends none, while a null or `None` `encoding_format` or `additional_kwargs` is rejected; pass `"float"` or an empty map to reset them. Any other per-call parameter is rejected; pass extra request body fields, such as `user`, through `additional_kwargs` instead.
+At setup creation, including in YAML, put extra fields such as `user` in `additional_kwargs`. Unknown top-level setup keys are rejected. Entries named `model`, `encoding_format`, or `dimensions` take precedence over the corresponding top-level values **before** conversion and validation. The setup's `model_kwargs` (Python) or `getParameters()` (Java) returns a fresh, flat map: read `user` directly, not through `additional_kwargs`.
 
-Calling the connection's `embed` directly skips the setup's validation and resolution, so the caller supplies resolved parameters: `model`, `encoding_format` (`"float"` when null or omitted), `dimensions`, and `additional_kwargs`, whose non-null entries are sent as extra request body fields. The connection only rejects an `additional_kwargs` that is not a map or that repeats a request field (`input`, `model`, `encoding_format`, `dimensions`), ignores other parameters, and leaves value rules to the SDK and OpenAI. In Python, call `open()` on a connection before calling its `embed` directly and `close()` when done; an unopened or closed connection raises a `RuntimeError`.
+When calling the setup's `embed`, pass overrides **directly** instead of wrapping them in `additional_kwargs`. The setup rejects the wrapper even if empty or null. Each override replaces just that field for one request, including the entire value of a map-valued field. For the setup above:
+
+{{< tabs "OpenAI embedding overrides" >}}
+{{< tab "Python" >}}
+```python
+setup.embed("first", user="batch")     # 512 dimensions, user "batch"
+setup.embed("second", dimensions=None)  # Model default dimensions, user "indexer"
+setup.embed("third")                    # 512 dimensions, user "indexer"
+```
+{{< /tab >}}
+{{< tab "Java" >}}
+```java
+setup.embed("first", Map.of("user", "batch")); // 512 dimensions, user "batch"
+Map<String, Object> overrides = new HashMap<>();
+overrides.put("dimensions", null);
+setup.embed("second", overrides); // Model default dimensions, user "indexer"
+setup.embed("third");             // 512 dimensions, user "indexer"
+```
+{{< /tab >}}
+{{< /tabs >}}
+
+The setup converts and validates overrides as it does at creation, even for an empty batch. Both languages convert model IDs to strings before rejecting blank names and accept a decimal integer string such as `"256"` for `dimensions`. A null or `None` `dimensions` or extra field is omitted from the request; `model` and `encoding_format` cannot be null. The input always comes from `embed`'s content. Do not pass `input`, resource references, or connection settings such as `api_key` as request fields. Only supply extra JSON fields supported by your endpoint.
+
+Calling the connection's `embed` directly skips setup parsing and validation. Supply the resolved `model`, optional integer `dimensions`, `encoding_format` (`"float"` when null or omitted), and any extra body fields in the same flat form. The connection rejects input overrides and client settings such as `api_key`. It sends other non-null extras as request body fields, so supply only fields intended for the endpoint. In Python, call `open()` before calling the connection's `embed` directly and `close()` when done; an unopened or closed connection raises a `RuntimeError`.
 
 A batch of texts is embedded in a single request, so it must stay within OpenAI's per-request limits (2048 inputs at the time of writing); split larger batches before calling. Token usage reported by the API is available in the `EmbeddingResult` returned by `embed`.
 
