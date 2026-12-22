@@ -43,6 +43,7 @@ language.
 from dataclasses import dataclass
 from typing import Annotated, Dict
 
+from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.events.event_type import EventType
 from flink_agents.api.resource import ResourceName, ResourceType
 from flink_agents.api.stability import (
@@ -87,7 +88,9 @@ _CLAZZ_ALIAS_DEFINITIONS: dict[ResourceType, dict[str, dict[str, str | _Alias]]]
             "openai": ResourceName.ChatModel.OPENAI_COMPLETIONS_CONNECTION,
             "anthropic": ResourceName.ChatModel.ANTHROPIC_CONNECTION,
             "dashscope": ResourceName.ChatModel.DASHSCOPE_CONNECTION,
-            "azure_openai": ResourceName.ChatModel.AZURE_OPENAI_CONNECTION,
+            "azure_openai": _Alias(
+                ResourceName.ChatModel.AZURE_OPENAI_CONNECTION, Stable(since=V1_0_0)
+            ),
             "vllm": ResourceName.ChatModel.VLLM_CONNECTION,
             "watsonx": ResourceName.ChatModel.WATSONX_CONNECTION,
         },
@@ -97,7 +100,10 @@ _CLAZZ_ALIAS_DEFINITIONS: dict[ResourceType, dict[str, dict[str, str | _Alias]]]
             "openai_responses": ResourceName.ChatModel.Java.OPENAI_RESPONSES_CONNECTION,
             "anthropic": ResourceName.ChatModel.Java.ANTHROPIC_CONNECTION,
             "gemini": ResourceName.ChatModel.Java.GEMINI_CONNECTION,
-            "azure_openai": ResourceName.ChatModel.Java.AZURE_OPENAI_CONNECTION,
+            "azure_openai": _Alias(
+                ResourceName.ChatModel.Java.AZURE_OPENAI_CONNECTION,
+                Stable(since=V1_0_0),
+            ),
             "bedrock": ResourceName.ChatModel.Java.BEDROCK_CONNECTION,
             "vllm": ResourceName.ChatModel.Java.VLLM_CONNECTION,
             "watsonx": ResourceName.ChatModel.Java.WATSONX_CONNECTION,
@@ -109,7 +115,9 @@ _CLAZZ_ALIAS_DEFINITIONS: dict[ResourceType, dict[str, dict[str, str | _Alias]]]
             "openai": ResourceName.ChatModel.OPENAI_COMPLETIONS_SETUP,
             "anthropic": ResourceName.ChatModel.ANTHROPIC_SETUP,
             "dashscope": ResourceName.ChatModel.DASHSCOPE_SETUP,
-            "azure_openai": ResourceName.ChatModel.AZURE_OPENAI_SETUP,
+            "azure_openai": _Alias(
+                ResourceName.ChatModel.AZURE_OPENAI_SETUP, Stable(since=V1_0_0)
+            ),
             "vllm": ResourceName.ChatModel.VLLM_SETUP,
             "watsonx": ResourceName.ChatModel.WATSONX_SETUP,
         },
@@ -119,7 +127,9 @@ _CLAZZ_ALIAS_DEFINITIONS: dict[ResourceType, dict[str, dict[str, str | _Alias]]]
             "openai_responses": ResourceName.ChatModel.Java.OPENAI_RESPONSES_SETUP,
             "anthropic": ResourceName.ChatModel.Java.ANTHROPIC_SETUP,
             "gemini": ResourceName.ChatModel.Java.GEMINI_SETUP,
-            "azure_openai": ResourceName.ChatModel.Java.AZURE_OPENAI_SETUP,
+            "azure_openai": _Alias(
+                ResourceName.ChatModel.Java.AZURE_OPENAI_SETUP, Stable(since=V1_0_0)
+            ),
             "bedrock": ResourceName.ChatModel.Java.BEDROCK_SETUP,
             "vllm": ResourceName.ChatModel.Java.VLLM_SETUP,
             "watsonx": ResourceName.ChatModel.Java.WATSONX_SETUP,

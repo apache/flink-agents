@@ -686,12 +686,11 @@ validation. For `max_retries`, use an integer or an integer string such as
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `model` | str | Required | Name of OpenAI model deployment on Azure |
-| `model_of_azure_deployment` | str | None | The underlying model name (e.g., 'gpt-4', 'gpt-35-turbo'). Used for token metrics tracking, and to decide whether an `output_schema` is applied natively (see [Structured Output]({{< ref "docs/development/calling-llms/structured-output#provider-support" >}})) |
+| `model` | str | Required | Name of the Azure deployment that receives the request |
+| `model_of_azure_deployment` | str | None | Model behind the deployment. Used for token metrics and [native structured output]({{< ref "docs/development/calling-llms/structured-output#provider-support" >}}) |
 | `temperature` | float | None | Sampling temperature (0.0 to 2.0). Not supported by reasoning models |
-| `max_completion_tokens` | int | None | Upper bound on generated tokens, reasoning tokens included; sent as `max_completion_tokens` (must be greater than 0) |
-| `logprobs` | bool | `False` | Whether to return log probabilities of output tokens |
-| `additional_kwargs` | dict | `{}` | Additional Azure OpenAI API parameters |
+| `max_completion_tokens` | int | None | Maximum number of generated tokens, including reasoning tokens. Accepts integers from 1 to 2147483647. |
+| `additional_kwargs` | dict | `{}` | Additional parameters for this setup. A matching entry overrides the named option before validation. |
 
 {{< /tab >}}
 
@@ -699,16 +698,43 @@ validation. For `max_retries`, use an integer or an integer string such as
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `model` | String | Required | Azure deployment name (not the underlying OpenAI model name) |
-| `model_of_azure_deployment` | String | None | The underlying model name (e.g., 'gpt-4', 'gpt-4o'). Used for token metrics tracking, and to decide whether an `output_schema` is applied natively (see [Structured Output]({{< ref "docs/development/calling-llms/structured-output#provider-support" >}})) |
+| `model` | String | Required | Name of the Azure deployment that receives the request |
+| `model_of_azure_deployment` | String | None | Model behind the deployment. Used for token metrics and [native structured output]({{< ref "docs/development/calling-llms/structured-output#provider-support" >}}) |
 | `temperature` | double | None | Sampling temperature (0.0 to 2.0). Not supported by reasoning models |
-| `max_completion_tokens` | int | None | Upper bound on generated tokens, reasoning tokens included; sent as `max_completion_tokens` (must be greater than 0) |
-| `logprobs` | boolean | `false` | Whether to return log probabilities of output tokens |
-| `additional_kwargs` | Map<String, Object> | `{}` | Additional Azure OpenAI API parameters (forwarded to the OpenAI request body) |
+| `max_completion_tokens` | int | None | Maximum number of generated tokens, including reasoning tokens. Accepts integers from 1 to 2147483647. |
+| `additional_kwargs` | Map<String, Object> | `{}` | Additional parameters for this setup. A matching entry overrides the named option before validation. |
 
 {{< /tab >}}
 
 {{< /tabs >}}
+
+Use `additional_kwargs` only when creating the setup. To override a parameter
+for one call, pass it directly to `chat()`. For example, if the setup specifies
+`seed=7`, passing `seed=9` changes only that request. The next call uses `7`.
+A map such as `metadata` replaces the entire configured map for that call.
+An explicit null override for `temperature` or `max_completion_tokens` sends
+JSON null. Omit the override to keep the setup value.
+
+When upgrading, move any per-call entries out of `additional_kwargs` into the
+Java model parameter map or Python keyword arguments. Omit `additional_kwargs`
+to use its empty default. An explicit null is invalid. Use a nonblank
+deployment name and omit `model_of_azure_deployment` if the backing model is
+unknown. Fractional or out-of-range `max_completion_tokens` values in the
+setup or its call overrides now fail before the request.
+
+Move any top-level `logprobs` setting into `additional_kwargs`. Both clients
+forward `logprobs` and `top_logprobs` as provider parameters, either through
+`additional_kwargs` or directly on a single `chat()` call. These fields are
+omitted by default. `ChatResult` does not expose token probabilities.
+
+For a custom field that the Python SDK does not recognize, use
+`additional_kwargs={"extra_body": {"custom_option": 7}}` in Python. In Java,
+put `custom_option` directly in the `additional_kwargs` map. Both send
+`"custom_option": 7` at the top level of the request body.
+
+Python's `extra_body` cannot override a declared model option, a request or
+tool field, a generated `response_format`, or a parameter already supplied at
+the top level.
 
 {{< hint info >}}
 Azure OpenAI accepts `max_completion_tokens` from API version `2024-10-21` (and `2024-09-01-preview`) and on the v1 API, and documents `max_tokens` as deprecated. Some older models don't accept it: Microsoft's FAQ names `gpt-4` (`turbo-2024-04-09`). For such a deployment, an older `api_version`, or a gateway that only takes `max_tokens`, leave `max_completion_tokens` unset and pass the limit as `additional_kwargs={"max_tokens": ...}` (in Java, an `additional_kwargs` map with `max_tokens`). It is sent as given, under that name. Don't set both: each is sent as configured.

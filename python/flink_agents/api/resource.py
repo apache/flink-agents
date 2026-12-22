@@ -294,7 +294,9 @@ class ResourceName:
         AZURE_OPENAI_CONNECTION: Annotated[str, Stable(since=V1_0_0)] = (
             "flink_agents.integrations.chat_models.azure.azure_openai_chat_model.AzureOpenAIChatModelConnection"
         )
-        AZURE_OPENAI_SETUP = "flink_agents.integrations.chat_models.azure.azure_openai_chat_model.AzureOpenAIChatModelSetup"
+        AZURE_OPENAI_SETUP: Annotated[str, Stable(since=V1_0_0)] = (
+            "flink_agents.integrations.chat_models.azure.azure_openai_chat_model.AzureOpenAIChatModelSetup"
+        )
 
         # Ollama
         OLLAMA_CONNECTION: Annotated[str, Stable(since=V1_0_0)] = (
@@ -390,7 +392,9 @@ class ResourceName:
             AZURE_OPENAI_CONNECTION: Annotated[str, Stable(since=V1_0_0)] = (
                 "org.apache.flink.agents.integrations.chatmodels.openai.AzureOpenAIChatModelConnection"
             )
-            AZURE_OPENAI_SETUP = "org.apache.flink.agents.integrations.chatmodels.openai.AzureOpenAIChatModelSetup"
+            AZURE_OPENAI_SETUP: Annotated[str, Stable(since=V1_0_0)] = (
+                "org.apache.flink.agents.integrations.chatmodels.openai.AzureOpenAIChatModelSetup"
+            )
 
             # vLLM (OpenAI-compatible)
             VLLM_CONNECTION: Annotated[str, Stable(since=V1_0_0)] = (

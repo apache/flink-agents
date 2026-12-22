@@ -101,6 +101,16 @@ def test_alias_lifecycle_is_scoped_to_each_mapping(
     }
 
 
+def test_azure_openai_alias_lifecycle() -> None:
+    metadata = json.loads(export())["x-clazz-aliases"]
+    for resource in ("chat_model_connection", "chat_model"):
+        for language in ("python", "java"):
+            assert metadata[resource][language]["azure_openai"] == {
+                "x-stability": "stable",
+                "x-since": "1.0.0",
+            }
+
+
 def test_event_alias_lifecycle(monkeypatch: pytest.MonkeyPatch) -> None:
     definitions = {
         "sample": _Alias("sample.Event", Stable(since="1.0.0")),
