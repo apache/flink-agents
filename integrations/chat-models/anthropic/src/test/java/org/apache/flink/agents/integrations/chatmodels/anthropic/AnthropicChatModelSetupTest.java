@@ -133,6 +133,11 @@ class AnthropicChatModelSetupTest {
                 Arguments.of("max_tokens", 1.75),
                 Arguments.of("max_tokens", 0),
                 Arguments.of("max_tokens", "9223372036854775808"),
+                Arguments.of("extra_headers", Map.of("X", "a", "x", "b")),
+                Arguments.of("extra_headers", Map.of("X", "a\nb")),
+                Arguments.of("extra_query", Map.of("route", 1)),
+                Arguments.of("timeout", -1),
+                Arguments.of("timeout", 2147483648L),
                 Arguments.of("effort", "maximum"),
                 Arguments.of("effort", 1),
                 Arguments.of("stop_sequences", "END"),
@@ -153,6 +158,11 @@ class AnthropicChatModelSetupTest {
     static Stream<Arguments> invalidOverrides() {
         return Stream.of(
                 Arguments.of("model", null),
+                Arguments.of("extra_headers", Map.of("X", "a", "x", "b")),
+                Arguments.of("extra_headers", Map.of("X", "a\nb")),
+                Arguments.of("extra_query", Map.of("route", 1)),
+                Arguments.of("timeout", -1),
+                Arguments.of("timeout", 2147483648L),
                 Arguments.of("effort", "maximum"),
                 Arguments.of("stop_sequences", "END"),
                 Arguments.of("output_config", "invalid"));
