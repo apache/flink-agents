@@ -302,13 +302,10 @@ provider capabilities you need.
 
 Register the descriptor using the same name, resource type, and scope rules as
 other Resources. Configuration keys follow the **implementation's** API, not the
-language making the declaration. The Java and Python Ollama chat connections both use `host`.
-
-When sharing numeric options across Java and Python, use numbers directly
-or pass plain decimal strings such as `"1000"` and `"0.5"`. The default
-Resource option parsers differ. Python accepts `"1_000"` for an integer
-option while Java rejects it. Java accepts `"0.5d"` for a double option
-while Python rejects it for a float option.
+language making the declaration. If you plan to reuse the same configuration
+across Java and Python implementations, use numeric values or plain decimal
+strings (e.g., `"1000"` and `"0.5"`) to avoid differences in numeric parsing.
+The Java and Python Ollama chat connections both use `host`.
 
 In YAML, select the implementation with `type: java` or `type: python` and the
 appropriate `clazz`; see [Selecting the implementation language]({{< ref "docs/development/create-agent/yaml#selecting-the-implementation-language" >}}).
