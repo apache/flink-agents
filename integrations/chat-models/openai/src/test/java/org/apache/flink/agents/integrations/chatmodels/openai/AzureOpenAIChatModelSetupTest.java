@@ -105,21 +105,11 @@ class AzureOpenAIChatModelSetupTest {
     }
 
     @Test
-    @DisplayName("getParameters includes model and default logprobs=false")
-    void testGetParametersMinimal() {
-        ResourceDescriptor desc =
-                descriptorBuilder().addInitialArgument("model", "my-deployment").build();
-        AzureOpenAIChatModelSetup setup = new AzureOpenAIChatModelSetup(desc, NOOP);
+    void minimalSetupOnlyIncludesTheDeploymentName() {
+        AzureOpenAIChatModelSetup setup =
+                new AzureOpenAIChatModelSetup(chatDescriptor().build(), NOOP);
 
-        Map<String, Object> params = setup.getParameters();
-        assertThat(params).containsEntry("model", "my-deployment");
-        assertThat(params).containsEntry("logprobs", false);
-        assertThat(params)
-                .doesNotContainKeys(
-                        "temperature",
-                        "max_completion_tokens",
-                        "max_tokens",
-                        "model_of_azure_deployment");
+        assertThat(setup.getParameters()).isEqualTo(Map.of("model", "my-deployment"));
     }
 
     @Test
@@ -131,7 +121,6 @@ class AzureOpenAIChatModelSetupTest {
                         .addInitialArgument("model_of_azure_deployment", "gpt-4o")
                         .addInitialArgument("temperature", 0.3d)
                         .addInitialArgument("max_completion_tokens", 500)
-                        .addInitialArgument("logprobs", true)
                         .build();
         AzureOpenAIChatModelSetup setup = new AzureOpenAIChatModelSetup(desc, NOOP);
 
@@ -140,8 +129,7 @@ class AzureOpenAIChatModelSetupTest {
                 .containsEntry("model", "my-deployment")
                 .containsEntry("model_of_azure_deployment", "gpt-4o")
                 .containsEntry("temperature", 0.3d)
-                .containsEntry("max_completion_tokens", 500)
-                .containsEntry("logprobs", true);
+                .containsEntry("max_completion_tokens", 500);
     }
 
     @Test
@@ -193,9 +181,7 @@ class AzureOpenAIChatModelSetupTest {
                 Arguments.of("max_completion_tokens", 1.5),
                 Arguments.of("max_completion_tokens", 2147483648L),
                 Arguments.of("max_completion_tokens", 4294967297L),
-                Arguments.of("additional_kwargs", null),
-                Arguments.of("logprobs", null),
-                Arguments.of("logprobs", "yes"));
+                Arguments.of("additional_kwargs", null));
     }
 
     @ParameterizedTest
@@ -268,6 +254,36 @@ class AzureOpenAIChatModelSetupTest {
     }
 
     @Test
+    void logProbabilitiesAreOnlyAvailableAsProviderExtras() throws Exception {
+        Map<String, Object> extras = Map.of("logprobs", true, "top_logprobs", 3);
+        for (Map.Entry<String, Object> entry : extras.entrySet()) {
+            ResourceDescriptor named =
+                    chatDescriptor().addInitialArgument(entry.getKey(), entry.getValue()).build();
+            assertThatThrownBy(() -> new AzureOpenAIChatModelSetup(named, NOOP))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining(entry.getKey());
+        }
+
+        JsonNode body =
+                requestBody(
+                        chatDescriptor().addInitialArgument("additional_kwargs", extras).build());
+        assertThat(body.path("logprobs").booleanValue()).isTrue();
+        assertThat(body.path("top_logprobs").intValue()).isEqualTo(3);
+    }
+
+    @Test
+    void explicitFalseLogprobsIsForwarded() throws Exception {
+        JsonNode body =
+                requestBody(
+                        chatDescriptor()
+                                .addInitialArgument("additional_kwargs", Map.of("logprobs", false))
+                                .build());
+
+        assertThat(body.path("logprobs").isBoolean()).isTrue();
+        assertThat(body.path("logprobs").booleanValue()).isFalse();
+    }
+
+    @Test
     void overridesReplaceWholeValuesForOneRequest() throws Exception {
         try (FakeOpenAICompletionsEndpoint endpoint =
                 FakeOpenAICompletionsEndpoint.servingFinishReason("stop")) {
@@ -291,13 +307,22 @@ class AzureOpenAIChatModelSetupTest {
 
                 Map<String, Object> overrides =
                         Map.of(
-                                "model", "another-deployment",
-                                "model_of_azure_deployment", "gpt-4.1",
-                                "temperature", "2",
-                                "max_completion_tokens", "1",
-                                "seed", 9,
-                                "logprobs", "true",
-                                "metadata", Map.of("call", "b"));
+                                "model",
+                                "another-deployment",
+                                "model_of_azure_deployment",
+                                "gpt-4.1",
+                                "temperature",
+                                "2",
+                                "max_completion_tokens",
+                                "1",
+                                "seed",
+                                9,
+                                "logprobs",
+                                true,
+                                "top_logprobs",
+                                3,
+                                "metadata",
+                                Map.of("call", "b"));
                 assertThat(setup.chat(messages, Map.of(), overrides).getModel())
                         .isEqualTo("gpt-4.1");
                 JsonNode body = STRICT_JSON.readTree(endpoint.lastRequestBody());
@@ -306,6 +331,7 @@ class AzureOpenAIChatModelSetupTest {
                 assertThat(body.path("max_completion_tokens").intValue()).isOne();
                 assertThat(body.path("seed").intValue()).isEqualTo(9);
                 assertThat(body.path("logprobs").booleanValue()).isTrue();
+                assertThat(body.path("top_logprobs").intValue()).isEqualTo(3);
                 assertThat(body.path("metadata"))
                         .isEqualTo(STRICT_JSON.valueToTree(Map.of("call", "b")));
                 assertThat(body.has("additional_kwargs")).isFalse();
@@ -320,6 +346,7 @@ class AzureOpenAIChatModelSetupTest {
                 assertThat(restored.path("max_completion_tokens").intValue()).isEqualTo(42);
                 assertThat(restored.path("seed").intValue()).isEqualTo(7);
                 assertThat(restored.has("logprobs")).isFalse();
+                assertThat(restored.has("top_logprobs")).isFalse();
                 assertThat(restored.path("metadata"))
                         .isEqualTo(STRICT_JSON.valueToTree(Map.of("setup", "a")));
 

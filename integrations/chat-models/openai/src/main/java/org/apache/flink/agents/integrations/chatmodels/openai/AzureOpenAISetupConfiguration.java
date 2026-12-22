@@ -52,20 +52,9 @@ public final class AzureOpenAISetupConfiguration extends BaseChatModelSetupConfi
     public static final ResourceOption<Integer> MAX_COMPLETION_TOKENS =
             OpenAICompletionsSetupConfiguration.MAX_COMPLETION_TOKENS;
 
-    public static final ResourceOption<Boolean> LOGPROBS =
-            ResourceOption.builder("logprobs", Boolean.class)
-                    .defaultValue(false)
-                    .description("Return log probabilities for output tokens.")
-                    .build();
-
     AzureOpenAISetupConfiguration(Map<String, Object> arguments) {
         super(
                 arguments,
-                List.of(
-                        MODEL,
-                        MODEL_OF_AZURE_DEPLOYMENT,
-                        TEMPERATURE,
-                        MAX_COMPLETION_TOKENS,
-                        LOGPROBS));
+                List.of(MODEL, MODEL_OF_AZURE_DEPLOYMENT, TEMPERATURE, MAX_COMPLETION_TOKENS));
     }
 }

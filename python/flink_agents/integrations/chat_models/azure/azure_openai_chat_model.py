@@ -203,19 +203,12 @@ class AzureOpenAISetupConfiguration(BaseChatModelSetupConfiguration):
     MAX_COMPLETION_TOKENS: ClassVar[ResourceOption[int]] = (
         OpenAICompatibleSetupConfiguration.MAX_COMPLETION_TOKENS
     )
-    LOGPROBS: ClassVar[ResourceOption[bool]] = ResourceOption(
-        "logprobs",
-        bool,
-        False,
-        description="Return log probabilities for output tokens.",
-    )
 
     OPTIONS = (
         "model",
         "model_of_azure_deployment",
         "temperature",
         "max_completion_tokens",
-        "logprobs",
     )
 
 
@@ -476,9 +469,6 @@ class AzureOpenAIChatModelConnection(BaseChatModelConnection):
             tool_specs = [to_openai_tool(metadata=tool.metadata) for tool in tools]
 
         _check_extra_body(kwargs, use_native=use_native)
-        # Like the Java client, send logprobs only when enabled.
-        if kwargs.get("logprobs") is False:
-            del kwargs["logprobs"]
         if use_native:
             if kwargs.get("response_format") is not None:
                 native_model = native_output_model(output_schema)
@@ -539,10 +529,6 @@ class AzureOpenAIChatModelSetup(BaseChatModelSetup):
     max_completion_tokens: int | None = Field(
         default=None,
         description=AzureOpenAISetupConfiguration.MAX_COMPLETION_TOKENS.get_description(),
-    )
-    logprobs: bool = Field(
-        default=AzureOpenAISetupConfiguration.LOGPROBS.get_default_value(),
-        description=AzureOpenAISetupConfiguration.LOGPROBS.get_description(),
     )
 
     @override

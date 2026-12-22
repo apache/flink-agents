@@ -690,7 +690,6 @@ validation. For `max_retries`, use an integer or an integer string such as
 | `model_of_azure_deployment` | str | None | Model behind the deployment. Used for token metrics and [native structured output]({{< ref "docs/development/calling-llms/structured-output#provider-support" >}}) |
 | `temperature` | float | None | Sampling temperature (0.0 to 2.0). Not supported by reasoning models |
 | `max_completion_tokens` | int | None | Maximum number of generated tokens, including reasoning tokens. Accepts integers from 1 to 2147483647. |
-| `logprobs` | bool | `False` | Whether to return log probabilities of output tokens |
 | `additional_kwargs` | dict | `{}` | Additional parameters for this setup. A matching entry overrides the named option before validation. |
 
 {{< /tab >}}
@@ -703,7 +702,6 @@ validation. For `max_retries`, use an integer or an integer string such as
 | `model_of_azure_deployment` | String | None | Model behind the deployment. Used for token metrics and [native structured output]({{< ref "docs/development/calling-llms/structured-output#provider-support" >}}) |
 | `temperature` | double | None | Sampling temperature (0.0 to 2.0). Not supported by reasoning models |
 | `max_completion_tokens` | int | None | Maximum number of generated tokens, including reasoning tokens. Accepts integers from 1 to 2147483647. |
-| `logprobs` | boolean | `false` | Whether to return log probabilities of output tokens |
 | `additional_kwargs` | Map<String, Object> | `{}` | Additional parameters for this setup. A matching entry overrides the named option before validation. |
 
 {{< /tab >}}
@@ -719,13 +717,15 @@ JSON null. Omit the override to keep the setup value.
 
 When upgrading, move any per-call entries out of `additional_kwargs` into the
 Java model parameter map or Python keyword arguments. Omit `additional_kwargs`
-and `logprobs` to use their defaults. Both reject explicit nulls. Use a
-nonblank deployment name and omit `model_of_azure_deployment` if the backing
-model is unknown. Fractional or out-of-range `max_completion_tokens` values
-in the setup or its call overrides now fail before the request.
+to use its empty default. An explicit null is invalid. Use a nonblank
+deployment name and omit `model_of_azure_deployment` if the backing model is
+unknown. Fractional or out-of-range `max_completion_tokens` values in the
+setup or its call overrides now fail before the request.
 
-Both clients send `logprobs` only when enabled. If the setup enables it,
-disabling it for one call omits the field from that request.
+Move any top-level `logprobs` setting into `additional_kwargs`. Both clients
+forward `logprobs` and `top_logprobs` as provider parameters, either through
+`additional_kwargs` or directly on a single `chat()` call. These fields are
+omitted by default. `ChatResult` does not expose token probabilities.
 
 For a custom field that the Python SDK does not recognize, use
 `additional_kwargs={"extra_body": {"custom_option": 7}}` in Python. In Java,

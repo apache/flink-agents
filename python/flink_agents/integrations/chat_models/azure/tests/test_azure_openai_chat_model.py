@@ -245,7 +245,6 @@ def test_only_effective_parameters_are_validated() -> None:
         "model": "deployment",
         "temperature": "0",
         "max_completion_tokens": "1",
-        "logprobs": "true",
         "user": "alice",
     }
     setup = AzureOpenAIChatModelSetup(
@@ -258,7 +257,6 @@ def test_only_effective_parameters_are_validated() -> None:
         "model": "deployment",
         "temperature": 0.0,
         "max_completion_tokens": 1,
-        "logprobs": True,
         "user": "alice",
     }
     assert extras["temperature"] == "0"

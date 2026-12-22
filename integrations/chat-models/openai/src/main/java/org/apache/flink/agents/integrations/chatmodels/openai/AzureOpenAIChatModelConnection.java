@@ -428,10 +428,6 @@ public class AzureOpenAIChatModelConnection extends BaseChatModelConnection {
             builder.maxCompletionTokens(limit == null ? null : limit.longValue());
         }
 
-        if (Boolean.TRUE.equals(mutableArgs.remove("logprobs"))) {
-            builder.logprobs(true);
-        }
-
         mutableArgs.forEach(
                 (key, value) -> builder.putAdditionalBodyProperty(key, toJsonValue(value)));
         return builder.build();

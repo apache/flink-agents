@@ -151,7 +151,8 @@ def test_flat_overrides_apply_to_one_request() -> None:
         model_of_azure_deployment="gpt-4.1",
         temperature="2",
         max_completion_tokens="1",
-        logprobs="true",
+        logprobs=True,
+        top_logprobs=3,
         seed=9,
         metadata={"override": "yes"},
     )
@@ -183,6 +184,7 @@ def test_flat_overrides_apply_to_one_request() -> None:
         "temperature": 2.0,
         "max_completion_tokens": 1,
         "logprobs": True,
+        "top_logprobs": 3,
         "seed": 9,
         "metadata": {"override": "yes"},
     }
@@ -195,7 +197,7 @@ def test_flat_overrides_apply_to_one_request() -> None:
 def test_logprobs_can_be_disabled_for_one_request() -> None:
     bodies: List[bytes] = []
     setup = AzureOpenAIChatModelSetup(
-        connection="conn", model="deployment", logprobs=True
+        connection="conn", model="deployment", additional_kwargs={"logprobs": True}
     )
     setup._resolved_connection = _connection(bodies)
     messages = [ChatMessage.user("hi")]
@@ -204,7 +206,7 @@ def test_logprobs_can_be_disabled_for_one_request() -> None:
     setup.chat(messages, tools=[])
 
     disabled, restored = [json.loads(body) for body in bodies]
-    assert "logprobs" not in disabled
+    assert disabled["logprobs"] is False
     assert restored["logprobs"] is True
 
 
@@ -222,7 +224,6 @@ def test_sdk_extra_body_respects_request_and_model_fields() -> None:
         "additional_kwargs",
         "model",
         "model_of_azure_deployment",
-        "logprobs",
         "max_completion_tokens",
     ):
         with pytest.raises(ValueError, match=f"extra_body.*{key}"):
@@ -240,27 +241,35 @@ def test_sdk_extra_body_respects_request_and_model_fields() -> None:
     assert sent["response_format"] == body["response_format"]
 
 
-def test_sdk_extra_body_cannot_shadow_a_flat_override() -> None:
+@pytest.mark.parametrize(
+    ("key", "initial", "override"), [("seed", 7, 9), ("logprobs", True, False)]
+)
+def test_sdk_extra_body_cannot_shadow_a_flat_override(
+    key: str, initial: Any, override: Any
+) -> None:
     bodies: List[bytes] = []
     setup = AzureOpenAIChatModelSetup(
         connection="conn",
         model="deployment",
-        additional_kwargs={"extra_body": {"seed": 7}},
+        additional_kwargs={"extra_body": {key: initial}},
     )
     setup._resolved_connection = _connection(bodies)
     messages = [ChatMessage.user("hi")]
 
-    with pytest.raises(ValueError, match="extra_body.*seed"):
-        setup.chat(messages, tools=[], seed=9)
+    with pytest.raises(ValueError, match=f"extra_body.*{key}"):
+        setup.chat(messages, tools=[], **{key: override})
     assert not bodies
     setup.chat(messages, tools=[])
-    assert json.loads(bodies[0])["seed"] == 7
+    assert json.loads(bodies[0])[key] == initial
 
 
-def test_max_tokens_rejected_at_construction() -> None:
-    with pytest.raises(ValidationError, match="max_tokens"):
+@pytest.mark.parametrize(
+    ("key", "value"), [("max_tokens", 256), ("logprobs", True), ("top_logprobs", 3)]
+)
+def test_provider_extras_rejected_as_named_options(key: str, value: Any) -> None:
+    with pytest.raises(ValidationError, match=key):
         AzureOpenAIChatModelSetup(
-            connection="conn", model="my-deployment", max_tokens=256
+            connection="conn", model="my-deployment", **{key: value}
         )
 
 
@@ -289,9 +298,7 @@ def test_non_positive_max_completion_tokens_rejected(limit: int) -> None:
         ("model", None),
         ("model", "  "),
         ("model_of_azure_deployment", "  "),
-        ("logprobs", "yes"),
         ("additional_kwargs", None),
-        ("logprobs", None),
     ],
 )
 def test_invalid_model_options_fail_before_http(key: str, value: Any) -> None:
