@@ -294,10 +294,6 @@ def _build_agent(agent_spec: AgentSpec) -> Agent:
         agent.add_resource(
             skills_spec.name, ResourceType.SKILLS, _build_skills(skills_spec)
         )
-    for action in agent_spec.actions:
-        if isinstance(action, str):
-            continue  # shared-action references handled by caller
-        _add_action_to_agent(agent, action)
     return agent
 
 
@@ -412,23 +408,25 @@ def build_agents(
     This function only handles in-file structure. It does NOT enforce
     cross-file duplicate detection — that's the caller's job.
     """
-    agents, shared_resources, shared_actions, _, _ = _build_in_file_state(path)
+    agents, shared_resources, shared_actions, specs, _ = _build_in_file_state(path)
+    _register_actions(agents, specs, path)
     return agents, shared_resources, shared_actions
 
 
-def _resolve_shared_action_refs(
-    agents: Dict[str, "Agent"],
+def _register_actions(
+    agents: Dict[str, Agent],
     agent_specs: Dict[str, AgentSpec],
-    shared_actions: Dict[str, ActionSpec],
-    path: "Path | str",
+    path: Path | str,
+    shared_actions: Dict[str, ActionSpec] | None = None,
 ) -> None:
-    """For each agent, replace any string action reference with a copy of
-    the shared action.
-    """
+    """Register in YAML order, skipping shared references for build_agents."""
     for agent_name, agent in agents.items():
         spec = agent_specs[agent_name]
         for item in spec.actions:
             if not isinstance(item, str):
+                _add_action_to_agent(agent, item)
+                continue
+            if shared_actions is None:
                 continue
             if item not in shared_actions:
                 msg = (
@@ -437,8 +435,7 @@ def _resolve_shared_action_refs(
                     "name is defined at the file level."
                 )
                 raise ValueError(msg)
-            shared = shared_actions[item]
-            _add_action_to_agent(agent, shared)
+            _add_action_to_agent(agent, shared_actions[item])
 
 
 @internal
@@ -480,8 +477,7 @@ def load_yaml(
                 check_model_name_collision(name, resource_type, env.resources)
                 check_model_name_collision(name, resource_type, shared_resources)
 
-        # Resolve string action refs (raises ValueError on unknown ref).
-        _resolve_shared_action_refs(agents, agent_specs, shared_actions, path)
+        _register_actions(agents, agent_specs, path, shared_actions)
 
         # Commit: write resources then agents to env.
         for resource_type, name_to_resource in shared_resources.items():
