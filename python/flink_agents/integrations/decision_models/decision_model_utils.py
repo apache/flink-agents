@@ -38,21 +38,6 @@ from flink_agents.api.decision_models import (
 from flink_agents.api.decision_models.decision_model import _validate_request_params
 
 
-def validate_connection_arguments(arguments: Mapping[str, Any]) -> None:
-    """Check decision client strings before ResourceConfiguration converts them."""
-    for key in ("api_key", "base_url"):
-        value = arguments.get(key)
-        if value is None:
-            continue
-        if not isinstance(value, str):
-            msg = f"{key}: expected a string."
-        elif key == "base_url" and not value.strip():
-            msg = f"{key}: expected a non-blank string."
-        else:
-            continue
-        raise ValueError(msg) from None
-
-
 def prepare_request_params(
     request_params: Mapping[str, JsonValue] | None,
     *,

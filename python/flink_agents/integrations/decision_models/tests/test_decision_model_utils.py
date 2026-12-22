@@ -31,8 +31,13 @@ from flink_agents.api.decision_models import (
     ScoreQuestion,
 )
 from flink_agents.integrations.decision_models.decision_model_utils import (
-    validate_connection_arguments,
     validate_result,
+)
+from flink_agents.integrations.decision_models.openai_decision_model import (
+    OpenAIDecisionConnectionConfiguration,
+)
+from flink_agents.integrations.decision_models.typesafe_decision_model import (
+    TypeSafeDecisionConnectionConfiguration,
 )
 
 
@@ -174,15 +179,14 @@ def test_score_legend_must_retain_original_json_meanings(meaning):
 
 
 @pytest.mark.parametrize(
-    ("key", "value", "detail"),
-    [
-        ("api_key", 1, "expected a string"),
-        ("base_url", 1, "expected a string"),
-        ("base_url", " ", "expected a non-blank string"),
-    ],
+    "configuration",
+    [OpenAIDecisionConnectionConfiguration, TypeSafeDecisionConnectionConfiguration],
+)
+@pytest.mark.parametrize(
+    ("key", "value"), [("api_key", 1), ("base_url", 1), ("base_url", " ")]
 )
 def test_connection_argument_errors_name_the_parameter(
-    key: str, value: object, detail: str
+    configuration, key: str, value: object
 ) -> None:
-    with pytest.raises(ValueError, match=f"^{key}: {detail}"):
-        validate_connection_arguments({key: value})
+    with pytest.raises(ValueError, match=key):
+        configuration.from_arguments({key: value})

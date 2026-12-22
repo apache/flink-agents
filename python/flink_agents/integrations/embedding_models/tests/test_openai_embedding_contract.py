@@ -250,10 +250,14 @@ embedding_model_setups:
     connection: conn
     dimensions: 0
     additional_kwargs:
-      model: 123
+      model: "00123"
       dimensions: "512"
       user: indexer
       custom: {k: 1}
+  - name: numeric
+    clazz: openai
+    connection: conn
+    model: 123
   - name: invalid
     clazz: openai
     connection: conn
@@ -271,14 +275,18 @@ embedding_model_setups:
     )
     setup.open()
     setup.embed("hello", user="batch")
-    assert setup.model == "123"
+    assert setup.model == "00123"
     sdk.return_value.embeddings.create.assert_called_once_with(
-        model="123",
+        model="00123",
         input="hello",
         encoding_format="float",
         dimensions=512,
         extra_body={"user": "batch", "custom": {"k": 1}},
     )
+    with pytest.raises(ValueError, match="model"):
+        PythonResourceProvider.get("numeric", setups["numeric"]).provide(
+            context, AgentConfiguration()
+        )
     with pytest.raises(ValueError, match="dimensions"):
         PythonResourceProvider.get("invalid", setups["invalid"]).provide(
             context, AgentConfiguration()
@@ -290,7 +298,7 @@ def test_per_call_values_override_setup_for_one_request(sdk: MagicMock) -> None:
     setup = _open_setup(dimensions=8, additional_kwargs=extras)
     setup.embed(
         "hello",
-        model=456,
+        model="456",
         encoding_format="base64",
         dimensions="256",
         user="batch",
@@ -327,6 +335,7 @@ def test_per_call_values_override_setup_for_one_request(sdk: MagicMock) -> None:
 @pytest.mark.parametrize(
     ("key", "value", "message"),
     [
+        ("model", 123, "model"),
         ("model", " ", "model: value must not be blank"),
         (
             "encoding_format",
@@ -400,6 +409,7 @@ def test_integer_parse_error_keeps_rule_without_value(
     ("key", "value", "message"),
     [
         ("model", None, "model"),
+        ("model", 123, "model: expected a string"),
         ("model", " ", "model: value must not be blank"),
         ("encoding_format", None, "encoding_format: explicit null is not allowed"),
         ("dimensions", 0, "dimensions: value is below"),

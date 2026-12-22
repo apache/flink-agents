@@ -285,12 +285,6 @@ DEFAULT_MAX_TOKENS = 1024
 _EMPTY_KWARGS: Mapping[str, Any] = MappingProxyType({})
 
 
-def _require_non_blank(key: str, value: Any) -> None:
-    if not isinstance(value, str) or not value.strip():
-        msg = f"{key}: expected a non-blank string"
-        raise ValueError(msg)
-
-
 @stable(since=V1_0_0)
 class AnthropicConnectionConfiguration(ResourceConfiguration):
     """Initialization parameters for an Anthropic chat connection."""
@@ -298,11 +292,18 @@ class AnthropicConnectionConfiguration(ResourceConfiguration):
     RESOURCE_NAME: ClassVar[str] = ResourceName.ChatModel.ANTHROPIC_CONNECTION
 
     API_KEY: ClassVar[ResourceOption[str]] = ResourceOption(
-        "api_key", str, required=True, description="Anthropic API key."
+        "api_key",
+        str,
+        required=True,
+        constraint=NonBlank(),
+        description="Anthropic API key.",
     )
     BASE_URL: Annotated[ResourceOption[str], Experimental(since=V1_0_0)] = (
         ResourceOption(
-            "base_url", str, description="Optional base URL for the Anthropic client."
+            "base_url",
+            str,
+            constraint=NonBlank(),
+            description="Optional base URL for the Anthropic client.",
         )
     )
     DEFAULT_HEADERS: Annotated[ResourceOption[dict], Experimental(since=V1_0_0)] = (
@@ -328,10 +329,7 @@ class AnthropicConnectionConfiguration(ResourceConfiguration):
     )
 
     def __init__(self, arguments: Mapping[str, Any]) -> None:
-        """Validate connection arguments before resource conversion."""
-        _require_non_blank("api_key", arguments.get("api_key"))
-        if arguments.get("base_url") is not None:
-            _require_non_blank("base_url", arguments["base_url"])
+        """Validate connection arguments and HTTP headers."""
         if arguments.get("default_headers") is not None:
             _validate_default_headers(arguments["default_headers"])
         super().__init__(arguments)

@@ -121,7 +121,7 @@ def test_ollama_setup_model_reaches_client(model_options: dict) -> None:
         ({"model": None}, "model: explicit null is not allowed"),
         ({"model": ""}, "model: value must not be blank"),
         ({"model": "   "}, "model: value must not be blank"),
-        ({"model": 42}, None),
+        ({"model": 42}, "model: expected a string"),
     ],
 )
 def test_ollama_requires_valid_model_before_client_access(

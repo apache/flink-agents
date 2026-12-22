@@ -303,10 +303,6 @@ class MCPServerConfiguration(ResourceConfiguration):
                     raise ValueError(msg)
                 values[key] = values.pop(alias)
 
-        endpoint = values.get("endpoint")
-        if endpoint is not None and not isinstance(endpoint, str):
-            msg = "endpoint: expected a string."
-            raise ValueError(msg)
         retries = values.get("max_retries")
         # Python int() also accepts whitespace and underscores, unlike Java.
         if isinstance(retries, str) and not re.fullmatch(r"[+-]?\d+", retries):

@@ -21,6 +21,7 @@ package org.apache.flink.agents.integrations.embeddingmodels.bedrock;
 import org.apache.flink.agents.api.annotation.ApiVersions;
 import org.apache.flink.agents.api.annotation.Stable;
 import org.apache.flink.agents.api.configuration.AllowedValues;
+import org.apache.flink.agents.api.configuration.NonBlank;
 import org.apache.flink.agents.api.configuration.NumericRange;
 import org.apache.flink.agents.api.configuration.ResourceConfiguration;
 import org.apache.flink.agents.api.configuration.ResourceOption;
@@ -36,6 +37,7 @@ public final class BedrockEmbeddingConnectionConfiguration extends ResourceConfi
 
     public static final ResourceOption<String> REGION =
             ResourceOption.builder("region", String.class)
+                    .constraint(new NonBlank())
                     .description(
                             "AWS region of the Bedrock runtime endpoint; omitted lets the AWS SDK"
                                     + " resolve it, for example from AWS_REGION.")
@@ -66,10 +68,6 @@ public final class BedrockEmbeddingConnectionConfiguration extends ResourceConfi
 
     private BedrockEmbeddingConnectionConfiguration(Map<String, Object> arguments) {
         super(validateArguments(arguments));
-        String region = get(REGION);
-        if (region != null && region.isBlank()) {
-            throw new IllegalArgumentException(REGION.getKey() + ": expected a non-blank region");
-        }
     }
 
     static BedrockEmbeddingConnectionConfiguration fromArguments(Map<String, Object> arguments) {
@@ -82,11 +80,6 @@ public final class BedrockEmbeddingConnectionConfiguration extends ResourceConfi
         if (arguments.containsKey("model")) {
             throw new IllegalArgumentException(
                     "model: not a connection parameter; set it on BedrockEmbeddingModelSetup");
-        }
-        // ResourceConfiguration converts values to strings; a region is a name, not a number.
-        Object region = arguments.get(REGION.getKey());
-        if (region != null && !(region instanceof String)) {
-            throw new IllegalArgumentException(REGION.getKey() + ": expected a string");
         }
         return arguments;
     }

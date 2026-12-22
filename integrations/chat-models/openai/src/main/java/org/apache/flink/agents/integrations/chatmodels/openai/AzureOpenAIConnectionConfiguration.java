@@ -20,6 +20,7 @@ package org.apache.flink.agents.integrations.chatmodels.openai;
 import org.apache.flink.agents.api.annotation.ApiVersions;
 import org.apache.flink.agents.api.annotation.Stable;
 import org.apache.flink.agents.api.configuration.AllowedValues;
+import org.apache.flink.agents.api.configuration.NonBlank;
 import org.apache.flink.agents.api.configuration.ResourceConfiguration;
 import org.apache.flink.agents.api.configuration.ResourceOption;
 import org.apache.flink.agents.api.resource.ResourceName;
@@ -27,7 +28,6 @@ import org.apache.flink.agents.api.utils.StringValidationUtils;
 
 import java.time.Duration;
 import java.util.HashMap;
-import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -40,18 +40,21 @@ public final class AzureOpenAIConnectionConfiguration extends ResourceConfigurat
     public static final ResourceOption<String> API_KEY =
             ResourceOption.builder("api_key", String.class)
                     .required()
+                    .constraint(new NonBlank())
                     .description("Azure OpenAI API key.")
                     .build();
 
     public static final ResourceOption<String> API_VERSION =
             ResourceOption.builder("api_version", String.class)
                     .required()
+                    .constraint(new NonBlank())
                     .description("Azure OpenAI REST API version.")
                     .build();
 
     public static final ResourceOption<String> AZURE_ENDPOINT =
             ResourceOption.builder("azure_endpoint", String.class)
                     .required()
+                    .constraint(new NonBlank())
                     .description("Azure OpenAI resource or gateway URL.")
                     .build();
 
@@ -81,11 +84,6 @@ public final class AzureOpenAIConnectionConfiguration extends ResourceConfigurat
 
     private static Map<String, Object> connectionArguments(Map<String, Object> arguments) {
         Map<String, Object> options = arguments == null ? Map.of() : arguments;
-        // ResourceConfiguration can convert arbitrary objects to strings. Check the original
-        // values so numbers and containers cannot become credentials or endpoints.
-        for (ResourceOption<String> option : List.of(API_KEY, API_VERSION, AZURE_ENDPOINT)) {
-            StringValidationUtils.requireNonBlank(options.get(option.getKey()), option.getKey());
-        }
         String key = AZURE_URL_PATH_MODE.getKey();
         if (!options.containsKey(key)) {
             return options;

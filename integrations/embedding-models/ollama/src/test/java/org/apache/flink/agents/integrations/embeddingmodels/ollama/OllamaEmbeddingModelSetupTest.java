@@ -53,7 +53,7 @@ class OllamaEmbeddingModelSetupTest {
     @Test
     @DisplayName("Setup getParameters includes the model")
     void testSetupParameters() {
-        ResourceDescriptor desc = descriptorBuilder().addInitialArgument("model", 123).build();
+        ResourceDescriptor desc = descriptorBuilder().addInitialArgument("model", "123").build();
 
         assertThat(new OllamaEmbeddingModelSetup(desc, NOOP).getParameters())
                 .containsEntry("model", "123");
@@ -132,7 +132,7 @@ class OllamaEmbeddingModelSetupTest {
     @DisplayName("additional_kwargs entries override the named parameters")
     void testAdditionalKwargsOverrideNamedParameters() {
         Map<String, Object> extras = new HashMap<>();
-        extras.put("model", 123);
+        extras.put("model", "123");
         extras.put("truncate", false);
         extras.put("keep_alive", null);
         extras.put("num_ctx", 1);
@@ -193,8 +193,7 @@ class OllamaEmbeddingModelSetupTest {
         nonStringKey.put(1, 2);
         return Stream.of(
                 Arguments.of("connection", 5, "connection: expected a string"),
-                Arguments.of(
-                        "connection", " ", "Embedding model setup connection must not be blank."),
+                Arguments.of("connection", " ", "connection: value must not be blank"),
                 Arguments.of("truncate", "yes", "truncate"),
                 Arguments.of("truncate", 1, "truncate"),
                 Arguments.of("truncate", null, "truncate"),

@@ -36,6 +36,7 @@ from flink_agents.api.chat_message import (
     TextBlock,
     UnsupportedContentBlockError,
 )
+from flink_agents.api.configuration import NonBlank
 from flink_agents.api.resource import Resource, ResourceType
 from flink_agents.api.resource_configuration import ResourceConfiguration
 from flink_agents.api.resource_option import ResourceOption
@@ -164,6 +165,7 @@ class BaseEmbeddingModelSetupConfiguration(ResourceConfiguration):
         "connection",
         str,
         required=True,
+        constraint=NonBlank(),
         description="Referenced embedding model connection resource name.",
     )
     ADDITIONAL_KWARGS: ClassVar[ResourceOption[dict]] = ResourceOption(
@@ -214,6 +216,8 @@ class BaseEmbeddingModelSetupConfiguration(ResourceConfiguration):
             msg = str(error.get("ctx", {}).get("error", ""))
             if named[key] is None:
                 msg = f"{key}: explicit null is not allowed"
+            elif error["type"] == "string_type":
+                msg = f"{key}: expected a string"
             elif not msg.startswith(f"{key}:"):
                 msg = f"{key}: invalid value"
             raise ValueError(msg) from None
@@ -224,12 +228,6 @@ class BaseEmbeddingModelSetupConfiguration(ResourceConfiguration):
         Raises:
             ValueError: If a parameter is unknown, missing, or has an invalid value.
         """
-        # Strings would otherwise be converted from any value; a resource reference
-        # must not silently accept a number as a name.
-        connection = arguments.get(self.CONNECTION.get_key())
-        if connection is not None and not isinstance(connection, str):
-            msg = f"{self.CONNECTION.get_key()}: expected a string"
-            raise ValueError(msg)
         if self.OPTIONS:
             _check_request_keys(self.OPTIONS)
             arguments = self._apply_additional_kwargs(arguments)
@@ -246,9 +244,6 @@ class BaseEmbeddingModelSetupConfiguration(ResourceConfiguration):
                 if key not in declared:
                     msg = f"Undeclared resource option: {key}"
                     raise ValueError(msg)
-        if not self.get(self.CONNECTION).strip():
-            msg = "Embedding model setup connection must not be blank."
-            raise ValueError(msg)
 
 
 @stable(since=V1_0_0)

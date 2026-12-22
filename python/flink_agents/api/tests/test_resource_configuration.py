@@ -19,6 +19,7 @@
 
 from datetime import timedelta
 from enum import Enum
+from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
@@ -135,10 +136,13 @@ def test_parses_integer_strings(value: str, expected: int) -> None:
 
 
 @pytest.mark.parametrize(
-    ("value", "expected"), [(True, "True"), ({"a": 1}, "{'a': 1}")]
+    "value", [True, 3, 1.2, {"a": 1}, ["demo"], b"demo", Path("demo")]
 )
-def test_stringifies_non_null_inputs(value: object, expected: str) -> None:
-    assert Options.from_arguments({"host": value}).get(Options.HOST) == expected
+def test_rejects_non_string_inputs(value: object) -> None:
+    for parse in (Options.from_arguments, Options._parse_partial_arguments):
+        with pytest.raises(ValidationError, match="host") as exc:
+            parse({"host": value})
+        assert exc.value.errors()[0]["type"] == "string_type"
 
 
 @pytest.mark.parametrize("mode", [Mode.FAST, "fAsT", "QuIcK"])
@@ -151,7 +155,7 @@ def test_parses_enum_names_and_values(mode: object) -> None:
 
 def test_converts_resource_arguments() -> None:
     args = Options.from_arguments(
-        {"host": 3, "timeout": 3, "enabled": "tRuE", "weight": "1.5"}
+        {"host": "3", "timeout": 3, "enabled": "tRuE", "weight": "1.5"}
     )
     assert args.get(Options.HOST) == "3"
     assert args.get(Options.TIMEOUT) == timedelta(milliseconds=3)

@@ -100,19 +100,9 @@ def test_request_option_must_have_a_setup_field() -> None:
     "arguments",
     [{"model": 123}, {"model": " ", "additional_kwargs": {"model": 123}}],
 )
-def test_converts_declared_model_at_setup_and_per_call(
-    arguments: dict[str, Any],
-) -> None:
-    setup = _ProviderSetup(connection="conn", **arguments)
-    assert setup.model == "123"
-    connection = MagicMock(spec=BaseEmbeddingModelConnection)
-    setup.connection = connection
-    setup.embed("first", model=456)
-    setup.embed("next")
-    assert connection.embed.call_args_list == [
-        call("first", model="456"),
-        call("next", model="123"),
-    ]
+def test_rejects_numeric_model_at_setup(arguments: dict[str, Any]) -> None:
+    with pytest.raises(ValueError, match="model"):
+        _ProviderSetup(connection="conn", **arguments)
 
 
 def test_flat_parameters_are_converted_and_isolated_per_call() -> None:
@@ -168,6 +158,7 @@ def test_overlapping_calls_leave_setup_unchanged() -> None:
     "overrides",
     [
         {"dimensions": 0},
+        {"model": 456},
         {"model": " "},
         {"input": "replacement"},
         {"connection": "other"},
@@ -226,8 +217,8 @@ def test_shared_configuration_does_not_declare_model() -> None:
     [
         ({}, "connection"),
         ({"connection": None}, "connection"),
-        ({"connection": 3}, "^connection: expected a string$"),
-        ({"connection": " "}, "^Embedding model setup connection must not be blank.$"),
+        ({"connection": 3}, "connection"),
+        ({"connection": " "}, "connection: value must not be blank"),
         ({"connection": "conn", "unknown": 1}, "unknown"),
     ],
 )
@@ -244,5 +235,5 @@ def test_provider_configuration_inherits_common_options() -> None:
     )
     assert config.get(_ProviderSetupConfiguration.CONNECTION) == "conn"
     assert config.get(_ProviderSetupConfiguration.DIMENSIONS) == 256
-    with pytest.raises(ValueError, match="connection: expected a string"):
+    with pytest.raises(ValueError, match="connection"):
         _ProviderSetupConfiguration.from_arguments({"connection": 1})

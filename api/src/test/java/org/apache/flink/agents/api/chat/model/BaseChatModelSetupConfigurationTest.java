@@ -103,11 +103,32 @@ class BaseChatModelSetupConfigurationTest {
     }
 
     @Test
-    void convertsModelValuesAtSetupAndPerCall() {
+    void rejectsNumericModelAtSetupAndPerCall() {
+        assertThatThrownBy(
+                        () ->
+                                ProviderConfiguration.fromArguments(
+                                        Map.of("connection", "server", "model", 42)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("model: expected a string");
         var config =
-                ProviderConfiguration.fromArguments(Map.of("connection", "server", "model", 42));
-        assertThat(config.get(ProviderConfiguration.MODEL)).isEqualTo("42");
-        assertThat(config.parseParameters(Map.of("model", 7))).containsEntry("model", "7");
+                ProviderConfiguration.fromArguments(Map.of("connection", "server", "model", "42"));
+        assertThatThrownBy(() -> config.parseParameters(Map.of("model", 7)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("model: expected a string");
+    }
+
+    @Test
+    void validatesOnlyTheEffectiveModelAfterMergingExtras() {
+        Map<String, Object> arguments = new HashMap<>(Map.of("connection", "server", "model", 42));
+        arguments.put("additional_kwargs", Map.of("model", "0042"));
+        var config = ProviderConfiguration.fromArguments(arguments);
+        assertThat(config.get(ProviderConfiguration.MODEL)).isEqualTo("0042");
+
+        arguments.put("model", "valid");
+        arguments.put("additional_kwargs", Map.of("model", 42));
+        assertThatThrownBy(() -> ProviderConfiguration.fromArguments(arguments))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("model: expected a string");
     }
 
     @Test

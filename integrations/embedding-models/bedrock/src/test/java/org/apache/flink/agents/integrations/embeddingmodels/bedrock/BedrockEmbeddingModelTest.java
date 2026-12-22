@@ -545,17 +545,17 @@ class BedrockEmbeddingModelTest {
     }
 
     @Test
-    @DisplayName("Setup converts a numeric model ID to a string")
-    void testSetupConvertsModelId() {
+    @DisplayName("Setup rejects a numeric model ID")
+    void testSetupRejectsNumericModelId() {
         ResourceDescriptor desc =
                 ResourceDescriptor.Builder.newBuilder(BedrockEmbeddingModelSetup.class.getName())
                         .addInitialArgument("connection", "conn")
                         .addInitialArgument("model", 123)
                         .build();
 
-        BedrockEmbeddingModelSetup setup = new BedrockEmbeddingModelSetup(desc, NOOP);
-        assertThat(setup.getModel()).isEqualTo("123");
-        assertThat(setup.getParameters()).containsEntry("model", "123");
+        assertThatThrownBy(() -> new BedrockEmbeddingModelSetup(desc, NOOP))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("model: expected a string");
     }
 
     @ParameterizedTest
@@ -652,7 +652,7 @@ class BedrockEmbeddingModelTest {
                 setup.open();
                 setup.embed("first");
                 setup.embed("second", Map.of("model", "override-model"));
-                setup.embed("third", Map.of("model", 456L));
+                setup.embed("third", Map.of("model", "456"));
             }
             ArgumentCaptor<InvokeModelRequest> requests =
                     ArgumentCaptor.forClass(InvokeModelRequest.class);
@@ -685,7 +685,7 @@ class BedrockEmbeddingModelTest {
                                     Map.of("connection", "conn")),
                             TestResourceContexts.fromGetResource((a, b) -> conn));
             setup.open();
-            for (Object model : new Object[] {null, "", "   "}) {
+            for (Object model : new Object[] {null, "", "   ", 42}) {
                 Map<String, Object> params = new HashMap<>();
                 params.put("model", model);
                 assertThatThrownBy(
@@ -699,9 +699,6 @@ class BedrockEmbeddingModelTest {
                         .isInstanceOf(IllegalArgumentException.class)
                         .hasMessageContaining("model");
             }
-            assertThatThrownBy(() -> conn.embed("one", Map.of("model", 42)))
-                    .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessageContaining("non-empty 'model'");
             assertThatThrownBy(() -> conn.embed("one", Map.of()))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("non-empty 'model'");

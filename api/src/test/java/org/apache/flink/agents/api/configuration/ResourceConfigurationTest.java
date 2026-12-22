@@ -176,13 +176,33 @@ class ResourceConfigurationTest {
     }
 
     @Test
+    void rejectsNonStringInputsWithoutPrintingThem() {
+        for (Object value :
+                Arrays.asList(
+                        42,
+                        true,
+                        Map.of("nested", SECRET),
+                        Arrays.asList(SECRET),
+                        new StringBuilder(SECRET))) {
+            assertValueFree(
+                    catchThrowable(() -> new Options(Map.of("host", value))),
+                    "host",
+                    "expected a string");
+            assertValueFree(
+                    catchThrowable(() -> ResourceConfiguration.parse(Options.HOST, value)),
+                    "host",
+                    "expected a string");
+        }
+    }
+
+    @Test
     void convertsDurationMapsAndFloatingPointArguments() {
         Map<String, Integer> settings = Map.of("a", 1);
         Options options =
                 new Options(
                         Map.of(
                                 "host",
-                                settings,
+                                "demo",
                                 "settings",
                                 settings,
                                 "timeout",
@@ -191,7 +211,6 @@ class ResourceConfigurationTest {
                                 1e100,
                                 "weight",
                                 0.1f));
-        assertThat(options.get(Options.HOST)).isEqualTo("{a=1}");
         assertThat(options.get(Options.SETTINGS)).isEqualTo(settings);
         assertThat(options.get(Options.TIMEOUT)).isEqualTo(Duration.ofSeconds(-1));
         assertThat(options.get(Options.RATIO)).isEqualTo(Float.POSITIVE_INFINITY);

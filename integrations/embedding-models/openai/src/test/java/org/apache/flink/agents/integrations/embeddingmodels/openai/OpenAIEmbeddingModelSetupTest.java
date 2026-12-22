@@ -200,7 +200,7 @@ class OpenAIEmbeddingModelSetupTest {
                         .readValue(
                                 "name: search\nclazz: openai\ntype: java\nconnection: conn\n"
                                         + "dimensions: 0\nadditional_kwargs:\n"
-                                        + "  model: 123\n"
+                                        + "  model: '00123'\n"
                                         + "  dimensions: '512'\n  user: indexer\n",
                                 DescriptorSpec.class);
         OpenAIEmbeddingModelSetup setup =
@@ -209,11 +209,30 @@ class OpenAIEmbeddingModelSetupTest {
                         TestResourceContexts.fromGetResource((name, type) -> connection));
         setup.open();
         EmbeddingCreateParams request = request(setup, Map.of("user", "batch"));
-        assertThat(setup.getModel()).isEqualTo("123");
-        assertThat(request.modelOrThrow().asString()).isEqualTo("123");
+        assertThat(setup.getModel()).isEqualTo("00123");
+        assertThat(request.modelOrThrow().asString()).isEqualTo("00123");
         assertThat(request.dimensions()).contains(512L);
         assertThat(request._additionalBodyProperties())
                 .isEqualTo(Map.of("user", JsonValue.from("batch")));
+    }
+
+    @Test
+    void rejectsUnquotedNumericModelInYaml() throws Exception {
+        DescriptorSpec spec =
+                new YAMLMapper()
+                        .readValue(
+                                "name: search\nclazz: openai\ntype: java\nconnection: conn\nmodel: 123\n",
+                                DescriptorSpec.class);
+        ResourceDescriptor descriptor =
+                YamlLoader.buildDescriptor(spec, ResourceType.EMBEDDING_MODEL);
+        assertThatThrownBy(
+                        () ->
+                                new OpenAIEmbeddingModelSetup(
+                                        descriptor,
+                                        TestResourceContexts.fromGetResource(
+                                                (name, type) -> connection)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("model: expected a string");
     }
 
     @Test
@@ -227,7 +246,7 @@ class OpenAIEmbeddingModelSetupTest {
                         setup,
                         Map.of(
                                 "model",
-                                456L,
+                                "456",
                                 "encoding_format",
                                 "base64",
                                 "dimensions",
@@ -384,6 +403,7 @@ class OpenAIEmbeddingModelSetupTest {
     static Stream<Arguments> invalidSetupParameters() {
         return Stream.of(
                 Arguments.of("model", null, "model: required option is missing"),
+                Arguments.of("model", 123, "model: expected a string"),
                 Arguments.of("model", " ", "model: value must not be blank"),
                 Arguments.of("encoding_format", "hex", "encoding_format: expected one of"),
                 Arguments.of("encoding_format", null, "encoding_format: explicit null"),
@@ -425,6 +445,7 @@ class OpenAIEmbeddingModelSetupTest {
     static Stream<Arguments> invalidPerCallParameters() {
         return Stream.of(
                 Arguments.of("model", null, "model"),
+                Arguments.of("model", 123, "model: expected a string"),
                 Arguments.of("model", " ", "model: value must not be blank"),
                 Arguments.of("encoding_format", null, "encoding_format: explicit null"),
                 Arguments.of("dimensions", 0, "dimensions: value is below"),

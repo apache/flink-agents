@@ -30,11 +30,11 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class ConfigOptionContractTest {
     @Test
-    void nonBlankChecksConvertedStringsWithoutTrimming() {
+    void nonBlankChecksStringsWithoutTrimming() {
         ResourceOption<String> option =
                 ResourceOption.builder("name", String.class).constraint(new NonBlank()).build();
         assertThat(ResourceConfiguration.parse(option, null)).isNull();
-        assertThat(ResourceConfiguration.parse(option, 42)).isEqualTo("42");
+        assertThat(ResourceConfiguration.parse(option, "42")).isEqualTo("42");
         assertThat(ResourceConfiguration.parse(option, "  value  ")).isEqualTo("  value  ");
         for (String blank : List.of("", " ", "\t\n", "\u3000")) {
             assertThatThrownBy(() -> ResourceConfiguration.parse(option, blank))

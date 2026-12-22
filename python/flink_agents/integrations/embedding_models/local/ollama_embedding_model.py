@@ -82,10 +82,6 @@ class OllamaEmbeddingConnectionConfiguration(ResourceConfiguration):
         Raises:
             ValueError: If a parameter is unknown, missing, or has an invalid value.
         """
-        host = arguments.get(self.HOST.get_key())
-        if host is not None and not isinstance(host, str):
-            msg = f"{self.HOST.get_key()}: expected a string"
-            raise ValueError(msg)
         super().__init__(arguments)
         if not self.get(self.HOST):
             msg = f"{self.HOST.get_key()}: expected a non-empty URL"

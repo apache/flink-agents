@@ -204,33 +204,24 @@ class OpenAIConnectionConfiguration(OpenAICompatibleConnectionConfiguration):
         "api_key",
         str,
         required=True,
+        constraint=NonBlank(),
         description="OpenAI API key, also read from OPENAI_API_KEY or the SDK.",
     )
     API_BASE_URL: ClassVar[ResourceOption[str]] = ResourceOption(
         "api_base_url",
         str,
+        constraint=NonBlank(),
         description="OpenAI endpoint, also read from OPENAI_API_BASE_URL or the SDK.",
     )
 
     def __init__(self, arguments: Mapping[str, Any]) -> None:
         """Resolve credentials before checking the required API key."""
-        for key in ("api_key", "api_base_url"):
-            value = arguments.get(key)
-            if value is not None and (not isinstance(value, str) or not value.strip()):
-                msg = f"{key}: expected a non-blank string"
-                raise ValueError(msg)
         api_key, api_base_url = resolve_openai_credentials(
             api_key=arguments.get("api_key"), api_base_url=arguments.get("api_base_url")
         )
         super().__init__(
             {**arguments, "api_key": api_key, "api_base_url": api_base_url}
         )
-        if not self.get(self.API_BASE_URL).strip():
-            msg = "api_base_url: expected a non-blank URL"
-            raise ValueError(msg)
-        if not self.get(self.API_KEY).strip():
-            msg = "Set api_key or OPENAI_API_KEY to a non-blank API key."
-            raise ValueError(msg)
 
 
 class OpenAIChatModelConnection(BaseChatModelConnection):

@@ -52,15 +52,6 @@ MAX_INT = 2_147_483_647
 _UNSET = object()
 
 
-def _check_strings(arguments: Mapping[str, Any], *options: ResourceOption) -> None:
-    """Reject non-string or blank values without echoing them, as with the API key."""
-    for option in options:
-        value = arguments.get(option.get_key())
-        if value is not None and (not isinstance(value, str) or not value.strip()):
-            msg = f"{option.get_key()}: expected a non-blank string"
-            raise ValueError(msg)
-
-
 @stable(since=V1_0_0)
 class OpenAIEmbeddingConnectionConfiguration(ResourceConfiguration):
     """Initialization parameters for ``OpenAIEmbeddingModelConnection``.
@@ -75,6 +66,7 @@ class OpenAIEmbeddingConnectionConfiguration(ResourceConfiguration):
         "api_key",
         str,
         required=True,
+        constraint=NonBlank(),
         description=(
             "OpenAI API key; must be non-blank. For an OpenAI-compatible server"
             ' without authentication, pass a placeholder such as "unused".'
@@ -84,6 +76,7 @@ class OpenAIEmbeddingConnectionConfiguration(ResourceConfiguration):
         "base_url",
         str,
         DEFAULT_BASE_URL,
+        constraint=NonBlank(),
         description=(
             "http or https base URL of the OpenAI API or of an OpenAI-compatible"
             " server."
@@ -121,7 +114,6 @@ class OpenAIEmbeddingConnectionConfiguration(ResourceConfiguration):
         Raises:
             ValueError: If a parameter is unknown, missing, or has an invalid value.
         """
-        _check_strings(arguments, self.API_KEY, self.BASE_URL)
         super().__init__(arguments)
         headers = self.get(self.DEFAULT_HEADERS)
         if headers is None:

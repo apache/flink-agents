@@ -119,12 +119,29 @@ def test_returns_fresh_parameters_for_each_call():
     assert setup.model_kwargs == {"model": "default", "temperature": 0.5, "seed": 7}
 
 
-def test_converts_model_values_at_setup_and_per_call():
+def test_validates_only_the_effective_model_after_merging_extras():
     config = _ProviderConfiguration.from_arguments(
-        {"connection": "server", "model": 42}
+        {"connection": "server", "model": 42, "additional_kwargs": {"model": "0042"}}
     )
-    assert config.get(config.MODEL) == "42"
-    assert config.parse_parameters({"model": 7}) == {"model": "7"}
+    assert config.get(config.MODEL) == "0042"
+    with pytest.raises(ValueError, match="model"):
+        _ProviderConfiguration.from_arguments(
+            {
+                "connection": "server",
+                "model": "valid",
+                "additional_kwargs": {"model": 42},
+            }
+        )
+
+
+def test_rejects_numeric_model_at_setup_and_per_call():
+    with pytest.raises(ValueError, match="model"):
+        _ProviderConfiguration.from_arguments({"connection": "server", "model": 42})
+    config = _ProviderConfiguration.from_arguments(
+        {"connection": "server", "model": "42"}
+    )
+    with pytest.raises(ValueError, match="model"):
+        config.parse_parameters({"model": 7})
 
 
 @pytest.mark.parametrize(

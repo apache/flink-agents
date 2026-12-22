@@ -19,6 +19,7 @@ package org.apache.flink.agents.integrations.chatmodels.openai;
 
 import org.apache.flink.agents.api.annotation.ApiVersions;
 import org.apache.flink.agents.api.annotation.Stable;
+import org.apache.flink.agents.api.configuration.NonBlank;
 import org.apache.flink.agents.api.configuration.ResourceOption;
 
 import java.util.Map;
@@ -30,11 +31,13 @@ public abstract class OpenAIConnectionConfiguration
     public static final ResourceOption<String> API_KEY =
             ResourceOption.builder("api_key", String.class)
                     .required()
+                    .constraint(new NonBlank())
                     .description("OpenAI API key.")
                     .build();
 
     public static final ResourceOption<String> API_BASE_URL =
             ResourceOption.builder("api_base_url", String.class)
+                    .constraint(new NonBlank())
                     .description("Base URL for requests. Omit to use the OpenAI SDK endpoint.")
                     .build();
 
