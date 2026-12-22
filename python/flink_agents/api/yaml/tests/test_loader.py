@@ -466,8 +466,8 @@ def test_load_yaml_merges_shared_action_into_agents() -> None:
     load_yaml(env, _FIXTURES / "with_shared.yaml")
     a1 = env._agents["a1"]
     a2 = env._agents["a2"]
-    assert "shared_inc" in a1.actions
-    assert "shared_inc" in a2.actions
+    assert list(a1.actions) == ["shared_inc", "own_dec"]
+    assert list(a2.actions) == ["shared_inc"]
     events_a1, func_a1, _ = a1.actions["shared_inc"]
     events_a2, func_a2, _ = a2.actions["shared_inc"]
     assert events_a1 == [InputEvent.EVENT_TYPE]
@@ -476,6 +476,50 @@ def test_load_yaml_merges_shared_action_into_agents() -> None:
     assert func_a1.qualname == "increment"
     assert isinstance(func_a2, PythonFunction)
     assert func_a2.qualname == "increment"
+
+
+def test_load_yaml_preserves_interleaved_action_order(tmp_path: Path) -> None:
+    path = tmp_path / "interleaved.yaml"
+    path.write_text(
+        f"""agents:
+  - name: counter
+    actions:
+      - name: first
+        function: {_TARGETS_MODULE}:increment
+        trigger_conditions: [input]
+      - shared
+      - name: last
+        function: {_TARGETS_MODULE}:decrement
+        trigger_conditions: [input]
+actions:
+  - name: shared
+    function: {_TARGETS_MODULE}:Counter.bump
+    trigger_conditions: [input]
+"""
+    )
+    env = _registration_env()
+    env.load_yaml(path)
+    assert list(env._agents["counter"].actions) == ["first", "shared", "last"]
+
+
+def test_load_yaml_rejects_duplicate_action_reference_before_registration(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "duplicate.yaml"
+    path.write_text(
+        f"""agents:
+  - name: counter
+    actions: [shared, shared]
+actions:
+  - name: shared
+    function: {_TARGETS_MODULE}:increment
+    trigger_conditions: [input]
+"""
+    )
+    env = _registration_env()
+    with pytest.raises(ValueError, match="Action shared already defined"):
+        env.load_yaml(path)
+    assert "counter" not in env._agents
 
 
 def test_load_yaml_registers_shared_resources_on_env() -> None:
