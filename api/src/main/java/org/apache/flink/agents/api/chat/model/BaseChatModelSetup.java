@@ -213,7 +213,8 @@ public abstract class BaseChatModelSetup extends Resource {
     }
 
     /** A plan JSON round trip turns the descriptor's SkillSourceSpec entries into maps. */
-    private static List<SkillSourceSpec> toSkillSourceSpecs(@Nullable Object raw) {
+    @Internal
+    public static List<SkillSourceSpec> toSkillSourceSpecs(@Nullable Object raw) {
         if (raw == null) {
             return List.of();
         }

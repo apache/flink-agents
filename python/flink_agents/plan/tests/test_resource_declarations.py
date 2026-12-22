@@ -141,6 +141,18 @@ def test_decorator_routes_without_importing_java_and_runs_once():
     assert CrossLanguageAgent.calls == 1
 
 
+def test_programmatic_resource_cannot_overwrite_decorated_resource():
+    agent = CrossLanguageAgent()
+    agent.add_resource(
+        "chat",
+        ResourceType.CHAT_MODEL,
+        JavaResourceDescriptor(clazz="custom.vendor.OtherChat", model="other"),
+    )
+
+    with pytest.raises(AssertionError, match="Duplicate resource name: chat"):
+        AgentPlan.from_agent(agent, AgentConfiguration())
+
+
 def test_provider_creates_plan_wrapper_and_passes_metric_binding():
     descriptor = JavaResourceDescriptor(clazz="custom.vendor.Chat", model="demo")
     provider = JavaResourceProvider.get("chat", descriptor, ResourceType.CHAT_MODEL)

@@ -128,7 +128,7 @@ members = ["."]
 # Configure required environments for platform compatibility
 required-environments = [
     "sys_platform == 'darwin'",
-    "sys_platform == 'linux'",
+    "sys_platform == 'linux' and platform_machine == 'x86_64'",
     "sys_platform == 'win32'",
 ]
 
