@@ -636,7 +636,7 @@ class MCPServer(Resource, ABC):
                 name=prompt_data.name,
                 title=prompt_data.title,
                 description=prompt_data.description,
-                prompt_arguments=prompt_data.arguments,
+                prompt_arguments=prompt_data.arguments or [],
                 mcp_server=self,
             )
             prompts.append(prompt)
