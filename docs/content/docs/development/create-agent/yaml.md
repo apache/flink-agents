@@ -289,6 +289,10 @@ Resource instance at runtime.
 | `type` | Optional | Implementation language: `python` or `java`. Defaults to `python` (see [Selecting the implementation language](#selecting-the-implementation-language)). |
 | *extras* | Depends on the selected implementation | Additional configuration for the selected implementation (e.g. `host`, `endpoint`, `model`, `timeout`). See its provider documentation for required fields and defaults. |
 
+Both loaders read unquoted dates and times, such as `2024-02-01` or `2024-02-01T10:00:00Z`,
+and colon-separated numbers, such as `12:30`, as strings. Quote any other value that must
+stay a string, such as `"123"` or `"true"`.
+
 ```yaml
 chat_model_connections:
   - name: my_connection

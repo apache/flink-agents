@@ -182,6 +182,50 @@ class YamlLoaderBuildAgentsTest {
         assertThat(javaVideo.getClazz()).isEqualTo("com.example.CustomVideoSetup");
     }
 
+    @ParameterizedTest
+    @CsvSource({"python", "java"})
+    void descriptorReadsDatesAndBase60IntegersAsStrings(String language, @TempDir Path tmp)
+            throws Exception {
+        Path file = tmp.resolve("scalars.yaml");
+        Files.writeString(
+                file,
+                "chat_model_connections:\n"
+                        + "  - name: custom\n"
+                        + "    clazz: example.Custom\n"
+                        + "    type: "
+                        + language
+                        + "\n"
+                        + "    api_version: 2024-02-01\n"
+                        + "    released: 2024-02-01T10:00:00Z\n"
+                        + "    window: 12:30\n"
+                        + "    count: 0x1F\n"
+                        + "    weight: 0.5\n"
+                        + "    enabled: true\n");
+
+        ResourceDescriptor descriptor =
+                (ResourceDescriptor)
+                        YamlLoader.buildAgents(file)
+                                .getSharedResources()
+                                .get(ResourceType.CHAT_MODEL_CONNECTION)
+                                .get("custom");
+
+        assertThat(descriptor.getInitialArguments())
+                .containsExactlyInAnyOrderEntriesOf(
+                        Map.of(
+                                "api_version",
+                                "2024-02-01",
+                                "released",
+                                "2024-02-01T10:00:00Z",
+                                "window",
+                                "12:30",
+                                "count",
+                                31,
+                                "weight",
+                                0.5,
+                                "enabled",
+                                true));
+    }
+
     @Test
     void rerankModelsSupportAgentAndSharedPythonResources() {
         LoadedFile out = YamlLoader.buildAgents(FIXTURES.resolve("with_rerank_models.yaml"));

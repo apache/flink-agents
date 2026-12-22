@@ -135,9 +135,32 @@ def resolve_function(
     return PythonFunction(module=left, qualname=right)
 
 
+class _DocumentLoader(yaml.SafeLoader):
+    """Read scalars the way the Java YAML loader does.
+
+    PyYAML follows YAML 1.1 and turns plain scalars such as ``2024-02-01`` into
+    dates and ``12:30`` into the base-60 integer 750. Jackson keeps both as
+    strings, so the same document gives Java and Python resources the same values.
+    """
+
+
+def _construct_plain_string(loader: yaml.SafeLoader, node: yaml.ScalarNode) -> str:
+    return loader.construct_scalar(node)
+
+
+def _construct_int(loader: yaml.SafeLoader, node: yaml.ScalarNode) -> int | str:
+    if ":" in node.value:
+        return loader.construct_scalar(node)
+    return loader.construct_yaml_int(node)
+
+
+_DocumentLoader.add_constructor("tag:yaml.org,2002:timestamp", _construct_plain_string)
+_DocumentLoader.add_constructor("tag:yaml.org,2002:int", _construct_int)
+
+
 def _load_document(path: Path | str) -> YamlAgentsDocument:
     text = Path(path).read_text()
-    raw = yaml.load(text, Loader=yaml.SafeLoader)
+    raw = yaml.load(text, Loader=_DocumentLoader)
     if raw is None:
         msg = f"YAML file {path} is empty"
         raise ValueError(msg)
