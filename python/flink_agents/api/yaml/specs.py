@@ -39,9 +39,10 @@ from pydantic import (
     model_validator,
 )
 
+from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.chat_message import DataContentBlock
 from flink_agents.api.hooks import HookTarget
-from flink_agents.api.stability import Internal, internal
+from flink_agents.api.stability import Experimental, Internal, internal
 from flink_agents.api.tools.tool_parameter_injection import (
     InjectedArg,
     normalize_injected_args,
@@ -49,6 +50,7 @@ from flink_agents.api.tools.tool_parameter_injection import (
 from flink_agents.api.yaml import Language as Language
 from flink_agents.api.yaml._lifecycle import (
     _apply_field_lifecycles,
+    _lifecycle_metadata,
     _YamlJsonSchemaGenerator,
 )
 from flink_agents.api.yaml.aliases import _clazz_alias_metadata, _event_alias_metadata
@@ -189,8 +191,14 @@ class ToolSpec(BaseModel):
     type: Language | None = None
     parameter_types: List[str] | None = None
     injected_args: Dict[str, InjectedArg | dict] = Field(default_factory=dict)
-    pre_hooks: _ToolHooks = Field(default_factory=list)
-    post_hooks: _ToolHooks = Field(default_factory=list)
+    pre_hooks: _ToolHooks = Field(
+        default_factory=list,
+        json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0)),
+    )
+    post_hooks: _ToolHooks = Field(
+        default_factory=list,
+        json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0)),
+    )
 
     @model_validator(mode="before")
     @classmethod
@@ -303,6 +311,7 @@ class HookSpec(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
         json_schema_extra={
+            **_lifecycle_metadata(Experimental(since=V1_0_0)),
             "if": {
                 "required": ["parameter_types"],
                 "properties": {"parameter_types": {"type": "array"}},
@@ -333,14 +342,23 @@ class HookSpec(BaseModel):
 
 
 class _Tools(BaseModel, frozen=True, extra="forbid"):
+    model_config = ConfigDict(
+        json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0))
+    )
     tools: Literal["*"] | Annotated[tuple[_Name, ...], Field(min_length=1)]
 
 
 class _MatchingTools(BaseModel, frozen=True, extra="forbid"):
+    model_config = ConfigDict(
+        json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0))
+    )
     tools_matching: _Name
 
 
 class _McpToolsByServer(BaseModel, frozen=True, extra="forbid"):
+    model_config = ConfigDict(
+        json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0))
+    )
     server: _Name
 
 
@@ -349,6 +367,9 @@ class _McpToolsByServerAndPattern(_McpToolsByServer):
 
 
 class _McpTools(BaseModel, frozen=True, extra="forbid"):
+    model_config = ConfigDict(
+        json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0))
+    )
     mcp_tools: _McpToolsByServer | _McpToolsByServerAndPattern
 
 
@@ -356,6 +377,9 @@ class _McpTools(BaseModel, frozen=True, extra="forbid"):
 class HookTargetSpec(RootModel[_Tools | _MatchingTools | _McpTools], frozen=True):
     """A single YAML selector for a hook binding."""
 
+    model_config = ConfigDict(
+        json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0))
+    )
     _target: HookTarget = PrivateAttr()
 
     def model_post_init(self, context: Any) -> None:
@@ -383,6 +407,9 @@ class HookTargetSpec(RootModel[_Tools | _MatchingTools | _McpTools], frozen=True
 class HookBindingSpec(BaseModel, extra="forbid"):
     """Agent-scoped hooks for a tool selection."""
 
+    model_config = ConfigDict(
+        json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0))
+    )
     target: HookTargetSpec
     hook_point: Literal["pre_call", "post_call"]
     hooks: tuple[_Name, ...] = Field(min_length=1)
@@ -402,8 +429,14 @@ class AgentSpec(BaseModel):
     description: str | None = None
 
     prompts: List[PromptSpec] = Field(default_factory=list)
-    hooks: List[HookSpec] = Field(default_factory=list)
-    hook_bindings: List[HookBindingSpec] = Field(default_factory=list)
+    hooks: List[HookSpec] = Field(
+        default_factory=list,
+        json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0)),
+    )
+    hook_bindings: List[HookBindingSpec] = Field(
+        default_factory=list,
+        json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0)),
+    )
     tools: List[ToolSpec] = Field(default_factory=list)
     skills: List[SkillsSpec] = Field(default_factory=list)
     actions: List[ActionSpec | str] = Field(default_factory=list)
@@ -451,7 +484,10 @@ class YamlAgentsDocument(BaseModel):
     agents: List[AgentSpec] = Field(default_factory=list)
 
     prompts: List[PromptSpec] = Field(default_factory=list)
-    hooks: List[HookSpec] = Field(default_factory=list)
+    hooks: List[HookSpec] = Field(
+        default_factory=list,
+        json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0)),
+    )
     tools: List[
         Annotated[
             ToolSpec,

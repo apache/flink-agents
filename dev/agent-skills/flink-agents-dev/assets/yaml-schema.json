@@ -151,14 +151,18 @@
               "type": "null"
             }
           ],
-          "title": "Hook Bindings"
+          "title": "Hook Bindings",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
         },
         "hooks": {
           "items": {
             "$ref": "#/$defs/HookSpec"
           },
           "title": "Hooks",
-          "type": "array"
+          "type": "array",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
         },
         "mcp_servers": {
           "items": {
@@ -484,7 +488,9 @@
             "post_call"
           ],
           "title": "Hook Point",
-          "type": "string"
+          "type": "string",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
         },
         "hooks": {
           "items": {
@@ -493,10 +499,14 @@
           },
           "minItems": 1,
           "title": "Hooks",
-          "type": "array"
+          "type": "array",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
         },
         "target": {
-          "$ref": "#/$defs/HookTargetSpec"
+          "$ref": "#/$defs/HookTargetSpec",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
         }
       },
       "required": [
@@ -505,7 +515,9 @@
         "hooks"
       ],
       "title": "HookBindingSpec",
-      "type": "object"
+      "type": "object",
+      "x-since": "1.0.0",
+      "x-stability": "experimental"
     },
     "HookSpec": {
       "additionalProperties": false,
@@ -523,11 +535,15 @@
       "properties": {
         "function": {
           "title": "Function",
-          "type": "string"
+          "type": "string",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
         },
         "name": {
           "title": "Name",
-          "type": "string"
+          "type": "string",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
         },
         "parameter_types": {
           "anyOf": [
@@ -542,7 +558,9 @@
             }
           ],
           "default": null,
-          "title": "Parameter Types"
+          "title": "Parameter Types",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
         },
         "type": {
           "anyOf": [
@@ -558,7 +576,9 @@
             }
           ],
           "default": null,
-          "title": "Type"
+          "title": "Type",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
         }
       },
       "required": [
@@ -580,7 +600,9 @@
         ]
       },
       "title": "HookSpec",
-      "type": "object"
+      "type": "object",
+      "x-since": "1.0.0",
+      "x-stability": "experimental"
     },
     "HookTargetSpec": {
       "anyOf": [
@@ -595,7 +617,9 @@
         }
       ],
       "description": "A single YAML selector for a hook binding.",
-      "title": "HookTargetSpec"
+      "title": "HookTargetSpec",
+      "x-since": "1.0.0",
+      "x-stability": "experimental"
     },
     "ImageBlock": {
       "additionalProperties": false,
@@ -1020,7 +1044,9 @@
               "type": "null"
             }
           ],
-          "title": "Post Hooks"
+          "title": "Post Hooks",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
         },
         "pre_hooks": {
           "anyOf": [
@@ -1035,7 +1061,9 @@
               "type": "null"
             }
           ],
-          "title": "Pre Hooks"
+          "title": "Pre Hooks",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
         },
         "type": {
           "anyOf": [
@@ -1201,14 +1229,18 @@
         "tools_matching": {
           "pattern": "\\S",
           "title": "Tools Matching",
-          "type": "string"
+          "type": "string",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
         }
       },
       "required": [
         "tools_matching"
       ],
       "title": "_MatchingTools",
-      "type": "object"
+      "type": "object",
+      "x-since": "1.0.0",
+      "x-stability": "experimental"
     },
     "_McpTools": {
       "additionalProperties": false,
@@ -1222,14 +1254,18 @@
               "$ref": "#/$defs/_McpToolsByServerAndPattern"
             }
           ],
-          "title": "Mcp Tools"
+          "title": "Mcp Tools",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
         }
       },
       "required": [
         "mcp_tools"
       ],
       "title": "_McpTools",
-      "type": "object"
+      "type": "object",
+      "x-since": "1.0.0",
+      "x-stability": "experimental"
     },
     "_McpToolsByServer": {
       "additionalProperties": false,
@@ -1237,14 +1273,18 @@
         "server": {
           "pattern": "\\S",
           "title": "Server",
-          "type": "string"
+          "type": "string",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
         }
       },
       "required": [
         "server"
       ],
       "title": "_McpToolsByServer",
-      "type": "object"
+      "type": "object",
+      "x-since": "1.0.0",
+      "x-stability": "experimental"
     },
     "_McpToolsByServerAndPattern": {
       "additionalProperties": false,
@@ -1252,12 +1292,16 @@
         "pattern": {
           "pattern": "\\S",
           "title": "Pattern",
-          "type": "string"
+          "type": "string",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
         },
         "server": {
           "pattern": "\\S",
           "title": "Server",
-          "type": "string"
+          "type": "string",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
         }
       },
       "required": [
@@ -1265,7 +1309,9 @@
         "pattern"
       ],
       "title": "_McpToolsByServerAndPattern",
-      "type": "object"
+      "type": "object",
+      "x-since": "1.0.0",
+      "x-stability": "experimental"
     },
     "_Tools": {
       "additionalProperties": false,
@@ -1285,14 +1331,18 @@
               "type": "array"
             }
           ],
-          "title": "Tools"
+          "title": "Tools",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
         }
       },
       "required": [
         "tools"
       ],
       "title": "_Tools",
-      "type": "object"
+      "type": "object",
+      "x-since": "1.0.0",
+      "x-stability": "experimental"
     }
   },
   "additionalProperties": false,
@@ -1359,7 +1409,9 @@
         "$ref": "#/$defs/HookSpec"
       },
       "title": "Hooks",
-      "type": "array"
+      "type": "array",
+      "x-since": "1.0.0",
+      "x-stability": "experimental"
     },
     "mcp_servers": {
       "items": {
