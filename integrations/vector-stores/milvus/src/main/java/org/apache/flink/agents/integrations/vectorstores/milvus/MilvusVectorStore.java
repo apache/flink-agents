@@ -193,29 +193,18 @@ public class MilvusVectorStore extends BaseVectorStore implements CollectionMana
      *
      * <p>The constructor reads connection, authentication, schema, index, and query defaults from
      * the descriptor and prepares a {@link ConnectConfig}. The Milvus client itself is created
-     * lazily on first use. Validation runs before {@link BaseVectorStore} reads the embedding model
-     * reference.
+     * lazily on first use.
      *
      * @param descriptor Resource descriptor containing configuration arguments
      * @param resourceContext Context used to resolve other resources by name and type
      */
     public MilvusVectorStore(ResourceDescriptor descriptor, ResourceContext resourceContext) {
-        this(
-                descriptor,
-                resourceContext,
-                new MilvusVectorStoreConfiguration(descriptor.getInitialArguments()));
+        this(new MilvusVectorStoreConfiguration(descriptor.getInitialArguments()), resourceContext);
     }
 
     private MilvusVectorStore(
-            ResourceDescriptor descriptor,
-            ResourceContext resourceContext,
-            MilvusVectorStoreConfiguration config) {
-        super(
-                descriptor.getInitialArguments() == null
-                        ? new ResourceDescriptor(
-                                descriptor.getModule(), descriptor.getClazz(), Map.of())
-                        : descriptor,
-                resourceContext);
+            MilvusVectorStoreConfiguration config, ResourceContext resourceContext) {
+        super(config, resourceContext);
         this.config = config;
         this.connectConfig = buildConnectionConfig(config);
         this.databaseName = connectConfig.getDbName();

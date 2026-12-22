@@ -35,6 +35,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
@@ -60,9 +61,12 @@ public class PythonCollectionManageableVectorStoreTest {
     @BeforeEach
     void setUp() throws Exception {
         mocks = MockitoAnnotations.openMocks(this);
-        vectorStore =
-                new PythonCollectionManageableVectorStore(
-                        mockAdapter, mockVectorStore, mockDescriptor, mockGetResource);
+        vectorStore = newStore(mockDescriptor);
+    }
+
+    private PythonCollectionManageableVectorStore newStore(ResourceDescriptor descriptor) {
+        return new PythonCollectionManageableVectorStore(
+                mockAdapter, mockVectorStore, descriptor, mockGetResource);
     }
 
     @AfterEach
@@ -76,6 +80,17 @@ public class PythonCollectionManageableVectorStoreTest {
     void testConstructor() {
         assertThat(vectorStore).isNotNull();
         assertThat(vectorStore.getPythonResource()).isEqualTo(mockVectorStore);
+    }
+
+    @Test
+    void rejectsInvalidModelReferencesAtConstruction() {
+        for (Object value : List.of("  ", 42)) {
+            var descriptor = new ResourceDescriptor("test", Map.of("embedding_model", value));
+            assertThatThrownBy(() -> newStore(descriptor))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("embedding_model");
+        }
+        verifyNoInteractions(mockGetResource);
     }
 
     @Test
