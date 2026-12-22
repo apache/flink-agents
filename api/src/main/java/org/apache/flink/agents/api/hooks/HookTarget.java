@@ -95,7 +95,7 @@ public final class HookTarget implements Serializable {
     }
 
     /** Select all visible tools, including MCP and sub-agent tools. */
-    public static HookTarget tools() {
+    public static HookTarget allTools() {
         return new HookTarget(ResourceType.TOOL, null, null, null);
     }
 

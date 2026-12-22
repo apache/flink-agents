@@ -154,8 +154,16 @@ class HookTarget(BaseModel, frozen=True, extra="forbid"):
     mcp_server: _Name | None = Field(default=None, exclude_if=lambda v: v is None)
 
     @classmethod
-    def tools(cls, names: list[str] | None = None) -> "HookTarget":
-        """Select all visible tools or a nonempty list of exact resource names."""
+    def all_tools(cls) -> "HookTarget":
+        """Select all visible tools, including MCP and sub-agent tools."""
+        return cls(resource_type=ResourceType.TOOL)
+
+    @classmethod
+    def tools(cls, names: list[str]) -> "HookTarget":
+        """Select a nonempty list of exact tool resource names."""
+        if names is None:
+            msg = "Expected a list of tool names"
+            raise ValueError(msg)
         return cls(resource_type=ResourceType.TOOL, names=names)
 
     @classmethod

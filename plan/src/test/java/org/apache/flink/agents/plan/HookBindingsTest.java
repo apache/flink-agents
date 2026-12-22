@@ -108,6 +108,12 @@ public class HookBindingsTest {
     }
 
     @Test
+    void namedToolTargetRejectsNull() {
+        assertThatThrownBy(() -> HookTarget.tools(null))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
     void emptyHookListIsIgnoredButInvalidBindingsStillFail() {
         Agent agent = new Agent();
         HookTarget target = HookTarget.tools(List.of("search"));

@@ -196,7 +196,7 @@ add tools to a model or grant permission to call them.
 
 | Selection | Python | Java |
 |---|---|---|
-| All tools | `HookTarget.tools()` | `HookTarget.tools()` |
+| All tools | `HookTarget.all_tools()` | `HookTarget.allTools()` |
 | Exact names | `HookTarget.tools(["search", "lookup"])` | `HookTarget.tools(List.of("search", "lookup"))` |
 | Name pattern | `HookTarget.tools_matching("list_.*")` | `HookTarget.toolsMatching("list_.*")` |
 | MCP server | `HookTarget.mcp_tools("github")` | `HookTarget.mcpTools("github")` |

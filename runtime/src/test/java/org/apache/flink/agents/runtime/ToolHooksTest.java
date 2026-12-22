@@ -167,7 +167,7 @@ public class ToolHooksTest {
                 new SearchAgent()
                         .addResource("all", ResourceType.HOOK, testHook("tagAll"))
                         .addResource("named", ResourceType.HOOK, testHook("tagNamed"))
-                        .addHooks(HookTarget.tools(), ToolHookPoint.POST_CALL, List.of("all"))
+                        .addHooks(HookTarget.allTools(), ToolHookPoint.POST_CALL, List.of("all"))
                         .addHooks(
                                 HookTarget.toolsMatching("sea"),
                                 ToolHookPoint.POST_CALL,
@@ -545,7 +545,8 @@ public class ToolHooksTest {
                                 ResourceType.HOOK,
                                 Hook.fromMethod(
                                         SearchAgent.class.getMethod("tag", ToolHookContext.class)))
-                        .addHooks(HookTarget.tools(), ToolHookPoint.POST_CALL, List.of("suffix"));
+                        .addHooks(
+                                HookTarget.allTools(), ToolHookPoint.POST_CALL, List.of("suffix"));
         try (ResourceCache parent = open(root, null);
                 ResourceCache nested = open(child, parent)) {
             SubagentSetup setup = mock(SubagentSetup.class);

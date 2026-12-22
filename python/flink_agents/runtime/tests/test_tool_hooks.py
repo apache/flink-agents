@@ -161,7 +161,7 @@ def test_overlapping_targets_run_in_binding_order_once_per_match() -> None:
     agent.add_resource("all", ResourceType.HOOK, Hook.from_callable(tag_all))
     agent.add_resource("named", ResourceType.HOOK, Hook.from_callable(tag_named))
     for target, name in (
-        (HookTarget.tools(), "all"),
+        (HookTarget.all_tools(), "all"),
         (HookTarget.tools_matching("query"), "all"),
         (HookTarget.tools_matching("query_.*"), "tag"),
         (HookTarget.tools(["query_order", "other", "query_order"]), "named"),
@@ -774,7 +774,7 @@ def test_child_inherits_hooks_on_subagent_tool() -> None:
         "tag", ResourceType.HOOK, Hook.from_callable(child_tag)
     )
     child.add_hooks(
-        HookTarget.tools(), hook_point=ToolHookPoint.POST_CALL, hooks=["tag"]
+        HookTarget.all_tools(), hook_point=ToolHookPoint.POST_CALL, hooks=["tag"]
     )
     root = cache_for(parent)
     setup = _RecordingSubagentSetup(description="Reviewer")

@@ -59,7 +59,7 @@ public final class HookTargetSpec {
 
     private static HookTarget parseTools(JsonNode tools) {
         if ("*".equals(tools.textValue())) {
-            return HookTarget.tools();
+            return HookTarget.allTools();
         }
         if (!tools.isArray()) {
             throw new IllegalArgumentException("Expected tools to be '*' or a list of names");

@@ -387,7 +387,9 @@ class HookTargetSpec(RootModel[_Tools | _MatchingTools | _McpTools], frozen=True
         if isinstance(self.root, _Tools):
             names = self.root.tools
             self._target = (
-                HookTarget.tools() if names == "*" else HookTarget.tools(list(names))
+                HookTarget.all_tools()
+                if names == "*"
+                else HookTarget.tools(list(names))
             )
         elif isinstance(self.root, _MatchingTools):
             self._target = HookTarget.tools_matching(self.root.tools_matching)

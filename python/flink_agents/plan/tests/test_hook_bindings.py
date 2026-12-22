@@ -243,6 +243,11 @@ def test_plan_binding_rejects_non_string_fields(point, hooks) -> None:
         )
 
 
+def test_named_tool_target_rejects_none() -> None:
+    with pytest.raises(ValueError):
+        HookTarget.tools(None)
+
+
 def test_invalid_target_pattern_fails_at_declaration() -> None:
     with pytest.raises(ValueError, match="Invalid tool name pattern"):
         HookTarget.tools_matching("[")
@@ -262,7 +267,7 @@ def test_preserves_java_pattern_until_matching() -> None:
 @pytest.mark.parametrize("names", ["audit", "", {"audit"}, set(), False, [3], [" "]])
 def test_invalid_hook_sequences_are_rejected(names) -> None:
     with pytest.raises(ValueError, match="Hook"):
-        Agent().add_hooks(HookTarget.tools(), hook_point="pre_call", hooks=names)
+        Agent().add_hooks(HookTarget.all_tools(), hook_point="pre_call", hooks=names)
     for field in ("pre_hooks", "post_hooks"):
         with pytest.raises(ValueError, match="Hook"):
             tool(**{field: names})(audit)
