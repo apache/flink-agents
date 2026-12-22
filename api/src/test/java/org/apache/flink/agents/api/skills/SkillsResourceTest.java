@@ -333,6 +333,5 @@ class SkillsResourceTest {
     void reservedNamesMatchPython() {
         assertEquals("_skills_config", Skills.SKILLS_CONFIG);
         assertEquals("load_skill", Skills.LOAD_SKILL_TOOL);
-        assertEquals("bash", Skills.BASH_TOOL);
     }
 }

@@ -50,6 +50,9 @@ import java.util.concurrent.TimeUnit;
  */
 public class BashTool extends Tool {
 
+    /** Reserved name of the built-in bash tool. */
+    public static final String TOOL_NAME = "bash";
+
     private static final String DESCRIPTION =
             "Execute a shell command. Only commands on the allowed list or scripts under the allowed directories may run.";
 
@@ -63,7 +66,7 @@ public class BashTool extends Tool {
                     + "\"required\":[\"command\"]}";
 
     public BashTool(ResourceDescriptor descriptor, ResourceContext resourceContext) {
-        super(new ToolMetadata("bash", DESCRIPTION, INPUT_SCHEMA));
+        super(new ToolMetadata(TOOL_NAME, DESCRIPTION, INPUT_SCHEMA));
         this.resourceContext = resourceContext;
     }
 

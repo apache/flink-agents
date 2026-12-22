@@ -48,6 +48,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class BaseChatModelSetupSkillsTest {
 
+    /** Name of the plan layer's built-in bash tool, which this module can't reference. */
+    private static final String BASH_TOOL = "bash";
+
     /** Stub chat model setup that exposes a configurable parameters map. */
     private static class StubChatSetup extends BaseChatModelSetup {
         public StubChatSetup(ResourceDescriptor descriptor, ResourceContext resourceContext) {
@@ -98,10 +101,10 @@ class BaseChatModelSetupSkillsTest {
         Map<String, Resource> store = new HashMap<>();
         StubConnection connection = new StubConnection(new ResourceDescriptor("X", Map.of()), null);
         Tool loadSkillTool = new StubTool(Skills.LOAD_SKILL_TOOL);
-        Tool bashTool = new StubTool(Skills.BASH_TOOL);
+        Tool bashTool = new StubTool(BASH_TOOL);
         store.put("conn", connection);
         store.put(Skills.LOAD_SKILL_TOOL, loadSkillTool);
-        store.put(Skills.BASH_TOOL, bashTool);
+        store.put(BASH_TOOL, bashTool);
         ResourceContext ctx =
                 new ResourceContext() {
                     @Override
@@ -152,7 +155,7 @@ class BaseChatModelSetupSkillsTest {
         StubConnection connection = new StubConnection(new ResourceDescriptor("X", Map.of()), null);
         store.put("conn", connection);
         store.put(Skills.LOAD_SKILL_TOOL, new StubTool(Skills.LOAD_SKILL_TOOL));
-        store.put(Skills.BASH_TOOL, new StubTool(Skills.BASH_TOOL));
+        store.put(BASH_TOOL, new StubTool(BASH_TOOL));
         ResourceContext ctx =
                 new ResourceContext() {
                     @Override
@@ -212,7 +215,7 @@ class BaseChatModelSetupSkillsTest {
         StubConnection connection = new StubConnection(new ResourceDescriptor("X", Map.of()), null);
         store.put("conn", connection);
         store.put(Skills.LOAD_SKILL_TOOL, new StubTool(Skills.LOAD_SKILL_TOOL));
-        store.put(Skills.BASH_TOOL, new StubTool(Skills.BASH_TOOL));
+        store.put(BASH_TOOL, new StubTool(BASH_TOOL));
 
         List<SkillSourceSpec> resolvedFrom = new ArrayList<>();
         ResourceContext ctx =

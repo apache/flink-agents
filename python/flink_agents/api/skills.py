@@ -342,9 +342,8 @@ class Skills(SerializableResource):
         return ResourceType.SKILLS
 
 
-# name of built-in tools needed by using skills
+# name of the built-in skill loader tool
 LOAD_SKILL_TOOL: Annotated[str, Internal()] = "load_skill"
-BASH_TOOL: Annotated[str, Internal()] = "bash"
 
 
 @experimental(since=V1_0_0)

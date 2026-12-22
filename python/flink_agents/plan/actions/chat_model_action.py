@@ -395,7 +395,7 @@ def _inject_bash_tool_args(
     """Inject framework-controlled args (allowed_commands, allowed_script_dirs)
     into bash tool calls so they remain hidden from the LLM.
     """
-    from flink_agents.api.skills import BASH_TOOL
+    from flink_agents.plan.tools.bash.bash_tool import BashTool
 
     script_dirs = list(chat_model.allowed_script_dirs)
     if chat_model.resource_context is not None and chat_model.skills:
@@ -405,7 +405,7 @@ def _inject_bash_tool_args(
 
     result = []
     for tool_call in tool_calls:
-        if tool_call.name != BASH_TOOL:
+        if tool_call.name != BashTool.TOOL_NAME:
             result.append(tool_call)
             continue
         args = dict(tool_call.input)

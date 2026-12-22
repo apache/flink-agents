@@ -67,9 +67,6 @@ public class Skills extends SerializableResource {
     /** Reserved name of the built-in skill loader tool. */
     @Internal public static final String LOAD_SKILL_TOOL = "load_skill";
 
-    /** Reserved name of the built-in bash tool used to execute skill scripts. */
-    @Internal public static final String BASH_TOOL = "bash";
-
     private final List<SkillSourceSpec> sources;
 
     /** Required by Jackson. */

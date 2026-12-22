@@ -36,6 +36,11 @@ def script_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return root.resolve()
 
 
+def test_tool_name_matches_java() -> None:
+    assert BashTool.TOOL_NAME == "bash"
+    assert BashTool().metadata.name == BashTool.TOOL_NAME
+
+
 class TestValidateCommand:
     """Tests for the tree-sitter-backed `validate_command` helper."""
 

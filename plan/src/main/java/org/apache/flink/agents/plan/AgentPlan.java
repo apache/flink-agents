@@ -74,6 +74,7 @@ import org.apache.flink.agents.plan.subagent.InternalSubagentCompilationHelper;
 import org.apache.flink.agents.plan.subagent.InternalSubagentPlans;
 import org.apache.flink.agents.plan.subagent.SubagentConstants;
 import org.apache.flink.agents.plan.tools.FunctionTool;
+import org.apache.flink.agents.plan.tools.bash.BashTool;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -739,15 +740,15 @@ public class AgentPlan implements Serializable {
                         .anyMatch(
                                 descriptor -> {
                                     List<String> tools = descriptor.getArgument("tools");
-                                    return tools != null && tools.contains(Skills.BASH_TOOL);
+                                    return tools != null && tools.contains(BashTool.TOOL_NAME);
                                 });
         if (!needsBash) {
             return;
         }
-        if (!resourceProviders.getOrDefault(TOOL, Map.of()).containsKey(Skills.BASH_TOOL)) {
+        if (!resourceProviders.getOrDefault(TOOL, Map.of()).containsKey(BashTool.TOOL_NAME)) {
             addResourceProvider(
                     new JavaResourceProvider(
-                            Skills.BASH_TOOL,
+                            BashTool.TOOL_NAME,
                             TOOL,
                             new ResourceDescriptor(ResourceName.Tool.BASH, Map.of())));
         }
