@@ -135,8 +135,6 @@ class DecisionEventTest {
                         null,
                         Map.of());
         DecisionResponseEvent event = DecisionResponseEvent.success(UUID.randomUUID(), result);
-        event.getAttributes().remove("retry_count");
-        event.getAttributes().remove("total_retry_wait_ms");
         DecisionResponseEvent restored =
                 (DecisionResponseEvent) Event.fromJson(MAPPER.writeValueAsString(event));
         assertThat(restored.isSuccess()).isTrue();
@@ -202,7 +200,11 @@ class DecisionEventTest {
                                                         "request_id",
                                                         UUID.randomUUID(),
                                                         "status",
-                                                        "UNKNOWN"))))
+                                                        "UNKNOWN",
+                                                        "retry_count",
+                                                        0,
+                                                        "total_retry_wait_ms",
+                                                        0L))))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
@@ -216,6 +218,10 @@ class DecisionEventTest {
                                 UUID.randomUUID(),
                                 "status",
                                 DecisionResponseEvent.SUCCESS,
+                                "retry_count",
+                                0,
+                                "total_retry_wait_ms",
+                                0L,
                                 "response",
                                 Map.of(
                                         "answers",

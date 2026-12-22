@@ -90,8 +90,6 @@ class CrossLanguageEventSnapshotTest {
     private static final String MEMORY_REF_ATTACHMENT_EVENT_TYPE = "_memory_ref_attachment_event";
     private static final String GENERIC_EVENT_TYPE = "_my_custom_event";
 
-    private static final long FIXED_TIMESTAMP = 1_700_000_000_000L;
-
     private static Path snapshotDir;
 
     @BeforeAll
@@ -559,7 +557,6 @@ class CrossLanguageEventSnapshotTest {
         attrs.put("responses", Map.of(FIXED_TOOL_CALL_ID, ToolResponse.text("pong")));
         attrs.put("success", Map.of(FIXED_TOOL_CALL_ID, true));
         attrs.put("error", new HashMap<String, String>());
-        attrs.put("timestamp", FIXED_TIMESTAMP);
         return new ToolResponseEvent(FIXED_EVENT_ID, attrs);
     }
 

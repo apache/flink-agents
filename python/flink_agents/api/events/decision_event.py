@@ -156,8 +156,8 @@ class DecisionResponseEvent(Event):
         BuiltInAttribute.required_untyped(_STATUS),
         BuiltInAttribute.optional_untyped(_RESPONSE),
         BuiltInAttribute.optional_untyped(_ERROR),
-        BuiltInAttribute.optional(_RETRY_COUNT, int),
-        BuiltInAttribute.optional(_TOTAL_RETRY_WAIT_MS, int),
+        BuiltInAttribute.required(_RETRY_COUNT, int),
+        BuiltInAttribute.required(_TOTAL_RETRY_WAIT_MS, int),
         BuiltInAttribute.optional("user_context", dict),
     )
 
@@ -266,8 +266,8 @@ class DecisionResponseEvent(Event):
             status=attributes[cls._STATUS],
             response=response,
             error=attributes.get(cls._ERROR),
-            retry_count=attributes.get(cls._RETRY_COUNT, 0),
-            total_retry_wait_ms=attributes.get(cls._TOTAL_RETRY_WAIT_MS, 0),
+            retry_count=attributes[cls._RETRY_COUNT],
+            total_retry_wait_ms=attributes[cls._TOTAL_RETRY_WAIT_MS],
             user_context=attributes.get("user_context"),
         )
         return result.reconstruct_from(event)

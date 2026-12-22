@@ -132,10 +132,6 @@ class ToolResponseEvent(Event):
         BuiltInAttribute.required("responses", dict),
         BuiltInAttribute.optional("success", dict),
         BuiltInAttribute.optional("error", dict),
-        # ``timestamp`` is written only by the Java runtime; accept it so
-        # Java-produced events restore, then drop it (Python does not carry it)
-        # to stay consistent with the Python snapshot shape.
-        BuiltInAttribute.optional("timestamp", int),
         BuiltInAttribute.optional("user_context", dict),
     )
 
