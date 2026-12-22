@@ -26,6 +26,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.math.BigDecimal;
 import java.math.BigInteger;
@@ -116,6 +117,14 @@ class RowJsonCodecTest {
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> codec.serialize(Row.of(1)))
                 .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"{\"f0\":", "{\"f0\":7", "{\"f0\":7} {}", "{\"f0\":7} trailing"})
+    void requiresOneCompleteJsonObject(String json) {
+        RowJsonCodec codec = new RowJsonCodec(new RowTypeInfo(BasicTypeInfo.INT_TYPE_INFO));
+        assertThatThrownBy(() -> codec.deserialize(json))
+                .isInstanceOf(JsonProcessingException.class);
     }
 
     @ParameterizedTest

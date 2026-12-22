@@ -68,6 +68,9 @@ final class RowJsonCodec {
                     values.put(name, readField(parser, name, type));
                 }
             }
+            if (parser.currentToken() != JsonToken.END_OBJECT || parser.nextToken() != null) {
+                throw mismatch("Expected exactly one JSON object for the row output schema.");
+            }
         } catch (JsonProcessingException e) {
             throw e;
         } catch (IOException e) {
