@@ -46,7 +46,6 @@ from flink_agents.plan.actions.tool_call_action import TOOL_CALL_ACTION
 from flink_agents.plan.configuration import AgentConfiguration
 from flink_agents.plan.function import JavaFunction, PythonFunction
 from flink_agents.plan.hook import Hook
-from flink_agents.plan.hooks import _is_declared_hook
 from flink_agents.plan.resource_provider import (
     JavaResourceProvider,
     JavaSerializableResourceProvider,

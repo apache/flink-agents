@@ -30,6 +30,7 @@ from flink_agents.api.hooks import (
     HookContext,
     HookTarget,
     ToolCallRequest,
+    ToolHookPoint,
 )
 from flink_agents.api.resource import ResourceType
 from flink_agents.api.yaml.loader import build_agents
@@ -61,6 +62,19 @@ class StaticMethodOutsideHook(Agent):
     def check(ctx: HookContext) -> HookContext:
         return ctx
 
+    @staticmethod
+    @tool(pre_hooks=["check"])
+    def search(query: str) -> str:
+        return query
+
+
+def test_staticmethod_preserves_inner_tool_hook_binding() -> None:
+    plan = restore(StaticMethodOutsideHook())
+    (binding,) = plan.hook_bindings
+    assert binding.target == HookTarget.tools(["search"])
+    assert binding.hook_point == ToolHookPoint.PRE_CALL
+    assert binding.hooks == ("check",)
+
 
 class ClassMethodOutsideHook(Agent):
     @classmethod
@@ -87,7 +101,7 @@ def test_static_hook_registers_in_either_order(agent_type: type[Agent]) -> None:
 
 @pytest.mark.parametrize("agent_type", [ClassMethodInsideHook, ClassMethodOutsideHook])
 def test_class_method_hook_fails_in_either_order(agent_type: type[Agent]) -> None:
-    with pytest.raises(ValueError, match="Hook check must be a static method"):
+    with pytest.raises(TypeError, match="check.*@staticmethod"):
         AgentPlan.from_agent(agent_type(), AgentConfiguration())
 
 

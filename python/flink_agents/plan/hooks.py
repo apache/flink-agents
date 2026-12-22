@@ -15,20 +15,13 @@
 #  See the License for the specific language governing permissions and
 # limitations under the License.
 #################################################################################
-"""Internal hook declaration inspection and tool call state."""
+"""Internal tool hook context and result validation."""
 
 from collections.abc import Mapping
 from typing import Any
 
 from flink_agents.api.hooks import HookExecutionError, ToolCallRequest, ToolHookContext
 from flink_agents.api.tools.tool_response import ToolResponse
-
-
-def _is_declared_hook(member: object) -> bool:
-    return hasattr(member, "_is_hook") or (
-        isinstance(member, staticmethod | classmethod)
-        and hasattr(member.__func__, "_is_hook")
-    )
 
 
 def _validate_hook_output(ctx: ToolHookContext, returned: ToolHookContext) -> None:
