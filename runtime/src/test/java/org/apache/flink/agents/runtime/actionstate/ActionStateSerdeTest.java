@@ -86,6 +86,89 @@ public class ActionStateSerdeTest {
     }
 
     @Test
+    void chatSchemaTagIsLocalToTheJournalAndLeavesUserDataUntouched() throws Exception {
+        Map<String, Object> context = Map.of("output_schema", Map.of("class", "example.User"));
+        ChatRequestEvent request =
+                occurrence(
+                        new ChatRequestEvent("model", List.of(ChatMessage.user("hi")))
+                                .withOutputSchema(String.class)
+                                .withUserContext(context));
+        ActionState state = new ActionState(request);
+        ActionState restored = ActionStateSerde.deserialize(ActionStateSerde.serialize(state));
+        ChatRequestEvent replayed = ChatRequestEvent.fromEvent(restored.getTaskEvent());
+
+        assertEquals(String.class, request.getOutputSchema());
+        assertEquals(String.class, replayed.getOutputSchema());
+        assertEquals(context, replayed.getUserContext());
+        assertEquals(request.getOccurrenceId(), replayed.getOccurrenceId());
+
+        String json = new ObjectMapper().writeValueAsString(request);
+        assertEquals(
+                String.class.getName(),
+                ChatRequestEvent.fromEvent(Event.fromJson(json)).getOutputSchema());
+    }
+
+    @Test
+    void untypedChatSchemasAreNotInterpretedAsJavaTypes() throws Exception {
+        Map<String, Object> pythonClass = Map.of("module", "example", "class", "Answer");
+        Map<String, Object> pythonRow =
+                Map.of("names", List.of("qty"), "types", List.of("Integer"));
+        Map<String, Object> javaRow =
+                Map.of("fieldNames", List.of("qty"), "types", List.of("java.lang.Integer"));
+        ObjectMapper mapper = new ObjectMapper();
+        for (Object raw :
+                List.of(
+                        "java.lang.String",
+                        Map.of("class", "java.lang.String"),
+                        Map.of("output_schema", pythonClass),
+                        Map.of("output_schema", pythonRow),
+                        javaRow)) {
+            ChatRequestEvent request =
+                    new ChatRequestEvent("model", List.of(ChatMessage.user("hi")))
+                            .withOutputSchema(raw);
+            Event decoded = Event.fromJson(mapper.writeValueAsString(request));
+            assertEquals(raw, ChatRequestEvent.fromEvent(decoded).getOutputSchema());
+            byte[] journal = ActionStateSerde.serialize(new ActionState(decoded));
+            assertEquals(
+                    mapper.valueToTree(raw),
+                    mapper.readTree(journal).at("/taskEvent/attributes/output_schema"));
+            Event replayed = ActionStateSerde.deserialize(journal).getTaskEvent();
+            assertEquals(raw, ChatRequestEvent.fromEvent(replayed).getOutputSchema());
+        }
+    }
+
+    @Test
+    void chatRequestCannotSupplyItsOwnJournalTag() {
+        ChatRequestEvent request =
+                new ChatRequestEvent("model", List.of(ChatMessage.user("hi")))
+                        .withOutputSchema("java.lang.String");
+        request.setAttr("@outputSchemaKind", "class");
+        RuntimeException error =
+                assertThrows(
+                        RuntimeException.class,
+                        () -> ActionStateSerde.serialize(new ActionState(request)));
+        assertTrue(error.getCause().getMessage().contains("@outputSchemaKind"));
+    }
+
+    @Test
+    void invalidTaggedChatSchemaFailsRecovery() throws Exception {
+        ChatRequestEvent request =
+                new ChatRequestEvent("model", List.of(ChatMessage.user("hi")))
+                        .withOutputSchema(String.class);
+        ObjectMapper mapper = new ObjectMapper();
+        JsonNode state = mapper.readTree(ActionStateSerde.serialize(new ActionState(request)));
+        ObjectNode attributes = (ObjectNode) state.at("/taskEvent/attributes");
+        attributes.put("output_schema", "missing.example.Answer");
+        byte[] unavailable = mapper.writeValueAsBytes(state);
+        assertThrows(RuntimeException.class, () -> ActionStateSerde.deserialize(unavailable));
+
+        attributes.put("output_schema", "java.lang.String");
+        attributes.put("@outputSchemaKind", "unknown");
+        byte[] unknown = mapper.writeValueAsBytes(state);
+        assertThrows(RuntimeException.class, () -> ActionStateSerde.deserialize(unknown));
+    }
+
+    @Test
     public void testActionStateSerializationDeserialization() throws Exception {
         // Create test data
         InputEvent inputEvent = occurrence(new InputEvent("test input"));
