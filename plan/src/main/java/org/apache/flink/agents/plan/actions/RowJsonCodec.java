@@ -30,6 +30,7 @@ import org.apache.flink.api.java.typeutils.RowTypeInfo;
 import org.apache.flink.types.Row;
 
 import java.io.IOException;
+import java.time.DateTimeException;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -113,7 +114,15 @@ final class RowJsonCodec {
                 || type == Void.class) {
             throw invalidField(name, type);
         }
-        Object value = parser.readValueAs(type);
+        Object value;
+        try {
+            value = parser.readValueAs(type);
+        } catch (DateTimeException e) {
+            // Jackson can let an out-of-range epoch second escape the schema failure path.
+            MismatchedInputException failure = invalidField(name, type);
+            failure.initCause(e);
+            throw failure;
+        }
         if (value == null || !isFinite(value)) {
             throw invalidField(name, type);
         }

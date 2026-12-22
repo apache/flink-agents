@@ -137,6 +137,8 @@ class RowJsonCodecTest {
 
     static Stream<Arguments> invalidFields() {
         return Stream.of(
+                Arguments.of(BasicTypeInfo.INSTANT_TYPE_INFO, Long.toString(Long.MAX_VALUE)),
+                Arguments.of(BasicTypeInfo.INSTANT_TYPE_INFO, Long.toString(Long.MIN_VALUE)),
                 Arguments.of(BasicTypeInfo.BYTE_TYPE_INFO, "128"),
                 Arguments.of(BasicTypeInfo.BYTE_TYPE_INFO, "-129"),
                 Arguments.of(BasicTypeInfo.SHORT_TYPE_INFO, "32768"),
