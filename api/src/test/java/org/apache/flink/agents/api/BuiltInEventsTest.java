@@ -46,6 +46,7 @@ import org.apache.flink.agents.api.event.ToolResponseEvent;
 import org.apache.flink.agents.api.utils.JacksonMapperFactory;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import java.io.File;
@@ -574,7 +575,11 @@ class BuiltInEventsTest {
                         "status",
                         ChatResponseEvent.FAILED,
                         "error",
-                        "boom"));
+                        "boom",
+                        "retry_count",
+                        0,
+                        "total_retry_wait_ms",
+                        0L));
         byType.put(
                 DecisionRequestEvent.EVENT_TYPE,
                 attrs(
@@ -594,7 +599,11 @@ class BuiltInEventsTest {
                         "status",
                         DecisionResponseEvent.FAILED,
                         "error",
-                        "boom"));
+                        "boom",
+                        "retry_count",
+                        0,
+                        "total_retry_wait_ms",
+                        0L));
         byType.put(
                 ToolRequestEvent.EVENT_TYPE, attrs("model", "test-model", "tool_calls", List.of()));
         byType.put(
@@ -616,6 +625,40 @@ class BuiltInEventsTest {
         byType.put(LongTermSearchEvent.EVENT_TYPE, memoryAttrs());
         byType.put(LongTermUpdateEvent.EVENT_TYPE, memoryAttrs());
         return byType;
+    }
+
+    static Stream<Arguments> constructorDefaults() {
+        return Stream.of(
+                Arguments.of(ContextRetrievalRequestEvent.EVENT_TYPE, "max_results"),
+                Arguments.of(ChatResponseEvent.EVENT_TYPE, "retry_count"),
+                Arguments.of(ChatResponseEvent.EVENT_TYPE, "total_retry_wait_ms"),
+                Arguments.of(DecisionResponseEvent.EVENT_TYPE, "retry_count"),
+                Arguments.of(DecisionResponseEvent.EVENT_TYPE, "total_retry_wait_ms"));
+    }
+
+    @ParameterizedTest
+    @MethodSource("constructorDefaults")
+    void fromJsonRequiresConstructorDefaults(String type, String field) throws Exception {
+        Map<String, Object> attributes = validAttributesByType().get(type);
+        attributes.remove(field);
+        String json = eventJson(type, attributes);
+
+        assertThatThrownBy(() -> Event.fromJson(json))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining(type)
+                .cause()
+                .hasMessageContaining("Missing required attribute '" + field + "'");
+    }
+
+    @Test
+    void toolResponseOmitsTimestampAndRejectsItOnRestore() {
+        ToolResponseEvent response =
+                new ToolResponseEvent(REQUEST_ID, Map.of(), Map.of(), Map.of());
+        assertThat(response.getAttributes()).doesNotContainKey("timestamp");
+        response.setAttr("timestamp", 123L);
+        assertThatThrownBy(() -> ToolResponseEvent.fromEvent(response))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Unknown attribute 'timestamp'");
     }
 
     static Stream<String> builtInEventTypes() {

@@ -55,8 +55,8 @@ public class DecisionResponseEvent extends Event {
                     BuiltInAttribute.requiredUntyped(STATUS),
                     BuiltInAttribute.optionalUntyped(RESPONSE),
                     BuiltInAttribute.optionalUntyped(ERROR),
-                    BuiltInAttribute.optional(RETRY_COUNT, Number.class),
-                    BuiltInAttribute.optional(TOTAL_RETRY_WAIT_MS, Number.class),
+                    BuiltInAttribute.required(RETRY_COUNT, Number.class),
+                    BuiltInAttribute.required(TOTAL_RETRY_WAIT_MS, Number.class),
                     BuiltInAttribute.optional(UserDefinedContext.ATTRIBUTE, Map.class));
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -202,8 +202,6 @@ public class DecisionResponseEvent extends Event {
             throw new IllegalArgumentException("request_id must be a UUID");
         }
         validate(attributes.get(STATUS), attributes.get(RESPONSE), attributes.get(ERROR));
-        attributes.putIfAbsent(RETRY_COUNT, 0);
-        attributes.putIfAbsent(TOTAL_RETRY_WAIT_MS, 0L);
         Object wait = attributes.get(TOTAL_RETRY_WAIT_MS);
         if (wait instanceof Number && !(wait instanceof Long)) {
             attributes.put(TOTAL_RETRY_WAIT_MS, ((Number) wait).longValue());

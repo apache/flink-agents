@@ -85,6 +85,8 @@ def test_old_event_without_status_rejected() -> None:
         type=ChatResponseEvent.EVENT_TYPE,
         attributes={
             "request_id": uuid4(),
+            "retry_count": 0,
+            "total_retry_wait_ms": 0,
             "response": ChatResult(
                 message=ChatMessage.assistant([TextBlock(text="ok")])
             ),

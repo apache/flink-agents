@@ -47,7 +47,6 @@ public class ToolResponseEvent extends Event {
                     BuiltInAttribute.required("responses", Map.class),
                     BuiltInAttribute.optional("success", Map.class),
                     BuiltInAttribute.optional("error", Map.class),
-                    BuiltInAttribute.optional("timestamp", Number.class),
                     BuiltInAttribute.optional(UserDefinedContext.ATTRIBUTE, Map.class));
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -62,7 +61,6 @@ public class ToolResponseEvent extends Event {
         setAttr("responses", responses);
         setAttr("success", success);
         setAttr("error", error);
-        setAttr("timestamp", System.currentTimeMillis());
     }
 
     @JsonCreator
@@ -120,11 +118,6 @@ public class ToolResponseEvent extends Event {
         return (Map<String, String>) getAttr("error");
     }
 
-    @JsonIgnore
-    public long getTimestamp() {
-        return ((Number) getAttr("timestamp")).longValue();
-    }
-
     /**
      * Returns the originating request's application-defined data, or {@code null} when it was
      * omitted.
@@ -145,8 +138,6 @@ public class ToolResponseEvent extends Event {
                 + getResponses()
                 + ", success="
                 + getAttr("success")
-                + ", timestamp="
-                + getAttr("timestamp")
                 + '}';
     }
 

@@ -52,7 +52,7 @@ class ContextRetrievalRequestEvent(Event):
     _ATTRIBUTE_SCHEMA: ClassVar[Tuple[BuiltInAttribute, ...]] = (
         BuiltInAttribute.required("query", str),
         BuiltInAttribute.required("vector_store", str),
-        BuiltInAttribute.optional("max_results", int),
+        BuiltInAttribute.required("max_results", int),
         BuiltInAttribute.optional("user_context", dict),
     )
 
@@ -104,7 +104,7 @@ class ContextRetrievalRequestEvent(Event):
         result = ContextRetrievalRequestEvent(
             query=attributes["query"],
             vector_store=attributes["vector_store"],
-            max_results=attributes.get("max_results", 3),
+            max_results=attributes["max_results"],
             user_context=attributes.get("user_context"),
         )
         return result.reconstruct_from(event)

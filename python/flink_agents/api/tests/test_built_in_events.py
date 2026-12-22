@@ -388,6 +388,8 @@ def _valid_attributes_by_type() -> dict:
             "request_id": _REQUEST_ID,
             "status": ChatResponseEvent.FAILED,
             "error": "boom",
+            "retry_count": 0,
+            "total_retry_wait_ms": 0,
         },
         DecisionRequestEvent.EVENT_TYPE: {
             "model": "decision",
@@ -402,6 +404,8 @@ def _valid_attributes_by_type() -> dict:
             "request_id": _REQUEST_ID,
             "status": DecisionResponseEvent.FAILED,
             "error": "boom",
+            "retry_count": 0,
+            "total_retry_wait_ms": 0,
         },
         ToolRequestEvent.EVENT_TYPE: {"model": "test-model", "tool_calls": []},
         ToolResponseEvent.EVENT_TYPE: {"request_id": _REQUEST_ID, "responses": {}},
@@ -431,6 +435,35 @@ def _event_json(type_name: str, attributes: dict) -> str:
     return json.dumps(
         {"id": str(_FIXED_ID), "type": type_name, "attributes": attributes}
     )
+
+
+@pytest.mark.parametrize(
+    ("type_name", "field"),
+    [
+        (ContextRetrievalRequestEvent.EVENT_TYPE, "max_results"),
+        (ChatResponseEvent.EVENT_TYPE, "retry_count"),
+        (ChatResponseEvent.EVENT_TYPE, "total_retry_wait_ms"),
+        (DecisionResponseEvent.EVENT_TYPE, "retry_count"),
+        (DecisionResponseEvent.EVENT_TYPE, "total_retry_wait_ms"),
+    ],
+)
+def test_from_json_requires_constructor_defaults(type_name: str, field: str) -> None:
+    """Dropping one constructor-supplied field makes the payload malformed."""
+    attributes = _valid_attributes_by_type()[type_name]
+    del attributes[field]
+    with pytest.raises(ValueError, match=type_name) as exc:
+        Event.from_json(_event_json(type_name, attributes))
+    assert f"Missing required attribute '{field}'" in str(exc.value.__cause__)
+
+
+def test_tool_response_rejects_timestamp_on_restore() -> None:
+    """Tool responses share one schema across Java and Python."""
+    attributes = _valid_attributes_by_type()[ToolResponseEvent.EVENT_TYPE]
+    attributes["timestamp"] = 123
+    with pytest.raises(ValueError, match="Unknown attribute"):
+        ToolResponseEvent.from_event(
+            Event(type=ToolResponseEvent.EVENT_TYPE, attributes=attributes)
+        )
 
 
 def test_valid_attributes_cover_every_registered_type() -> None:

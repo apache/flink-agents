@@ -57,8 +57,8 @@ public class ChatResponseEvent extends Event {
                     BuiltInAttribute.requiredUntyped(STATUS),
                     BuiltInAttribute.optionalUntyped(RESPONSE),
                     BuiltInAttribute.optionalUntyped(ERROR),
-                    BuiltInAttribute.optional(RETRY_COUNT, Number.class),
-                    BuiltInAttribute.optional(TOTAL_RETRY_WAIT_MS, Number.class),
+                    BuiltInAttribute.required(RETRY_COUNT, Number.class),
+                    BuiltInAttribute.required(TOTAL_RETRY_WAIT_MS, Number.class),
                     BuiltInAttribute.optionalUntyped(STRUCTURED_OUTPUT),
                     BuiltInAttribute.optional(MODEL_ROUTING, Map.class),
                     BuiltInAttribute.optional(UserDefinedContext.ATTRIBUTE, Map.class));
