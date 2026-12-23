@@ -22,6 +22,9 @@ import com.fasterxml.jackson.annotation.JsonAnySetter;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.annotation.JsonSetter;
+import com.fasterxml.jackson.annotation.Nulls;
+import com.fasterxml.jackson.databind.JavaType;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.chat.messages.AudioBlock;
@@ -32,12 +35,13 @@ import org.apache.flink.agents.api.chat.messages.MessageRole;
 import org.apache.flink.agents.api.chat.messages.TextBlock;
 import org.apache.flink.agents.api.chat.messages.UrlSource;
 import org.apache.flink.agents.api.chat.messages.VideoBlock;
+import org.apache.flink.agents.api.hooks.ToolHookPoint;
 import org.apache.flink.agents.api.tools.ToolParameterInjection;
 import org.apache.flink.agents.api.tools.ToolParameterSource;
+import org.apache.flink.agents.api.yaml.Language;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
-import java.lang.annotation.Annotation;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Executable;
 import java.lang.reflect.Method;
@@ -51,6 +55,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -64,8 +69,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  * wrong required field, additionalProperties strictness mismatch).
  *
  * <p>Reads each {@code $defs} entry from the schema, finds the matching Java class by simple name,
- * and asserts: same property names, same {@code required} set, same {@code additionalProperties}
- * stance. Also checks the top-level document and the {@code MessageRole} enum.
+ * and asserts: same property names and wire types, same {@code required} set, same {@code
+ * additionalProperties} stance. Also checks the top-level document and the {@code MessageRole}
+ * enum.
  *
  * <p>Counterpart of Python's {@code test_checked_in_schema_matches_pydantic_models} in {@code
  * python/flink_agents/api/yaml/tests/test_specs.py}.
@@ -203,7 +209,7 @@ class SchemaParityTest {
     }
 
     private static void assertDefMatchesClass(String defName, JsonNode def, Class<?> clz) {
-        Map<String, Boolean> creatorProps = creatorProperties(clz);
+        Map<String, Parameter> creatorProps = creatorProperties(clz);
         Set<String> jacksonNames = creatorProps.keySet();
 
         Set<String> schemaProps = new HashSet<>();
@@ -226,6 +232,20 @@ class SchemaParityTest {
                     .isEqualTo(schemaProps);
         }
 
+        for (String name : schemaProps) {
+            Parameter parameter = creatorProps.get(name);
+            JavaType type = MAPPER.constructType(parameter.getParameterizedType());
+            String path = defName + "." + name;
+            JsonNode property = propsNode.get(name);
+            if (type.getRawClass() == List.class) {
+                JsonSetter setter = parameter.getAnnotation(JsonSetter.class);
+                assertThat(property.path("anyOf").findValuesAsText("type").contains("null"))
+                        .as("%s allows explicit null", path)
+                        .isEqualTo(setter != null && setter.nulls() == Nulls.SET);
+            }
+            assertWireType(path, property, type);
+        }
+
         Set<String> schemaRequired = new HashSet<>();
         JsonNode requiredNode = def.get("required");
         if (requiredNode != null) {
@@ -235,31 +255,105 @@ class SchemaParityTest {
         }
         Set<String> jacksonRequired =
                 creatorProps.entrySet().stream()
-                        .filter(Map.Entry::getValue)
+                        .filter(e -> e.getValue().getAnnotation(JsonProperty.class).required())
                         .map(Map.Entry::getKey)
                         .collect(Collectors.toSet());
         assertThat(jacksonRequired)
                 .as("%s: required fields drift from schema", defName)
                 .isEqualTo(schemaRequired);
 
-        // additionalProperties: schema is the source of truth. Pydantic emits ``false`` for
-        // strict specs and ``true`` for ``extra="allow"`` (DescriptorSpec). The top-level
-        // YamlAgentsDocument omits the key (Pydantic default = strict), so treat absence as
-        // false too.
-        boolean schemaAllowsExtra =
-                def.has("additionalProperties") && def.get("additionalProperties").asBoolean();
+        // JSON Schema allows extra properties unless explicitly forbidden.
+        boolean schemaAllowsExtra = def.path("additionalProperties").asBoolean(true);
         boolean javaAllowsExtra = javaAllowsAdditional(clz);
         assertThat(javaAllowsExtra)
                 .as("%s: additionalProperties drift from schema", defName)
                 .isEqualTo(schemaAllowsExtra);
     }
 
-    /**
-     * Collect the wire-format property names + required flag declared on the {@code @JsonCreator}
-     * constructor of {@code clz}. Reading from the creator (rather than serialization-time bean
-     * introspection) avoids picking up the Java camelCase field/getter names as duplicate aliases
-     * of the snake_case JSON keys.
-     */
+    private static void assertWireType(String path, JsonNode schema, JavaType type) {
+        // Unwrap nullable fields. The two non-null unions below have custom Java readers.
+        if (schema.has("anyOf") && schema.get("anyOf").size() == 2) {
+            JsonNode choices = schema.get("anyOf");
+            if ("null".equals(choices.get(0).path("type").asText())) {
+                schema = choices.get(1);
+            } else if ("null".equals(choices.get(1).path("type").asText())) {
+                schema = choices.get(0);
+            }
+        }
+        Class<?> raw = type.getRawClass();
+        if (raw == List.class) {
+            assertThat(schema.path("type").asText()).as(path).isEqualTo("array");
+            assertWireType(path + "[]", schema.path("items"), type.getContentType());
+        } else if (raw == Map.class) {
+            assertThat(schema.path("type").asText()).as(path).isEqualTo("object");
+            assertThat(type.getKeyType().getRawClass()).as(path).isEqualTo(String.class);
+            assertThat(type.getContentType().getRawClass()).as(path).isEqualTo(Object.class);
+            assertThat(schema.path("additionalProperties").asBoolean()).as(path).isTrue();
+        } else if (raw == AgentActionRef.class || raw == SubagentSpec.class) {
+            assertThat(schema.path("anyOf"))
+                    .as(path)
+                    .extracting(n -> n.path("$ref").asText(n.path("type").asText()))
+                    .containsExactlyInAnyOrderElementsOf(
+                            raw == AgentActionRef.class
+                                    ? List.of("#/$defs/ActionSpec", "string")
+                                    : List.of(
+                                            "#/$defs/InternalSubagentSpec",
+                                            "#/$defs/DescriptorSpec"));
+        } else if (raw == Language.class) {
+            assertThat(schema.path("type").asText()).as(path).isEqualTo("string");
+            assertThat(schema.path("enum"))
+                    .as(path)
+                    .extracting(JsonNode::asText)
+                    .containsExactlyInAnyOrderElementsOf(
+                            Arrays.stream(Language.values())
+                                    .map(Language::getValue)
+                                    .collect(Collectors.toList()));
+        } else if (raw == String.class && path.equals("PromptMessage.role")) {
+            assertThat(schema.path("$ref").asText()).as(path).isEqualTo("#/$defs/MessageRole");
+        } else if (raw == String.class) {
+            assertThat(schema.path("type").asText()).as(path).isEqualTo("string");
+            if (path.equals("HookBindingSpec.hook_point")) {
+                assertThat(schema.path("enum"))
+                        .as(path)
+                        .extracting(JsonNode::asText)
+                        .containsExactlyInAnyOrder(ToolHookPoint.PRE_CALL, ToolHookPoint.POST_CALL);
+            }
+        } else if (raw == JsonNode.class) {
+            assertJsonNodeWireType(path, schema);
+        } else {
+            assertThat(schema.path("$ref").asText())
+                    .as(path)
+                    .isEqualTo("#/$defs/" + raw.getSimpleName());
+        }
+    }
+
+    private static void assertJsonNodeWireType(String path, JsonNode schema) {
+        // These creators validate the raw input before converting it to the stored type.
+        switch (path) {
+            case "ActionSpec.trigger_conditions":
+                assertThat(schema.path("type").asText()).as(path).isEqualTo("array");
+                assertThat(schema.path("items").path("type").asText()).as(path).isEqualTo("string");
+                break;
+            case "ToolSpec.injected_args":
+                assertThat(schema.path("type").asText()).as(path).isEqualTo("object");
+                assertThat(schema.path("additionalProperties").path("$ref").asText())
+                        .as(path)
+                        .isEqualTo("#/$defs/InjectedArg");
+                break;
+            case "PromptMessage.content":
+                assertThat(schema.path("anyOf"))
+                        .as(path)
+                        .extracting(n -> n.path("type").asText())
+                        .containsExactlyInAnyOrder("string", "array");
+                break;
+            case "UrlSkillSpec.allow_insecure_http":
+                assertThat(schema.path("type").asText()).as(path).isEqualTo("boolean");
+                break;
+            default:
+                throw new AssertionError("Unmapped YAML field " + path);
+        }
+    }
+
     private static void assertContentBlockDefMatchesClass(
             String defName, JsonNode def, Class<?> clz) {
         Set<String> schemaProps = new HashSet<>();
@@ -280,12 +374,18 @@ class SchemaParityTest {
         assertThat(creatorProperties(clz).keySet())
                 .as("%s: Java block properties drift from schema", defName)
                 .isEqualTo(schemaProps);
-        assertThat(def.get("additionalProperties").asBoolean())
+        assertThat(def.path("additionalProperties").asBoolean(true))
                 .as("%s: additionalProperties drift from schema", defName)
                 .isEqualTo(javaAllowsAdditional(clz));
     }
 
-    private static Map<String, Boolean> creatorProperties(Class<?> clz) {
+    /**
+     * Collect the wire-format property names and parameters declared on the {@code @JsonCreator}
+     * constructor of {@code clz}. Reading from the creator (rather than serialization-time bean
+     * introspection) avoids picking up the Java camelCase field/getter names as duplicate aliases
+     * of the snake_case JSON keys.
+     */
+    private static Map<String, Parameter> creatorProperties(Class<?> clz) {
         Executable creator = null;
         for (Constructor<?> c : clz.getDeclaredConstructors()) {
             if (c.isAnnotationPresent(JsonCreator.class)) {
@@ -304,26 +404,13 @@ class SchemaParityTest {
         if (creator == null) {
             throw new IllegalStateException("No @JsonCreator on " + clz.getName());
         }
-        Map<String, Boolean> out = new LinkedHashMap<>();
-        Parameter[] params = creator.getParameters();
-        Annotation[][] parameterAnnotations = creator.getParameterAnnotations();
-        for (int i = 0; i < params.length; i++) {
-            JsonProperty jp = null;
-            for (Annotation a : parameterAnnotations[i]) {
-                if (a instanceof JsonProperty) {
-                    jp = (JsonProperty) a;
-                    break;
-                }
-            }
-            if (jp == null) {
-                throw new IllegalStateException(
-                        "Creator parameter "
-                                + params[i].getName()
-                                + " on "
-                                + clz.getName()
-                                + " is missing @JsonProperty — Jackson can't deserialize it");
-            }
-            out.put(jp.value(), jp.required());
+        Map<String, Parameter> out = new LinkedHashMap<>();
+        for (Parameter param : creator.getParameters()) {
+            JsonProperty property = param.getAnnotation(JsonProperty.class);
+            assertThat(property)
+                    .as("%s.%s missing @JsonProperty", clz.getName(), param.getName())
+                    .isNotNull();
+            out.put(property.value(), param);
         }
         return out;
     }

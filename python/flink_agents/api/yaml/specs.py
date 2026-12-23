@@ -190,7 +190,19 @@ class ToolSpec(BaseModel):
     """
 
     model_config = ConfigDict(
-        extra="forbid", json_schema_extra=_lifecycle_metadata(Stable(since=V1_0_0))
+        extra="forbid",
+        json_schema_extra={
+            **_lifecycle_metadata(Stable(since=V1_0_0)),
+            "if": {
+                "required": ["type"],
+                "properties": {"type": {"const": "java"}},
+            },
+            "then": {
+                "required": ["parameter_types"],
+                "properties": {"parameter_types": {"type": "array"}},
+            },
+            "else": {"properties": {"parameter_types": {"type": "null"}}},
+        },
     )
 
     name: str

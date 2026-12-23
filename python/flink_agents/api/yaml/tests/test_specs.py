@@ -629,6 +629,27 @@ def test_invalid_hook_binding(binding: dict) -> None:
         HookBindingSpec.model_validate(binding)
 
 
+@pytest.mark.parametrize(
+    ("fields", "valid"),
+    [
+        ({"type": "java"}, False),
+        ({"type": "java", "parameter_types": None}, False),
+        ({"type": "java", "parameter_types": []}, True),
+        ({"type": "java", "parameter_types": ["int", "java.lang.String"]}, True),
+        ({"type": "python", "parameter_types": None}, True),
+        ({"type": "python", "parameter_types": []}, False),
+        ({}, True),
+        ({"parameter_types": ["int"]}, False),
+        ({"type": None, "parameter_types": []}, False),
+    ],
+)
+def test_tool_parameter_types_schema(
+    fields: dict, valid: bool, schema_validator: jsonschema.Draft202012Validator
+) -> None:
+    document = {"tools": [{"name": "search", "function": "pkg.Tools:search", **fields}]}
+    assert schema_validator.is_valid(document) == valid
+
+
 def test_tool_spec_accepts_parameter_types() -> None:
     spec = ToolSpec.model_validate(
         {"name": "t1", "type": "java", "parameter_types": ["a.B", "a.C"]}
