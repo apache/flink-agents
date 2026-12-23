@@ -27,6 +27,8 @@ from flink_agents.api.events.event import InputEvent
 from flink_agents.api.function import JavaFunction, PythonFunction
 from flink_agents.api.prompts.prompt import LocalPrompt
 from flink_agents.api.resource import ResourceDescriptor, ResourceName, ResourceType
+from flink_agents.api.resource_configuration import ResourceConfiguration
+from flink_agents.api.resource_option import ResourceOption
 from flink_agents.api.skills import Skills, SkillSourceSpec
 from flink_agents.api.tools import InjectedArg
 from flink_agents.api.tools.function_tool import FunctionTool
@@ -309,6 +311,48 @@ def test_descriptor_keeps_keys_named_like_constructor_parameters(
         "target_module": "m",
         "target_clazz": "c",
     }
+
+
+@pytest.mark.parametrize("language", ["python", "java"])
+def test_descriptor_reads_dates_and_base_60_integers_as_strings(
+    tmp_path: Path, language: str
+) -> None:
+    class Connection(ResourceConfiguration):
+        RESOURCE_NAME = "test_connection"
+        API_VERSION = ResourceOption("api_version", str, required=True)
+        RELEASED = ResourceOption("released", str)
+        WINDOW = ResourceOption("window", str)
+
+    path = tmp_path / "scalars.yaml"
+    path.write_text(
+        "chat_model_connections:\n"
+        "  - name: custom\n"
+        "    clazz: example.Custom\n"
+        f"    type: {language}\n"
+        "    api_version: 2024-02-01\n"
+        "    released: 2024-02-01T10:00:00Z\n"
+        "    window: 12:30\n"
+        "    count: 0x1F\n"
+        "    weight: 0.5\n"
+        "    enabled: true\n"
+    )
+
+    _, shared_resources, _ = build_agents(path)
+
+    arguments = shared_resources[ResourceType.CHAT_MODEL_CONNECTION]["custom"].arguments
+    assert arguments == {
+        "api_version": "2024-02-01",
+        "released": "2024-02-01T10:00:00Z",
+        "window": "12:30",
+        "count": 31,
+        "weight": 0.5,
+        "enabled": True,
+    }
+    string_options = {
+        key: arguments[key] for key in ("api_version", "released", "window")
+    }
+    connection = Connection.from_arguments(string_options)
+    assert connection.get(Connection.API_VERSION) == "2024-02-01"
 
 
 def test_build_agents_resolves_event_alias_and_clazz_alias() -> None:
@@ -945,7 +989,10 @@ agents:
         # implementation, because `type` already fixes the language.
         assert descriptor.language == "java"
         assert descriptor.target_module == ""
-        assert descriptor.target_clazz == "org.apache.flink.agents.integrations.mcp.MCPServer"
+        assert (
+            descriptor.target_clazz
+            == "org.apache.flink.agents.integrations.mcp.MCPServer"
+        )
 
 
 def test_build_agents_accepts_custom_java_mcp_class(tmp_path: Path) -> None:
