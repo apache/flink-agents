@@ -18,6 +18,8 @@
 
 package org.apache.flink.agents.api.vectorstores;
 
+import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import org.apache.flink.agents.api.annotation.ApiVersions;
 import org.apache.flink.agents.api.annotation.Stable;
 
@@ -39,7 +41,8 @@ public class VectorStoreQueryResult {
      *
      * @param documents the matched documents
      */
-    public VectorStoreQueryResult(List<Document> documents) {
+    @JsonCreator
+    public VectorStoreQueryResult(@JsonProperty("documents") List<Document> documents) {
         this.documents = documents;
     }
 
