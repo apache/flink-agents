@@ -43,8 +43,10 @@ For which providers and models enforce an `output_schema` natively, see [Structu
 These rules apply to Amazon Bedrock, Anthropic, DashScope, Gemini, IBM watsonx.ai,
 Ollama, OpenAI Chat Completions, OpenAI Responses, and vLLM.
 
-- Use `additional_kwargs` only when creating a setup. Its values override matching
-  top-level model parameters before validation.
+- Prefer named setup options when available. Use `additional_kwargs` for
+  other provider-specific request parameters only when creating a setup.
+- If a key in `additional_kwargs` matches a named setup option, its value takes
+  precedence before validation.
 - Model parameters cannot contain `messages`, `tools`, or `output_schema`.
 - Pass overrides directly to `chat()` for a single call. Each override replaces
   the entire value, including maps. Flink Agents validates only the named model
@@ -1114,6 +1116,7 @@ OpenAI provides cloud-based chat models with state-of-the-art performance for a 
 | `max_retries` | int | `3` | Maximum retries after the initial request. Set to `0` to disable retries. |
 | `timeout` | float | `60.0` | Request timeout in seconds, up to `2147483.647`. Set to `0` to disable timeouts. |
 | `default_headers` | dict | None | Default headers for API requests |
+| `default_query` | `dict[str, str]` | None | URL query parameters sent with every request. `extra_query` overrides matching keys. |
 | `reuse_client` | bool | `True` | Whether to reuse the OpenAI client between requests |
 | `http_client` | httpx.Client or httpx2.Client | None | Custom synchronous HTTP transport for direct Python construction |
 
@@ -1128,6 +1131,7 @@ OpenAI provides cloud-based chat models with state-of-the-art performance for a 
 | `max_retries` | int | `3` | Maximum retries after the initial request. Set to `0` to disable retries. |
 | `timeout` | Duration / String / Number | `Duration.ofSeconds(60)` | API request timeout in [duration format]({{< ref "docs/operations/configuration#duration-values" >}}). Unitless integers are milliseconds. Positive durations round up to whole milliseconds, up to `2147483647` ms. Set to `0` to disable timeouts. |
 | `default_headers` | Map<String, String> | None | Default headers for API requests |
+| `default_query` | `Map<String, String>` | None | URL query parameters sent with every request. `extra_query` overrides matching keys. |
 
 {{< /tab >}}
 
@@ -1149,7 +1153,10 @@ OpenAI provides cloud-based chat models with state-of-the-art performance for a 
 | `store` | bool | `False` | Store the completion for later retrieval. |
 | `strict` | bool | `False` | Enable strict schemas for function tools |
 | `reasoning_effort` | str | None | Reasoning effort (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`). Supported values depend on the model. |
-| `additional_kwargs` | dict | `{}` | Additional OpenAI API parameters |
+| `extra_headers` | `dict[str, str]` | None | HTTP headers added to `default_headers`. Request values win for matching names. |
+| `extra_query` | `dict[str, str]` | None | Additional URL query parameters. |
+| `timeout` | float | Connection timeout | Override the timeout in seconds. Set to `0` to disable timeouts. |
+| `additional_kwargs` | dict | `{}` | Additional request body fields, such as `metadata` or `seed` |
 
 {{< /tab >}}
 
@@ -1165,11 +1172,20 @@ OpenAI provides cloud-based chat models with state-of-the-art performance for a 
 | `store` | boolean | `false` | Store the completion for later retrieval. |
 | `strict` | boolean | `false` | Enable strict schemas for function tools |
 | `reasoning_effort` | String | None | Reasoning effort (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`). Supported values depend on the model. |
-| `additional_kwargs` | Map<String, Object> | `{}` | Additional OpenAI API parameters |
+| `extra_headers` | `Map<String, String>` | None | HTTP headers added to `default_headers`. Request values win for matching names. |
+| `extra_query` | `Map<String, String>` | None | Additional URL query parameters. |
+| `timeout` | Duration / String / Number | Connection timeout | Override the timeout using the connection's duration format. Set to `0` to disable timeouts. |
+| `additional_kwargs` | Map<String, Object> | `{}` | Additional request body fields, such as `metadata` or `seed` |
 
 {{< /tab >}}
 
 {{< /tabs >}}
+
+Pass extra request body fields directly without wrapping them in `extra_body`.
+
+For Chat Completions, Responses and vLLM, a per-call `extra_headers` or `extra_query`
+replaces the entire setup map. Pass `None` or `null` for `extra_headers`, `extra_query`
+or `timeout` to use the connection default for that option.
 
 {{< hint info >}}
 `gpt-6-luna` and `gpt-6-sol` support function calling in Chat Completions only with `reasoning_effort` set to `"none"`. The setup sends `"none"` on a request to one of these two models that carries at least one tool, counting the tools added for skills and sub-agents, when `reasoning_effort` is not set directly, in `additional_kwargs` or for the call. The request's own model and tools decide, so a call that switches `model` to another model gets no default. A value you set is sent as given.
@@ -1286,6 +1302,7 @@ differ from the Chat Completions integration above, even when both connect to Op
 | `max_retries` | int | `3` | Maximum retries after the initial request. Set to `0` to disable retries. |
 | `timeout` | Duration / String / Number | `Duration.ofSeconds(60)` | API request timeout in [duration format]({{< ref "docs/operations/configuration#duration-values" >}}). Unitless integers are milliseconds. Positive durations round up to whole milliseconds, up to `2147483647` ms. Set to `0` to disable timeouts. |
 | `default_headers` | Map<String, String> | None | Default headers for API requests |
+| `default_query` | `Map<String, String>` | None | URL query parameters sent with every request. `extra_query` overrides matching keys. |
 
 {{< /tab >}}
 
@@ -1308,7 +1325,10 @@ differ from the Chat Completions integration above, even when both connect to Op
 | `reasoning` | Map<String, Object> | None | Set the reasoning effort and summary, e.g. `{"effort": "medium", "summary": "auto"}`. Supported values depend on the model. A per-call value replaces the entire map. |
 | `store` | boolean | `false` | Whether to store the response for later retrieval |
 | `instructions` | String | None | System-level instructions for the model |
-| `additional_kwargs` | Map<String, Object> | `{}` | Additional Responses API parameters |
+| `extra_headers` | `Map<String, String>` | None | HTTP headers added to `default_headers`. Request values win for matching names. |
+| `extra_query` | `Map<String, String>` | None | Additional URL query parameters. |
+| `timeout` | Duration / String / Number | Connection timeout | Override the timeout using the connection's duration format. Set to `0` to disable timeouts. |
+| `additional_kwargs` | Map<String, Object> | `{}` | Additional request body fields, such as `metadata` |
 
 {{< /tab >}}
 
@@ -1400,6 +1420,7 @@ Model availability and specifications may change. Always check the official Open
 | `timeout` | float | `60.0` | HTTP request timeout in seconds. Set to `0` to disable timeouts. |
 | `max_retries` | int | `3` | Maximum number of API retries |
 | `default_headers` | dict | None | Extra HTTP headers for every request |
+| `default_query` | `dict[str, str]` | None | URL query parameters sent with every request. `extra_query` overrides matching keys. |
 | `reuse_client` | bool | `True` | Reuse the client between requests |
 | `http_client` | httpx.Client or httpx2.Client | None | Custom synchronous HTTP transport for direct Python construction |
 
@@ -1414,6 +1435,7 @@ Model availability and specifications may change. Always check the official Open
 | `timeout` | Duration / String / Number | `Duration.ofSeconds(60)` | API request timeout in [duration format]({{< ref "docs/operations/configuration#duration-values" >}}); `0` disables timeouts. Integers and unitless integer strings are interpreted as milliseconds. |
 | `max_retries` | int | `3` | Retry attempts on failure |
 | `default_headers` | Map<String, String> | None | Extra HTTP headers for every request |
+| `default_query` | `Map<String, String>` | None | URL query parameters sent with every request. `extra_query` overrides matching keys. |
 
 {{< /tab >}}
 
@@ -1427,6 +1449,9 @@ vLLM shares the [Chat Completions setup](#openaicompletionssetup-parameters) opt
 - `top_p` must be greater than 0 and at most 1.
 - The setup omits `store` and does not accept it as a named parameter.
 - The setup leaves `reasoning_effort` unset unless you specify it, even if a served model name matches an OpenAI model.
+
+For vLLM-specific options, set `additional_kwargs` to a map such as
+`{"top_k": 20, "chat_template_kwargs": {"enable_thinking": false}}`.
 
 #### Usage Example
 

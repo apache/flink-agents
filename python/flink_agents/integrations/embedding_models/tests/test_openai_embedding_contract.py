@@ -108,12 +108,14 @@ def _open_setup(**arguments: Any) -> OpenAIEmbeddingModelSetup:
                 "timeout": "2.5",
                 "max_retries": 0,
                 "default_headers": HEADERS,
+                "default_query": {"route": "shared"},
             },
             {
                 "base_url": "http://host/v1#f",
                 "timeout": 2.5,
                 "max_retries": 0,
                 "default_headers": HEADERS,
+                "default_query": {"route": "shared"},
             },
         ),
         ({"timeout": 0}, {"timeout": None}),
@@ -135,6 +137,7 @@ def test_connection_options_reach_sdk(
             "timeout": 30.0,
             "max_retries": 3,
             "default_headers": None,
+            "default_query": None,
             **sent,
         }
     )
@@ -149,6 +152,7 @@ def test_connection_options_reach_sdk(
         ("base_url", None),
         ("base_url", " "),
         ("base_url", 8080),
+        ("default_query", {"version": 1}),
         ("default_headers", "x"),
         ("default_headers", {"X-Key": 5}),
         ("default_headers", {5: "x"}),
@@ -353,7 +357,9 @@ def test_per_call_values_override_setup_for_one_request(sdk: MagicMock) -> None:
         ("additional_kwargs", {"additional_kwargs": {}}, "additional_kwargs"),
         ("additional_kwargs", {"api_key": SECRET}, "api_key"),
         ("additional_kwargs", {"dimensions": 0}, "dimensions: value is below"),
-        ("timeout", 5, "Extra inputs are not permitted"),
+        ("timeout", -1, "timeout"),
+        ("extra_headers", {"X-Route": 1}, "extra_headers"),
+        ("extra_query", {1: SECRET}, "extra_query"),
     ],
 )
 def test_invalid_setup_parameter_rejected(key: str, value: Any, message: str) -> None:
@@ -404,7 +410,6 @@ def test_integer_parse_error_keeps_rule_without_value(
 
 
 # The per-call rules are the setup's, so a few values show that they are applied.
-@pytest.mark.parametrize("content", ["hello", []], ids=["text", "empty-batch"])
 @pytest.mark.parametrize(
     ("key", "value", "message"),
     [
@@ -420,18 +425,46 @@ def test_integer_parse_error_keeps_rule_without_value(
         ("additional_kwargs", {"user": SECRET}, "additional_kwargs"),
         ("input", SECRET, "input"),
         ("connection", "other", "connection"),
-        ("timeout", 5, "timeout"),
+        ("timeout", 2_147_483.648, "timeout"),
+        ("extra_headers", {"X-Route": 1}, "extra_headers"),
+        ("extra_query", {1: SECRET}, "extra_query"),
         ("api_key", SECRET, "api_key"),
     ],
 )
 def test_invalid_per_call_value_sends_no_request(
-    sdk: MagicMock, key: str, value: Any, message: str, content: str | list[str]
+    sdk: MagicMock, key: str, value: Any, message: str
 ) -> None:
     setup = _open_setup()
     with pytest.raises(ValueError, match=message) as error:
-        setup.embed(content, **{key: value})
+        setup.embed("hello", **{key: value})
     assert SECRET not in str(error.value)
     sdk.return_value.embeddings.create.assert_not_called()
+
+
+def test_embedding_http_options_are_separate_from_body(sdk: MagicMock) -> None:
+    setup = _open_setup(
+        extra_headers={"X-Route": "setup"},
+        extra_query={"version": "setup"},
+        timeout=1,
+        additional_kwargs={"timeout": 2.5, "user": "batch"},
+    )
+    setup.embed(
+        "hello", extra_headers={"X-Route": "call"}, extra_query={"q": "call"}, timeout=0
+    )
+    setup.embed("hello", extra_headers=None, extra_query=None, timeout=None)
+    setup.embed("hello")
+
+    call, cleared, restored = (
+        item.kwargs for item in sdk.return_value.embeddings.create.call_args_list
+    )
+    assert call["extra_body"] == {"user": "batch"}
+    assert call["extra_headers"] == {"X-Route": "call"}
+    assert call["extra_query"] == {"q": "call"}
+    assert call["timeout"] is None
+    assert {"extra_headers", "extra_query", "timeout"}.isdisjoint(cleared)
+    assert restored["extra_headers"] == {"X-Route": "setup"}
+    assert restored["extra_query"] == {"version": "setup"}
+    assert restored["timeout"] == 2.5
 
 
 def test_per_call_mapping_proxy_accepted(sdk: MagicMock) -> None:
@@ -487,21 +520,30 @@ def test_direct_connection_call_builds_request(
     )
 
 
-@pytest.mark.parametrize("content", ["hello", []], ids=["text", "empty-batch"])
 @pytest.mark.parametrize(
     ("arguments", "message"),
     [
         ({"model": MODEL, "input": SECRET}, "input"),
         ({"model": MODEL, "api_key": SECRET}, "api_key"),
         ({"model": MODEL, "default_headers": {"X-Key": SECRET}}, "default_headers"),
+        ({"model": MODEL, "default_query": {"route": SECRET}}, "default_query"),
     ],
 )
 def test_invalid_direct_call_sends_no_request(
-    sdk: MagicMock, arguments: dict[str, Any], message: str, content: str | list[str]
+    sdk: MagicMock, arguments: dict[str, Any], message: str
 ) -> None:
     with pytest.raises(ValueError, match=message) as error:
-        _open_connection().embed(content, **arguments)
+        _open_connection().embed("hello", **arguments)
     assert SECRET not in str(error.value)
+    sdk.return_value.embeddings.create.assert_not_called()
+
+
+def test_empty_batch_still_validates_parameters(sdk: MagicMock) -> None:
+    setup = _open_setup()
+    with pytest.raises(ValueError, match="dimensions"):
+        setup.embed([], dimensions=0)
+    with pytest.raises(ValueError, match="input"):
+        _open_connection().embed([], model=MODEL, input="x")
     sdk.return_value.embeddings.create.assert_not_called()
 
 

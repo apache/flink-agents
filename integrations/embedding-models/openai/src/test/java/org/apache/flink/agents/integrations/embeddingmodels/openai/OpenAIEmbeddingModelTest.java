@@ -23,7 +23,6 @@ import com.openai.core.JsonMissing;
 import com.openai.core.JsonValue;
 import com.openai.models.embeddings.CreateEmbeddingResponse;
 import com.openai.models.embeddings.Embedding;
-import com.openai.models.embeddings.EmbeddingCreateParams;
 import com.openai.models.embeddings.EmbeddingValue;
 import com.openai.services.blocking.EmbeddingService;
 import org.apache.flink.agents.api.chat.messages.ImageBlock;
@@ -46,8 +45,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class OpenAIEmbeddingModelTest {
@@ -98,8 +97,7 @@ class OpenAIEmbeddingModelTest {
     void testSingleEmbedding() {
         OpenAIClient client = mock(OpenAIClient.class);
         EmbeddingService service = mock(EmbeddingService.class);
-        when(service.create(any(EmbeddingCreateParams.class)))
-                .thenReturn(response(5, embedding(0, 0.1f, 0.2f, 0.3f)));
+        when(service.create(any(), any())).thenReturn(response(5, embedding(0, 0.1f, 0.2f, 0.3f)));
         OpenAIEmbeddingModelConnection conn = connectionWith(client, service);
 
         EmbeddingResult<float[]> result =
@@ -109,7 +107,7 @@ class OpenAIEmbeddingModelTest {
         assertThat(result.getTokenUsage()).isNotNull();
         assertThat(result.getTokenUsage().getPromptTokens()).isEqualTo(5L);
         assertThat(result.getTokenUsage().getTotalTokens()).isEqualTo(5L);
-        verify(service).create(any(EmbeddingCreateParams.class));
+        verify(service).create(any(), any());
     }
 
     @Test
@@ -118,7 +116,7 @@ class OpenAIEmbeddingModelTest {
         OpenAIClient client = mock(OpenAIClient.class);
         EmbeddingService service = mock(EmbeddingService.class);
         // Return the vectors out of order to prove the index is honored.
-        when(service.create(any(EmbeddingCreateParams.class)))
+        when(service.create(any(), any()))
                 .thenReturn(response(9, embedding(1, 0.9f), embedding(0, 0.1f)));
         OpenAIEmbeddingModelConnection conn = connectionWith(client, service);
 
@@ -131,7 +129,7 @@ class OpenAIEmbeddingModelTest {
         assertThat(result.getEmbeddings().get(0)).containsExactly(0.1f);
         assertThat(result.getEmbeddings().get(1)).containsExactly(0.9f);
         assertThat(result.getTokenUsage().getPromptTokens()).isEqualTo(9L);
-        verify(service).create(any(EmbeddingCreateParams.class));
+        verify(service).create(any(), any());
     }
 
     @Test
@@ -139,8 +137,7 @@ class OpenAIEmbeddingModelTest {
     void testMismatchedResponseFails() {
         OpenAIClient client = mock(OpenAIClient.class);
         EmbeddingService service = mock(EmbeddingService.class);
-        when(service.create(any(EmbeddingCreateParams.class)))
-                .thenReturn(response(1, embedding(0, 1f)));
+        when(service.create(any(), any())).thenReturn(response(1, embedding(0, 1f)));
         OpenAIEmbeddingModelConnection conn = connectionWith(client, service);
 
         assertThatThrownBy(
@@ -164,7 +161,7 @@ class OpenAIEmbeddingModelTest {
         JsonField<CreateEmbeddingResponse.Usage> missing =
                 (JsonField<CreateEmbeddingResponse.Usage>) (JsonField<?>) JsonMissing.of();
         when(noUsage._usage()).thenReturn(missing);
-        when(service.create(any(EmbeddingCreateParams.class))).thenReturn(noUsage);
+        when(service.create(any(), any())).thenReturn(noUsage);
         OpenAIEmbeddingModelConnection conn = connectionWith(client, service);
 
         EmbeddingResult<float[]> result =
@@ -207,7 +204,7 @@ class OpenAIEmbeddingModelTest {
         CreateEmbeddingResponse response = mock(CreateEmbeddingResponse.class);
         when(response._data()).thenReturn(JsonField.of(List.of(first, second)));
         when(response._usage()).thenReturn(JsonField.of(usage));
-        when(service.create(any(EmbeddingCreateParams.class))).thenReturn(response);
+        when(service.create(any(), any())).thenReturn(response);
         OpenAIEmbeddingModelConnection conn = connectionWith(client, service);
 
         EmbeddingResult<List<float[]>> result =
@@ -256,7 +253,7 @@ class OpenAIEmbeddingModelTest {
         EmbeddingService service = mock(EmbeddingService.class);
         CreateEmbeddingResponse response =
                 responseWithoutUsage(indexlessEmbedding(0.1f), indexedMock(1, 0.2f));
-        when(service.create(any(EmbeddingCreateParams.class))).thenReturn(response);
+        when(service.create(any(), any())).thenReturn(response);
         OpenAIEmbeddingModelConnection conn = connectionWith(client, service);
 
         List<float[]> embeddings =
@@ -277,7 +274,7 @@ class OpenAIEmbeddingModelTest {
         // Vector 0.2 claims index 0 while sitting at position 1: neither order can be trusted.
         CreateEmbeddingResponse response =
                 responseWithoutUsage(indexlessEmbedding(0.1f), indexedMock(0, 0.2f));
-        when(service.create(any(EmbeddingCreateParams.class))).thenReturn(response);
+        when(service.create(any(), any())).thenReturn(response);
         OpenAIEmbeddingModelConnection conn = connectionWith(client, service);
 
         assertThatThrownBy(
@@ -316,7 +313,7 @@ class OpenAIEmbeddingModelTest {
                                                 "4")))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("dimensions");
-        verify(service, never()).create(any(EmbeddingCreateParams.class));
+        verifyNoInteractions(service);
     }
 
     @Test
@@ -340,7 +337,7 @@ class OpenAIEmbeddingModelTest {
                         .embedding(base64)
                         .build();
         CreateEmbeddingResponse response = response(3, encoded);
-        when(service.create(any(EmbeddingCreateParams.class))).thenReturn(response);
+        when(service.create(any(), any())).thenReturn(response);
         OpenAIEmbeddingModelConnection conn = connectionWith(client, service);
 
         float[] vector =
@@ -369,7 +366,7 @@ class OpenAIEmbeddingModelTest {
                         .object_(JsonValue.from("embedding"))
                         .embedding("AACAPwAA")
                         .build();
-        when(service.create(any(EmbeddingCreateParams.class))).thenReturn(response(3, truncated));
+        when(service.create(any(), any())).thenReturn(response(3, truncated));
         OpenAIEmbeddingModelConnection conn = connectionWith(client, service);
 
         assertThatThrownBy(
@@ -401,7 +398,7 @@ class OpenAIEmbeddingModelTest {
         CreateEmbeddingResponse response = mock(CreateEmbeddingResponse.class);
         when(response._data()).thenReturn(JsonField.of(List.of(embedding(0, 0.1f))));
         when(response._usage()).thenReturn(JsonField.of(usage));
-        when(service.create(any(EmbeddingCreateParams.class))).thenReturn(response);
+        when(service.create(any(), any())).thenReturn(response);
         OpenAIEmbeddingModelConnection conn = connectionWith(client, service);
 
         EmbeddingResult<float[]> result =
@@ -422,7 +419,7 @@ class OpenAIEmbeddingModelTest {
                 (JsonField<List<Embedding>>) (JsonField<?>) JsonMissing.of();
         CreateEmbeddingResponse response = mock(CreateEmbeddingResponse.class);
         when(response._data()).thenReturn(missingData);
-        when(service.create(any(EmbeddingCreateParams.class))).thenReturn(response);
+        when(service.create(any(), any())).thenReturn(response);
         OpenAIEmbeddingModelConnection conn = connectionWith(client, service);
 
         assertThatThrownBy(
@@ -439,7 +436,7 @@ class OpenAIEmbeddingModelTest {
                 (JsonField<List<Embedding>>) (JsonField<?>) JsonValue.from(Map.of("0", 1));
         CreateEmbeddingResponse badData = mock(CreateEmbeddingResponse.class);
         when(badData._data()).thenReturn(objectData);
-        when(service.create(any(EmbeddingCreateParams.class))).thenReturn(badData);
+        when(service.create(any(), any())).thenReturn(badData);
         assertThatThrownBy(() -> conn.embed("a", Map.of("model", "text-embedding-3-small")))
                 .isInstanceOf(RuntimeException.class)
                 .hasMessageContaining("malformed data field");
@@ -451,8 +448,7 @@ class OpenAIEmbeddingModelTest {
                         .object_(JsonValue.from("embedding"))
                         .embedding("AAAAAAAAAAA=")
                         .build();
-        when(service.create(any(EmbeddingCreateParams.class)))
-                .thenReturn(response(3, stringVector));
+        when(service.create(any(), any())).thenReturn(response(3, stringVector));
         assertThatThrownBy(() -> conn.embed("a", Map.of("model", "text-embedding-3-small")))
                 .isInstanceOf(RuntimeException.class)
                 .hasMessageContaining("malformed embedding at position 0")
@@ -462,7 +458,7 @@ class OpenAIEmbeddingModelTest {
         // A null element in data is a malformed embedding at its position.
         CreateEmbeddingResponse nullItem = mock(CreateEmbeddingResponse.class);
         when(nullItem._data()).thenReturn(JsonField.of(java.util.Arrays.asList((Embedding) null)));
-        when(service.create(any(EmbeddingCreateParams.class))).thenReturn(nullItem);
+        when(service.create(any(), any())).thenReturn(nullItem);
         assertThatThrownBy(() -> conn.embed("a", Map.of("model", "text-embedding-3-small")))
                 .isInstanceOf(RuntimeException.class)
                 .hasMessageContaining("malformed embedding at position 0");
@@ -478,7 +474,7 @@ class OpenAIEmbeddingModelTest {
         when(broken.embeddingValue())
                 .thenThrow(new IllegalStateException("Invalid EmbeddingValue"));
         CreateEmbeddingResponse response = responseWithoutUsage(indexedMock(0, 0.1f), broken);
-        when(service.create(any(EmbeddingCreateParams.class))).thenReturn(response);
+        when(service.create(any(), any())).thenReturn(response);
         OpenAIEmbeddingModelConnection conn = connectionWith(client, service);
 
         assertThatThrownBy(
@@ -503,7 +499,7 @@ class OpenAIEmbeddingModelTest {
         when(malformed._index()).thenReturn(stringIndex);
         when(malformed.embeddingValue()).thenReturn(EmbeddingValue.ofFloats(List.of(0.9f)));
         CreateEmbeddingResponse response = responseWithoutUsage(malformed, indexedMock(0, 0.1f));
-        when(service.create(any(EmbeddingCreateParams.class))).thenReturn(response);
+        when(service.create(any(), any())).thenReturn(response);
         OpenAIEmbeddingModelConnection conn = connectionWith(client, service);
 
         assertThatThrownBy(
@@ -520,7 +516,7 @@ class OpenAIEmbeddingModelTest {
     void testOutOfRangeIndexFails() {
         OpenAIClient client = mock(OpenAIClient.class);
         EmbeddingService service = mock(EmbeddingService.class);
-        when(service.create(any(EmbeddingCreateParams.class)))
+        when(service.create(any(), any()))
                 .thenReturn(response(3, embedding(0, 0.1f), embedding(Long.MAX_VALUE, 0.2f)));
         OpenAIEmbeddingModelConnection conn = connectionWith(client, service);
 

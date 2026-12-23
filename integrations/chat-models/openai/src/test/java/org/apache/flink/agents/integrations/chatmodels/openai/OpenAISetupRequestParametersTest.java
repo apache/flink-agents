@@ -20,8 +20,11 @@ package org.apache.flink.agents.integrations.chatmodels.openai;
 
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.openai.client.OpenAIClient;
 import com.openai.core.ObjectMappers;
+import com.openai.core.RequestOptions;
 import com.openai.errors.BadRequestException;
+import com.openai.http.okhttp.OkHttpClient;
 import org.apache.flink.agents.api.chat.messages.ChatMessage;
 import org.apache.flink.agents.api.chat.messages.MessageRole;
 import org.apache.flink.agents.api.chat.model.BaseChatModelConnection;
@@ -32,7 +35,9 @@ import org.apache.flink.agents.api.resource.TestResourceContexts;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
 
+import java.time.Duration;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -40,6 +45,13 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 /** Checks setup parameters in the actual HTTP request sent by the SDK. */
 class OpenAISetupRequestParametersTest {
@@ -123,6 +135,110 @@ class OpenAISetupRequestParametersTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
+    void httpOptionsAreAppliedOutsideTheBody(boolean responses) throws Exception {
+        try (FakeOpenAIErrorEndpoint endpoint = FakeOpenAIErrorEndpoint.rejectingWith400()) {
+            Map<String, Object> arguments =
+                    Map.of(
+                            "api_key", "test-key",
+                            "api_base_url", endpoint.baseUrl(),
+                            "default_headers", Map.of("X-Route", "connection", "X-Default", "kept"),
+                            "default_query", Map.of("version", "connection"),
+                            "timeout", "10 s");
+            ResourceDescriptor descriptor =
+                    new ResourceDescriptor(
+                            responses
+                                    ? OpenAIResponsesModelConnection.class.getName()
+                                    : OpenAICompletionsConnection.class.getName(),
+                            arguments);
+            OpenAIConnectionConfiguration config =
+                    spy(
+                            responses
+                                    ? new OpenAIResponsesConnectionConfiguration(arguments)
+                                    : new OpenAICompletionsConnectionConfiguration(arguments));
+            OkHttpClient transport = spy(OkHttpClient.builder().build());
+            OpenAIClient client = config.createClient();
+            try {
+                doReturn(client.withOptions(b -> b.httpClient(transport)))
+                        .when(config)
+                        .createClient();
+                BaseChatModelConnection connection =
+                        responses
+                                ? new OpenAIResponsesModelConnection(descriptor, NOOP, config)
+                                : new OpenAICompletionsConnection(descriptor, NOOP, config);
+                BaseChatModelSetup setup =
+                        setup(
+                                responses,
+                                Map.of(
+                                        "extra_headers", Map.of("X-Route", "setup"),
+                                        "extra_query", Map.of("version", "setup"),
+                                        "timeout", "1 s",
+                                        "additional_kwargs", Map.of("timeout", "2500 ms")),
+                                TestResourceContexts.fromGetResource((name, type) -> connection));
+                setup.open();
+                List<ChatMessage> messages = List.of(ChatMessage.user("hi"));
+                Map<String, Object> overrides =
+                        Map.of(
+                                "extra_headers", Map.of("X-Route", "call"),
+                                "extra_query", Map.of("q", "call"),
+                                "timeout", 0);
+                assertThatThrownBy(() -> setup.chat(messages, List.of(), overrides, null))
+                        .isInstanceOf(BadRequestException.class);
+                assertThat(endpoint.headers().get("X-Route")).containsExactly("call");
+                assertThat(endpoint.headers().getFirst("X-Default")).isEqualTo("kept");
+                assertThat(endpoint.query().split("&"))
+                        .containsExactlyInAnyOrder("q=call", "version=connection");
+                JsonNode body = ObjectMappers.jsonMapper().readTree(endpoint.requestBody());
+                for (String key :
+                        List.of("extra_headers", "extra_query", "default_query", "timeout")) {
+                    assertThat(body.has(key)).as(key).isFalse();
+                }
+
+                Map<String, Object> clear = new HashMap<>();
+                overrides.keySet().forEach(key -> clear.put(key, null));
+                assertThatThrownBy(() -> setup.chat(messages, List.of(), clear, null))
+                        .isInstanceOf(BadRequestException.class);
+                assertThat(endpoint.headers().getFirst("X-Route")).isEqualTo("connection");
+                assertThat(endpoint.query()).isEqualTo("version=connection");
+
+                assertThatThrownBy(() -> setup.chat(messages, List.of(), Map.of(), null))
+                        .isInstanceOf(BadRequestException.class);
+                assertThat(endpoint.headers().getFirst("X-Route")).isEqualTo("setup");
+                assertThat(endpoint.query()).isEqualTo("version=setup");
+                ArgumentCaptor<RequestOptions> options =
+                        ArgumentCaptor.forClass(RequestOptions.class);
+                verify(transport, times(3)).execute(any(), options.capture());
+                assertThat(options.getAllValues())
+                        .extracting(o -> o.getTimeout().read())
+                        .containsExactly(
+                                Duration.ZERO, Duration.ofSeconds(10), Duration.ofMillis(2500));
+            } finally {
+                client.close();
+                transport.close();
+            }
+        }
+    }
+
+    @Test
+    void invalidHttpOptionsFailAtSetup() {
+        Map<String, Object> invalid =
+                Map.of(
+                        "extra_headers", Map.of("X-Route", 1),
+                        "extra_query", Map.of(1, "value"),
+                        "timeout", -1);
+        invalid.forEach(
+                (key, value) -> {
+                    Map<String, Object> options = Map.of(key, value);
+                    assertThatThrownBy(() -> setup(false, options))
+                            .isInstanceOf(IllegalArgumentException.class)
+                            .hasMessageContaining(key);
+                    assertThatThrownBy(() -> setup(false, Map.of("additional_kwargs", options)))
+                            .isInstanceOf(IllegalArgumentException.class)
+                            .hasMessageContaining(key);
+                });
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
     void defaultsOmitTemperatureAndReasoning(boolean responses) throws Exception {
         JsonNode body = request(responses, Map.of());
         assertThat(body.has("temperature")).isFalse();
@@ -158,13 +274,32 @@ class OpenAISetupRequestParametersTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
-    void rejectsNullOverridesForModelAndDefaultedOptions(boolean responses) {
+    void invalidOverridesFailBeforeSending(boolean responses) throws Exception {
+        BaseChatModelConnection connection = mock(BaseChatModelConnection.class);
+        BaseChatModelSetup setup =
+                setup(
+                        responses,
+                        Map.of(),
+                        TestResourceContexts.fromGetResource((name, type) -> connection));
+        setup.open();
+        Map<String, Object> invalid = new HashMap<>();
         for (String key : List.of("model", "strict", "store")) {
-            assertThatThrownBy(
-                            () -> request(responses, Map.of(), Collections.singletonMap(key, null)))
-                    .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessageContaining(key);
+            invalid.put(key, null);
         }
+        invalid.put("timeout", 2147483648L);
+        invalid.put("extra_query", Map.of("version", 1));
+        invalid.forEach(
+                (key, value) ->
+                        assertThatThrownBy(
+                                        () ->
+                                                setup.chat(
+                                                        List.of(ChatMessage.user("hi")),
+                                                        List.of(),
+                                                        Collections.singletonMap(key, value),
+                                                        null))
+                                .isInstanceOf(IllegalArgumentException.class)
+                                .hasMessageContaining(key));
+        verifyNoInteractions(connection);
     }
 
     @ParameterizedTest
@@ -356,6 +491,8 @@ class OpenAISetupRequestParametersTest {
                                 " ",
                                 "default_headers",
                                 Map.of("X-Test", 2),
+                                "default_query",
+                                Map.of("version", 1),
                                 "max_retries",
                                 1.5)
                         .entrySet()) {

@@ -39,16 +39,17 @@ import static org.apache.flink.agents.integrations.embeddingmodels.openai.OpenAI
  *       are decoded (default: float)
  *   <li><b>dimensions</b> (optional): number of dimensions of the output embeddings, at least 1;
  *       only text-embedding-3 and later models support it; omitted uses the model default
- *   <li><b>additional_kwargs</b> (optional): map with string keys whose entries are sent as extra
- *       request body properties, such as {@code user}, entries with a null value omitted; entries
- *       named {@code model}, {@code encoding_format}, or {@code dimensions} override the named
- *       parameters before validation (default: empty)
+ *   <li><b>extra_headers</b> (optional): request headers that override matching connection defaults
+ *   <li><b>extra_query</b> (optional): additional URL query parameters
+ *   <li><b>timeout</b> (optional): override the connection timeout, or use zero to disable timeouts
+ *   <li><b>additional_kwargs</b> (optional): overrides for named parameters and extra request body
+ *       fields such as {@code user}. Null extra fields are omitted.
  * </ul>
  *
  * <p>Unknown top-level setup parameters are rejected. Pass flat overrides to {@code embed}, for
  * example {@code Map.of("user", "batch")}. Each override replaces just that field for one call. A
  * null {@code dimensions} or extra omits it from the request. {@code additional_kwargs} is allowed
- * only at initialization. Neither the input nor connection settings can be overridden.
+ * only at initialization. The input always comes from {@code embed}.
  */
 public class OpenAIEmbeddingModelSetup extends BaseEmbeddingModelSetup {
 

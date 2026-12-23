@@ -18,6 +18,7 @@
 package org.apache.flink.agents.integrations.chatmodels.openai;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.BooleanNode;
 import com.openai.core.ObjectMappers;
 import org.apache.flink.agents.api.chat.messages.ChatMessage;
 import org.apache.flink.agents.api.resource.ResourceContext;
@@ -129,6 +130,7 @@ class VLLMChatModelSetupTest {
                             ResourceDescriptor.Builder.newBuilder(
                                             VLLMChatModelConnection.class.getName())
                                     .addInitialArgument("api_base_url", endpoint.baseUrl())
+                                    .addInitialArgument("default_query", Map.of("route", "served"))
                                     .build(),
                             NOOP);
             try {
@@ -137,9 +139,14 @@ class VLLMChatModelSetupTest {
                                 descriptorBuilder()
                                         .addInitialArgument("connection", "conn")
                                         .addInitialArgument("model", "gpt-6-luna")
+                                        .addInitialArgument("extra_query", Map.of("version", "v1"))
                                         .addInitialArgument(
                                                 "additional_kwargs",
                                                 Map.of(
+                                                        "top_k",
+                                                        20,
+                                                        "chat_template_kwargs",
+                                                        Map.of("enable_thinking", false),
                                                         "top_p",
                                                         "0.7",
                                                         "parallel_tool_calls",
@@ -153,16 +160,23 @@ class VLLMChatModelSetupTest {
                         List.of(new OpenAICompletionsSetupTest.StubTool("echo")),
                         Map.of("top_k", 8),
                         null);
+                assertThat(endpoint.lastQuery().split("&"))
+                        .containsExactlyInAnyOrder("route=served", "version=v1");
                 JsonNode body = ObjectMappers.jsonMapper().readTree(endpoint.lastRequestBody());
                 assertThat(body.has("store")).isFalse();
                 assertThat(body.has("reasoning_effort")).isFalse();
                 assertThat(body.path("top_p").doubleValue()).isEqualTo(0.7);
                 assertThat(body.path("top_k").intValue()).isEqualTo(8);
+                assertThat(body.at("/chat_template_kwargs/enable_thinking"))
+                        .isEqualTo(BooleanNode.FALSE);
+                assertThat(body.has("extra_body")).isFalse();
+                assertThat(body.has("extra_query")).isFalse();
                 assertThat(body.path("parallel_tool_calls").isBoolean()).isTrue();
                 assertThat(body.path("parallel_tool_calls").booleanValue()).isFalse();
                 setup.chat(messages, List.of(), Collections.singletonMap("top_p", null), null);
                 body = ObjectMappers.jsonMapper().readTree(endpoint.lastRequestBody());
                 assertThat(body.path("top_p").isNull()).isTrue();
+                assertThat(body.path("top_k").intValue()).isEqualTo(20);
                 assertThat(setup.getParameters()).containsEntry("top_p", 0.7);
                 assertThatThrownBy(() -> setup.chat(messages, List.of(), Map.of("top_p", 0), null))
                         .isInstanceOf(IllegalArgumentException.class)

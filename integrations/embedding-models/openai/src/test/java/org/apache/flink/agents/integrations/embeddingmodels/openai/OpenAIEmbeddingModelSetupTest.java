@@ -23,6 +23,7 @@ import com.fasterxml.jackson.dataformat.yaml.YAMLMapper;
 import com.openai.client.OpenAIClient;
 import com.openai.core.JsonValue;
 import com.openai.core.ObjectMappers;
+import com.openai.core.RequestOptions;
 import com.openai.models.embeddings.CreateEmbeddingResponse;
 import com.openai.models.embeddings.Embedding;
 import com.openai.models.embeddings.EmbeddingCreateParams;
@@ -42,6 +43,7 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.ArgumentCaptor;
 
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -63,12 +65,15 @@ class OpenAIEmbeddingModelSetupTest {
     private static final String MODEL = "text-embedding-3-small";
 
     private final EmbeddingService service = mock(EmbeddingService.class);
+    private final ArgumentCaptor<RequestOptions> options =
+            ArgumentCaptor.forClass(RequestOptions.class);
     private OpenAIEmbeddingModelConnection connection;
 
     @BeforeEach
     void setUp() {
         OpenAIClient client = mock(OpenAIClient.class);
         when(client.embeddings()).thenReturn(service);
+        when(service.create(any(), any())).thenReturn(response());
         connection =
                 new OpenAIEmbeddingModelConnection(
                         new ResourceDescriptor(
@@ -111,27 +116,61 @@ class OpenAIEmbeddingModelSetupTest {
 
     /** Answers the request with one vector and returns the request the SDK received. */
     private EmbeddingCreateParams captureRequest(Runnable call) {
-        when(service.create(any(EmbeddingCreateParams.class)))
-                .thenReturn(
-                        CreateEmbeddingResponse.builder()
-                                .model(MODEL)
-                                .usage(
-                                        CreateEmbeddingResponse.Usage.builder()
-                                                .promptTokens(1)
-                                                .totalTokens(1)
-                                                .build())
-                                .addData(
-                                        Embedding.builder()
-                                                .index(0)
-                                                .embedding(List.of(0.5f))
-                                                .build())
-                                .build());
         call.run();
         ArgumentCaptor<EmbeddingCreateParams> captor =
                 ArgumentCaptor.forClass(EmbeddingCreateParams.class);
-        verify(service).create(captor.capture());
+        verify(service).create(captor.capture(), options.capture());
         clearInvocations(service);
         return captor.getValue();
+    }
+
+    private static CreateEmbeddingResponse response() {
+        return CreateEmbeddingResponse.builder()
+                .model(MODEL)
+                .usage(
+                        CreateEmbeddingResponse.Usage.builder()
+                                .promptTokens(1)
+                                .totalTokens(1)
+                                .build())
+                .addData(Embedding.builder().index(0).embedding(List.of(0.5f)).build())
+                .build();
+    }
+
+    @Test
+    void httpOptionsAreSeparateFromBodyFields() throws Exception {
+        OpenAIEmbeddingModelSetup setup =
+                setup(
+                        "extra_headers",
+                        Map.of("X-Route", "setup"),
+                        "extra_query",
+                        Map.of("version", "setup"),
+                        "timeout",
+                        "1 s",
+                        "additional_kwargs",
+                        Map.of("timeout", "2500 ms", "user", "batch"));
+        EmbeddingCreateParams call =
+                request(
+                        setup,
+                        Map.of(
+                                "extra_headers", Map.of("X-Route", "call"),
+                                "extra_query", Map.of("q", "call"),
+                                "timeout", 0));
+        assertThat(call._additionalHeaders().values("X-Route")).containsExactly("call");
+        assertThat(call._additionalQueryParams().values("q")).containsExactly("call");
+        assertThat(call._additionalBodyProperties()).containsOnlyKeys("user");
+        assertThat(options.getValue().getTimeout().connect()).isEqualTo(Duration.ZERO);
+        assertThat(options.getValue().getTimeout().read()).isEqualTo(Duration.ZERO);
+
+        EmbeddingCreateParams cleared =
+                request(setup, map("extra_headers", null, "extra_query", null, "timeout", null));
+        assertThat(cleared._additionalHeaders().isEmpty()).isTrue();
+        assertThat(cleared._additionalQueryParams().isEmpty()).isTrue();
+        assertThat(options.getValue().getTimeout()).isNull();
+
+        EmbeddingCreateParams restored = request(setup, Map.of());
+        assertThat(restored._additionalHeaders().values("X-Route")).containsExactly("setup");
+        assertThat(restored._additionalQueryParams().values("version")).containsExactly("setup");
+        assertThat(options.getValue().getTimeout().read()).isEqualTo(Duration.ofMillis(2500));
     }
 
     @Test
@@ -382,6 +421,9 @@ class OpenAIEmbeddingModelSetupTest {
                         map("model", MODEL, "default_headers", Map.of("X-Key", "secret-value")),
                         "default_headers"),
                 Arguments.of(
+                        map("model", MODEL, "default_query", Map.of("route", "secret-value")),
+                        "default_query"),
+                Arguments.of(
                         map("model", MODEL, "meta", new Object()),
                         "value for key 'meta' cannot be sent as JSON"));
     }
@@ -390,13 +432,11 @@ class OpenAIEmbeddingModelSetupTest {
     @MethodSource("invalidDirectParameters")
     @DisplayName("A direct connection call rejects what it cannot convert before any request")
     void testInvalidDirectCallSendsNoRequest(Map<String, Object> parameters, String message) {
-        for (List<TextBlock> blocks : List.of(List.of(new TextBlock("a")), List.<TextBlock>of())) {
-            assertThatThrownBy(() -> connection.embed(blocks, parameters))
-                    .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessageContaining(message)
-                    .hasMessageNotContaining("secret-value")
-                    .hasNoCause();
-        }
+        assertThatThrownBy(() -> connection.embed(List.of(new TextBlock("a")), parameters))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining(message)
+                .hasMessageNotContaining("secret-value")
+                .hasNoCause();
         verifyNoInteractions(service);
     }
 
@@ -428,7 +468,9 @@ class OpenAIEmbeddingModelSetupTest {
                         "additional_kwargs",
                         Map.of("k", new Object()),
                         "value for key 'k' cannot be sent as JSON"),
-                Arguments.of("timeout", 5, "Unknown resource parameter: timeout"));
+                Arguments.of("extra_headers", Map.of("X-Route", 1), "extra_headers"),
+                Arguments.of("extra_query", Map.of(1, "secret-value"), "extra_query"),
+                Arguments.of("timeout", -1, "timeout"));
     }
 
     @ParameterizedTest
@@ -457,28 +499,40 @@ class OpenAIEmbeddingModelSetupTest {
                 Arguments.of("input", "secret-value", "input"),
                 Arguments.of("connection", "other", "connection"),
                 Arguments.of(null, "x", "expected string keys"),
-                Arguments.of("timeout", 5, "timeout"),
+                Arguments.of("timeout", 2147483648L, "timeout"),
+                Arguments.of("extra_headers", Map.of("X-Route", 1), "extra_headers"),
+                Arguments.of("extra_query", Map.of(1, "secret-value"), "extra_query"),
                 Arguments.of("api_key", "secret-value", "api_key"));
     }
 
     @ParameterizedTest
     @MethodSource("invalidPerCallParameters")
-    @DisplayName("An invalid per-call value sends no request, also for an empty batch")
+    @DisplayName("An invalid per-call value sends no request")
     void testInvalidPerCallValueSendsNoRequest(String key, Object value, String message)
             throws Exception {
         OpenAIEmbeddingModelSetup setup = setup();
-        for (List<TextBlock> blocks : List.of(List.of(new TextBlock("a")), List.<TextBlock>of())) {
-            Throwable error = catchThrowable(() -> setup.embed(blocks, map(key, value)));
-            assertThat(error)
-                    .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessageContaining(message)
-                    .hasMessageNotContaining("secret-value");
-            Throwable cause = error.getCause();
-            while (cause != null) {
-                assertThat(cause.getMessage()).doesNotContain("secret-value");
-                cause = cause.getCause();
-            }
+        Throwable error = catchThrowable(() -> setup.embed("hello", map(key, value)));
+        assertThat(error)
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining(message)
+                .hasMessageNotContaining("secret-value");
+        Throwable cause = error.getCause();
+        while (cause != null) {
+            assertThat(cause.getMessage()).doesNotContain("secret-value");
+            cause = cause.getCause();
         }
+        verifyNoInteractions(service);
+    }
+
+    @Test
+    void emptyBatchStillValidatesParameters() throws Exception {
+        OpenAIEmbeddingModelSetup setup = setup();
+        assertThatThrownBy(() -> setup.embed(List.of(), Map.of("dimensions", 0)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("dimensions");
+        assertThatThrownBy(() -> connection.embed(List.of(), Map.of("model", MODEL, "input", "x")))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("input");
         verifyNoInteractions(service);
     }
 
