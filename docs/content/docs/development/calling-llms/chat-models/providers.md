@@ -43,8 +43,10 @@ For which providers and models enforce an `output_schema` natively, see [Structu
 These rules apply to Amazon Bedrock, Anthropic, DashScope, Gemini, IBM watsonx.ai,
 Ollama, OpenAI Chat Completions, OpenAI Responses, and vLLM.
 
-- Use `additional_kwargs` only when creating a setup. Its values override matching
-  top-level model parameters before validation.
+- Prefer named setup options when available. Use `additional_kwargs` for
+  other provider-specific request parameters only when creating a setup.
+- If a key in `additional_kwargs` matches a named setup option, its value takes
+  precedence before validation.
 - Model parameters cannot contain `messages`, `tools`, or `output_schema`.
 - Pass overrides directly to `chat()` for a single call. Each override replaces
   the entire value, including maps. Flink Agents validates only the named model
@@ -1153,8 +1155,7 @@ OpenAI provides cloud-based chat models with state-of-the-art performance for a 
 
 {{< /tabs >}}
 
-Put extra fields directly in `additional_kwargs` at setup or pass them directly
-to `chat()` for one request. Do not wrap them in `extra_body`.
+Pass extra request body fields directly without wrapping them in `extra_body`.
 
 For Chat Completions, Responses and vLLM, a per-call `extra_headers` or `extra_query`
 replaces the entire setup map. Pass `None` or `null` for `extra_headers`, `extra_query`
@@ -1301,7 +1302,7 @@ differ from the Chat Completions integration above, even when both connect to Op
 | `extra_headers` | `Map<String, String>` | None | HTTP headers added to `default_headers`. Request values win for matching names. |
 | `extra_query` | `Map<String, String>` | None | Additional URL query parameters. |
 | `timeout` | Duration / String / Number | Connection timeout | Override the timeout using the connection's duration format. Set to `0` to disable timeouts. |
-| `additional_kwargs` | Map<String, Object> | `{}` | Additional Responses API parameters |
+| `additional_kwargs` | Map<String, Object> | `{}` | Additional request body fields, such as `metadata` |
 
 {{< /tab >}}
 

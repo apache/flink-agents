@@ -526,13 +526,13 @@ public class MyAgent extends Agent {
 | Parameter           | Type | Default   | Description |
 |---------------------|------|-----------|-------------|
 | `connection`        | str  | Required  | Registered connection Resource name; must not be blank |
-| `model`             | str  | Required  | OpenAI embedding model name, such as `"text-embedding-3-small"`; must not be blank. May instead be given as an `additional_kwargs` entry |
+| `model`             | str  | Required  | Nonblank OpenAI embedding model name, such as `"text-embedding-3-small"` |
 | `encoding_format`   | str  | `"float"` | `"float"` or `"base64"`; base64 responses are decoded to floats |
 | `dimensions`        | int  | None      | Number of dimensions of the output embeddings, an integer from 1 to 2147483647 (text-embedding-3 and later models only); omitted uses the model default |
 | `extra_headers` | `dict[str, str]` | None | HTTP headers added to `default_headers`. Request values win for matching names. |
 | `extra_query` | `dict[str, str]` | None | Additional URL query parameters. |
 | `timeout` | float | Connection timeout | Override the timeout in seconds. Set to `0` to disable timeouts. |
-| `additional_kwargs` | dict | `{}`      | Setup-only mapping with string keys. Entries override named parameters or supply extra request body fields such as `user`. The mapping itself cannot be `None` |
+| `additional_kwargs` | dict | `{}`      | Additional request body fields, such as `user` |
 
 {{< /tab >}}
 
@@ -541,13 +541,13 @@ public class MyAgent extends Agent {
 | Parameter           | Type    | Default   | Description |
 |---------------------|---------|-----------|-------------|
 | `connection`        | String  | Required  | Registered connection Resource name; must not be blank |
-| `model`             | String  | Required  | OpenAI embedding model name, such as `"text-embedding-3-small"`; must not be blank. May instead be given as an `additional_kwargs` entry |
+| `model`             | String  | Required  | Nonblank OpenAI embedding model name, such as `"text-embedding-3-small"` |
 | `encoding_format`   | String  | `"float"` | `"float"` or `"base64"`; base64 responses are decoded to floats |
 | `dimensions`        | Integer | None      | Number of dimensions of the output embeddings, an integer from 1 to 2147483647 (text-embedding-3 and later models only); omitted uses the model default |
 | `extra_headers` | `Map<String, String>` | None | HTTP headers added to `default_headers`. Request values win for matching names. |
 | `extra_query` | `Map<String, String>` | None | Additional URL query parameters. |
 | `timeout` | Duration / String / Number | Connection timeout | Override the timeout using the connection's duration format. Set to `0` to disable timeouts. |
-| `additional_kwargs` | Map     | `{}`      | Setup-only map with string keys. Entries override named parameters or supply extra request body fields such as `user`. The map itself cannot be null, and extra values must be convertible to JSON |
+| `additional_kwargs` | Map     | `{}`      | Additional request body fields, such as `user` |
 
 {{< /tab >}}
 
@@ -555,7 +555,11 @@ public class MyAgent extends Agent {
 
 #### Extra body fields and per-call overrides
 
-At setup creation, including in YAML, put extra fields such as `user` in `additional_kwargs`. Unknown top-level setup keys are rejected. Entries matching a named parameter take precedence over its top-level value before conversion and validation. The setup's `model_kwargs` (Python) or `getParameters()` (Java) returns a fresh, flat map: read `user` directly, not through `additional_kwargs`.
+At setup creation, including in YAML, put extra request body fields in
+`additional_kwargs`. Use a non-null map with string keys and JSON-compatible
+values. Unknown top-level setup keys are rejected. The setup's `model_kwargs`
+(Python) or `getParameters()` (Java) returns a fresh, flat map that includes
+these fields directly.
 
 When calling the setup's `embed`, pass overrides **directly** instead of wrapping them in `additional_kwargs`. The setup rejects the wrapper even if empty or null. Each override replaces just that field for one request, including the entire `extra_headers` or `extra_query` map. Pass `None` or `null` for `extra_headers`, `extra_query` or `timeout` to use the connection default for that option. For the setup above:
 
