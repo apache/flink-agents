@@ -64,6 +64,7 @@ import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
+import java.io.OutputStream;
 import java.math.BigDecimal;
 import java.net.InetSocketAddress;
 import java.net.URI;
@@ -377,6 +378,8 @@ class AzureOpenAIChatModelConnectionTest {
                 exchange -> {
                     requests.add(exchange.getRequestURI());
                     headers.set(exchange.getRequestHeaders());
+                    // Drain the POST before the bodyless 503 so JDK 11 can reuse the connection.
+                    exchange.getRequestBody().transferTo(OutputStream.nullOutputStream());
                     exchange.sendResponseHeaders(503, -1);
                     exchange.close();
                 });
