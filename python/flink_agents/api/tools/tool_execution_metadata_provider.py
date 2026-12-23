@@ -20,7 +20,11 @@ from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from typing import Any
 
+from flink_agents.api.api_versions import V1_0_0
+from flink_agents.api.stability import experimental
 
+
+@experimental(since=V1_0_0)
 class ToolExecutionMetadataProvider(ABC):
     """Optional capability for supplying stable Tool execution metadata."""
 

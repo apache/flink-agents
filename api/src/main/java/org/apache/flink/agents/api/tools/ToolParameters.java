@@ -20,7 +20,9 @@
 
 package org.apache.flink.agents.api.tools;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
 import org.apache.flink.agents.api.annotation.Internal;
+import org.apache.flink.agents.api.annotation.Stable;
 import org.apache.flink.agents.api.utils.JsonValueCopy;
 
 import java.util.HashMap;
@@ -29,6 +31,7 @@ import java.util.Map;
 import java.util.Set;
 
 /** Container for tool parameters with type-safe parameter retrieval. */
+@Stable(since = ApiVersions.V1_0_0)
 public class ToolParameters {
 
     private final Map<String, Object> parameters;

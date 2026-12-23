@@ -153,7 +153,7 @@ class ReActAgentSkillsTest {
         ResourceDescriptor descriptor =
                 chatModel()
                         .addInitialArgument(
-                                "tools", enabled ? List.of(Skills.BASH_TOOL) : List.of())
+                                "tools", enabled ? List.of(BashTool.TOOL_NAME) : List.of())
                         .build();
         ReActAgent agent =
                 ReActAgent.builder(descriptor)
@@ -163,12 +163,12 @@ class ReActAgentSkillsTest {
         try (ResourceCache cache =
                 withSkills ? cacheFor(agent) : cacheForSkillsObjectAgent(agent)) {
             BaseChatModelSetup setup = openChatModel(cache);
-            assertThat(setup.getToolNames().contains(Skills.BASH_TOOL)).isEqualTo(enabled);
+            assertThat(setup.getToolNames().contains(BashTool.TOOL_NAME)).isEqualTo(enabled);
             assertThat(setup.getToolNames().contains(Skills.LOAD_SKILL_TOOL)).isEqualTo(withSkills);
             if (enabled) {
-                assertThat(toolNamed(setup, Skills.BASH_TOOL)).isInstanceOf(BashTool.class);
+                assertThat(toolNamed(setup, BashTool.TOOL_NAME)).isInstanceOf(BashTool.class);
                 assertThat(
-                                toolNamed(setup, Skills.BASH_TOOL)
+                                toolNamed(setup, BashTool.TOOL_NAME)
                                         .call(
                                                 new ToolParameters(
                                                         Map.of(

@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import logging
 import subprocess
-from typing import TYPE_CHECKING, Any, List
+from typing import TYPE_CHECKING, Any, ClassVar, List
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -78,11 +78,14 @@ class BashTool(Tool):
       time by the framework (not visible to the LLM through ``args_schema``).
     """
 
+    #: Reserved name of the built-in bash tool.
+    TOOL_NAME: ClassVar[str] = "bash"
+
     def __init__(self, **kwargs: Any) -> None:
         """Initialize the tool."""
         super().__init__(
             metadata=ToolMetadata(
-                name="bash",
+                name=BashTool.TOOL_NAME,
                 description=(
                     "Execute a shell command. Only commands on the allowed "
                     "list or scripts under the allowed directories may run."

@@ -31,7 +31,6 @@ from flink_agents.api.resource import (
     ResourceType,
 )
 from flink_agents.api.skills import (
-    BASH_TOOL,
     LOAD_SKILL_TOOL,
     Skills,
 )
@@ -54,6 +53,7 @@ from flink_agents.plan.resource_provider import (
     ResourceProvider,
 )
 from flink_agents.plan.subagent_constants import TOOL_NAME_PREFIX
+from flink_agents.plan.tools.bash.bash_tool import BashTool
 from flink_agents.plan.tools.function_tool import FunctionTool
 
 BUILT_IN_ACTIONS = [
@@ -598,17 +598,17 @@ def _add_builtin_tools(resource_providers: List[ResourceProvider]) -> None:
     if not any(
         provider.type == ResourceType.CHAT_MODEL
         and isinstance(provider, PythonResourceProvider | JavaResourceProvider)
-        and BASH_TOOL in (provider.descriptor.arguments.get("tools") or [])
+        and BashTool.TOOL_NAME in (provider.descriptor.arguments.get("tools") or [])
         for provider in resource_providers
     ):
         return
     if not any(
-        provider.type == ResourceType.TOOL and provider.name == BASH_TOOL
+        provider.type == ResourceType.TOOL and provider.name == BashTool.TOOL_NAME
         for provider in resource_providers
     ):
         resource_providers.append(
             PythonResourceProvider.get(
-                name=BASH_TOOL,
+                name=BashTool.TOOL_NAME,
                 resource_type=ResourceType.TOOL,
                 descriptor=ResourceDescriptor(clazz=ResourceName.Tool.BASH),
             )

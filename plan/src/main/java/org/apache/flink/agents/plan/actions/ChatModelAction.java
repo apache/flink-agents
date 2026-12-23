@@ -35,7 +35,6 @@ import org.apache.flink.agents.api.event.ChatResponseEvent;
 import org.apache.flink.agents.api.event.ModelRoutingEvent;
 import org.apache.flink.agents.api.event.ToolRequestEvent;
 import org.apache.flink.agents.api.event.ToolResponseEvent;
-import org.apache.flink.agents.api.skills.Skills;
 import org.apache.flink.agents.api.tools.ToolResponse;
 import org.apache.flink.agents.api.trace.ExecutionReporter;
 import org.apache.flink.agents.api.trace.ExecutionReporters;
@@ -45,6 +44,7 @@ import org.apache.flink.agents.plan.routing.ModelRoutingExecutionException;
 import org.apache.flink.agents.plan.routing.ModelRoutingExecutor;
 import org.apache.flink.agents.plan.routing.ModelRoutingResolver;
 import org.apache.flink.agents.plan.routing.ResolvedModelRoute;
+import org.apache.flink.agents.plan.tools.bash.BashTool;
 import org.apache.flink.api.java.typeutils.RowTypeInfo;
 import org.apache.flink.types.Row;
 import org.slf4j.Logger;
@@ -264,7 +264,7 @@ public class ChatModelAction {
             scriptDirs.addAll(chatModel.getResourceContext().getSkillDirs(chatModel.getSkills()));
         List<ToolCallBlock> result = new ArrayList<>();
         for (ToolCallBlock call : calls) {
-            if (!Skills.BASH_TOOL.equals(call.getName())) {
+            if (!BashTool.TOOL_NAME.equals(call.getName())) {
                 result.add(call);
                 continue;
             }

@@ -31,6 +31,21 @@ class TestSkillsFactories:
             SkillSourceSpec(scheme="classpath", params={"resource": "more-skills"}),
         ]
 
+    def test_combine_keeps_sources_in_argument_order(self) -> None:
+        skills = Skills.combine(
+            Skills.from_local_dir("/a"),
+            Skills.from_url("https://example.com/skills.zip"),
+            Skills.from_classpath("skills"),
+        )
+        assert skills.sources == [
+            SkillSourceSpec(scheme="local", params={"path": "/a"}),
+            SkillSourceSpec(
+                scheme="url", params={"url": "https://example.com/skills.zip"}
+            ),
+            SkillSourceSpec(scheme="classpath", params={"resource": "skills"}),
+        ]
+        assert Skills.combine().sources == []
+
     def test_from_local_dir_emits_local_scheme(self) -> None:
         s = Skills.from_local_dir("/a", "/b.zip")
         assert s.sources == [
