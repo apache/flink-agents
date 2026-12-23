@@ -115,19 +115,17 @@ public final class OpenSearchVectorStoreConfiguration extends BaseVectorStoreCon
                     .description("Bulk request size in MB at which a write is split.")
                     .build();
 
-    // Characters that OpenSearch disallows in index and alias names, plus whitespace and percent
-    // escapes, which the unencoded request path cannot carry. Uppercase stays valid for aliases.
+    // Matches names that OpenSearch rejects and names with a percent sign, which would start an
+    // escape in the unencoded request path. Uppercase is allowed because aliases permit it.
     private static final Pattern INVALID_INDEX =
-            Pattern.compile("^\\.{1,2}$|^[-_+]|[\\\\/*?\"<>|\\s,#:%]");
+            Pattern.compile("^\\.{1,2}$|^[-_+]|[\\\\/*?\"<>| ,#:%]");
 
     private final String endpoint;
 
     OpenSearchVectorStoreConfiguration(@Nullable Map<String, Object> arguments) {
         super(arguments);
         endpoint = normalizeEndpoint(get(ENDPOINT));
-        if (INVALID_INDEX.matcher(get(INDEX)).find()) {
-            throw new IllegalArgumentException("index: expected an OpenSearch index or alias name");
-        }
+        validateIndex(get(INDEX));
         validateAuth();
         validateFields();
     }
@@ -135,6 +133,18 @@ public final class OpenSearchVectorStoreConfiguration extends BaseVectorStoreCon
     /** Returns the endpoint without trailing slashes, ready to be joined with a request path. */
     String endpoint() {
         return endpoint;
+    }
+
+    private static void validateIndex(String index) {
+        if (INVALID_INDEX.matcher(index).find()) {
+            throw new IllegalArgumentException("index: expected an OpenSearch index or alias name");
+        }
+        try {
+            new URI("/" + index);
+        } catch (URISyntaxException e) {
+            throw new IllegalArgumentException(
+                    "index: contains a character that is not allowed in a URI path", e);
+        }
     }
 
     private void validateAuth() {

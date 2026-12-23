@@ -263,15 +263,52 @@ class OpenSearchVectorStoreConfigurationTest {
     }
 
     @ParameterizedTest
-    @MethodSource("kValues")
-    void queryAcceptsAnyIntegerTypeForK(Number k) throws Exception {
+    @MethodSource("exactIntegers")
+    void queryAcceptsIntegersOfAnyType(Object value) throws Exception {
         var store = store(basicAuth());
-        store.queryEmbedding(new float[] {1}, 5, null, null, Map.of("k", k));
-        assertThat(MAPPER.readTree(requests.get(0).body).path("size").asInt()).isEqualTo(2);
+        store.queryEmbedding(
+                new float[] {1}, 5, null, null, Map.of("k", value, "ef_search", value));
+        JsonNode body = MAPPER.readTree(requests.get(0).body);
+        assertThat(body.path("size").asInt()).isEqualTo(2);
+        JsonNode knn = body.at("/query/knn/embedding");
+        assertThat(knn.path("k").asInt()).isEqualTo(2);
+        assertThat(knn.at("/method_parameters/ef_search").asInt()).isEqualTo(2);
     }
 
-    private static Stream<Number> kValues() {
-        return Stream.of(2, 2L);
+    private static Stream<Object> exactIntegers() {
+        return Stream.of(2, 2L, "2");
+    }
+
+    @Test
+    void nullQueryArgumentsAreTreatedAsOmitted() throws Exception {
+        Map<String, Object> args = new HashMap<>();
+        args.put("k", null);
+        args.put("ef_search", null);
+        store(basicAuth()).queryEmbedding(new float[] {1}, 5, null, null, args);
+        JsonNode knn = MAPPER.readTree(requests.get(0).body).at("/query/knn/embedding");
+        assertThat(knn.path("k").asInt()).isEqualTo(5);
+        assertThat(knn.has("method_parameters")).isFalse();
+    }
+
+    @ParameterizedTest
+    @MethodSource("inexactIntegers")
+    void queryRejectsValuesThatDoNotFitAnInt(String argument, Number value) throws Exception {
+        var store = store(basicAuth());
+        assertThatIllegalArgumentException()
+                .isThrownBy(
+                        () ->
+                                store.queryEmbedding(
+                                        new float[] {1}, 5, null, null, Map.of(argument, value)))
+                .withMessageContaining(argument);
+        assertThat(requests).isEmpty();
+    }
+
+    private static Stream<Arguments> inexactIntegers() {
+        return Stream.of(
+                arguments("k", 2.9),
+                arguments("k", 4294967298L),
+                arguments("ef_search", 2.9),
+                arguments("ef_search", 4294967298L));
     }
 
     @ParameterizedTest
@@ -299,6 +336,8 @@ class OpenSearchVectorStoreConfigurationTest {
                 arguments("index", ".."),
                 arguments("index", "do\tcs"),
                 arguments("index", "docs%2A"),
+                arguments("index", "docs[1]"),
+                arguments("index", "docs{v1}"),
                 arguments("index", "docs/_search?q="),
                 arguments("index", "docs,other"),
                 arguments("index", "_all"),

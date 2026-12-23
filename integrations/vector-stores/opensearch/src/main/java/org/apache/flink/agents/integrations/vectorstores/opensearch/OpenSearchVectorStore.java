@@ -23,6 +23,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.apache.flink.agents.api.RetryExecutor;
+import org.apache.flink.agents.api.configuration.ResourceConfiguration;
+import org.apache.flink.agents.api.configuration.ResourceOption;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.vectorstores.BaseVectorStore;
@@ -103,6 +105,15 @@ public class OpenSearchVectorStore extends BaseVectorStore
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private static final int DEFAULT_GET_LIMIT = 10000;
+
+    private static final ResourceOption<Integer> K =
+            ResourceOption.builder("k", Integer.class)
+                    .description("Number of neighbors to return. Defaults to the query limit.")
+                    .build();
+    private static final ResourceOption<Integer> EF_SEARCH =
+            ResourceOption.builder("ef_search", Integer.class)
+                    .description("HNSW candidate list size for one query.")
+                    .build();
 
     private final OpenSearchVectorStoreConfiguration config;
     private final String index;
@@ -229,7 +240,7 @@ public class OpenSearchVectorStore extends BaseVectorStore
         }
     }
 
-    /** The configured index is used as is, whether the caller omits it or passes it by name. */
+    /** Uses the configured index unchanged when the collection is omitted or equals its name. */
     private String resolveIndex(@Nullable String collection) {
         return collection == null || collection.equals(index)
                 ? index
@@ -250,7 +261,7 @@ public class OpenSearchVectorStore extends BaseVectorStore
         return index;
     }
 
-    /** No initialization parameter doubles as a default for individual requests. */
+    /** No initialization parameter serves as a default for individual requests. */
     @Override
     public Map<String, Object> getStoreKwargs() {
         return Map.of();
@@ -325,9 +336,11 @@ public class OpenSearchVectorStore extends BaseVectorStore
             @Nullable String collection,
             @Nullable Map<String, Object> filters,
             Map<String, Object> args) {
+        Integer requestedK = ResourceConfiguration.parse(K, args.get(K.getKey()));
+        int k = requestedK == null ? Math.max(1, limit) : requestedK;
+        Integer efSearch = ResourceConfiguration.parse(EF_SEARCH, args.get(EF_SEARCH.getKey()));
         try {
             String idx = resolveIndex(collection);
-            int k = ((Number) args.getOrDefault("k", Math.max(1, limit))).intValue();
 
             ObjectNode body = MAPPER.createObjectNode();
             body.put("size", k);
@@ -341,10 +354,8 @@ public class OpenSearchVectorStore extends BaseVectorStore
             if (args.containsKey("min_score")) {
                 fieldQuery.put("min_score", ((Number) args.get("min_score")).floatValue());
             }
-            if (args.containsKey("ef_search")) {
-                fieldQuery
-                        .putObject("method_parameters")
-                        .put("ef_search", ((Number) args.get("ef_search")).intValue());
+            if (efSearch != null) {
+                fieldQuery.putObject("method_parameters").put("ef_search", efSearch);
             }
             JsonNode rawFilter =
                     args.containsKey("filter_query")
