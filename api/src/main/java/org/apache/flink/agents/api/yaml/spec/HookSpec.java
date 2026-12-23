@@ -20,6 +20,8 @@ package org.apache.flink.agents.api.yaml.spec;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.annotation.JsonSetter;
+import com.fasterxml.jackson.annotation.Nulls;
 import org.apache.flink.agents.api.annotation.Internal;
 import org.apache.flink.agents.api.hooks.HookContext;
 import org.apache.flink.agents.api.yaml.Language;
@@ -39,7 +41,9 @@ public final class HookSpec {
             @JsonProperty(value = "name", required = true) String name,
             @JsonProperty(value = "function", required = true) String function,
             @JsonProperty("type") Language type,
-            @JsonProperty("parameter_types") List<String> parameterTypes) {
+            @JsonProperty("parameter_types")
+                    @JsonSetter(nulls = Nulls.SET, contentNulls = Nulls.FAIL)
+                    List<String> parameterTypes) {
         if (parameterTypes != null && (type != Language.JAVA || parameterTypes.size() != 1)) {
             throw new IllegalArgumentException(
                     "Only a Java hook accepts parameter_types, with one context class");

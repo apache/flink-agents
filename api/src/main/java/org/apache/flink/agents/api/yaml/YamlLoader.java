@@ -19,7 +19,6 @@
 package org.apache.flink.agents.api.yaml;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import org.apache.flink.agents.api.AgentsExecutionEnvironment;
 import org.apache.flink.agents.api.agents.Agent;
 import org.apache.flink.agents.api.annotation.Internal;
@@ -52,6 +51,7 @@ import org.apache.flink.agents.api.yaml.spec.SubagentSpec;
 import org.apache.flink.agents.api.yaml.spec.ToolSpec;
 import org.apache.flink.agents.api.yaml.spec.UrlSkillSpec;
 import org.apache.flink.agents.api.yaml.spec.YamlAgentsDocument;
+import org.apache.flink.agents.api.yaml.spec.YamlMapper;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -63,6 +63,7 @@ import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 /** YAML loader entry points and helpers. */
@@ -71,7 +72,7 @@ public final class YamlLoader {
 
     private YamlLoader() {}
 
-    private static final ObjectMapper YAML_MAPPER = new ObjectMapper(new YAMLFactory());
+    private static final ObjectMapper YAML_MAPPER = YamlMapper.create();
 
     /** Default Java parameter types for an action method: (Event, RunnerContext). */
     private static final List<String> JAVA_ACTION_PARAMETER_TYPES =
@@ -132,7 +133,7 @@ public final class YamlLoader {
         Map<String, Object> extras = new LinkedHashMap<>(spec.getExtras());
 
         if (language == Language.PYTHON) {
-            if (!java.util.Set.of(
+            if (!Set.of(
                             ResourceType.CHAT_MODEL,
                             ResourceType.CHAT_MODEL_CONNECTION,
                             ResourceType.DECISION_MODEL,

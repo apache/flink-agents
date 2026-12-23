@@ -21,15 +21,21 @@ package org.apache.flink.agents.api.yaml.spec;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.annotation.JsonSetter;
+import com.fasterxml.jackson.annotation.Nulls;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.annotation.Internal;
 import org.apache.flink.agents.api.tools.ToolParameterInjection;
+import org.apache.flink.agents.api.tools.ToolParameterSource;
 import org.apache.flink.agents.api.yaml.Language;
 
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * Declarative function tool.
@@ -40,6 +46,12 @@ import java.util.Map;
 @JsonIgnoreProperties(ignoreUnknown = false)
 @Internal
 public final class ToolSpec {
+    private static final ObjectMapper MAPPER = YamlMapper.create();
+    private static final Set<String> INJECTION_SOURCES =
+            Arrays.stream(ToolParameterSource.values())
+                    .map(ToolParameterSource::getValue)
+                    .collect(Collectors.toUnmodifiableSet());
+
     private final String name;
     private final String function;
     private final Language type;
@@ -62,7 +74,9 @@ public final class ToolSpec {
             @JsonProperty(value = "name", required = true) String name,
             @JsonProperty("function") String function,
             @JsonProperty("type") Language type,
-            @JsonProperty("parameter_types") List<String> parameterTypes,
+            @JsonProperty("parameter_types")
+                    @JsonSetter(nulls = Nulls.SET, contentNulls = Nulls.FAIL)
+                    List<String> parameterTypes,
             @JsonProperty("injected_args") JsonNode injectedArgs,
             @JsonProperty("pre_hooks") List<String> preHooks,
             @JsonProperty("post_hooks") List<String> postHooks) {
@@ -104,29 +118,37 @@ public final class ToolSpec {
     }
 
     private static Map<String, ToolParameterInjection> parseInjectedArgs(JsonNode node) {
-        Map<String, ToolParameterInjection> result = new LinkedHashMap<>();
-        if (node == null || node.isNull()) {
+        if (node == null) {
             return Map.of();
         }
         if (!node.isObject()) {
             throw new IllegalArgumentException("'injected_args' must be an object.");
         }
-        ObjectMapper mapper = new ObjectMapper();
+        Map<String, ToolParameterInjection> result = new LinkedHashMap<>();
         node.fields()
                 .forEachRemaining(
-                        entry -> {
-                            try {
+                        entry ->
                                 result.put(
                                         entry.getKey(),
-                                        mapper.treeToValue(
-                                                        entry.getValue(),
-                                                        ToolParameterInjection.class)
-                                                .withDefaultKey(entry.getKey()));
-                            } catch (Exception e) {
-                                throw new IllegalArgumentException(
-                                        "Failed to parse injected_args." + entry.getKey(), e);
-                            }
-                        });
+                                        parseInjectedArg(entry.getKey(), entry.getValue())));
         return Map.copyOf(result);
+    }
+
+    private static ToolParameterInjection parseInjectedArg(String name, JsonNode spec) {
+        if (!spec.isObject()) {
+            throw new IllegalArgumentException(
+                    "Expected an injection object for injected_args." + name);
+        }
+        JsonNode source = spec.get("source");
+        if (source != null
+                && (!source.isTextual() || !INJECTION_SOURCES.contains(source.textValue()))) {
+            throw new IllegalArgumentException(
+                    "Invalid injected_args." + name + ".source: " + source);
+        }
+        try {
+            return MAPPER.treeToValue(spec, ToolParameterInjection.class).withDefaultKey(name);
+        } catch (Exception e) {
+            throw new IllegalArgumentException("Failed to parse injected_args." + name, e);
+        }
     }
 }

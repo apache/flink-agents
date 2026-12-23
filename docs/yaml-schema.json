@@ -168,18 +168,11 @@
           "x-stability": "stable"
         },
         "hook_bindings": {
-          "anyOf": [
-            {
-              "items": {
-                "$ref": "#/$defs/HookBindingSpec"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
+          "items": {
+            "$ref": "#/$defs/HookBindingSpec"
+          },
           "title": "Hook Bindings",
+          "type": "array",
           "x-since": "1.0.0",
           "x-stability": "experimental"
         },
@@ -812,6 +805,7 @@
       "x-stability": "experimental"
     },
     "InjectedArg": {
+      "additionalProperties": false,
       "description": "Declarative source binding for a framework-injected tool parameter.",
       "properties": {
         "key": {
@@ -1171,15 +1165,7 @@
         },
         "injected_args": {
           "additionalProperties": {
-            "anyOf": [
-              {
-                "$ref": "#/$defs/InjectedArg"
-              },
-              {
-                "additionalProperties": true,
-                "type": "object"
-              }
-            ]
+            "$ref": "#/$defs/InjectedArg"
           },
           "title": "Injected Args",
           "type": "object",
@@ -1210,36 +1196,22 @@
           "x-stability": "stable"
         },
         "post_hooks": {
-          "anyOf": [
-            {
-              "items": {
-                "pattern": "\\S",
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
+          "items": {
+            "pattern": "\\S",
+            "type": "string"
+          },
           "title": "Post Hooks",
+          "type": "array",
           "x-since": "1.0.0",
           "x-stability": "experimental"
         },
         "pre_hooks": {
-          "anyOf": [
-            {
-              "items": {
-                "pattern": "\\S",
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
+          "items": {
+            "pattern": "\\S",
+            "type": "string"
+          },
           "title": "Pre Hooks",
+          "type": "array",
           "x-since": "1.0.0",
           "x-stability": "experimental"
         },

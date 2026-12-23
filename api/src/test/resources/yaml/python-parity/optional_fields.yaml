@@ -1,0 +1,23 @@
+agents:
+  - name: "123"
+    description: null
+    hooks:
+      - name: audit
+        type: java
+        function: pkg.Hooks:audit
+        parameter_types: null
+    hook_bindings: []
+    prompts:
+      - name: p
+        text: "true"
+        messages: null
+    tools:
+      - name: t
+        function: pkg:fn
+        parameter_types: null
+        pre_hooks: []
+        injected_args:
+          tenant_id: {key: null}
+          account: {source: config}
+          request: {source: sensory_memory}
+          history: {source: short_term_memory}
