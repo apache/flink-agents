@@ -35,8 +35,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
- * Runs a real two-turn image edit through the Gemini connection, to check that the service returns
- * an image the connection keeps, and accepts that response again in the conversation history.
+ * Runs a real two-turn image edit through {@link GeminiChatModelSetup}, to check that the service
+ * returns an image the connection keeps, and accepts that response again in the conversation
+ * history. The setup's defaults must work for image models, which do not support an output limit.
  *
  * <p>Skipped unless {@code GEMINI_API_KEY} is set. {@code GEMINI_BASE_URL} and {@code
  * GEMINI_IMAGE_MODEL} (default {@code gemini-nano-banana-3}, which Google documents as validating
@@ -66,23 +67,37 @@ class GeminiImageEditLiveTest {
                         descriptor.build(),
                         TestResourceContexts.fromGetResource((name, type) -> null));
         String model = System.getenv("GEMINI_IMAGE_MODEL");
-        Map<String, Object> params =
-                Map.of("model", model == null || model.isBlank() ? "gemini-nano-banana-3" : model);
-        // Asking for a sentence first covers a response that starts with text.
-        ChatMessage draw =
-                ChatMessage.user(
-                        "Describe a red square in one sentence, then generate an image of it.");
+        GeminiChatModelSetup setup =
+                new GeminiChatModelSetup(
+                        ResourceDescriptor.Builder.newBuilder(GeminiChatModelSetup.class.getName())
+                                .addInitialArgument("connection", "gemini")
+                                .addInitialArgument(
+                                        "model",
+                                        model == null || model.isBlank()
+                                                ? "gemini-nano-banana-3"
+                                                : model)
+                                .build(),
+                        TestResourceContexts.fromGetResource((name, type) -> connection));
+        try {
+            setup.open();
+            // Asking for a sentence first covers a response that starts with text.
+            ChatMessage draw =
+                    ChatMessage.user(
+                            "Describe a red square in one sentence, then generate an image of it.");
 
-        ChatResult first = connection.chat(List.of(draw), List.of(), params);
-        assertThat(images(first.getMessage())).isNotEmpty();
+            ChatResult first = setup.chat(List.of(draw), Map.of(), Map.of());
+            assertThat(images(first.getMessage())).isNotEmpty();
 
-        ChatResult second =
-                connection.chat(
-                        List.of(draw, first.getMessage(), ChatMessage.user("Make it blue.")),
-                        List.of(),
-                        params);
+            ChatResult second =
+                    setup.chat(
+                            List.of(draw, first.getMessage(), ChatMessage.user("Make it blue.")),
+                            Map.of(),
+                            Map.of());
 
-        assertThat(images(second.getMessage())).isNotEmpty();
+            assertThat(images(second.getMessage())).isNotEmpty();
+        } finally {
+            connection.close();
+        }
     }
 
     private static List<ImageBlock> images(ChatMessage message) {

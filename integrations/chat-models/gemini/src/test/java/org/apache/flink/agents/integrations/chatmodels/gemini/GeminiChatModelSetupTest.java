@@ -67,14 +67,29 @@ class GeminiChatModelSetupTest {
     }
 
     @Test
-    @DisplayName("The setup defaults the model and output limit but leaves sampling to Gemini")
+    @DisplayName("The setup defaults the model but leaves sampling and the output limit to Gemini")
     void testGetParametersDefaults() {
         GeminiChatModelSetup setup = new GeminiChatModelSetup(base().build(), NOOP);
 
         Map<String, Object> params = setup.getParameters();
         assertThat(params).containsEntry("model", "gemini-3.1-pro-preview");
-        assertThat(params).doesNotContainKeys("temperature", "additional_kwargs");
-        assertThat(params).containsEntry("max_output_tokens", 1024L);
+        assertThat(params)
+                .doesNotContainKeys("temperature", "max_output_tokens", "additional_kwargs");
+    }
+
+    @Test
+    @DisplayName("A default setup sends no output limit, which image models do not support")
+    void testDefaultSetupSendsNoOutputLimit() {
+        GeminiChatModelSetup setup = new GeminiChatModelSetup(base().build(), NOOP);
+        GeminiChatModelConnection connection = connection();
+        try {
+            GenerateContentConfig config =
+                    connection.buildConfig(
+                            List.of(ChatMessage.user("hello")), null, setup.getParameters(), null);
+            assertThat(config.maxOutputTokens()).isEmpty();
+        } finally {
+            connection.close();
+        }
     }
 
     @Test
@@ -189,10 +204,7 @@ class GeminiChatModelSetupTest {
         assertThatThrownBy(
                         () ->
                                 setup.chat(
-                                        List.of(),
-                                        List.of(),
-                                        Collections.singletonMap("max_output_tokens", null),
-                                        null))
+                                        List.of(), List.of(), Map.of("max_output_tokens", 0), null))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("max_output_tokens");
         verifyNoInteractions(connection);
@@ -207,13 +219,21 @@ class GeminiChatModelSetupTest {
                 .hasMessageContaining(key);
     }
 
-    @ParameterizedTest
-    @ValueSource(strings = {"max_output_tokens", "additional_kwargs"})
-    void defaultedOptionsRejectExplicitNullAtSetup(String key) {
-        ResourceDescriptor descriptor = base().addInitialArgument(key, null).build();
+    @Test
+    void defaultedOptionsRejectExplicitNullAtSetup() {
+        ResourceDescriptor descriptor =
+                base().addInitialArgument("additional_kwargs", null).build();
         assertThatThrownBy(() -> new GeminiChatModelSetup(descriptor, NOOP))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining(key);
+                .hasMessageContaining("additional_kwargs");
+    }
+
+    @Test
+    void explicitNullOutputLimitLeavesItToTheModel() {
+        ResourceDescriptor descriptor =
+                base().addInitialArgument("max_output_tokens", null).build();
+        assertThat(new GeminiChatModelSetup(descriptor, NOOP).getParameters())
+                .doesNotContainKey("max_output_tokens");
     }
 
     @Test

@@ -910,18 +910,18 @@ If you set both `vertex_ai=true` and `base_url`, you must supply `project` and `
 | `connection` | String | Required | Name of the Gemini connection resource |
 | `model` | String | `"gemini-3.1-pro-preview"` | Non-blank model name. Omitting it or passing `null` selects the default. |
 | `temperature` | double | Model default | Sampling temperature from 0.0 to 2.0. Omit it for models that do not support sampling controls. |
-| `max_output_tokens` | long | `1024` | Positive integer that fits in the SDK's signed 32-bit field. The model may impose a lower limit. |
+| `max_output_tokens` | long | Model default | Positive integer that fits in the SDK's signed 32-bit field. The model may impose a lower limit. Omit it for image generation models, which do not support it. |
 | `additional_kwargs` | Map<String, Object> | `{}` | Also supports `top_k`, `top_p`, and `stop_sequences`. Other keys are ignored. |
 
 {{< /tab >}}
 
 {{< /tabs >}}
 
-A `null` override clears `temperature`, `top_p`, `top_k`, or `stop_sequences` for that
-call. Supply a positive value to override `max_output_tokens`.
+A `null` override clears `temperature`, `max_output_tokens`, `top_p`, `top_k`, or
+`stop_sequences` for that call.
 Direct calls to the connection must supply a model.
 
-If you previously relied on a temperature of `0.1`, set it explicitly. Move any connection-level `model` to the setup. Both resources reject unknown initialization parameters. Omit `max_output_tokens` and `additional_kwargs` in the setup to use their defaults instead of passing `null`.
+If you previously relied on a temperature of `0.1` or a `max_output_tokens` of `1024`, set it explicitly. Move any connection-level `model` to the setup. Both resources reject unknown initialization parameters. Omit `additional_kwargs` in the setup to use its default instead of passing `null`.
 
 #### Usage Example
 
