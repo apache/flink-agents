@@ -17,7 +17,7 @@
 #################################################################################
 import logging
 import re
-from typing import Any, ClassVar, Dict, List, Mapping, Sequence
+from typing import Annotated, Any, ClassVar, Dict, List, Mapping, NoReturn, Sequence
 
 from openai import NOT_GIVEN, AzureOpenAI
 
@@ -44,11 +44,11 @@ from flink_agents.api.chat_models.chat_model import (
     NativeStructuredOutputSupport,
 )
 from flink_agents.api.chat_result import ChatResult, TokenUsage
-from flink_agents.api.configuration import NonBlank
+from flink_agents.api.configuration import NonBlank, NumericRange
 from flink_agents.api.resource import ResourceName
 from flink_agents.api.resource_configuration import ResourceConfiguration
 from flink_agents.api.resource_option import ResourceOption
-from flink_agents.api.stability import stable
+from flink_agents.api.stability import Experimental, experimental, stable
 from flink_agents.api.tools.tool import Tool
 from flink_agents.integrations.chat_models.chat_model_utils import to_openai_tool
 from flink_agents.integrations.chat_models.openai.openai_chat_model import (
@@ -133,6 +133,41 @@ def _native_response_format(output_schema: Any) -> Dict[str, Any] | None:
     }
 
 
+def _validate_http_map(key: str, values: dict | None) -> None:
+    """Keep Azure authentication and the API version under connection control."""
+    if values is None:
+        return
+
+    def invalid(reason: str) -> NoReturn:
+        # A plain ValueError here would include the connection's API key in JSON.
+        title = "Azure OpenAI"
+        raise ValidationError.from_exception_data(
+            title,
+            [{"type": "value_error", "loc": (key,), "ctx": {"error": reason}}],
+            hide_input=True,
+        )
+
+    seen: set[str] = set()
+    for name, value in values.items():
+        if not isinstance(name, str) or not isinstance(value, str):
+            invalid("expected string names and values")
+        lower = name.lower()
+        if key.endswith("query"):
+            if lower == "api-version":
+                invalid("api-version is set by the Azure connection")
+            continue
+        if lower == "api-key":
+            invalid("api-key is set by the Azure connection")
+        if lower in seen:
+            invalid("duplicate HTTP header name")
+        seen.add(lower)
+        if not re.fullmatch(r"[a-zA-Z0-9!#$%&'*+\-.^_`|~]+", name):
+            invalid("invalid HTTP header name")
+        # Transport errors can include the entire header value.
+        if value != value.strip() or not re.fullmatch(r"[\t\x20-\x7e]*", value):
+            invalid("invalid HTTP header value")
+
+
 @stable(since=V1_0_0)
 class AzureOpenAIConnectionConfiguration(ResourceConfiguration):
     """Initialization parameters for an Azure OpenAI connection."""
@@ -167,6 +202,15 @@ class AzureOpenAIConnectionConfiguration(ResourceConfiguration):
         OpenAICompatibleConnectionConfiguration.MAX_RETRIES
     )
 
+    DEFAULT_HEADERS: Annotated[ResourceOption[dict], Experimental(since=V1_0_0)] = (
+        OpenAICompatibleConnectionConfiguration.DEFAULT_HEADERS
+    )
+    DEFAULT_QUERY: Annotated[ResourceOption[dict], Experimental(since=V1_0_0)] = (
+        ResourceOption(
+            "default_query", dict, description="URL query parameters for every request."
+        )
+    )
+
     def __init__(self, arguments: Mapping[str, Any]) -> None:
         """Keep credentials out of serialized validation errors."""
         try:
@@ -178,6 +222,8 @@ class AzureOpenAIConnectionConfiguration(ResourceConfiguration):
                 exc.errors(include_input=False, include_url=False),
                 hide_input=True,
             ) from None
+        _validate_http_map("default_headers", self.get(self.DEFAULT_HEADERS))
+        _validate_http_map("default_query", self.get(self.DEFAULT_QUERY))
 
 
 @stable(since=V1_0_0)
@@ -206,42 +252,54 @@ class AzureOpenAISetupConfiguration(BaseChatModelSetupConfiguration):
         OpenAICompatibleSetupConfiguration.MAX_COMPLETION_TOKENS
     )
 
+    EXTRA_HEADERS: Annotated[ResourceOption[dict], Experimental(since=V1_0_0)] = (
+        ResourceOption(
+            "extra_headers",
+            dict,
+            description="HTTP headers that override connection defaults.",
+        )
+    )
+    EXTRA_QUERY: Annotated[ResourceOption[dict], Experimental(since=V1_0_0)] = (
+        ResourceOption(
+            "extra_query",
+            dict,
+            description="URL query parameters that override matching connection defaults.",
+        )
+    )
+    TIMEOUT: Annotated[ResourceOption[float], Experimental(since=V1_0_0)] = (
+        ResourceOption(
+            "timeout",
+            float,
+            constraint=NumericRange.closed(0.0, MAX_OPENAI_TIMEOUT_SECONDS),
+            description="Override the connection timeout in seconds. Zero disables timeouts.",
+        )
+    )
+
     OPTIONS = (
         "model",
         "model_of_azure_deployment",
         "temperature",
         "max_completion_tokens",
+        EXTRA_HEADERS.get_key(),
+        EXTRA_QUERY.get_key(),
+        TIMEOUT.get_key(),
     )
 
+    def __init__(self, arguments: Mapping[str, Any]) -> None:
+        """Validate HTTP options after applying additional_kwargs."""
+        super().__init__(arguments)
+        _validate_http_map("extra_headers", self.get(self.EXTRA_HEADERS))
+        _validate_http_map("extra_query", self.get(self.EXTRA_QUERY))
 
-def _check_extra_body(parameters: Mapping[str, Any], *, use_native: bool) -> None:
-    """Prevent the SDK's last merge from overriding validated request fields."""
-    body = parameters.get("extra_body")
-    if body is None:
-        return
-    if not isinstance(body, Mapping) or any(not isinstance(key, str) for key in body):
-        msg = "extra_body: expected a mapping with string keys"
-        raise ValueError(msg)
-    # Keep tool options on the flat path so the setup can remove them for
-    # requests without tools. Optional model parameters may also be absent.
-    reserved = (
-        *AzureOpenAISetupConfiguration.OPTIONS,
-        "messages",
-        "tools",
-        "output_schema",
-        "additional_kwargs",
-        "tool_choice",
-        "tool_choice_option",
-        "parallel_tool_calls",
-    )
-    for key in body:
-        if (
-            key in reserved
-            or key in parameters
-            or (key == "response_format" and use_native)
-        ):
-            msg = f"extra_body cannot override {key}"
-            raise ValueError(msg)
+    @classmethod
+    @override
+    @experimental(since=V1_0_0)
+    def parse_parameters(cls, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        """Validate the HTTP options supplied for this call."""
+        overrides = super().parse_parameters(arguments)
+        _validate_http_map("extra_headers", overrides.get("extra_headers"))
+        _validate_http_map("extra_query", overrides.get("extra_query"))
+        return overrides
 
 
 class AzureOpenAIChatModelConnection(BaseChatModelConnection):
@@ -271,6 +329,17 @@ class AzureOpenAIChatModelConnection(BaseChatModelConnection):
         le=MAX_OPENAI_RETRIES,
     )
 
+    default_headers: dict[str, str] | None = Field(
+        default=None,
+        repr=False,
+        description=AzureOpenAIConnectionConfiguration.DEFAULT_HEADERS.get_description(),
+    )
+    default_query: dict[str, str] | None = Field(
+        default=None,
+        repr=False,
+        description=AzureOpenAIConnectionConfiguration.DEFAULT_QUERY.get_description(),
+    )
+
     @model_validator(mode="before")
     @classmethod
     def _parse_connection_options(cls, values: Any) -> Any:
@@ -289,6 +358,8 @@ class AzureOpenAIChatModelConnection(BaseChatModelConnection):
                 # Match Java's Duration.ZERO: None avoids an immediate timeout in httpx.
                 timeout=None if self.timeout == 0 else self.timeout,
                 max_retries=self.max_retries,
+                default_headers=self.default_headers,
+                default_query=self.default_query,
             )
         return self._client
 
@@ -444,6 +515,7 @@ class AzureOpenAIChatModelConnection(BaseChatModelConnection):
             non-null ``response_format`` conflicts with it and raises ``ValueError``.
         **kwargs : Any
             Flat, provider-ready parameters including the deployment as ``model``.
+            Undeclared parameters are sent as fields of the JSON request body.
             Use ``AzureOpenAIChatModelSetup.chat()`` for conversion and validation.
 
         Returns:
@@ -470,9 +542,23 @@ class AzureOpenAIChatModelConnection(BaseChatModelConnection):
         if tools is not None:
             tool_specs = [to_openai_tool(metadata=tool.metadata) for tool in tools]
 
-        _check_extra_body(kwargs, use_native=use_native)
+        # Only declared options belong in SDK arguments. Pass all remaining
+        # parameters through as literal JSON fields, including "extra_body".
+        request = AzureOpenAISetupConfiguration.parse_parameters(
+            {
+                key: kwargs.pop(key)
+                for key in AzureOpenAISetupConfiguration.OPTIONS
+                if key in kwargs
+            }
+        )
+        # Omit cleared HTTP options to inherit the connection defaults.
+        for key in ("extra_headers", "extra_query", "timeout"):
+            if request.get(key) is None:
+                request.pop(key, None)
+        if request.get("timeout") == 0:
+            request["timeout"] = None  # The SDK disables timeouts with None.
         if use_native:
-            if kwargs.get("response_format") is not None:
+            if kwargs.pop("response_format", None) is not None:
                 native_model = native_output_model(output_schema)
                 msg = (
                     f"The {native_model.__name__} output schema "
@@ -480,14 +566,15 @@ class AzureOpenAIChatModelConnection(BaseChatModelConnection):
                     "Remove that value or omit output_schema to set response_format directly."
                 )
                 raise ValueError(msg)
-            kwargs["response_format"] = _native_response_format(output_schema)
+            request["response_format"] = _native_response_format(output_schema)
 
         response = self.client.chat.completions.create(
             # Azure OpenAI APIs use Azure deployment name as the model parameter
             model=azure_deployment,
             messages=convert_to_openai_messages(messages),
             tools=tool_specs or NOT_GIVEN,
-            **kwargs,
+            extra_body=kwargs or None,
+            **request,
         )
 
         choice = response.choices[0]
@@ -531,6 +618,21 @@ class AzureOpenAIChatModelSetup(BaseChatModelSetup):
     max_completion_tokens: int | None = Field(
         default=None,
         description=AzureOpenAISetupConfiguration.MAX_COMPLETION_TOKENS.get_description(),
+    )
+
+    extra_headers: dict[str, str] | None = Field(
+        default=None,
+        repr=False,
+        description=AzureOpenAISetupConfiguration.EXTRA_HEADERS.get_description(),
+    )
+    extra_query: dict[str, str] | None = Field(
+        default=None,
+        repr=False,
+        description=AzureOpenAISetupConfiguration.EXTRA_QUERY.get_description(),
+    )
+    timeout: float | None = Field(
+        default=None,
+        description=AzureOpenAISetupConfiguration.TIMEOUT.get_description(),
     )
 
     @override

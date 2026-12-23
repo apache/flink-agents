@@ -26,6 +26,7 @@ import com.openai.azure.credential.AzureApiKeyCredential;
 import com.openai.client.OpenAIClient;
 import com.openai.client.okhttp.OpenAIOkHttpClient;
 import com.openai.core.JsonValue;
+import com.openai.core.RequestOptions;
 import com.openai.models.ChatModel;
 import com.openai.models.FunctionDefinition;
 import com.openai.models.FunctionParameters;
@@ -57,8 +58,13 @@ import static org.apache.flink.agents.integrations.chatmodels.openai.AzureOpenAI
 import static org.apache.flink.agents.integrations.chatmodels.openai.AzureOpenAIConnectionConfiguration.API_VERSION;
 import static org.apache.flink.agents.integrations.chatmodels.openai.AzureOpenAIConnectionConfiguration.AZURE_ENDPOINT;
 import static org.apache.flink.agents.integrations.chatmodels.openai.AzureOpenAIConnectionConfiguration.AZURE_URL_PATH_MODE;
+import static org.apache.flink.agents.integrations.chatmodels.openai.AzureOpenAIConnectionConfiguration.DEFAULT_HEADERS;
+import static org.apache.flink.agents.integrations.chatmodels.openai.AzureOpenAIConnectionConfiguration.DEFAULT_QUERY;
 import static org.apache.flink.agents.integrations.chatmodels.openai.AzureOpenAIConnectionConfiguration.MAX_RETRIES;
+import static org.apache.flink.agents.integrations.chatmodels.openai.AzureOpenAISetupConfiguration.EXTRA_HEADERS;
+import static org.apache.flink.agents.integrations.chatmodels.openai.AzureOpenAISetupConfiguration.EXTRA_QUERY;
 import static org.apache.flink.agents.integrations.chatmodels.openai.AzureOpenAISetupConfiguration.MAX_COMPLETION_TOKENS;
+import static org.apache.flink.agents.integrations.chatmodels.openai.AzureOpenAISetupConfiguration.TIMEOUT;
 
 /**
  * Chat model integration for Azure OpenAI Service. Built on the openai-java SDK using its built-in
@@ -81,6 +87,9 @@ import static org.apache.flink.agents.integrations.chatmodels.openai.AzureOpenAI
  * <p>Optional connection arguments:
  *
  * <ul>
+ *   <li><b>default_headers</b>: HTTP headers for every request. The SDK sets {@code api-key}.
+ *   <li><b>default_query</b>: query parameters for every request. Use {@code api_version} for the
+ *       Azure API version.
  *   <li><b>timeout</b>: request timeout up to 2147483647 ms (default 60 seconds). Unitless integers
  *       are milliseconds. Zero disables timeouts.
  *   <li><b>max_retries</b>: number of retries after the first attempt (default 3). Zero disables
@@ -167,7 +176,7 @@ public class AzureOpenAIChatModelConnection extends BaseChatModelConnection {
         this.apiVersion = configuration.get(API_VERSION);
         this.timeout = configuration.timeout();
         this.maxRetries = configuration.get(MAX_RETRIES);
-        this.client =
+        OpenAIOkHttpClient.Builder builder =
                 OpenAIOkHttpClient.builder()
                         .baseUrl(configuration.get(AZURE_ENDPOINT))
                         .credential(AzureApiKeyCredential.create(configuration.get(API_KEY)))
@@ -175,8 +184,14 @@ public class AzureOpenAIChatModelConnection extends BaseChatModelConnection {
                         .azureUrlPathMode(
                                 AzureUrlPathMode.valueOf(configuration.get(AZURE_URL_PATH_MODE)))
                         .timeout(OpenAIChatCompletionsUtils.toSdkTimeout(timeout))
-                        .maxRetries(maxRetries)
-                        .build();
+                        .maxRetries(maxRetries);
+        if (configuration.get(DEFAULT_HEADERS) != null) {
+            configuration.get(DEFAULT_HEADERS).forEach(builder::putHeader);
+        }
+        if (configuration.get(DEFAULT_QUERY) != null) {
+            configuration.get(DEFAULT_QUERY).forEach(builder::putQueryParam);
+        }
+        this.client = builder.build();
     }
 
     // visible for testing
@@ -334,7 +349,21 @@ public class AzureOpenAIChatModelConnection extends BaseChatModelConnection {
             Object outputSchema) {
         ChatCompletionCreateParams params =
                 buildRequest(messages, tools, modelParams, outputSchema);
-        return toResponse(client.chat().completions().create(params), modelParams);
+        return toResponse(
+                client.chat().completions().create(params, requestOptions(modelParams)),
+                modelParams);
+    }
+
+    static RequestOptions requestOptions(Map<String, Object> modelParams) {
+        Duration timeout = ResourceConfiguration.parse(TIMEOUT, modelParams.get(TIMEOUT.getKey()));
+        if (timeout == null) {
+            return RequestOptions.none();
+        }
+        return RequestOptions.builder()
+                .timeout(
+                        OpenAIChatCompletionsUtils.toSdkTimeout(
+                                OpenAIChatCompletionsUtils.normalizeTimeout(timeout)))
+                .build();
     }
 
     // Package-private so response handling can be asserted against a constructed completion without
@@ -426,6 +455,22 @@ public class AzureOpenAIChatModelConnection extends BaseChatModelConnection {
                     ResourceConfiguration.parse(
                             MAX_COMPLETION_TOKENS, mutableArgs.remove(limitKey));
             builder.maxCompletionTokens(limit == null ? null : limit.longValue());
+        }
+
+        mutableArgs.remove(TIMEOUT.getKey());
+        Map<String, String> headers =
+                ResourceConfiguration.parse(
+                        EXTRA_HEADERS, mutableArgs.remove(EXTRA_HEADERS.getKey()));
+        Map<String, String> query =
+                ResourceConfiguration.parse(EXTRA_QUERY, mutableArgs.remove(EXTRA_QUERY.getKey()));
+
+        if (headers != null) {
+            AzureOpenAIConnectionConfiguration.validateHeaders(EXTRA_HEADERS.getKey(), headers);
+            headers.forEach(builder::putAdditionalHeader);
+        }
+        if (query != null) {
+            AzureOpenAIConnectionConfiguration.validateQuery(EXTRA_QUERY.getKey(), query);
+            query.forEach(builder::putAdditionalQueryParam);
         }
 
         mutableArgs.forEach(

@@ -18,12 +18,14 @@
 package org.apache.flink.agents.integrations.chatmodels.openai;
 
 import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
 import org.apache.flink.agents.api.annotation.Stable;
 import org.apache.flink.agents.api.chat.model.BaseChatModelSetupConfiguration;
 import org.apache.flink.agents.api.configuration.NonBlank;
 import org.apache.flink.agents.api.configuration.ResourceOption;
 import org.apache.flink.agents.api.resource.ResourceName;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 
@@ -52,9 +54,54 @@ public final class AzureOpenAISetupConfiguration extends BaseChatModelSetupConfi
     public static final ResourceOption<Integer> MAX_COMPLETION_TOKENS =
             OpenAICompletionsSetupConfiguration.MAX_COMPLETION_TOKENS;
 
+    @Experimental(since = ApiVersions.V1_0_0)
+    public static final ResourceOption<Map<String, String>> EXTRA_HEADERS =
+            AzureOpenAIConnectionConfiguration.stringMapOption(
+                    "extra_headers", "HTTP headers that override matching connection defaults.");
+
+    @Experimental(since = ApiVersions.V1_0_0)
+    public static final ResourceOption<Map<String, String>> EXTRA_QUERY =
+            AzureOpenAIConnectionConfiguration.stringMapOption(
+                    "extra_query",
+                    "URL query parameters that override matching connection defaults.");
+
+    @Experimental(since = ApiVersions.V1_0_0)
+    public static final ResourceOption<Duration> TIMEOUT =
+            ResourceOption.builder("timeout", Duration.class)
+                    .description("Override the connection timeout. Zero disables timeouts.")
+                    .build();
+
     AzureOpenAISetupConfiguration(Map<String, Object> arguments) {
         super(
                 arguments,
-                List.of(MODEL, MODEL_OF_AZURE_DEPLOYMENT, TEMPERATURE, MAX_COMPLETION_TOKENS));
+                List.of(
+                        MODEL,
+                        MODEL_OF_AZURE_DEPLOYMENT,
+                        TEMPERATURE,
+                        MAX_COMPLETION_TOKENS,
+                        EXTRA_HEADERS,
+                        EXTRA_QUERY,
+                        TIMEOUT));
+        validateRequestOptions(get(EXTRA_HEADERS), get(EXTRA_QUERY), get(TIMEOUT));
+    }
+
+    @Override
+    @Experimental(since = ApiVersions.V1_0_0)
+    protected Map<String, Object> parseParameters(Map<String, Object> arguments) {
+        Map<String, Object> overrides = super.parseParameters(arguments);
+        validateRequestOptions(
+                (Map<?, ?>) overrides.get(EXTRA_HEADERS.getKey()),
+                (Map<?, ?>) overrides.get(EXTRA_QUERY.getKey()),
+                (Duration) overrides.get(TIMEOUT.getKey()));
+        return overrides;
+    }
+
+    private static void validateRequestOptions(
+            Map<?, ?> headers, Map<?, ?> query, Duration timeout) {
+        AzureOpenAIConnectionConfiguration.validateHeaders(EXTRA_HEADERS.getKey(), headers);
+        AzureOpenAIConnectionConfiguration.validateQuery(EXTRA_QUERY.getKey(), query);
+        if (timeout != null) {
+            OpenAIChatCompletionsUtils.normalizeTimeout(timeout);
+        }
     }
 }

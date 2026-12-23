@@ -40,8 +40,8 @@ For which providers and models enforce an `output_schema` natively, see [Structu
 
 ### Model Parameter Overrides
 
-These rules apply to Amazon Bedrock, Anthropic, DashScope, Gemini, IBM watsonx.ai,
-Ollama, OpenAI Chat Completions, OpenAI Responses, and vLLM.
+These rules apply to Amazon Bedrock, Anthropic, Azure OpenAI, DashScope, Gemini,
+IBM watsonx.ai, Ollama, OpenAI Chat Completions, OpenAI Responses, and vLLM.
 
 - Use `additional_kwargs` only when creating a setup. Its values override matching
   top-level model parameters before validation.
@@ -650,7 +650,9 @@ Azure OpenAI provides access to OpenAI models (GPT-4, GPT-4o, etc.) through Azur
 | `api_key` | str | Required | Azure OpenAI API key for authentication |
 | `api_version` | str | Required | Azure OpenAI REST API version (e.g., "2024-10-21"). See [API versions](https://learn.microsoft.com/en-us/azure/ai-services/openai/reference#rest-api-versioning) |
 | `azure_endpoint` | str | Required | Azure OpenAI endpoint URL (e.g., `https://{resource-name}.openai.azure.com`) |
-| `timeout` | float | `60.0` | Request timeout in seconds, up to 2147483.647. Set to `0` to disable timeouts. |
+| `default_headers` | `dict[str, str]` | None | HTTP headers to include on every request |
+| `default_query` | `dict[str, str]` | None | URL query parameters to include on every request |
+| `timeout` | float | `60.0` | Request timeout in seconds, up to `2147483.647`. Set to `0` to disable timeouts. |
 | `max_retries` | int | `3` | Retries after the first attempt, from 0 to 2147483647. Set to `0` to make a single attempt. |
 
 {{< /tab >}}
@@ -662,7 +664,9 @@ Azure OpenAI provides access to OpenAI models (GPT-4, GPT-4o, etc.) through Azur
 | `api_key` | String | Required | Azure OpenAI API key for authentication |
 | `api_version` | String | Required | Azure OpenAI REST API version (e.g., "2024-10-21"). See [API versions](https://learn.microsoft.com/en-us/azure/ai-services/openai/reference#rest-api-versioning) |
 | `azure_endpoint` | String | Required | Azure OpenAI endpoint URL (e.g., `https://{resource-name}.openai.azure.com`) — either a direct Azure resource or a proxy/gateway URL that fronts an Azure OpenAI service |
-| `timeout` | Duration / String / Number | `Duration.ofSeconds(60)` | Request timeout in [duration format]({{< ref "docs/operations/configuration#duration-values" >}}), up to 2147483647 ms. Unitless integers count as milliseconds. Set to `0` to disable timeouts. |
+| `default_headers` | `Map<String, String>` | None | HTTP headers to include on every request |
+| `default_query` | `Map<String, String>` | None | URL query parameters to include on every request |
+| `timeout` | Duration / String / Number | `Duration.ofSeconds(60)` | Request timeout in [duration format]({{< ref "docs/operations/configuration#duration-values" >}}). Unitless integers count as milliseconds. Positive durations round up to whole milliseconds, up to `2147483647` ms. Set to `0` to disable timeouts. |
 | `max_retries` | int | `3` | Retries after the first attempt, from 0 to 2147483647. Set to `0` to make a single attempt. |
 | `azure_url_path_mode` | String | `"AUTO"` | Controls how the SDK constructs Azure OpenAI request URLs. Accepts `"AUTO"`, `"LEGACY"`, or `"UNIFIED"` regardless of case. Custom gateways that proxy Azure OpenAI typically need `"LEGACY"` to force the `/openai/deployments/{model}` path |
 
@@ -673,10 +677,18 @@ Azure OpenAI provides access to OpenAI models (GPT-4, GPT-4o, etc.) through Azur
 The connection requires nonblank strings for `api_key`, `api_version`, and
 `azure_endpoint`. Quote the API version in YAML, for example `api_version: "2024-10-21"`.
 
-When upgrading, omit optional settings to use their defaults. Explicit nulls,
-unknown connection options, and a blank Java `azure_url_path_mode` now fail
-validation. For `max_retries`, use an integer or an integer string such as
-`"0"`. Replace floating-point values such as `1.0` with `1`.
+Header and query maps require string keys and values. Header names must be
+unique within each map, ignoring case. Use printable ASCII for header
+values, with no leading or trailing whitespace. Tabs are allowed within a
+value. Set the API key and version through `api_key` and `api_version`.
+The `api-key` header and `api-version` query parameter are reserved,
+regardless of case.
+
+When upgrading, omit optional settings to use their defaults. Unknown
+connection options, explicit nulls for `timeout` or `max_retries`, and a
+blank Java `azure_url_path_mode` fail validation. For `max_retries`, use an
+integer or an integer string such as `"0"`. Replace floating-point values
+such as `1.0` with `1`.
 
 #### AzureOpenAIChatModelSetup Parameters
 
@@ -690,6 +702,9 @@ validation. For `max_retries`, use an integer or an integer string such as
 | `model_of_azure_deployment` | str | None | Model behind the deployment. Used for token metrics and [native structured output]({{< ref "docs/development/calling-llms/structured-output#provider-support" >}}) |
 | `temperature` | float | None | Sampling temperature (0.0 to 2.0). Not supported by reasoning models |
 | `max_completion_tokens` | int | None | Maximum number of generated tokens, including reasoning tokens. Accepts integers from 1 to 2147483647. |
+| `extra_headers` | `dict[str, str]` | None | HTTP headers for this setup. Matching names override `default_headers`. |
+| `extra_query` | `dict[str, str]` | None | URL query parameters for this setup. Matching keys override `default_query`. |
+| `timeout` | float | Connection timeout | Override the timeout in seconds, up to `2147483.647`. Set to `0` to disable timeouts. |
 | `additional_kwargs` | dict | `{}` | Additional parameters for this setup. A matching entry overrides the named option before validation. |
 
 {{< /tab >}}
@@ -702,6 +717,9 @@ validation. For `max_retries`, use an integer or an integer string such as
 | `model_of_azure_deployment` | String | None | Model behind the deployment. Used for token metrics and [native structured output]({{< ref "docs/development/calling-llms/structured-output#provider-support" >}}) |
 | `temperature` | double | None | Sampling temperature (0.0 to 2.0). Not supported by reasoning models |
 | `max_completion_tokens` | int | None | Maximum number of generated tokens, including reasoning tokens. Accepts integers from 1 to 2147483647. |
+| `extra_headers` | `Map<String, String>` | None | HTTP headers for this setup. Matching names override `default_headers`. |
+| `extra_query` | `Map<String, String>` | None | URL query parameters for this setup. Matching keys override `default_query`. |
+| `timeout` | Duration / String / Number | Connection timeout | Use the same duration format and limits as the connection. Set to `0` to disable timeouts. |
 | `additional_kwargs` | Map<String, Object> | `{}` | Additional parameters for this setup. A matching entry overrides the named option before validation. |
 
 {{< /tab >}}
@@ -727,14 +745,25 @@ forward `logprobs` and `top_logprobs` as provider parameters, either through
 `additional_kwargs` or directly on a single `chat()` call. These fields are
 omitted by default. `ChatResult` does not expose token probabilities.
 
-For a custom field that the Python SDK does not recognize, use
-`additional_kwargs={"extra_body": {"custom_option": 7}}` in Python. In Java,
-put `custom_option` directly in the `additional_kwargs` map. Both send
-`"custom_option": 7` at the top level of the request body.
+**Custom request fields.** Put provider-specific fields directly in
+`additional_kwargs`. Both clients send them at the top level of the JSON
+body and preserve nested values. If your Python code used
+`additional_kwargs={"extra_body": {"custom_option": 7}}`, switch to
+`additional_kwargs={"custom_option": 7}`. An explicit `extra_body` now
+becomes a literal JSON field in both languages. Check that your endpoint
+accepts the fields you send.
 
-Python's `extra_body` cannot override a declared model option, a request or
-tool field, a generated `response_format`, or a parameter already supplied at
-the top level.
+**HTTP options.** Both clients use `extra_headers`, `extra_query` and
+`timeout` to configure the HTTP request. Java callers that previously used
+these names as JSON fields should update their configurations. Passing
+`None` or `null` for one of these options on a call restores its connection
+default for that call.
+
+For example, with `default_query={"team": "search", "route": "a"}` on the
+connection and `extra_query={"route": "b"}` on the setup, requests include
+`team=search` and `route=b`. Passing `extra_query={"trace": "1"}` for one
+call replaces the setup map. That call sends `team=search`, `route=a` and
+`trace=1`. The next call uses `route=b` again.
 
 {{< hint info >}}
 Azure OpenAI accepts `max_completion_tokens` from API version `2024-10-21` (and `2024-09-01-preview`) and on the v1 API, and documents `max_tokens` as deprecated. Some older models don't accept it: Microsoft's FAQ names `gpt-4` (`turbo-2024-04-09`). For such a deployment, an older `api_version`, or a gateway that only takes `max_tokens`, leave `max_completion_tokens` unset and pass the limit as `additional_kwargs={"max_tokens": ...}` (in Java, an `additional_kwargs` map with `max_tokens`). It is sent as given, under that name. Don't set both: each is sent as configured.
