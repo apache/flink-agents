@@ -273,7 +273,9 @@ _CLAZZ_ALIAS_DEFINITIONS: dict[ResourceType, dict[str, dict[str, str | _Alias]]]
     ResourceType.VECTOR_STORE: {
         "python": {
             "chroma": ResourceName.VectorStore.CHROMA_VECTOR_STORE,
-            "mem0": ResourceName.VectorStore.MEM0_VECTOR_STORE,
+            "mem0": _Alias(
+                ResourceName.VectorStore.MEM0_VECTOR_STORE, Experimental(since=V1_0_0)
+            ),
         },
         "java": {
             "elasticsearch": ResourceName.VectorStore.Java.ELASTICSEARCH_VECTOR_STORE,
