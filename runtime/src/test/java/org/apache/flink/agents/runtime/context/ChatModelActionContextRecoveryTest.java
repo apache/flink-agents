@@ -246,12 +246,17 @@ class ChatModelActionContextRecoveryTest {
         ToolRequestEvent restoredTool =
                 ToolRequestEvent.fromEvent(restored.getOutputEvents().get(0));
         assertThat(restoredTool.getId()).isEqualTo(toolRequest.getId());
+        // The ID is read from the restored event, as a UUID rather than its JSON string.
+        assertThat(toolRequest.getChatRequestId()).isEqualTo(request.getId());
+        assertThat(restoredTool.getChatRequestId()).isEqualTo(request.getId());
+        assertThat(restoredTool.getAttr("chat_request_id")).isInstanceOf(UUID.class);
         ChatModelAction.processChatRequestOrToolResponse(
                 new ToolResponseEvent(
-                        restoredTool.getId(),
-                        Map.of("call-1", ToolResponse.text(RESULT)),
-                        Map.of("call-1", true),
-                        Map.of()),
+                                restoredTool.getId(),
+                                Map.of("call-1", ToolResponse.text(RESULT)),
+                                Map.of("call-1", true),
+                                Map.of())
+                        .withChatRequestId(restoredTool.getChatRequestId()),
                 ctx);
 
         ChatResponseEvent response = ChatResponseEvent.fromEvent(sentEvents.get(0));

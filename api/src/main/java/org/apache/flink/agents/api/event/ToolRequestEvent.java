@@ -25,6 +25,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.Event;
 import org.apache.flink.agents.api.annotation.ApiVersions;
 import org.apache.flink.agents.api.annotation.Experimental;
+import org.apache.flink.agents.api.annotation.Internal;
 import org.apache.flink.agents.api.annotation.Stable;
 import org.apache.flink.agents.api.chat.messages.ToolCallBlock;
 
@@ -48,7 +49,8 @@ public class ToolRequestEvent extends Event {
                     BuiltInAttribute.required("model", String.class),
                     BuiltInAttribute.requiredList(
                             "tool_calls", "a tool call", Map.class, ToolCallBlock.class),
-                    BuiltInAttribute.optional(UserDefinedContext.ATTRIBUTE, Map.class));
+                    BuiltInAttribute.optional(UserDefinedContext.ATTRIBUTE, Map.class),
+                    BuiltInAttribute.optionalUuid(ChatRequestId.ATTRIBUTE));
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
@@ -64,6 +66,7 @@ public class ToolRequestEvent extends Event {
             @JsonProperty("attributes") Map<String, Object> attributes) {
         super(id, EVENT_TYPE, attributes);
         setAttr("tool_calls", validate(restoreToolCalls((List<?>) getAttr("tool_calls"))));
+        ChatRequestId.restore(this);
     }
 
     /**
@@ -84,6 +87,13 @@ public class ToolRequestEvent extends Event {
     @Experimental(since = ApiVersions.V1_0_0)
     public ToolRequestEvent withUserContext(@Nullable Map<String, Object> userContext) {
         UserDefinedContext.set(this, userContext);
+        return this;
+    }
+
+    /** Marks this request as issued by the tool loop of a chat request. Set by the framework. */
+    @Internal
+    public ToolRequestEvent withChatRequestId(@Nullable UUID chatRequestId) {
+        ChatRequestId.set(this, chatRequestId);
         return this;
     }
 
@@ -109,6 +119,17 @@ public class ToolRequestEvent extends Event {
         return UserDefinedContext.get(this);
     }
 
+    /**
+     * Returns the ID of the {@link ChatRequestEvent} whose tool loop issued this request, or {@code
+     * null} when an application sent it directly.
+     */
+    @JsonIgnore
+    @Nullable
+    @Experimental(since = ApiVersions.V1_0_0)
+    public UUID getChatRequestId() {
+        return ChatRequestId.get(this);
+    }
+
     @Override
     public String toString() {
         return "ToolRequestEvent{"
@@ -131,13 +152,25 @@ public class ToolRequestEvent extends Event {
         return calls;
     }
 
+    /**
+     * Rejects duplicate call IDs and copies the maps, lists, and arrays in each call, because Kryo
+     * may be unable to restore immutable ones from state.
+     */
+    @SuppressWarnings("unchecked")
     private static List<ToolCallBlock> validate(List<ToolCallBlock> calls) {
         HashSet<String> ids = new HashSet<>();
+        List<ToolCallBlock> copies = new ArrayList<>(calls.size());
         for (ToolCallBlock call : calls) {
             if (!ids.add(call.getCallId())) {
                 throw new IllegalArgumentException("Duplicate tool call ID in one request");
             }
+            copies.add(
+                    new ToolCallBlock(
+                            call.getCallId(),
+                            call.getName(),
+                            (Map<String, Object>) UserDefinedContext.snapshot(call.getInput()),
+                            (Map<String, Object>) UserDefinedContext.snapshot(call.getMetadata())));
         }
-        return new ArrayList<>(calls);
+        return copies;
     }
 }

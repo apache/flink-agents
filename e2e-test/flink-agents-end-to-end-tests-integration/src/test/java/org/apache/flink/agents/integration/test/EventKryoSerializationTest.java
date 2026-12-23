@@ -19,11 +19,14 @@ package org.apache.flink.agents.integration.test;
 
 import org.apache.flink.agents.api.chat.messages.ChatMessage;
 import org.apache.flink.agents.api.chat.messages.MessageRole;
+import org.apache.flink.agents.api.chat.messages.ToolCallBlock;
 import org.apache.flink.agents.api.event.ChatRequestEvent;
 import org.apache.flink.agents.api.event.ContextRetrievalResponseEvent;
+import org.apache.flink.agents.api.event.ToolRequestEvent;
 import org.apache.flink.agents.api.vectorstores.Document;
 import org.junit.jupiter.api.Test;
 
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -40,11 +43,10 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
  * construction time so the stored collection is always a plain {@link java.util.ArrayList}, which
  * Kryo handles natively.
  *
- * <p>Scope: this test only covers {@link ChatRequestEvent} and {@link
- * ContextRetrievalResponseEvent}, which are constructed directly by user code. {@code
- * ToolRequestEvent} and {@code ToolResponseEvent} are intentionally excluded because they are
- * constructed only by built-in framework actions, not by users, so defensive copies on those events
- * would only add overhead without protecting any real caller.
+ * <p>Scope: this test covers {@link ChatRequestEvent}, {@link ContextRetrievalResponseEvent} and
+ * {@code ToolRequestEvent}, which are constructed directly by user code. {@code ToolResponseEvent}
+ * is intentionally excluded because it is constructed only by the built-in tool call action, not by
+ * users, so a defensive copy would only add overhead without protecting any real caller.
  *
  * <p>This test asserts the contract directly: the stored collection must be mutable, i.e. {@code
  * add()} must not throw {@link UnsupportedOperationException}, which is exactly what would happen
@@ -79,5 +81,41 @@ public class EventKryoSerializationTest {
         assertDoesNotThrow(
                 () -> event.getDocuments().add(new Document("extra", Map.of(), "doc-2")),
                 "ContextRetrievalResponseEvent must defensive-copy its documents list");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void toolRequestEventDefensiveCopiesImmutableCallsAndTheirNestedCollections() {
+        ToolRequestEvent event =
+                new ToolRequestEvent(
+                        "myModel",
+                        List.of(
+                                new ToolCallBlock(
+                                        "call-1",
+                                        "myTool",
+                                        Collections.unmodifiableMap(
+                                                Map.of(
+                                                        "items",
+                                                        Collections.unmodifiableList(
+                                                                List.of("a")))),
+                                        Collections.unmodifiableMap(
+                                                Map.of("tags", Map.of("k", "v"))))));
+
+        ToolCallBlock call = event.getToolCalls().get(0);
+        assertDoesNotThrow(
+                () -> ((List<Object>) event.getAttr("tool_calls")).add(call),
+                "ToolRequestEvent must defensive-copy its tool call list");
+        assertDoesNotThrow(
+                () -> call.getInput().put("extra", 1),
+                "ToolRequestEvent must defensive-copy each tool call's input");
+        assertDoesNotThrow(
+                () -> call.getMetadata().put("extra", 1),
+                "ToolRequestEvent must defensive-copy each tool call's metadata");
+        assertDoesNotThrow(
+                () -> ((List<Object>) call.getInput().get("items")).add("b"),
+                "ToolRequestEvent must defensive-copy nested lists");
+        assertDoesNotThrow(
+                () -> ((Map<String, Object>) call.getMetadata().get("tags")).put("k2", "v2"),
+                "ToolRequestEvent must defensive-copy nested maps");
     }
 }

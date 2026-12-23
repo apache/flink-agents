@@ -209,6 +209,7 @@ def test_tool_rounds_keep_each_request_context() -> None:
             responses={"call-1": ToolResponse.text("ok")},
             success={"call-1": True},
             error={},
+            chat_request_id=tool_request.chat_request_id,
         )
 
     asyncio.run(process_chat_request_or_tool_response(_tool_response(tool_b), ctx))
@@ -278,6 +279,7 @@ def test_tool_round_restores_event_serializable_user_context() -> None:
                 responses={"call-1": ToolResponse.text("ok")},
                 success={"call-1": True},
                 error={},
+                chat_request_id=tool_request.chat_request_id,
             ),
             ctx,
         )

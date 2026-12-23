@@ -22,6 +22,7 @@ from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import ANY, MagicMock, patch
+from uuid import uuid4
 
 import pytest
 
@@ -313,6 +314,67 @@ def test_tool_response_omits_context_when_the_request_does() -> None:
     response = ToolResponseEvent.from_event(ctx.sent_events[0])
     assert response.user_context is None
     assert "user_context" not in response.attributes
+
+
+def test_tool_response_copies_the_chat_request_id_on_success_and_failure() -> None:
+    chat_request_id = uuid4()
+    ok = tool_request()
+    ok = ToolRequestEvent(
+        model=ok.model, tool_calls=ok.tool_calls, chat_request_id=chat_request_id
+    )
+    ctx = _Context()
+    asyncio.run(process_tool_request(ok, ctx))
+    response = ToolResponseEvent.from_event(ctx.sent_events[0])
+    assert response.chat_request_id == chat_request_id
+    assert response.request_id == ok.id
+
+    missing = ToolRequestEvent(
+        model="model",
+        tool_calls=[
+            ToolCallBlock(
+                call_id="call-1", name="missing_tool", input={"order_id": "order-1"}
+            )
+        ],
+        chat_request_id=chat_request_id,
+    )
+    failed_ctx = _Context()
+    asyncio.run(process_tool_request(missing, failed_ctx))
+    failure = ToolResponseEvent.from_event(failed_ctx.sent_events[0])
+    assert failure.success["call-1"] is False
+    assert failure.chat_request_id == chat_request_id
+
+
+def test_direct_tool_response_has_no_chat_request_id_on_success_and_failure() -> None:
+    context = {"task": "lookup"}
+    direct = tool_request()
+    direct = ToolRequestEvent(
+        model=direct.model, tool_calls=direct.tool_calls, user_context=context
+    )
+    ctx = _Context()
+    asyncio.run(process_tool_request(direct, ctx))
+    response = ToolResponseEvent.from_event(ctx.sent_events[0])
+    assert response.chat_request_id is None
+    assert "chat_request_id" not in response.attributes
+    assert response.request_id == direct.id
+    assert response.user_context == context
+    assert response.responses["call-1"].get_text() == "tenant-1:order-1"
+
+    missing = ToolRequestEvent(
+        model="model",
+        tool_calls=[
+            ToolCallBlock(
+                call_id="call-1", name="missing_tool", input={"order_id": "order-1"}
+            )
+        ],
+        user_context=context,
+    )
+    failed_ctx = _Context()
+    asyncio.run(process_tool_request(missing, failed_ctx))
+    failure = ToolResponseEvent.from_event(failed_ctx.sent_events[0])
+    assert failure.success["call-1"] is False
+    assert failure.request_id == missing.id
+    assert failure.user_context == context
+    assert "chat_request_id" not in failure.attributes
 
 
 def test_tool_call_action_injects_args_from_config_without_mutating_request() -> None:

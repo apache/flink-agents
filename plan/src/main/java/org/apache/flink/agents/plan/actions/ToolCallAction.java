@@ -103,7 +103,8 @@ public class ToolCallAction {
 
         ctx.sendEvent(
                 new ToolResponseEvent(toolRequest.getId(), responses, success, error)
-                        .withUserContext(toolRequest.getUserContext()));
+                        .withUserContext(toolRequest.getUserContext())
+                        .withChatRequestId(toolRequest.getChatRequestId()));
     }
 
     @SuppressWarnings("unchecked")

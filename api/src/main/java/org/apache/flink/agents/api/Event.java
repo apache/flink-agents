@@ -336,8 +336,8 @@ public class Event {
     }
 
     /**
-     * Asserts a required built-in event attribute is a {@link UUID} or a {@link UUID} string, the
-     * two forms it takes natively versus after JSON deserialization.
+     * Asserts a built-in event attribute is a {@link UUID} or a {@link UUID} string, the two forms
+     * it takes natively versus after JSON deserialization.
      *
      * @throws IllegalArgumentException if the attribute is missing or not a UUID / UUID string
      */
@@ -433,7 +433,9 @@ public class Event {
                             type, attributes, name, attribute.elementDescription, types);
                     break;
                 case UUID:
-                    requireUuidBuiltInAttribute(type, attributes, name);
+                    if (attribute.required || attributes.get(name) != null) {
+                        requireUuidBuiltInAttribute(type, attributes, name);
+                    }
                     break;
             }
         }
@@ -526,6 +528,11 @@ public class Event {
         /** A required UUID attribute, accepted as a {@link java.util.UUID} or a UUID string. */
         public static BuiltInAttribute requiredUuid(String name) {
             return new BuiltInAttribute(name, true, Kind.UUID, new Class<?>[0], null);
+        }
+
+        /** An optional UUID attribute that, when present, must be a UUID or a UUID string. */
+        public static BuiltInAttribute optionalUuid(String name) {
+            return new BuiltInAttribute(name, false, Kind.UUID, new Class<?>[0], null);
         }
     }
 

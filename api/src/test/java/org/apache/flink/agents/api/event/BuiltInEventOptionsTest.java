@@ -24,10 +24,13 @@ import org.apache.flink.agents.api.Event;
 import org.apache.flink.agents.api.agents.ReActLoopBudget;
 import org.apache.flink.agents.api.chat.contextmanagement.ContextManagementPolicy;
 import org.apache.flink.agents.api.chat.messages.ChatMessage;
+import org.apache.flink.agents.api.chat.messages.ToolCallBlock;
 import org.apache.flink.agents.api.decision.DecisionRequest;
+import org.apache.flink.agents.api.tools.ToolResponse;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -186,6 +189,76 @@ class BuiltInEventOptionsTest {
         assertThat(restoredDecision.getTotalRetryWaitMs()).isEqualTo(10);
         assertThat(restoredDecision.getRequestId()).isEqualTo(requestId);
         assertThat(restoredDecision.getError()).isEqualTo("failed");
+    }
+
+    @Test
+    void toolEventsCarryAnOptionalChatRequestIdThatSurvivesJson() throws Exception {
+        UUID chatRequestId = UUID.randomUUID();
+        ToolRequestEvent request =
+                new ToolRequestEvent("model", List.of(new ToolCallBlock("c", "echo", Map.of())));
+        ToolResponseEvent response =
+                new ToolResponseEvent(
+                        request.getId(),
+                        Map.of("c", ToolResponse.text("ok")),
+                        Map.of("c", true),
+                        Map.of());
+        // Unset: the key is absent, not a null value.
+        assertThat(request.getChatRequestId()).isNull();
+        assertThat(response.getChatRequestId()).isNull();
+        assertThat(roundTrip(request).getAttributes()).doesNotContainKey("chat_request_id");
+        assertThat(roundTrip(response).getAttributes()).doesNotContainKey("chat_request_id");
+
+        assertThat(request.withChatRequestId(chatRequestId)).isSameAs(request);
+        assertThat(response.withChatRequestId(chatRequestId)).isSameAs(response);
+        // After JSON the attribute is a string; the typed reader still returns a UUID.
+        assertThat(((ToolRequestEvent) roundTrip(request)).getChatRequestId())
+                .isEqualTo(chatRequestId);
+        assertThat(((ToolResponseEvent) roundTrip(response)).getChatRequestId())
+                .isEqualTo(chatRequestId);
+        assertThat(ToolRequestEvent.fromEvent(roundTrip(request)).getChatRequestId())
+                .isEqualTo(chatRequestId);
+
+        request.withChatRequestId(null);
+        response.withChatRequestId(null);
+        assertThat(request.getChatRequestId()).isNull();
+        assertThat(response.getChatRequestId()).isNull();
+        assertThat(roundTrip(request).getAttributes()).doesNotContainKey("chat_request_id");
+        assertThat(roundTrip(response).getAttributes()).doesNotContainKey("chat_request_id");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void toolRequestDetachesCallsFromUnmodifiableNestedCollections() {
+        List<Object> nestedList = new ArrayList<>(List.of("a"));
+        Map<String, Object> nestedMap = new HashMap<>(Map.of("k", "v"));
+        Map<String, Object> input = new HashMap<>();
+        input.put("list", Collections.unmodifiableList(nestedList));
+        input.put("map", Collections.unmodifiableMap(nestedMap));
+        Map<String, Object> metadata = new HashMap<>();
+        metadata.put("tags", Collections.unmodifiableList(List.of("t")));
+        ToolRequestEvent request =
+                new ToolRequestEvent(
+                        "model",
+                        List.of(
+                                new ToolCallBlock(
+                                        "c",
+                                        "echo",
+                                        Collections.unmodifiableMap(input),
+                                        Collections.unmodifiableMap(metadata))));
+
+        ToolCallBlock stored = request.getToolCalls().get(0);
+        assertThat(stored.getInput()).isEqualTo(input);
+        assertThat(stored.getMetadata()).isEqualTo(metadata);
+        // Kryo restores queued events from state; it cannot rebuild unmodifiable collections.
+        stored.getInput().put("added", 1);
+        stored.getMetadata().put("added", 1);
+        ((List<Object>) stored.getInput().get("list")).add("b");
+        ((Map<String, Object>) stored.getInput().get("map")).put("k2", "v2");
+        ((List<Object>) stored.getMetadata().get("tags")).add("u");
+        // The caller's collections are not shared with the event.
+        assertThat(nestedList).containsExactly("a");
+        assertThat(nestedMap).containsOnlyKeys("k");
+        assertThat(input).doesNotContainKey("added");
     }
 
     private static Event roundTrip(Event event) throws Exception {

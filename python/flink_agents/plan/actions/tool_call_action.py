@@ -145,6 +145,7 @@ async def process_tool_request(event: Event, ctx: RunnerContext) -> None:
             success=success,
             error=error,
             user_context=event.user_context,
+            chat_request_id=event.chat_request_id,
         )
     )
 

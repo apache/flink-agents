@@ -529,6 +529,56 @@ public class ChatCallTest {
         }
     }
 
+    /**
+     * The private tool loop of {@code ctx.chat} correlates its tool events with the caller's chat
+     * request: every tool request and response names the request that the final response answers.
+     */
+    @Test
+    void ctxChatToolEventsCarryTheCallersRequestId() throws Exception {
+        InMemoryActionStateStore store = new InMemoryActionStateStore(false);
+        try (KeyedOneInputStreamOperatorTestHarness<String, String, Object> harness =
+                harness(plan(), store)) {
+            harness.open();
+            harness.processElement(new StreamRecord<>("tool"));
+            ((ActionExecutionOperator<?, ?>) harness.getOperator()).waitInFlightEventsFinished();
+            assertThat(harness.getRecordOutput())
+                    .extracting(StreamRecord::getValue)
+                    .containsExactly("answer:tool");
+        }
+        List<Event> events = new ArrayList<>();
+        store.getKeyedActionStates().values().stream()
+                .flatMap(states -> states.values().stream())
+                .forEach(
+                        state -> {
+                            events.add(state.getTaskEvent());
+                            events.addAll(state.getOutputEvents());
+                        });
+        List<Event> unwrapped = new ArrayList<>();
+        for (Event event : events) {
+            unwrapped.add(
+                    event instanceof SubgraphEvent ? ((SubgraphEvent) event).getDelegate() : event);
+        }
+        List<ChatResponseEvent> responses =
+                unwrapped.stream()
+                        .filter(e -> ChatResponseEvent.EVENT_TYPE.equals(e.getType()))
+                        .map(ChatResponseEvent::fromEvent)
+                        .collect(java.util.stream.Collectors.toList());
+        assertThat(responses).hasSize(1);
+        java.util.UUID chatRequestId = responses.get(0).getRequestId();
+        assertThat(
+                        unwrapped.stream()
+                                .filter(e -> ToolRequestEvent.EVENT_TYPE.equals(e.getType()))
+                                .map(e -> ToolRequestEvent.fromEvent(e).getChatRequestId()))
+                .isNotEmpty()
+                .containsOnly(chatRequestId);
+        assertThat(
+                        unwrapped.stream()
+                                .filter(e -> ToolResponseEvent.EVENT_TYPE.equals(e.getType()))
+                                .map(e -> ToolResponseEvent.fromEvent(e).getChatRequestId()))
+                .isNotEmpty()
+                .containsOnly(chatRequestId);
+    }
+
     private static boolean hasCompletedToolAction(InMemoryActionStateStore store) {
         return store.getKeyedActionStates().values().stream()
                 .flatMap(states -> states.values().stream())

@@ -116,7 +116,6 @@ public class ChatModelAction {
 
     private static final String TOOL_CALL_CONTEXT = "_TOOL_CALL_CONTEXT";
     private static final String TOOL_REQUEST_EVENT_CONTEXT = "_TOOL_REQUEST_EVENT_CONTEXT";
-    private static final String INITIAL_REQUEST_ID = "initialRequestId";
     private static final String MODEL = "model";
     /** Sensory-memory key for the chat request's user context. Matches the event attribute. */
     private static final String USER_CONTEXT = "user_context";
@@ -142,11 +141,16 @@ public class ChatModelAction {
                 List.of(ChatRequestEvent.EVENT_TYPE, ToolResponseEvent.EVENT_TYPE));
     }
 
+    /**
+     * Appends messages to the stored conversation of a chat request, starting it from {@code
+     * initialMessages} when there is none. Returns {@code null} when there is neither.
+     */
+    @Nullable
     @SuppressWarnings("unchecked")
     private static List<ChatMessage> updateToolCallContext(
             MemoryObject sensoryMem,
             UUID initialRequestId,
-            List<ChatMessage> initialMessages,
+            @Nullable List<ChatMessage> initialMessages,
             List<ChatMessage> addedMessages)
             throws Exception {
 
@@ -157,6 +161,9 @@ public class ChatModelAction {
             toolCallContext = new HashMap<>();
         }
         if (!toolCallContext.containsKey(initialRequestId)) {
+            if (initialMessages == null) {
+                return null;
+            }
             toolCallContext.put(initialRequestId, initialMessages);
         }
         List<ChatMessage> messageContext =
@@ -172,7 +179,6 @@ public class ChatModelAction {
     private static void saveToolRequestEventContext(
             MemoryObject sensoryMem,
             UUID toolRequestEventId,
-            UUID initialRequestId,
             String model,
             Map<String, Object> promptArgs,
             Object outputSchema,
@@ -187,7 +193,6 @@ public class ChatModelAction {
             toolRequestEventContext = new HashMap<>();
         }
         Map<String, Object> context = new HashMap<>();
-        context.put(INITIAL_REQUEST_ID, initialRequestId);
         context.put(MODEL, model);
         context.put(PROMPT_ARGS, promptArgs != null ? promptArgs : Collections.emptyMap());
         if (outputSchema != null) {
@@ -203,16 +208,23 @@ public class ChatModelAction {
         sensoryMem.set(TOOL_REQUEST_EVENT_CONTEXT, toolRequestEventContext);
     }
 
+    /** Removes and returns the context saved for a tool request, or {@code null} if none is. */
+    @Nullable
     @SuppressWarnings("unchecked")
     private static Map<String, Object> getToolRequestEventContext(
             MemoryObject sensoryMem, UUID requestId) throws Exception {
+        if (!sensoryMem.isExist(TOOL_REQUEST_EVENT_CONTEXT)) {
+            return null;
+        }
         Map<UUID, Object> toolRequestEventContext =
                 new HashMap<>(
                         (Map<UUID, Object>) sensoryMem.get(TOOL_REQUEST_EVENT_CONTEXT).getValue());
         Map<String, Object> result =
                 (Map<String, Object>) toolRequestEventContext.remove(requestId);
-        sensoryMem.set(TOOL_REQUEST_EVENT_CONTEXT, toolRequestEventContext);
-        return Objects.requireNonNull(result, "Missing tool request context");
+        if (result != null) {
+            sensoryMem.set(TOOL_REQUEST_EVENT_CONTEXT, toolRequestEventContext);
+        }
+        return result;
     }
 
     private static void handleToolCalls(
@@ -234,12 +246,12 @@ public class ChatModelAction {
                 Collections.singletonList(response.getMessage()));
 
         ToolRequestEvent toolRequestEvent =
-                new ToolRequestEvent(model, injectBashToolArgs(response.getToolCalls(), chatModel));
+                new ToolRequestEvent(model, injectBashToolArgs(response.getToolCalls(), chatModel))
+                        .withChatRequestId(initialRequestId);
 
         saveToolRequestEventContext(
                 ctx.getSensoryMemory(),
                 toolRequestEvent.getId(),
-                initialRequestId,
                 model,
                 promptArgs,
                 outputSchema,
@@ -548,12 +560,32 @@ public class ChatModelAction {
     @SuppressWarnings("unchecked")
     private static void processToolResponse(ToolResponseEvent event, RunnerContext ctx)
             throws Exception {
+        UUID initialRequestId = event.getChatRequestId();
+        if (initialRequestId == null) {
+            // An application sent the tool request directly, so there is no chat to continue.
+            return;
+        }
         MemoryObject sensoryMem = ctx.getSensoryMemory();
 
-        // get tool request context from memory
-        Map<String, Object> context = getToolRequestEventContext(sensoryMem, event.getRequestId());
+        List<ChatMessage> toolResponseMessages = new ArrayList<>();
+        for (Map.Entry<String, ToolResponse> entry : event.getResponses().entrySet()) {
+            toolResponseMessages.add(
+                    ChatMessage.tool(entry.getValue().toResultBlock(entry.getKey())));
+        }
 
-        UUID initialRequestId = (UUID) context.get(INITIAL_REQUEST_ID);
+        Map<String, Object> context = getToolRequestEventContext(sensoryMem, event.getRequestId());
+        List<ChatMessage> messages =
+                context == null
+                        ? null
+                        : updateToolCallContext(
+                                sensoryMem, initialRequestId, null, toolResponseMessages);
+        if (messages == null) {
+            throw new IllegalStateException(
+                    String.format(
+                            "Missing chat context for tool request %s of chat request %s.",
+                            event.getRequestId(), initialRequestId));
+        }
+
         String model = (String) context.get(MODEL);
         Map<String, Object> promptArgs =
                 (Map<String, Object>) context.getOrDefault(PROMPT_ARGS, Map.of());
@@ -561,23 +593,6 @@ public class ChatModelAction {
         Map<String, Object> userContext = (Map<String, Object>) context.get(USER_CONTEXT);
         ContextManagementPolicy requestPolicy =
                 (ContextManagementPolicy) context.get(CONTEXT_MANAGEMENT);
-
-        Map<String, ToolResponse> responses = event.getResponses();
-        Map<String, Boolean> success = event.getSuccess();
-
-        List<ChatMessage> toolResponseMessages = new ArrayList<>();
-
-        for (Map.Entry<String, ToolResponse> entry : responses.entrySet()) {
-            toolResponseMessages.add(
-                    ChatMessage.tool(entry.getValue().toResultBlock(entry.getKey())));
-        }
-
-        List<ChatMessage> messages =
-                updateToolCallContext(
-                        ctx.getSensoryMemory(),
-                        initialRequestId,
-                        Collections.emptyList(),
-                        toolResponseMessages);
 
         String reason = ReActLoopBudgetUtils.tryStartTurn(ctx, initialRequestId);
         if (handleHardLimitExceeded(initialRequestId, reason, userContext, ctx)) return;
@@ -606,6 +621,9 @@ public class ChatModelAction {
      * <p>This action will listen {@link ChatRequestEvent} and send {@link ChatResponseEvent}. If
      * there are tool calls in chat model response, it will send {@link ToolRequestEvent} and
      * feedback the correspond {@link ToolResponseEvent} to chat model.
+     *
+     * <p>A {@link ToolResponseEvent} without a chat request ID answers a tool request that an
+     * application sent directly, and is ignored.
      *
      * @param event Event this action listened, must be {@link ChatRequestEvent} or {@link
      *     ToolResponseEvent}

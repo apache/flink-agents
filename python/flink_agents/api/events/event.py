@@ -149,6 +149,11 @@ class BuiltInAttribute:
         """A required UUID attribute, accepted as a UUID or a UUID string."""
         return BuiltInAttribute(name, True, _AttrKind.UUID, ())
 
+    @staticmethod
+    def optional_uuid(name: str) -> "BuiltInAttribute":
+        """An optional UUID attribute that, when present, is a UUID or a UUID string."""
+        return BuiltInAttribute(name, False, _AttrKind.UUID, ())
+
 
 @stable(since=V1_0_0)
 class Event(BaseModel, extra="allow"):
@@ -400,7 +405,7 @@ class Event(BaseModel, extra="allow"):
     def _require_uuid_built_in_attribute(
         type_name: str, attributes: Dict[str, Any], name: str
     ) -> None:
-        """Assert a required built-in attribute is a UUID or a UUID string.
+        """Assert a built-in attribute is a UUID or a UUID string.
 
         Raises:
             TypeError: If the attribute is missing or not a UUID / UUID string.
@@ -466,7 +471,9 @@ class Event(BaseModel, extra="allow"):
                     attribute.element_description,
                     attribute.types,
                 )
-            elif attribute.kind == _AttrKind.UUID:
+            elif attribute.kind == _AttrKind.UUID and (
+                attribute.is_required or attributes[attribute.name] is not None
+            ):
                 Event._require_uuid_built_in_attribute(
                     type_name, attributes, attribute.name
                 )

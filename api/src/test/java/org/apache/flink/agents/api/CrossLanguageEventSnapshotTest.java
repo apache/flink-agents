@@ -69,6 +69,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -81,6 +82,8 @@ class CrossLanguageEventSnapshotTest {
             UUID.fromString("00000000-0000-0000-0000-000000000001");
     private static final UUID FIXED_REQUEST_ID =
             UUID.fromString("00000000-0000-0000-0000-000000000002");
+    private static final UUID FIXED_CHAT_REQUEST_ID =
+            UUID.fromString("00000000-0000-0000-0000-000000000003");
     private static final String FIXED_TOOL_CALL_ID = "call_aaaa";
     private static final String FIXED_TOOL_CALL_ID_NUMERIC = "call_bbbb";
     private static final String FIXED_TOOL_CALL_ID_BOOL = "call_cccc";
@@ -549,6 +552,51 @@ class CrossLanguageEventSnapshotTest {
         assertEquals(FIXED_TOOL_CALL_ID, toolCalls.get(0).getCallId());
     }
 
+    // ── ToolRequestEvent with a chat request ID ────────────────────────────
+
+    @Test
+    void regenerateToolRequestEventWithChatRequestIdJavaSnapshot() throws Exception {
+        assumeTrue(regenerateRequested(), "Set -Dregenerate.snapshots=true to refresh.");
+        writeJavaSnapshot(
+                "tool_request_event_with_chat_request_id.json",
+                buildToolRequestEvent().withChatRequestId(FIXED_CHAT_REQUEST_ID));
+    }
+
+    @Test
+    void toolRequestEventWithChatRequestIdJavaSnapshotIsStable() throws Exception {
+        assertJavaSnapshotStable(
+                "tool_request_event_with_chat_request_id.json",
+                buildToolRequestEvent().withChatRequestId(FIXED_CHAT_REQUEST_ID));
+    }
+
+    @Test
+    void javaCanDeserializeToolRequestEventWithChatRequestIdFromPythonSnapshot() throws Exception {
+        ToolRequestEvent typed =
+                ToolRequestEvent.fromEvent(
+                        readPythonSnapshot("tool_request_event_with_chat_request_id.json"));
+
+        assertEquals(FIXED_CHAT_REQUEST_ID, typed.getChatRequestId());
+        assertEquals("test-model", typed.getModel());
+        assertEquals(FIXED_TOOL_CALL_ID, typed.getToolCalls().get(0).getCallId());
+    }
+
+    @Test
+    void baseToolEventSnapshotsOmitTheChatRequestId() throws Exception {
+        for (String file : List.of("tool_request_event.json", "tool_response_event.json")) {
+            assertFalse(
+                    MAPPER.readTree(Files.readString(snapshotDir.resolve("java/" + file)))
+                            .path("attributes")
+                            .has("chat_request_id"),
+                    file);
+        }
+        assertNull(
+                ToolRequestEvent.fromEvent(readPythonSnapshot("tool_request_event.json"))
+                        .getChatRequestId());
+        assertNull(
+                ToolResponseEvent.fromEvent(readPythonSnapshot("tool_response_event.json"))
+                        .getChatRequestId());
+    }
+
     // ── ToolResponseEvent ──────────────────────────────────────────────────
 
     private static ToolResponseEvent buildToolResponseEvent() {
@@ -569,6 +617,34 @@ class CrossLanguageEventSnapshotTest {
     @Test
     void toolResponseEventJavaSnapshotIsStable() throws Exception {
         assertJavaSnapshotStable("tool_response_event.json", buildToolResponseEvent());
+    }
+
+    // ── ToolResponseEvent with a chat request ID ───────────────────────────
+
+    @Test
+    void regenerateToolResponseEventWithChatRequestIdJavaSnapshot() throws Exception {
+        assumeTrue(regenerateRequested(), "Set -Dregenerate.snapshots=true to refresh.");
+        writeJavaSnapshot(
+                "tool_response_event_with_chat_request_id.json",
+                buildToolResponseEvent().withChatRequestId(FIXED_CHAT_REQUEST_ID));
+    }
+
+    @Test
+    void toolResponseEventWithChatRequestIdJavaSnapshotIsStable() throws Exception {
+        assertJavaSnapshotStable(
+                "tool_response_event_with_chat_request_id.json",
+                buildToolResponseEvent().withChatRequestId(FIXED_CHAT_REQUEST_ID));
+    }
+
+    @Test
+    void javaCanDeserializeToolResponseEventWithChatRequestIdFromPythonSnapshot() throws Exception {
+        ToolResponseEvent typed =
+                ToolResponseEvent.fromEvent(
+                        readPythonSnapshot("tool_response_event_with_chat_request_id.json"));
+
+        assertEquals(FIXED_CHAT_REQUEST_ID, typed.getChatRequestId());
+        assertEquals(FIXED_REQUEST_ID, typed.getRequestId());
+        assertEquals("pong", typed.getResponses().get(FIXED_TOOL_CALL_ID).getText());
     }
 
     @Test

@@ -567,3 +567,68 @@ def test_from_json_rejects_context_retrieval_request_with_non_int_max_results() 
             '"attributes": {"query": "q", "vector_store": "vs", '
             '"max_results": "many"}}'
         )
+
+
+# ── Optional chat_request_id on the tool events ──────────────────────────
+
+
+def _tool_event_json(type_name: str, chat_request_id: object) -> str:
+    attributes: dict[str, object] = (
+        {"model": "m", "tool_calls": []}
+        if type_name == EventType.ToolRequestEvent
+        else {"request_id": str(uuid4()), "responses": {}}
+    )
+    attributes["chat_request_id"] = chat_request_id
+    return json.dumps({"type": type_name, "attributes": attributes})
+
+
+@pytest.mark.parametrize(
+    "type_name", [EventType.ToolRequestEvent, EventType.ToolResponseEvent]
+)
+@pytest.mark.parametrize("bad", ["bad", "", 5])
+def test_from_json_rejects_tool_events_with_malformed_chat_request_id(
+    type_name: str, bad: object
+) -> None:
+    """A chat_request_id that is neither a UUID nor a UUID string is rejected."""
+    with pytest.raises(
+        ValueError, match=f"Malformed built-in event of type '{type_name}'"
+    ) as raised:
+        Event.from_json(_tool_event_json(type_name, bad))
+    assert "chat_request_id" in str(raised.value.__cause__)
+
+
+@pytest.mark.parametrize(
+    "type_name", [EventType.ToolRequestEvent, EventType.ToolResponseEvent]
+)
+def test_from_json_treats_a_null_chat_request_id_as_absent(type_name: str) -> None:
+    event = Event.from_json(_tool_event_json(type_name, None))
+    assert event.chat_request_id is None
+    assert "chat_request_id" not in event.attributes
+
+
+def test_tool_events_carry_an_optional_chat_request_id_through_json() -> None:
+    chat_request_id = uuid4()
+    request = ToolRequestEvent(model="m", tool_calls=[])
+    response = ToolResponseEvent(request_id=request.id, responses={})
+    for event in (request, response):
+        assert event.chat_request_id is None
+        assert "chat_request_id" not in event.attributes
+        assert (
+            "chat_request_id" not in json.loads(event.model_dump_json())["attributes"]
+        )
+
+    request = ToolRequestEvent(
+        model="m", tool_calls=[], chat_request_id=chat_request_id
+    )
+    response = ToolResponseEvent(
+        request_id=request.id, responses={}, chat_request_id=chat_request_id
+    )
+    for event in (request, response):
+        restored = Event.from_json(event.model_dump_json())
+        assert type(restored) is type(event)
+        # A string on the wire, a UUID for the reader.
+        assert json.loads(event.model_dump_json())["attributes"]["chat_request_id"] == (
+            str(chat_request_id)
+        )
+        assert restored.chat_request_id == chat_request_id
+        assert isinstance(restored.chat_request_id, UUID)

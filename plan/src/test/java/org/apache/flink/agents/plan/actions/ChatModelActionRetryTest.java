@@ -290,12 +290,7 @@ class ChatModelActionRetryTest {
         ChatModelAction.processChatRequestOrToolResponse(request, mockCtx);
         var batch = ToolRequestEvent.fromEvent(sentEvents.get(0));
         ChatModelAction.processChatRequestOrToolResponse(
-                new ToolResponseEvent(
-                        batch.getId(),
-                        Map.of("a", ToolResponse.text("42")),
-                        Map.of("a", true),
-                        Map.of()),
-                mockCtx);
+                ChatFixtures.toolResponse(batch, Map.of("a", ToolResponse.text("42"))), mockCtx);
         var end = ChatResponseEvent.fromEvent(sentEvents.get(1));
         if (override) assertThat(end.isSuccess()).isTrue();
         else assertThat(end.getError()).contains("TURN_BUDGET_EXCEEDED");
@@ -498,12 +493,7 @@ class ChatModelActionRetryTest {
         ChatModelAction.processChatRequestOrToolResponse(request, mockCtx);
         ToolRequestEvent batch = ToolRequestEvent.fromEvent(sentEvents.get(0));
         ChatModelAction.processChatRequestOrToolResponse(
-                new ToolResponseEvent(
-                        batch.getId(),
-                        Map.of("a", ToolResponse.text("42")),
-                        Map.of("a", true),
-                        Map.of()),
-                mockCtx);
+                ChatFixtures.toolResponse(batch, Map.of("a", ToolResponse.text("42"))), mockCtx);
         ChatResponseEvent end = ChatResponseEvent.fromEvent(sentEvents.get(1));
         assertThat(end.getStructuredOutput()).isEqualTo(Map.of("answer", "42"));
         verify(mockChatModel).chat(any(), any(), any());
@@ -527,11 +517,8 @@ class ChatModelActionRetryTest {
         ToolRequestEvent batch = ToolRequestEvent.fromEvent(sentEvents.get(0));
         assertThat(batch.getToolCalls()).containsExactly(first, second);
         ChatModelAction.processChatRequestOrToolResponse(
-                new ToolResponseEvent(
-                        batch.getId(),
-                        Map.of("a", ToolResponse.text("A"), "b", ToolResponse.text("B")),
-                        Map.of("a", true, "b", true),
-                        Map.of()),
+                ChatFixtures.toolResponse(
+                        batch, Map.of("a", ToolResponse.text("A"), "b", ToolResponse.text("B"))),
                 mockCtx);
         assertThat(sentEvents).hasSize(2);
         ChatResponseEvent end = ChatResponseEvent.fromEvent(sentEvents.get(1));
@@ -1038,7 +1025,6 @@ class ChatModelActionRetryTest {
         // that produced a tool call.
         Map<UUID, Object> toolRequestEventContext = new HashMap<>();
         Map<String, Object> contextEntry = new HashMap<>();
-        contextEntry.put("initialRequestId", initialRequestId);
         contextEntry.put("model", "test-model");
         contextEntry.put("prompt_args", savedPromptArgs);
         toolRequestEventContext.put(toolRequestEventId, contextEntry);
@@ -1056,10 +1042,11 @@ class ChatModelActionRetryTest {
 
         ToolResponseEvent toolResponseEvent =
                 new ToolResponseEvent(
-                        toolRequestEventId,
-                        Map.of(toolCallId, ToolResponse.text("42")),
-                        Map.of(toolCallId, true),
-                        Map.of());
+                                toolRequestEventId,
+                                Map.of(toolCallId, ToolResponse.text("42")),
+                                Map.of(toolCallId, true),
+                                Map.of())
+                        .withChatRequestId(initialRequestId);
 
         ChatModelAction.processChatRequestOrToolResponse(toolResponseEvent, mockCtx);
 
@@ -1757,18 +1744,10 @@ class ChatModelActionRetryTest {
 
         // Finish B before A. Each final response keeps its own request context.
         ChatModelAction.processChatRequestOrToolResponse(
-                new ToolResponseEvent(
-                        toolB.getId(),
-                        Map.of("call-1", ToolResponse.text("b")),
-                        Map.of("call-1", true),
-                        Map.of()),
+                ChatFixtures.toolResponse(toolB, Map.of("call-1", ToolResponse.text("b"))),
                 mockCtx);
         ChatModelAction.processChatRequestOrToolResponse(
-                new ToolResponseEvent(
-                        toolA.getId(),
-                        Map.of("call-1", ToolResponse.text("a")),
-                        Map.of("call-1", true),
-                        Map.of()),
+                ChatFixtures.toolResponse(toolA, Map.of("call-1", ToolResponse.text("a"))),
                 mockCtx);
 
         ChatResponseEvent responseB = ChatResponseEvent.fromEvent(sentEvents.get(2));

@@ -61,6 +61,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -542,6 +543,52 @@ public class ToolCallActionTest {
         ToolResponseEvent response = ToolResponseEvent.fromEvent(ctx.sentEvents.get(0));
         assertThat(response.getUserContext()).isNull();
         assertThat(response.getAttributes()).doesNotContainKey("user_context");
+    }
+
+    @Test
+    void processToolRequestCopiesTheChatRequestIdOnSuccessAndFailure() throws Exception {
+        UUID chatRequestId = UUID.randomUUID();
+        FakeRunnerContext success = new FakeRunnerContext();
+        ToolRequestEvent request = toolRequest("queryOrder").withChatRequestId(chatRequestId);
+
+        ToolCallAction.processToolRequest(request, success);
+
+        ToolResponseEvent response = ToolResponseEvent.fromEvent(success.sentEvents.get(0));
+        assertThat(response.getChatRequestId()).isEqualTo(chatRequestId);
+        assertThat(response.getRequestId()).isEqualTo(request.getId());
+        assertThat(response.getSuccess()).containsEntry("call-1", true);
+
+        FakeRunnerContext failed = new FakeRunnerContext();
+        ToolCallAction.processToolRequest(
+                toolRequest("deleteOrder").withChatRequestId(chatRequestId), failed);
+        ToolResponseEvent failure = ToolResponseEvent.fromEvent(failed.sentEvents.get(0));
+        assertThat(failure.getSuccess()).containsEntry("call-1", false);
+        assertThat(failure.getChatRequestId()).isEqualTo(chatRequestId);
+    }
+
+    @Test
+    void directToolResponseHasNoChatRequestIdOnSuccessAndFailure() throws Exception {
+        Map<String, Object> context = Map.of("task", "lookup");
+        FakeRunnerContext success = new FakeRunnerContext();
+        ToolRequestEvent request = toolRequest("queryOrder", context);
+
+        ToolCallAction.processToolRequest(request, success);
+
+        ToolResponseEvent response = ToolResponseEvent.fromEvent(success.sentEvents.get(0));
+        assertThat(response.getChatRequestId()).isNull();
+        assertThat(response.getAttributes()).doesNotContainKey("chat_request_id");
+        assertThat(response.getRequestId()).isEqualTo(request.getId());
+        assertThat(response.getUserContext()).isEqualTo(context);
+        assertThat(response.getResponses().get("call-1").getText()).isEqualTo("tenant-1:order-1");
+
+        FakeRunnerContext failed = new FakeRunnerContext();
+        ToolRequestEvent denied = toolRequest("deleteOrder", context);
+        ToolCallAction.processToolRequest(denied, failed);
+        ToolResponseEvent failure = ToolResponseEvent.fromEvent(failed.sentEvents.get(0));
+        assertThat(failure.getSuccess()).containsEntry("call-1", false);
+        assertThat(failure.getRequestId()).isEqualTo(denied.getId());
+        assertThat(failure.getUserContext()).isEqualTo(context);
+        assertThat(failure.getAttributes()).doesNotContainKey("chat_request_id");
     }
 
     @Test

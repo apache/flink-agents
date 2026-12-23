@@ -958,7 +958,6 @@ class TestProcessToolResponsePromptArgsForwarding:
             "_TOOL_REQUEST_EVENT_CONTEXT",
             {
                 str(tool_request_event_id): {
-                    "initial_request_id": str(initial_request_id),
                     "model": "test-model",
                     "prompt_args": saved_prompt_args,
                     "output_schema": None,
@@ -980,6 +979,7 @@ class TestProcessToolResponsePromptArgsForwarding:
         tool_response_event = ToolResponseEvent(
             request_id=tool_request_event_id,
             responses={tool_call_id: "42"},
+            chat_request_id=initial_request_id,
         )
 
         asyncio.run(process_chat_request_or_tool_response(tool_response_event, ctx))
@@ -1010,7 +1010,6 @@ class TestProcessToolResponsePromptArgsForwarding:
             "_TOOL_REQUEST_EVENT_CONTEXT",
             {
                 str(tool_request_event_id): {
-                    "initial_request_id": str(initial_request_id),
                     "model": "test-model",
                     "prompt_args": {},
                     "output_schema": None,
@@ -1033,6 +1032,7 @@ class TestProcessToolResponsePromptArgsForwarding:
             error={
                 tool_call_id: "Missing config for injected tool parameter: tenant_id"
             },
+            chat_request_id=initial_request_id,
         )
 
         asyncio.run(process_chat_request_or_tool_response(tool_response_event, ctx))
@@ -1528,7 +1528,11 @@ def test_hard_turn_limit_allows_last_batch_and_stops_next_normal_turn() -> None:
     batch = events[0]
     assert isinstance(batch, ToolRequestEvent)
     assert batch.tool_calls == calls
-    result = ToolResponseEvent(request_id=batch.id, responses={"a": "A", "b": "B"})
+    result = ToolResponseEvent(
+        request_id=batch.id,
+        responses={"a": "A", "b": "B"},
+        chat_request_id=batch.chat_request_id,
+    )
     asyncio.run(process_chat_request_or_tool_response(result, ctx))
     assert len(events) == 2
     assert events[1].request_id == request_id
@@ -1570,7 +1574,12 @@ def test_turn_budget_closes_with_structured_conversion_and_retries(valid: bool) 
     asyncio.run(chat(request_id, "model", [ChatMessage.user("hi")], {}, schema, ctx))
     asyncio.run(
         process_chat_request_or_tool_response(
-            ToolResponseEvent(request_id=events[0].id, responses={"a": "42"}), ctx
+            ToolResponseEvent(
+                request_id=events[0].id,
+                responses={"a": "42"},
+                chat_request_id=events[0].chat_request_id,
+            ),
+            ctx,
         )
     )
     assert len(events) == 2
@@ -1731,7 +1740,12 @@ def test_request_budget_replaces_global_limits(override, limited: bool) -> None:
     batch = events[0]
     asyncio.run(
         process_chat_request_or_tool_response(
-            ToolResponseEvent(request_id=batch.id, responses={"a": "42"}), ctx
+            ToolResponseEvent(
+                request_id=batch.id,
+                responses={"a": "42"},
+                chat_request_id=batch.chat_request_id,
+            ),
+            ctx,
         )
     )
     assert events[1].is_failed == limited
@@ -1772,7 +1786,12 @@ def test_first_limit_stops_the_next_round(
     now = elapsed
     asyncio.run(
         process_chat_request_or_tool_response(
-            ToolResponseEvent(request_id=batch.id, responses={"a": "42"}), ctx
+            ToolResponseEvent(
+                request_id=batch.id,
+                responses={"a": "42"},
+                chat_request_id=batch.chat_request_id,
+            ),
+            ctx,
         )
     )
     assert len(events) == 2
@@ -1814,7 +1833,12 @@ def test_token_usage_spans_rounds_missing_reports_and_retries(
         assert isinstance(events[-1], ToolRequestEvent)
         asyncio.run(
             process_chat_request_or_tool_response(
-                ToolResponseEvent(request_id=events[-1].id, responses={"a": "42"}), ctx
+                ToolResponseEvent(
+                    request_id=events[-1].id,
+                    responses={"a": "42"},
+                    chat_request_id=events[-1].chat_request_id,
+                ),
+                ctx,
             )
         )
     end = events[-1]
@@ -1846,7 +1870,12 @@ def test_closing_tool_request_fails_without_dispatch() -> None:
     (first,) = events
     asyncio.run(
         process_chat_request_or_tool_response(
-            ToolResponseEvent(request_id=first.id, responses={"unexpected": "42"}), ctx
+            ToolResponseEvent(
+                request_id=first.id,
+                responses={"unexpected": "42"},
+                chat_request_id=first.chat_request_id,
+            ),
+            ctx,
         )
     )
     assert len(events) == 2

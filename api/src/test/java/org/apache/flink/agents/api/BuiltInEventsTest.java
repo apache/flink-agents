@@ -828,6 +828,61 @@ class BuiltInEventsTest {
                 .hasMessageContaining("Malformed built-in event of type '_tool_response_event'");
     }
 
+    @ParameterizedTest
+    @MethodSource("malformedChatRequestIds")
+    void fromJsonRejectsToolEventsWithMalformedChatRequestId(String type, String attributes) {
+        assertThatThrownBy(
+                        () ->
+                                Event.fromJson(
+                                        "{\"type\":\""
+                                                + type
+                                                + "\",\"attributes\":{"
+                                                + attributes
+                                                + "}}"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Malformed built-in event of type '" + type + "'")
+                .hasRootCauseInstanceOf(IllegalArgumentException.class)
+                .rootCause()
+                .hasMessageContaining("chat_request_id");
+    }
+
+    private static Stream<Arguments> malformedChatRequestIds() {
+        Stream.Builder<Arguments> cases = Stream.builder();
+        for (String value : List.of("\"bad\"", "\"\"", "5")) {
+            cases.add(
+                    Arguments.of(
+                            "_tool_request_event",
+                            "\"model\":\"m\",\"tool_calls\":[],\"chat_request_id\":" + value));
+            cases.add(
+                    Arguments.of(
+                            "_tool_response_event",
+                            "\"request_id\":\""
+                                    + UUID.randomUUID()
+                                    + "\",\"responses\":{},\"chat_request_id\":"
+                                    + value));
+        }
+        return cases.build();
+    }
+
+    @Test
+    void fromJsonTreatsAnExplicitNullChatRequestIdAsAbsent() throws Exception {
+        ToolRequestEvent request =
+                (ToolRequestEvent)
+                        Event.fromJson(
+                                "{\"type\":\"_tool_request_event\",\"attributes\":"
+                                        + "{\"model\":\"m\",\"tool_calls\":[],"
+                                        + "\"chat_request_id\":null}}");
+        ToolResponseEvent response =
+                (ToolResponseEvent)
+                        Event.fromJson(
+                                "{\"type\":\"_tool_response_event\",\"attributes\":"
+                                        + "{\"request_id\":\""
+                                        + UUID.randomUUID()
+                                        + "\",\"responses\":{},\"chat_request_id\":null}}");
+        assertThat(request.getChatRequestId()).isNull();
+        assertThat(response.getChatRequestId()).isNull();
+    }
+
     @Test
     void fromJsonRejectsContextRetrievalRequestWithNonNumberMaxResults() {
         assertThatThrownBy(
