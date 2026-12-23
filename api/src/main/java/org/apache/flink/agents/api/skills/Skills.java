@@ -23,6 +23,7 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
 import org.apache.flink.agents.api.annotation.Internal;
 import org.apache.flink.agents.api.annotation.Stable;
 import org.apache.flink.agents.api.resource.ResourceType;
@@ -189,6 +190,7 @@ public class Skills extends SerializableResource {
      * Combine the sources of several {@link Skills} resources into one, in argument order. Use this
      * to declare sources of different kinds, such as a local directory and a URL, as one value.
      */
+    @Experimental(since = ApiVersions.V1_0_0)
     public static Skills combine(Skills... skills) {
         return new Skills(
                 Arrays.stream(skills)

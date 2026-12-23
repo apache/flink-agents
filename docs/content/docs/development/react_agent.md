@@ -398,7 +398,7 @@ ReActAgent myReActAgent =
 
 {{< /tabs >}}
 
-Every skill found in the sources becomes available, and the resolved names are appended after any explicitly named ones. Each factory method builds sources of one kind. To pass sources of different kinds, such as a local directory and a URL, combine them into one `Skills`:
+The model automatically discovers all skills in the sources you pass to the agent's `skills` argument. It appends the discovered names after any explicitly configured names. Use `Skills.combine(...)` to include both a local directory and a URL.
 
 {{< tabs "Combine Skill Sources" >}}
 
@@ -428,7 +428,7 @@ ReActAgent myReActAgent =
 
 {{< /tabs >}}
 
-You can also declare further `@Skills`/`@skills` methods, or register sources on the agent with `addResource(..., ResourceType.SKILLS, ...)`.
+If a skill is available only from a source registered separately with `@Skills`/`@skills` or `addResource`/`add_resource`, list its name in the chat model descriptor's `skills` argument. Registering a source alone does not expose its skills to the model.
 
 **Which declaration wins.** Sources reach the agent from three levels. `@Skills`/`@skills` methods are merged first, then the execution environment's `SKILLS` resources, then the agent's own. A declaration from a later level wins when two of them resolve to the same skill name.
 

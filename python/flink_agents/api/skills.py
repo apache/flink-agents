@@ -339,6 +339,7 @@ class Skills(SerializableResource):
         )
 
     @classmethod
+    @experimental(since=V1_0_0)
     def combine(cls, *skills: Skills) -> Skills:
         """Combine the sources of several Skills resources into one.
 
