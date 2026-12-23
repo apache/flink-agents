@@ -324,6 +324,13 @@
           "x-since": "1.0.0",
           "x-stability": "experimental"
         },
+        "metadata": {
+          "additionalProperties": true,
+          "title": "Metadata",
+          "type": "object",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
+        },
         "name": {
           "anyOf": [
             {
@@ -488,6 +495,13 @@
           "minLength": 1,
           "title": "Media Type",
           "type": "string",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
+        },
+        "metadata": {
+          "additionalProperties": true,
+          "title": "Metadata",
+          "type": "object",
           "x-since": "1.0.0",
           "x-stability": "experimental"
         },
@@ -725,6 +739,13 @@
           "minLength": 1,
           "title": "Media Type",
           "type": "string",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
+        },
+        "metadata": {
+          "additionalProperties": true,
+          "title": "Metadata",
+          "type": "object",
           "x-since": "1.0.0",
           "x-stability": "experimental"
         },
@@ -1113,8 +1134,15 @@
     },
     "TextBlock": {
       "additionalProperties": false,
-      "description": "A plain-text, immutable part of a ChatMessage.",
+      "description": "A plain-text, immutable part of a ChatMessage.\n\nIts optional read-only ``metadata`` holds provider- or application-specific\ndata that belongs to this block, as for the other block types.",
       "properties": {
+        "metadata": {
+          "additionalProperties": true,
+          "title": "Metadata",
+          "type": "object",
+          "x-since": "1.0.0",
+          "x-stability": "stable"
+        },
         "text": {
           "default": "",
           "title": "Text",
@@ -1347,6 +1375,13 @@
           "minLength": 1,
           "title": "Media Type",
           "type": "string",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
+        },
+        "metadata": {
+          "additionalProperties": true,
+          "title": "Metadata",
+          "type": "object",
           "x-since": "1.0.0",
           "x-stability": "experimental"
         },

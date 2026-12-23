@@ -32,8 +32,8 @@ import java.util.Map;
  *
  * <p>Blocks preserve the order of text, media, reasoning, tool calls, and tool results within a
  * message. {@link DataContentBlock} groups the text and media types that may also appear inside a
- * {@link ToolResultBlock}. Block fields are read-only, while metadata and tool inputs use ordinary
- * maps.
+ * {@link ToolResultBlock}. Block fields, metadata included, are read-only, because a block can be
+ * shared by several messages and requests; only a tool call's input is an ordinary map.
  *
  * <p>The serialized form carries a {@code type} discriminator shared with the Python API: {@code
  * text}, {@code image}, {@code audio}, {@code video}, {@code document}, {@code reasoning}, {@code
@@ -63,6 +63,13 @@ public abstract class ContentBlock {
     /** The wire discriminator of this block: {@code text}, {@code image}, {@code audio}, ... */
     @JsonProperty("type")
     public abstract String getType();
+
+    /**
+     * Provider- or application-specific data that belongs to this block, such as a signature that a
+     * provider needs back with the block. The map is read-only and empty if there is none; to
+     * change it, create a new block.
+     */
+    public abstract Map<String, Object> getMetadata();
 
     /**
      * The log-safe projection of this block, as a plain map in the wire's snake_case shape. Each

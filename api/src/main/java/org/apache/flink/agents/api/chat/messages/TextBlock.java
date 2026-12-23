@@ -19,27 +19,44 @@
 package org.apache.flink.agents.api.chat.messages;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.apache.flink.agents.api.annotation.ApiVersions;
 import org.apache.flink.agents.api.annotation.Internal;
 import org.apache.flink.agents.api.annotation.Stable;
 
+import javax.annotation.Nullable;
+
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 
-/** A plain-text, immutable part of a {@link ChatMessage}. */
+/**
+ * A plain-text, immutable part of a {@link ChatMessage}. Its optional read-only metadata holds
+ * provider- or application-specific data that belongs to this block, as for the other block types.
+ */
 @Stable(since = ApiVersions.V1_0_0)
 public final class TextBlock extends DataContentBlock {
 
     private final String text;
 
+    // A mutable copy, so that Flink 1.20's Kryo can rebuild it from state; getMetadata() returns an
+    // unmodifiable view.
+    private final Map<String, Object> metadata;
+
     public TextBlock(String text) {
+        this(text, null);
+    }
+
+    /** Creates a text block with provider- or application-specific metadata. */
+    public TextBlock(String text, @Nullable Map<String, Object> metadata) {
         if (text == null) {
             throw new IllegalArgumentException("A text block requires non-null text.");
         }
         this.text = text;
+        this.metadata = metadata == null ? new LinkedHashMap<>() : new LinkedHashMap<>(metadata);
     }
 
     /**
@@ -49,15 +66,17 @@ public final class TextBlock extends DataContentBlock {
      * Jackson passes {@code null} for both.
      */
     @JsonCreator
-    static TextBlock fromJson(@JsonProperty("text") JsonNode text) {
+    static TextBlock fromJson(
+            @JsonProperty("text") JsonNode text,
+            @JsonProperty("metadata") @Nullable Map<String, Object> metadata) {
         if (text == null) {
-            return new TextBlock("");
+            return new TextBlock("", metadata);
         }
         if (!text.isTextual()) {
             throw new IllegalArgumentException(
                     "A text block's text must be a string, got " + text.getNodeType() + ".");
         }
-        return new TextBlock(text.textValue());
+        return new TextBlock(text.textValue(), metadata);
     }
 
     public static TextBlock of(String text) {
@@ -74,11 +93,20 @@ public final class TextBlock extends DataContentBlock {
     }
 
     @Override
+    @JsonInclude(JsonInclude.Include.NON_EMPTY)
+    public Map<String, Object> getMetadata() {
+        return Collections.unmodifiableMap(metadata);
+    }
+
+    @Override
     @Internal
     public Map<String, Object> sanitize() {
         Map<String, Object> safe = new LinkedHashMap<>();
         safe.put("type", getType());
         safe.put("text", text);
+        if (!metadata.isEmpty()) {
+            safe.put("metadata", getMetadata());
+        }
         return safe;
     }
 
@@ -86,12 +114,13 @@ public final class TextBlock extends DataContentBlock {
     public boolean equals(Object o) {
         if (this == o) return true;
         if (!(o instanceof TextBlock)) return false;
-        return Objects.equals(text, ((TextBlock) o).text);
+        TextBlock that = (TextBlock) o;
+        return Objects.equals(text, that.text) && metadata.equals(that.metadata);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(text);
+        return Objects.hash(text, metadata);
     }
 
     @Override

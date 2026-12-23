@@ -25,7 +25,9 @@ import org.apache.flink.agents.api.annotation.ApiVersions;
 import org.apache.flink.agents.api.annotation.Internal;
 import org.apache.flink.agents.api.annotation.Stable;
 
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 
@@ -41,6 +43,8 @@ public final class ToolCallBlock extends ContentBlock {
     private final String callId;
     private final String name;
     private final Map<String, Object> input;
+    // A mutable copy, so that Flink 1.20's Kryo can rebuild it from state; getMetadata() returns an
+    // unmodifiable view.
     private final Map<String, Object> metadata;
 
     @JsonCreator
@@ -62,7 +66,7 @@ public final class ToolCallBlock extends ContentBlock {
         this.callId = callId;
         this.name = name;
         this.input = input == null ? new HashMap<>() : input;
-        this.metadata = metadata == null ? new HashMap<>() : metadata;
+        this.metadata = metadata == null ? new LinkedHashMap<>() : new LinkedHashMap<>(metadata);
     }
 
     public ToolCallBlock(String callId, String name, Map<String, Object> input) {
@@ -82,8 +86,9 @@ public final class ToolCallBlock extends ContentBlock {
         return input;
     }
 
+    @Override
     public Map<String, Object> getMetadata() {
-        return metadata;
+        return Collections.unmodifiableMap(metadata);
     }
 
     @Override
@@ -99,7 +104,7 @@ public final class ToolCallBlock extends ContentBlock {
                 CALL_ID_FIELD, callId,
                 NAME_FIELD, name,
                 INPUT_FIELD, input,
-                METADATA_FIELD, metadata);
+                METADATA_FIELD, getMetadata());
     }
 
     @Override

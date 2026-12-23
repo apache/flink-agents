@@ -28,7 +28,7 @@ import org.apache.flink.agents.api.annotation.Stable;
 
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -51,6 +51,8 @@ public final class ToolResultBlock extends ContentBlock {
     private final String callId;
     private final List<DataContentBlock> blocks;
     private final boolean error;
+    // A mutable copy, so that Flink 1.20's Kryo can rebuild it from state; getMetadata() returns an
+    // unmodifiable view.
     private final Map<String, Object> metadata;
 
     @JsonCreator
@@ -68,7 +70,7 @@ public final class ToolResultBlock extends ContentBlock {
         // Kryo restores collections by adding elements to the backing list.
         this.blocks = new ArrayList<>(List.copyOf(Objects.requireNonNull(blocks, BLOCKS_FIELD)));
         this.error = error;
-        this.metadata = metadata == null ? new HashMap<>() : metadata;
+        this.metadata = metadata == null ? new LinkedHashMap<>() : new LinkedHashMap<>(metadata);
     }
 
     public ToolResultBlock(String callId, List<? extends DataContentBlock> blocks, boolean error) {
@@ -89,8 +91,9 @@ public final class ToolResultBlock extends ContentBlock {
         return error;
     }
 
+    @Override
     public Map<String, Object> getMetadata() {
-        return metadata;
+        return Collections.unmodifiableMap(metadata);
     }
 
     @JsonIgnore
@@ -119,7 +122,7 @@ public final class ToolResultBlock extends ContentBlock {
                 BLOCKS_FIELD,
                 blocks.stream().map(ContentBlock::sanitize).collect(Collectors.toList()),
                 METADATA_FIELD,
-                metadata);
+                getMetadata());
     }
 
     @Override

@@ -65,10 +65,16 @@ def test_tool_roundtrip_does_not_replay_reasoning_or_execution_data():
     assert response.usage.completion_tokens is None
     assert isinstance(response.message.blocks[0], ReasoningBlock)
     assert response.text == "calling"
-    response.message.blocks[0].metadata["custom"] = "retained in history"
+    reasoning = response.message.blocks[0]
+    history = ChatMessage.assistant(
+        [
+            ReasoningBlock(text=reasoning.text, metadata={"custom": "in history"}),
+            *response.message.blocks[1:],
+        ]
+    )
     result = ToolResponse.text('{"answer": 2}').to_result_block(call.call_id)
     conn.chat(
-        [response.message, ChatMessage.tool(result)],
+        [history, ChatMessage.tool(result)],
         model="local",
     )
     wire = conn.client.chat.call_args.kwargs["messages"]

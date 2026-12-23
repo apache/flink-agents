@@ -26,6 +26,8 @@ import org.apache.flink.agents.api.annotation.Experimental;
 
 import javax.annotation.Nullable;
 
+import java.util.Map;
+
 /** The image content of a {@link ChatMessage} — see {@link MediaBlock} for the media shape. */
 @Experimental(since = ApiVersions.V1_0_0)
 public final class ImageBlock extends MediaBlock {
@@ -47,8 +49,19 @@ public final class ImageBlock extends MediaBlock {
             @JsonProperty("sha256")
                     @JsonDeserialize(using = MediaFieldDeserializers.StringValue.class)
                     @Nullable
-                    String sha256) {
-        super(mediaType, source, name, sizeBytes, sha256);
+                    String sha256,
+            @JsonProperty("metadata") @Nullable Map<String, Object> metadata) {
+        super(mediaType, source, name, sizeBytes, sha256, metadata);
+    }
+
+    /** Creates a block without provider-specific metadata. */
+    public ImageBlock(
+            String mediaType,
+            MediaSource source,
+            @Nullable String name,
+            @Nullable Long sizeBytes,
+            @Nullable String sha256) {
+        this(mediaType, source, name, sizeBytes, sha256, null);
     }
 
     /**

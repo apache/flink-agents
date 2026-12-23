@@ -25,7 +25,7 @@ import org.apache.flink.agents.api.annotation.ApiVersions;
 import org.apache.flink.agents.api.annotation.Experimental;
 import org.apache.flink.agents.api.annotation.Internal;
 
-import java.util.HashMap;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
@@ -38,6 +38,8 @@ public final class ReasoningBlock extends ContentBlock {
     private static final String METADATA_FIELD = "metadata";
 
     private final String text;
+    // A mutable copy, so that Flink 1.20's Kryo can rebuild it from state; getMetadata() returns an
+    // unmodifiable view.
     private final Map<String, Object> metadata;
 
     @JsonCreator
@@ -47,7 +49,7 @@ public final class ReasoningBlock extends ContentBlock {
                     String text,
             @JsonProperty(METADATA_FIELD) Map<String, Object> metadata) {
         this.text = text;
-        this.metadata = metadata == null ? new HashMap<>() : metadata;
+        this.metadata = metadata == null ? new LinkedHashMap<>() : new LinkedHashMap<>(metadata);
     }
 
     public ReasoningBlock(String text) {
@@ -58,8 +60,9 @@ public final class ReasoningBlock extends ContentBlock {
         return text;
     }
 
+    @Override
     public Map<String, Object> getMetadata() {
-        return metadata;
+        return Collections.unmodifiableMap(metadata);
     }
 
     @Override
@@ -73,7 +76,7 @@ public final class ReasoningBlock extends ContentBlock {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put(TYPE_FIELD, getType());
         result.put(TEXT_FIELD, text);
-        result.put(METADATA_FIELD, metadata);
+        result.put(METADATA_FIELD, getMetadata());
         return result;
     }
 

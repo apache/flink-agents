@@ -16,6 +16,9 @@
 # limitations under the License.
 #################################################################################
 import base64
+import copy
+import json
+import pickle
 
 import pytest
 from pydantic import ValidationError
@@ -266,6 +269,14 @@ _INVALID_WIRE_PAYLOADS = [
         "source": {"type": "base64", "data": "aGk="},
         "caption": "x",
     },
+    # Metadata that is not an object.
+    {
+        "type": "image",
+        "media_type": "image/png",
+        "source": {"type": "base64", "data": "aGk="},
+        "metadata": "x",
+    },
+    {"type": "text", "text": "hi", "metadata": "x"},
     # Unknown field on a text block.
     {"type": "text", "text": "hi", "caption": "x"},
     # Explicit null text.
@@ -393,16 +404,99 @@ def test_from_bytes_validation_and_metadata(block_type, media_type) -> None:
     )
 
 
-def test_nested_metadata_and_input_use_ordinary_containers() -> None:
+@pytest.mark.parametrize(("block_type", "media_type"), _MEDIA_TYPES)
+def test_media_block_metadata_round_trips(block_type, media_type) -> None:
+    metadata = {"thought_signature": "c2ln"}
+    block = block_type.from_base64(media_type, "aGk=", metadata=metadata)
+
+    message = ChatMessage.assistant([block])
+    restored = ChatMessage.model_validate_json(message.model_dump_json())
+    assert restored == message
+    assert restored.blocks[0].metadata == metadata
+
+    plain = block_type.from_base64(media_type, "aGk=")
+    assert plain.metadata == {}
+    assert plain != block
+    assert "c2ln" not in repr(block) + str(block)
+
+
+def test_tool_input_is_ordinary_but_block_metadata_is_read_only() -> None:
     data = {"nested": [{"x": 1}]}
     call = ToolCallBlock(call_id="call", name="tool", input=data, metadata=data)
     data["nested"][0]["x"] = 2
     assert call.input["nested"][0]["x"] == 2
     call.input["nested"][0]["x"] = 3
     assert data["nested"][0]["x"] == 3
-    call.metadata["new"] = 1
-    assert call.metadata["new"] == 1
+    # The block keeps its own copy of the metadata; nested values are shared.
+    data["top"] = 1
+    assert "top" not in call.metadata
+    with pytest.raises(TypeError, match="read-only"):
+        call.metadata["new"] = 1
     assert ToolCallBlock.model_validate_json(call.model_dump_json()) == call
+
+
+def _blocks_with_metadata(metadata: dict) -> list:
+    return [
+        TextBlock(text="hi", metadata=metadata),
+        *(t.from_base64(m, "aGk=", metadata=metadata) for t, m in _MEDIA_TYPES),
+        ReasoningBlock(text="why", metadata=metadata),
+        ToolCallBlock(call_id="call", name="tool", metadata=metadata),
+        ToolResultBlock(call_id="call", metadata=metadata),
+    ]
+
+
+@pytest.mark.parametrize(
+    "block", _blocks_with_metadata({"sig": "c2ln"}), ids=lambda b: b.type
+)
+def test_block_metadata_is_read_only(block) -> None:
+    for change in (
+        lambda m: m.__setitem__("k", 1),
+        lambda m: m.__delitem__("sig"),
+        lambda m: m.update(k=1),
+        lambda m: m.__ior__({"k": 1}),
+        lambda m: m.setdefault("k", 1),
+        lambda m: m.pop("sig"),
+        lambda m: m.popitem(),
+        lambda m: m.clear(),
+    ):
+        with pytest.raises(TypeError, match="read-only"):
+            change(block.metadata)
+    assert block.metadata == {"sig": "c2ln"}
+
+
+@pytest.mark.parametrize(
+    "block", _blocks_with_metadata({"sig": "c2ln"}), ids=lambda b: b.type
+)
+def test_block_metadata_survives_copies_and_serialization(block) -> None:
+    # Routing and escalation deep-copy whole messages.
+    for copied in (
+        copy.deepcopy(block),
+        pickle.loads(pickle.dumps(block)),
+        type(block).model_validate_json(block.model_dump_json()),
+        type(block).model_validate(block.model_dump()),
+    ):
+        assert copied == block
+        with pytest.raises(TypeError, match="read-only"):
+            copied.metadata["k"] = 1
+    # Dumps hand out ordinary dicts.
+    dumped = block.model_dump()["metadata"]
+    dumped["k"] = 1
+    assert "k" not in block.metadata
+
+
+def test_text_and_media_blocks_omit_empty_metadata() -> None:
+    blocks = [TextBlock(text="hi"), ImageBlock.from_base64("image/png", "aGk=")]
+    result = ToolResultBlock(call_id="call", blocks=blocks)
+    for dumped in (
+        [b.model_dump(mode="json") for b in blocks],
+        result.model_dump(mode="json")["blocks"],
+        json.loads(result.model_dump_json())["blocks"],
+    ):
+        assert all("metadata" not in b for b in dumped)
+    assert "metadata" in TextBlock(text="hi", metadata={"k": 1}).model_dump()
+    # Blocks that always had metadata keep writing it.
+    assert result.model_dump()["metadata"] == {}
+    assert hash(TextBlock(text="hi")) == hash(TextBlock(text="hi"))
 
 
 @pytest.mark.parametrize("value", [object(), float("nan"), {1: "bad"}])
