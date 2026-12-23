@@ -81,6 +81,8 @@ public class YamlJavaMCPServerDiscoveryTest {
         Resource tool = cache.getResource("yaml_fake_tool", TOOL);
         assertThat(tool).isInstanceOf(FakeYamlMCPServer.DiscoveredTool.class);
         assertThat(((FakeYamlMCPServer.DiscoveredTool) tool).getMcpServerName()).isEqualTo("fake");
+        // A custom tool with a same-named getter does not implement the provider interface.
+        assertThat(cache.mcpServerForTool("yaml_fake_tool")).isNull();
         assertThat(cache.getResource("yaml_fake_prompt", PROMPT))
                 .isInstanceOf(FakeYamlMCPServer.DiscoveredPrompt.class);
 

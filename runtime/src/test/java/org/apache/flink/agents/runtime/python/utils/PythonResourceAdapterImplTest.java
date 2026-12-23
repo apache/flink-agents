@@ -17,6 +17,8 @@
  */
 package org.apache.flink.agents.runtime.python.utils;
 
+import org.apache.flink.agents.api.hooks.ToolCallRequest;
+import org.apache.flink.agents.api.hooks.ToolHookContext;
 import org.apache.flink.agents.api.metrics.FlinkAgentsMetricGroup;
 import org.apache.flink.agents.api.prompt.Prompt;
 import org.apache.flink.agents.api.resource.Resource;
@@ -24,11 +26,14 @@ import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.skills.SkillSourceSpec;
 import org.apache.flink.agents.api.tools.Tool;
+import org.apache.flink.agents.api.tools.ToolParameters;
+import org.apache.flink.agents.api.tools.ToolResponse;
 import org.apache.flink.agents.api.vectorstores.VectorStoreQueryResult;
 import org.apache.flink.agents.plan.resource.python.PythonChatModelSetup;
 import org.apache.flink.agents.plan.resource.python.PythonResourceWrapper;
 import org.apache.flink.agents.plan.resource.python.PythonTool;
 import org.apache.flink.agents.plan.tools.AsyncTool;
+import org.apache.flink.agents.plan.tools.HookedTool;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -38,11 +43,13 @@ import org.mockito.MockitoAnnotations;
 import pemja.core.PythonInterpreter;
 import pemja.core.object.PyObject;
 
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.*;
 
 public class PythonResourceAdapterImplTest {
@@ -74,6 +81,36 @@ public class PythonResourceAdapterImplTest {
         if (mocks != null) {
             interpreterManager.close();
             mocks.close();
+        }
+    }
+
+    @Test
+    void pythonPostHookRequiresAResponse() {
+        ToolResponse original = ToolResponse.text("original");
+        ToolHookContext ctx =
+                new HookedTool.Context(
+                        ToolCallRequest.of("search", new ToolParameters()), original);
+        for (Map<String, Object> response :
+                List.<Map<String, Object>>of(
+                        Map.of(),
+                        Collections.singletonMap("result", null),
+                        Map.of("result", "raw"),
+                        Map.of("result", Map.of("value", "raw")))) {
+            when(mockInterpreter.invoke(
+                            eq(
+                                    PythonResourceAdapterImpl.PYTHON_MODULE_PREFIX
+                                            + "invoke_python_tool_hook"),
+                            eq("module"),
+                            eq("audit"),
+                            anyMap()))
+                    .thenReturn(response);
+            assertThatThrownBy(
+                            () ->
+                                    pythonResourceAdapter.invokePythonToolHook(
+                                            "module", "audit", ctx))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("ToolResponse");
+            assertThat(ctx.getResult()).isSameAs(original);
         }
     }
 

@@ -496,6 +496,7 @@ public class MyAgent extends Agent {
 | `timeout`      | float | `30.0`                        | Timeout in seconds for each request attempt, from 0 to 2147483.647; `0` disables timeouts |
 | `max_retries`  | int   | `3`                           | Retries after a failed request attempt, an integer from 0 to 2147483647 |
 | `default_headers` | dict  | None                          | Extra HTTP headers for every request, such as `OpenAI-Organization` and `OpenAI-Project` (use these exact names), or headers an OpenAI-compatible gateway needs. Names and values must be strings; HTTP rules for header names and values are left to the SDK. Our validation errors never show header values. When it does not set `OpenAI-Organization` or `OpenAI-Project`, the OpenAI Python SDK may send them from `OPENAI_ORG_ID` and `OPENAI_PROJECT_ID` |
+| `default_query` | `dict[str, str]` | None | URL query parameters sent with every request. `extra_query` overrides matching keys. |
 
 {{< /tab >}}
 
@@ -508,6 +509,7 @@ public class MyAgent extends Agent {
 | `timeout`      | Duration / String / Number | `Duration.ofSeconds(30)`      | Timeout for each request attempt in [duration format]({{< ref "docs/operations/configuration#duration-values" >}}), applied to connecting, reading, writing, and the whole request; from 0 to `Integer.MAX_VALUE` milliseconds, rounded up to whole milliseconds; `0` disables timeouts. Integers and unitless integer strings are interpreted as milliseconds |
 | `max_retries`  | Integer                    | `3`                           | Retries after a failed request attempt, an integer from 0 to 2147483647 |
 | `default_headers` | Map<String, String>       | None                          | Extra HTTP headers for every request, such as `OpenAI-Organization` and `OpenAI-Project`, or headers an OpenAI-compatible gateway needs. Names and values must be strings; HTTP rules for header names and values are left to the SDK. Our validation errors never show header values. When omitted, no extra headers are sent |
+| `default_query` | `Map<String, String>` | None | URL query parameters sent with every request. `extra_query` overrides matching keys. |
 
 {{< /tab >}}
 
@@ -524,10 +526,13 @@ public class MyAgent extends Agent {
 | Parameter           | Type | Default   | Description |
 |---------------------|------|-----------|-------------|
 | `connection`        | str  | Required  | Registered connection Resource name; must not be blank |
-| `model`             | str  | Required  | OpenAI embedding model name, such as `"text-embedding-3-small"`; must not be blank. May instead be given as an `additional_kwargs` entry |
+| `model`             | str  | Required  | Nonblank OpenAI embedding model name, such as `"text-embedding-3-small"` |
 | `encoding_format`   | str  | `"float"` | `"float"` or `"base64"`; base64 responses are decoded to floats |
 | `dimensions`        | int  | None      | Number of dimensions of the output embeddings, an integer from 1 to 2147483647 (text-embedding-3 and later models only); omitted uses the model default |
-| `additional_kwargs` | dict | `{}`      | Setup-only mapping with string keys. Entries override named parameters or supply extra request body fields such as `user`. The mapping itself cannot be `None` |
+| `extra_headers` | `dict[str, str]` | None | HTTP headers added to `default_headers`. Request values win for matching names. |
+| `extra_query` | `dict[str, str]` | None | Additional URL query parameters. |
+| `timeout` | float | Connection timeout | Override the timeout in seconds. Set to `0` to disable timeouts. |
+| `additional_kwargs` | dict | `{}`      | Additional request body fields, such as `user` |
 
 {{< /tab >}}
 
@@ -536,10 +541,13 @@ public class MyAgent extends Agent {
 | Parameter           | Type    | Default   | Description |
 |---------------------|---------|-----------|-------------|
 | `connection`        | String  | Required  | Registered connection Resource name; must not be blank |
-| `model`             | String  | Required  | OpenAI embedding model name, such as `"text-embedding-3-small"`; must not be blank. May instead be given as an `additional_kwargs` entry |
+| `model`             | String  | Required  | Nonblank OpenAI embedding model name, such as `"text-embedding-3-small"` |
 | `encoding_format`   | String  | `"float"` | `"float"` or `"base64"`; base64 responses are decoded to floats |
 | `dimensions`        | Integer | None      | Number of dimensions of the output embeddings, an integer from 1 to 2147483647 (text-embedding-3 and later models only); omitted uses the model default |
-| `additional_kwargs` | Map     | `{}`      | Setup-only map with string keys. Entries override named parameters or supply extra request body fields such as `user`. The map itself cannot be null, and extra values must be convertible to JSON |
+| `extra_headers` | `Map<String, String>` | None | HTTP headers added to `default_headers`. Request values win for matching names. |
+| `extra_query` | `Map<String, String>` | None | Additional URL query parameters. |
+| `timeout` | Duration / String / Number | Connection timeout | Override the timeout using the connection's duration format. Set to `0` to disable timeouts. |
+| `additional_kwargs` | Map     | `{}`      | Additional request body fields, such as `user` |
 
 {{< /tab >}}
 
@@ -547,9 +555,13 @@ public class MyAgent extends Agent {
 
 #### Extra body fields and per-call overrides
 
-At setup creation, including in YAML, put extra fields such as `user` in `additional_kwargs`. Unknown top-level setup keys are rejected. Entries named `model`, `encoding_format`, or `dimensions` take precedence over the corresponding top-level values **before** conversion and validation. The setup's `model_kwargs` (Python) or `getParameters()` (Java) returns a fresh, flat map: read `user` directly, not through `additional_kwargs`.
+At setup creation, including in YAML, put extra request body fields in
+`additional_kwargs`. Use a non-null map with string keys and JSON-compatible
+values. Unknown top-level setup keys are rejected. The setup's `model_kwargs`
+(Python) or `getParameters()` (Java) returns a fresh, flat map that includes
+these fields directly.
 
-When calling the setup's `embed`, pass overrides **directly** instead of wrapping them in `additional_kwargs`. The setup rejects the wrapper even if empty or null. Each override replaces just that field for one request, including the entire value of a map-valued field. For the setup above:
+When calling the setup's `embed`, pass overrides **directly** instead of wrapping them in `additional_kwargs`. The setup rejects the wrapper even if empty or null. Each override replaces just that field for one request, including the entire `extra_headers` or `extra_query` map. Pass `None` or `null` for `extra_headers`, `extra_query` or `timeout` to use the connection default for that option. For the setup above:
 
 {{< tabs "OpenAI embedding overrides" >}}
 {{< tab "Python" >}}

@@ -18,6 +18,8 @@
 
 package org.apache.flink.agents.api.skills;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
 import org.apache.flink.agents.api.configuration.ConfigOption;
 
 /**
@@ -25,6 +27,7 @@ import org.apache.flink.agents.api.configuration.ConfigOption;
  * skill sources; the extraction limits apply to every skill archive that is extracted, including
  * local {@code .zip} sources.
  */
+@Experimental(since = ApiVersions.V1_0_0)
 public class SkillOptions {
 
     /**

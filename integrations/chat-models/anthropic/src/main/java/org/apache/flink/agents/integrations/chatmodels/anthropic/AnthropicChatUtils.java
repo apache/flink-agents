@@ -334,7 +334,7 @@ final class AnthropicChatUtils {
                     blocks.stream()
                             .map(block -> ((TextBlock) block).getText())
                             .collect(Collectors.joining());
-            blocks = List.of(new TextBlock(extractJsonFromMarkdown(text)));
+            blocks = List.of(new TextBlock(text));
         }
         return new ChatResult(
                 ChatMessage.assistant(blocks),
@@ -348,43 +348,6 @@ final class AnthropicChatUtils {
     /** Maps Anthropic's token-limit reason to the shared chat action's canonical value. */
     private static String toFinishReason(StopReason reason) {
         return StopReason.MAX_TOKENS.equals(reason) ? "length" : reason.asString();
-    }
-
-    /**
-     * Extracts JSON content from a string that may contain markdown code blocks.
-     *
-     * @param content The response content that may contain markdown-wrapped JSON
-     * @return The extracted JSON string, or the original content if no code block is found
-     */
-    private static String extractJsonFromMarkdown(String content) {
-        if (content == null) {
-            return null;
-        }
-
-        String trimmed = content.trim();
-
-        // Try to find JSON in markdown code block (```json ... ``` or ``` ... ```)
-        int jsonBlockStart = trimmed.indexOf("```json");
-        int genericBlockStart = trimmed.indexOf("```");
-
-        int contentStart;
-
-        if (jsonBlockStart != -1) {
-            contentStart = jsonBlockStart + 7; // length of "```json"
-        } else if (genericBlockStart != -1) {
-            contentStart = genericBlockStart + 3; // length of "```"
-        } else {
-            return content;
-        }
-
-        // Find the closing ```
-        int blockEnd = trimmed.indexOf("```", contentStart);
-        if (blockEnd == -1) {
-            return content;
-        }
-
-        // Extract content between the markers
-        return trimmed.substring(contentStart, blockEnd).trim();
     }
 
     private static Map<String, Object> jsonValueToMap(JsonValue jsonValue) {

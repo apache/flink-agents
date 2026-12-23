@@ -67,6 +67,11 @@ class BashToolTest {
     }
 
     @Test
+    void nameMatchesPython() {
+        assertEquals("bash", BashTool.TOOL_NAME);
+    }
+
+    @Test
     void cwdAllowsExplicitScriptPaths(@TempDir Path tempDir) throws IOException {
         Path script = tempDir.resolve("scripts/run_task-2.sh");
         Files.createDirectories(script.getParent());

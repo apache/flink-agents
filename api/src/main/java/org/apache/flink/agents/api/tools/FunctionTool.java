@@ -18,6 +18,9 @@
 
 package org.apache.flink.agents.api.tools;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
+import org.apache.flink.agents.api.annotation.Stable;
 import org.apache.flink.agents.api.function.Function;
 import org.apache.flink.agents.api.function.JavaFunction;
 import org.apache.flink.agents.api.resource.ResourceType;
@@ -33,6 +36,7 @@ import java.util.Objects;
  * time; compiled to the plan-layer executable {@code plan.tools.FunctionTool} when the agent
  * becomes an {@code AgentPlan}.
  */
+@Stable(since = ApiVersions.V1_0_0)
 public class FunctionTool extends SerializableResource {
 
     private final Function func;
@@ -42,6 +46,7 @@ public class FunctionTool extends SerializableResource {
         this(func, Map.of());
     }
 
+    @Experimental(since = ApiVersions.V1_0_0)
     public FunctionTool(Function func, Map<String, ToolParameterInjection> injectedArgs) {
         this.func = Objects.requireNonNull(func, "func");
         this.injectedArgs = normalizeInjectedArgs(injectedArgs);
@@ -56,6 +61,7 @@ public class FunctionTool extends SerializableResource {
         return func;
     }
 
+    @Experimental(since = ApiVersions.V1_0_0)
     public Map<String, ToolParameterInjection> getInjectedArgs() {
         return injectedArgs;
     }

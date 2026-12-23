@@ -27,6 +27,9 @@ Use one of the factory methods to construct a :class:`Skills` resource:
 * :meth:`Skills.from_package` for resources inside installed packages
 * :meth:`Skills.from_classpath` for resources in the Flink user-code classpath
 
+:meth:`Skills.combine` joins sources built by different factory methods into
+one resource.
+
 Example::
 
     @skills
@@ -58,14 +61,16 @@ from __future__ import annotations
 
 import re
 from ipaddress import AddressValueError, IPv6Address
-from typing import Dict, List, Tuple
+from typing import Annotated, Dict, List, Tuple
 from urllib.parse import urlparse, urlsplit, urlunsplit
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from typing_extensions import override
 
+from flink_agents.api.api_versions import V1_0_0
 from flink_agents.api.configuration import ConfigOption
 from flink_agents.api.resource import ResourceType, SerializableResource
+from flink_agents.api.stability import Internal, experimental, internal, stable
 
 _INVALID_URI_CHARACTER = re.compile(r'[\x00-\x20\x7f<>"{}|\\^`]')
 _INVALID_PERCENT_ESCAPE = re.compile(r"%(?![0-9a-fA-F]{2})")
@@ -73,6 +78,7 @@ _UNSAFE_LOG_CHARACTER = re.compile(r"[\x00-\x1f\x7f]")
 _HOST_LABEL = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?")
 
 
+@internal
 def redact_skill_url(url: str) -> str:
     """Return a skill URL without user info, query parameters, or a fragment.
 
@@ -92,6 +98,7 @@ def redact_skill_url(url: str) -> str:
         return "<redacted>"
 
 
+@internal
 def validate_skill_url(url: str, *, allow_insecure_http: bool) -> str:
     """Validate a skill URL using the contract shared with the Java API.
 
@@ -179,6 +186,7 @@ def _is_valid_hostname(hostname: str) -> bool:
     )
 
 
+@internal
 class SkillSourceSpec(BaseModel):
     """One entry in :attr:`Skills.sources`.
 
@@ -202,6 +210,7 @@ class SkillSourceSpec(BaseModel):
         return hash((self.scheme, tuple(sorted(self.params.items()))))
 
 
+@stable(since=V1_0_0)
 class Skills(SerializableResource):
     """A resource describing where to load agent skills from.
 
@@ -210,7 +219,7 @@ class Skills(SerializableResource):
     public API.
     """
 
-    sources: List[SkillSourceSpec] = Field(default_factory=list)
+    sources: Annotated[List[SkillSourceSpec], Internal()] = Field(default_factory=list)
 
     @classmethod
     def from_local_dir(cls, *paths: str) -> Skills:
@@ -330,17 +339,27 @@ class Skills(SerializableResource):
         )
 
     @classmethod
+    @experimental(since=V1_0_0)
+    def combine(cls, *skills: Skills) -> Skills:
+        """Combine the sources of several Skills resources into one.
+
+        Sources keep their argument order. Use this to declare sources of
+        different kinds, such as a local directory and a URL, as one value.
+        """
+        return cls(sources=[source for s in skills for source in s.sources])
+
+    @classmethod
     @override
     def resource_type(cls) -> ResourceType:
         """Return resource type of class."""
         return ResourceType.SKILLS
 
 
-# name of built-in tools needed by using skills
-LOAD_SKILL_TOOL = "load_skill"
-BASH_TOOL = "bash"
+# name of the built-in skill loader tool
+LOAD_SKILL_TOOL: Annotated[str, Internal()] = "load_skill"
 
 
+@experimental(since=V1_0_0)
 class SkillOptions:
     """Agent config options that bound skill source materialization.
 

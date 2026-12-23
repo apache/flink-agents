@@ -60,6 +60,22 @@ class SkillsResourceTest {
     }
 
     @Test
+    void combineKeepsSourcesInArgumentOrder() {
+        Skills skills =
+                Skills.combine(
+                        Skills.fromLocalDir("/tmp/a"),
+                        Skills.fromUrl("https://example.com/skills.zip"),
+                        Skills.fromClasspath("skills"));
+        assertEquals(
+                List.of(
+                        new SkillSourceSpec("local", Map.of("path", "/tmp/a")),
+                        new SkillSourceSpec("url", Map.of("url", "https://example.com/skills.zip")),
+                        new SkillSourceSpec("classpath", Map.of("resource", "skills"))),
+                skills.getSources());
+        assertEquals(List.of(), Skills.combine().getSources());
+    }
+
+    @Test
     void fromLocalDirEmitsLocalScheme() {
         Skills skills = Skills.fromLocalDir("/tmp/a", "/tmp/b");
         assertEquals(
@@ -333,6 +349,5 @@ class SkillsResourceTest {
     void reservedNamesMatchPython() {
         assertEquals("_skills_config", Skills.SKILLS_CONFIG);
         assertEquals("load_skill", Skills.LOAD_SKILL_TOOL);
-        assertEquals("bash", Skills.BASH_TOOL);
     }
 }

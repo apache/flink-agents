@@ -21,7 +21,11 @@ from enum import Enum
 
 from pydantic import BaseModel
 
+from flink_agents.api.api_versions import V1_0_0
+from flink_agents.api.stability import experimental, internal
 
+
+@experimental(since=V1_0_0)
 class ToolParameterSource(str, Enum):
     """Source for a framework-injected tool parameter."""
 
@@ -40,6 +44,7 @@ class ToolParameterSource(str, Enum):
         return None
 
 
+@experimental(since=V1_0_0)
 class InjectedArg(BaseModel):
     """Declarative source binding for a framework-injected tool parameter."""
 
@@ -61,6 +66,7 @@ class InjectedArg(BaseModel):
         """Create an injected argument read from short-term memory."""
         return InjectedArg(source=ToolParameterSource.SHORT_TERM_MEMORY, key=path)
 
+    @internal
     def with_default_key(self, key: str) -> "InjectedArg":
         """Use the tool parameter name when no explicit key is configured."""
         if self.key:
@@ -68,6 +74,7 @@ class InjectedArg(BaseModel):
         return InjectedArg(source=self.source, key=key)
 
 
+@internal
 def normalize_injected_args(
     injected_args: dict[str, InjectedArg | dict] | None,
 ) -> dict[str, InjectedArg]:
@@ -91,6 +98,7 @@ def normalize_injected_args(
     return result
 
 
+@internal
 def merge_injected_args(
     annotated_args: dict[str, InjectedArg] | None,
     declared_args: dict[str, InjectedArg] | None,
@@ -111,6 +119,7 @@ def merge_injected_args(
     return merged
 
 
+@internal
 def validate_injected_arg_names(
     func: Callable, injected_args: dict[str, InjectedArg]
 ) -> None:

@@ -22,6 +22,7 @@ import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceType;
+import org.apache.flink.agents.api.tools.MCPServerNameProvider;
 import org.apache.flink.agents.plan.resourceprovider.JavaResourceProvider;
 import org.apache.flink.agents.plan.resourceprovider.JavaSerializableResourceProvider;
 import org.apache.flink.agents.plan.resourceprovider.ResourceProvider;
@@ -41,7 +42,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /** Tests for {@link JavaMCPResourceDiscovery}. */
 public class JavaMCPResourceDiscoveryTest {
 
-    static class FakeMCPTool extends Resource {
+    static class FakeMCPTool extends Resource implements MCPServerNameProvider {
         private final String name;
         private final String mcpServerName;
 
@@ -58,6 +59,7 @@ public class JavaMCPResourceDiscoveryTest {
             return name;
         }
 
+        @Override
         public String getMcpServerName() {
             return mcpServerName;
         }

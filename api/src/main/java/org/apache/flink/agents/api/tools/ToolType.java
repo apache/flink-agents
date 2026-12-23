@@ -18,7 +18,11 @@
 
 package org.apache.flink.agents.api.tools;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Stable;
+
 /** Enumeration of tool types supported by Flink-Agents. */
+@Stable(since = ApiVersions.V1_0_0)
 public enum ToolType {
     /** Tool provided by the model provider (e.g., "web_search_preview" of OpenAI models). */
     MODEL_BUILT_IN("model_built_in"),

@@ -320,6 +320,7 @@ public final class ResourceName {
                 "org.apache.flink.agents.integrations.vectorstores.opensearch.OpenSearchVectorStore";
 
         // Amazon S3 Vectors
+        @Experimental(since = ApiVersions.V1_0_0)
         public static final String S3_VECTORS_VECTOR_STORE =
                 "org.apache.flink.agents.integrations.vectorstores.s3vectors.S3VectorsVectorStore";
 

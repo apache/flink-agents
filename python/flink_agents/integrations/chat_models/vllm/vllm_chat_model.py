@@ -90,8 +90,7 @@ class VLLMChatModelConnection(OpenAIChatModelConnection):
     developer's environment, and the Java connection has no environment
     fallback either.
 
-    All other attributes (``timeout``, ``max_retries``, ``default_headers``,
-    ``reuse_client``) behave exactly as in :class:`OpenAIChatModelConnection`.
+    All other options behave as in :class:`OpenAIChatModelConnection`.
     """
 
     _configuration: ClassVar[type[VLLMConnectionConfiguration]] = (

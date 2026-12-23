@@ -19,7 +19,7 @@ import array
 import base64
 import sys
 from collections.abc import Mapping
-from typing import Any, ClassVar, Dict, Sequence, cast
+from typing import Annotated, Any, ClassVar, Dict, Sequence, cast
 
 from openai import NOT_GIVEN, OpenAI
 from pydantic import Field, PrivateAttr
@@ -39,7 +39,7 @@ from flink_agents.api.embedding_models.embedding_model import (
 from flink_agents.api.resource import ResourceName
 from flink_agents.api.resource_configuration import ResourceConfiguration
 from flink_agents.api.resource_option import ResourceOption
-from flink_agents.api.stability import experimental, stable
+from flink_agents.api.stability import Experimental, experimental, stable
 
 DEFAULT_TIMEOUT = 30.0
 DEFAULT_BASE_URL = "https://api.openai.com/v1"
@@ -50,6 +50,15 @@ MAX_TIMEOUT_SECONDS = 2_147_483.647
 # Integer options share the range of the Java int options.
 MAX_INT = 2_147_483_647
 _UNSET = object()
+
+
+def _validate_string_map(key: str, values: dict | None) -> None:
+    """Require string names and values for HTTP headers and query parameters."""
+    if values is not None and any(
+        not isinstance(k, str) or not isinstance(v, str) for k, v in values.items()
+    ):
+        msg = f"{key}: expected string names and values"
+        raise ValueError(msg)
 
 
 @stable(since=V1_0_0)
@@ -107,6 +116,11 @@ class OpenAIEmbeddingConnectionConfiguration(ResourceConfiguration):
             " and OpenAI-Project."
         ),
     )
+    DEFAULT_QUERY: Annotated[ResourceOption[dict], Experimental(since=V1_0_0)] = (
+        ResourceOption(
+            "default_query", dict, description="URL query parameters for every request."
+        )
+    )
 
     def __init__(self, arguments: Mapping[str, Any]) -> None:
         """Parse the connection arguments, rejecting unknown parameters.
@@ -115,20 +129,16 @@ class OpenAIEmbeddingConnectionConfiguration(ResourceConfiguration):
             ValueError: If a parameter is unknown, missing, or has an invalid value.
         """
         super().__init__(arguments)
-        headers = self.get(self.DEFAULT_HEADERS)
-        if headers is None:
-            return
-        if any(not isinstance(text, str) for item in headers.items() for text in item):
-            msg = "default_headers: expected string names and values"
-            raise ValueError(msg)
+        _validate_string_map("default_headers", self.get(self.DEFAULT_HEADERS))
+        _validate_string_map("default_query", self.get(self.DEFAULT_QUERY))
 
 
 _CONNECTION_KEYS = (
     OpenAIEmbeddingConnectionConfiguration.API_KEY.get_key(),
     OpenAIEmbeddingConnectionConfiguration.BASE_URL.get_key(),
-    OpenAIEmbeddingConnectionConfiguration.TIMEOUT.get_key(),
     OpenAIEmbeddingConnectionConfiguration.MAX_RETRIES.get_key(),
     OpenAIEmbeddingConnectionConfiguration.DEFAULT_HEADERS.get_key(),
+    OpenAIEmbeddingConnectionConfiguration.DEFAULT_QUERY.get_key(),
 )
 
 
@@ -143,10 +153,8 @@ def _reject_connection_options(parameters: Mapping[str, Any]) -> None:
 class OpenAIEmbeddingSetupConfiguration(BaseEmbeddingModelSetupConfiguration):
     """Initialization parameters for ``OpenAIEmbeddingModelSetup``.
 
-    Entries of ``additional_kwargs`` named ``model``, ``encoding_format``, or
-    ``dimensions`` override the named parameters before validation. Other entries,
-    such as ``user``, are request body properties. Neither the input nor
-    connection settings can be supplied as request parameters.
+    Entries of ``additional_kwargs`` override named parameters before validation.
+    Other entries, such as ``user``, are request body properties.
     """
 
     RESOURCE_NAME: ClassVar[str] = ResourceName.EmbeddingModel.OPENAI_SETUP
@@ -178,10 +186,36 @@ class OpenAIEmbeddingSetupConfiguration(BaseEmbeddingModelSetupConfiguration):
         ),
     )
 
+    EXTRA_HEADERS: Annotated[ResourceOption[dict], Experimental(since=V1_0_0)] = (
+        ResourceOption(
+            "extra_headers",
+            dict,
+            description="HTTP headers that override connection defaults.",
+        )
+    )
+    EXTRA_QUERY: Annotated[ResourceOption[dict], Experimental(since=V1_0_0)] = (
+        ResourceOption(
+            "extra_query",
+            dict,
+            description="URL query parameters that override matching connection defaults.",
+        )
+    )
+    TIMEOUT: Annotated[ResourceOption[float], Experimental(since=V1_0_0)] = (
+        ResourceOption(
+            "timeout",
+            float,
+            constraint=NumericRange.closed(0.0, MAX_TIMEOUT_SECONDS),
+            description="Override the connection timeout in seconds. Zero disables timeouts.",
+        )
+    )
+
     OPTIONS: ClassVar[tuple[str, ...]] = (
         MODEL.get_key(),
         ENCODING_FORMAT.get_key(),
         DIMENSIONS.get_key(),
+        EXTRA_HEADERS.get_key(),
+        EXTRA_QUERY.get_key(),
+        TIMEOUT.get_key(),
     )
 
     def __init__(self, arguments: Mapping[str, Any]) -> None:
@@ -191,6 +225,8 @@ class OpenAIEmbeddingSetupConfiguration(BaseEmbeddingModelSetupConfiguration):
             ValueError: If a parameter is unknown, missing, or has an invalid value.
         """
         super().__init__(arguments)
+        _validate_string_map("extra_headers", self.get(self.EXTRA_HEADERS))
+        _validate_string_map("extra_query", self.get(self.EXTRA_QUERY))
         _reject_connection_options(self.get(self.ADDITIONAL_KWARGS))
 
     @classmethod
@@ -200,6 +236,8 @@ class OpenAIEmbeddingSetupConfiguration(BaseEmbeddingModelSetupConfiguration):
         """Parse flat overrides without admitting connection options into the body."""
         overrides = super().parse_parameters(arguments)
         _reject_connection_options(overrides)
+        _validate_string_map("extra_headers", overrides.get("extra_headers"))
+        _validate_string_map("extra_query", overrides.get("extra_query"))
         return overrides
 
 
@@ -321,6 +359,8 @@ class OpenAIEmbeddingModelConnection(BaseEmbeddingModelConnection):
         SDK. Our validation errors never show header values. When it does
         not set ``OpenAI-Organization`` or ``OpenAI-Project``, the OpenAI Python
         SDK may send them from ``OPENAI_ORG_ID`` and ``OPENAI_PROJECT_ID``.
+    default_query : Optional[Dict[str, str]]
+        URL query parameters for every request. ``extra_query`` overrides matching keys.
     """
 
     api_key: str = Field(
@@ -348,6 +388,11 @@ class OpenAIEmbeddingModelConnection(BaseEmbeddingModelConnection):
             OpenAIEmbeddingConnectionConfiguration.DEFAULT_HEADERS.get_description()
         ),
     )
+    default_query: Dict[str, str] | None = Field(
+        default=None,
+        repr=False,
+        description=OpenAIEmbeddingConnectionConfiguration.DEFAULT_QUERY.get_description(),
+    )
 
     def __init__(
         self,
@@ -356,6 +401,7 @@ class OpenAIEmbeddingModelConnection(BaseEmbeddingModelConnection):
         timeout: float = DEFAULT_TIMEOUT,
         max_retries: int = DEFAULT_MAX_RETRIES,
         default_headers: Dict[str, str] | None = None,
+        default_query: Dict[str, str] | None = None,
         **kwargs: Any,
     ) -> None:
         """Create a connection from its declared initialization parameters.
@@ -373,6 +419,7 @@ class OpenAIEmbeddingModelConnection(BaseEmbeddingModelConnection):
                 options.TIMEOUT.get_key(): timeout,
                 options.MAX_RETRIES.get_key(): max_retries,
                 options.DEFAULT_HEADERS.get_key(): default_headers,
+                options.DEFAULT_QUERY.get_key(): default_query,
                 **kwargs,
             }
         )
@@ -382,6 +429,7 @@ class OpenAIEmbeddingModelConnection(BaseEmbeddingModelConnection):
             timeout=config.get(options.TIMEOUT),
             max_retries=config.get(options.MAX_RETRIES),
             default_headers=config.get(options.DEFAULT_HEADERS),
+            default_query=config.get(options.DEFAULT_QUERY),
             resource_context=resource_context,
         )
 
@@ -397,6 +445,7 @@ class OpenAIEmbeddingModelConnection(BaseEmbeddingModelConnection):
             base_url=self.base_url,
             timeout=None if self.timeout == 0 else self.timeout,
             default_headers=self.default_headers,
+            default_query=self.default_query,
             max_retries=self.max_retries,
         )
 
@@ -409,7 +458,7 @@ class OpenAIEmbeddingModelConnection(BaseEmbeddingModelConnection):
         overrides, before calling this method. A direct caller supplies resolved
         arguments: ``model``, ``encoding_format`` (``"float"`` when ``None`` or
         omitted; base64 responses are decoded), ``dimensions`` (``None`` or omitted
-        sends none), and flat extra body fields such as ``user``. Extras set to
+        sends none), HTTP options, and extra fields such as ``user``. Extras set to
         ``None`` are omitted. Value rules are left to the SDK and OpenAI. The
         connection must be open; an empty batch returns no embeddings without a
         request. Vectors are returned in input order.
@@ -436,6 +485,15 @@ class OpenAIEmbeddingModelConnection(BaseEmbeddingModelConnection):
         model = kwargs.pop("model", None)
         encoding_format = kwargs.pop("encoding_format", None) or DEFAULT_ENCODING_FORMAT
         dimensions = kwargs.pop("dimensions", None)
+        http_options = {}
+        for key in ("extra_headers", "extra_query"):
+            value = kwargs.pop(key, None)
+            if value is not None:
+                http_options[key] = value
+        timeout = kwargs.pop("timeout", None)
+        if timeout is not None:
+            # Omission inherits the client timeout. None disables it in the SDK.
+            http_options["timeout"] = None if timeout == 0 else timeout
         extra_body = {k: v for k, v in kwargs.items() if v is not None}
 
         if text is None:
@@ -462,6 +520,7 @@ class OpenAIEmbeddingModelConnection(BaseEmbeddingModelConnection):
             encoding_format=encoding_format,
             dimensions=dimensions if dimensions is not None else NOT_GIVEN,
             extra_body=extra_body or None,
+            **http_options,
         )
 
         usage = getattr(response, "usage", None)
@@ -511,7 +570,7 @@ class OpenAIEmbeddingModelSetup(BaseEmbeddingModelSetup):
     ``embed``, for example ``setup.embed("query", user="batch")``. Each override
     replaces just that field for one call. Setting ``dimensions`` or an extra to
     ``None`` omits it from the request. ``additional_kwargs`` is allowed only at
-    initialization. Neither the input nor connection settings can be overridden.
+    initialization. The input always comes from ``embed``.
 
     Attributes:
     ----------
@@ -527,11 +586,15 @@ class OpenAIEmbeddingModelSetup(BaseEmbeddingModelSetup):
         Number of dimensions of the output embeddings, from 1 to 2147483647. Only
         text-embedding-3 and later models support it; omitted uses the model
         default.
+    extra_headers : Optional[Dict[str, str]]
+        HTTP headers that override matching connection defaults.
+    extra_query : Optional[Dict[str, str]]
+        Additional URL query parameters.
+    timeout : Optional[float]
+        Override the connection timeout in seconds. Zero disables timeouts.
     additional_kwargs : Dict[str, Any]
-        Mapping with string keys whose entries are sent as extra request body
-        properties, such as ``user``, entries with a ``None`` value omitted. Entries
-        named model, encoding_format, or dimensions override the named parameters
-        before validation (default: empty).
+        Overrides for named parameters and extra request body fields such as
+        ``user``. Extra fields set to ``None`` are omitted.
     """
 
     _setup_configuration: ClassVar[type[OpenAIEmbeddingSetupConfiguration]] = (
@@ -545,6 +608,20 @@ class OpenAIEmbeddingModelSetup(BaseEmbeddingModelSetup):
         default=OpenAIEmbeddingSetupConfiguration.ENCODING_FORMAT.get_default_value(),
         description=OpenAIEmbeddingSetupConfiguration.ENCODING_FORMAT.get_description(),
     )
+    extra_headers: dict[str, str] | None = Field(
+        default=None,
+        repr=False,
+        description=OpenAIEmbeddingSetupConfiguration.EXTRA_HEADERS.get_description(),
+    )
+    extra_query: dict[str, str] | None = Field(
+        default=None,
+        repr=False,
+        description=OpenAIEmbeddingSetupConfiguration.EXTRA_QUERY.get_description(),
+    )
+    timeout: float | None = Field(
+        default=None,
+        description=OpenAIEmbeddingSetupConfiguration.TIMEOUT.get_description(),
+    )
     dimensions: int | None = Field(
         default=None,
         description=OpenAIEmbeddingSetupConfiguration.DIMENSIONS.get_description(),
@@ -557,6 +634,9 @@ class OpenAIEmbeddingModelSetup(BaseEmbeddingModelSetup):
         model: str | None = None,
         encoding_format: str = DEFAULT_ENCODING_FORMAT,
         dimensions: int | None = None,
+        extra_headers: dict[str, str] | None = None,
+        extra_query: dict[str, str] | None = None,
+        timeout: float | None = None,
         additional_kwargs: Dict[str, Any] | object = _UNSET,
         **kwargs: Any,
     ) -> None:
@@ -578,5 +658,8 @@ class OpenAIEmbeddingModelSetup(BaseEmbeddingModelSetup):
             model=model,
             encoding_format=encoding_format,
             dimensions=dimensions,
+            extra_headers=extra_headers,
+            extra_query=extra_query,
+            timeout=timeout,
             **kwargs,
         )

@@ -191,7 +191,7 @@ def test_discovery_registers_the_advertised_tools_and_prompts() -> None:
     }
     # Discovery tags the tool with the server it came from, so the MCP execution
     # metadata and the per-server metrics survive the bridge.
-    assert tool.mcp_server_name == "java_mcp"
+    assert cache._mcp_server_for_tool("java_add") == "java_mcp"
     assert tool.get_tool_execution_metadata({}) == {
         ToolExecutionMetadataKeys.MCP_SERVER: "java_mcp"
     }

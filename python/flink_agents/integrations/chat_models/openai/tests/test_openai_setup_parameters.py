@@ -28,6 +28,7 @@ from flink_agents.api.resource import Resource, ResourceType
 from flink_agents.api.resource_context import ResourceContext
 from flink_agents.api.tools.tool import Tool
 from flink_agents.integrations.chat_models.openai.openai_chat_model import (
+    MAX_OPENAI_TIMEOUT_SECONDS,
     OpenAIChatModelConnection,
     OpenAIChatModelSetup,
 )
@@ -344,6 +345,9 @@ def test_invalid_temperature_is_rejected(temperature: float) -> None:
         ("store", "yes"),
         ("strict", 1),
         ("reasoning_effort", "invalid"),
+        ("extra_headers", {"X-Route": 1}),
+        ("extra_query", {1: "value"}),
+        ("timeout", -1),
         ("model", " "),
     ],
 )
@@ -367,7 +371,7 @@ def test_named_overrides_and_extra_parameters_reach_sdk() -> None:
     assert request["max_completion_tokens"] == 42
     assert request["top_p"] == 0.7
     assert request["store"] is True
-    assert request["seed"] == 7
+    assert request["extra_body"] == {"seed": 7}
     assert "additional_kwargs" not in request
     assert (
         _call_request(arguments, max_completion_tokens=7)["max_completion_tokens"] == 7
@@ -383,13 +387,17 @@ def test_setup_extras_select_default_model_before_call_overrides() -> None:
     assert request["model"] == "gpt-6-luna"
     assert request["reasoning_effort"] == "none"
     assert request["temperature"] == 0.7
-    assert request["metadata"] == {"tag": "setup"}
+    assert request["extra_body"] == {"metadata": {"tag": "setup"}}
     assert "additional_kwargs" not in request
 
 
 def test_call_overrides_use_the_same_constraints() -> None:
     with pytest.raises(ValueError, match="max_completion_tokens"):
         _call_request({}, max_completion_tokens=3.5)
+    with pytest.raises(ValueError, match="timeout"):
+        _call_request({}, timeout=MAX_OPENAI_TIMEOUT_SECONDS + 0.001)
+    with pytest.raises(ValueError, match="extra_query"):
+        _call_request({}, extra_query={"version": 1})
     assert _call_request({}, temperature="0")["temperature"] == 0.0
 
 
@@ -431,6 +439,7 @@ def test_logprobs_are_only_available_as_provider_extras() -> None:
     for key in ("logprobs", "top_logprobs"):
         with pytest.raises(ValueError, match=key):
             OpenAIChatModelSetup(connection="conn", **{key: 1})
-    sent = _opened_request(additional_kwargs={"logprobs": True, "top_logprobs": 3})
-    assert sent["logprobs"] is True
-    assert sent["top_logprobs"] == 3
+    sent = _call_request(
+        {"additional_kwargs": {"top_logprobs": 1}}, logprobs=True, top_logprobs=3
+    )
+    assert sent["extra_body"] == {"logprobs": True, "top_logprobs": 3}

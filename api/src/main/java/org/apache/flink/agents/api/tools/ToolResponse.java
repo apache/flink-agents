@@ -21,6 +21,9 @@ package org.apache.flink.agents.api.tools;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Internal;
+import org.apache.flink.agents.api.annotation.Stable;
 import org.apache.flink.agents.api.chat.messages.DataContentBlock;
 import org.apache.flink.agents.api.chat.messages.TextBlock;
 import org.apache.flink.agents.api.chat.messages.ToolResultBlock;
@@ -45,6 +48,7 @@ import java.util.stream.Collectors;
  * return values into text blocks before constructing a response. Media content still requires
  * support from the selected model and provider adapter.
  */
+@Stable(since = ApiVersions.V1_0_0)
 public class ToolResponse {
 
     private final List<DataContentBlock> blocks;
@@ -152,6 +156,7 @@ public class ToolResponse {
     }
 
     /** Associate model-facing content with a tool call without copying execution metadata. */
+    @Internal
     public ToolResultBlock toResultBlock(String callId) {
         if (!success) {
             return new ToolResultBlock(callId, List.of(new TextBlock(error)), true);

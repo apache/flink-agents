@@ -18,6 +18,7 @@
 
 package org.apache.flink.agents.api.tools;
 
+import org.apache.flink.agents.api.annotation.Internal;
 import org.apache.flink.agents.api.annotation.ToolParam;
 import org.apache.flink.agents.api.function.Function;
 import org.apache.flink.agents.api.function.JavaFunction;
@@ -30,6 +31,7 @@ import java.util.Map;
 import java.util.Set;
 
 /** Validation helpers for declarative tool parameter injection. */
+@Internal
 public final class ToolParameterInjectionValidator {
 
     private ToolParameterInjectionValidator() {}

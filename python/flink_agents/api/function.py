@@ -25,25 +25,31 @@ method name, and parameter types for Java.
 import importlib
 import inspect
 from abc import ABC
-from typing import Any, Callable, List, Tuple
+from operator import attrgetter
+from typing import Annotated, Any, Callable, List, Tuple
 
 from pydantic import BaseModel, ValidationInfo, field_validator, model_serializer
+
+from flink_agents.api.api_versions import V1_0_0
+from flink_agents.api.stability import Internal, internal, stable
 
 #: Java parameter types of an action method. Action signatures are fixed
 #: ``(Event, RunnerContext)``, so callers never have to spell them out. A tuple
 #: keeps the shared constant immutable; callers copy it into their own list.
-ACTION_PARAMETER_TYPES: Tuple[str, ...] = (
+ACTION_PARAMETER_TYPES: Annotated[Tuple[str, ...], Internal()] = (
     "org.apache.flink.agents.api.Event",
     "org.apache.flink.agents.api.context.RunnerContext",
 )
 
 
+@stable(since=V1_0_0)
 class Function(BaseModel, ABC):
     """Marker base class for function descriptors. Pure data — has no
     ``__call__`` and no executable behavior.
     """
 
 
+@stable(since=V1_0_0)
 class PythonFunction(Function):
     """Descriptor for a Python callable: module + qualified name.
 
@@ -84,6 +90,7 @@ class PythonFunction(Function):
             qualname=func.__qualname__,
         )
 
+    @internal
     def as_callable(self) -> Callable:
         """Resolve this descriptor to the underlying Python callable.
 
@@ -92,13 +99,10 @@ class PythonFunction(Function):
         and resolved through the class attribute.
         """
         module = importlib.import_module(self.module)
-        if "." in self.qualname:
-            classname, methodname = self.qualname.rsplit(".", 1)
-            clazz = getattr(module, classname)
-            return getattr(clazz, methodname)
-        return getattr(module, self.qualname)
+        return attrgetter(self.qualname)(module)
 
 
+@stable(since=V1_0_0)
 class JavaFunction(Function):
     """Descriptor for a Java method: class FQN + method name + parameter types.
 

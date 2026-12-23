@@ -19,6 +19,9 @@
 package org.apache.flink.agents.api.tools;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Internal;
+import org.apache.flink.agents.api.annotation.Stable;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.resource.SerializableResource;
 
@@ -29,9 +32,10 @@ import java.util.Objects;
  * Simplified base class for all tools. Focus on essential tool functionality without
  * overcomplicated features.
  */
+@Stable(since = ApiVersions.V1_0_0)
 public abstract class Tool extends SerializableResource {
 
-    protected ToolMetadata metadata;
+    @Internal protected ToolMetadata metadata;
 
     protected Tool(ToolMetadata metadata) {
         this.metadata = Objects.requireNonNull(metadata, "metadata cannot be null");
@@ -42,6 +46,7 @@ public abstract class Tool extends SerializableResource {
      * runtime bridge becomes available (e.g. {@code FunctionTool} backed by a {@code
      * PythonFunction} refreshing placeholder metadata via the JVM&rarr;Python adapter).
      */
+    @Internal
     protected void setMetadata(ToolMetadata metadata) {
         this.metadata = Objects.requireNonNull(metadata, "metadata cannot be null");
     }
@@ -52,7 +57,6 @@ public abstract class Tool extends SerializableResource {
     }
 
     /** Return resource type of class. */
-    @JsonIgnore
     @Override
     public final ResourceType getResourceType() {
         return ResourceType.TOOL;

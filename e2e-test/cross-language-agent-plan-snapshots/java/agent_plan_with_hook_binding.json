@@ -1,0 +1,80 @@
+{
+  "agent_name" : "Agent",
+  "hook_bindings" : [ {
+    "target" : {
+      "resource_type" : "tool",
+      "names" : [ "search" ]
+    },
+    "hook_point" : "pre_call",
+    "hooks" : [ "audit" ]
+  }, {
+    "target" : {
+      "resource_type" : "tool",
+      "pattern" : "list_.*",
+      "mcp_server" : "github"
+    },
+    "hook_point" : "post_call",
+    "hooks" : [ "audit" ]
+  } ],
+  "actions" : {
+    "chat_model_action" : {
+      "name" : "chat_model_action",
+      "exec" : {
+        "func_type" : "JavaFunction",
+        "qualname" : "org.apache.flink.agents.plan.actions.ChatModelAction",
+        "method_name" : "processChatRequestOrToolResponse",
+        "parameter_types" : [ "org.apache.flink.agents.api.Event", "org.apache.flink.agents.api.context.RunnerContext" ]
+      },
+      "trigger_conditions" : [ "_chat_request_event", "_tool_response_event" ],
+      "config" : null
+    },
+    "decision_model_action" : {
+      "name" : "decision_model_action",
+      "exec" : {
+        "func_type" : "JavaFunction",
+        "qualname" : "org.apache.flink.agents.plan.actions.DecisionModelAction",
+        "method_name" : "processDecisionRequest",
+        "parameter_types" : [ "org.apache.flink.agents.api.Event", "org.apache.flink.agents.api.context.RunnerContext" ]
+      },
+      "trigger_conditions" : [ "_decision_request_event" ],
+      "config" : null
+    },
+    "tool_call_action" : {
+      "name" : "tool_call_action",
+      "exec" : {
+        "func_type" : "JavaFunction",
+        "qualname" : "org.apache.flink.agents.plan.actions.ToolCallAction",
+        "method_name" : "processToolRequest",
+        "parameter_types" : [ "org.apache.flink.agents.api.Event", "org.apache.flink.agents.api.context.RunnerContext" ]
+      },
+      "trigger_conditions" : [ "_tool_request_event" ],
+      "config" : null
+    },
+    "context_retrieval_action" : {
+      "name" : "context_retrieval_action",
+      "exec" : {
+        "func_type" : "JavaFunction",
+        "qualname" : "org.apache.flink.agents.plan.actions.ContextRetrievalAction",
+        "method_name" : "processContextRetrievalRequest",
+        "parameter_types" : [ "org.apache.flink.agents.api.Event", "org.apache.flink.agents.api.context.RunnerContext" ]
+      },
+      "trigger_conditions" : [ "_context_retrieval_request_event" ],
+      "config" : null
+    }
+  },
+  "resource_providers" : {
+    "hook" : {
+      "audit" : {
+        "name" : "audit",
+        "type" : "hook",
+        "module" : "org.apache.flink.agents.plan.hooks",
+        "clazz" : "org.apache.flink.agents.plan.hooks.Hook",
+        "serializedResource" : "{\"function\":{\"func_type\":\"JavaFunction\",\"qualname\":\"org.apache.flink.agents.plan.AgentPlanCrossLanguageTest\",\"method_name\":\"audit\",\"parameter_types\":[\"org.apache.flink.agents.api.hooks.HookContext\"]}}",
+        "__resource_provider_type__" : "JavaSerializableResourceProvider"
+      }
+    }
+  },
+  "config" : {
+    "conf_data" : { }
+  }
+}

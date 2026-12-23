@@ -18,15 +18,17 @@
 
 package org.apache.flink.agents.integrations.vectorstores.s3vectors;
 
-import org.apache.flink.agents.api.RetryExecutor;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.vectorstores.BaseVectorStore;
 import org.apache.flink.agents.api.vectorstores.Document;
 import org.apache.flink.agents.api.vectorstores.SearchScoreConversions;
-import software.amazon.awssdk.auth.credentials.DefaultCredentialsProvider;
+import software.amazon.awssdk.core.client.config.ClientOverrideConfiguration;
+import software.amazon.awssdk.core.retry.RetryMode;
 import software.amazon.awssdk.regions.Region;
+import software.amazon.awssdk.retries.api.RetryStrategy;
 import software.amazon.awssdk.services.s3vectors.S3VectorsClient;
+import software.amazon.awssdk.services.s3vectors.S3VectorsClientBuilder;
 import software.amazon.awssdk.services.s3vectors.model.DeleteVectorsRequest;
 import software.amazon.awssdk.services.s3vectors.model.DistanceMetric;
 import software.amazon.awssdk.services.s3vectors.model.GetOutputVector;
@@ -49,20 +51,35 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import static org.apache.flink.agents.integrations.vectorstores.s3vectors.S3VectorsVectorStoreConfiguration.MAX_RETRIES;
+import static org.apache.flink.agents.integrations.vectorstores.s3vectors.S3VectorsVectorStoreConfiguration.REGION;
+import static org.apache.flink.agents.integrations.vectorstores.s3vectors.S3VectorsVectorStoreConfiguration.VECTOR_BUCKET;
+import static org.apache.flink.agents.integrations.vectorstores.s3vectors.S3VectorsVectorStoreConfiguration.VECTOR_INDEX;
+
 /**
  * Amazon S3 Vectors vector store for flink-agents.
  *
  * <p>Uses the S3 Vectors SDK for PutVectors/QueryVectors/GetVectors/DeleteVectors. PutVectors calls
- * are chunked at 500 vectors per request (API limit).
+ * are chunked at 500 vectors per request (API limit). Credentials come from the AWS SDK default
+ * credentials chain, and failed SDK calls are retried only by the AWS SDK.
  *
- * <p>Supported parameters:
+ * <p>Parameters are declared in {@link S3VectorsVectorStoreConfiguration}:
  *
  * <ul>
  *   <li><b>embedding_model</b> (optional): resource name for embedding text
- *   <li><b>vector_bucket</b> (required): S3 Vectors bucket name
- *   <li><b>vector_index</b> (required): S3 Vectors index name
- *   <li><b>region</b> (optional): AWS region (default: us-east-1)
+ *   <li><b>vector_bucket</b> (required): non-blank S3 Vectors bucket name
+ *   <li><b>vector_index</b> (required): non-blank index used when a call names no collection; a
+ *       call's collection selects another index in the bucket
+ *   <li><b>region</b> (optional): non-blank AWS region; when omitted, the AWS SDK resolves it (for
+ *       example from {@code AWS_REGION})
+ *   <li><b>max_retries</b> (optional): non-negative number of retries the AWS SDK makes after the
+ *       first attempt; when omitted, the AWS SDK determines the maximum number of attempts
+ *   <li><b>retry_mode</b> (optional): AWS SDK retry mode, one of {@code standard}, {@code adaptive}
+ *       or {@code legacy}; when omitted, the mode the SDK resolves applies
  * </ul>
+ *
+ * <p>Unknown parameters are rejected. A query returns at most {@code limit} results; extra request
+ * arguments are ignored.
  *
  * <p>Example usage:
  *
@@ -85,35 +102,53 @@ public class S3VectorsVectorStore extends BaseVectorStore {
     private final S3VectorsClient client;
     private final String vectorBucket;
     private final String vectorIndex;
-    private final RetryExecutor retryExecutor;
 
+    /**
+     * Creates a store from its declared initialization parameters.
+     *
+     * @throws IllegalArgumentException if a parameter is unknown, missing or has an invalid value
+     */
     public S3VectorsVectorStore(ResourceDescriptor descriptor, ResourceContext resourceContext) {
-        super(descriptor, resourceContext);
+        this(
+                new S3VectorsVectorStoreConfiguration(descriptor.getInitialArguments()),
+                resourceContext);
+    }
 
-        this.vectorBucket = descriptor.getArgument("vector_bucket");
-        if (this.vectorBucket == null || this.vectorBucket.isBlank()) {
-            throw new IllegalArgumentException(
-                    "vector_bucket is required for S3VectorsVectorStore");
+    private S3VectorsVectorStore(
+            S3VectorsVectorStoreConfiguration config, ResourceContext resourceContext) {
+        super(config, resourceContext);
+        this.vectorBucket = config.get(VECTOR_BUCKET);
+        this.vectorIndex = config.get(VECTOR_INDEX);
+        this.client = createClient(config);
+    }
+
+    static S3VectorsClient createClient(S3VectorsVectorStoreConfiguration config) {
+        S3VectorsClientBuilder builder = S3VectorsClient.builder();
+        String region = config.get(REGION);
+        if (region != null) {
+            builder.region(Region.of(region));
         }
-
-        this.vectorIndex = descriptor.getArgument("vector_index");
-        if (this.vectorIndex == null || this.vectorIndex.isBlank()) {
-            throw new IllegalArgumentException("vector_index is required for S3VectorsVectorStore");
+        RetryMode mode = config.retryMode();
+        if (mode != null) {
+            builder.overrideConfiguration(override -> override.retryStrategy(mode));
         }
-
-        String regionStr = descriptor.getArgument("region");
-        this.client =
-                S3VectorsClient.builder()
-                        .region(Region.of(regionStr != null ? regionStr : "us-east-1"))
-                        .credentialsProvider(DefaultCredentialsProvider.builder().build())
-                        .build();
-
-        this.retryExecutor =
-                RetryExecutor.builder()
-                        .maxRetries(5)
-                        .initialBackoffMs(200)
-                        .retryablePredicate(S3VectorsVectorStore::isRetryable)
-                        .build();
+        Integer retries = config.get(MAX_RETRIES);
+        if (retries != null) {
+            int attempts = (int) Math.min((long) retries + 1, Integer.MAX_VALUE);
+            // A builder-level retry override can reset the mode selected by AWS_DEFAULTS_MODE.
+            // A plugin sees the resolved strategy and changes only its attempt limit.
+            builder.addPlugin(
+                    clientConfig -> {
+                        ClientOverrideConfiguration override = clientConfig.overrideConfiguration();
+                        RetryStrategy strategy = override.retryStrategy().orElseThrow();
+                        clientConfig.overrideConfiguration(
+                                override.toBuilder()
+                                        .retryStrategy(
+                                                strategy.toBuilder().maxAttempts(attempts).build())
+                                        .build());
+                    });
+        }
+        return builder.build();
     }
 
     @Override
@@ -121,12 +156,10 @@ public class S3VectorsVectorStore extends BaseVectorStore {
         this.client.close();
     }
 
+    /** Returns no defaults: S3 Vectors takes no per-request options. */
     @Override
     public Map<String, Object> getStoreKwargs() {
-        Map<String, Object> m = new HashMap<>();
-        m.put("vector_bucket", vectorBucket);
-        m.put("vector_index", vectorIndex);
-        return m;
+        return Map.of();
     }
 
     @Override
@@ -195,7 +228,6 @@ public class S3VectorsVectorStore extends BaseVectorStore {
             Map<String, Object> args) {
         try {
             String idx = collection != null ? collection : vectorIndex;
-            int topK = (int) args.getOrDefault("top_k", Math.max(1, limit));
 
             List<Float> queryVector = new ArrayList<>(embedding.length);
             for (float v : embedding) {
@@ -207,7 +239,7 @@ public class S3VectorsVectorStore extends BaseVectorStore {
                             .vectorBucketName(vectorBucket)
                             .indexName(idx)
                             .queryVector(VectorData.fromFloat32(queryVector))
-                            .topK(topK)
+                            .topK(limit)
                             .returnMetadata(true)
                             .returnDistance(true);
             software.amazon.awssdk.core.document.Document filterDoc = filtersToAwsDocument(filters);
@@ -282,31 +314,14 @@ public class S3VectorsVectorStore extends BaseVectorStore {
         for (int i = 0; i < allVectors.size(); i += MAX_PUT_VECTORS_BATCH) {
             List<PutInputVector> batch =
                     allVectors.subList(i, Math.min(i + MAX_PUT_VECTORS_BATCH, allVectors.size()));
-            putVectorsWithRetry(idx, batch);
+            client.putVectors(
+                    PutVectorsRequest.builder()
+                            .vectorBucketName(vectorBucket)
+                            .indexName(idx)
+                            .vectors(batch)
+                            .build());
         }
         return allKeys;
-    }
-
-    private void putVectorsWithRetry(String idx, List<PutInputVector> batch) {
-        retryExecutor.execute(
-                () -> {
-                    client.putVectors(
-                            PutVectorsRequest.builder()
-                                    .vectorBucketName(vectorBucket)
-                                    .indexName(idx)
-                                    .vectors(batch)
-                                    .build());
-                    return null;
-                },
-                "S3VectorsPutVectors");
-    }
-
-    private static boolean isRetryable(Exception e) {
-        String msg = e.toString();
-        return msg.contains("ThrottlingException")
-                || msg.contains("ServiceUnavailableException")
-                || msg.contains("429")
-                || msg.contains("503");
     }
 
     private static Document toDocument(

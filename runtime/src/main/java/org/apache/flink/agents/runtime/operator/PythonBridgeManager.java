@@ -275,7 +275,8 @@ class PythonBridgeManager implements AutoCloseable {
             return false;
         }
         JavaSerializableResourceProvider serialized = (JavaSerializableResourceProvider) provider;
-        if (!FunctionTool.class.getName().equals(serialized.getClazz())) {
+        if (provider.getType() != ResourceType.HOOK
+                && !FunctionTool.class.getName().equals(serialized.getClazz())) {
             return false;
         }
         // Java plans may reference a Python callable without a Python-owned resource.
@@ -289,7 +290,8 @@ class PythonBridgeManager implements AutoCloseable {
                                     .path("func_type")
                                     .asText());
         } catch (IOException ex) {
-            throw new IllegalArgumentException("Invalid function tool: " + provider.getName(), ex);
+            throw new IllegalArgumentException(
+                    "Invalid function resource: " + provider.getName(), ex);
         }
     }
 

@@ -508,7 +508,10 @@ public class ReActAgent extends Agent {
 
         /**
          * Registers the supplied skill sources on the agent and exposes all their skills to the
-         * model, alongside any explicit skill names. Null or empty adds nothing.
+         * model, alongside any explicit skill names. Null or empty adds nothing. Use {@link
+         * Skills#combine} to pass sources of different kinds. For skills available only from
+         * separately registered sources, list their names in {@link #skillNames(List)} or in the
+         * chat model descriptor.
          */
         public Builder skills(@Nullable Skills skills) {
             this.skills = skills;

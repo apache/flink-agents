@@ -23,6 +23,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.victools.jsonschema.generator.Option;
 import com.openai.core.JsonValue;
+import com.openai.core.RequestOptions;
 import com.openai.core.Timeout;
 import com.openai.models.ResponseFormatJsonSchema;
 import com.openai.models.chat.completions.ChatCompletionAssistantMessageParam;
@@ -50,6 +51,7 @@ import org.apache.flink.agents.api.chat.messages.ToolCallBlock;
 import org.apache.flink.agents.api.chat.messages.ToolResultBlock;
 import org.apache.flink.agents.api.chat.messages.UnsupportedContentBlockException;
 import org.apache.flink.agents.api.chat.messages.UrlSource;
+import org.apache.flink.agents.api.configuration.ResourceConfiguration;
 import org.apache.flink.agents.integrations.chatmodels.common.PojoJsonSchemaGenerator;
 
 import java.time.Duration;
@@ -59,7 +61,12 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.BiConsumer;
 import java.util.stream.Collectors;
+
+import static org.apache.flink.agents.integrations.chatmodels.openai.OpenAICompatibleSetupConfiguration.EXTRA_HEADERS;
+import static org.apache.flink.agents.integrations.chatmodels.openai.OpenAICompatibleSetupConfiguration.EXTRA_QUERY;
+import static org.apache.flink.agents.integrations.chatmodels.openai.OpenAICompatibleSetupConfiguration.TIMEOUT;
 
 /**
  * Static helpers for converting between Flink Agents {@link ChatMessage} and OpenAI Chat
@@ -83,17 +90,46 @@ final class OpenAIChatCompletionsUtils {
 
     private OpenAIChatCompletionsUtils() {}
 
+    static RequestOptions requestOptions(Map<String, Object> parameters) {
+        Object raw = parameters == null ? null : parameters.get(TIMEOUT.getKey());
+        if (raw == null) {
+            return RequestOptions.none();
+        }
+        Duration timeout = ResourceConfiguration.parse(TIMEOUT, raw);
+        return RequestOptions.builder().timeout(toSdkTimeout(normalizeTimeout(timeout))).build();
+    }
+
+    static void applyHttpParameters(
+            Map<String, Object> parameters,
+            BiConsumer<String, String> addHeader,
+            BiConsumer<String, String> addQuery) {
+        parameters.remove(TIMEOUT.getKey());
+        Map<String, String> headers =
+                ResourceConfiguration.parse(
+                        EXTRA_HEADERS, parameters.remove(EXTRA_HEADERS.getKey()));
+        Map<String, String> query =
+                ResourceConfiguration.parse(EXTRA_QUERY, parameters.remove(EXTRA_QUERY.getKey()));
+        if (headers != null) {
+            headers.forEach(addHeader);
+        }
+        if (query != null) {
+            query.forEach(addQuery);
+        }
+    }
+
+    static void validateTimeout(Duration duration) {
+        if (duration.isNegative() || duration.compareTo(Duration.ofMillis(Integer.MAX_VALUE)) > 0) {
+            throw new IllegalArgumentException(
+                    "timeout: expected a duration from 0 ms to " + Integer.MAX_VALUE + " ms");
+        }
+    }
+
     /**
      * Normalize the timeout to the SDK's millisecond precision. Zero disables timeouts. Round
      * positive durations up so that a sub-millisecond timeout still has a deadline.
      */
     static Duration normalizeTimeout(Duration duration) {
-        if (duration.isNegative() || duration.compareTo(Duration.ofMillis(Integer.MAX_VALUE)) > 0) {
-            throw new IllegalArgumentException(
-                    "timeout must be between Duration.ZERO and "
-                            + "Duration.ofMillis(Integer.MAX_VALUE), got: "
-                            + duration);
-        }
+        validateTimeout(duration);
         // Preserve the transport's millisecond precision without turning a positive timeout
         // into zero (which disables timeouts). The range check makes this conversion safe.
         long millis = duration.toMillis();
@@ -104,9 +140,9 @@ final class OpenAIChatCompletionsUtils {
     }
 
     /**
-     * Configure every SDK timeout component from the connection timeout. A zero duration means no
-     * timeout in openai-java, so all components must be set explicitly; setting only the request
-     * timeout leaves the SDK's default connection timeout in effect.
+     * Configure every SDK timeout component from a connection or request timeout. A zero duration
+     * means no timeout in openai-java, so all components must be set explicitly; setting only the
+     * request timeout leaves the SDK's default connection timeout in effect.
      */
     static Timeout toSdkTimeout(Duration timeout) {
         return Timeout.builder()
