@@ -37,6 +37,8 @@ import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.tools.Tool;
 import org.apache.flink.agents.plan.AgentPlan;
+import org.apache.flink.agents.plan.actions.Action;
+import org.apache.flink.agents.plan.actions.ToolCallAction;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.api.java.functions.KeySelector;
 import org.apache.flink.runtime.state.hashmap.HashMapStateBackend;
@@ -52,6 +54,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -217,11 +220,11 @@ public class StandaloneToolRequestTest {
                                 + ChatResponseEvent.fromEvent(event).getResponse().getText()));
     }
 
-    /** Wipes the conversation of a chat after its tool request was sent. */
-    public static void loseConversation(Event event, RunnerContext ctx) throws Exception {
-        if (ToolRequestEvent.fromEvent(event).getChatRequestId() != null) {
-            ctx.getSensoryMemory().set("_TOOL_CALL_CONTEXT", new HashMap<UUID, Object>());
-        }
+    /** A sibling action could clear the conversation after the tool response was processed. */
+    public static void loseConversationThenCallTool(Event event, RunnerContext ctx)
+            throws Exception {
+        ctx.getSensoryMemory().set("_TOOL_CALL_CONTEXT", new HashMap<UUID, Object>());
+        ToolCallAction.processToolRequest(event, ctx);
     }
 
     private static AgentPlan plan(boolean loseConversation) throws Exception {
@@ -261,9 +264,15 @@ public class StandaloneToolRequestTest {
             agent.addAction(
                     new String[] {ToolRequestEvent.EVENT_TYPE},
                     StandaloneToolRequestTest.class.getMethod(
-                            "loseConversation", Event.class, RunnerContext.class));
+                            "loseConversationThenCallTool", Event.class, RunnerContext.class));
         }
-        return new AgentPlan(agent);
+        AgentPlan compiled = new AgentPlan(agent);
+        if (!loseConversation) {
+            return compiled;
+        }
+        Map<String, Action> actions = new LinkedHashMap<>(compiled.getActions());
+        actions.remove("tool_call_action");
+        return new AgentPlan(actions, compiled.getResourceProviders(), compiled.getConfig());
     }
 
     private static List<Object> run(String input, boolean rocksDb, boolean loseConversation)
