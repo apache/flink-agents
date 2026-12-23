@@ -237,6 +237,34 @@ class GeminiChatModelSetupTest {
     }
 
     @Test
+    @DisplayName("A null override clears a configured output limit for one request")
+    void nullOverrideClearsOutputLimit() throws Exception {
+        var connection = mock(GeminiChatModelConnection.class);
+        var setup =
+                new GeminiChatModelSetup(
+                        base().addInitialArgument("max_output_tokens", 2048).build(),
+                        TestResourceContexts.fromGetResource((name, type) -> connection));
+        setup.open();
+        var messages = List.of(ChatMessage.user("hello"));
+        setup.chat(messages, List.of(), Collections.singletonMap("max_output_tokens", null), null);
+        Map<String, Object> expected = setup.getParameters();
+        expected.put("max_output_tokens", null);
+        verify(connection).chat(messages, List.of(), expected);
+
+        GeminiChatModelConnection real = connection();
+        try {
+            assertThat(real.buildConfig(messages, null, expected, null).maxOutputTokens())
+                    .isEmpty();
+            assertThat(
+                            real.buildConfig(messages, null, setup.getParameters(), null)
+                                    .maxOutputTokens())
+                    .hasValue(2048);
+        } finally {
+            real.close();
+        }
+    }
+
+    @Test
     void flatOverridesApplyToOneRequest() throws Exception {
         var connection = mock(GeminiChatModelConnection.class);
         var setup =
