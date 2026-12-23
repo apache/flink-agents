@@ -342,6 +342,7 @@ def _deserialize_user_context(stored: dict[str, Any]) -> dict[str, Any]:
 def _save_tool_request_event_context(
     sensory_memory: MemoryObject,
     tool_request_event_id: UUID,
+    initial_request_id: UUID,
     model: str,
     prompt_args: Dict | None,
     output_schema: OutputSchema | None,
@@ -350,6 +351,7 @@ def _save_tool_request_event_context(
     """Save the context for a specific tool request event."""
     stored = sensory_memory.get(_TOOL_REQUEST_EVENT_CONTEXT) or {}
     entry = {
+        "initial_request_id": str(initial_request_id),
         "model": model,
         _PROMPT_ARGS: prompt_args if prompt_args is not None else {},
         "output_schema": output_schema.model_dump()
@@ -366,13 +368,16 @@ def _save_tool_request_event_context(
 
 
 def _get_tool_request_event_context(
-    sensory_memory: MemoryObject, request_id: UUID
+    sensory_memory: MemoryObject, request_id: UUID, initial_request_id: UUID
 ) -> Dict | None:
-    """Get and remove the context for a specific tool request event, if saved."""
+    """Consume a pending tool request only if it belongs to the responding chat."""
     context = dict(sensory_memory.get(_TOOL_REQUEST_EVENT_CONTEXT) or {})
-    removed_context = context.pop(str(request_id), None)
-    if removed_context is None:
+    removed_context = context.get(str(request_id))
+    if removed_context is None or removed_context.get("initial_request_id") != str(
+        initial_request_id
+    ):
         return None
+    del context[str(request_id)]
     sensory_memory.set(_TOOL_REQUEST_EVENT_CONTEXT, context)
     output_schema = removed_context["output_schema"]
     removed_context["output_schema"] = (
@@ -450,6 +455,7 @@ def _handle_tool_calls(
     _save_tool_request_event_context(
         ctx.sensory_memory,
         tool_request_event.id,
+        initial_request_id,
         model,
         prompt_args,
         output_schema,
@@ -1193,7 +1199,7 @@ async def _process_tool_response(event: ToolResponseEvent, ctx: RunnerContext) -
 
     # get correspond tool request event context
     tool_request_event_context = _get_tool_request_event_context(
-        sensory_memory, event.request_id
+        sensory_memory, event.request_id, initial_request_id
     )
 
     # update tool call context, and get the entire chat messages.

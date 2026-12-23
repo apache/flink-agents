@@ -261,6 +261,31 @@ class ChatModelActionStandaloneToolRequestTest {
     }
 
     @Test
+    void crossedIdsLeaveBothPendingChatsIntact() throws Exception {
+        RecordingModel model =
+                new RecordingModel(toolCall("a"), toolCall("b"), ChatFixtures.response("done"));
+        FakeRunnerContext ctx = context(model);
+        ChatModelAction.processChatRequestOrToolResponse(
+                new ChatRequestEvent("m", List.of(ChatMessage.user("first"))), ctx);
+        ToolRequestEvent first = lastToolRequest(ctx);
+        ChatModelAction.processChatRequestOrToolResponse(
+                new ChatRequestEvent("m", List.of(ChatMessage.user("second"))), ctx);
+        ToolRequestEvent second = lastToolRequest(ctx);
+        String before = memoryState(ctx);
+        ToolResponseEvent crossed =
+                answer(first, "ok").withChatRequestId(second.getChatRequestId());
+
+        assertThatThrownBy(() -> ChatModelAction.processChatRequestOrToolResponse(crossed, ctx))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Missing chat context");
+
+        assertThat(memoryState(ctx)).isEqualTo(before);
+        assertThat(model.callCount).isEqualTo(2);
+        ChatModelAction.processChatRequestOrToolResponse(answer(first, "ok"), ctx);
+        assertThat(ctx.chatResponse().getRequestId()).isEqualTo(first.getChatRequestId());
+    }
+
+    @Test
     void aChatResponseWhoseConversationWasLostRaises() throws Exception {
         RecordingModel model = new RecordingModel(toolCall("a"), ChatFixtures.response("done"));
         FakeRunnerContext ctx = context(model);

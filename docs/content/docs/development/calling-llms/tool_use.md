@@ -651,3 +651,8 @@ public static void handleToolResponse(Event event, RunnerContext ctx) {
   chat tool calls. The framework sets `chat_request_id` (`getChatRequestId()` in Java)
   on those to the ID of the `ChatRequestEvent`. Responses to direct requests do not have
   this attribute, which is what the condition above checks.
+
+When upgrading from a version that did not set `chat_request_id`, let pending chat
+tool calls finish before taking the savepoint used for the upgrade. Restored tool
+requests without this ID are treated as direct requests, so their responses cannot
+resume the original chat.

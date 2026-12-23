@@ -342,15 +342,17 @@ public class Event {
      * @throws IllegalArgumentException if the attribute is missing or not a UUID / UUID string
      */
     private static void requireUuidBuiltInAttribute(
-            String type, Map<String, Object> attributes, String name) {
+            String type, Map<String, Object> attributes, String name, boolean canonical) {
         Object value = attributes.get(name);
         if (value instanceof UUID) {
             return;
         }
         if (value instanceof String) {
             try {
-                UUID.fromString((String) value);
-                return;
+                UUID parsed = UUID.fromString((String) value);
+                if (!canonical || parsed.toString().equalsIgnoreCase((String) value)) {
+                    return;
+                }
             } catch (IllegalArgumentException ignored) {
                 // Fall through to the shared rejection below.
             }
@@ -360,7 +362,9 @@ public class Event {
                         + name
                         + "' of built-in event type '"
                         + type
-                        + "' must be a UUID or UUID string, but was "
+                        + "' must be a UUID or "
+                        + (canonical ? "canonical UUID string" : "UUID string")
+                        + ", but was "
                         + (value == null ? "null" : value.getClass().getSimpleName())
                         + ".");
     }
@@ -434,7 +438,7 @@ public class Event {
                     break;
                 case UUID:
                     if (attribute.required || attributes.get(name) != null) {
-                        requireUuidBuiltInAttribute(type, attributes, name);
+                        requireUuidBuiltInAttribute(type, attributes, name, !attribute.required);
                     }
                     break;
             }
@@ -530,7 +534,7 @@ public class Event {
             return new BuiltInAttribute(name, true, Kind.UUID, new Class<?>[0], null);
         }
 
-        /** An optional UUID attribute that, when present, must be a UUID or a UUID string. */
+        /** An optional UUID attribute accepting UUIDs or canonical hyphenated UUID strings. */
         public static BuiltInAttribute optionalUuid(String name) {
             return new BuiltInAttribute(name, false, Kind.UUID, new Class<?>[0], null);
         }

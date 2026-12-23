@@ -78,9 +78,22 @@ final class UserDefinedContext {
         }
         if (value != null && value.getClass().isArray()) {
             int length = Array.getLength(value);
-            Object copy = Array.newInstance(value.getClass().getComponentType(), length);
+            Class<?> component = value.getClass().getComponentType();
+            Object copy = Array.newInstance(component, length);
+            if (component.isPrimitive()) {
+                System.arraycopy(value, 0, copy, 0, length);
+                return copy;
+            }
             for (int i = 0; i < length; i++) {
-                Array.set(copy, i, snapshot(Array.get(value, i)));
+                Object item = snapshot(Array.get(value, i));
+                // A detached collection may no longer fit a concrete array such as LinkedList[].
+                if (item != null && !component.isInstance(item)) {
+                    Object[] widened = new Object[length];
+                    System.arraycopy(copy, 0, widened, 0, i);
+                    copy = widened;
+                    component = Object.class;
+                }
+                Array.set(copy, i, item);
             }
             return copy;
         }

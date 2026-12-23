@@ -585,7 +585,9 @@ def _tool_event_json(type_name: str, chat_request_id: object) -> str:
 @pytest.mark.parametrize(
     "type_name", [EventType.ToolRequestEvent, EventType.ToolResponseEvent]
 )
-@pytest.mark.parametrize("bad", ["bad", "", 5])
+@pytest.mark.parametrize(
+    "bad", ["bad", "", 5, "1-2-3-4-5", "0123456789abcdef0123456789abcdef"]
+)
 def test_from_json_rejects_tool_events_with_malformed_chat_request_id(
     type_name: str, bad: object
 ) -> None:

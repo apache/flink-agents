@@ -151,7 +151,7 @@ class BuiltInAttribute:
 
     @staticmethod
     def optional_uuid(name: str) -> "BuiltInAttribute":
-        """An optional UUID attribute that, when present, is a UUID or a UUID string."""
+        """Accept UUIDs or canonical hyphenated UUID strings when present."""
         return BuiltInAttribute(name, False, _AttrKind.UUID, ())
 
 
@@ -403,7 +403,11 @@ class Event(BaseModel, extra="allow"):
 
     @staticmethod
     def _require_uuid_built_in_attribute(
-        type_name: str, attributes: Dict[str, Any], name: str
+        type_name: str,
+        attributes: Dict[str, Any],
+        name: str,
+        *,
+        canonical: bool = False,
     ) -> None:
         """Assert a built-in attribute is a UUID or a UUID string.
 
@@ -415,14 +419,16 @@ class Event(BaseModel, extra="allow"):
             return
         if isinstance(value, str):
             try:
-                UUID(value)
+                parsed = UUID(value)
             except ValueError:
                 pass
             else:
-                return
+                if not canonical or str(parsed) == value.lower():
+                    return
+        expected = "canonical UUID string" if canonical else "UUID string"
         msg = (
             f"Attribute '{name}' of built-in event type '{type_name}' must be a "
-            f"UUID or UUID string, but was {type(value).__name__}."
+            f"UUID or {expected}, but was {type(value).__name__}."
         )
         raise TypeError(msg)
 
@@ -475,7 +481,10 @@ class Event(BaseModel, extra="allow"):
                 attribute.is_required or attributes[attribute.name] is not None
             ):
                 Event._require_uuid_built_in_attribute(
-                    type_name, attributes, attribute.name
+                    type_name,
+                    attributes,
+                    attribute.name,
+                    canonical=not attribute.is_required,
                 )
 
     @classmethod

@@ -1025,6 +1025,7 @@ class ChatModelActionRetryTest {
         // that produced a tool call.
         Map<UUID, Object> toolRequestEventContext = new HashMap<>();
         Map<String, Object> contextEntry = new HashMap<>();
+        contextEntry.put("initialRequestId", initialRequestId);
         contextEntry.put("model", "test-model");
         contextEntry.put("prompt_args", savedPromptArgs);
         toolRequestEventContext.put(toolRequestEventId, contextEntry);

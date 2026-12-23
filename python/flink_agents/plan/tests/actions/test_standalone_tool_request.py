@@ -222,6 +222,27 @@ def test_a_chat_response_for_another_request_raises_and_keeps_the_pending_chat()
     assert events[-1].response.text == "done"
 
 
+def test_crossed_ids_leave_both_pending_chats_intact() -> None:
+    ctx, events, model, memory = _setup(
+        _tool_call_result("a"), _tool_call_result("b"), _text_result("done")
+    )
+    _run(ChatRequestEvent("m", [ChatMessage.user("first")]), ctx)
+    first = events[-1]
+    _run(ChatRequestEvent("m", [ChatMessage.user("second")]), ctx)
+    second = events[-1]
+    before = _memory_state(memory)
+    crossed = _answer(first)
+    crossed.set_attr("chat_request_id", second.chat_request_id)
+
+    with pytest.raises(RuntimeError, match="Missing chat context"):
+        _run(crossed, ctx)
+
+    assert _memory_state(memory) == before
+    assert model.chat.call_count == 2
+    _run(_answer(first), ctx)
+    assert events[-1].request_id == first.chat_request_id
+
+
 def test_a_chat_response_whose_conversation_was_lost_raises() -> None:
     """The request context is there, the stored conversation is not."""
     ctx, events, model, memory = _setup(_tool_call_result("a"), _text_result("done"))

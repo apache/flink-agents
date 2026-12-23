@@ -848,7 +848,13 @@ class BuiltInEventsTest {
 
     private static Stream<Arguments> malformedChatRequestIds() {
         Stream.Builder<Arguments> cases = Stream.builder();
-        for (String value : List.of("\"bad\"", "\"\"", "5")) {
+        for (String value :
+                List.of(
+                        "\"bad\"",
+                        "\"\"",
+                        "5",
+                        "\"1-2-3-4-5\"",
+                        "\"0123456789abcdef0123456789abcdef\"")) {
             cases.add(
                     Arguments.of(
                             "_tool_request_event",
@@ -881,6 +887,8 @@ class BuiltInEventsTest {
                                         + "\",\"responses\":{},\"chat_request_id\":null}}");
         assertThat(request.getChatRequestId()).isNull();
         assertThat(response.getChatRequestId()).isNull();
+        assertThat(request.getAttributes()).doesNotContainKey("chat_request_id");
+        assertThat(response.getAttributes()).doesNotContainKey("chat_request_id");
     }
 
     @Test

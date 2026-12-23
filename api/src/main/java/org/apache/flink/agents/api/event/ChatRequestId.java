@@ -47,8 +47,10 @@ final class ChatRequestId {
     /** Converts the ID of a deserialized event from its JSON string form back to a UUID. */
     static void restore(Event event) {
         Object value = event.getAttr(ATTRIBUTE);
-        if (value instanceof String) {
-            event.setAttr(ATTRIBUTE, UUID.fromString((String) value));
+        if (value == null) {
+            set(event, null);
+        } else if (value instanceof String) {
+            set(event, UUID.fromString((String) value));
         }
     }
 

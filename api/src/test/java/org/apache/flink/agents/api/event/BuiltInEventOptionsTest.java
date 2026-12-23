@@ -32,6 +32,7 @@ import org.junit.jupiter.api.Test;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -224,6 +225,18 @@ class BuiltInEventOptionsTest {
         assertThat(response.getChatRequestId()).isNull();
         assertThat(roundTrip(request).getAttributes()).doesNotContainKey("chat_request_id");
         assertThat(roundTrip(response).getAttributes()).doesNotContainKey("chat_request_id");
+    }
+
+    @Test
+    void toolRequestCopiesArraysOfConcreteCollections() {
+        LinkedList<String> items = new LinkedList<>(List.of("original"));
+        LinkedList<?>[] lists = {null, items};
+        ToolCallBlock call = new ToolCallBlock("id", "lookup", Map.of("lists", lists));
+        ToolRequestEvent request = new ToolRequestEvent("m", List.of(call));
+        items.clear();
+
+        Object[] copied = (Object[]) request.getToolCalls().get(0).getInput().get("lists");
+        assertThat(copied).containsExactly(null, List.of("original"));
     }
 
     @Test

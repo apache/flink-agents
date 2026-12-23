@@ -126,6 +126,7 @@ def test_tool_request_event_context_stores_primitive_only():
     _save_tool_request_event_context(
         mem,
         uuid4(),
+        uuid4(),
         "ollama",
         {"k": "v"},
         OutputSchema(output_schema=_Result),
@@ -136,14 +137,16 @@ def test_tool_request_event_context_stores_primitive_only():
 def test_tool_request_event_context_round_trip():
     mem = _memory()
     event_id = uuid4()
+    chat_id = uuid4()
     _save_tool_request_event_context(
         mem,
         event_id,
+        chat_id,
         "ollama",
         None,
         OutputSchema(output_schema=_Result),
     )
-    context = _get_tool_request_event_context(mem, event_id)
+    context = _get_tool_request_event_context(mem, event_id, chat_id)
     assert isinstance(context["output_schema"], OutputSchema)
     assert context["output_schema"].output_schema is _Result
     assert context["model"] == "ollama"
@@ -152,17 +155,19 @@ def test_tool_request_event_context_round_trip():
 def test_get_context_none_output_schema():
     mem = _memory()
     event_id = uuid4()
-    _save_tool_request_event_context(mem, event_id, "ollama", None, None)
+    chat_id = uuid4()
+    _save_tool_request_event_context(mem, event_id, chat_id, "ollama", None, None)
     assert mem.get(_TOOL_REQUEST_EVENT_CONTEXT)[str(event_id)]["output_schema"] is None
-    context = _get_tool_request_event_context(mem, event_id)
+    context = _get_tool_request_event_context(mem, event_id, chat_id)
     assert context["output_schema"] is None
 
 
 def test_request_event_key_match_after_normalization():
     mem = _memory()
     event_id = uuid4()
-    _save_tool_request_event_context(mem, event_id, "ollama", None, None)
-    context = _get_tool_request_event_context(mem, event_id)
+    chat_id = uuid4()
+    _save_tool_request_event_context(mem, event_id, chat_id, "ollama", None, None)
+    context = _get_tool_request_event_context(mem, event_id, chat_id)
     assert context != {}
     assert context["model"] == "ollama"
 
@@ -187,8 +192,9 @@ def test_output_schema_rowtypeinfo_round_trip():
             ["result"],
         )
     )
-    _save_tool_request_event_context(mem, event_id, "ollama", None, schema)
-    context = _get_tool_request_event_context(mem, event_id)
+    chat_id = uuid4()
+    _save_tool_request_event_context(mem, event_id, chat_id, "ollama", None, schema)
+    context = _get_tool_request_event_context(mem, event_id, chat_id)
     assert isinstance(context["output_schema"], OutputSchema)
     assert context["output_schema"].output_schema.get_field_names() == ["result"]
 
@@ -197,8 +203,11 @@ def test_save_get_preserves_model_and_prompt_args():
     mem = _memory()
     event_id = uuid4()
     prompt_args = {"a": 1, "b": "x"}
-    _save_tool_request_event_context(mem, event_id, "ollama", prompt_args, None)
-    context = _get_tool_request_event_context(mem, event_id)
+    chat_id = uuid4()
+    _save_tool_request_event_context(
+        mem, event_id, chat_id, "ollama", prompt_args, None
+    )
+    context = _get_tool_request_event_context(mem, event_id, chat_id)
     assert context["model"] == "ollama"
     assert context["prompt_args"] == prompt_args
 
