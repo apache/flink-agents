@@ -186,20 +186,24 @@ Amazon S3 Vectors does **not** implement `CollectionManageableVectorStore`, so i
 
 #### S3VectorsVectorStore Parameters
 
-{{< tabs "S3VectorsVectorStore Parameters" >}}
-
-{{< tab "Java" >}}
-
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `embedding_model` | String | None     | Model resource for text queries and documents without embeddings |
-| `vector_bucket` | String | Required | S3 Vectors bucket name |
-| `vector_index` | String | Required | S3 Vectors index name within the bucket |
-| `region` | String | `"us-east-1"` | AWS region |
+| `embedding_model` | str | None | Model resource for text queries and documents without embeddings |
+| `vector_bucket` | str | Required | S3 Vectors vector bucket name. Must not be blank |
+| `vector_index` | str | Required | Vector index used when a call names no collection. Must not be blank |
+| `region` | str | AWS SDK default | AWS region of the S3 Vectors endpoint. When omitted, the AWS SDK resolves it from the `aws.region` system property, `AWS_REGION`, the AWS profile or instance metadata; if none of them sets a region, creating the store fails. Must not be blank |
+| `max_retries` | int | AWS SDK default | Number of retries the AWS SDK makes after the first attempt, so a request is attempted at most `max_retries + 1` times. Which errors are retried is decided by the retry mode. When omitted, the AWS SDK determines the maximum number of attempts. Must be at least 0 |
+| `retry_mode` | str | AWS SDK default | AWS SDK retry mode: `standard`, `adaptive` or `legacy`. When omitted, the AWS SDK resolves it from the `aws.retryMode` system property, `AWS_RETRY_MODE`, the AWS profile or `AWS_DEFAULTS_MODE` |
 
-{{< /tab >}}
+Unknown parameters are rejected when the store is created. Credentials come only from the AWS
+SDK default credentials chain.
 
-{{< /tabs >}}
+A call's collection selects another vector index in the same bucket for that call only. A query
+returns at most `limit` results; `limit` is the only result count, and the store ignores extra
+request arguments.
+
+The AWS SDK retries failed requests, including PutVectors throttling, according to its retry
+mode. For heavy bulk writes, raise `max_retries` or set `retry_mode` to `adaptive`.
 
 #### Usage Example
 

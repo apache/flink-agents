@@ -16,6 +16,7 @@
 # limitations under the License.
 #################################################################################
 import json
+from typing import get_args, get_type_hints
 
 import pytest
 
@@ -109,6 +110,19 @@ def test_azure_openai_alias_lifecycle() -> None:
                 "x-stability": "stable",
                 "x-since": "1.0.0",
             }
+
+
+def test_s3_vectors_alias_lifecycle() -> None:
+    metadata = json.loads(export())["x-clazz-aliases"]
+    assert metadata["vector_store"]["java"]["s3_vectors"] == {
+        "x-stability": "experimental",
+        "x-since": "1.0.0",
+    }
+    hints = get_type_hints(ResourceName.VectorStore.Java, include_extras=True)
+    assert get_args(hints["S3_VECTORS_VECTOR_STORE"]) == (
+        str,
+        Experimental(since="1.0.0"),
+    )
 
 
 @pytest.mark.parametrize(

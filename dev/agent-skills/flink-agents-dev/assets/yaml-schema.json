@@ -2051,6 +2051,10 @@
         "milvus": {
           "x-since": "1.0.0",
           "x-stability": "experimental"
+        },
+        "s3_vectors": {
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
         }
       }
     }
