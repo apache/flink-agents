@@ -19,7 +19,9 @@
 package org.apache.flink.agents.runtime.context;
 
 import org.apache.flink.agents.api.Event;
+import org.apache.flink.agents.api.InputEvent;
 import org.apache.flink.agents.api.agents.AgentExecutionOptions;
+import org.apache.flink.agents.api.agents.OutputSchema;
 import org.apache.flink.agents.api.chat.contextmanagement.ContextManagementOptions;
 import org.apache.flink.agents.api.chat.contextmanagement.ContextManagementPolicy;
 import org.apache.flink.agents.api.chat.messages.ChatMessage;
@@ -45,6 +47,10 @@ import org.apache.flink.agents.runtime.memory.CachedMemoryStore;
 import org.apache.flink.agents.runtime.memory.ForTestMemoryMapState;
 import org.apache.flink.agents.runtime.memory.MemoryObjectImpl;
 import org.apache.flink.agents.runtime.memory.MemoryUpdateReplayer;
+import org.apache.flink.api.common.typeinfo.TypeInformation;
+import org.apache.flink.api.common.typeinfo.Types;
+import org.apache.flink.api.java.typeutils.RowTypeInfo;
+import org.apache.flink.types.Row;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
@@ -103,6 +109,58 @@ class ChatModelActionContextRecoveryTest {
 
         assertThat(sentResult).isEqualTo(RESULT);
         assertThat(storedResult).isEqualTo(RESULT);
+    }
+
+    @Test
+    void replaysChatRequestWithPojoSchema() throws Exception {
+        assertThat(processReplayedRequest(Quantity.class))
+                .isInstanceOf(Quantity.class)
+                .extracting("qty")
+                .isEqualTo(7);
+    }
+
+    @Test
+    void replaysChatRequestWithRowSchema() throws Exception {
+        OutputSchema schema =
+                new OutputSchema(
+                        new RowTypeInfo(
+                                new TypeInformation<?>[] {Types.INT}, new String[] {"qty"}));
+        Row result = (Row) processReplayedRequest(schema);
+        assertThat(result.getField("qty")).isEqualTo(7);
+    }
+
+    public static class Quantity {
+        public int qty;
+    }
+
+    private static Object processReplayedRequest(Object schema) throws Exception {
+        ChatRequestEvent request =
+                new ChatRequestEvent("test-model", List.of(ChatMessage.user("hi")))
+                        .withOutputSchema(schema);
+        ActionState state = new ActionState(new InputEvent("input"));
+        state.addEvent(request);
+        ActionState restored = ActionStateSerde.deserialize(ActionStateSerde.serialize(state));
+        Object live = processRequest(request);
+        Object replayed =
+                processRequest(ChatRequestEvent.fromEvent(restored.getOutputEvents().get(0)));
+        assertThat(replayed).usingRecursiveComparison().isEqualTo(live);
+        return replayed;
+    }
+
+    private static Object processRequest(ChatRequestEvent request) throws Exception {
+        List<Event> sentEvents = new ArrayList<>();
+        RunnerContext ctx = context(newMemory(new ArrayList<>()), sentEvents, null);
+        BaseChatModelSetup chatModel = mock(BaseChatModelSetup.class);
+        when(ctx.getResource(anyString(), eq(ResourceType.CHAT_MODEL))).thenReturn(chatModel);
+        when(chatModel.chat(any(), any(), any()))
+                .thenReturn(new ChatResult(ChatMessage.assistant("{\"qty\":7}")));
+
+        ChatModelAction.processChatRequestOrToolResponse(request, ctx);
+
+        ChatResponseEvent response = ChatResponseEvent.fromEvent(sentEvents.get(0));
+        assertThat(response.getRequestId()).isEqualTo(request.getId());
+        assertThat(response.getResponse().getText()).isEqualTo("{\"qty\":7}");
+        return response.getStructuredOutput();
     }
 
     /**

@@ -31,8 +31,11 @@ import com.fasterxml.jackson.databind.SerializerProvider;
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import com.fasterxml.jackson.databind.annotation.JsonSerialize;
 import com.fasterxml.jackson.databind.module.SimpleModule;
+import com.fasterxml.jackson.databind.util.StdConverter;
 import org.apache.flink.agents.api.Event;
+import org.apache.flink.agents.api.agents.OutputSchema;
 import org.apache.flink.agents.api.context.MemoryUpdate;
+import org.apache.flink.agents.api.event.ChatRequestEvent;
 import org.apache.flink.agents.api.utils.JacksonMapperFactory;
 import org.apache.flink.agents.runtime.operator.ActionTask;
 import org.apache.flink.api.common.serialization.SerializerConfigImpl;
@@ -45,6 +48,8 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.util.Base64;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 /**
  * Backend-agnostic serializer/deserializer for {@link ActionState}.
@@ -113,6 +118,7 @@ public final class ActionStateSerde {
 
         // Add type information for polymorphic Event deserialization
         mapper.addMixIn(Event.class, EventTypeInfoMixin.class);
+        mapper.addMixIn(ChatRequestEvent.class, ChatRequestMixin.class);
 
         // Custom serializer for ActionTask - always serialize as null
         SimpleModule module = new SimpleModule();
@@ -136,6 +142,57 @@ public final class ActionStateSerde {
         return VALUE_SERIALIZER
                 .get()
                 .deserialize(new DataInputViewStreamWrapper(new ByteArrayInputStream(bytes)));
+    }
+
+    /**
+     * A completed action can replay a chat request without rerunning the code that set its schema.
+     * Tag the schema only in the journal, where the untyped attributes would otherwise turn a Class
+     * into a string and an OutputSchema into a map.
+     */
+    abstract static class ChatRequestMixin {
+        private static final String SCHEMA = "output_schema";
+        private static final String KIND = "@outputSchemaKind";
+
+        @JsonSerialize(converter = WriteAttributes.class)
+        @JsonDeserialize(converter = ReadAttributes.class)
+        abstract Map<String, Object> getAttributes();
+
+        static class WriteAttributes
+                extends StdConverter<Map<String, Object>, Map<String, Object>> {
+            @Override
+            public Map<String, Object> convert(Map<String, Object> attributes) {
+                // Keep the discriminator outside the value. A raw map can have any shape.
+                if (attributes.containsKey(KIND)) {
+                    throw new IllegalArgumentException("Reserved chat journal attribute: " + KIND);
+                }
+                Object schema = attributes.get(SCHEMA);
+                if (!(schema instanceof Class<?>) && !(schema instanceof OutputSchema)) {
+                    return attributes;
+                }
+                Map<String, Object> copy = new LinkedHashMap<>(attributes);
+                copy.put(KIND, schema instanceof Class<?> ? "class" : "row");
+                return copy;
+            }
+        }
+
+        static class ReadAttributes extends StdConverter<Map<String, Object>, Map<String, Object>> {
+            @Override
+            public Map<String, Object> convert(Map<String, Object> attributes) {
+                Object kind = attributes.remove(KIND);
+                if (kind == null) {
+                    return attributes;
+                }
+                Object schema = attributes.get(SCHEMA);
+                if ("class".equals(kind) && schema instanceof String) {
+                    attributes.put(SCHEMA, OBJECT_MAPPER.convertValue(schema, Class.class));
+                } else if ("row".equals(kind) && schema instanceof Map) {
+                    attributes.put(SCHEMA, OBJECT_MAPPER.convertValue(schema, OutputSchema.class));
+                } else {
+                    throw new IllegalArgumentException("Invalid tagged chat output schema");
+                }
+                return attributes;
+            }
+        }
     }
 
     /** Mixin to add type information for Event hierarchy. */
