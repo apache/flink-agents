@@ -45,7 +45,22 @@ If both approaches are available, weigh response latency against the cost of pol
 | Query load | No additional queries | Increases with the number of pending requests and the polling frequency |
 | Timer use | Handle timeouts | Schedule status checks and handle timeouts |
 
-The following sections illustrate both approaches using human approval as an example.
+The two examples below illustrate these approaches using the same job scaling scenario.
+
+## Scaling a Flink Job with Human Approval {#example-scenario}
+
+`JobOperationsAgent` asks a chat model to analyze a Flink job's metrics, recommend a
+target parallelism, and explain its recommendation. For example, given a backpressure
+ratio of 0.9, the model might suggest increasing parallelism from 4 to 8.
+
+**Every increase requires human approval.** If the target exceeds the current parallelism,
+the Agent saves the proposed change and the reason, then requests approval. The downstream
+operator applies the saved change only on `APPROVED`.
+
+In these examples, the Agent allows one pending request per deployment and ignores new
+metrics for that deployment while it waits for a decision. Your application can choose
+a different policy. For example, it can buffer incoming metrics, cancel a request when
+backpressure subsides, or track multiple pending requests for the same key.
 
 ## Receive Responses Through an Input Stream {#push}
 
@@ -55,7 +70,7 @@ The Flink job reads business events and approval results from two sources. Combi
 streams with `DataStream.union` and partition the result by business key so the Agent can
 retrieve the proposal when the decision arrives.
 
-{{< img src="fig/hitl/approval-stream.svg" width="680" alt="Business events and approval results are merged and keyed before reaching the Agent. The approval system writes the approver's decision to the result stream." >}}
+{{< img src="/fig/hitl/approval-stream.svg" width="680" alt="Business events and approval results are merged and keyed before reaching the Agent. The approval system writes the approver's decision to the result stream." >}}
 
 1. The Agent evaluates a business event and requests approval if the proposed operation
    requires it.
@@ -84,12 +99,15 @@ later run.
 #### 1. Save the Pending Proposal {#save-proposal}
 
 Assign each proposal a unique `request_id` and reuse it when retrying the same request.
+In the scaling examples, the upstream system deduplicates metric events. Each event has
+a unique numeric `event_id` within its deployment and produces at most one proposal, so
+the Agent can use `event_id` as `request_id`.
+
 Save the ID and the context needed to resume the operation in
 [Short-Term Memory]({{< ref "docs/development/memory/sensory_and_short_term_memory" >}}).
-
-The context depends on your application. For a job change, it can include the operation
-and its arguments. If approval can expire, set the deadline when you first request
-approval. This example stores it as `deadline_ms` in milliseconds since the Unix epoch.
+For a job change, this context can include the operation and its arguments. The examples
+set the deadline to 30 minutes after the Agent first requests approval and store it as
+`deadline_ms` in milliseconds since the Unix epoch.
 
 {{< tabs "approval-memory" >}}
 {{< tab "Python" >}}
@@ -105,13 +123,12 @@ ctx.short_term_memory.set("pending_approval", {
 
 {{< tab "Java" >}}
 ```java
-ctx.getShortTermMemory().set(
-        "pending_approval",
-        Map.of(
-                "request_id", requestId,
-                "operation", "update_parallelism",
-                "arguments", Map.of("job_id", jobId, "parallelism", 8),
-                "deadline_ms", deadlineMs));
+Map<String, Object> proposal = new HashMap<>();
+proposal.put("request_id", requestId);
+proposal.put("operation", "update_parallelism");
+proposal.put("arguments", new HashMap<>(Map.of("job_id", jobId, "parallelism", 8)));
+proposal.put("deadline_ms", deadlineMs);
+ctx.getShortTermMemory().set("pending_approval", proposal);
 ```
 {{< /tab >}}
 {{< /tabs >}}
@@ -197,7 +214,8 @@ public static void onTimeout(Event event, RunnerContext ctx) throws Exception {
     }
 
     memory.set("pending_approval", null);
-    ctx.sendEvent(new OutputEvent(Map.of("status", "EXPIRED", "proposal", pending)));
+    ctx.sendEvent(new OutputEvent(
+            new HashMap<>(Map.of("status", "EXPIRED", "proposal", pending))));
 }
 ```
 {{< /tab >}}
@@ -208,6 +226,7 @@ public static void onTimeout(Event event, RunnerContext ctx) throws Exception {
 When an `APPROVED` or `DENIED` reply arrives, read `pending_approval` for the current key.
 Ignore the reply if no request is pending or the `request_id` differs. This prevents a
 late or duplicate reply from authorizing a different operation.
+Use the same data type for `request_id` in the approval request and the reply.
 
 For a matching reply, check the deadline, cancel the timer, and clear the pending state.
 If the Agent processes the reply at or after the deadline, treat the request as expired
@@ -256,7 +275,8 @@ public static void onReply(Event event, RunnerContext ctx) throws Exception {
 
     ctx.cancelTimer("approval:" + id);
     memory.set("pending_approval", null);
-    ctx.sendEvent(new OutputEvent(Map.of("status", status, "proposal", pending)));
+    ctx.sendEvent(new OutputEvent(
+            new HashMap<>(Map.of("status", status, "proposal", pending))));
 }
 ```
 {{< /tab >}}
@@ -268,14 +288,10 @@ public static void onReply(Event event, RunnerContext ctx) throws Exception {
   with the saved arguments.
 - **On rejection or timeout**, skip the operation.
 
-### Example: A Flink Job Operations Agent
+### Example {#example-a-flink-job-operations-agent}
 
-`JobOperationsAgent` requests approval to double a Flink job's parallelism when its
-backpressure ratio reaches 80% or higher. For example, at 90% backpressure, the Agent
-proposes increasing the parallelism of the `orders` job from 4 to 8.
-
-**The 30-minute approval window starts when the Agent requests approval.** The Agent
-must process the approval before the deadline.
+Both examples assume you have [registered a chat model]({{< ref "docs/development/create-agent/resources#programmatic-api" >}})
+named `scaling_model` on the agents execution environment.
 
 #### Connect the Business Event and Approval Result Streams
 
@@ -326,10 +342,14 @@ The system writes decisions to the source that feeds `approval_results`
 
 #### Decide Whether to Scale Up and Handle Approval
 
-Both examples assume that the upstream system deduplicates metric events and that
-`event_id` is unique within each deployment. Each event produces at most one proposal, so
-the Agent can use `event_id` as `request_id`. While approval is pending, the Agent ignores
-new metrics for that deployment.
+The first Action sends the current parallelism and backpressure ratio to the model.
+The [chat request]({{< ref "docs/development/calling-llms/chat#chat-events" >}}) carries
+the deployment and event IDs in its user context, outside the prompt. The next Action
+reads those IDs from the response and the proposed parallelism and reason from the
+model's [structured output]({{< ref "docs/development/calling-llms/structured-output" >}}).
+It starts the approval window only if it requests an increase.
+For how to preserve the original deadline during recovery, see
+[Practical Considerations](#practical-considerations).
 
 {{< tabs "human-approval" >}}
 {{< tab "Python" >}}
@@ -337,34 +357,69 @@ new metrics for that deployment.
 from datetime import datetime, timezone
 from time import time_ns
 
+from pydantic import BaseModel
+
 from flink_agents.api.agents.agent import Agent
+from flink_agents.api.agents.types import OutputSchema
+from flink_agents.api.chat_message import ChatMessage
 from flink_agents.api.decorators import action
+from flink_agents.api.events.chat_event import ChatRequestEvent, ChatResponseEvent
 from flink_agents.api.events.event import Event, InputEvent, OutputEvent
 from flink_agents.api.runner_context import RunnerContext, TimerMode
+
+
+class ScalingAdvice(BaseModel):
+    target_parallelism: int
+    reason: str
 
 
 class JobOperationsAgent(Agent):
     @action("type == EventType.InputEvent && input.kind == 'BUSINESS_EVENT'")
     @staticmethod
     def on_business_event(event: Event, ctx: RunnerContext) -> None:
-        memory = ctx.short_term_memory
-        if memory.get("pending_approval"):
+        if ctx.short_term_memory.get("pending_approval"):
             return
 
         metrics = InputEvent.from_event(event).input
-        if metrics["backpressure_ratio"] < 0.8:
+        prompt = (
+            f"Flink job parallelism: {metrics['current_parallelism']}. "
+            f"Backpressure ratio: {metrics['backpressure_ratio']}. "
+            "Recommend a target parallelism and explain why. Keep the current "
+            "value unless the metrics justify scaling up. Return JSON with "
+            "target_parallelism (integer) and reason (string)."
+        )
+        ctx.send_event(ChatRequestEvent(
+            model="scaling_model",
+            messages=[ChatMessage.user(prompt)],
+            output_schema=OutputSchema(output_schema=ScalingAdvice),
+            user_context=metrics,
+        ))
+
+    @action(ChatResponseEvent.EVENT_TYPE)
+    @staticmethod
+    def on_recommendation(event: Event, ctx: RunnerContext) -> None:
+        response = ChatResponseEvent.from_event(event)
+        if response.is_failed:
+            raise RuntimeError(response.error)
+
+        metrics = response.user_context
+        advice = ScalingAdvice.model_validate(response.structured_output)
+        if advice.target_parallelism <= metrics["current_parallelism"]:
             return
 
         request_id = metrics["event_id"]
+        # Recomputing the deadline on replay can extend the approval window.
+        # See Practical Considerations.
         deadline_ms = time_ns() // 1_000_000 + 30 * 60 * 1000
         proposal = {
             "deployment_id": metrics["deployment_id"],
             "request_id": request_id,
             "operation": "update_parallelism",
-            "arguments": {"parallelism": metrics["current_parallelism"] * 2},
+            "arguments": {"parallelism": advice.target_parallelism},
+            "reason": advice.reason,
             "deadline_ms": deadline_ms,
         }
-        memory.set("pending_approval", proposal)
+        ctx.short_term_memory.set("pending_approval", proposal)
         ctx.register_timer_at(
             f"approval:{request_id}",
             datetime.fromtimestamp(deadline_ms / 1000, timezone.utc),
@@ -406,17 +461,28 @@ class JobOperationsAgent(Agent):
 {{< tab "Java" >}}
 ```java
 import org.apache.flink.agents.api.Event;
+import org.apache.flink.agents.api.EventType;
 import org.apache.flink.agents.api.InputEvent;
 import org.apache.flink.agents.api.OutputEvent;
 import org.apache.flink.agents.api.agents.Agent;
 import org.apache.flink.agents.api.annotation.Action;
+import org.apache.flink.agents.api.chat.messages.ChatMessage;
 import org.apache.flink.agents.api.context.RunnerContext;
 import org.apache.flink.agents.api.context.TimerMode;
+import org.apache.flink.agents.api.event.ChatRequestEvent;
+import org.apache.flink.agents.api.event.ChatResponseEvent;
 
 import java.time.Instant;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 public class JobOperationsAgent extends Agent {
+    public static class ScalingAdvice {
+        public int targetParallelism;
+        public String reason;
+    }
+
     @Action("type == EventType.InputEvent && input.kind == 'BUSINESS_EVENT'")
     public static void onBusinessEvent(Event event, RunnerContext ctx) throws Exception {
         var memory = ctx.getShortTermMemory();
@@ -426,24 +492,49 @@ public class JobOperationsAgent extends Agent {
         }
 
         Map<?, ?> metrics = (Map<?, ?>) InputEvent.fromEvent(event).getInput();
-        if (((Number) metrics.get("backpressure_ratio")).doubleValue() < 0.8) {
+        String prompt = "Flink job parallelism: " + metrics.get("current_parallelism")
+                + ". Backpressure ratio: " + metrics.get("backpressure_ratio")
+                + ". Recommend a target parallelism and explain why. Keep the current "
+                + "value unless the metrics justify scaling up. Return JSON with "
+                + "targetParallelism (integer) and reason (string).";
+        ctx.sendEvent(new ChatRequestEvent("scaling_model", List.of(ChatMessage.user(prompt)))
+                .withOutputSchema(ScalingAdvice.class)
+                .withUserContext(Map.of(
+                        "deployment_id", metrics.get("deployment_id"),
+                        "event_id", metrics.get("event_id"),
+                        "current_parallelism", metrics.get("current_parallelism"))));
+    }
+
+    @Action(EventType.ChatResponseEvent)
+    public static void onRecommendation(Event event, RunnerContext ctx) throws Exception {
+        ChatResponseEvent response = ChatResponseEvent.fromEvent(event);
+        if (response.isFailed()) {
+            throw new IllegalStateException(response.getError());
+        }
+
+        var metrics = response.getUserContext();
+        ScalingAdvice advice = (ScalingAdvice) response.getStructuredOutput();
+        if (advice.targetParallelism <= ((Number) metrics.get("current_parallelism")).intValue()) {
             return;
         }
 
         long id = ((Number) metrics.get("event_id")).longValue();
+        // Recomputing the deadline on replay can extend the approval window.
+        // See Practical Considerations.
         long deadline = System.currentTimeMillis() + 30 * 60 * 1000L;
-        int parallelism = ((Number) metrics.get("current_parallelism")).intValue();
-        Map<String, Object> proposal = Map.of(
-                "deployment_id", metrics.get("deployment_id"),
-                "request_id", id,
-                "operation", "update_parallelism",
-                "arguments", Map.of("parallelism", parallelism * 2),
-                "deadline_ms", deadline);
-        memory.set("pending_approval", proposal);
+        Map<String, Object> proposal = new HashMap<>();
+        proposal.put("deployment_id", metrics.get("deployment_id"));
+        proposal.put("request_id", id);
+        proposal.put("operation", "update_parallelism");
+        proposal.put("arguments", new HashMap<>(Map.of("parallelism", advice.targetParallelism)));
+        proposal.put("reason", advice.reason);
+        proposal.put("deadline_ms", deadline);
+        ctx.getShortTermMemory().set("pending_approval", proposal);
         ctx.registerTimerAt("approval:" + id, Instant.ofEpochMilli(deadline),
                 new Event("approval_timeout", Map.of("request_id", id)),
                 TimerMode.TRIGGER_AFTER_CURRENT_RUN);
-        ctx.sendEvent(new OutputEvent(Map.of("status", "PENDING", "proposal", proposal)));
+        ctx.sendEvent(new OutputEvent(
+                new HashMap<>(Map.of("status", "PENDING", "proposal", proposal))));
     }
 
     @Action("type == EventType.InputEvent && input.kind in ['APPROVED', 'DENIED']")
@@ -465,7 +556,8 @@ public class JobOperationsAgent extends Agent {
 
         ctx.cancelTimer("approval:" + id);
         memory.set("pending_approval", null);
-        ctx.sendEvent(new OutputEvent(Map.of("status", status, "proposal", pending)));
+        ctx.sendEvent(new OutputEvent(
+                new HashMap<>(Map.of("status", status, "proposal", pending))));
     }
 
     @Action("approval_timeout")
@@ -479,7 +571,8 @@ public class JobOperationsAgent extends Agent {
         }
 
         memory.set("pending_approval", null);
-        ctx.sendEvent(new OutputEvent(Map.of("status", "EXPIRED", "proposal", pending)));
+        ctx.sendEvent(new OutputEvent(
+                new HashMap<>(Map.of("status", "EXPIRED", "proposal", pending))));
     }
 }
 ```
@@ -497,7 +590,7 @@ change to avoid reducing parallelism to 8.
 The Agent receives only business events from the input stream. After it submits a request,
 a timer triggers an Action to check the approval status, even if no new events arrive.
 
-{{< img src="fig/hitl/approval-polling.svg" width="680" alt="The Agent receives keyed business events, submits approval requests, and sets a timer to check each pending request." >}}
+{{< img src="/fig/hitl/approval-polling.svg" width="680" alt="The Agent receives keyed business events, submits approval requests, and sets a timer to check each pending request." >}}
 
 ### How the Agent Handles Approval {#pull-steps}
 
@@ -512,14 +605,17 @@ store it alongside `request_id` in Short-Term Memory for subsequent queries.
 After submitting the request, register a
 [processing-time timer]({{< ref "docs/development/create-agent/actions#delayed-execution" >}})
 with `TRIGGER_AFTER_CURRENT_RUN` and return from the Action. The example schedules the next
-check after the polling interval (`POLL_MS`) or at the approval deadline, whichever comes first.
+check after the polling interval (`POLL_INTERVAL_MS`) or at the approval deadline, whichever comes first.
+
+Use `CURRENT_RUN_WAIT_FOR_TRIGGER` for each poll if later inputs with the same key
+should wait until the Agent receives a decision or the request times out.
 
 {{< tabs "pull-timer-example" >}}
 {{< tab "Python" >}}
 ```python
 def schedule_check(ctx, proposal):
     request_id = proposal["request_id"]
-    next_ms = min(time_ns() // 1_000_000 + POLL_MS, proposal["deadline_ms"])
+    next_ms = min(time_ns() // 1_000_000 + POLL_INTERVAL_MS, proposal["deadline_ms"])
     ctx.register_timer_at(
         f"approval-check:{request_id}",
         datetime.fromtimestamp(next_ms / 1000, timezone.utc),
@@ -534,7 +630,7 @@ def schedule_check(ctx, proposal):
 private static void scheduleCheck(RunnerContext ctx, Map<?, ?> proposal) {
     long id = ((Number) proposal.get("request_id")).longValue();
     long deadline = ((Number) proposal.get("deadline_ms")).longValue();
-    long next = Math.min(System.currentTimeMillis() + POLL_MS, deadline);
+    long next = Math.min(System.currentTimeMillis() + POLL_INTERVAL_MS, deadline);
     ctx.registerTimerAt("approval-check:" + id, Instant.ofEpochMilli(next),
             new Event("check_approval", Map.of("request_id", id)),
             TimerMode.TRIGGER_AFTER_CURRENT_RUN);
@@ -603,17 +699,18 @@ public static void checkApproval(Event event, RunnerContext ctx) throws Exceptio
     }
 
     memory.set("pending_approval", null);
-    ctx.sendEvent(new OutputEvent(Map.of("status", status, "proposal", pending)));
+    ctx.sendEvent(new OutputEvent(
+            new HashMap<>(Map.of("status", status, "proposal", pending))));
 }
 ```
 {{< /tab >}}
 {{< /tabs >}}
 
-### Example: A Flink Job Operations Agent {#pull-example}
+### Example {#pull-example}
 
-This example uses the same [job scaling scenario](#example-a-flink-job-operations-agent).
-Here, `JobOperationsAgent` submits requests directly to the approval system and polls for
-a decision every five minutes.
+Use the same [scaling scenario](#example-scenario) and `scaling_model` as above.
+Here, `JobOperationsAgent` submits each proposed increase directly to the approval system
+and polls for a decision every five minutes.
 
 #### Connect the Business Event Stream {#pull-source}
 
@@ -673,6 +770,9 @@ Java `ApprovalService` class.
   `PENDING`, `APPROVED`, or `DENIED`. Raise an exception if the query fails or the status
   is unknown.
 
+Reusing a ticket alone does not restore the Agent's original deadline. See
+[Practical Considerations](#practical-considerations).
+
 {{< tabs "polling-approval" >}}
 {{< tab "Python" >}}
 ```python
@@ -680,20 +780,25 @@ from datetime import datetime, timezone
 from time import time_ns
 
 from approval_service import get_approval_status, submit_approval
+from pydantic import BaseModel
+
 from flink_agents.api.agents.agent import Agent
+from flink_agents.api.agents.types import OutputSchema
+from flink_agents.api.chat_message import ChatMessage
 from flink_agents.api.decorators import action
+from flink_agents.api.events.chat_event import ChatRequestEvent, ChatResponseEvent
 from flink_agents.api.events.event import Event, InputEvent, OutputEvent
 from flink_agents.api.events.event_type import EventType
 from flink_agents.api.runner_context import RunnerContext, TimerMode
 
 
-POLL_MS = 5 * 60 * 1000
+POLL_INTERVAL_MS = 5 * 60 * 1000
 TIMEOUT_MS = 30 * 60 * 1000
 
 
 def schedule_check(ctx, proposal):
     request_id = proposal["request_id"]
-    next_ms = min(time_ns() // 1_000_000 + POLL_MS, proposal["deadline_ms"])
+    next_ms = min(time_ns() // 1_000_000 + POLL_INTERVAL_MS, proposal["deadline_ms"])
     ctx.register_timer_at(
         f"approval-check:{request_id}",
         datetime.fromtimestamp(next_ms / 1000, timezone.utc),
@@ -702,28 +807,58 @@ def schedule_check(ctx, proposal):
     )
 
 
+class ScalingAdvice(BaseModel):
+    target_parallelism: int
+    reason: str
+
+
 class JobOperationsAgent(Agent):
     @action(EventType.InputEvent)
     @staticmethod
     def on_business_event(event: Event, ctx: RunnerContext) -> None:
-        memory = ctx.short_term_memory
-        if memory.get("pending_approval"):
+        if ctx.short_term_memory.get("pending_approval"):
             return
 
         metrics = InputEvent.from_event(event).input
-        if metrics["backpressure_ratio"] < 0.8:
+        prompt = (
+            f"Flink job parallelism: {metrics['current_parallelism']}. "
+            f"Backpressure ratio: {metrics['backpressure_ratio']}. "
+            "Recommend a target parallelism and explain why. Keep the current "
+            "value unless the metrics justify scaling up. Return JSON with "
+            "target_parallelism (integer) and reason (string)."
+        )
+        ctx.send_event(ChatRequestEvent(
+            model="scaling_model",
+            messages=[ChatMessage.user(prompt)],
+            output_schema=OutputSchema(output_schema=ScalingAdvice),
+            user_context=metrics,
+        ))
+
+    @action(ChatResponseEvent.EVENT_TYPE)
+    @staticmethod
+    def on_recommendation(event: Event, ctx: RunnerContext) -> None:
+        response = ChatResponseEvent.from_event(event)
+        if response.is_failed:
+            raise RuntimeError(response.error)
+
+        metrics = response.user_context
+        advice = ScalingAdvice.model_validate(response.structured_output)
+        if advice.target_parallelism <= metrics["current_parallelism"]:
             return
 
         request_id = metrics["event_id"]
+        # Recomputing the deadline on replay can extend the approval window.
+        # See Practical Considerations.
         deadline_ms = time_ns() // 1_000_000 + TIMEOUT_MS
         proposal = {
             "deployment_id": metrics["deployment_id"],
             "request_id": request_id,
             "operation": "update_parallelism",
-            "arguments": {"parallelism": metrics["current_parallelism"] * 2},
+            "arguments": {"parallelism": advice.target_parallelism},
+            "reason": advice.reason,
             "deadline_ms": deadline_ms,
         }
-        memory.set("pending_approval", proposal)
+        ctx.short_term_memory.set("pending_approval", proposal)
         submit_approval(proposal)
         schedule_check(ctx, proposal)
 
@@ -758,15 +893,25 @@ import org.apache.flink.agents.api.InputEvent;
 import org.apache.flink.agents.api.OutputEvent;
 import org.apache.flink.agents.api.agents.Agent;
 import org.apache.flink.agents.api.annotation.Action;
+import org.apache.flink.agents.api.chat.messages.ChatMessage;
 import org.apache.flink.agents.api.context.RunnerContext;
 import org.apache.flink.agents.api.context.TimerMode;
+import org.apache.flink.agents.api.event.ChatRequestEvent;
+import org.apache.flink.agents.api.event.ChatResponseEvent;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 public class JobOperationsAgent extends Agent {
-    private static final long POLL_MS = Duration.ofMinutes(5).toMillis();
+    public static class ScalingAdvice {
+        public int targetParallelism;
+        public String reason;
+    }
+
+    private static final long POLL_INTERVAL_MS = Duration.ofMinutes(5).toMillis();
     private static final long TIMEOUT_MS = Duration.ofMinutes(30).toMillis();
 
     @Action(EventType.InputEvent)
@@ -778,20 +923,44 @@ public class JobOperationsAgent extends Agent {
         }
 
         Map<?, ?> metrics = (Map<?, ?>) InputEvent.fromEvent(event).getInput();
-        if (((Number) metrics.get("backpressure_ratio")).doubleValue() < 0.8) {
+        String prompt = "Flink job parallelism: " + metrics.get("current_parallelism")
+                + ". Backpressure ratio: " + metrics.get("backpressure_ratio")
+                + ". Recommend a target parallelism and explain why. Keep the current "
+                + "value unless the metrics justify scaling up. Return JSON with "
+                + "targetParallelism (integer) and reason (string).";
+        ctx.sendEvent(new ChatRequestEvent("scaling_model", List.of(ChatMessage.user(prompt)))
+                .withOutputSchema(ScalingAdvice.class)
+                .withUserContext(Map.of(
+                        "deployment_id", metrics.get("deployment_id"),
+                        "event_id", metrics.get("event_id"),
+                        "current_parallelism", metrics.get("current_parallelism"))));
+    }
+
+    @Action(EventType.ChatResponseEvent)
+    public static void onRecommendation(Event event, RunnerContext ctx) throws Exception {
+        ChatResponseEvent response = ChatResponseEvent.fromEvent(event);
+        if (response.isFailed()) {
+            throw new IllegalStateException(response.getError());
+        }
+
+        var metrics = response.getUserContext();
+        ScalingAdvice advice = (ScalingAdvice) response.getStructuredOutput();
+        if (advice.targetParallelism <= ((Number) metrics.get("current_parallelism")).intValue()) {
             return;
         }
 
         long id = ((Number) metrics.get("event_id")).longValue();
+        // Recomputing the deadline on replay can extend the approval window.
+        // See Practical Considerations.
         long deadline = System.currentTimeMillis() + TIMEOUT_MS;
-        int parallelism = ((Number) metrics.get("current_parallelism")).intValue();
-        Map<String, Object> proposal = Map.of(
-                "deployment_id", metrics.get("deployment_id"),
-                "request_id", id,
-                "operation", "update_parallelism",
-                "arguments", Map.of("parallelism", parallelism * 2),
-                "deadline_ms", deadline);
-        memory.set("pending_approval", proposal);
+        Map<String, Object> proposal = new HashMap<>();
+        proposal.put("deployment_id", metrics.get("deployment_id"));
+        proposal.put("request_id", id);
+        proposal.put("operation", "update_parallelism");
+        proposal.put("arguments", new HashMap<>(Map.of("parallelism", advice.targetParallelism)));
+        proposal.put("reason", advice.reason);
+        proposal.put("deadline_ms", deadline);
+        ctx.getShortTermMemory().set("pending_approval", proposal);
         ApprovalService.submitApproval(proposal);
         scheduleCheck(ctx, proposal);
     }
@@ -819,13 +988,14 @@ public class JobOperationsAgent extends Agent {
         }
 
         memory.set("pending_approval", null);
-        ctx.sendEvent(new OutputEvent(Map.of("status", status, "proposal", pending)));
+        ctx.sendEvent(new OutputEvent(
+                new HashMap<>(Map.of("status", status, "proposal", pending))));
     }
 
     private static void scheduleCheck(RunnerContext ctx, Map<?, ?> proposal) {
         long id = ((Number) proposal.get("request_id")).longValue();
         long deadline = ((Number) proposal.get("deadline_ms")).longValue();
-        long next = Math.min(System.currentTimeMillis() + POLL_MS, deadline);
+        long next = Math.min(System.currentTimeMillis() + POLL_INTERVAL_MS, deadline);
         ctx.registerTimerAt("approval-check:" + id, Instant.ofEpochMilli(next),
                 new Event("check_approval", Map.of("request_id", id)),
                 TimerMode.TRIGGER_AFTER_CURRENT_RUN);
@@ -840,9 +1010,39 @@ polling and sends the approved proposal downstream.
 
 ## Practical Considerations
 
-| Question | Recommendation |
+### Approval Timeout Semantics
+
+Both examples use processing time. If the deadline is 10:30 and a human approves the
+request at 10:29, the Agent still treats the request as expired if it processes the
+result at 10:30 or later.
+
+- **Input stream.** Delivery or processing delays can prevent the Agent from handling
+  the approval before the deadline.
+- **Polling.** A human may approve the request between the last poll and the deadline.
+  At the deadline, the Agent marks the request as expired without checking again.
+
+If the time of the human decision determines whether an approval is valid, check the
+decision time recorded by the approval system against the original deadline before
+expiring the request. Alternatively, let the approval system determine the final outcome.
+
+### Failure Recovery
+
+| Scenario | Recommendation |
 | --- | --- |
-| How do I preserve the deadline after recovery? | Reuse the original `deadline_ms`. If the checkpoint lacks the pending proposal, look up the original deadline in the approval system by business key and `request_id`. |
-| What if a response arrives before the business event? | `union` does not guarantee ordering across streams. The example ignores unmatched responses. If you need to recover a decision during replay, look it up by request ID after restoring the proposal. |
-| Can polling miss an approval just before the deadline? | Yes. The example requires the Agent to observe the decision before the deadline. If the time of the human decision matters, query once more at the deadline and check the recorded decision time. |
-| How do I avoid applying a change twice? | Reuse the same ticket for retries with the same business key and request ID. Use an idempotency key when applying the change. See [Consistency]({{< ref "docs/operations/consistency" >}}). |
+| The 30-minute approval window may restart if the checkpoint lacks the pending proposal. | Before calling the model again, look up the ticket by business key and `request_id`. If it exists, restore the original proposal and use its `deadline_ms` for both the timer and the deadline check. |
+| The job recovers after the deadline, even though a human approved the request on time. | An overdue timer may fire before the approval result is replayed. Even if the result arrives first, the processing-time check will treat it as expired. If the decision time matters, check the recorded decision before acting on either event. |
+| The approval result is replayed before the original business event. | In the input stream example, `union` does not guarantee ordering across streams. The Agent ignores replies without a matching pending request. Buffer unmatched replies or retrieve the decision from the approval system after restoring the proposal. |
+
+### Other Considerations
+
+| Scenario | Recommendation |
+| --- | --- |
+| Pending approval state may expire before the Agent processes the decision. | If you enable Short-Term Memory TTL, set it long enough to cover the approval window plus expected downtime and recovery time. |
+| An approval request may be submitted more than once. | The approval system should reuse the same ticket for submissions with the same business key and `request_id`, preserving the original proposal and deadline. |
+| The downstream operator may receive the same approved change more than once. | The operator should ensure that applying the same approved change again has no additional effect. |
+
+When an Action submits requests directly, [Durable Execution]({{< ref "docs/development/create-agent/actions#durable-execution" >}})
+can avoid repeated calls during recovery by reusing saved results. This requires
+checkpointing and an Action State Store. The approval system still needs to deduplicate
+requests because the job can fail after the system creates a ticket but before Flink
+Agents saves the result.
