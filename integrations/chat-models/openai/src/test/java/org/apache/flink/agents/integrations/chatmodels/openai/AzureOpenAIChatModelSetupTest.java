@@ -38,6 +38,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -147,7 +148,11 @@ class AzureOpenAIChatModelSetupTest {
                         "    model: ' '",
                         "    temperature: -1",
                         "    max_completion_tokens: -1",
+                        "    timeout: -1",
+                        "    extra_headers: {X-Route: 1}",
                         "    additional_kwargs:",
+                        "      timeout: '2500 ms'",
+                        "      extra_headers: {X-Route: setup}",
                         "      model: deployment",
                         "      temperature: '0'",
                         "      max_completion_tokens: '2147483647'",
@@ -164,6 +169,8 @@ class AzureOpenAIChatModelSetupTest {
                 .containsEntry("model", "deployment")
                 .containsEntry("temperature", 0.0d)
                 .containsEntry("max_completion_tokens", Integer.MAX_VALUE)
+                .containsEntry("timeout", Duration.ofMillis(2500))
+                .containsEntry("extra_headers", Map.of("X-Route", "setup"))
                 .containsEntry("seed", 7)
                 .doesNotContainKey("additional_kwargs");
     }
@@ -181,6 +188,18 @@ class AzureOpenAIChatModelSetupTest {
                 Arguments.of("max_completion_tokens", 1.5),
                 Arguments.of("max_completion_tokens", 2147483648L),
                 Arguments.of("max_completion_tokens", 4294967297L),
+                Arguments.of("timeout", -1),
+                Arguments.of("timeout", 2147483648L),
+                Arguments.of("extra_headers", Map.of("X-Route", 1)),
+                Arguments.of("extra_headers", Map.of("Api-Key", "secret")),
+                Arguments.of("extra_headers", Map.of("X-Route", "a", "x-route", "b")),
+                Arguments.of("extra_headers", Map.of("Bad Name", "secret")),
+                Arguments.of("extra_headers", Map.of("X-Route", "secret\r\n")),
+                Arguments.of("extra_headers", Map.of("X-Route", "secret\u0001value")),
+                Arguments.of("extra_headers", Map.of("X-Route", "secret\u00e9")),
+                Arguments.of("extra_headers", Map.of("X-Route", " secret")),
+                Arguments.of("extra_query", Map.of(1, "secret")),
+                Arguments.of("extra_query", Map.of("API-Version", "secret")),
                 Arguments.of("additional_kwargs", null));
     }
 
@@ -195,7 +214,8 @@ class AzureOpenAIChatModelSetupTest {
         for (ResourceDescriptor descriptor : List.of(named, extra)) {
             assertThatThrownBy(() -> new AzureOpenAIChatModelSetup(descriptor, NOOP))
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessageContaining(key);
+                    .hasMessageContaining(key)
+                    .hasMessageNotContaining("secret");
         }
     }
 
@@ -281,6 +301,31 @@ class AzureOpenAIChatModelSetupTest {
 
         assertThat(body.path("logprobs").isBoolean()).isTrue();
         assertThat(body.path("logprobs").booleanValue()).isFalse();
+    }
+
+    @Test
+    void forwardsNestedBodyFieldsWithoutTransportOptions() throws Exception {
+        Map<String, Object> nested = Map.of("filters", List.of(Map.of("enabled", true)));
+        JsonNode body =
+                requestBody(
+                        chatDescriptor()
+                                .addInitialArgument("extra_headers", Map.of("X-Route", "setup"))
+                                .addInitialArgument("extra_query", Map.of("route", "setup"))
+                                .addInitialArgument("timeout", "5 s")
+                                .addInitialArgument(
+                                        "additional_kwargs",
+                                        Map.of(
+                                                "extra_body",
+                                                nested,
+                                                "data_sources",
+                                                List.of(nested)))
+                                .build());
+        assertThat(body.path("extra_body")).isEqualTo(STRICT_JSON.valueToTree(nested));
+        assertThat(body.path("data_sources")).isEqualTo(STRICT_JSON.valueToTree(List.of(nested)));
+        assertThat(body.has("filters")).isFalse();
+        for (String key : List.of("extra_headers", "extra_query", "timeout")) {
+            assertThat(body.has(key)).as(key).isFalse();
+        }
     }
 
     @Test

@@ -20,9 +20,10 @@
 import json
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import httpx
+import httpx2
 import pytest
 from openai import AzureOpenAI
 from pydantic import ValidationError
@@ -210,57 +211,104 @@ def test_logprobs_can_be_disabled_for_one_request() -> None:
     assert restored["logprobs"] is True
 
 
-def test_sdk_extra_body_respects_request_and_model_fields() -> None:
+def test_custom_fields_reach_the_request_body_and_overrides_are_isolated() -> None:
     bodies: List[bytes] = []
-    setup = AzureOpenAIChatModelSetup(connection="conn", model="deployment")
-    setup._resolved_connection = _connection(bodies)
-    messages = [ChatMessage.user("hi")]
-    for key in (
-        "messages",
-        "tools",
-        "tool_choice",
-        "parallel_tool_calls",
-        "output_schema",
-        "additional_kwargs",
-        "model",
-        "model_of_azure_deployment",
-        "max_completion_tokens",
-    ):
-        with pytest.raises(ValueError, match=f"extra_body.*{key}"):
-            setup.chat(messages, tools=[], extra_body={key: "replacement"})
-    for invalid in ([], {1: "invalid"}):
-        with pytest.raises(ValueError, match="extra_body.*string keys"):
-            setup.chat(messages, tools=[], extra_body=invalid)
-    assert not bodies
-
-    body = {"custom_option": 7, "response_format": {"type": "json_object"}}
-    setup.chat(messages, tools=[], extra_body=body)
-    (request,) = bodies
-    sent = json.loads(request, object_pairs_hook=_reject_duplicates)
-    assert sent["custom_option"] == 7
-    assert sent["response_format"] == body["response_format"]
-
-
-@pytest.mark.parametrize(
-    ("key", "initial", "override"), [("seed", 7, 9), ("logprobs", True, False)]
-)
-def test_sdk_extra_body_cannot_shadow_a_flat_override(
-    key: str, initial: Any, override: Any
-) -> None:
-    bodies: List[bytes] = []
+    options = {"labels": ["one", "two"], "enabled": False}
     setup = AzureOpenAIChatModelSetup(
         connection="conn",
         model="deployment",
-        additional_kwargs={"extra_body": {key: initial}},
+        additional_kwargs={"top_k": 20, "custom_options": options},
     )
     setup._resolved_connection = _connection(bodies)
     messages = [ChatMessage.user("hi")]
 
-    with pytest.raises(ValueError, match=f"extra_body.*{key}"):
-        setup.chat(messages, tools=[], **{key: override})
-    assert not bodies
     setup.chat(messages, tools=[])
-    assert json.loads(bodies[0])[key] == initial
+    setup.chat(messages, tools=[], top_k=8, custom_options={"limit": 2})
+    setup.chat(messages, tools=[])
+
+    first, changed, restored = [
+        json.loads(body, object_pairs_hook=_reject_duplicates) for body in bodies
+    ]
+    assert first["top_k"] == 20
+    assert first["custom_options"] == options
+    assert "extra_body" not in first
+    assert changed == {**first, "top_k": 8, "custom_options": {"limit": 2}}
+    assert restored == first
+
+
+def test_literal_extra_body_cannot_shadow_request_fields() -> None:
+    nested = {"model": "other", "seed": 7, "messages": [], "tool_choice": "auto"}
+    setup = AzureOpenAIChatModelSetup(
+        connection="conn",
+        model="deployment",
+        additional_kwargs={"extra_body": nested, "seed": 9, "tool_choice": "auto"},
+    )
+
+    sent = _sent_body(setup)
+    assert sent["extra_body"] == nested
+    assert sent["model"] == "deployment"
+    assert sent["seed"] == 9
+    assert sent["messages"] == [{"role": "user", "content": "hi"}]
+    assert "tool_choice" not in sent
+
+
+def test_http_options_override_and_restore_connection_defaults() -> None:
+    conn = AzureOpenAIChatModelConnection(
+        api_key="test-key",
+        azure_endpoint=_ENDPOINT,
+        api_version=_API_VERSION,
+        timeout=10,
+        default_headers={"X-Route": "connection", "X-Default": "kept"},
+        default_query={"region": "connection"},
+    )
+    setup = AzureOpenAIChatModelSetup(
+        connection="conn",
+        model="deployment",
+        extra_headers={"X-Route": "setup"},
+        extra_query={"region": "setup"},
+        timeout=-1,
+        additional_kwargs={"timeout": 2.5},
+    )
+    setup._resolved_connection = conn
+    messages = [ChatMessage.user("hi")]
+    with (
+        conn.client,
+        patch.object(
+            httpx2.HTTPTransport,
+            "handle_request",
+            side_effect=lambda _: httpx2.Response(200, json=_COMPLETION),
+        ) as send,
+    ):
+        setup.chat(
+            messages,
+            tools=[],
+            extra_headers={"x-route": "call"},
+            extra_query={"q": "a b"},
+            timeout=0,
+        )
+        setup.chat(
+            messages, tools=[], extra_headers=None, extra_query=None, timeout=None
+        )
+        setup.chat(messages, tools=[])
+
+    requests = [call.args[0] for call in send.call_args_list]
+    assert [r.headers.get_list("X-Route") for r in requests] == [
+        ["call"],
+        ["connection"],
+        ["setup"],
+    ]
+    assert [r.url.params.get_list("region") for r in requests] == [
+        ["connection"],
+        ["connection"],
+        ["setup"],
+    ]
+    assert [r.url.params.get("q") for r in requests] == ["a b", None, None]
+    assert [r.extensions["timeout"]["read"] for r in requests] == [None, 10, 2.5]
+    for request in requests:
+        assert request.headers["X-Default"] == "kept"
+        assert request.headers.get_list("api-key") == ["test-key"]
+        assert request.url.params.get_list("api-version") == [_API_VERSION]
+        assert set(json.loads(request.content)) == {"model", "messages"}
 
 
 @pytest.mark.parametrize(
@@ -299,6 +347,19 @@ def test_non_positive_max_completion_tokens_rejected(limit: int) -> None:
         ("model", "  "),
         ("model_of_azure_deployment", "  "),
         ("additional_kwargs", None),
+        ("extra_headers", {"X-Test": 1}),
+        ("extra_headers", {"API-KEY": "different"}),
+        ("extra_headers", {"X-Invalid Name": "value"}),
+        ("extra_headers", {"X-Test": "bad\nvalue"}),
+        ("extra_headers", {"X-Test": "secret\x01value"}),
+        ("extra_headers", {"X-Test": "secret\xe9"}),
+        ("extra_headers", {"X-Test": " secret"}),
+        ("extra_query", {"API-VERSION": "old"}),
+        ("extra_query", {1: "value"}),
+        ("timeout", -1),
+        ("timeout", float("inf")),
+        ("timeout", True),
+        ("timeout", 2_147_483.648),
     ],
 )
 def test_invalid_model_options_fail_before_http(key: str, value: Any) -> None:
@@ -307,8 +368,14 @@ def test_invalid_model_options_fail_before_http(key: str, value: Any) -> None:
     bodies: List[bytes] = []
     setup = AzureOpenAIChatModelSetup(**options)
     setup._resolved_connection = _connection(bodies)
-    with pytest.raises(ValueError, match=key):
+    with pytest.raises(ValueError, match=key) as error:
         setup.chat([ChatMessage.user("hi")], tools=[], **invalid)
+    assert "secret" not in str(error.value)
+    if key in {"extra_headers", "extra_query", "timeout"}:
+        with pytest.raises(ValueError, match=key):
+            setup._resolved_connection.chat(
+                [ChatMessage.user("hi")], model="deployment", **invalid
+            )
     assert not bodies
 
     with pytest.raises(ValueError, match=key):

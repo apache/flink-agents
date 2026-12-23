@@ -234,13 +234,19 @@ def test_required_options_are_non_blank_strings(key: str) -> None:
         ("max_retries", 1.0),
         ("max_retries", 2_147_483_648),
         ("max_retry", 1),
-        ("default_headers", {}),
+        ("default_headers", {"X-Test": 1}),
+        ("default_headers", {"X-Test": "one", "x-test": "two"}),
+        ("default_headers", {"Api-Key": "different"}),
+        ("default_headers", {"X-Test": "secret\t"}),
+        ("default_query", {"Api-Version": "old"}),
+        ("default_query", {1: "invalid"}),
     ],
 )
 def test_invalid_connection_option(argument: str, value: Any) -> None:
     with pytest.raises(ValidationError, match=argument) as error:
         AzureOpenAIChatModelConnection(**CONNECTION_OPTIONS, **{argument: value})
     assert "test-key" not in error.value.json()
+    assert "secret" not in error.value.json()
 
 
 def test_only_effective_parameters_are_validated() -> None:
