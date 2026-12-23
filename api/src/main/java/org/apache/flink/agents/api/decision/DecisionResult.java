@@ -65,12 +65,10 @@ public final class DecisionResult implements Serializable {
                         validated.put(
                                 Objects.requireNonNull(name, "answer name"),
                                 Objects.requireNonNull(answer, "answer")));
-        this.answers = Collections.unmodifiableMap(validated);
+        this.answers = validated;
         this.model = model;
         this.usage = usage;
-        this.metadata =
-                Collections.unmodifiableMap(
-                        new LinkedHashMap<>(Objects.requireNonNull(metadata, "metadata")));
+        this.metadata = new LinkedHashMap<>(Objects.requireNonNull(metadata, "metadata"));
     }
 
     @JsonCreator
@@ -93,7 +91,7 @@ public final class DecisionResult implements Serializable {
     }
 
     public Map<String, Answer> getAnswers() {
-        return answers;
+        return Collections.unmodifiableMap(answers);
     }
 
     @Nullable
@@ -107,7 +105,7 @@ public final class DecisionResult implements Serializable {
     }
 
     public Map<String, Object> getMetadata() {
-        return metadata;
+        return Collections.unmodifiableMap(metadata);
     }
 
     /** The discriminator preserves per-question refusals separately from model answers. */
@@ -163,7 +161,7 @@ public final class DecisionResult implements Serializable {
                 DecisionJson.requireProbability(probability, "probability");
                 distribution.put(value, probability);
             }
-            this.probabilities = Collections.unmodifiableMap(distribution);
+            this.probabilities = distribution;
             if (providerConfidence != null) {
                 DecisionJson.requireProbability(providerConfidence, "provider_confidence");
             }
@@ -193,7 +191,7 @@ public final class DecisionResult implements Serializable {
         }
 
         public Map<String, Double> getProbabilities() {
-            return probabilities;
+            return Collections.unmodifiableMap(probabilities);
         }
 
         @Nullable
@@ -230,15 +228,16 @@ public final class DecisionResult implements Serializable {
                 DecisionJson.requireProbability(probability, "probability");
                 distribution.put(index, probability);
             }
-            this.probabilities = Collections.unmodifiableMap(distribution);
+            this.probabilities = distribution;
             Objects.requireNonNull(legend, "legend");
             Map<Integer, Object> descriptions = new LinkedHashMap<>();
             for (Map.Entry<?, ?> entry : legend.entrySet()) {
                 int index = DecisionJson.index(entry.getKey());
                 descriptions.put(
-                        index, DecisionJson.copy(entry.getValue(), "legend[" + index + "]"));
+                        index,
+                        DecisionJson.copyForState(entry.getValue(), "legend[" + index + "]"));
             }
-            this.legend = Collections.unmodifiableMap(descriptions);
+            this.legend = descriptions;
             if (providerConfidence != null) {
                 DecisionJson.requireProbability(providerConfidence, "provider_confidence");
             }
@@ -284,12 +283,12 @@ public final class DecisionResult implements Serializable {
         }
 
         public Map<Integer, Double> getProbabilities() {
-            return probabilities;
+            return Collections.unmodifiableMap(probabilities);
         }
 
         /** Original request descriptions keyed by zero-based level indices. */
         public Map<Integer, Object> getLegend() {
-            return legend;
+            return DecisionJson.readOnlyDescriptions(legend);
         }
 
         @Nullable

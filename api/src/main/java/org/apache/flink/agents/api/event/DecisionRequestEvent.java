@@ -100,7 +100,7 @@ public class DecisionRequestEvent extends Event {
 
     @JsonIgnore
     public Map<String, Object> getRequestParams() {
-        return (Map<String, Object>) getAttr("request_params");
+        return (Map<String, Object>) DecisionJson.copy(getAttr("request_params"), "request_params");
     }
 
     /**
@@ -131,11 +131,11 @@ public class DecisionRequestEvent extends Event {
 
     private static Map<String, Object> normalizeRequestParams(@Nullable Object requestParams) {
         if (requestParams == null) {
-            return Map.of();
+            return new HashMap<>();
         }
         if (!(requestParams instanceof Map)) {
             throw new IllegalArgumentException("request_params must be a JSON object");
         }
-        return (Map<String, Object>) DecisionJson.copy(requestParams, "request_params");
+        return (Map<String, Object>) DecisionJson.copyForState(requestParams, "request_params");
     }
 }

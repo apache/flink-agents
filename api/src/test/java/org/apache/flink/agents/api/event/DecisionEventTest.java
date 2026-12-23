@@ -65,8 +65,15 @@ class DecisionEventTest {
         assertThat(restored.getRequestParams().get("timeout")).isEqualTo(4.0);
         assertThat(MAPPER.valueToTree(restored.getRequestParams()).at("/extra_body/thresholds"))
                 .isEqualTo(MAPPER.readTree("[0.4,null]"));
-        assertThatThrownBy(() -> event.getRequestParams().put("timeout", 10.0))
-                .isInstanceOf(UnsupportedOperationException.class);
+        for (DecisionRequestEvent copy : List.of(event, reconstructed, restored)) {
+            Map<String, Object> options = copy.getRequestParams();
+            Map<?, ?> body = (Map<?, ?>) options.get("extra_body");
+            List<?> values = (List<?>) body.get("thresholds");
+            assertThatThrownBy(() -> options.put("timeout", 10.0))
+                    .isInstanceOf(UnsupportedOperationException.class);
+            assertThatThrownBy(body::clear).isInstanceOf(UnsupportedOperationException.class);
+            assertThatThrownBy(values::clear).isInstanceOf(UnsupportedOperationException.class);
+        }
         assertThat(MAPPER.<JsonNode>valueToTree(restored.getRequest()))
                 .isEqualTo(MAPPER.valueToTree(request));
         assertEnvelope(event, restored);

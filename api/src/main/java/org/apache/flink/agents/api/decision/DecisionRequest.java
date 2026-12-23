@@ -48,7 +48,7 @@ public final class DecisionRequest implements Serializable {
     public DecisionRequest(
             @JsonProperty(value = "input", required = true) @Nullable Object input,
             @JsonProperty(value = "questions", required = true) Map<String, Question> questions) {
-        this.input = DecisionJson.copy(input, "input");
+        this.input = DecisionJson.copyForState(input, "input");
         Objects.requireNonNull(questions, "questions");
         if (questions.isEmpty()) {
             throw new IllegalArgumentException("request requires at least one question");
@@ -59,16 +59,16 @@ public final class DecisionRequest implements Serializable {
                         validated.put(
                                 Objects.requireNonNull(name, "question name"),
                                 Objects.requireNonNull(question, "question")));
-        this.questions = Collections.unmodifiableMap(validated);
+        this.questions = validated;
     }
 
     @Nullable
     public Object getInput() {
-        return input;
+        return DecisionJson.copy(input, "input");
     }
 
     public Map<String, Question> getQuestions() {
-        return questions;
+        return Collections.unmodifiableMap(questions);
     }
 
     /** A typed predicate, choice or score question with optional JSON instructions. */
@@ -83,7 +83,7 @@ public final class DecisionRequest implements Serializable {
         @Nullable private final Object instructions;
 
         private Question(@Nullable Object instructions) {
-            this.instructions = DecisionJson.copy(instructions, "instructions");
+            this.instructions = DecisionJson.copyForState(instructions, "instructions");
         }
 
         /** Estimate the probability that the supplied condition is true. */
@@ -110,7 +110,7 @@ public final class DecisionRequest implements Serializable {
 
         @Nullable
         public Object getInstructions() {
-            return instructions;
+            return DecisionJson.copy(instructions, "instructions");
         }
     }
 
@@ -148,20 +148,20 @@ public final class DecisionRequest implements Serializable {
         public PredicateCriteria(
                 @JsonProperty("true") @Nullable Object whenTrue,
                 @JsonProperty("false") @Nullable Object whenFalse) {
-            this.whenTrue = DecisionJson.copy(whenTrue, "criteria.true");
-            this.whenFalse = DecisionJson.copy(whenFalse, "criteria.false");
+            this.whenTrue = DecisionJson.copyForState(whenTrue, "criteria.true");
+            this.whenFalse = DecisionJson.copyForState(whenFalse, "criteria.false");
         }
 
         @Nullable
         @JsonProperty("true")
         public Object getTrue() {
-            return whenTrue;
+            return DecisionJson.copy(whenTrue, "criteria.true");
         }
 
         @Nullable
         @JsonProperty("false")
         public Object getFalse() {
-            return whenFalse;
+            return DecisionJson.copy(whenFalse, "criteria.false");
         }
     }
 
@@ -184,13 +184,14 @@ public final class DecisionRequest implements Serializable {
                     throw new IllegalArgumentException("choice criteria require string keys");
                 }
                 String value = (String) entry.getKey();
-                descriptions.put(value, DecisionJson.copy(entry.getValue(), "criteria." + value));
+                descriptions.put(
+                        value, DecisionJson.copyForState(entry.getValue(), "criteria." + value));
             }
-            this.criteria = Collections.unmodifiableMap(descriptions);
+            this.criteria = descriptions;
         }
 
         public Map<String, Object> getCriteria() {
-            return criteria;
+            return DecisionJson.readOnlyDescriptions(criteria);
         }
     }
 
@@ -207,11 +208,11 @@ public final class DecisionRequest implements Serializable {
             if (criteria.isEmpty()) {
                 throw new IllegalArgumentException("score requires at least one level");
             }
-            this.criteria = (List<?>) DecisionJson.copy(criteria, "criteria");
+            this.criteria = (List<?>) DecisionJson.copyForState(criteria, "criteria");
         }
 
         public List<?> getCriteria() {
-            return criteria;
+            return (List<?>) DecisionJson.copy(criteria, "criteria");
         }
     }
 }
