@@ -48,6 +48,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.HashMap;
+import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -148,7 +149,7 @@ class OutputTypeRecoveryTest {
                 Arguments.of(Types.LONG, 1L << 40),
                 Arguments.of(TypeInformation.of(Review.class), new Review("a", 5)),
                 Arguments.of(Types.ROW(Types.LONG, Types.STRING), Row.of(7L, "x")),
-                Arguments.of(Types.LIST(Types.LONG), List.of(7L, 8L)));
+                Arguments.of(Types.LIST(Types.LONG), new LinkedList<>(List.of(7L, 8L))));
     }
 
     @ParameterizedTest

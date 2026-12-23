@@ -36,7 +36,6 @@ import com.fasterxml.jackson.databind.module.SimpleModule;
 import com.fasterxml.jackson.databind.util.StdConverter;
 import org.apache.flink.agents.api.Event;
 import org.apache.flink.agents.api.OutputEvent;
-import org.apache.flink.agents.api.agents.Agent;
 import org.apache.flink.agents.api.agents.OutputSchema;
 import org.apache.flink.agents.api.context.MemoryUpdate;
 import org.apache.flink.agents.api.event.ChatRequestEvent;
@@ -85,6 +84,8 @@ public final class ActionStateSerde {
     private static final String ENVELOPE_SERDE_FIELD = "serde";
     private static final String ENVELOPE_VERSION_FIELD = "version";
     private static final String ENVELOPE_PAYLOAD_FIELD = "payload";
+
+    private static final String STRUCTURED_OUTPUT = "structured_output";
 
     // The Flink-native serializer for an untyped Object resolves to Kryo
     // (GenericTypeInfo<Object> -> KryoSerializer).
@@ -289,7 +290,7 @@ public final class ActionStateSerde {
         @Override
         public Map<String, Object> convert(Map<String, Object> attributes) {
             Map<String, Object> copy = new LinkedHashMap<>(attributes);
-            copy.computeIfPresent(Agent.STRUCTURED_OUTPUT, (name, value) -> new KryoValue(value));
+            copy.computeIfPresent(STRUCTURED_OUTPUT, (name, value) -> new KryoValue(value));
             return copy;
         }
     }
@@ -300,7 +301,7 @@ public final class ActionStateSerde {
         @Override
         public Map<String, Object> convert(Map<String, Object> attributes) {
             attributes.computeIfPresent(
-                    Agent.STRUCTURED_OUTPUT,
+                    STRUCTURED_OUTPUT,
                     (name, value) -> OBJECT_MAPPER.convertValue(value, KryoValue.class).value);
             return attributes;
         }
