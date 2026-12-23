@@ -28,6 +28,8 @@ import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.vectorstores.BaseVectorStore;
 import org.apache.flink.agents.api.vectorstores.CollectionManageableVectorStore;
 import org.apache.flink.agents.api.vectorstores.Document;
+import org.apache.flink.agents.integrations.vectorstores.opensearch.OpenSearchVectorStoreConfiguration.Auth;
+import org.apache.flink.agents.integrations.vectorstores.opensearch.OpenSearchVectorStoreConfiguration.ServiceType;
 import software.amazon.awssdk.auth.credentials.AwsCredentials;
 import software.amazon.awssdk.auth.credentials.DefaultCredentialsProvider;
 import software.amazon.awssdk.auth.signer.Aws4Signer;
@@ -56,6 +58,17 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 
+import static org.apache.flink.agents.integrations.vectorstores.opensearch.OpenSearchVectorStoreConfiguration.AUTH;
+import static org.apache.flink.agents.integrations.vectorstores.opensearch.OpenSearchVectorStoreConfiguration.CONTENT_FIELD;
+import static org.apache.flink.agents.integrations.vectorstores.opensearch.OpenSearchVectorStoreConfiguration.DIMS;
+import static org.apache.flink.agents.integrations.vectorstores.opensearch.OpenSearchVectorStoreConfiguration.INDEX;
+import static org.apache.flink.agents.integrations.vectorstores.opensearch.OpenSearchVectorStoreConfiguration.MAX_BULK_MB;
+import static org.apache.flink.agents.integrations.vectorstores.opensearch.OpenSearchVectorStoreConfiguration.PASSWORD;
+import static org.apache.flink.agents.integrations.vectorstores.opensearch.OpenSearchVectorStoreConfiguration.REGION;
+import static org.apache.flink.agents.integrations.vectorstores.opensearch.OpenSearchVectorStoreConfiguration.SERVICE_TYPE;
+import static org.apache.flink.agents.integrations.vectorstores.opensearch.OpenSearchVectorStoreConfiguration.USERNAME;
+import static org.apache.flink.agents.integrations.vectorstores.opensearch.OpenSearchVectorStoreConfiguration.VECTOR_FIELD;
+
 /**
  * OpenSearch vector store supporting both OpenSearch Serverless (AOSS) and OpenSearch Service
  * domains, with IAM (SigV4) or basic auth.
@@ -65,22 +78,8 @@ import java.util.UUID;
  * implementation does not persist any collection-level metadata — callers needing per-document
  * attributes should put them on the documents themselves.
  *
- * <p>Supported parameters:
- *
- * <ul>
- *   <li><b>embedding_model</b> (optional): resource name for embedding text
- *   <li><b>endpoint</b> (required): OpenSearch endpoint URL
- *   <li><b>index</b> (required): default index name
- *   <li><b>service_type</b> (optional): "serverless" (default) or "domain"
- *   <li><b>auth</b> (optional): "iam" (default) or "basic"
- *   <li><b>username</b> (required if auth=basic): basic auth username
- *   <li><b>password</b> (required if auth=basic): basic auth password
- *   <li><b>vector_field</b> (optional): vector field name (default: "embedding")
- *   <li><b>content_field</b> (optional): content field name (default: "content")
- *   <li><b>region</b> (optional): AWS region (default: us-east-1)
- *   <li><b>dims</b> (optional): vector dimensions for index creation (default: 1024)
- *   <li><b>max_bulk_mb</b> (optional): max bulk payload size in MB (default: 5)
- * </ul>
+ * <p>See {@link OpenSearchVectorStoreConfiguration} for the initialization parameters. An embedding
+ * model is optional when callers supply vectors.
  *
  * <p>Example usage:
  *
@@ -105,16 +104,15 @@ public class OpenSearchVectorStore extends BaseVectorStore
 
     private static final int DEFAULT_GET_LIMIT = 10000;
 
-    private final String endpoint;
+    private final OpenSearchVectorStoreConfiguration config;
     private final String index;
     private final String vectorField;
     private final String contentField;
-    private final int dims;
     private final Region region;
     private final boolean serverless;
     private final boolean useIamAuth;
-    private final String basicAuthHeader;
-    private final int maxBulkBytes;
+    private final @Nullable String basicAuthHeader;
+    private final long maxBulkBytes;
 
     private final SdkHttpClient httpClient;
     // TODO: Aws4Signer is legacy; migrate to AwsV4HttpSigner from http-auth-aws in a follow-up.
@@ -123,54 +121,27 @@ public class OpenSearchVectorStore extends BaseVectorStore
     private final RetryExecutor retryExecutor;
 
     public OpenSearchVectorStore(ResourceDescriptor descriptor, ResourceContext resourceContext) {
-        super(descriptor, resourceContext);
+        this(
+                new OpenSearchVectorStoreConfiguration(descriptor.getInitialArguments()),
+                resourceContext);
+    }
 
-        this.endpoint = descriptor.getArgument("endpoint");
-        if (this.endpoint == null || this.endpoint.isBlank()) {
-            throw new IllegalArgumentException("endpoint is required for OpenSearchVectorStore");
-        }
-
-        this.index = descriptor.getArgument("index");
-
-        this.vectorField =
-                Objects.requireNonNullElse(descriptor.getArgument("vector_field"), "embedding");
-        this.contentField =
-                Objects.requireNonNullElse(descriptor.getArgument("content_field"), "content");
-        Integer dimsArg = descriptor.getArgument("dims");
-        this.dims = dimsArg != null ? dimsArg : 1024;
-
-        String regionStr = descriptor.getArgument("region");
-        this.region = Region.of(regionStr != null ? regionStr : "us-east-1");
-
-        String serviceType =
-                Objects.requireNonNullElse(descriptor.getArgument("service_type"), "serverless");
-        this.serverless = serviceType.equalsIgnoreCase("serverless");
-
-        String auth = Objects.requireNonNullElse(descriptor.getArgument("auth"), "iam");
-        this.useIamAuth = auth.equalsIgnoreCase("iam");
-
-        if (!useIamAuth) {
-            String username = descriptor.getArgument("username");
-            String password = descriptor.getArgument("password");
-            if (username == null || password == null) {
-                throw new IllegalArgumentException("username and password required for basic auth");
-            }
-            this.basicAuthHeader =
-                    "Basic "
-                            + Base64.getEncoder()
-                                    .encodeToString(
-                                            (username + ":" + password)
-                                                    .getBytes(StandardCharsets.UTF_8));
-        } else {
-            this.basicAuthHeader = null;
-        }
+    private OpenSearchVectorStore(
+            OpenSearchVectorStoreConfiguration config, ResourceContext resourceContext) {
+        super(config, resourceContext);
+        this.config = config;
+        this.index = config.get(INDEX);
+        this.vectorField = config.get(VECTOR_FIELD);
+        this.contentField = config.get(CONTENT_FIELD);
+        this.region = Region.of(config.get(REGION));
+        this.serverless = config.get(SERVICE_TYPE) == ServiceType.SERVERLESS;
+        this.useIamAuth = config.get(AUTH) == Auth.IAM;
+        this.basicAuthHeader = useIamAuth ? null : basicAuthHeader(config);
+        this.maxBulkBytes = config.get(MAX_BULK_MB) * 1024L * 1024L;
 
         this.httpClient = ApacheHttpClient.create();
         this.signer = Aws4Signer.create();
         this.credentialsProvider = DefaultCredentialsProvider.builder().build();
-
-        Integer bulkMb = descriptor.getArgument("max_bulk_mb");
-        this.maxBulkBytes = (bulkMb != null ? bulkMb : 5) * 1024 * 1024;
 
         this.retryExecutor =
                 RetryExecutor.builder()
@@ -178,6 +149,12 @@ public class OpenSearchVectorStore extends BaseVectorStore
                         .initialBackoffMs(200)
                         .retryablePredicate(OpenSearchVectorStore::isRetryableStatus)
                         .build();
+    }
+
+    private static String basicAuthHeader(OpenSearchVectorStoreConfiguration config) {
+        String credentials = config.get(USERNAME) + ":" + config.get(PASSWORD);
+        return "Basic "
+                + Base64.getEncoder().encodeToString(credentials.getBytes(StandardCharsets.UTF_8));
     }
 
     @Override
@@ -197,7 +174,7 @@ public class OpenSearchVectorStore extends BaseVectorStore
     @Override
     public void createCollectionIfNotExists(String name, Map<String, Object> kwargs)
             throws Exception {
-        String idx = sanitizeIndexName(name);
+        String idx = resolveIndex(Objects.requireNonNull(name, "name"));
         if (!indexExists(idx)) {
             createKnnIndex(idx);
         }
@@ -205,7 +182,7 @@ public class OpenSearchVectorStore extends BaseVectorStore
 
     @Override
     public void deleteCollection(String name) throws Exception {
-        String idx = sanitizeIndexName(name);
+        String idx = resolveIndex(Objects.requireNonNull(name, "name"));
         executeRequest("DELETE", "/" + idx, null);
     }
 
@@ -232,7 +209,7 @@ public class OpenSearchVectorStore extends BaseVectorStore
                                 + "\"space_type\":\"l2\"}},"
                                 + "\"%s\":{\"type\":\"text\"},"
                                 + "\"metadata\":{\"type\":\"object\"}}}}",
-                        vectorField, dims, contentField);
+                        vectorField, config.get(DIMS), contentField);
         try {
             executeRequest("PUT", "/" + idx, body);
         } catch (RuntimeException e) {
@@ -252,6 +229,13 @@ public class OpenSearchVectorStore extends BaseVectorStore
         }
     }
 
+    /** The configured index is used as is, whether the caller omits it or passes it by name. */
+    private String resolveIndex(@Nullable String collection) {
+        return collection == null || collection.equals(index)
+                ? index
+                : sanitizeIndexName(collection);
+    }
+
     /** Sanitize collection name to valid OpenSearch index name (lowercase, no special chars). */
     private String sanitizeIndexName(String name) {
         return name.toLowerCase(Locale.ROOT)
@@ -262,16 +246,14 @@ public class OpenSearchVectorStore extends BaseVectorStore
     // ---- BaseVectorStore ----
 
     @Override
-    public @Nullable String getDefaultCollection() {
+    public String getDefaultCollection() {
         return index;
     }
 
+    /** No initialization parameter doubles as a default for individual requests. */
     @Override
     public Map<String, Object> getStoreKwargs() {
-        Map<String, Object> m = new HashMap<>();
-        m.put("index", index);
-        m.put("vector_field", vectorField);
-        return m;
+        return Map.of();
     }
 
     @Override
@@ -285,7 +267,7 @@ public class OpenSearchVectorStore extends BaseVectorStore
         if (ids != null && ids.isEmpty()) {
             return List.of();
         }
-        String idx = collection != null ? sanitizeIndexName(collection) : this.index;
+        String idx = resolveIndex(collection);
         ObjectNode body = MAPPER.createObjectNode();
         if (ids != null) {
             ArrayNode idsArray = body.putObject("query").putObject("ids").putArray("values");
@@ -319,7 +301,7 @@ public class OpenSearchVectorStore extends BaseVectorStore
         if (ids != null && ids.isEmpty()) {
             return;
         }
-        String idx = collection != null ? sanitizeIndexName(collection) : this.index;
+        String idx = resolveIndex(collection);
         ObjectNode body = MAPPER.createObjectNode();
         if (ids != null) {
             ArrayNode idsArray = body.putObject("query").putObject("ids").putArray("values");
@@ -344,8 +326,8 @@ public class OpenSearchVectorStore extends BaseVectorStore
             @Nullable Map<String, Object> filters,
             Map<String, Object> args) {
         try {
-            String idx = collection != null ? sanitizeIndexName(collection) : this.index;
-            int k = (int) args.getOrDefault("k", Math.max(1, limit));
+            String idx = resolveIndex(collection);
+            int k = ((Number) args.getOrDefault("k", Math.max(1, limit))).intValue();
 
             ObjectNode body = MAPPER.createObjectNode();
             body.put("size", k);
@@ -412,7 +394,7 @@ public class OpenSearchVectorStore extends BaseVectorStore
     public List<String> addEmbedding(
             List<Document> documents, @Nullable String collection, Map<String, Object> extraArgs)
             throws IOException {
-        String idx = collection != null ? sanitizeIndexName(collection) : this.index;
+        String idx = resolveIndex(collection);
         if (!indexExists(idx)) {
             createKnnIndex(idx);
         }
@@ -421,7 +403,7 @@ public class OpenSearchVectorStore extends BaseVectorStore
         // domains we keep returning the client-supplied/generated ids that we sent in _bulk.
         List<String> aossIds = serverless ? new ArrayList<>() : null;
         StringBuilder bulk = new StringBuilder();
-        int bulkBytes = 0;
+        long bulkBytes = 0;
 
         for (Document doc : documents) {
             String id = doc.getId() != null ? doc.getId() : UUID.randomUUID().toString();
@@ -451,7 +433,7 @@ public class OpenSearchVectorStore extends BaseVectorStore
             }
             String sourceLine = source.toString() + "\n";
 
-            int entryBytes = actionLine.length() + sourceLine.length();
+            long entryBytes = utf8Length(actionLine) + utf8Length(sourceLine);
 
             if (bulkBytes > 0 && bulkBytes + entryBytes > maxBulkBytes) {
                 JsonNode resp = executeRequest("POST", "/_bulk", bulk.toString());
@@ -476,6 +458,10 @@ public class OpenSearchVectorStore extends BaseVectorStore
         }
         refreshIfSupported(idx);
         return aossIds != null ? aossIds : clientIds;
+    }
+
+    private static long utf8Length(String line) {
+        return line.getBytes(StandardCharsets.UTF_8).length;
     }
 
     @SuppressWarnings("unchecked")
@@ -615,7 +601,7 @@ public class OpenSearchVectorStore extends BaseVectorStore
 
     private JsonNode doExecuteRequest(String method, String path, @Nullable String body) {
         try {
-            URI uri = URI.create(endpoint + path);
+            URI uri = URI.create(config.endpoint() + path);
             SdkHttpFullRequest.Builder reqBuilder =
                     SdkHttpFullRequest.builder()
                             .uri(uri)
