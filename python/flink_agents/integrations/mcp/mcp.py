@@ -52,6 +52,10 @@ from flink_agents.api.resource_configuration import ResourceConfiguration
 from flink_agents.api.resource_option import ResourceOption
 from flink_agents.api.stability import Experimental, stable
 from flink_agents.api.tools import ToolExecutionMetadataProvider, ToolResponse
+from flink_agents.api.tools._argument_binding import (
+    _BoundToolArguments,
+    _extract_dict_arguments,
+)
 from flink_agents.api.tools.tool import Tool, ToolMetadata, ToolType
 from flink_agents.api.trace import (
     ToolExecutionMetadataKeys,
@@ -162,6 +166,12 @@ class MCPTool(Tool, ToolExecutionMetadataProvider):
     @override
     def tool_type(cls) -> ToolType:
         return ToolType.MCP
+
+    @override
+    def _bind_arguments(
+        self, args: tuple, kwargs: Mapping[str, Any]
+    ) -> _BoundToolArguments:
+        return _BoundToolArguments.from_dict(args, kwargs)
 
     @override
     def call(self, *args: Any, **kwargs: Any) -> Any:
@@ -558,7 +568,7 @@ class MCPServer(Resource, ABC):
             RuntimeError: If the MCP response marks the tool result as an error.
             ValueError: If an embedded blob resource has no media type.
         """
-        arguments = kwargs if kwargs else (args[0] if args else {})
+        arguments = _extract_dict_arguments(args, kwargs)
 
         async def _call() -> Any:
             async with self._get_session() as session:

@@ -66,7 +66,6 @@ public class PythonMCPResourceDiscovery {
             return;
         }
 
-        Map<String, String> toolOwners = new HashMap<>();
         Map<String, String> promptOwners = new HashMap<>();
         for (ResourceProvider rp : new TreeMap<>(servers).values()) {
             if (!(rp instanceof PythonResourceProvider)) {
@@ -89,13 +88,20 @@ public class PythonMCPResourceDiscovery {
                                     + tool.getName());
                 }
                 JavaMCPResourceDiscovery.checkNameFree(
-                        cache, TOOL, tool.getName(), provider.getName(), toolOwners);
+                        cache,
+                        TOOL,
+                        tool.getName(),
+                        provider.getName(),
+                        cache.localMcpServerForTool(tool.getName()));
                 cache.put(tool.getName(), TOOL, tool);
-                toolOwners.put(tool.getName(), provider.getName());
             }
             for (PythonMCPPrompt prompt : server.listPrompts()) {
                 JavaMCPResourceDiscovery.checkNameFree(
-                        cache, PROMPT, prompt.getName(), provider.getName(), promptOwners);
+                        cache,
+                        PROMPT,
+                        prompt.getName(),
+                        provider.getName(),
+                        promptOwners.get(prompt.getName()));
                 cache.put(prompt.getName(), PROMPT, prompt);
                 promptOwners.put(prompt.getName(), provider.getName());
             }

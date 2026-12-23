@@ -336,6 +336,7 @@ def test_build_agents_resolves_event_alias_and_clazz_alias() -> None:
 def test_build_agents_loads_tools_and_prompts() -> None:
     agents, _, _ = build_agents(_FIXTURES / "with_tools_and_prompts.yaml")
     agent = agents["tool_agent"]
+    assert not agent.hook_bindings
 
     tool = agent.resources[ResourceType.TOOL]["notify"]
     assert isinstance(tool, FunctionTool)
@@ -526,6 +527,20 @@ def test_load_yaml_registers_shared_resources_on_env() -> None:
     env = _registration_env()
     load_yaml(env, _FIXTURES / "with_shared.yaml")
     assert "shared_conn" in env.resources[ResourceType.CHAT_MODEL_CONNECTION]
+
+
+def test_load_yaml_registers_shared_hook_and_rejects_duplicates(tmp_path: Path) -> None:
+    env = _registration_env()
+    path = tmp_path / "hooks.yaml"
+    hook = "  - {name: audit, type: python, function: 'example:audit'}\n"
+    path.write_text("hooks:\n" + hook + hook)
+    with pytest.raises(ValueError, match="Duplicate shared hook name 'audit'"):
+        load_yaml(env, path)
+    path.write_text("hooks:\n" + hook)
+    load_yaml(env, path)
+    assert set(env.resources[ResourceType.HOOK]) == {"audit"}
+    with pytest.raises(ValueError, match="Duplicate shared hook 'audit'"):
+        load_yaml(env, path)
 
 
 def test_load_yaml_string_ref_to_missing_shared_action_errors(tmp_path: Path) -> None:

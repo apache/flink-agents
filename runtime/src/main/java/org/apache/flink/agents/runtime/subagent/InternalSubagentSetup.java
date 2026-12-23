@@ -198,11 +198,13 @@ public class InternalSubagentSetup extends SubagentSetup {
                     ResourceCache cache =
                             new ResourceCache(
                                     plan.getResourceProviders(),
+                                    plan.getHookBindings(),
                                     userCodeClassLoader,
                                     rootResourceCache,
                                     scopeKey);
                     try {
                         cache.initializeResourceScope(planJson);
+                        cache.validateToolHookBindings();
                         return cache;
                     } catch (Exception failure) {
                         try {

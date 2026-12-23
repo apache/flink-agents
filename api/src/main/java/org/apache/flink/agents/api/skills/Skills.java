@@ -54,7 +54,7 @@ import java.util.stream.Collectors;
  */
 @JsonIgnoreProperties(
         ignoreUnknown = true,
-        value = {"metricGroup", "resourceType"})
+        value = {"metricGroup"})
 public class Skills extends SerializableResource {
 
     /** Reserved resource name under which AgentPlan registers the merged Skills config. */

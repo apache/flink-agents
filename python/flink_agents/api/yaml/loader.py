@@ -36,6 +36,7 @@ from flink_agents.api.function import (
     JavaFunction,
     PythonFunction,
 )
+from flink_agents.api.hooks import Hook, HookTarget, ToolHookPoint
 from flink_agents.api.prompts.prompt import Prompt
 from flink_agents.api.resource import (
     JavaResourceDescriptor,
@@ -56,6 +57,7 @@ from flink_agents.api.yaml.specs import (
     ActionSpec,
     AgentSpec,
     DescriptorSpec,
+    HookSpec,
     PromptSpec,
     SkillsSpec,
     SubagentSpec,
@@ -275,6 +277,20 @@ def _build_skills(spec: SkillsSpec) -> Skills:
     return Skills(sources=sources)
 
 
+def _build_hook(hook: HookSpec) -> Hook:
+    function = resolve_function(
+        name=hook.name,
+        function=hook.function,
+        language=hook.type,
+        parameter_types=(
+            hook.parameter_types or ["org.apache.flink.agents.api.hooks.HookContext"]
+        )
+        if hook.type == "java"
+        else None,
+    )
+    return Hook(func=function)
+
+
 def _build_agent(agent_spec: AgentSpec) -> Agent:
     agent = Agent()
     for attr in _DESCRIPTOR_TYPES:
@@ -286,6 +302,21 @@ def _build_agent(agent_spec: AgentSpec) -> Agent:
             ResourceType.TOOL,
             _build_tool(tool_spec),
         )
+        target = HookTarget.tools([tool_spec.name])
+        agent.add_hooks(
+            target, hook_point=ToolHookPoint.PRE_CALL, hooks=tool_spec.pre_hooks
+        )
+        agent.add_hooks(
+            target, hook_point=ToolHookPoint.POST_CALL, hooks=tool_spec.post_hooks
+        )
+    for binding in agent_spec.hook_bindings:
+        agent.add_hooks(
+            binding.target.to_hook_target(),
+            hook_point=binding.hook_point,
+            hooks=binding.hooks,
+        )
+    for hook in agent_spec.hooks:
+        agent.add_resource(hook.name, ResourceType.HOOK, _build_hook(hook))
     for prompt_spec in agent_spec.prompts:
         agent.add_resource(
             prompt_spec.name, ResourceType.PROMPT, _build_prompt(prompt_spec)
@@ -364,6 +395,11 @@ def _build_in_file_state(
             shared_resources[resource_type][spec.name] = _build_descriptor(
                 spec, resource_type
             )
+    for hook in doc.hooks:
+        if hook.name in shared_resources[ResourceType.HOOK]:
+            msg = f"Duplicate shared hook name {hook.name!r} in {path}"
+            raise ValueError(msg)
+        shared_resources[ResourceType.HOOK][hook.name] = _build_hook(hook)
     for tool_spec in doc.tools:
         if tool_spec.name in shared_resources[ResourceType.TOOL]:
             msg = f"Duplicate shared tool name {tool_spec.name!r} in {path}"

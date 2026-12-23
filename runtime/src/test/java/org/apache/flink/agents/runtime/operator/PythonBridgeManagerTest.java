@@ -20,6 +20,8 @@ package org.apache.flink.agents.runtime.operator;
 import org.apache.flink.agents.api.Event;
 import org.apache.flink.agents.api.InputEvent;
 import org.apache.flink.agents.api.agents.Agent;
+import org.apache.flink.agents.api.hooks.Hook;
+import org.apache.flink.agents.api.hooks.HookContext;
 import org.apache.flink.agents.api.resource.PythonResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.skills.Skills;
@@ -57,7 +59,33 @@ import static org.mockito.Mockito.mockConstruction;
 import static org.mockito.Mockito.verify;
 
 /** Contract tests for {@link PythonBridgeManager}. */
-class PythonBridgeManagerTest {
+public class PythonBridgeManagerTest {
+
+    public static HookContext identity(HookContext context) {
+        return context;
+    }
+
+    @Test
+    void unboundHookRequiresPythonOnlyForAPythonFunction() throws Exception {
+        Agent javaAgent = new Agent();
+        javaAgent.addResource(
+                "identity",
+                ResourceType.HOOK,
+                Hook.fromMethod(
+                        PythonBridgeManagerTest.class.getMethod("identity", HookContext.class)));
+        assertThat(PythonBridgeManager.treeHasResourceRequiringPython(new AgentPlan(javaAgent)))
+                .isFalse();
+
+        Agent pythonAgent = new Agent();
+        pythonAgent.addResource(
+                "identity",
+                ResourceType.HOOK,
+                new Hook(
+                        org.apache.flink.agents.api.function.PythonFunction.of(
+                                "example", "identity")));
+        assertThat(PythonBridgeManager.treeHasResourceRequiringPython(new AgentPlan(pythonAgent)))
+                .isTrue();
+    }
 
     @Test
     void javaDeclaredPythonToolAloneRequiresPython() throws Exception {

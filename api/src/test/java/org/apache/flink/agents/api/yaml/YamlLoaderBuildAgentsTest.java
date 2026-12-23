@@ -36,6 +36,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -93,6 +94,7 @@ class YamlLoaderBuildAgentsTest {
     void toolsAndPrompts() {
         LoadedFile out = YamlLoader.buildAgents(FIXTURES.resolve("with_tools_and_prompts.yaml"));
         Agent agent = out.getAgents().get("tool_agent");
+        assertThat(agent.getHookBindings()).isEmpty();
 
         FunctionTool tool =
                 (FunctionTool) agent.getResources().get(ResourceType.TOOL).get("notify");
@@ -100,6 +102,22 @@ class YamlLoaderBuildAgentsTest {
 
         Prompt p1 = (Prompt) agent.getResources().get(ResourceType.PROMPT).get("text_prompt");
         assertThat(p1.formatString(Map.of("name", "x"))).isEqualTo("hello x");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"pre_hooks", "post_hooks"})
+    void rejectsBlankToolHookName(String field, @TempDir Path tmp) throws Exception {
+        Path file = tmp.resolve("blank_hook.yaml");
+        Files.writeString(
+                file,
+                "agents:\n  - name: a\n    tools:\n      - name: search\n"
+                        + "        function: pkg:search\n        "
+                        + field
+                        + ": [' ']\n");
+
+        assertThatThrownBy(() -> YamlLoader.buildAgents(file))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("'hooks' must be a non-blank string");
     }
 
     @Test

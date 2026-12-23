@@ -17,14 +17,17 @@
 #################################################################################
 import typing
 from abc import ABC, abstractmethod
+from collections.abc import Mapping
 from copy import deepcopy
 from enum import Enum
 from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, field_validator
-from typing_extensions import override
+from typing_extensions import Protocol, override, runtime_checkable
 
 from flink_agents.api.resource import ResourceType, SerializableResource
+from flink_agents.api.stability import internal
+from flink_agents.api.tools._argument_binding import _BoundToolArguments
 from flink_agents.api.tools.tool_parameter_injection import (
     InjectedArg,
     merge_injected_args,
@@ -57,6 +60,14 @@ class ToolType(Enum):
     FUNCTION = "function"
     REMOTE_FUNCTION = "remote_function"
     MCP = "mcp"
+
+
+@internal
+@runtime_checkable
+class MCPServerNameProvider(Protocol):
+    """Identify the MCP server that advertised a tool, if known."""
+
+    mcp_server_name: str | None
 
 
 class ToolMetadata(BaseModel):
@@ -130,6 +141,13 @@ class Tool(SerializableResource, ABC):
     @abstractmethod
     def tool_type(cls) -> ToolType:
         """Return tool type of class."""
+
+    @internal
+    def _bind_arguments(
+        self, args: tuple, kwargs: Mapping[str, Any]
+    ) -> _BoundToolArguments:
+        """Expose named arguments while preserving the Python calling convention."""
+        return _BoundToolArguments.from_callable(self.call, args, kwargs)
 
     @abstractmethod
     def call(

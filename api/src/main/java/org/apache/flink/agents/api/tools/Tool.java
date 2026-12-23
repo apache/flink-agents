@@ -52,7 +52,6 @@ public abstract class Tool extends SerializableResource {
     }
 
     /** Return resource type of class. */
-    @JsonIgnore
     @Override
     public final ResourceType getResourceType() {
         return ResourceType.TOOL;

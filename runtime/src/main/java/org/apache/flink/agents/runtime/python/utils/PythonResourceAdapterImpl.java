@@ -19,20 +19,24 @@ package org.apache.flink.agents.runtime.python.utils;
 
 import org.apache.flink.agents.api.chat.messages.ChatMessage;
 import org.apache.flink.agents.api.chat.messages.ChatResult;
+import org.apache.flink.agents.api.hooks.ToolHookContext;
 import org.apache.flink.agents.api.metrics.FlinkAgentsMetricGroup;
 import org.apache.flink.agents.api.prompt.Prompt;
 import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.tools.Tool;
+import org.apache.flink.agents.api.tools.ToolParameters;
 import org.apache.flink.agents.api.vectorstores.Document;
 import org.apache.flink.agents.api.vectorstores.VectorStoreQuery;
 import org.apache.flink.agents.api.vectorstores.VectorStoreQueryResult;
+import org.apache.flink.agents.plan.resource.python.PythonMCPTool;
 import org.apache.flink.agents.plan.resource.python.PythonObjectScope;
 import org.apache.flink.agents.plan.resource.python.PythonResourceAdapter;
 import org.apache.flink.agents.plan.resource.python.PythonResourceWrapper;
 import org.apache.flink.agents.plan.resource.python.PythonTool;
 import org.apache.flink.agents.plan.tools.AsyncTool;
+import org.apache.flink.agents.plan.tools.HookedTool;
 import org.apache.flink.util.ExceptionUtils;
 import pemja.core.object.PyObject;
 
@@ -278,6 +282,17 @@ public class PythonResourceAdapterImpl implements PythonResourceAdapter, AutoClo
 
     @Override
     public Object convertToPythonTool(Tool tool) {
+        if (tool instanceof HookedTool) {
+            Tool delegate = ((HookedTool) tool).getDelegate();
+            if (delegate instanceof PythonMCPTool) {
+                // Read metadata from the delegate but invoke the scoped tool with its hooks.
+                return interpreterManager.invoke(
+                        FROM_JAVA_TOOL,
+                        tool,
+                        javaResourceAdapter,
+                        ((PythonMCPTool) delegate).getToolExecutionMetadata(new ToolParameters()));
+            }
+        }
         // Async tools require a RunnerContext. Custom Python tools only carry metadata here.
         boolean metadataOnly = tool instanceof AsyncTool || tool instanceof PythonTool;
         return interpreterManager.invoke(
@@ -335,5 +350,31 @@ public class PythonResourceAdapterImpl implements PythonResourceAdapter, AutoClo
     @Override
     public Object invokePythonTool(String module, String qualName, Map<String, Object> kwargs) {
         return interpreterManager.invoke(INVOKE_PYTHON_TOOL, module, qualName, kwargs);
+    }
+
+    @Override
+    public void validatePythonToolHook(String module, String qualName) {
+        interpreterManager.invoke(
+                PYTHON_MODULE_PREFIX + "validate_python_tool_hook", module, qualName);
+    }
+
+    @Override
+    public ToolHookContext invokePythonToolHook(
+            String module, String qualName, ToolHookContext context) {
+        Map<String, Object> data =
+                ToolHookContextCodec.encode(
+                        context, ToolHookContextCodec.arguments(context.getRequest()));
+        Map<String, Object> updated =
+                (Map<String, Object>)
+                        interpreterManager.invoke(
+                                PYTHON_MODULE_PREFIX + "invoke_python_tool_hook",
+                                module,
+                                qualName,
+                                data);
+        if (context.getResult() == null) {
+            context.replaceArguments(
+                    new ToolParameters((Map<String, Object>) updated.get("kwargs")));
+        }
+        return ToolHookContextCodec.applyOutcome(context, updated);
     }
 }
