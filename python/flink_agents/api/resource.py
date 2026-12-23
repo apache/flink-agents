@@ -501,7 +501,9 @@ class ResourceName:
 
         # Mem0 (gateway to Mem0's native vector stores: pgvector, milvus, qdrant,
         # redis, ...)
-        MEM0_VECTOR_STORE = "flink_agents.integrations.vector_stores.mem0.mem0_vector_store.Mem0VectorStore"
+        MEM0_VECTOR_STORE: Annotated[str, Experimental(since=V1_0_0)] = (
+            "flink_agents.integrations.vector_stores.mem0.mem0_vector_store.Mem0VectorStore"
+        )
 
         class Java:
             """Java implementations of VectorStore."""

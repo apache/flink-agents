@@ -2084,6 +2084,12 @@
           "x-since": "1.0.0",
           "x-stability": "experimental"
         }
+      },
+      "python": {
+        "mem0": {
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
+        }
       }
     }
   },

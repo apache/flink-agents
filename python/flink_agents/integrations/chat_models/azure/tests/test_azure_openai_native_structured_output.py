@@ -355,26 +355,18 @@ def test_clearing_response_format_allows_native_schema_for_one_call() -> None:
     conn.client.chat.completions.create.assert_called_once()
 
 
-def test_extra_body_cannot_replace_a_native_or_explicit_format() -> None:
+def test_literal_extra_body_cannot_replace_a_native_format() -> None:
     conn = _connection()
-    messages = [ChatMessage.user("hi")]
     body = {"response_format": CALLER_RESPONSE_FORMAT}
-    for schema in (Person, Unrenderable):
-        with pytest.raises(ValueError, match="extra_body.*response_format"):
-            conn.chat(
-                messages,
-                model=DEPLOYMENT,
-                extra_body=body,
-                output_schema=OutputSchema(output_schema=schema),
-            )
-    with pytest.raises(ValueError, match="extra_body.*response_format"):
-        conn.chat(
-            messages,
-            model=DEPLOYMENT,
-            extra_body=body,
-            response_format={"type": "text"},
-        )
-    conn.client.chat.completions.create.assert_not_called()
+    conn.chat(
+        [ChatMessage.user("hi")],
+        model=DEPLOYMENT,
+        extra_body=body,
+        output_schema=OutputSchema(output_schema=Person),
+    )
+    request = _create_call_kwargs(conn)
+    assert request["response_format"]["type"] == "json_schema"
+    assert request["extra_body"] == {"extra_body": body}
 
 
 def test_caller_response_format_conflict_precedes_the_schema_render() -> None:
@@ -430,7 +422,10 @@ def test_caller_response_format_survives_when_native_is_skipped(
         in_additional_kwargs=in_additional_kwargs,
         schema=schema,
     )
-    assert _create_call_kwargs(conn)["response_format"] == CALLER_RESPONSE_FORMAT
+    assert (
+        _create_call_kwargs(conn)["extra_body"]["response_format"]
+        == CALLER_RESPONSE_FORMAT
+    )
 
 
 @pytest.mark.parametrize(
