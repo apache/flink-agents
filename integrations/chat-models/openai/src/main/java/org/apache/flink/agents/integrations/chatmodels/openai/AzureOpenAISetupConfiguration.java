@@ -56,20 +56,15 @@ public final class AzureOpenAISetupConfiguration extends BaseChatModelSetupConfi
 
     @Experimental(since = ApiVersions.V1_0_0)
     public static final ResourceOption<Map<String, String>> EXTRA_HEADERS =
-            AzureOpenAIConnectionConfiguration.stringMapOption(
-                    "extra_headers", "HTTP headers that override matching connection defaults.");
+            OpenAICompatibleSetupConfiguration.EXTRA_HEADERS;
 
     @Experimental(since = ApiVersions.V1_0_0)
     public static final ResourceOption<Map<String, String>> EXTRA_QUERY =
-            AzureOpenAIConnectionConfiguration.stringMapOption(
-                    "extra_query",
-                    "URL query parameters that override matching connection defaults.");
+            OpenAICompatibleSetupConfiguration.EXTRA_QUERY;
 
     @Experimental(since = ApiVersions.V1_0_0)
     public static final ResourceOption<Duration> TIMEOUT =
-            ResourceOption.builder("timeout", Duration.class)
-                    .description("Override the connection timeout. Zero disables timeouts.")
-                    .build();
+            OpenAICompatibleSetupConfiguration.TIMEOUT;
 
     AzureOpenAISetupConfiguration(Map<String, Object> arguments) {
         super(

@@ -24,12 +24,15 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.openai.client.OpenAIClient;
 import com.openai.core.JsonField;
 import com.openai.core.JsonMissing;
 import com.openai.core.JsonValue;
 import com.openai.core.ObjectMappers;
+import com.openai.core.RequestOptions;
 import com.openai.errors.BadRequestException;
 import com.openai.errors.InternalServerException;
+import com.openai.http.okhttp.OkHttpClient;
 import com.openai.models.ChatModel;
 import com.openai.models.ResponseFormatJsonSchema;
 import com.openai.models.chat.completions.ChatCompletion;
@@ -62,6 +65,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
 
 import java.io.IOException;
 import java.io.OutputStream;
@@ -81,11 +85,14 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 
-import static java.util.Collections.singletonMap;
-import static org.apache.flink.agents.integrations.chatmodels.openai.AzureOpenAIChatModelConnection.requestOptions;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 
 /**
  * Tests for {@link AzureOpenAIChatModelConnection} using a local HTTP server for gateway requests.
@@ -320,12 +327,10 @@ class AzureOpenAIChatModelConnectionTest {
     }
 
     @Test
-    void requestTimeoutUsesSdkPrecisionAndSupportsClearing() {
-        assertThat(requestOptions(Map.of("timeout", "1 us")).getTimeout().read())
-                .isEqualTo(Duration.ofMillis(1));
-        assertThat(requestOptions(Map.of("timeout", 0)).getTimeout().connect())
-                .isEqualTo(Duration.ZERO);
-        assertThat(requestOptions(singletonMap("timeout", null)).getTimeout()).isNull();
+    void requestTimeoutRoundsUpToSdkPrecision() {
+        RequestOptions options =
+                OpenAIChatCompletionsUtils.requestOptions(Map.of("timeout", "1 us"));
+        assertThat(options.getTimeout().read()).isEqualTo(Duration.ofMillis(1));
     }
 
     private static Stream<Arguments> invalidConnectionOptions() {
@@ -412,9 +417,15 @@ class AzureOpenAIChatModelConnectionTest {
                                     .getResources()
                                     .get(ResourceType.CHAT_MODEL_CONNECTION)
                                     .get("connection");
-            AzureOpenAIChatModelConnection conn =
-                    new AzureOpenAIChatModelConnection(descriptor, NOOP);
-            try {
+            AzureOpenAIConnectionConfiguration config =
+                    spy(new AzureOpenAIConnectionConfiguration(descriptor.getInitialArguments()));
+            OpenAIClient client = config.createClient();
+            try (OkHttpClient transport = spy(OkHttpClient.builder().build())) {
+                doReturn(client.withOptions(b -> b.httpClient(transport)))
+                        .when(config)
+                        .createClient();
+                AzureOpenAIChatModelConnection conn =
+                        new AzureOpenAIChatModelConnection(descriptor, NOOP, config);
                 OpenAIClientTestUtils.assertTimeoutConfigured(conn, Duration.ofMillis(1500));
                 AzureOpenAIChatModelSetup setup =
                         new AzureOpenAIChatModelSetup(
@@ -425,23 +436,32 @@ class AzureOpenAIChatModelConnectionTest {
                                         .addInitialArgument(
                                                 "extra_headers", Map.of("X-Route", "setup"))
                                         .addInitialArgument("extra_query", Map.of("route", "setup"))
+                                        .addInitialArgument("timeout", "2500 ms")
                                         .build(),
                                 TestResourceContexts.fromGetResource((name, type) -> conn));
                 setup.open();
                 Map<String, Object> call =
                         Map.of(
-                                "extra_headers",
-                                Map.of("x-region", "east"),
-                                "extra_query",
-                                Map.of("region", "east"));
+                                "extra_headers", Map.of("x-region", "east"),
+                                "extra_query", Map.of("region", "east"),
+                                "timeout", 0);
                 Map<String, Object> cleared = new HashMap<>();
-                cleared.put("extra_headers", null);
-                cleared.put("extra_query", null);
+                call.keySet().forEach(key -> cleared.put(key, null));
                 assertGatewayRequest(setup, call, requests, headers, "shared", "east");
                 assertGatewayRequest(setup, cleared, requests, headers, "shared", "west");
                 assertGatewayRequest(setup, Map.of(), requests, headers, "setup", "west");
+
+                ArgumentCaptor<RequestOptions> options =
+                        ArgumentCaptor.forClass(RequestOptions.class);
+                verify(transport, times(3)).execute(any(), options.capture());
+                assertThat(options.getAllValues())
+                        .extracting(o -> o.getTimeout().read())
+                        .containsExactly(
+                                Duration.ZERO, Duration.ofMillis(1500), Duration.ofMillis(2500));
+                assertThat(options.getAllValues().get(0).getTimeout().connect())
+                        .isEqualTo(Duration.ZERO);
             } finally {
-                conn.close();
+                client.close();
             }
         } finally {
             server.stop(0);

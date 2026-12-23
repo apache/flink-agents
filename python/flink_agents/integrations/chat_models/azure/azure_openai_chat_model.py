@@ -44,7 +44,7 @@ from flink_agents.api.chat_models.chat_model import (
     NativeStructuredOutputSupport,
 )
 from flink_agents.api.chat_result import ChatResult, TokenUsage
-from flink_agents.api.configuration import NonBlank, NumericRange
+from flink_agents.api.configuration import NonBlank
 from flink_agents.api.resource import ResourceName
 from flink_agents.api.resource_configuration import ResourceConfiguration
 from flink_agents.api.resource_option import ResourceOption
@@ -206,9 +206,7 @@ class AzureOpenAIConnectionConfiguration(ResourceConfiguration):
         OpenAICompatibleConnectionConfiguration.DEFAULT_HEADERS
     )
     DEFAULT_QUERY: Annotated[ResourceOption[dict], Experimental(since=V1_0_0)] = (
-        ResourceOption(
-            "default_query", dict, description="URL query parameters for every request."
-        )
+        OpenAICompatibleConnectionConfiguration.DEFAULT_QUERY
     )
 
     def __init__(self, arguments: Mapping[str, Any]) -> None:
@@ -253,26 +251,13 @@ class AzureOpenAISetupConfiguration(BaseChatModelSetupConfiguration):
     )
 
     EXTRA_HEADERS: Annotated[ResourceOption[dict], Experimental(since=V1_0_0)] = (
-        ResourceOption(
-            "extra_headers",
-            dict,
-            description="HTTP headers that override connection defaults.",
-        )
+        OpenAICompatibleSetupConfiguration.EXTRA_HEADERS
     )
     EXTRA_QUERY: Annotated[ResourceOption[dict], Experimental(since=V1_0_0)] = (
-        ResourceOption(
-            "extra_query",
-            dict,
-            description="URL query parameters that override matching connection defaults.",
-        )
+        OpenAICompatibleSetupConfiguration.EXTRA_QUERY
     )
     TIMEOUT: Annotated[ResourceOption[float], Experimental(since=V1_0_0)] = (
-        ResourceOption(
-            "timeout",
-            float,
-            constraint=NumericRange.closed(0.0, MAX_OPENAI_TIMEOUT_SECONDS),
-            description="Override the connection timeout in seconds. Zero disables timeouts.",
-        )
+        OpenAICompatibleSetupConfiguration.TIMEOUT
     )
 
     OPTIONS = (

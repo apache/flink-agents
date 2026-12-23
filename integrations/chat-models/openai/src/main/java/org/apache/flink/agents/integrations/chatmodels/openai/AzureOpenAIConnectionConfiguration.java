@@ -17,6 +17,11 @@
  */
 package org.apache.flink.agents.integrations.chatmodels.openai;
 
+import com.openai.azure.AzureOpenAIServiceVersion;
+import com.openai.azure.AzureUrlPathMode;
+import com.openai.azure.credential.AzureApiKeyCredential;
+import com.openai.client.OpenAIClient;
+import com.openai.client.okhttp.OpenAIOkHttpClient;
 import org.apache.flink.agents.api.annotation.ApiVersions;
 import org.apache.flink.agents.api.annotation.Experimental;
 import org.apache.flink.agents.api.annotation.Stable;
@@ -80,7 +85,7 @@ public final class AzureOpenAIConnectionConfiguration extends ResourceConfigurat
 
     @Experimental(since = ApiVersions.V1_0_0)
     public static final ResourceOption<Map<String, String>> DEFAULT_QUERY =
-            stringMapOption("default_query", "URL query parameters included in every request.");
+            OpenAICompatibleConnectionConfiguration.DEFAULT_QUERY;
 
     private static final Pattern HEADER_NAME = Pattern.compile("[A-Za-z0-9!#$%&'*+.^_`|~-]+");
     private static final Pattern HEADER_VALUE = Pattern.compile("[\\t\\x20-\\x7E]*");
@@ -98,11 +103,22 @@ public final class AzureOpenAIConnectionConfiguration extends ResourceConfigurat
         return timeout;
     }
 
-    @SuppressWarnings("unchecked")
-    static ResourceOption<Map<String, String>> stringMapOption(String key, String description) {
-        return ResourceOption.builder(key, (Class<Map<String, String>>) (Class<?>) Map.class)
-                .description(description)
-                .build();
+    OpenAIClient createClient() {
+        OpenAIOkHttpClient.Builder builder =
+                OpenAIOkHttpClient.builder()
+                        .baseUrl(get(AZURE_ENDPOINT))
+                        .credential(AzureApiKeyCredential.create(get(API_KEY)))
+                        .azureServiceVersion(AzureOpenAIServiceVersion.fromString(get(API_VERSION)))
+                        .azureUrlPathMode(AzureUrlPathMode.valueOf(get(AZURE_URL_PATH_MODE)))
+                        .timeout(OpenAIChatCompletionsUtils.toSdkTimeout(timeout))
+                        .maxRetries(get(MAX_RETRIES));
+        if (get(DEFAULT_HEADERS) != null) {
+            get(DEFAULT_HEADERS).forEach(builder::putHeader);
+        }
+        if (get(DEFAULT_QUERY) != null) {
+            get(DEFAULT_QUERY).forEach(builder::putQueryParam);
+        }
+        return builder.build();
     }
 
     static void validateHeaders(String key, Map<?, ?> headers) {

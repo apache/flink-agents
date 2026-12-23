@@ -21,12 +21,9 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.openai.azure.AzureOpenAIServiceVersion;
-import com.openai.azure.AzureUrlPathMode;
 import com.openai.azure.credential.AzureApiKeyCredential;
 import com.openai.client.OpenAIClient;
-import com.openai.client.okhttp.OpenAIOkHttpClient;
 import com.openai.core.JsonValue;
-import com.openai.core.RequestOptions;
 import com.openai.models.ChatModel;
 import com.openai.models.FunctionDefinition;
 import com.openai.models.FunctionParameters;
@@ -54,12 +51,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 
-import static org.apache.flink.agents.integrations.chatmodels.openai.AzureOpenAIConnectionConfiguration.API_KEY;
 import static org.apache.flink.agents.integrations.chatmodels.openai.AzureOpenAIConnectionConfiguration.API_VERSION;
-import static org.apache.flink.agents.integrations.chatmodels.openai.AzureOpenAIConnectionConfiguration.AZURE_ENDPOINT;
-import static org.apache.flink.agents.integrations.chatmodels.openai.AzureOpenAIConnectionConfiguration.AZURE_URL_PATH_MODE;
-import static org.apache.flink.agents.integrations.chatmodels.openai.AzureOpenAIConnectionConfiguration.DEFAULT_HEADERS;
-import static org.apache.flink.agents.integrations.chatmodels.openai.AzureOpenAIConnectionConfiguration.DEFAULT_QUERY;
 import static org.apache.flink.agents.integrations.chatmodels.openai.AzureOpenAIConnectionConfiguration.MAX_RETRIES;
 import static org.apache.flink.agents.integrations.chatmodels.openai.AzureOpenAISetupConfiguration.EXTRA_HEADERS;
 import static org.apache.flink.agents.integrations.chatmodels.openai.AzureOpenAISetupConfiguration.EXTRA_QUERY;
@@ -169,29 +161,21 @@ public class AzureOpenAIChatModelConnection extends BaseChatModelConnection {
 
     public AzureOpenAIChatModelConnection(
             ResourceDescriptor descriptor, ResourceContext resourceContext) {
-        super(descriptor, resourceContext);
+        this(
+                descriptor,
+                resourceContext,
+                new AzureOpenAIConnectionConfiguration(descriptor.getInitialArguments()));
+    }
 
-        AzureOpenAIConnectionConfiguration configuration =
-                new AzureOpenAIConnectionConfiguration(descriptor.getInitialArguments());
+    AzureOpenAIChatModelConnection(
+            ResourceDescriptor descriptor,
+            ResourceContext resourceContext,
+            AzureOpenAIConnectionConfiguration configuration) {
+        super(descriptor, resourceContext);
         this.apiVersion = configuration.get(API_VERSION);
         this.timeout = configuration.timeout();
         this.maxRetries = configuration.get(MAX_RETRIES);
-        OpenAIOkHttpClient.Builder builder =
-                OpenAIOkHttpClient.builder()
-                        .baseUrl(configuration.get(AZURE_ENDPOINT))
-                        .credential(AzureApiKeyCredential.create(configuration.get(API_KEY)))
-                        .azureServiceVersion(AzureOpenAIServiceVersion.fromString(apiVersion))
-                        .azureUrlPathMode(
-                                AzureUrlPathMode.valueOf(configuration.get(AZURE_URL_PATH_MODE)))
-                        .timeout(OpenAIChatCompletionsUtils.toSdkTimeout(timeout))
-                        .maxRetries(maxRetries);
-        if (configuration.get(DEFAULT_HEADERS) != null) {
-            configuration.get(DEFAULT_HEADERS).forEach(builder::putHeader);
-        }
-        if (configuration.get(DEFAULT_QUERY) != null) {
-            configuration.get(DEFAULT_QUERY).forEach(builder::putQueryParam);
-        }
-        this.client = builder.build();
+        this.client = configuration.createClient();
     }
 
     // visible for testing
@@ -350,20 +334,10 @@ public class AzureOpenAIChatModelConnection extends BaseChatModelConnection {
         ChatCompletionCreateParams params =
                 buildRequest(messages, tools, modelParams, outputSchema);
         return toResponse(
-                client.chat().completions().create(params, requestOptions(modelParams)),
+                client.chat()
+                        .completions()
+                        .create(params, OpenAIChatCompletionsUtils.requestOptions(modelParams)),
                 modelParams);
-    }
-
-    static RequestOptions requestOptions(Map<String, Object> modelParams) {
-        Duration timeout = ResourceConfiguration.parse(TIMEOUT, modelParams.get(TIMEOUT.getKey()));
-        if (timeout == null) {
-            return RequestOptions.none();
-        }
-        return RequestOptions.builder()
-                .timeout(
-                        OpenAIChatCompletionsUtils.toSdkTimeout(
-                                OpenAIChatCompletionsUtils.normalizeTimeout(timeout)))
-                .build();
     }
 
     // Package-private so response handling can be asserted against a constructed completion without
