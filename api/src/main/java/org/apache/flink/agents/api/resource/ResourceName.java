@@ -316,6 +316,7 @@ public final class ResourceName {
                 "org.apache.flink.agents.integrations.vectorstores.elasticsearch.ElasticsearchVectorStore";
 
         // Amazon OpenSearch (Serverless or Service domains)
+        @Experimental(since = ApiVersions.V1_0_0)
         public static final String OPENSEARCH_VECTOR_STORE =
                 "org.apache.flink.agents.integrations.vectorstores.opensearch.OpenSearchVectorStore";
 
@@ -330,6 +331,7 @@ public final class ResourceName {
                 "org.apache.flink.agents.integrations.vectorstores.milvus.MilvusVectorStore";
 
         // PostgreSQL pgvector
+        @Experimental(since = ApiVersions.V1_0_0)
         public static final String PGVECTOR_VECTOR_STORE =
                 "org.apache.flink.agents.integrations.vectorstores.pgvector.PgVectorVectorStore";
 

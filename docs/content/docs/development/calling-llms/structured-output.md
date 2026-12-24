@@ -111,7 +111,13 @@ ctx.sendEvent(
 
 A ReAct Agent emits the parsed object as its output. In a custom Action, read the
 structured output from a successful `ChatResponseEvent`, as shown below.
-For a `RowTypeInfo`, the result is a `Row`.
+For a `RowTypeInfo`, the result is a `Row`. In Java, each field uses its declared
+type. For example, a JSON value of `7` becomes a `Long` for a `LONG` field. Use
+JSON numbers for numeric fields and ISO-8601 strings such as
+`"2026-01-01T12:34:56Z"` for `Instant` fields. Numeric timestamps, including
+quoted numbers, are rejected for `Instant`. Invalid calendar dates, missing
+fields and incompatible values cause a parse failure. An explicit `null` remains
+`null` and extra fields are ignored.
 
 {{< tabs "Read the Result" >}}
 

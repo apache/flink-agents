@@ -25,6 +25,7 @@ import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
 import org.apache.flink.agents.api.annotation.ApiVersions;
 import org.apache.flink.agents.api.annotation.Experimental;
+import org.apache.flink.agents.api.utils.JsonValueCopy;
 
 import javax.annotation.Nullable;
 
@@ -38,6 +39,9 @@ import java.util.Objects;
 /**
  * Shared JSON evidence and named independent questions. Strings remain text, including strings
  * containing JSON. Providers validate supported content and convert questions before making calls.
+ *
+ * <p>Input, instructions and criteria are copied at construction. Treat the returned JSON values as
+ * read-only. Copy them before making changes, since a retry can reuse the same request.
  */
 @Experimental(since = ApiVersions.V1_0_0)
 public final class DecisionRequest implements Serializable {
@@ -48,7 +52,7 @@ public final class DecisionRequest implements Serializable {
     public DecisionRequest(
             @JsonProperty(value = "input", required = true) @Nullable Object input,
             @JsonProperty(value = "questions", required = true) Map<String, Question> questions) {
-        this.input = DecisionJson.copy(input, "input");
+        this.input = JsonValueCopy.copy(input, "input", false);
         Objects.requireNonNull(questions, "questions");
         if (questions.isEmpty()) {
             throw new IllegalArgumentException("request requires at least one question");
@@ -59,7 +63,7 @@ public final class DecisionRequest implements Serializable {
                         validated.put(
                                 Objects.requireNonNull(name, "question name"),
                                 Objects.requireNonNull(question, "question")));
-        this.questions = Collections.unmodifiableMap(validated);
+        this.questions = validated;
     }
 
     @Nullable
@@ -68,7 +72,7 @@ public final class DecisionRequest implements Serializable {
     }
 
     public Map<String, Question> getQuestions() {
-        return questions;
+        return Collections.unmodifiableMap(questions);
     }
 
     /** A typed predicate, choice or score question with optional JSON instructions. */
@@ -83,7 +87,7 @@ public final class DecisionRequest implements Serializable {
         @Nullable private final Object instructions;
 
         private Question(@Nullable Object instructions) {
-            this.instructions = DecisionJson.copy(instructions, "instructions");
+            this.instructions = JsonValueCopy.copy(instructions, "instructions", false);
         }
 
         /** Estimate the probability that the supplied condition is true. */
@@ -148,8 +152,8 @@ public final class DecisionRequest implements Serializable {
         public PredicateCriteria(
                 @JsonProperty("true") @Nullable Object whenTrue,
                 @JsonProperty("false") @Nullable Object whenFalse) {
-            this.whenTrue = DecisionJson.copy(whenTrue, "criteria.true");
-            this.whenFalse = DecisionJson.copy(whenFalse, "criteria.false");
+            this.whenTrue = JsonValueCopy.copy(whenTrue, "criteria.true", false);
+            this.whenFalse = JsonValueCopy.copy(whenFalse, "criteria.false", false);
         }
 
         @Nullable
@@ -184,13 +188,14 @@ public final class DecisionRequest implements Serializable {
                     throw new IllegalArgumentException("choice criteria require string keys");
                 }
                 String value = (String) entry.getKey();
-                descriptions.put(value, DecisionJson.copy(entry.getValue(), "criteria." + value));
+                descriptions.put(
+                        value, JsonValueCopy.copy(entry.getValue(), "criteria." + value, false));
             }
-            this.criteria = Collections.unmodifiableMap(descriptions);
+            this.criteria = descriptions;
         }
 
         public Map<String, Object> getCriteria() {
-            return criteria;
+            return Collections.unmodifiableMap(criteria);
         }
     }
 
@@ -207,11 +212,11 @@ public final class DecisionRequest implements Serializable {
             if (criteria.isEmpty()) {
                 throw new IllegalArgumentException("score requires at least one level");
             }
-            this.criteria = (List<?>) DecisionJson.copy(criteria, "criteria");
+            this.criteria = (List<?>) JsonValueCopy.copy(criteria, "criteria", false);
         }
 
         public List<?> getCriteria() {
-            return criteria;
+            return Collections.unmodifiableList(criteria);
         }
     }
 }

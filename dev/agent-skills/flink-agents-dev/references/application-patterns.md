@@ -374,6 +374,18 @@ Start the loop from a custom Action by emitting `ChatRequestEvent`. Handle the f
 Context retrieval can run before or between reasoning stages by emitting
 `ContextRetrievalRequestEvent` and handling `ContextRetrievalResponseEvent`.
 
+A custom Action can also call tools without a chat by emitting `ToolRequestEvent`:
+
+```text
+ToolRequestEvent -> tool_call_action -> ToolResponseEvent -> custom Action
+```
+
+`chat_model_action` ignores the response. Omit `model` to invoke a registered tool
+directly, or supply a model setup to restrict calls to its `tools` list. Match only
+these responses with
+`type == EventType.ToolResponseEvent && !has(attributes.chat_request_id)`; responses in
+a chat's tool loop carry `chat_request_id`.
+
 Every Action listed in YAML is otherwise a custom Action and needs a concrete,
 resolvable function signature. If a purported built-in is not documented for the
 target version, treat it as custom until source or tests prove otherwise.

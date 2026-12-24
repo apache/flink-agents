@@ -190,10 +190,18 @@ class RunnerContext(ABC):
         Create a new Event for each send. Do not reuse or modify it, its attributes,
         or its attachment values after sending.
 
+        An InputEvent cannot be sent, because the framework creates one for each input
+        record. To trigger another Action in the current run, send a custom Event.
+
         Parameters
         ----------
         event : Event
             The event to be sent.
+
+        Raises:
+        ------
+        ValueError
+            If the event is an InputEvent.
         """
 
     @abstractmethod

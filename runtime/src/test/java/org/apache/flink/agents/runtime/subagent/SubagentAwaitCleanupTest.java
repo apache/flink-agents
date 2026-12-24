@@ -39,7 +39,6 @@ import org.apache.flink.agents.api.subagent.SubagentResult;
 import org.apache.flink.agents.api.subagent.SubagentSetup;
 import org.apache.flink.agents.plan.AgentConfiguration;
 import org.apache.flink.agents.plan.AgentPlan;
-import org.apache.flink.agents.plan.actions.Action;
 import org.apache.flink.agents.plan.exceptions.UncapturableException;
 import org.apache.flink.agents.runtime.operator.ActionExecutionOperator;
 import org.apache.flink.agents.runtime.operator.ActionExecutionOperatorFactory;
@@ -55,7 +54,6 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CancellationException;
@@ -137,10 +135,7 @@ public class SubagentAwaitCleanupTest {
 
     private static void assertActionFinishes(Agent agent, AgentConfiguration config)
             throws Exception {
-        AgentPlan compiled = new AgentPlan(agent, config);
-        Map<String, Action> actions = new LinkedHashMap<>(compiled.getActions());
-        actions.remove("chat_model_action");
-        AgentPlan plan = new AgentPlan(actions, compiled.getResourceProviders(), config);
+        AgentPlan plan = new AgentPlan(agent, config);
         try (KeyedOneInputStreamOperatorTestHarness<Long, Long, Object> harness =
                 new KeyedOneInputStreamOperatorTestHarness<>(
                         new ActionExecutionOperatorFactory<Long, Object>(plan, true),

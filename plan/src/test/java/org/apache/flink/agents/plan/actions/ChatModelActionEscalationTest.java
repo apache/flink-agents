@@ -32,7 +32,6 @@ import org.apache.flink.agents.api.event.ChatRequestEvent;
 import org.apache.flink.agents.api.event.ChatResponseEvent;
 import org.apache.flink.agents.api.event.ModelRoutingEvent;
 import org.apache.flink.agents.api.event.ToolRequestEvent;
-import org.apache.flink.agents.api.event.ToolResponseEvent;
 import org.apache.flink.agents.api.metrics.FlinkAgentsMetricGroup;
 import org.apache.flink.agents.api.prompt.Prompt;
 import org.apache.flink.agents.api.tools.Tool;
@@ -47,6 +46,7 @@ import org.apache.flink.agents.plan.actions.ChatModelActionRoutingTest.FakeRunne
 import org.apache.flink.agents.plan.routing.EscalationEvaluator;
 import org.apache.flink.agents.plan.routing.ModelRouter;
 import org.apache.flink.agents.plan.utils.CancellationUtils;
+import org.apache.flink.api.common.typeinfo.BasicTypeInfo;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.api.common.typeinfo.Types;
 import org.apache.flink.api.java.typeutils.RowTypeInfo;
@@ -58,6 +58,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -761,14 +762,40 @@ class ChatModelActionEscalationTest {
                 .hasSize(1);
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"null", "{\"answer\":42}"})
+    void invalidRowOutputEscalatesToTheNextTier(String invalidAnswer) throws Exception {
+        assertRowEscalation(Types.STRING, invalidAnswer, "{\"answer\":\"42\"}", "42");
+    }
+
     @Test
-    void aJsonNullAnswerUnderARowSchemaIsRejectedAndEscalates() throws Exception {
+    void invalidCalendarDateEscalatesToTheNextTier() throws Exception {
+        assertRowEscalation(
+                BasicTypeInfo.DATE_TYPE_INFO,
+                "{\"answer\":\"2025-02-29\"}",
+                "{\"answer\":\"2024-02-29\"}",
+                java.util.Date.from(Instant.parse("2024-02-29T00:00:00Z")));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"9223372036854775807", "1e100", "-1.5", "\"123\"", "\"invalid\""})
+    void invalidInstantEscalatesToTheNextTier(String value) throws Exception {
+        assertRowEscalation(
+                BasicTypeInfo.INSTANT_TYPE_INFO,
+                "{\"answer\":" + value + "}",
+                "{\"answer\":\"1970-01-01T00:00:00Z\"}",
+                Instant.EPOCH);
+    }
+
+    private static void assertRowEscalation(
+            TypeInformation<?> fieldType, String invalidAnswer, String validAnswer, Object expected)
+            throws Exception {
         OutputSchema schema =
                 new OutputSchema(
                         new RowTypeInfo(
-                                new TypeInformation<?>[] {Types.STRING}, new String[] {"answer"}));
-        FakeChatModel small = new FakeChatModel(ChatFixtures.response("null"));
-        FakeChatModel big = new FakeChatModel(ChatFixtures.response("{\"answer\":\"42\"}"));
+                                new TypeInformation<?>[] {fieldType}, new String[] {"answer"}));
+        FakeChatModel small = new FakeChatModel(ChatFixtures.response(invalidAnswer));
+        FakeChatModel big = new FakeChatModel(ChatFixtures.response(validAnswer));
         FakeRunnerContext ctx =
                 new FakeRunnerContext(decisionTiers())
                         .registerDecision("dm", new FakeDecisionModel(verdict(0.99)))
@@ -782,7 +809,7 @@ class ChatModelActionEscalationTest {
 
         ChatResponseEvent response = ctx.chatResponse();
         assertThat(response.isFailed()).isFalse();
-        assertThat(((Row) response.getStructuredOutput()).getField("answer")).isEqualTo("42");
+        assertThat(((Row) response.getStructuredOutput()).getField("answer")).isEqualTo(expected);
         assertThat(hops(response)).hasSize(1);
         assertThat((String) hops(response).get(0).get("reason")).contains("output schema");
         assertThat(big.callCount).isEqualTo(1);
@@ -969,11 +996,7 @@ class ChatModelActionEscalationTest {
         assertThat(ctx.hasChatResponse()).isFalse();
 
         ChatModelAction.processChatRequestOrToolResponse(
-                new ToolResponseEvent(
-                        toolRequest.getId(),
-                        Map.of("call-1", ToolResponse.text("42")),
-                        Map.of("call-1", true),
-                        Map.of()),
+                ChatFixtures.toolResponse(toolRequest, Map.of("call-1", ToolResponse.text("42"))),
                 ctx);
 
         ChatResponseEvent response = ctx.chatResponse();
@@ -1040,12 +1063,7 @@ class ChatModelActionEscalationTest {
         assertThat(parked).hasSize(1);
 
         ChatModelAction.processChatRequestOrToolResponse(
-                new ToolResponseEvent(
-                        first.getId(),
-                        Map.of("call-1", ToolResponse.text("42")),
-                        Map.of("call-1", true),
-                        Map.of()),
-                ctx);
+                ChatFixtures.toolResponse(first, Map.of("call-1", ToolResponse.text("42"))), ctx);
         ToolRequestEvent second = lastToolRequest(ctx);
         assertThat(second).isNotNull();
         assertThat(second.getId()).isNotEqualTo(first.getId());
@@ -1060,12 +1078,7 @@ class ChatModelActionEscalationTest {
         assertThat((List<?>) inFlight.get("escalations")).hasSize(1);
 
         ChatModelAction.processChatRequestOrToolResponse(
-                new ToolResponseEvent(
-                        second.getId(),
-                        Map.of("call-1", ToolResponse.text("43")),
-                        Map.of("call-1", true),
-                        Map.of()),
-                ctx);
+                ChatFixtures.toolResponse(second, Map.of("call-1", ToolResponse.text("43"))), ctx);
 
         ChatResponseEvent response = ctx.chatResponse();
         assertThat(response.isFailed()).isFalse();
@@ -1227,11 +1240,7 @@ class ChatModelActionEscalationTest {
         ToolRequestEvent toolRequest = ctx.toolRequestEvent();
         assertThat(toolRequest).isNotNull();
         ChatModelAction.processChatRequestOrToolResponse(
-                new ToolResponseEvent(
-                        toolRequest.getId(),
-                        Map.of("call-1", ToolResponse.text("42")),
-                        Map.of("call-1", true),
-                        Map.of()),
+                ChatFixtures.toolResponse(toolRequest, Map.of("call-1", ToolResponse.text("42"))),
                 ctx);
 
         ChatResponseEvent response = ctx.chatResponse();
@@ -1480,12 +1489,7 @@ class ChatModelActionEscalationTest {
         send(ctx, "find it");
         ToolRequestEvent tool = ctx.toolRequestEvent();
         ChatModelAction.processChatRequestOrToolResponse(
-                new ToolResponseEvent(
-                        tool.getId(),
-                        Map.of("call-1", ToolResponse.text("42")),
-                        Map.of("call-1", true),
-                        Map.of()),
-                ctx);
+                ChatFixtures.toolResponse(tool, Map.of("call-1", ToolResponse.text("42"))), ctx);
         assertThat(ctx.chatResponse().getResponse().getText()).isEqualTo("final");
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> hops =
@@ -1518,11 +1522,7 @@ class ChatModelActionEscalationTest {
         assertThat(ctx.durableCallIds).containsExactly("route:router", "chat:router:small");
 
         ChatModelAction.processChatRequestOrToolResponse(
-                new ToolResponseEvent(
-                        toolRequest.getId(),
-                        Map.of("call-1", ToolResponse.text("42")),
-                        Map.of("call-1", true),
-                        Map.of()),
+                ChatFixtures.toolResponse(toolRequest, Map.of("call-1", ToolResponse.text("42"))),
                 ctx);
 
         assertThat(dm.callCount).isEqualTo(1);

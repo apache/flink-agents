@@ -241,7 +241,12 @@ def test_decision_signal_judges_answers_but_not_tool_requests():
     decision.decide.assert_not_called()
     asyncio.run(
         process_chat_request_or_tool_response(
-            ToolResponseEvent(events[-1].id, {"c": ToolResponse.text("found")}), ctx
+            ToolResponseEvent(
+                events[-1].id,
+                {"c": ToolResponse.text("found")},
+                chat_request_id=events[-1].chat_request_id,
+            ),
+            ctx,
         )
     )
     assert decision.decide.call_count == 1
@@ -286,7 +291,12 @@ def test_unknown_tool_and_repeated_round_escalate():
     run(ctx)
     asyncio.run(
         process_chat_request_or_tool_response(
-            ToolResponseEvent(events[-1].id, {"c": ToolResponse.text("found")}), ctx
+            ToolResponseEvent(
+                events[-1].id,
+                {"c": ToolResponse.text("found")},
+                chat_request_id=events[-1].chat_request_id,
+            ),
+            ctx,
         )
     )
     reason = events[-1].attributes["model_routing"]["escalations"][0]["reason"]
@@ -358,7 +368,12 @@ def test_cap_counts_hops_from_earlier_rounds():
     assert isinstance(events[-1], ToolRequestEvent)
     asyncio.run(
         process_chat_request_or_tool_response(
-            ToolResponseEvent(events[-1].id, {"c": ToolResponse.text("found")}), ctx
+            ToolResponseEvent(
+                events[-1].id,
+                {"c": ToolResponse.text("found")},
+                chat_request_id=events[-1].chat_request_id,
+            ),
+            ctx,
         )
     )
     # The initial round used the one hop, so the tool round accepts big's answer.

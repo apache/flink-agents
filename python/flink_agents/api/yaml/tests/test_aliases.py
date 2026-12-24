@@ -112,6 +112,19 @@ def test_azure_openai_alias_lifecycle() -> None:
             }
 
 
+def test_opensearch_alias_lifecycle() -> None:
+    metadata = json.loads(export())["x-clazz-aliases"]
+    assert metadata["vector_store"]["java"]["opensearch"] == {
+        "x-stability": "experimental",
+        "x-since": "1.0.0",
+    }
+    hints = get_type_hints(ResourceName.VectorStore.Java, include_extras=True)
+    assert get_args(hints["OPENSEARCH_VECTOR_STORE"]) == (
+        str,
+        Experimental(since="1.0.0"),
+    )
+
+
 def test_s3_vectors_alias_lifecycle() -> None:
     metadata = json.loads(export())["x-clazz-aliases"]
     assert metadata["vector_store"]["java"]["s3_vectors"] == {

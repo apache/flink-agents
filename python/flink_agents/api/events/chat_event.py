@@ -207,7 +207,7 @@ class ChatResponseEvent(Event):
     _MODEL_ROUTING: ClassVar[str] = "model_routing"
 
     _ATTRIBUTE_SCHEMA: ClassVar[Tuple[BuiltInAttribute, ...]] = (
-        BuiltInAttribute.required_untyped(_REQUEST_ID),
+        BuiltInAttribute.required_uuid(_REQUEST_ID),
         BuiltInAttribute.required_untyped(_STATUS),
         BuiltInAttribute.optional_untyped(_RESPONSE),
         BuiltInAttribute.optional_untyped(_ERROR),

@@ -512,7 +512,9 @@ class ResourceName:
             ELASTICSEARCH_VECTOR_STORE = "org.apache.flink.agents.integrations.vectorstores.elasticsearch.ElasticsearchVectorStore"
 
             # Amazon OpenSearch (Serverless or Service domains)
-            OPENSEARCH_VECTOR_STORE = "org.apache.flink.agents.integrations.vectorstores.opensearch.OpenSearchVectorStore"
+            OPENSEARCH_VECTOR_STORE: Annotated[str, Experimental(since=V1_0_0)] = (
+                "org.apache.flink.agents.integrations.vectorstores.opensearch.OpenSearchVectorStore"
+            )
 
             # Amazon S3 Vectors
             S3_VECTORS_VECTOR_STORE: Annotated[str, Experimental(since=V1_0_0)] = (
@@ -525,7 +527,9 @@ class ResourceName:
             )
 
             # PostgreSQL pgvector
-            PGVECTOR_VECTOR_STORE = "org.apache.flink.agents.integrations.vectorstores.pgvector.PgVectorVectorStore"
+            PGVECTOR_VECTOR_STORE: Annotated[str, Experimental(since=V1_0_0)] = (
+                "org.apache.flink.agents.integrations.vectorstores.pgvector.PgVectorVectorStore"
+            )
 
     @experimental(since=V1_0_0)
     class ModelRouter:

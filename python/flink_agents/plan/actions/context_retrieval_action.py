@@ -34,6 +34,10 @@ from flink_agents.plan.resource.java.java_vector_store import JavaVectorStore
 
 _logger = logging.getLogger(__name__)
 
+# Match Java's query ID in both modes. Pickling the same VectorStoreQuery
+# can produce different bytes after a Python process restart.
+_RAG_DURABLE_ID = "rag-async"
+
 
 async def process_context_retrieval_request(event: Event, ctx: RunnerContext) -> None:
     """Built-in action for processing context retrieval requests."""
@@ -53,9 +57,13 @@ async def process_context_retrieval_request(event: Event, ctx: RunnerContext) ->
         # To avoid https://github.com/alibaba/pemja/issues/88,
         # we log a message here.
         _logger.debug("Processing context retrieval asynchronously.")
-        result = await ctx.durable_execute_async(vector_store.query, query)
+        result = await ctx.durable_execute_async(
+            vector_store.query, query, durable_id=_RAG_DURABLE_ID
+        )
     else:
-        result = ctx.durable_execute(vector_store.query, query)
+        result = ctx.durable_execute(
+            vector_store.query, query, durable_id=_RAG_DURABLE_ID
+        )
 
     ctx.send_event(
         ContextRetrievalResponseEvent(

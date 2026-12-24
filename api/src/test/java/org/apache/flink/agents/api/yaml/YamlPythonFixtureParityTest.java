@@ -19,15 +19,30 @@
 package org.apache.flink.agents.api.yaml;
 
 import org.apache.flink.agents.api.agents.Agent;
+import org.apache.flink.agents.api.function.JavaFunction;
 import org.apache.flink.agents.api.function.PythonFunction;
+import org.apache.flink.agents.api.hooks.Hook;
+import org.apache.flink.agents.api.hooks.HookContext;
+import org.apache.flink.agents.api.prompt.Prompt;
+import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.tools.FunctionTool;
+import org.apache.flink.agents.api.tools.ToolParameterInjection;
 import org.apache.flink.agents.api.yaml.YamlLoader.LoadedFile;
+import org.apache.flink.agents.api.yaml.spec.YamlMapper;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Loads a Python-authored YAML fixture verbatim through the Java loader and confirms it builds a
@@ -39,6 +54,45 @@ class YamlPythonFixtureParityTest {
 
     private static final Path FIXTURE =
             Path.of("src/test/resources/yaml/python-parity/yaml_test_agent.yaml");
+
+    static String[] invalidDeclarations() throws IOException {
+        return YamlMapper.create()
+                .readValue(
+                        FIXTURE.resolveSibling("invalid_declarations.yaml").toFile(),
+                        String[].class);
+    }
+
+    @ParameterizedTest
+    @MethodSource("invalidDeclarations")
+    void rejectsInvalidDeclaration(String yaml, @TempDir Path dir) throws IOException {
+        Path input = Files.writeString(dir.resolve("agent.yaml"), yaml);
+        assertThatThrownBy(() -> YamlLoader.buildAgents(input))
+                .isInstanceOf(UncheckedIOException.class);
+    }
+
+    @Test
+    void acceptsOmittedEmptyAndNullableFields() {
+        LoadedFile out = YamlLoader.buildAgents(FIXTURE.resolveSibling("optional_fields.yaml"));
+        Agent agent = out.getAgents().get("123");
+        assertThat(agent).isNotNull();
+        assertThat(agent.getHookBindings()).isEmpty();
+
+        Prompt prompt = (Prompt) agent.getResources().get(ResourceType.PROMPT).get("p");
+        assertThat(prompt.formatString(Map.of())).isEqualTo("true");
+
+        Hook hook = (Hook) agent.getResources().get(ResourceType.HOOK).get("audit");
+        assertThat(((JavaFunction) hook.getFunc()).getParameterTypes())
+                .containsExactly(HookContext.class.getName());
+
+        FunctionTool tool = (FunctionTool) agent.getResources().get(ResourceType.TOOL).get("t");
+        assertThat(tool.getInjectedArgs())
+                .containsExactlyInAnyOrderEntriesOf(
+                        Map.of(
+                                "tenant_id", ToolParameterInjection.fromSensoryMemory("tenant_id"),
+                                "account", ToolParameterInjection.fromConfig("account"),
+                                "request", ToolParameterInjection.fromSensoryMemory("request"),
+                                "history", ToolParameterInjection.fromShortTermMemory("history")));
+    }
 
     @Test
     void buildsPythonAuthoredYamlVerbatim() {
@@ -61,10 +115,8 @@ class YamlPythonFixtureParityTest {
                 agent.getResources()
                         .get(ResourceType.CHAT_MODEL_CONNECTION)
                         .get("ollama_connection");
-        assertThat(connection)
-                .isInstanceOf(org.apache.flink.agents.api.resource.ResourceDescriptor.class);
-        org.apache.flink.agents.api.resource.ResourceDescriptor descriptor =
-                (org.apache.flink.agents.api.resource.ResourceDescriptor) connection;
+        assertThat(connection).isInstanceOf(ResourceDescriptor.class);
+        ResourceDescriptor descriptor = (ResourceDescriptor) connection;
         assertThat(descriptor.getClazz()).isEqualTo("OllamaChatModelConnection");
         assertThat(descriptor.getInitialArguments()).doesNotContainKey("pythonClazz");
     }

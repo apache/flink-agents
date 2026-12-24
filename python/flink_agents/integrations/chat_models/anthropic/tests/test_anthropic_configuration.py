@@ -21,6 +21,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from threading import Thread
 from unittest.mock import MagicMock
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from anthropic import Anthropic
@@ -49,6 +50,8 @@ from flink_agents.plan.tools.function_tool import FunctionTool
         ("api_key", 42),
         ("base_url", "  "),
         ("base_url", 42),
+        ("default_query", {"route": 1}),
+        ("default_query", {1: "route"}),
         ("default_headers", "foo"),
         ("default_headers", {1: "foo"}),
         ("default_headers", {"": "foo"}),
@@ -105,6 +108,10 @@ def test_setup_defaults_survive_round_trip(options):
         ("max_tokens", 1.5),
         ("max_tokens", True),
         ("max_tokens", 2**63),
+        ("extra_headers", {"X": "a", "x": "b"}),
+        ("extra_headers", {"X": "a\nb"}),
+        ("extra_query", {"route": 1}),
+        ("timeout", -1),
         ("effort", "unlimited"),
         ("effort", 1),
         ("stop_sequences", "end"),
@@ -123,6 +130,10 @@ def test_rejects_invalid_setup_options(key, value):
     ("key", "value"),
     [
         ("model", None),
+        ("extra_headers", {"X": "a", "x": "b"}),
+        ("extra_headers", {"X": "a\nb"}),
+        ("extra_query", {"route": 1}),
+        ("timeout", -1),
         ("effort", "maximum"),
         ("stop_sequences", "END"),
         ("output_config", "invalid"),
@@ -137,27 +148,11 @@ def test_rejects_invalid_call_options_before_connection(key, value):
     connection.chat.assert_not_called()
 
 
-@pytest.mark.parametrize(
-    ("key", "options"),
-    [
-        ("model", {"model": None}),
-        ("model", {"extra_body": {"model": "claude-opus-4-7"}}),
-        ("max_tokens", {"extra_body": {"max_tokens": 0}}),
-        ("json_prefill", {"extra_body": {"json_prefill": True}}),
-        ("messages", {"extra_body": {"messages": []}}),
-        ("tools", {"extra_body": {"tools": []}}),
-        ("effort", {"extra_body": {"effort": "unknown"}}),
-        ("stop_sequences", {"extra_body": {"stop_sequences": [1]}}),
-        ("output_config", {"extra_body": {"output_config": {0: "invalid"}}}),
-    ],
-)
-def test_rejects_invalid_request_options(key, options):
+def test_rejects_missing_request_model():
     connection = AnthropicChatModelConnection("test-key")
     connection._client = MagicMock()
-    with pytest.raises(ValueError, match=key):
-        connection.chat(
-            [ChatMessage.user("hi")], **{"model": "claude-sonnet-4-6", **options}
-        )
+    with pytest.raises(ValueError, match="model"):
+        connection.chat([ChatMessage.user("hi")], model=None)
     connection.client.messages.create.assert_not_called()
 
 
@@ -232,13 +227,19 @@ def test_setup_rejects_unknown_options(key, value):
 
 
 @pytest.fixture
-def endpoint(monkeypatch):
+def request_paths():
+    return []
+
+
+@pytest.fixture
+def endpoint(monkeypatch, request_paths):
     """Record the SDK requests on a loopback HTTP server."""
     sent = []
 
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self) -> None:
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            request_paths.append(self.path)
             sent.append((self.headers, body))
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
@@ -450,3 +451,98 @@ def test_default_headers_and_legacy_body_parameters(endpoint):
     assert first["top_p"] == 0.8
     assert extras == {"temperature": 0.5, "top_k": 3, "top_p": 0.8}
     assert not extras.keys() & second.keys()
+
+
+def test_extra_body_is_a_literal_field_at_setup_and_call(endpoint, request_paths):
+    url, sent = endpoint
+    connection = AnthropicChatModelConnection("test-key", base_url=url, max_retries=0)
+    nested = {
+        "model": "nested",
+        "extra_headers": {"X-Nested": "body"},
+        "extra_query": {"route": "nested"},
+        "timeout": 0,
+        "output_config": {"effort": "low"},
+    }
+    setup = AnthropicChatModelSetup(
+        "server", additional_kwargs={"extra_body": nested, "custom": "default"}
+    )
+    setup._resolved_connection = connection
+    messages = [ChatMessage.user("hi")]
+    try:
+        setup.chat(messages, tools=[], extra_body={"custom": "literal"}, custom="call")
+        setup.chat(messages, tools=[], output_config={"effort": "high"})
+    finally:
+        connection.close()
+
+    (_, first), (headers, second) = sent
+    assert first["custom"] == "call"
+    assert first["extra_body"] == {"custom": "literal"}
+    assert second["extra_body"] == nested
+    assert second["model"] == setup.model
+    assert second["custom"] == "default"
+    assert second["output_config"] == {"effort": "high"}
+    assert "X-Nested" not in headers
+    assert request_paths == ["/v1/messages", "/v1/messages"]
+
+
+def test_http_options_and_body_fields_are_request_local(endpoint, request_paths):
+    url, sent = endpoint
+    connection = AnthropicChatModelConnection(
+        "test-key",
+        base_url=url,
+        max_retries=0,
+        timeout=5,
+        default_headers={"X-Route": "default", "X-Keep": "yes"},
+        default_query={"route": "default", "keep": "yes"},
+    )
+    setup = AnthropicChatModelSetup(
+        "server",
+        extra_headers={"X-Route": "ignored"},
+        timeout=2,
+        extra_query={"route": "setup", "local": "yes"},
+        additional_kwargs={
+            "extra_headers": {"X-Route": "setup", "X-Local": "yes"},
+            "custom": {"nested": [1]},
+        },
+    )
+    setup._resolved_connection = connection
+    messages = [ChatMessage.user("hi")]
+    timeouts = []
+    connection.client._client.event_hooks["request"].append(
+        lambda request: timeouts.append(request.extensions["timeout"]["read"])
+    )
+    try:
+        setup.chat(
+            messages,
+            tools=[],
+            extra_headers={"x-route": "call"},
+            extra_query={"route": "call"},
+            timeout=0,
+            custom={"nested": [2]},
+        )
+        setup.chat(
+            messages, tools=[], extra_headers=None, extra_query=None, timeout=None
+        )
+        setup.chat(messages, tools=[])
+    finally:
+        connection.close()
+
+    assert timeouts == [None, 5, 2]
+    assert [h.get_all("X-Route") for h, _ in sent] == [["call"], ["default"], ["setup"]]
+    assert [h.get("X-Local") for h, _ in sent] == [None, None, "yes"]
+    assert [b["custom"] for _, b in sent] == [
+        {"nested": [2]},
+        {"nested": [1]},
+        {"nested": [1]},
+    ]
+    assert [parse_qs(urlsplit(path).query) for path in request_paths] == [
+        {"route": ["call"], "keep": ["yes"]},
+        {"route": ["default"], "keep": ["yes"]},
+        {"route": ["setup"], "keep": ["yes"], "local": ["yes"]},
+    ]
+    for headers, body in sent:
+        assert headers["X-Keep"] == "yes"
+        assert (
+            not {"extra_headers", "extra_query", "timeout", "default_query"}
+            & body.keys()
+        )

@@ -20,6 +20,7 @@ package org.apache.flink.agents.integrations.chatmodels.anthropic;
 import com.anthropic.client.AnthropicClient;
 import com.anthropic.client.okhttp.AnthropicOkHttpClient;
 import com.anthropic.core.JsonValue;
+import com.anthropic.core.RequestOptions;
 import com.anthropic.core.Timeout;
 import com.anthropic.models.messages.JsonOutputFormat;
 import com.anthropic.models.messages.Message;
@@ -52,9 +53,12 @@ import java.util.stream.Collectors;
 import static org.apache.flink.agents.integrations.chatmodels.anthropic.AnthropicConnectionConfiguration.API_KEY;
 import static org.apache.flink.agents.integrations.chatmodels.anthropic.AnthropicConnectionConfiguration.BASE_URL;
 import static org.apache.flink.agents.integrations.chatmodels.anthropic.AnthropicConnectionConfiguration.DEFAULT_HEADERS;
+import static org.apache.flink.agents.integrations.chatmodels.anthropic.AnthropicConnectionConfiguration.DEFAULT_QUERY;
 import static org.apache.flink.agents.integrations.chatmodels.anthropic.AnthropicConnectionConfiguration.MAX_RETRIES;
 import static org.apache.flink.agents.integrations.chatmodels.anthropic.AnthropicConnectionConfiguration.TIMEOUT;
 import static org.apache.flink.agents.integrations.chatmodels.anthropic.AnthropicSetupConfiguration.EFFORT;
+import static org.apache.flink.agents.integrations.chatmodels.anthropic.AnthropicSetupConfiguration.EXTRA_HEADERS;
+import static org.apache.flink.agents.integrations.chatmodels.anthropic.AnthropicSetupConfiguration.EXTRA_QUERY;
 import static org.apache.flink.agents.integrations.chatmodels.anthropic.AnthropicSetupConfiguration.MAX_TOKENS;
 import static org.apache.flink.agents.integrations.chatmodels.anthropic.AnthropicSetupConfiguration.MODEL;
 import static org.apache.flink.agents.integrations.chatmodels.anthropic.AnthropicSetupConfiguration.STOP_SEQUENCES;
@@ -87,8 +91,18 @@ public class AnthropicChatModelConnection extends BaseChatModelConnection {
 
     public AnthropicChatModelConnection(
             ResourceDescriptor descriptor, ResourceContext resourceContext) {
-        super(descriptor, resourceContext);
+        this(descriptor, resourceContext, createClient(descriptor));
+    }
 
+    AnthropicChatModelConnection(
+            ResourceDescriptor descriptor,
+            ResourceContext resourceContext,
+            AnthropicClient client) {
+        super(descriptor, resourceContext);
+        this.client = client;
+    }
+
+    static AnthropicClient createClient(ResourceDescriptor descriptor) {
         AnthropicConnectionConfiguration config =
                 AnthropicConnectionConfiguration.fromArguments(descriptor.getInitialArguments());
         AnthropicOkHttpClient.Builder builder =
@@ -101,6 +115,10 @@ public class AnthropicChatModelConnection extends BaseChatModelConnection {
         if (headers != null) {
             headers.forEach(builder::replaceHeaders);
         }
+        Map<String, String> query = config.get(DEFAULT_QUERY);
+        if (query != null) {
+            query.forEach(builder::putQueryParam);
+        }
         Duration timeout = config.get(TIMEOUT);
         if (timeout != null) {
             builder.timeout(sdkTimeout(timeout));
@@ -109,7 +127,7 @@ public class AnthropicChatModelConnection extends BaseChatModelConnection {
         if (maxRetries != null) {
             builder.maxRetries(maxRetries);
         }
-        this.client = builder.build();
+        return builder.build();
     }
 
     private static Timeout sdkTimeout(Duration timeout) {
@@ -125,6 +143,19 @@ public class AnthropicChatModelConnection extends BaseChatModelConnection {
                 .write(sdkTimeout)
                 .request(sdkTimeout)
                 .build();
+    }
+
+    private static RequestOptions requestOptions(Map<String, Object> parameters) {
+        Object raw =
+                parameters == null
+                        ? null
+                        : parameters.get(AnthropicSetupConfiguration.TIMEOUT.getKey());
+        if (raw == null) {
+            return RequestOptions.none();
+        }
+        Duration timeout = ResourceConfiguration.parse(AnthropicSetupConfiguration.TIMEOUT, raw);
+        AnthropicConnectionConfiguration.validateTimeout(timeout);
+        return RequestOptions.builder().timeout(sdkTimeout(timeout)).build();
     }
 
     @Override
@@ -275,7 +306,7 @@ public class AnthropicChatModelConnection extends BaseChatModelConnection {
             Object outputSchema) {
         try {
             MessageCreateParams request = buildRequest(messages, tools, modelParams, outputSchema);
-            Message response = client.messages().create(request);
+            Message response = client.messages().create(request, requestOptions(modelParams));
             return AnthropicChatUtils.convertResponse(response, request.model().asString());
         } catch (UnsupportedContentBlockException e) {
             // Unchanged, so callers can catch it by type; other build failures stay wrapped.
@@ -318,6 +349,18 @@ public class AnthropicChatModelConnection extends BaseChatModelConnection {
                 MessageCreateParams.builder()
                         .model(Model.of(modelName))
                         .messages(anthropicMessages);
+
+        extras.remove(AnthropicSetupConfiguration.TIMEOUT.getKey());
+        Map<String, String> headers =
+                ResourceConfiguration.parse(EXTRA_HEADERS, extras.remove(EXTRA_HEADERS.getKey()));
+        Map<String, String> query =
+                ResourceConfiguration.parse(EXTRA_QUERY, extras.remove(EXTRA_QUERY.getKey()));
+        if (headers != null) {
+            headers.forEach(builder::putAdditionalHeader);
+        }
+        if (query != null) {
+            query.forEach(builder::putAdditionalQueryParam);
+        }
 
         if (!systemBlocks.isEmpty()) {
             builder.systemOfTextBlockParams(systemBlocks);

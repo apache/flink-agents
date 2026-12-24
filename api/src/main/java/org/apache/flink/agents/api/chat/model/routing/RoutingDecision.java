@@ -28,7 +28,7 @@ import javax.annotation.Nullable;
 
 import java.io.Serializable;
 import java.util.Collections;
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
@@ -78,10 +78,7 @@ public final class RoutingDecision implements Serializable {
         this.abstain = abstain;
         this.reason = reason;
         this.score = score;
-        this.metadata =
-                metadata == null
-                        ? Collections.emptyMap()
-                        : Collections.unmodifiableMap(new HashMap<>(metadata));
+        this.metadata = metadata == null ? new LinkedHashMap<>() : new LinkedHashMap<>(metadata);
         this.decisionMs = decisionMs;
     }
 
@@ -132,7 +129,7 @@ public final class RoutingDecision implements Serializable {
     }
 
     public Map<String, Object> getMetadata() {
-        return metadata;
+        return Collections.unmodifiableMap(metadata);
     }
 
     /** Strategy wall-clock time in milliseconds, if recorded (see {@link #withDecisionMs}). */
@@ -154,7 +151,7 @@ public final class RoutingDecision implements Serializable {
         private final String selectedModel;
         private String reason;
         private Double score;
-        private final Map<String, Object> metadata = new HashMap<>();
+        private final Map<String, Object> metadata = new LinkedHashMap<>();
 
         private Builder(String selectedModel) {
             if (selectedModel == null || selectedModel.isEmpty()) {

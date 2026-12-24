@@ -61,6 +61,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -511,6 +512,7 @@ public class ToolCallActionTest {
 
         ToolResponseEvent response = ToolResponseEvent.fromEvent(success.sentEvents.get(0));
         assertThat(response.getUserContext()).isEqualTo(context);
+        assertThat(response.getAttributes()).doesNotContainKey("chat_request_id");
         assertThat(response.getRequestId()).isEqualTo(request.getId());
         assertThat(response.getResponses().get("call-1").getText()).isEqualTo("tenant-1:order-1");
         assertThat(response.getAttachments()).isEmpty();
@@ -532,6 +534,7 @@ public class ToolCallActionTest {
         assertThat(failure.getSuccess()).containsEntry("call-1", false);
         assertThat(failure.getError()).containsEntry("call-1", "database timeout");
         assertThat(failure.getUserContext()).isEqualTo(context);
+        assertThat(failure.getAttributes()).doesNotContainKey("chat_request_id");
         assertThat(failure.getAttachments()).isEmpty();
     }
 
@@ -542,6 +545,38 @@ public class ToolCallActionTest {
         ToolResponseEvent response = ToolResponseEvent.fromEvent(ctx.sentEvents.get(0));
         assertThat(response.getUserContext()).isNull();
         assertThat(response.getAttributes()).doesNotContainKey("user_context");
+    }
+
+    @Test
+    void processToolRequestCopiesTheChatRequestIdOnSuccessAndFailure() throws Exception {
+        UUID chatRequestId = UUID.randomUUID();
+        FakeRunnerContext success = new FakeRunnerContext();
+        ToolRequestEvent request = toolRequest("queryOrder").withChatRequestId(chatRequestId);
+
+        ToolCallAction.processToolRequest(request, success);
+
+        ToolResponseEvent response = ToolResponseEvent.fromEvent(success.sentEvents.get(0));
+        assertThat(response.getChatRequestId()).isEqualTo(chatRequestId);
+        assertThat(response.getRequestId()).isEqualTo(request.getId());
+        assertThat(response.getSuccess()).containsEntry("call-1", true);
+
+        FakeRunnerContext failed = new FakeRunnerContext();
+        ToolCallAction.processToolRequest(
+                toolRequest("deleteOrder").withChatRequestId(chatRequestId), failed);
+        ToolResponseEvent failure = ToolResponseEvent.fromEvent(failed.sentEvents.get(0));
+        assertThat(failure.getSuccess()).containsEntry("call-1", false);
+        assertThat(failure.getChatRequestId()).isEqualTo(chatRequestId);
+    }
+
+    @Test
+    void chatRequestsCannotOmitTheModel() {
+        ToolRequestEvent request =
+                new ToolRequestEvent(toolRequest("queryOrder").getToolCalls())
+                        .withChatRequestId(UUID.randomUUID());
+        assertThatThrownBy(
+                        () -> ToolCallAction.processToolRequest(request, new FakeRunnerContext()))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("requires a model");
     }
 
     @Test

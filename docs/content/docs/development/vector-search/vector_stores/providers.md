@@ -72,17 +72,21 @@ Amazon OpenSearch implements `CollectionManageableVectorStore`, enabling [Long-T
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `embedding_model` | String | None     | Model resource for text queries and documents without embeddings |
-| `endpoint` | String | Required | OpenSearch endpoint URL (e.g. `https://my-domain.us-east-1.es.amazonaws.com` for a domain, or the `*.aoss.amazonaws.com` endpoint for Serverless) |
-| `index` | String | Required | Default index name for document operations |
+| `endpoint` | String | Required | HTTP(S) endpoint URL with an optional path prefix (e.g. `https://my-domain.us-east-1.es.amazonaws.com` for a domain, or the `*.aoss.amazonaws.com` endpoint for Serverless) |
+| `index` | String | Required | Single index or alias name to use when the caller omits the collection. Wildcards, comma-separated lists and characters that are not valid in a URI path are rejected |
 | `service_type` | String | `"serverless"` | OpenSearch flavor: `"serverless"` (AOSS) or `"domain"` (OpenSearch Service) |
-| `auth` | String | `"iam"` | Authentication method: `"iam"` (SigV4) or `"basic"`. Basic auth is supported on Service domains only |
-| `username` | String | None | Username for basic authentication (required if `auth=basic`) |
-| `password` | String | None | Password for basic authentication (required if `auth=basic`) |
+| `auth` | String | `"iam"` | Authentication method: `"iam"` (SigV4) or `"basic"`. Basic auth requires `service_type` `"domain"` |
+| `username` | String | None | Username for basic authentication. Required with `auth` `"basic"`, rejected with `"iam"` |
+| `password` | String | None | Password for basic authentication. Required with `auth` `"basic"`, rejected with `"iam"` |
 | `vector_field` | String | `"embedding"` | Name of the KNN vector field in the index |
 | `content_field` | String | `"content"` | Name of the text content field in the index |
-| `region` | String | `"us-east-1"` | AWS region |
-| `dims` | int | `1024` | Vector dimensionality used when this integration creates an index |
-| `max_bulk_mb` | int | `5` | Maximum bulk payload size in MB |
+| `region` | String | `"us-east-1"` | AWS region used to sign IAM requests |
+| `dims` | int | `1024` | Vector dimensionality used when this integration creates an index. Must equal the embedding dimension. Minimum: 1 |
+| `max_bulk_mb` | int | `5` | Bulk request size in MB at which a write is split into several requests. A single larger document is still sent. Minimum: 1 |
+
+**Collections.** The store uses the configured `index` unchanged, both by default and when a caller passes that name as the collection. It converts any other collection name to a valid index name: `Team.Docs` becomes `team-docs`.
+
+**Fields.** Document metadata is always stored in the `metadata` field, so `vector_field` and `content_field` cannot use that name. They must also differ from each other.
 
 {{< /tab >}}
 
@@ -603,13 +607,12 @@ The pgvector integration currently has a Java implementation only. To use pgvect
 |--------------------|------|----------------------------------------------|-----------------------------------------------------------------------------------------------------|
 | `embedding_model`  | str  | None                                         | Model resource for text queries and documents without embeddings                                    |
 | `uri`              | str  | `"jdbc:postgresql://localhost:5432/postgres"` | JDBC URL of the database (any `jdbc:postgresql:` form pgjdbc accepts)                              |
-| `host`, `port`, `database` | str, int, str | `localhost`, `5432`, `postgres`  | Build the JDBC URL when `uri` is not set; any subset may be given                                    |
 | `username`         | str  | None                                         | Database user                                                                                        |
 | `password`         | str  | None                                         | Database password                                                                                    |
 | `connect_timeout_s` | int | driver default (`10`)                        | Seconds to wait for a TCP connection and login; when omitted, the `uri` parameters or driver defaults apply |
 | `socket_timeout_s` | int  | driver default (`0`, no limit)               | Seconds to wait for any statement reply before dropping the connection; when omitted, the `uri` parameters or driver defaults apply |
 | `schema`           | str  | `"public"`                                   | PostgreSQL schema that holds the tables                                                              |
-| `collection`       | str  | `"flink_agents_pgvector_collection"`         | Default table name; `collection_name` and `index` are accepted as aliases                            |
+| `collection`       | str  | `"flink_agents_pgvector_collection"`         | Default table name                                                                                   |
 | `id_field`         | str  | `"id"`                                       | Name of the text primary key column                                                                  |
 | `content_field`    | str  | `"content"`                                  | Name of the text column storing document content                                                     |
 | `metadata_field`   | str  | `"metadata"`                                 | Name of the `jsonb` column storing document metadata                                                 |
@@ -621,7 +624,7 @@ The pgvector integration currently has a Java implementation only. To use pgvect
 | `create_extension` | bool | `true`                                       | Run `CREATE EXTENSION IF NOT EXISTS vector` before creating a table (a no-op once installed)         |
 | `iterative_scan`   | str  | `"RELAXED_ORDER"`                            | Iterative index scan mode for similarity searches on pgvector 0.8+: `RELAXED_ORDER`, `STRICT_ORDER` (HNSW only; IVFFlat always scans in relaxed order) or `OFF` |
 
-Table, schema and column names must be plain identifiers (letters, digits and underscores, at most 63 characters); `metadata_field` and `vector_field` are limited to 48 characters so that their index names stay within PostgreSQL's 63-character limit for any table name. Collection names passed per call follow the same rule as tables. `index_params` values must be integers or plain words.
+Column names must be distinct. Table, schema and column names must be plain identifiers (letters, digits and underscores, at most 63 characters); `metadata_field` and `vector_field` are limited to 48 characters so that their index names stay within PostgreSQL's 63-character limit for any table name. Collection names passed per call follow the same rule as tables. `index_params` values must be integers or plain words.
 
 `createCollectionIfNotExists` creates the table with a text primary key, a text content column, a `jsonb` metadata column and a `vector(dims)` column, plus a GIN index on the metadata column and the configured vector index. If the table already exists it is left untouched, and a warning is logged when its vector column width or index operator class does not match the store's `dims` and `metric_type`; `PgVectorVectorStore.schemaMismatches(collection, options)` returns the same findings as a list for callers that prefer to fail fast. A view or other non-table relation occupying the name is rejected with an error. Equality filters compile to a single `jsonb` containment predicate (`metadata @> '{"key": "value"}'`), so they apply to `query`, `get` and `delete` alike and are served by the GIN index. Filter values must be scalars; nested maps and lists are rejected. `add` and `update` both write by primary key (an existing id is replaced, so a replayed batch is idempotent; `add` generates ids that are missing, `update` requires them) and write each batch in one transaction; `get` with `limit: null` returns every matching row, and `delete` with an empty id list is a no-op.
 

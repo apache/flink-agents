@@ -196,6 +196,17 @@ under the License.
                                 <exclude>META-INF/licenses/LICENSE.slf4j*</exclude>
                             </excludes>
                         </filter>
+                        <!-- fluss-client embeds an unrelocated RocksDB JNI build. Flink Agents only
+                             uses Fluss log tables, which never load it, while a copy in the
+                             distribution jar shadows the RocksDB that Flink's state backend
+                             ships in flink-dist for every job on the cluster. -->
+                        <filter>
+                            <artifact>org.apache.fluss:fluss-client</artifact>
+                            <excludes>
+                                <exclude>org/rocksdb/**</exclude>
+                                <exclude>librocksdbjni*</exclude>
+                            </excludes>
+                        </filter>
                     </filters>
                 </configuration>
                 <executions>

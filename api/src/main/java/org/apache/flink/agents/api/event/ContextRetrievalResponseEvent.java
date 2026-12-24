@@ -23,6 +23,7 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.Event;
+import org.apache.flink.agents.api.EventType;
 import org.apache.flink.agents.api.annotation.ApiVersions;
 import org.apache.flink.agents.api.annotation.Experimental;
 import org.apache.flink.agents.api.annotation.Stable;
@@ -39,7 +40,7 @@ import java.util.UUID;
 @Stable(since = ApiVersions.V1_0_0)
 public class ContextRetrievalResponseEvent extends Event {
 
-    public static final String EVENT_TYPE = "_context_retrieval_response_event";
+    public static final String EVENT_TYPE = EventType.ContextRetrievalResponseEvent;
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 

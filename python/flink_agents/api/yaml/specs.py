@@ -45,6 +45,7 @@ from flink_agents.api.hooks import HookTarget
 from flink_agents.api.stability import Experimental, Internal, Stable, internal
 from flink_agents.api.tools.tool_parameter_injection import (
     InjectedArg,
+    ToolParameterSource,
     normalize_injected_args,
 )
 from flink_agents.api.yaml import Language as Language
@@ -158,13 +159,8 @@ class PromptSpec(BaseModel):
         return self
 
 
+_INJECTION_SOURCES = tuple(source.value for source in ToolParameterSource)
 _Name = Annotated[str, Field(pattern=r"\S")]
-_ToolHooks = Annotated[
-    List[_Name],
-    BeforeValidator(
-        lambda v: [] if v is None else v, json_schema_input_type=List[_Name] | None
-    ),
-]
 
 
 @internal
@@ -194,33 +190,54 @@ class ToolSpec(BaseModel):
     """
 
     model_config = ConfigDict(
-        extra="forbid", json_schema_extra=_lifecycle_metadata(Stable(since=V1_0_0))
+        extra="forbid",
+        json_schema_extra={
+            **_lifecycle_metadata(Stable(since=V1_0_0)),
+            "if": {
+                "required": ["type"],
+                "properties": {"type": {"const": "java"}},
+            },
+            "then": {
+                "required": ["parameter_types"],
+                "properties": {"parameter_types": {"type": "array"}},
+            },
+            "else": {"properties": {"parameter_types": {"type": "null"}}},
+        },
     )
 
     name: str
-    function: str | None = None
+    function: str
     type: Language | None = None
     parameter_types: List[str] | None = None
-    injected_args: Dict[str, InjectedArg | dict] = Field(
+    injected_args: Dict[str, InjectedArg] = Field(
         default_factory=dict,
         json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0)),
     )
-    pre_hooks: _ToolHooks = Field(
+    pre_hooks: List[_Name] = Field(
         default_factory=list,
         json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0)),
     )
-    post_hooks: _ToolHooks = Field(
+    post_hooks: List[_Name] = Field(
         default_factory=list,
         json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0)),
     )
 
-    @model_validator(mode="before")
+    @field_validator("injected_args", mode="before")
     @classmethod
-    def _normalize_injected_args(cls, data: dict) -> dict:
-        if isinstance(data, dict) and "injected_args" in data:
-            data = dict(data)
-            data["injected_args"] = normalize_injected_args(data["injected_args"])
-        return data
+    def _normalize_injected_args(cls, value: Any) -> Any:
+        # Check YAML before the shared model drops extras and normalizes sources.
+        if isinstance(value, dict):
+            for name, spec in value.items():
+                if not isinstance(spec, dict):
+                    continue
+                for field in spec:
+                    if field not in InjectedArg.model_fields:
+                        msg = f"Unknown field injected_args.{name}.{field}"
+                        raise ValueError(msg)
+                if "source" in spec and spec["source"] not in _INJECTION_SOURCES:
+                    msg = f"Invalid injected_args.{name}.source: {spec['source']!r}"
+                    raise ValueError(msg)
+        return normalize_injected_args(value) if value is not None else value
 
 
 @internal
@@ -280,13 +297,6 @@ class SkillsSpec(BaseModel):
     classpath: List[str] = Field(default_factory=list)
     package: List[PackageSkillSpec] = Field(default_factory=list)
 
-    @field_validator(
-        "paths", "urls", "url_sources", "classpath", "package", mode="before"
-    )
-    @classmethod
-    def _normalize_null_sources(cls, value: object) -> object:
-        return [] if value is None else value
-
     @model_validator(mode="after")
     def _require_one_source(self) -> "SkillsSpec":
         if not (
@@ -320,7 +330,7 @@ class ActionSpec(BaseModel):
     )
 
     name: str
-    function: str | None = None
+    function: str
     trigger_conditions: List[Annotated[str, Field(pattern=r"\S")]] = Field(min_length=1)
     config: Dict[str, Any] | None = None
     type: Language | None = None
@@ -506,15 +516,6 @@ class AgentSpec(BaseModel):
         json_schema_extra=_lifecycle_metadata(Experimental(since=V1_0_0)),
     )
 
-    @field_validator(
-        "hook_bindings",
-        mode="before",
-        json_schema_input_type=List[HookBindingSpec] | None,
-    )
-    @classmethod
-    def _normalize_null_bindings(cls, value: object) -> object:
-        return [] if value is None else value
-
 
 @internal
 class YamlAgentsDocument(BaseModel):
@@ -651,6 +652,7 @@ def export() -> str:
     for name, metadata in _DEFINITION_LIFECYCLES.items():
         schema["$defs"][name].update(metadata)
     _apply_field_lifecycles(schema)
+    schema["$defs"]["InjectedArg"]["additionalProperties"] = False
     schema["x-clazz-aliases"] = _clazz_alias_metadata()
     schema["x-event-aliases"] = _event_alias_metadata()
     # YAML parsing requires an explicit discriminator, even though direct

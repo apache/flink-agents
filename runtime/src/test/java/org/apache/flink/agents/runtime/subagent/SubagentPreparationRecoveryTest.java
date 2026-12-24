@@ -59,7 +59,6 @@ import org.junit.jupiter.params.provider.CsvSource;
 
 import java.io.IOException;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -207,10 +206,7 @@ public class SubagentPreparationRecoveryTest {
         config.set(AgentExecutionOptions.TOOL_CALL_ASYNC, parallel);
         config.set(AgentExecutionOptions.ASYNC_BATCH_PARALLELISM, 2);
         config.set(AgentExecutionOptions.NUM_ASYNC_THREADS, 10);
-        AgentPlan compiled = new AgentPlan(parent, config);
-        Map<String, Action> actions = new LinkedHashMap<>(compiled.getActions());
-        actions.remove("chat_model_action");
-        AgentPlan plan = new AgentPlan(actions, compiled.getResourceProviders(), config);
+        AgentPlan plan = new AgentPlan(parent, config);
         return new KeyedOneInputStreamOperatorTestHarness<>(
                 new ActionExecutionOperatorFactory<Long, Object>(plan, true, store),
                 (KeySelector<Long, Long>) value -> 0L,

@@ -232,6 +232,9 @@ Whether you need to restore payload types depends on how the Event reaches an Ac
   a Java runtime, so this also applies between two Python Actions.
 - **Replay from an ActionStateStore:** persisted Events are restored from JSON.
   Application-defined payload objects may become `Map` values even in a Java-only Agent.
+  A Java Action's `OutputEvent.output` and `ChatResponseEvent.structured_output` keep
+  their original types, so with an ActionStateStore these values must be serializable by
+  Flink's Kryo serializer.
 
 ### Built-in Event attributes
 
