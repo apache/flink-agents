@@ -71,7 +71,6 @@ if TYPE_CHECKING:
     from flink_agents.api.metric_group import MetricGroup
 
 _TOOL_CALL_CONTEXT = "_TOOL_CALL_CONTEXT"
-_TOOL_REQUEST_EVENT_CONTEXT = "_TOOL_REQUEST_EVENT_CONTEXT"
 # The identity of each chat model attempt, the same as the Java chat action's call id
 # for a plain chat model. Without it the identity is a digest of the pickled messages,
 # which can change between Python processes (#1190); attempts are told apart by their
@@ -271,36 +270,6 @@ def _deserialize_messages(messages: List[Dict]) -> List[ChatMessage]:
     return [ChatMessage.model_validate(message) for message in messages]
 
 
-def _update_tool_call_context(
-    sensory_memory: MemoryObject,
-    initial_request_id: UUID,
-    initial_messages: List[ChatMessage] | None,
-    added_messages: List[ChatMessage],
-) -> List[ChatMessage]:
-    """Append messages to tool call context.
-
-    The messages maybe chat model response with tool calls, or tool execute results. May
-    initialize the context for initial_request_id if needed.
-    """
-    # TODO: Because memory doesn't support remove currently, so we use
-    #  dict to store tool context in memory and remove the specific
-    #  tool context from dict after consuming. This will cause write and
-    #  read amplification for we need get the whole dict and overwrite it
-    #  to memory each time we update a specific tool context.
-    #  After memory supports remove, we can use "TOOL_CALL_CONTEXT/request_id"
-    #  to store and remove the specific tool context directly.
-
-    key = str(initial_request_id)
-    tool_call_context = sensory_memory.get(_TOOL_CALL_CONTEXT) or {}
-    if key not in tool_call_context and initial_messages is not None:
-        tool_call_context[key] = _serialize_messages(initial_messages)
-
-    tool_call_context[key].extend(_serialize_messages(added_messages))
-
-    sensory_memory.set(_TOOL_CALL_CONTEXT, tool_call_context)
-    return _deserialize_messages(tool_call_context[key])
-
-
 def _serialize_user_context(user_context: dict[str, Any]) -> dict[str, Any]:
     """Encode ``user_context`` with the JSON rules used for Event attributes.
 
@@ -339,6 +308,7 @@ def _deserialize_user_context(stored: dict[str, Any]) -> dict[str, Any]:
 def _save_tool_request_event_context(
     sensory_memory: MemoryObject,
     tool_request_event_id: UUID,
+    messages: List[ChatMessage],
     initial_request_id: UUID,
     model: str,
     prompt_args: Dict | None,
@@ -346,46 +316,51 @@ def _save_tool_request_event_context(
     user_context: dict[str, Any] | None = None,
 ) -> None:
     """Save the context for a specific tool request event."""
-    stored = sensory_memory.get(_TOOL_REQUEST_EVENT_CONTEXT) or {}
+    stored = dict(sensory_memory.get(_TOOL_CALL_CONTEXT) or {})
     entry = {
-        "initial_request_id": str(initial_request_id),
+        "tool_request_id": str(tool_request_event_id),
+        "messages": _serialize_messages(messages),
         "model": model,
         _PROMPT_ARGS: prompt_args if prompt_args is not None else {},
         "output_schema": output_schema.model_dump()
         if output_schema is not None
         else None,
     }
-    # Absent when the request omitted it, so a checkpoint from before this field
-    # still resumes with no user context. Present values are Event JSON: memory
-    # rejects objects an Event attribute can already carry.
     if user_context is not None:
         entry[_USER_CONTEXT] = _serialize_user_context(user_context)
-    stored[str(tool_request_event_id)] = entry
-    sensory_memory.set(_TOOL_REQUEST_EVENT_CONTEXT, stored)
+    stored[str(initial_request_id)] = entry
+    sensory_memory.set(_TOOL_CALL_CONTEXT, stored)
 
 
 def _get_tool_request_event_context(
-    sensory_memory: MemoryObject, request_id: UUID
-) -> Dict:
-    """Get and remove the context for a specific tool request event."""
-    context = dict(sensory_memory.get(_TOOL_REQUEST_EVENT_CONTEXT) or {})
-    removed_context = context.pop(str(request_id), {})
-    sensory_memory.set(_TOOL_REQUEST_EVENT_CONTEXT, context)
-    if removed_context:
-        removed_context["initial_request_id"] = UUID(
-            removed_context["initial_request_id"]
-        )
-        output_schema = removed_context["output_schema"]
-        removed_context["output_schema"] = (
-            OutputSchema.model_validate(output_schema)
-            if output_schema is not None
-            else None
-        )
-        if _USER_CONTEXT in removed_context:
-            removed_context[_USER_CONTEXT] = _deserialize_user_context(
-                removed_context[_USER_CONTEXT]
-            )
-    return removed_context
+    sensory_memory: MemoryObject,
+    request_id: UUID,
+    initial_request_id: UUID,
+    results: List[ChatMessage],
+) -> Dict | None:
+    """Consume only the pending round of the responding chat."""
+    contexts = dict(sensory_memory.get(_TOOL_CALL_CONTEXT) or {})
+    key = str(initial_request_id)
+    context = contexts.get(key)
+    if (
+        context is None
+        or context.get("tool_request_id") != str(request_id)
+        or context.get("messages") is None
+    ):
+        return None
+    history = [*context["messages"], *_serialize_messages(results)]
+    contexts[key] = {"messages": history}
+    sensory_memory.set(_TOOL_CALL_CONTEXT, contexts)
+    restored = {**context, "messages": _deserialize_messages(history)}
+    output_schema = restored["output_schema"]
+    restored["output_schema"] = (
+        OutputSchema.model_validate(output_schema)
+        if output_schema is not None
+        else None
+    )
+    if _USER_CONTEXT in restored:
+        restored[_USER_CONTEXT] = _deserialize_user_context(restored[_USER_CONTEXT])
+    return restored
 
 
 def _inject_bash_tool_args(
@@ -434,22 +409,17 @@ def _handle_tool_calls(
     user_context: dict[str, Any] | None = None,
 ) -> None:
     """Handle tool calls in chat response."""
-    _update_tool_call_context(
-        ctx.sensory_memory,
-        initial_request_id,
-        messages,
-        [response.message],
-    )
-
     tool_request_event = ToolRequestEvent(
         model=model,
         tool_calls=_inject_bash_tool_args(response.tool_calls, chat_model),
+        chat_request_id=initial_request_id,
     )
 
     # save tool request event context
     _save_tool_request_event_context(
         ctx.sensory_memory,
         tool_request_event.id,
+        [*messages, response.message],
         initial_request_id,
         model,
         prompt_args,
@@ -1186,25 +1156,27 @@ async def _process_chat_request(event: ChatRequestEvent, ctx: RunnerContext) -> 
 
 async def _process_tool_response(event: ToolResponseEvent, ctx: RunnerContext) -> None:
     """Organize the tool call context and return it to the LLM."""
+    initial_request_id = event.chat_request_id
+    if initial_request_id is None:
+        # An application sent the tool request directly; there is no chat to continue.
+        return
     sensory_memory = ctx.sensory_memory
-    request_id = event.request_id
 
-    # get correspond tool request event context
     tool_request_event_context = _get_tool_request_event_context(
-        sensory_memory, request_id
-    )
-    initial_request_id = tool_request_event_context["initial_request_id"]
-
-    # update tool call context, and get the entire chat messages.
-    messages = _update_tool_call_context(
         sensory_memory,
+        event.request_id,
         initial_request_id,
-        None,
         [
             ChatMessage.tool(response.to_result_block(str(tool_id)))
             for tool_id, response in event.responses.items()
         ],
     )
+    if tool_request_event_context is None:
+        msg = (
+            f"Missing chat context for tool request {event.request_id} "
+            f"of chat request {initial_request_id}."
+        )
+        raise RuntimeError(msg)
 
     reason = budget_utils.try_start_turn(ctx, initial_request_id)
     if _handle_hard_limit_exceeded(
@@ -1218,7 +1190,7 @@ async def _process_tool_response(event: ToolResponseEvent, ctx: RunnerContext) -
         selection=routing_executor.resolve_route_after_tool_calls(
             sensory_memory, initial_request_id, tool_request_event_context["model"], ctx
         ),
-        messages=messages,
+        messages=tool_request_event_context["messages"],
         prompt_args=tool_request_event_context.get(_PROMPT_ARGS, {}),
         output_schema=tool_request_event_context["output_schema"],
         ctx=ctx,
@@ -1234,7 +1206,10 @@ async def process_chat_request_or_tool_response(
 
     This action listens to ChatRequestEvent and ToolResponseEvent, and handles
     the complete chat flow including tool calls. It uses sensory memory to save
-    the tool call context, which is a dict mapping request id to chat messages.
+    the tool call context, keyed by chat request ID.
+
+    A ToolResponseEvent without a chat_request_id answers a tool request that an
+    application sent directly, and is ignored.
     """
     # To avoid https://github.com/alibaba/pemja/issues/88, we log a message here.
     logging.debug("Processing chat request asynchronously.")

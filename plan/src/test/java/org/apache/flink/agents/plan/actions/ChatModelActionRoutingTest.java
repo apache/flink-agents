@@ -52,7 +52,6 @@ import org.apache.flink.agents.api.event.ChatRequestEvent;
 import org.apache.flink.agents.api.event.ChatResponseEvent;
 import org.apache.flink.agents.api.event.ModelRoutingEvent;
 import org.apache.flink.agents.api.event.ToolRequestEvent;
-import org.apache.flink.agents.api.event.ToolResponseEvent;
 import org.apache.flink.agents.api.memory.BaseLongTermMemory;
 import org.apache.flink.agents.api.metrics.FlinkAgentsMetricGroup;
 import org.apache.flink.agents.api.resource.Resource;
@@ -1319,11 +1318,7 @@ public class ChatModelActionRoutingTest {
                 .containsExactly(Map.entry("q", "sql"));
 
         ChatModelAction.processChatRequestOrToolResponse(
-                new ToolResponseEvent(
-                        toolRequest.getId(),
-                        Map.of("call-1", ToolResponse.text("42")),
-                        Map.of("call-1", true),
-                        Map.of()),
+                ChatFixtures.toolResponse(toolRequest, Map.of("call-1", ToolResponse.text("42"))),
                 ctx);
         assertThat(ctx.chatResponse().getResponse().getText()).isEqualTo("final from small");
         assertThat(ctx.chatResponse().getUserContext()).isEqualTo(context);
@@ -1485,11 +1480,7 @@ public class ChatModelActionRoutingTest {
 
         // tool round: feed the tool response back
         ChatModelAction.processChatRequestOrToolResponse(
-                new ToolResponseEvent(
-                        toolRequest.getId(),
-                        Map.of("call-1", ToolResponse.text("42")),
-                        Map.of("call-1", true),
-                        Map.of()),
+                ChatFixtures.toolResponse(toolRequest, Map.of("call-1", ToolResponse.text("42"))),
                 ctx);
 
         // routing ran exactly once; the concrete model "big" was reused with no re-routing
@@ -1559,11 +1550,7 @@ public class ChatModelActionRoutingTest {
 
         // The tool round fails and completes the original request.
         ChatModelAction.processChatRequestOrToolResponse(
-                new ToolResponseEvent(
-                        toolRequest.getId(),
-                        Map.of("call-1", ToolResponse.text("42")),
-                        Map.of("call-1", true),
-                        Map.of()),
+                ChatFixtures.toolResponse(toolRequest, Map.of("call-1", ToolResponse.text("42"))),
                 ctx);
         assertThat(ctx.chatResponse().isFailed()).isTrue();
 
@@ -1856,12 +1843,7 @@ public class ChatModelActionRoutingTest {
                 .containsEntry("tokens_left", Math.max(0L, 20L - judgeTokens - 2L));
         ToolRequestEvent tool = ctx.toolRequestEvent();
         ChatModelAction.processChatRequestOrToolResponse(
-                new ToolResponseEvent(
-                        tool.getId(),
-                        Map.of("call-1", ToolResponse.text("done")),
-                        Map.of("call-1", true),
-                        Map.of()),
-                ctx);
+                ChatFixtures.toolResponse(tool, Map.of("call-1", ToolResponse.text("done"))), ctx);
         assertThat(judge.callCount).isEqualTo(1);
         assertThat(target.callCount).isEqualTo(1);
         assertThat(ctx.chatResponse().getError())
