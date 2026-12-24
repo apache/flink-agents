@@ -273,6 +273,8 @@ class ActionTaskContextManager implements AutoCloseable {
                                 jobIdentifier,
                                 continuationActionExecutor,
                                 eventSerializer);
+                runnerContext.setUsesBatchStateBackend(
+                        operator.usesBatchExecutionKeyedStateBackend());
                 if (longTermMemory != null) {
                     runnerContext.setLongTermMemory(longTermMemory);
                 }
