@@ -40,6 +40,7 @@ import org.apache.flink.agents.runtime.operator.parallel.ParallelExecutionCoordi
 import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.api.java.functions.KeySelector;
 import org.apache.flink.runtime.checkpoint.OperatorSubtaskState;
+import org.apache.flink.state.rocksdb.EmbeddedRocksDBStateBackend;
 import org.apache.flink.streaming.api.operators.StreamOperator;
 import org.apache.flink.streaming.api.operators.StreamOperatorParameters;
 import org.apache.flink.streaming.runtime.streamrecord.StreamRecord;
@@ -58,6 +59,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 /**
@@ -70,6 +72,30 @@ public class TaskLifecycleListenerNotificationTest {
     @BeforeEach
     void resetRecording() {
         RecordingListener.EVENTS.clear();
+    }
+
+    private static AgentPlan planForEngine(Agent agent, boolean parallel) throws Exception {
+        if (parallel) {
+            assumeFalse(ContinuationActionExecutor.isContinuationSupported());
+        }
+        AgentConfiguration config = new AgentConfiguration();
+        config.set(AgentExecutionOptions.PARALLEL_EXECUTION_ENABLED, parallel);
+        return new AgentPlan(agent, config);
+    }
+
+    private static FlinkAgentsMetricGroupImpl metrics(ActionExecutionOperator<?, ?> operator)
+            throws Exception {
+        Field field = ActionExecutionOperator.class.getDeclaredField("metricGroup");
+        field.setAccessible(true);
+        return (FlinkAgentsMetricGroupImpl) field.get(operator);
+    }
+
+    private static KeyedOneInputStreamOperatorTestHarness<Long, Long, Object> harnessFor(
+            AgentPlan plan, ActionStateStore store) throws Exception {
+        return new KeyedOneInputStreamOperatorTestHarness<>(
+                new TestableOperatorFactory(plan, store),
+                (KeySelector<Long, Long>) value -> value,
+                TypeInformation.of(Long.class));
     }
 
     private static boolean usesParallelWorker(AgentPlan plan) {
@@ -490,6 +516,62 @@ public class TaskLifecycleListenerNotificationTest {
         }
     }
 
+    @Test
+    @Timeout(30)
+    void replayDoesNotInheritDurableContextFromAParkedAction() throws Exception {
+        // A worker can park on JDK 11 and a serial continuation can yield on JDK 21.
+        boolean parallel = !ContinuationActionExecutor.isContinuationSupported();
+        AgentPlan plan = planForEngine(new ParkingAgent(), parallel);
+        InMemoryActionStateStore store = new InMemoryActionStateStore(false);
+        ParkingAgent.resetFixture(0);
+        ParkingAgent.allow.countDown();
+        try (var harness = harnessFor(plan, store)) {
+            harness.open();
+            harness.processElement(new StreamRecord<>(7L));
+            ((ActionExecutionOperator<?, ?>) harness.getOperator()).waitInFlightEventsFinished();
+        }
+
+        ParkingAgent.resetFixture(1);
+        try (var harness = harnessFor(plan, store)) {
+            harness.open();
+            ActionExecutionOperator<?, ?> operator =
+                    (ActionExecutionOperator<?, ?>) harness.getOperator();
+            List<Boolean> boundDuringReplay = new CopyOnWriteArrayList<>();
+            operator.addTaskLifecycleListener(
+                    new TaskLifecycleListener() {
+                        @Override
+                        public void onActionPrepared(ActionTask task) {
+                            if (task.getKey().equals(7L)) {
+                                boundDuringReplay.add(
+                                        task.getRunnerContext().getDurableExecutionContext()
+                                                != null);
+                            }
+                        }
+
+                        @Override
+                        public void onActionReused(ActionTask task) {
+                            boundDuringReplay.add(
+                                    task.getRunnerContext().getDurableExecutionContext() != null);
+                            ParkingAgent.allow.countDown();
+                        }
+                    });
+            try {
+                harness.processElement(new StreamRecord<>(1L));
+                if (parallel) {
+                    assertThat(ParkingAgent.waiting.await(5, TimeUnit.SECONDS)).isTrue();
+                }
+                harness.processElement(new StreamRecord<>(7L));
+                operator.waitInFlightEventsFinished();
+            } finally {
+                ParkingAgent.allow.countDown();
+            }
+            assertThat(boundDuringReplay).hasSize(parallel ? 3 : 2).containsOnly(false);
+            assertThat(harness.getRecordOutput())
+                    .extracting(StreamRecord::getValue)
+                    .containsExactly(14L, 2L);
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     @Timeout(30)
@@ -709,6 +791,100 @@ public class TaskLifecycleListenerNotificationTest {
         @org.apache.flink.agents.api.annotation.Action(EventType.InputEvent)
         public static void handleInput(Event event, RunnerContext context) {
             throw new IllegalStateException("action boom");
+        }
+    }
+
+    /** The first task parks until the next task for the same key runs. FIFO commits it first. */
+    public static class OverlappingAgent extends Agent {
+        static CountDownLatch second;
+        static boolean first;
+        static boolean failOnTransfer;
+
+        @org.apache.flink.agents.api.annotation.Action(EventType.InputEvent)
+        public static void one(Event event, RunnerContext context) throws Exception {
+            runAction(context);
+        }
+
+        @org.apache.flink.agents.api.annotation.Action(EventType.InputEvent)
+        public static void two(Event event, RunnerContext context) throws Exception {
+            runAction(context);
+        }
+
+        private static void runAction(RunnerContext context) throws Exception {
+            if (first) {
+                first = false;
+                assertThat(context.executeAsync(() -> second.await(10, TimeUnit.SECONDS)).await())
+                        .isTrue();
+            } else {
+                second.countDown();
+                if (!failOnTransfer) {
+                    throw new IllegalStateException("second task failed");
+                }
+            }
+        }
+    }
+
+    @ParameterizedTest(name = "failOnTransfer={0}")
+    @ValueSource(booleans = {false, true})
+    @Timeout(30)
+    void workerFailureRestoresItsOwnContextAfterAnEarlierCommit(boolean failOnTransfer)
+            throws Exception {
+        AgentPlan plan = planForEngine(new OverlappingAgent(), true);
+        OverlappingAgent.first = true;
+        OverlappingAgent.failOnTransfer = failOnTransfer;
+        OverlappingAgent.second = new CountDownLatch(1);
+        List<String> failedTask = new CopyOnWriteArrayList<>();
+        List<String> boundTask = new CopyOnWriteArrayList<>();
+        List<Object> durableContexts = new CopyOnWriteArrayList<>();
+        try (var harness = harnessFor(plan, new InMemoryActionStateStore(false))) {
+            if (failOnTransfer) {
+                // Each queued task gets its own event, so only the second task's hash changes.
+                harness.setStateBackend(new EmbeddedRocksDBStateBackend());
+            }
+            harness.open();
+            ActionExecutionOperator<?, ?> operator =
+                    (ActionExecutionOperator<?, ?>) harness.getOperator();
+            operator.addTaskLifecycleListener(
+                    new TaskLifecycleListener() {
+                        private ActionTask firstTask;
+
+                        @Override
+                        public void onActionStarted(ActionTask task) {
+                            if (firstTask == null) {
+                                firstTask = task;
+                            } else {
+                                durableContexts.add(
+                                        task.getRunnerContext().getDurableExecutionContext());
+                            }
+                        }
+
+                        @Override
+                        public void onActionTransferred(ActionTask from, ActionTask to) {
+                            if (failOnTransfer && from != firstTask) {
+                                from.getEvent().getAttributes().put("transfer", "failed");
+                                throw new IllegalStateException("second task failed");
+                            }
+                        }
+
+                        @Override
+                        public void onActionFailed(ActionTask task, Throwable error) {
+                            failedTask.add(task.getAction().getName());
+                            boundTask.add(task.getRunnerContext().getActionName());
+                            durableContexts.add(
+                                    task.getRunnerContext().getDurableExecutionContext());
+                        }
+                    });
+            assertThatThrownBy(
+                            () -> {
+                                harness.processElement(new StreamRecord<>(7L));
+                                operator.waitInFlightEventsFinished();
+                            })
+                    .hasRootCauseMessage("second task failed");
+            assertThat(failedTask).hasSize(1);
+            assertThat(boundTask).containsExactlyElementsOf(failedTask);
+            assertThat(durableContexts).hasSize(2).doesNotContainNull();
+            assertThat(durableContexts.get(1)).isSameAs(durableContexts.get(0));
+            assertThat(metrics(operator).getCounter("numOfInputRunsFailed").getCount()).isOne();
         }
     }
 

@@ -54,6 +54,7 @@ import org.apache.flink.agents.runtime.memory.MemoryObjectImpl;
 import org.apache.flink.agents.runtime.memory.MemoryUpdateReplayer;
 import org.apache.flink.agents.runtime.metrics.BuiltInMetrics;
 import org.apache.flink.agents.runtime.metrics.FlinkAgentsMetricGroupImpl;
+import org.apache.flink.agents.runtime.operator.ActionTaskContextManager.ActionTaskContexts;
 import org.apache.flink.agents.runtime.operator.parallel.ParallelExecutionCoordinator;
 import org.apache.flink.agents.runtime.operator.parallel.ParallelExecutionLock;
 import org.apache.flink.agents.runtime.operator.parallel.ParallelExecutionTask;
@@ -1127,19 +1128,21 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
         boolean firstDispatch =
                 !contextManager.hasContexts(actionTask)
                         || !contextManager.hasContinuationContext(actionTask);
-        contextManager.createAndSetRunnerContext(
-                actionTask,
-                contextKey,
-                agentPlan,
-                resourceCache,
-                metricGroup,
-                jobIdentifier,
-                this::checkMailboxThread,
-                stateManager.getSensoryMemState(),
-                stateManager.getShortTermMemState(),
-                pythonBridge.getPythonRunnerContext(),
-                ltm,
-                this::createExecutionReportingContext);
+        RunnerContextImpl.DurableExecutionContext durableContext = null;
+        ActionTaskContexts contexts =
+                contextManager.createAndSetRunnerContext(
+                        actionTask,
+                        contextKey,
+                        agentPlan,
+                        resourceCache,
+                        metricGroup,
+                        jobIdentifier,
+                        this::checkMailboxThread,
+                        stateManager.getSensoryMemState(),
+                        stateManager.getShortTermMemState(),
+                        pythonBridge.getPythonRunnerContext(),
+                        ltm,
+                        this::createExecutionReportingContext);
         ContinuationContext continuationContext = contextManager.getContinuationContext(actionTask);
         if (firstDispatch && continuationContext != null) {
             ActiveRun activeRun = activeRuns.get(key);
@@ -1194,6 +1197,7 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
                 // Set up durable execution context for fine-grained recovery
                 durableExecManager.setupDurableExecutionContext(
                         actionTask, actionState, sequenceNumber);
+                durableContext = actionTask.getRunnerContext().getDurableExecutionContext();
 
                 ActionTask.ActionTaskResult actionTaskResult;
                 try {
@@ -1242,9 +1246,6 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
                     }
                 }
 
-                // We remove the contexts record from the map after the task is processed. It
-                // will be recreated by transferContexts below if the action task has a generated
-                // action task, meaning it is not finished.
                 contextManager.removeContexts(actionTask);
                 durableExecManager.removeDurableContext(actionTask);
                 if (actionTaskResult.isFinished()) {
@@ -1316,7 +1317,8 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
 
             // If the action task is not finished, we keep the contexts in memory for the
             // next generated ActionTask to be invoked.
-            contextManager.transferContexts(actionTask, generatedActionTask, durableExecManager);
+            contextManager.transferContexts(
+                    actionTask, generatedActionTask, contexts, durableContext);
             notifyActionTransferred(actionTask, generatedActionTask);
 
             enqueueActionTask(generatedActionTask);
@@ -1966,10 +1968,10 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
      * lifecycle pairing survives a handoff to another worker or to the mailbox. The task keeps its
      * contexts; only its claim on the shared runner context is given up.
      */
-    void suspendParallelAction(ActionTask task) {
+    void suspendParallelAction(ActionTask task, ActionTaskContexts contexts) {
         parallelExecutionLock.checkReentrant();
-        checkState(contextManager.isLifecycleActive(task), "Action is not active.");
-        contextManager.setLifecycleActive(task, false);
+        checkState(contexts.workerContextActive, "Action is not active.");
+        contexts.workerContextActive = false;
         notifyActionTransferred(task, task);
     }
 
@@ -1979,17 +1981,15 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
      */
     void resumeParallelAction(Object key, ActionTask task) {
         parallelExecutionLock.checkReentrant();
-        checkState(!contextManager.isLifecycleActive(task), "Action is already active.");
-        contextManager.restore(key, task);
-        prepareParallelAction(task);
+        prepareParallelAction(task, contextManager.restore(key, task));
     }
 
-    private void prepareParallelAction(ActionTask task) {
+    private void prepareParallelAction(ActionTask task, ActionTaskContexts contexts) {
         // The synthetic noop input action stays lifecycle-silent.
         if (!isInternalNoopInputAction(task.action)) {
             // Framework state first, then the announcement: onActionPrepared says this task's
             // execution phase is open, so the flag suspend/resume check must already say so.
-            contextManager.setLifecycleActive(task, true);
+            contexts.workerContextActive = true;
             notifyActionPrepared(task);
         }
     }
@@ -2003,12 +2003,11 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
      * caller waits for one the operator was never told to start. Only bootstrap events go early;
      * ordinary graph events stay buffered until the action completes.
      */
-    void installParallelSubgraphBootstrap(ActionTask task) {
+    void installParallelSubgraphBootstrap(ActionTask task, ContinuationContext continuation) {
         if (!parallelExecutionWithoutCoroutineEnabled) {
             return;
         }
         RunnerContextImpl context = task.getRunnerContext();
-        ContinuationContext continuation = contextManager.getContinuationContext(task);
         context.setSubgraphBootstrapDispatcher(
                 () -> {
                     parallelExecutionLock.checkReentrant();
@@ -2073,6 +2072,8 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
         private String contextKey;
 
         private ActionTask actionTask;
+        @Nullable private ActionTaskContexts contexts;
+        @Nullable private RunnerContextImpl.DurableExecutionContext durableContext;
         private long sequenceNumber;
         private boolean replayCompletedAction;
 
@@ -2117,22 +2118,23 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
                     stateManager.addInFlightActionTask(taskIndex, task);
                 }
 
-                contextManager.createAndSetRunnerContext(
-                        task,
-                        contextKey,
-                        agentPlan,
-                        resourceCache,
-                        metricGroup,
-                        jobIdentifier,
-                        parallelExecutionLock::checkReentrant,
-                        stateManager.getSensoryMemState(),
-                        stateManager.getShortTermMemState(),
-                        pythonBridge.getPythonRunnerContext(),
-                        ltm,
-                        ActionExecutionOperator.this::createExecutionReportingContext);
+                contexts =
+                        contextManager.createAndSetRunnerContext(
+                                task,
+                                contextKey,
+                                agentPlan,
+                                resourceCache,
+                                metricGroup,
+                                jobIdentifier,
+                                parallelExecutionLock::checkReentrant,
+                                stateManager.getSensoryMemState(),
+                                stateManager.getShortTermMemState(),
+                                pythonBridge.getPythonRunnerContext(),
+                                ltm,
+                                ActionExecutionOperator.this::createExecutionReportingContext);
 
                 lifecyclePrepared = !isInternalNoopInputAction(task.action);
-                prepareParallelAction(task);
+                prepareParallelAction(task, contexts);
 
                 long seq = stateManager.getSequenceNumber();
                 ActionState state =
@@ -2146,6 +2148,7 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
                                         key, seq, task.action, task.event);
                     }
                     durableExecManager.setupDurableExecutionContext(task, state, seq);
+                    durableContext = task.getRunnerContext().getDurableExecutionContext();
                 }
 
                 // Recording the key and action task on the continuation context uses its
@@ -2161,7 +2164,7 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
                 context.setPriority(recordIndex, taskIndex);
                 // Bound after the priority, so a call this action issues dispatches its graph at
                 // this work's priority.
-                installParallelSubgraphBootstrap(task);
+                installParallelSubgraphBootstrap(task, context);
 
                 this.sequenceNumber = seq;
                 this.replayCompletedAction = replay;
@@ -2203,7 +2206,8 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
                         // longer holds the execution lock must make neither: shutdown can interrupt
                         // re-acquisition before the caller context is restored, and a handoff that
                         // raises a framework fault may have left the context bound to another task.
-                        if (!parallelExecutionLock.isHeldByCurrentThread()) {
+                        if (!parallelExecutionLock.isHeldByCurrentThread()
+                                || !contexts.workerContextActive) {
                             throw actionFailure;
                         }
                         if (task.isSubgraphEvent()
@@ -2252,20 +2256,22 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
                 // with the preparation commit() re-emits instead of leaking into it.
                 if (parallelExecutionLock.isHeldByCurrentThread()
                         && lifecyclePrepared
-                        && contextManager.isLifecycleActive(actionTask)) {
+                        && contexts != null
+                        && contexts.workerContextActive) {
                     try {
-                        suspendParallelAction(actionTask);
+                        suspendParallelAction(actionTask, contexts);
                     } catch (Throwable transferFailure) {
-                        // The body's failure came first and is why this task failed at all, so it
-                        // stays primary and the cleanup failure is suppressed -- the ordering
-                        // try-with-resources gives a close() failure.
-                        if (failure == null) {
-                            failure = transferFailure;
-                        } else if (failure != transferFailure) {
-                            failure.addSuppressed(transferFailure);
-                        }
+                        recordFailure(transferFailure);
                     }
                 }
+            }
+        }
+
+        private void recordFailure(Throwable error) {
+            if (failure == null) {
+                failure = error;
+            } else if (failure != error) {
+                failure.addSuppressed(error);
             }
         }
 
@@ -2278,6 +2284,14 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
         public void commit() throws Exception {
             parallelExecutionLock.checkReentrant();
             try {
+                // A preceding FIFO commit can rebind the runner even if this worker failed.
+                if (contexts != null) {
+                    try {
+                        contextManager.restore(key, actionTask, contexts, durableContext);
+                    } catch (Throwable restoreFailure) {
+                        recordFailure(restoreFailure);
+                    }
+                }
                 if (failure != null) {
                     if (actionTask != null) {
                         builtInMetrics.markInputRunFailed(
@@ -2285,10 +2299,7 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
                     }
                     throw failure;
                 }
-                // Reopen the phase execute() closed before handing the lock back. This also rebinds
-                // the shared context and Flink key per head, which the commit drain needs: it walks
-                // a whole key group, so a head must not inherit the previous head's binding.
-                resumeParallelAction(key, actionTask);
+                prepareParallelAction(actionTask, contexts);
                 checkState(result != null, "Action task completion result must not be null.");
                 // On this engine an action always finishes in one invoke (the base executor runs
                 // durableExecuteAsync inline); an unfinished result would mean the Loom overlay or
