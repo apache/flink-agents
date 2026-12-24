@@ -30,7 +30,7 @@ from uuid import UUID, uuid4
 import pytest
 
 from flink_agents.api import events
-from flink_agents.api.chat_message import ChatMessage, MessageRole
+from flink_agents.api.chat_message import ChatMessage, MessageRole, ToolCallBlock
 from flink_agents.api.chat_result import ChatResult
 from flink_agents.api.decision_models import (
     DecisionRequest,
@@ -544,22 +544,27 @@ def test_from_json_rejects_tool_request_with_non_dict_tool_call_element() -> Non
         )
 
 
-@pytest.mark.parametrize("bad", ["not-a-uuid", "0123456789abcdef0123456789abcdef"])
-def test_from_json_rejects_tool_response_with_non_uuid_request_id(bad: str) -> None:
-    """A ``request_id`` that is not a UUID or UUID string is rejected."""
-    with pytest.raises(
-        ValueError,
-        match="Malformed built-in event of type '_tool_response_event'",
-    ):
-        Event.from_json(
-            _event_json(
-                EventType.ToolResponseEvent, {"request_id": bad, "responses": {}}
-            )
-        )
+@pytest.mark.parametrize(
+    "type_name",
+    [
+        name
+        for name, attrs in _valid_attributes_by_type().items()
+        if "request_id" in attrs
+    ],
+)
+def test_from_json_rejects_noncanonical_request_id(type_name: str) -> None:
+    attributes = _valid_attributes_by_type()[type_name]
+    attributes["request_id"] = "0123456789abcdef0123456789abcdef"
+    with pytest.raises(ValueError, match=type_name) as raised:
+        Event.from_json(_event_json(type_name, attributes))
+    assert "request_id" in str(raised.value.__cause__)
+    assert "canonical UUID" in str(raised.value.__cause__)
 
 
 def test_direct_tool_request_round_trip_without_model() -> None:
-    restored = Event.from_json(ToolRequestEvent(tool_calls=[]).model_dump_json())
+    call = ToolCallBlock(call_id="c", name="echo", input={})
+    restored = Event.from_json(ToolRequestEvent([call]).model_dump_json())
+    assert restored.tool_calls == [call]
     assert restored.model is None
     assert "model" not in restored.attributes
 

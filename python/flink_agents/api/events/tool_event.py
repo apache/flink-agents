@@ -38,10 +38,10 @@ class ToolRequestEvent(Event):
 
     Attributes:
     ----------
+    tool_calls : List[ToolCallBlock]
+        Tool calls to execute in a batch.
     model: str | None
         Restrict calls to this model's tools. Omit for direct tool invocation.
-    tool_calls : List[ToolCallBlock]
-        tool calls that should be executed in batch.
     user_context : dict[str, Any] | None
         Application-defined data propagated to the matching response. Not added
         to tool-call arguments. Omitted when unset.
@@ -63,17 +63,14 @@ class ToolRequestEvent(Event):
 
     def __init__(
         self,
+        tool_calls: List[ToolCallBlock],
         model: str | None = None,
-        tool_calls: List[ToolCallBlock] | None = None,
         user_context: Annotated[
             dict[str, Any] | None, Experimental(since=V1_0_0)
         ] = None,
         chat_request_id: Annotated[UUID | None, Internal()] = None,
     ) -> None:
         """Create a ToolRequestEvent."""
-        if tool_calls is None:
-            msg = "tool_calls is required"
-            raise TypeError(msg)
         tool_calls = [ToolCallBlock.model_validate(c) for c in tool_calls]
         if len({c.call_id for c in tool_calls}) != len(tool_calls):
             msg = "Duplicate tool call ID in one request"
@@ -98,8 +95,8 @@ class ToolRequestEvent(Event):
             cls.EVENT_TYPE, event.attributes, cls._ATTRIBUTE_SCHEMA
         )
         result = ToolRequestEvent(
-            model=event.attributes.get("model"),
             tool_calls=event.attributes["tool_calls"],
+            model=event.attributes.get("model"),
             user_context=event.attributes.get("user_context"),
             chat_request_id=event.attributes.get("chat_request_id"),
         )

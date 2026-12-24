@@ -43,7 +43,7 @@ from flink_agents.api.chat_message import (
 )
 from flink_agents.api.chat_models.chat_model import BaseChatModelSetup
 from flink_agents.api.chat_result import ChatResult
-from flink_agents.api.decorators import action, chat_model_setup, tool
+from flink_agents.api.decorators import action, tool
 from flink_agents.api.events.chat_event import ChatRequestEvent, ChatResponseEvent
 from flink_agents.api.events.event import Event, InputEvent, OutputEvent
 from flink_agents.api.events.tool_event import ToolRequestEvent, ToolResponseEvent
@@ -93,17 +93,6 @@ class Model(BaseChatModelSetup):
 
 class StandaloneToolAgent(Agent):
     """Sends tool requests with and without a chat, and reports every response."""
-
-    @chat_model_setup
-    @staticmethod
-    def model() -> ResourceDescriptor:
-        """Declare the deterministic model for the chat loop."""
-        return ResourceDescriptor(
-            clazz=f"{Model.__module__}.{Model.__name__}",
-            model="fake",
-            connection="unused",
-            tools=["echo"],
-        )
 
     @tool
     @staticmethod
@@ -187,11 +176,23 @@ def _run(mode: str, tmp_path: Path) -> list[str]:
     env = StreamExecutionEnvironment.get_execution_environment(config)
     env.set_parallelism(1)
     agents = AgentsExecutionEnvironment.get_execution_environment(env=env)
+    agent = StandaloneToolAgent()
+    if mode == "mixed":
+        agent.add_resource(
+            "model",
+            ResourceType.CHAT_MODEL,
+            ResourceDescriptor(
+                clazz=f"{Model.__module__}.{Model.__name__}",
+                model="fake",
+                connection="unused",
+                tools=["echo"],
+            ),
+        )
     output = (
         agents.from_datastream(
             input=env.from_collection([mode]), key_selector=InputKeySelector()
         )
-        .apply(StandaloneToolAgent())
+        .apply(agent)
         .to_datastream()
     )
     result_dir = tmp_path / "results"
@@ -207,6 +208,12 @@ def _run(mode: str, tmp_path: Path) -> list[str]:
         if path.is_file()
         for line in path.read_text().splitlines()
     )
+
+
+def test_direct_tool_call_without_a_registered_model(tmp_path: Path) -> None:
+    assert _run("direct", tmp_path) == [
+        "DIRECT:echo:direct:{'origin': 'app'}:{'direct-call': True}"
+    ]
 
 
 def test_failed_standalone_tool_call_is_reported_not_raised(tmp_path: Path) -> None:

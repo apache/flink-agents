@@ -53,7 +53,7 @@ public class ChatResponseEvent extends Event {
 
     private static final List<BuiltInAttribute> ATTRIBUTE_SCHEMA =
             List.of(
-                    BuiltInAttribute.requiredUntyped(REQUEST_ID),
+                    BuiltInAttribute.requiredUuid(REQUEST_ID),
                     BuiltInAttribute.requiredUntyped(STATUS),
                     BuiltInAttribute.optionalUntyped(RESPONSE),
                     BuiltInAttribute.optionalUntyped(ERROR),
@@ -96,9 +96,8 @@ public class ChatResponseEvent extends Event {
      * Reconstructs a typed ChatResponseEvent from a base Event, deserializing nested types.
      *
      * <p>Enforces the fixed cross-language schema: {@code request_id} and {@code status} are
-     * required and no attribute outside the schema is allowed. The {@code request_id} UUID type and
-     * the SUCCESS-with-response / FAILED-with-error consistency are enforced by {@link
-     * #normalizeAttributes(Map)} in the {@code @JsonCreator} constructor invoked below.
+     * required and no attribute outside the schema is allowed. The constructor checks that a
+     * successful response has a result and a failed response has an error.
      *
      * @param event the base event containing chat response data in attributes
      * @return a typed ChatResponseEvent

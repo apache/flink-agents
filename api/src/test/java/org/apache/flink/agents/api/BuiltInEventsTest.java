@@ -816,16 +816,24 @@ class BuiltInEventsTest {
                 .hasMessageContaining("Malformed built-in event of type '_tool_request_event'");
     }
 
-    @Test
-    void fromJsonRejectsToolResponseWithNonUuidRequestId() {
-        assertThatThrownBy(
-                        () ->
-                                Event.fromJson(
-                                        "{\"type\":\"_tool_response_event\",\"attributes\":"
-                                                + "{\"request_id\":\"1-2-3-4-5\","
-                                                + "\"responses\":{}}}"))
+    private static Stream<String> eventsWithRequestId() {
+        return validAttributesByType().entrySet().stream()
+                .filter(entry -> entry.getValue().containsKey("request_id"))
+                .map(Map.Entry::getKey);
+    }
+
+    @ParameterizedTest
+    @MethodSource("eventsWithRequestId")
+    void fromJsonRejectsNonCanonicalRequestId(String type) throws Exception {
+        Map<String, Object> attributes = validAttributesByType().get(type);
+        attributes.put("request_id", "1-2-3-4-5");
+        String json = eventJson(type, attributes);
+        assertThatThrownBy(() -> Event.fromJson(json))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("Malformed built-in event of type '_tool_response_event'");
+                .hasMessageContaining(type)
+                .cause()
+                .hasMessageContaining("request_id")
+                .hasMessageContaining("canonical UUID");
     }
 
     @ParameterizedTest
@@ -871,12 +879,12 @@ class BuiltInEventsTest {
     }
 
     @Test
-    void fromJsonTreatsAnExplicitNullChatRequestIdAsAbsent() throws Exception {
+    void fromJsonOmitsNullModelAndChatRequestId() throws Exception {
         ToolRequestEvent request =
                 (ToolRequestEvent)
                         Event.fromJson(
                                 "{\"type\":\"_tool_request_event\",\"attributes\":"
-                                        + "{\"model\":\"m\",\"tool_calls\":[],"
+                                        + "{\"model\":null,\"tool_calls\":[],"
                                         + "\"chat_request_id\":null}}");
         ToolResponseEvent response =
                 (ToolResponseEvent)
@@ -887,7 +895,7 @@ class BuiltInEventsTest {
                                         + "\",\"responses\":{},\"chat_request_id\":null}}");
         assertThat(request.getChatRequestId()).isNull();
         assertThat(response.getChatRequestId()).isNull();
-        assertThat(request.getAttributes()).doesNotContainKey("chat_request_id");
+        assertThat(request.getAttributes()).doesNotContainKeys("model", "chat_request_id");
         assertThat(response.getAttributes()).doesNotContainKey("chat_request_id");
     }
 

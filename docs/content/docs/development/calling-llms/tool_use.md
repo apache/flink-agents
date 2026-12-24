@@ -597,14 +597,12 @@ chat model. `chat_model_action` ignores the response, so handle it in your own A
 @action(EventType.InputEvent)
 @staticmethod
 def request_tool(event: Event, ctx: RunnerContext) -> None:
-    ctx.send_event(ToolRequestEvent(
-        tool_calls=[ToolCallBlock(
-            call_id="notify",
-            name="notify_shipping_manager",
-            input={"id": "item-42", "review": "The box was damaged."},
-        )],
-        user_context={"item_id": "item-42"},
-    ))
+    call = ToolCallBlock(
+        call_id="notify",
+        name="notify_shipping_manager",
+        input={"id": "item-42", "review": "The box was damaged."},
+    )
+    ctx.send_event(ToolRequestEvent([call], user_context={"item_id": "item-42"}))
 
 @action("type == EventType.ToolResponseEvent && !has(attributes.chat_request_id)")
 @staticmethod
@@ -621,10 +619,10 @@ def handle_tool_response(event: Event, ctx: RunnerContext) -> None:
 ```java
 @Action(EventType.InputEvent)
 public static void requestTool(Event event, RunnerContext ctx) {
-    ToolCallBlock call = new ToolCallBlock(
-            "notify",
-            "notifyShippingManager",
-            Map.of("id", "item-42", "review", "The box was damaged."));
+    Map<String, Object> input = new HashMap<>();
+    input.put("id", "item-42");
+    input.put("review", "The box was damaged.");
+    ToolCallBlock call = new ToolCallBlock("notify", "notifyShippingManager", input);
     ctx.sendEvent(new ToolRequestEvent(List.of(call))
             .withUserContext(Map.of("item_id", "item-42")));
 }
@@ -641,6 +639,12 @@ public static void handleToolResponse(Event event, RunnerContext ctx) {
 
 {{< /tabs >}}
 
+- In Python, `tool_calls` is the first required argument. If you previously passed
+  the model first, use `ToolRequestEvent([call], model="my_model")` instead.
+- In Java, the event copies the list of calls but retains each `ToolCallBlock`.
+  Use values that Kryo can serialize and restore for inputs and metadata, including
+  nested collections. Prefer `HashMap` and `ArrayList` over `Map.of`, `List.of`,
+  or unmodifiable wrappers inside a call. Do not mutate a call after sending it.
 - Omit `model` to invoke registered tools without configuring a chat model. If you
   supply `model`, its `tools` list limits which tools the request can invoke.
   The model itself is not called. An unknown name or the name of a

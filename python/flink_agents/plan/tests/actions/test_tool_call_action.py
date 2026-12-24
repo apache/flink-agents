@@ -89,7 +89,6 @@ def _expected_durable_function_id(
 
 def _request(model, tool_calls) -> ToolRequestEvent:
     return ToolRequestEvent(
-        model,
         [
             ToolCallBlock(
                 call_id=c["id"],
@@ -98,6 +97,7 @@ def _request(model, tool_calls) -> ToolRequestEvent:
             )
             for c in tool_calls
         ],
+        model=model,
     )
 
 
@@ -1640,7 +1640,7 @@ def test_call_scope_is_checked_before_resource_lookup(enabled: bool, name: str) 
 
     ctx.get_resource.side_effect = resolve
     request = ToolRequestEvent(
-        "selected-model", [ToolCallBlock(call_id="id", name=name, input={})]
+        [ToolCallBlock(call_id="id", name=name, input={})], model="selected-model"
     )
     asyncio.run(process_tool_request(request, ctx))
     response = events[0]
@@ -1663,13 +1663,13 @@ def test_call_scope_is_checked_before_resource_lookup(enabled: bool, name: str) 
 def test_disallowed_call_does_not_block_allowed_calls() -> None:
     ctx = _Context()
     request = ToolRequestEvent(
-        "model-a",
         [
             ToolCallBlock(call_id="denied", name="delete_order", input={}),
             ToolCallBlock(
                 call_id="allowed", name="query_order", input={"order_id": "1"}
             ),
         ],
+        model="model-a",
     )
     asyncio.run(process_tool_request(request, ctx))
     response = ctx.sent_events[0]

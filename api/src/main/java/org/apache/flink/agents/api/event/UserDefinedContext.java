@@ -23,6 +23,10 @@ import org.apache.flink.agents.api.annotation.Internal;
 
 import javax.annotation.Nullable;
 
+import java.lang.reflect.Array;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -47,8 +51,40 @@ final class UserDefinedContext {
         if (userContext == null) {
             event.getAttributes().remove(ATTRIBUTE);
         } else {
-            event.setAttr(ATTRIBUTE, EventAttributeUtils.snapshot(userContext));
+            event.setAttr(ATTRIBUTE, snapshot(userContext));
         }
+    }
+
+    /**
+     * Returns a detached copy of {@code value}. Maps, lists, and arrays are copied recursively so
+     * the event does not share the caller's mutable structure.
+     */
+    static Object snapshot(Object value) {
+        if (value instanceof Map) {
+            Map<?, ?> map = (Map<?, ?>) value;
+            Map<Object, Object> copy = new LinkedHashMap<>();
+            for (Map.Entry<?, ?> entry : map.entrySet()) {
+                copy.put(snapshot(entry.getKey()), snapshot(entry.getValue()));
+            }
+            return copy;
+        }
+        if (value instanceof List) {
+            List<?> list = (List<?>) value;
+            List<Object> copy = new ArrayList<>(list.size());
+            for (Object item : list) {
+                copy.add(snapshot(item));
+            }
+            return copy;
+        }
+        if (value != null && value.getClass().isArray()) {
+            int length = Array.getLength(value);
+            Object copy = Array.newInstance(value.getClass().getComponentType(), length);
+            for (int i = 0; i < length; i++) {
+                Array.set(copy, i, snapshot(Array.get(value, i)));
+            }
+            return copy;
+        }
+        return value;
     }
 
     @Nullable

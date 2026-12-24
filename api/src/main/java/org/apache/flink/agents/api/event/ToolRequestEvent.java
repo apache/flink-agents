@@ -38,7 +38,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-/** Event representing a tool call request */
+/**
+ * Event representing a tool call request. The event copies the list, not its tool calls. Use
+ * Kryo-serializable inputs and metadata, including nested values, and do not mutate them after
+ * sending the event.
+ */
 @Stable(since = ApiVersions.V1_0_0)
 public class ToolRequestEvent extends Event {
 
@@ -73,6 +77,9 @@ public class ToolRequestEvent extends Event {
             @JsonProperty("id") UUID id,
             @JsonProperty("attributes") Map<String, Object> attributes) {
         super(id, EVENT_TYPE, attributes);
+        if (getAttr("model") == null) {
+            getAttributes().remove("model");
+        }
         setAttr("tool_calls", validate(restoreToolCalls((List<?>) getAttr("tool_calls"))));
         ChatRequestId.restore(this);
     }
@@ -162,26 +169,13 @@ public class ToolRequestEvent extends Event {
         return calls;
     }
 
-    /**
-     * Rejects duplicate call IDs and copies the maps, lists, and arrays in each call, because Kryo
-     * may be unable to restore immutable ones from state.
-     */
-    @SuppressWarnings("unchecked")
     private static List<ToolCallBlock> validate(List<ToolCallBlock> calls) {
         HashSet<String> ids = new HashSet<>();
-        List<ToolCallBlock> copies = new ArrayList<>(calls.size());
         for (ToolCallBlock call : calls) {
             if (!ids.add(call.getCallId())) {
                 throw new IllegalArgumentException("Duplicate tool call ID in one request");
             }
-            copies.add(
-                    new ToolCallBlock(
-                            call.getCallId(),
-                            call.getName(),
-                            (Map<String, Object>) EventAttributeUtils.snapshot(call.getInput()),
-                            (Map<String, Object>)
-                                    EventAttributeUtils.snapshot(call.getMetadata())));
         }
-        return copies;
+        return new ArrayList<>(calls);
     }
 }

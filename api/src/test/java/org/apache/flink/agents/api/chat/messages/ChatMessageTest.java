@@ -111,7 +111,7 @@ class ChatMessageTest {
                 new ObjectMapper().enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION);
         ToolCallBlock call = new ToolCallBlock("id", "tool", Map.of("x", 1));
         ToolRequestEvent event = new ToolRequestEvent("model", List.of(call));
-        assertThat(((List<?>) event.getAttr("tool_calls")).get(0)).isEqualTo(call);
+        assertThat(((List<?>) event.getAttr("tool_calls")).get(0)).isSameAs(call);
         String json = mapper.writeValueAsString(event);
         assertThat(mapper.readTree(json).at("/attributes/tool_calls/0/type").asText())
                 .isEqualTo("tool_call");

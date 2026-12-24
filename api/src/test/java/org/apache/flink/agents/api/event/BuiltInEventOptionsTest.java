@@ -30,9 +30,7 @@ import org.apache.flink.agents.api.tools.ToolResponse;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HashMap;
-import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -223,54 +221,6 @@ class BuiltInEventOptionsTest {
         assertThat(response.getChatRequestId()).isNull();
         assertThat(roundTrip(request).getAttributes()).doesNotContainKey("chat_request_id");
         assertThat(roundTrip(response).getAttributes()).doesNotContainKey("chat_request_id");
-    }
-
-    @Test
-    void toolRequestCopiesArraysOfConcreteCollections() {
-        LinkedList<String> items = new LinkedList<>(List.of("original"));
-        LinkedList<?>[] lists = {null, items};
-        ToolCallBlock call = new ToolCallBlock("id", "lookup", Map.of("lists", lists));
-        ToolRequestEvent request = new ToolRequestEvent("m", List.of(call));
-        items.clear();
-
-        Object[] copied = (Object[]) request.getToolCalls().get(0).getInput().get("lists");
-        assertThat(copied).containsExactly(null, List.of("original"));
-    }
-
-    @Test
-    @SuppressWarnings("unchecked")
-    void toolRequestDetachesCallsFromUnmodifiableNestedCollections() {
-        List<Object> nestedList = new ArrayList<>(List.of("a"));
-        Map<String, Object> nestedMap = new HashMap<>(Map.of("k", "v"));
-        Map<String, Object> input = new HashMap<>();
-        input.put("list", Collections.unmodifiableList(nestedList));
-        input.put("map", Collections.unmodifiableMap(nestedMap));
-        Map<String, Object> metadata = new HashMap<>();
-        metadata.put("tags", Collections.unmodifiableList(List.of("t")));
-        ToolRequestEvent request =
-                new ToolRequestEvent(
-                        "model",
-                        List.of(
-                                new ToolCallBlock(
-                                        "c",
-                                        "echo",
-                                        Collections.unmodifiableMap(input),
-                                        Collections.unmodifiableMap(metadata))));
-
-        ToolCallBlock stored = request.getToolCalls().get(0);
-        assertThat(stored.getInput()).isEqualTo(input);
-        assertThat(stored.getMetadata()).isEqualTo(metadata);
-        ((List<Object>) request.getAttr("tool_calls")).add(stored);
-        // Kryo restores queued events from state; it cannot rebuild unmodifiable collections.
-        stored.getInput().put("added", 1);
-        stored.getMetadata().put("added", 1);
-        ((List<Object>) stored.getInput().get("list")).add("b");
-        ((Map<String, Object>) stored.getInput().get("map")).put("k2", "v2");
-        ((List<Object>) stored.getMetadata().get("tags")).add("u");
-        // The caller's collections are not shared with the event.
-        assertThat(nestedList).containsExactly("a");
-        assertThat(nestedMap).containsOnlyKeys("k");
-        assertThat(input).doesNotContainKey("added");
     }
 
     private static Event roundTrip(Event event) throws Exception {

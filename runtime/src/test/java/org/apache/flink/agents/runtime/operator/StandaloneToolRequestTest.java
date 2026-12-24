@@ -50,7 +50,6 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -115,7 +114,9 @@ public class StandaloneToolRequestTest {
                         ChatMessage.assistant(
                                 List.of(
                                         new ToolCallBlock(
-                                                "chat-call", "echo", Map.of("value", "chat")))));
+                                                "chat-call",
+                                                "echo",
+                                                new HashMap<>(Map.of("value", "chat"))))));
             }
             return new ChatResult(ChatMessage.assistant("answer:" + messages.get(0).getText()));
         }
@@ -125,51 +126,31 @@ public class StandaloneToolRequestTest {
         return "echo:" + value;
     }
 
-    public static String join(@ToolParam(name = "items") List<String> items) {
-        return "joined:" + String.join(",", items);
-    }
-
     public static String boom(@ToolParam(name = "value") String value) {
         throw new IllegalStateException("boom failed");
     }
 
-    private static ToolRequestEvent direct(String call, String tool, Map<String, Object> input) {
-        return new ToolRequestEvent(List.of(new ToolCallBlock(call, tool, input)))
+    private static ToolRequestEvent direct(String tool) {
+        Map<String, Object> input = new HashMap<>();
+        input.put("value", "direct");
+        return new ToolRequestEvent(List.of(new ToolCallBlock("d1", tool, input)))
                 .withUserContext(Map.of("who", "app"));
     }
 
     public static void caller(Event event, RunnerContext ctx) throws Exception {
         switch (String.valueOf(InputEvent.fromEvent(event).getInput())) {
             case "direct":
-                ctx.sendEvent(direct("d1", "echo", Map.of("value", "direct")));
+                ctx.sendEvent(direct("echo"));
                 break;
             case "failing":
-                ctx.sendEvent(direct("d1", "boom", Map.of("value", "direct")));
+                ctx.sendEvent(direct("boom"));
                 break;
             case "mixed":
                 ChatRequestEvent request =
                         new ChatRequestEvent("model", List.of(ChatMessage.user("tool")));
                 chatRequestId = request.getId();
                 ctx.sendEvent(request);
-                ctx.sendEvent(direct("d1", "echo", Map.of("value", "direct")));
-                break;
-            case "immutable":
-                Map<String, Object> input = new HashMap<>();
-                input.put("items", Collections.unmodifiableList(List.of("a", "b")));
-                Map<String, Object> metadata = new HashMap<>();
-                metadata.put("tags", Collections.unmodifiableList(List.of("t")));
-                metadata.put("nested", Collections.unmodifiableMap(Map.of("k", List.of("v"))));
-                ctx.sendEvent(
-                        new ToolRequestEvent(
-                                        Collections.unmodifiableList(
-                                                List.of(
-                                                        new ToolCallBlock(
-                                                                "d1",
-                                                                "join",
-                                                                Collections.unmodifiableMap(input),
-                                                                Collections.unmodifiableMap(
-                                                                        metadata)))))
-                                .withUserContext(Map.of("who", "app")));
+                ctx.sendEvent(direct("echo"));
                 break;
             case "foreign":
                 foreignToolRequestId = UUID.randomUUID();
@@ -217,17 +198,13 @@ public class StandaloneToolRequestTest {
                     ResourceType.CHAT_MODEL,
                     ResourceDescriptor.Builder.newBuilder(Model.class.getName())
                             .addInitialArgument("connection", "test")
-                            .addInitialArgument("tools", List.of("echo", "boom", "join"))
+                            .addInitialArgument("tools", List.of("echo", "boom"))
                             .build());
         }
         agent.addResource(
                 "echo",
                 ResourceType.TOOL,
                 Tool.fromMethod(StandaloneToolRequestTest.class.getMethod("echo", String.class)));
-        agent.addResource(
-                "join",
-                ResourceType.TOOL,
-                Tool.fromMethod(StandaloneToolRequestTest.class.getMethod("join", List.class)));
         agent.addResource(
                 "boom",
                 ResourceType.TOOL,
@@ -270,9 +247,10 @@ public class StandaloneToolRequestTest {
         return run(input, false);
     }
 
-    @Test
-    void aStandaloneRequestIsAnsweredWithoutAChat() throws Exception {
-        assertThat(run("direct")).containsExactly("direct:echo:direct");
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aStandaloneRequestIsAnsweredWithoutAChat(boolean rocksDb) throws Exception {
+        assertThat(run("direct", rocksDb)).containsExactly("direct:echo:direct");
 
         assertThat(MODEL_CALLS.get()).isZero();
         assertThat(RESPONSES).hasSize(1);
@@ -321,18 +299,6 @@ public class StandaloneToolRequestTest {
                 .satisfies(
                         response ->
                                 assertThat(response.getChatRequestId()).isEqualTo(chatRequestId));
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void aRequestBuiltWithUnmodifiableNestedCollectionsSurvivesTheStateBackend(boolean rocksDb)
-            throws Exception {
-        assertThat(run("immutable", rocksDb)).containsExactly("direct:joined:a,b");
-
-        assertThat(MODEL_CALLS.get()).isZero();
-        assertThat(RESPONSES)
-                .singleElement()
-                .satisfies(response -> assertThat(response.getSuccess()).containsEntry("d1", true));
     }
 
     @Test
