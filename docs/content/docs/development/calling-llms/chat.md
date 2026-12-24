@@ -53,7 +53,8 @@ media it generated. The integration that returns a block sets it, so keep the bl
 response when you send it back in the conversation history. Block metadata is read-only,
 because a block can be shared by several messages and requests: create a new block to change
 it. In Python, construct the block rather than calling `model_copy(update=...)`, which skips
-validation.
+validation. Omit `metadata` when a block has none; an explicit `null` is rejected in Java and
+Python.
 
 | Role | Purpose | Construction |
 |---|---|---|

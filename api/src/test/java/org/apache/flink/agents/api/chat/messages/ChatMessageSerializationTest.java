@@ -17,6 +17,7 @@
  */
 package org.apache.flink.agents.api.chat.messages;
 
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonMappingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -267,6 +268,8 @@ class ChatMessageSerializationTest {
                 .isInstanceOf(UnsupportedOperationException.class);
     }
 
+    private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {};
+
     private static List<ContentBlock> blocksWithMetadata(Map<String, Object> metadata) {
         MediaSource source = new Base64Source("aGk=");
         return List.of(
@@ -303,6 +306,26 @@ class ChatMessageSerializationTest {
     }
 
     @Test
+    @DisplayName("Metadata may be omitted, but an explicit null is rejected, as in Python")
+    void testExplicitNullMetadataIsRejected() throws Exception {
+        for (ContentBlock block : blocksWithMetadata(Map.of("sig", "c2ln"))) {
+            Map<String, Object> wire = MAPPER.convertValue(block, MAP_TYPE);
+            wire.remove("metadata");
+            assertThat(MAPPER.convertValue(wire, ContentBlock.class).getMetadata())
+                    .as(block.getType())
+                    .isEmpty();
+            wire.put("metadata", null);
+            assertThatThrownBy(() -> MAPPER.convertValue(wire, ContentBlock.class))
+                    .as(block.getType())
+                    .hasMessageContaining("metadata");
+        }
+        assertThatThrownBy(() -> new TextBlock("hi", null))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new ToolCallBlock("id", "tool", Map.of(), null))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
     @DisplayName("Every block's metadata survives a Kryo round trip")
     void testBlockMetadataSurvivesKryo() throws Exception {
         KryoSerializer<ContentBlock> serializer =
@@ -316,8 +339,7 @@ class ChatMessageSerializationTest {
             assertThat(restored).as(block.getType()).isEqualTo(block);
 
             // Flink 1.20's Kryo rebuilds a map from state by calling put() per entry.
-            Class<?> owner = block instanceof MediaBlock ? MediaBlock.class : block.getClass();
-            Field stored = owner.getDeclaredField("metadata");
+            Field stored = ContentBlock.class.getDeclaredField("metadata");
             stored.setAccessible(true);
             @SuppressWarnings("unchecked")
             Map<String, Object> backing = (Map<String, Object>) stored.get(block);

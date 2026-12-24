@@ -25,6 +25,8 @@ import org.apache.flink.agents.api.annotation.ApiVersions;
 import org.apache.flink.agents.api.annotation.Internal;
 import org.apache.flink.agents.api.annotation.Stable;
 
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
@@ -57,8 +59,19 @@ import java.util.Map;
 @Stable(since = ApiVersions.V1_0_0)
 public abstract class ContentBlock {
 
+    // A mutable copy, so that Flink 1.20's Kryo can rebuild it from state; getMetadata() returns an
+    // unmodifiable view.
+    private final Map<String, Object> metadata;
+
     // Package-private: block types are the closed set registered in @JsonSubTypes.
-    ContentBlock() {}
+    ContentBlock(Map<String, Object> metadata) {
+        if (metadata == null) {
+            // As in Python: omit metadata, or pass a map.
+            throw new IllegalArgumentException(
+                    "A block's metadata must be a map; omit it instead of passing null.");
+        }
+        this.metadata = new LinkedHashMap<>(metadata);
+    }
 
     /** The wire discriminator of this block: {@code text}, {@code image}, {@code audio}, ... */
     @JsonProperty("type")
@@ -69,7 +82,10 @@ public abstract class ContentBlock {
      * provider needs back with the block. The map is read-only and empty if there is none; to
      * change it, create a new block.
      */
-    public abstract Map<String, Object> getMetadata();
+    @JsonProperty("metadata")
+    public Map<String, Object> getMetadata() {
+        return Collections.unmodifiableMap(metadata);
+    }
 
     /**
      * The log-safe projection of this block, as a plain map in the wire's snake_case shape. Each

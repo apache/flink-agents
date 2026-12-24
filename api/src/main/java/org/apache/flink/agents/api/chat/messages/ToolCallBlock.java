@@ -25,9 +25,7 @@ import org.apache.flink.agents.api.annotation.ApiVersions;
 import org.apache.flink.agents.api.annotation.Internal;
 import org.apache.flink.agents.api.annotation.Stable;
 
-import java.util.Collections;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 
@@ -43,9 +41,6 @@ public final class ToolCallBlock extends ContentBlock {
     private final String callId;
     private final String name;
     private final Map<String, Object> input;
-    // A mutable copy, so that Flink 1.20's Kryo can rebuild it from state; getMetadata() returns an
-    // unmodifiable view.
-    private final Map<String, Object> metadata;
 
     @JsonCreator
     public ToolCallBlock(
@@ -56,7 +51,10 @@ public final class ToolCallBlock extends ContentBlock {
                     @JsonDeserialize(using = MediaFieldDeserializers.StringValue.class)
                     String name,
             @JsonProperty(INPUT_FIELD) Map<String, Object> input,
-            @JsonProperty(METADATA_FIELD) Map<String, Object> metadata) {
+            @JsonProperty(METADATA_FIELD)
+                    @JsonDeserialize(using = MediaFieldDeserializers.BlockMetadata.class)
+                    Map<String, Object> metadata) {
+        super(metadata);
         if (callId == null || callId.isEmpty()) {
             throw new IllegalArgumentException("call_id must not be empty");
         }
@@ -66,11 +64,10 @@ public final class ToolCallBlock extends ContentBlock {
         this.callId = callId;
         this.name = name;
         this.input = input == null ? new HashMap<>() : input;
-        this.metadata = metadata == null ? new LinkedHashMap<>() : new LinkedHashMap<>(metadata);
     }
 
     public ToolCallBlock(String callId, String name, Map<String, Object> input) {
-        this(callId, name, input, null);
+        this(callId, name, input, Map.of());
     }
 
     @JsonProperty(CALL_ID_FIELD)
@@ -84,11 +81,6 @@ public final class ToolCallBlock extends ContentBlock {
 
     public Map<String, Object> getInput() {
         return input;
-    }
-
-    @Override
-    public Map<String, Object> getMetadata() {
-        return Collections.unmodifiableMap(metadata);
     }
 
     @Override
@@ -116,11 +108,11 @@ public final class ToolCallBlock extends ContentBlock {
         return callId.equals(b.callId)
                 && name.equals(b.name)
                 && input.equals(b.input)
-                && metadata.equals(b.metadata);
+                && getMetadata().equals(b.getMetadata());
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(callId, name, input, metadata);
+        return Objects.hash(callId, name, input, getMetadata());
     }
 }

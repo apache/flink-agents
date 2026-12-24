@@ -26,7 +26,6 @@ import org.apache.flink.agents.api.annotation.Internal;
 
 import javax.annotation.Nullable;
 
-import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
@@ -64,10 +63,6 @@ public abstract class MediaBlock extends DataContentBlock {
 
     @Nullable private final String sha256;
 
-    // A mutable copy, so that Flink 1.20's Kryo can rebuild it from state; getMetadata() returns an
-    // unmodifiable view.
-    private final Map<String, Object> metadata;
-
     // Package-private: block types are the closed set registered in @JsonSubTypes.
     MediaBlock(
             String mediaType,
@@ -75,7 +70,8 @@ public abstract class MediaBlock extends DataContentBlock {
             @Nullable String name,
             @Nullable Long sizeBytes,
             @Nullable String sha256,
-            @Nullable Map<String, Object> metadata) {
+            Map<String, Object> metadata) {
+        super(metadata);
         if (mediaType == null || mediaType.isEmpty()) {
             throw new IllegalArgumentException("A media block requires a media type.");
         }
@@ -90,7 +86,6 @@ public abstract class MediaBlock extends DataContentBlock {
         this.name = name;
         this.sizeBytes = sizeBytes;
         this.sha256 = sha256;
-        this.metadata = metadata == null ? new LinkedHashMap<>() : new LinkedHashMap<>(metadata);
     }
 
     @JsonProperty("media_type")
@@ -118,10 +113,11 @@ public abstract class MediaBlock extends DataContentBlock {
         return sha256;
     }
 
+    // Left out when empty, so media blocks without metadata serialize as before it existed.
     @Override
     @JsonInclude(JsonInclude.Include.NON_EMPTY)
     public Map<String, Object> getMetadata() {
-        return Collections.unmodifiableMap(metadata);
+        return super.getMetadata();
     }
 
     /**
@@ -147,7 +143,7 @@ public abstract class MediaBlock extends DataContentBlock {
             safe.put("sha256", sha256);
         }
         safe.put("source", source.sanitize());
-        if (!metadata.isEmpty()) {
+        if (!getMetadata().isEmpty()) {
             safe.put("metadata", getMetadata());
         }
         return safe;
@@ -163,12 +159,12 @@ public abstract class MediaBlock extends DataContentBlock {
                 && Objects.equals(name, that.name)
                 && Objects.equals(sizeBytes, that.sizeBytes)
                 && Objects.equals(sha256, that.sha256)
-                && metadata.equals(that.metadata);
+                && getMetadata().equals(that.getMetadata());
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(mediaType, source, name, sizeBytes, sha256, metadata);
+        return Objects.hash(mediaType, source, name, sizeBytes, sha256, getMetadata());
     }
 
     @Override

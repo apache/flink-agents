@@ -25,7 +25,6 @@ import org.apache.flink.agents.api.annotation.ApiVersions;
 import org.apache.flink.agents.api.annotation.Experimental;
 import org.apache.flink.agents.api.annotation.Internal;
 
-import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
@@ -38,31 +37,25 @@ public final class ReasoningBlock extends ContentBlock {
     private static final String METADATA_FIELD = "metadata";
 
     private final String text;
-    // A mutable copy, so that Flink 1.20's Kryo can rebuild it from state; getMetadata() returns an
-    // unmodifiable view.
-    private final Map<String, Object> metadata;
 
     @JsonCreator
     public ReasoningBlock(
             @JsonProperty(TEXT_FIELD)
                     @JsonDeserialize(using = MediaFieldDeserializers.StringValue.class)
                     String text,
-            @JsonProperty(METADATA_FIELD) Map<String, Object> metadata) {
+            @JsonProperty(METADATA_FIELD)
+                    @JsonDeserialize(using = MediaFieldDeserializers.BlockMetadata.class)
+                    Map<String, Object> metadata) {
+        super(metadata);
         this.text = text;
-        this.metadata = metadata == null ? new LinkedHashMap<>() : new LinkedHashMap<>(metadata);
     }
 
     public ReasoningBlock(String text) {
-        this(text, null);
+        this(text, Map.of());
     }
 
     public String getText() {
         return text;
-    }
-
-    @Override
-    public Map<String, Object> getMetadata() {
-        return Collections.unmodifiableMap(metadata);
     }
 
     @Override
@@ -84,11 +77,11 @@ public final class ReasoningBlock extends ContentBlock {
     public boolean equals(Object o) {
         return o instanceof ReasoningBlock
                 && Objects.equals(text, ((ReasoningBlock) o).text)
-                && metadata.equals(((ReasoningBlock) o).metadata);
+                && getMetadata().equals(((ReasoningBlock) o).getMetadata());
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(text, metadata);
+        return Objects.hash(text, getMetadata());
     }
 }

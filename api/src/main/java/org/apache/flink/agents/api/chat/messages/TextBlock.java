@@ -22,13 +22,11 @@ import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import org.apache.flink.agents.api.annotation.ApiVersions;
 import org.apache.flink.agents.api.annotation.Internal;
 import org.apache.flink.agents.api.annotation.Stable;
 
-import javax.annotation.Nullable;
-
-import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
@@ -42,21 +40,17 @@ public final class TextBlock extends DataContentBlock {
 
     private final String text;
 
-    // A mutable copy, so that Flink 1.20's Kryo can rebuild it from state; getMetadata() returns an
-    // unmodifiable view.
-    private final Map<String, Object> metadata;
-
     public TextBlock(String text) {
-        this(text, null);
+        this(text, Map.of());
     }
 
     /** Creates a text block with provider- or application-specific metadata. */
-    public TextBlock(String text, @Nullable Map<String, Object> metadata) {
+    public TextBlock(String text, Map<String, Object> metadata) {
+        super(metadata);
         if (text == null) {
             throw new IllegalArgumentException("A text block requires non-null text.");
         }
         this.text = text;
-        this.metadata = metadata == null ? new LinkedHashMap<>() : new LinkedHashMap<>(metadata);
     }
 
     /**
@@ -68,7 +62,9 @@ public final class TextBlock extends DataContentBlock {
     @JsonCreator
     static TextBlock fromJson(
             @JsonProperty("text") JsonNode text,
-            @JsonProperty("metadata") @Nullable Map<String, Object> metadata) {
+            @JsonProperty("metadata")
+                    @JsonDeserialize(using = MediaFieldDeserializers.BlockMetadata.class)
+                    Map<String, Object> metadata) {
         if (text == null) {
             return new TextBlock("", metadata);
         }
@@ -92,10 +88,11 @@ public final class TextBlock extends DataContentBlock {
         return "text";
     }
 
+    // Left out when empty, so text blocks without metadata serialize as before it existed.
     @Override
     @JsonInclude(JsonInclude.Include.NON_EMPTY)
     public Map<String, Object> getMetadata() {
-        return Collections.unmodifiableMap(metadata);
+        return super.getMetadata();
     }
 
     @Override
@@ -104,7 +101,7 @@ public final class TextBlock extends DataContentBlock {
         Map<String, Object> safe = new LinkedHashMap<>();
         safe.put("type", getType());
         safe.put("text", text);
-        if (!metadata.isEmpty()) {
+        if (!getMetadata().isEmpty()) {
             safe.put("metadata", getMetadata());
         }
         return safe;
@@ -115,12 +112,12 @@ public final class TextBlock extends DataContentBlock {
         if (this == o) return true;
         if (!(o instanceof TextBlock)) return false;
         TextBlock that = (TextBlock) o;
-        return Objects.equals(text, that.text) && metadata.equals(that.metadata);
+        return Objects.equals(text, that.text) && getMetadata().equals(that.getMetadata());
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(text, metadata);
+        return Objects.hash(text, getMetadata());
     }
 
     @Override
