@@ -25,7 +25,7 @@ import org.apache.flink.agents.api.chat.messages.MessageRole;
 
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -74,15 +74,12 @@ public final class RoutingContext {
             String defaultModel) {
         this.requestId = requestId;
         this.router = router;
-        this.messages = messages == null ? Collections.emptyList() : List.copyOf(messages);
+        // Keep List.copyOf's null-element check, but let Kryo populate the stored list.
+        this.messages =
+                messages == null ? new ArrayList<>() : new ArrayList<>(List.copyOf(messages));
         this.promptArgs =
-                promptArgs == null
-                        ? Collections.emptyMap()
-                        : Collections.unmodifiableMap(new HashMap<>(promptArgs));
-        this.candidates =
-                candidates == null
-                        ? Collections.emptyList()
-                        : Collections.unmodifiableList(new ArrayList<>(candidates));
+                promptArgs == null ? new LinkedHashMap<>() : new LinkedHashMap<>(promptArgs);
+        this.candidates = candidates == null ? new ArrayList<>() : new ArrayList<>(candidates);
         this.defaultModel = defaultModel;
     }
 
@@ -106,15 +103,15 @@ public final class RoutingContext {
     }
 
     public List<ChatMessage> getMessages() {
-        return messages;
+        return Collections.unmodifiableList(messages);
     }
 
     public Map<String, Object> getPromptArgs() {
-        return promptArgs;
+        return Collections.unmodifiableMap(promptArgs);
     }
 
     public List<RoutingCandidate> getCandidates() {
-        return candidates;
+        return Collections.unmodifiableList(candidates);
     }
 
     /**

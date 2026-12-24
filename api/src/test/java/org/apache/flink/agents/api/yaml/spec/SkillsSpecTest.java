@@ -19,19 +19,17 @@
 package org.apache.flink.agents.api.yaml.spec;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
-import java.util.function.Function;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class SkillsSpecTest {
-    private static final ObjectMapper M = new ObjectMapper(new YAMLFactory());
+    private static final ObjectMapper M = YamlMapper.create();
 
     @Test
     void parsesNameAndPaths() throws Exception {
@@ -75,25 +73,13 @@ class SkillsSpecTest {
                 .hasMessageContaining("at least one of paths/urls/url_sources/classpath");
     }
 
-    @Test
-    void treatsNullSourceListsAsEmpty() throws Exception {
-        Map<String, Function<SkillsSpec, List<?>>> getters = new LinkedHashMap<>();
-        getters.put("paths", SkillsSpec::getPaths);
-        getters.put("urls", SkillsSpec::getUrls);
-        getters.put("url_sources", SkillsSpec::getUrlSources);
-        getters.put("classpath", SkillsSpec::getClasspath);
-        getters.put("package", SkillsSpec::getPackageEntries);
-        for (Map.Entry<String, Function<SkillsSpec, List<?>>> entry : getters.entrySet()) {
-            String otherSource =
-                    entry.getKey().equals("paths")
-                            ? "urls: [https://example.com/skills.zip]\n"
-                            : "paths: [./a]\n";
-            SkillsSpec spec =
-                    M.readValue(
-                            "name: s\n" + otherSource + entry.getKey() + ": null\n",
-                            SkillsSpec.class);
-            assertThat(entry.getValue().apply(spec)).as(entry.getKey()).isEmpty();
-        }
+    @ParameterizedTest
+    @ValueSource(strings = {"paths", "urls", "url_sources", "classpath", "package"})
+    void rejectsNullSourceLists(String field) {
+        String other =
+                field.equals("paths") ? "urls: [https://example.com/skills.zip]" : "paths: [./a]";
+        String yaml = "name: s\n" + other + "\n" + field + ": null\n";
+        assertThatThrownBy(() -> M.readValue(yaml, SkillsSpec.class)).hasMessageContaining(field);
     }
 
     @Test

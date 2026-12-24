@@ -27,6 +27,7 @@ import org.apache.flink.agents.api.configuration.NumericRange;
 import org.apache.flink.agents.api.configuration.ResourceOption;
 import org.apache.flink.agents.api.resource.ResourceName;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -76,8 +77,44 @@ public final class AnthropicSetupConfiguration extends BaseChatModelSetupConfigu
                     .description("Enforce the declared input schemas for tool calls.")
                     .build();
 
+    @Experimental(since = ApiVersions.V1_0_0)
+    @SuppressWarnings("unchecked")
+    public static final ResourceOption<Map<String, String>> EXTRA_HEADERS =
+            ResourceOption.builder(
+                            "extra_headers", (Class<Map<String, String>>) (Class<?>) Map.class)
+                    .description("HTTP headers overriding matching connection defaults.")
+                    .build();
+
+    @Experimental(since = ApiVersions.V1_0_0)
+    @SuppressWarnings("unchecked")
+    public static final ResourceOption<Map<String, String>> EXTRA_QUERY =
+            ResourceOption.builder("extra_query", (Class<Map<String, String>>) (Class<?>) Map.class)
+                    .description("URL query parameters overriding matching connection defaults.")
+                    .build();
+
+    @Experimental(since = ApiVersions.V1_0_0)
+    public static final ResourceOption<Duration> TIMEOUT =
+            ResourceOption.builder("timeout", Duration.class)
+                    .description(
+                            "Request timeout overriding the connection timeout. Zero disables timeouts.")
+                    .build();
+
     private AnthropicSetupConfiguration(Map<String, Object> arguments) {
-        super(arguments, List.of(MODEL, MAX_TOKENS, EFFORT, STOP_SEQUENCES, STRICT_TOOLS));
+        super(
+                arguments,
+                List.of(
+                        MODEL,
+                        MAX_TOKENS,
+                        EFFORT,
+                        STOP_SEQUENCES,
+                        STRICT_TOOLS,
+                        EXTRA_HEADERS,
+                        EXTRA_QUERY,
+                        TIMEOUT));
+        AnthropicConnectionConfiguration.validateHeaders(
+                EXTRA_HEADERS.getKey(), get(EXTRA_HEADERS));
+        AnthropicConnectionConfiguration.validateQuery(EXTRA_QUERY.getKey(), get(EXTRA_QUERY));
+        AnthropicConnectionConfiguration.validateTimeout(get(TIMEOUT));
         validateStopSequences(get(STOP_SEQUENCES));
         validateBody(get(ADDITIONAL_KWARGS));
     }
@@ -85,6 +122,12 @@ public final class AnthropicSetupConfiguration extends BaseChatModelSetupConfigu
     @Override
     protected Map<String, Object> parseParameters(Map<String, Object> arguments) {
         Map<String, Object> overrides = super.parseParameters(arguments);
+        AnthropicConnectionConfiguration.validateHeaders(
+                EXTRA_HEADERS.getKey(), (Map<?, ?>) overrides.get(EXTRA_HEADERS.getKey()));
+        AnthropicConnectionConfiguration.validateQuery(
+                EXTRA_QUERY.getKey(), (Map<?, ?>) overrides.get(EXTRA_QUERY.getKey()));
+        AnthropicConnectionConfiguration.validateTimeout(
+                (Duration) overrides.get(TIMEOUT.getKey()));
         validateStopSequences(overrides.get(STOP_SEQUENCES.getKey()));
         validateBody(overrides);
         return overrides;

@@ -20,7 +20,6 @@ package org.apache.flink.agents.api.yaml.spec;
 
 import com.fasterxml.jackson.databind.JsonMappingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -30,10 +29,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class YamlAgentsDocumentTest {
-    private static final ObjectMapper M = new ObjectMapper(new YAMLFactory());
+    private static final ObjectMapper M = YamlMapper.create();
 
     @ParameterizedTest
-    @ValueSource(strings = {"", "hooks: null\n", "hooks: []\n", "    hook_bindings: null\n"})
+    @ValueSource(strings = {"", "hooks: []\n", "    hook_bindings: []\n"})
     void singleAgentOnly(String hooks) throws Exception {
         YamlAgentsDocument doc =
                 M.readValue("agents:\n  - name: a\n" + hooks, YamlAgentsDocument.class);
@@ -59,9 +58,11 @@ class YamlAgentsDocumentTest {
     }
 
     @Test
-    void nullToolHooksAreEmpty() throws Exception {
+    void emptyToolHooksAreAllowed() throws Exception {
         ToolSpec tool =
-                M.readValue("name: search\npre_hooks: null\npost_hooks: null", ToolSpec.class);
+                M.readValue(
+                        "name: search\nfunction: pkg:search\npre_hooks: []\npost_hooks: []",
+                        ToolSpec.class);
         assertThat(tool.getPreHooks()).isEmpty();
         assertThat(tool.getPostHooks()).isEmpty();
     }
@@ -69,7 +70,7 @@ class YamlAgentsDocumentTest {
     @ParameterizedTest
     @ValueSource(strings = {"pre_hooks", "post_hooks"})
     void rejectsNullToolHookName(String field) {
-        String yaml = "name: search\n" + field + ": [null]";
+        String yaml = "name: search\nfunction: pkg:search\n" + field + ": [null]";
         assertThatThrownBy(() -> M.readValue(yaml, ToolSpec.class))
                 .isInstanceOf(JsonMappingException.class);
     }
@@ -77,7 +78,8 @@ class YamlAgentsDocumentTest {
     @ParameterizedTest
     @ValueSource(strings = {"pre_hooks", "post_hooks"})
     void sharedToolCannotBindHooks(String field) {
-        String yaml = "tools:\n  - name: search\n    " + field + ": [audit]\n";
+        String yaml =
+                "tools:\n  - name: search\n    function: pkg:search\n    " + field + ": [audit]\n";
         assertThatThrownBy(() -> M.readValue(yaml, YamlAgentsDocument.class))
                 .hasRootCauseInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Top-level tool 'search' cannot bind hooks");

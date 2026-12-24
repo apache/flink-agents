@@ -39,7 +39,7 @@ import java.util.List;
 @JsonIgnoreProperties(ignoreUnknown = false)
 @Internal
 public final class PromptMessage {
-    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final ObjectMapper MAPPER = YamlMapper.create();
 
     private final MessageRole role;
     private final String content;
@@ -47,14 +47,14 @@ public final class PromptMessage {
 
     @JsonCreator
     public PromptMessage(
-            @JsonProperty("role") String role,
+            @JsonProperty(value = "role", defaultValue = "user") String role,
             @JsonProperty(value = "content", required = true) JsonNode content) {
         this.role = role == null ? MessageRole.USER : MessageRole.fromValue(role);
         if (content != null && content.isArray()) {
             this.content = null;
             this.blocks = parseBlocks(content);
-        } else if (content != null && content.isValueNode() && !content.isNull()) {
-            this.content = content.asText();
+        } else if (content != null && content.isTextual()) {
+            this.content = content.textValue();
             this.blocks = null;
         } else {
             throw new IllegalArgumentException(

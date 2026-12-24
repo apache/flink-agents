@@ -27,8 +27,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
 import pemja.core.object.PyObject;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CancellationException;
 import java.util.stream.Stream;
@@ -46,6 +49,13 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class PythonDecisionModelBridgeTest {
+    private static final Map<String, String> SUCCESSFUL_OUTCOME =
+            Map.of(
+                    "status",
+                    "SUCCESS",
+                    "result",
+                    "{\"answers\":{\"eligible\":{\"type\":\"predicate\",\"probability_true\":0.9}}}");
+
     private final PythonResourceAdapter adapter = mock(PythonResourceAdapter.class);
     private final PyObject resource = mock(PyObject.class);
     private final PythonDecisionModelBridge bridge =
@@ -56,25 +66,37 @@ class PythonDecisionModelBridgeTest {
 
     @Test
     void decodesSuccessfulResult() {
-        returnFromPython(
-                Map.of(
-                        "status",
-                        "SUCCESS",
-                        "result",
-                        "{\"answers\":{\"eligible\":{\"type\":\"predicate\",\"probability_true\":0.9}}}"));
+        returnFromPython(SUCCESSFUL_OUTCOME);
 
         assertThat(bridge.decide(request, null, Map.of()).getAnswers())
                 .containsOnlyKeys("eligible");
     }
 
     @Test
+    void passesReadOnlyParameterSnapshotToPython() {
+        returnFromPython(SUCCESSFUL_OUTCOME);
+        List<Double> thresholds = new ArrayList<>(List.of(0.4));
+        bridge.decide(request, null, Map.of("thresholds", thresholds));
+        thresholds.clear();
+
+        ArgumentCaptor<Map<String, Object>> params = ArgumentCaptor.captor();
+        verify(adapter)
+                .invoke(
+                        eq("python_java_utils.call_decision_model"),
+                        same(resource),
+                        anyString(),
+                        isNull(),
+                        params.capture());
+        Map<String, Object> actual = params.getValue();
+        assertThat(actual).containsEntry("thresholds", List.of(0.4));
+        assertThatThrownBy(actual::clear).isInstanceOf(UnsupportedOperationException.class);
+        assertThatThrownBy(((List<?>) actual.get("thresholds"))::clear)
+                .isInstanceOf(UnsupportedOperationException.class);
+    }
+
+    @Test
     void setupPassesParametersForOnlyTheCurrentCall() {
-        returnFromPython(
-                Map.of(
-                        "status",
-                        "SUCCESS",
-                        "result",
-                        "{\"answers\":{\"eligible\":{\"type\":\"predicate\",\"probability_true\":0.9}}}"));
+        returnFromPython(SUCCESSFUL_OUTCOME);
         PythonDecisionModelSetup setup =
                 new PythonDecisionModelSetup(
                         adapter,
@@ -106,12 +128,7 @@ class PythonDecisionModelBridgeTest {
 
     @Test
     void connectionPassesModelAndParametersForOnlyTheCurrentCall() {
-        returnFromPython(
-                Map.of(
-                        "status",
-                        "SUCCESS",
-                        "result",
-                        "{\"answers\":{\"eligible\":{\"type\":\"predicate\",\"probability_true\":0.9}}}"));
+        returnFromPython(SUCCESSFUL_OUTCOME);
         PythonDecisionModelConnection connection =
                 new PythonDecisionModelConnection(
                         adapter,

@@ -21,16 +21,8 @@
           "x-stability": "stable"
         },
         "function": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
           "title": "Function",
+          "type": "string",
           "x-since": "1.0.0",
           "x-stability": "stable"
         },
@@ -72,6 +64,7 @@
       },
       "required": [
         "name",
+        "function",
         "trigger_conditions"
       ],
       "title": "ActionSpec",
@@ -168,18 +161,11 @@
           "x-stability": "stable"
         },
         "hook_bindings": {
-          "anyOf": [
-            {
-              "items": {
-                "$ref": "#/$defs/HookBindingSpec"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
+          "items": {
+            "$ref": "#/$defs/HookBindingSpec"
+          },
           "title": "Hook Bindings",
+          "type": "array",
           "x-since": "1.0.0",
           "x-stability": "experimental"
         },
@@ -833,6 +819,7 @@
       "x-stability": "experimental"
     },
     "InjectedArg": {
+      "additionalProperties": false,
       "description": "Declarative source binding for a framework-injected tool parameter.",
       "properties": {
         "key": {
@@ -1182,32 +1169,33 @@
     "ToolSpec": {
       "additionalProperties": false,
       "description": "Points ``function:`` at a callable tool.\n\n``function`` is written as ``<module-or-class>:<qualname>`` \u2014 the\ncolon separates the Python module (or Java class FQN) from the\nattribute path inside it. For Python, the right side may be a\nnested ``Class.method``.\n\n``parameter_types`` is required when ``type: java`` and is forbidden\notherwise (Python tools are reflected from the callable signature).\nThe list contains one string per declared parameter of the Java\nmethod, in declaration order \u2014 the loader uses it to disambiguate\noverloaded methods on the Java class. Each string is one of:\n\n- A Java primitive name: one of ``boolean``, ``byte``, ``short``,\n  ``int``, ``long``, ``float``, ``double``, ``char``.\n- A fully-qualified Java reference type (including boxed\n  primitives), e.g. ``java.lang.Double``, ``java.lang.String``,\n  ``java.util.List``.\n\nGeneric type arguments are not part of the JVM method descriptor\nand must not be included (``java.util.List``, not\n``java.util.List<String>``).",
+      "else": {
+        "properties": {
+          "parameter_types": {
+            "type": "null"
+          }
+        }
+      },
+      "if": {
+        "properties": {
+          "type": {
+            "const": "java"
+          }
+        },
+        "required": [
+          "type"
+        ]
+      },
       "properties": {
         "function": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
           "title": "Function",
+          "type": "string",
           "x-since": "1.0.0",
           "x-stability": "stable"
         },
         "injected_args": {
           "additionalProperties": {
-            "anyOf": [
-              {
-                "$ref": "#/$defs/InjectedArg"
-              },
-              {
-                "additionalProperties": true,
-                "type": "object"
-              }
-            ]
+            "$ref": "#/$defs/InjectedArg"
           },
           "title": "Injected Args",
           "type": "object",
@@ -1238,36 +1226,22 @@
           "x-stability": "stable"
         },
         "post_hooks": {
-          "anyOf": [
-            {
-              "items": {
-                "pattern": "\\S",
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
+          "items": {
+            "pattern": "\\S",
+            "type": "string"
+          },
           "title": "Post Hooks",
+          "type": "array",
           "x-since": "1.0.0",
           "x-stability": "experimental"
         },
         "pre_hooks": {
-          "anyOf": [
-            {
-              "items": {
-                "pattern": "\\S",
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
+          "items": {
+            "pattern": "\\S",
+            "type": "string"
+          },
           "title": "Pre Hooks",
+          "type": "array",
           "x-since": "1.0.0",
           "x-stability": "experimental"
         },
@@ -1291,8 +1265,19 @@
         }
       },
       "required": [
-        "name"
+        "name",
+        "function"
       ],
+      "then": {
+        "properties": {
+          "parameter_types": {
+            "type": "array"
+          }
+        },
+        "required": [
+          "parameter_types"
+        ]
+      },
       "title": "ToolSpec",
       "type": "object",
       "x-since": "1.0.0",
@@ -2084,6 +2069,14 @@
     "vector_store": {
       "java": {
         "milvus": {
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
+        },
+        "opensearch": {
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
+        },
+        "pgvector": {
           "x-since": "1.0.0",
           "x-stability": "experimental"
         },

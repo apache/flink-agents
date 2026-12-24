@@ -23,8 +23,10 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.Event;
+import org.apache.flink.agents.api.EventType;
 import org.apache.flink.agents.api.annotation.ApiVersions;
 import org.apache.flink.agents.api.annotation.Experimental;
+import org.apache.flink.agents.api.annotation.Internal;
 import org.apache.flink.agents.api.annotation.Stable;
 import org.apache.flink.agents.api.chat.messages.ToolCallBlock;
 
@@ -37,25 +39,38 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-/** Event representing a tool call request */
+/**
+ * Event representing a tool call request. The event copies the list, not its tool calls. Use
+ * Kryo-serializable inputs and metadata, including nested values, and do not mutate them after
+ * sending the event.
+ */
 @Stable(since = ApiVersions.V1_0_0)
 public class ToolRequestEvent extends Event {
 
-    public static final String EVENT_TYPE = "_tool_request_event";
+    public static final String EVENT_TYPE = EventType.ToolRequestEvent;
 
     private static final List<BuiltInAttribute> ATTRIBUTE_SCHEMA =
             List.of(
-                    BuiltInAttribute.required("model", String.class),
+                    BuiltInAttribute.optional("model", String.class),
                     BuiltInAttribute.requiredList(
                             "tool_calls", "a tool call", Map.class, ToolCallBlock.class),
-                    BuiltInAttribute.optional(UserDefinedContext.ATTRIBUTE, Map.class));
+                    BuiltInAttribute.optional(UserDefinedContext.ATTRIBUTE, Map.class),
+                    BuiltInAttribute.optionalUuid(ChatRequestId.ATTRIBUTE));
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
-    public ToolRequestEvent(String model, List<ToolCallBlock> toolCalls) {
+    /** Invokes registered tools directly without a chat model. */
+    @Experimental(since = ApiVersions.V1_0_0)
+    public ToolRequestEvent(List<ToolCallBlock> toolCalls) {
         super(EVENT_TYPE);
-        setAttr("model", model);
         setAttr("tool_calls", validate(toolCalls));
+    }
+
+    public ToolRequestEvent(@Nullable String model, List<ToolCallBlock> toolCalls) {
+        this(toolCalls);
+        if (model != null) {
+            setAttr("model", model);
+        }
     }
 
     @JsonCreator
@@ -63,7 +78,11 @@ public class ToolRequestEvent extends Event {
             @JsonProperty("id") UUID id,
             @JsonProperty("attributes") Map<String, Object> attributes) {
         super(id, EVENT_TYPE, attributes);
+        if (getAttr("model") == null) {
+            getAttributes().remove("model");
+        }
         setAttr("tool_calls", validate(restoreToolCalls((List<?>) getAttr("tool_calls"))));
+        ChatRequestId.restore(this);
     }
 
     /**
@@ -87,7 +106,16 @@ public class ToolRequestEvent extends Event {
         return this;
     }
 
+    /** Marks this request as issued by the tool loop of a chat request. Set by the framework. */
+    @Internal
+    public ToolRequestEvent withChatRequestId(@Nullable UUID chatRequestId) {
+        ChatRequestId.set(this, chatRequestId);
+        return this;
+    }
+
+    /** Returns the model restricting the allowed tools, or null for a direct invocation. */
     @JsonIgnore
+    @Nullable
     public String getModel() {
         return (String) getAttr("model");
     }
@@ -107,6 +135,17 @@ public class ToolRequestEvent extends Event {
     @Experimental(since = ApiVersions.V1_0_0)
     public Map<String, Object> getUserContext() {
         return UserDefinedContext.get(this);
+    }
+
+    /**
+     * Returns the ID of the {@link ChatRequestEvent} whose tool loop issued this request, or {@code
+     * null} when an application sent it directly.
+     */
+    @JsonIgnore
+    @Nullable
+    @Experimental(since = ApiVersions.V1_0_0)
+    public UUID getChatRequestId() {
+        return ChatRequestId.get(this);
     }
 
     @Override

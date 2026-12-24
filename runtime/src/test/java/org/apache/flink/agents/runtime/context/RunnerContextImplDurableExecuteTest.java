@@ -20,6 +20,8 @@ package org.apache.flink.agents.runtime.context;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.Event;
+import org.apache.flink.agents.api.vectorstores.Document;
+import org.apache.flink.agents.api.vectorstores.VectorStoreQueryResult;
 import org.apache.flink.agents.plan.AgentPlan;
 import org.apache.flink.agents.plan.actions.Action;
 import org.apache.flink.agents.plan.exceptions.UncapturableException;
@@ -33,9 +35,12 @@ import org.apache.flink.runtime.metrics.groups.UnregisteredMetricGroups;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -84,6 +89,31 @@ class RunnerContextImplDurableExecuteTest {
                 context.getDurableExecutionContext().getActionState().getCallResults().get(0);
         assertTrue(persisted.isSuccess());
         assertSame(context.getDurableExecutionContext().getActionState(), lastPersistedState);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void replaysVectorStoreQueryResult(boolean asyncReplay) throws Exception {
+        List<Document> documents =
+                List.of(
+                        new Document("first", Map.of("page", 1), "a", new float[] {1, 2}, 0.8f),
+                        new Document("second", Map.of(), "b"));
+        TestDurableCallable<VectorStoreQueryResult> query =
+                new TestDurableCallable<>(
+                        "rag-async",
+                        VectorStoreQueryResult.class,
+                        () -> new VectorStoreQueryResult(documents));
+        RunnerContextImpl context = createContext(new ActionState(null));
+        context.durableExecute(query);
+
+        RunnerContextImpl replay = createContext(restoreLastPersistedState());
+        VectorStoreQueryResult result =
+                asyncReplay
+                        ? replay.durableExecuteAsync(query).await()
+                        : replay.durableExecute(query);
+
+        assertEquals(documents, result.getDocuments());
+        assertEquals(1, query.getCallCount());
     }
 
     @Test

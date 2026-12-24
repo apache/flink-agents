@@ -19,7 +19,6 @@
 package org.apache.flink.agents.api.yaml.spec;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import org.apache.flink.agents.api.hooks.HookContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -30,10 +29,10 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class AgentSpecTest {
-    private static final ObjectMapper M = new ObjectMapper(new YAMLFactory());
+    private static final ObjectMapper M = YamlMapper.create();
 
     @ParameterizedTest
-    @ValueSource(strings = {"", "hooks: null\n", "hooks: []\n"})
+    @ValueSource(strings = {"", "hooks: []\n"})
     void minimalAgentParses(String hooks) throws Exception {
         AgentSpec spec = M.readValue("name: a\n" + hooks, AgentSpec.class);
         assertThat(spec.getName()).isEqualTo("a");

@@ -37,9 +37,14 @@ from flink_agents.api.chat_models.chat_model import (
 )
 from flink_agents.api.chat_result import ChatResult
 from flink_agents.api.core_options import AgentExecutionOptions
+from flink_agents.api.events.context_retrieval_event import ContextRetrievalRequestEvent
 from flink_agents.api.runner_context import AsyncFuture, DurableFuture
 from flink_agents.api.tools.tool import Tool
 from flink_agents.api.trace import ExecutionReporter
+from flink_agents.api.vector_stores.vector_store import Document, VectorStoreQueryResult
+from flink_agents.plan.actions.context_retrieval_action import (
+    process_context_retrieval_request,
+)
 from flink_agents.plan.configuration import AgentConfiguration
 from flink_agents.runtime.durable_exception import deserialize_durable_exception
 from flink_agents.runtime.durable_execution import (
@@ -257,6 +262,28 @@ def test_chat_failure_outcome_replays_without_provider_call(asynchronous: bool) 
     assert len(calls) == 1
     assert len(store.call_results) == 1
     assert store.call_results[0].exception_payload is None
+
+
+@pytest.mark.parametrize("rag_async", [False, True])
+def test_retrieval_replays_saved_documents(rag_async: bool) -> None:
+    request = ContextRetrievalRequestEvent(query="flink", vector_store="docs")
+    saved = VectorStoreQueryResult(documents=[Document(content="cached")])
+    journal = _FakeJavaRunnerContext()
+    journal.call_results.append(
+        _StoredCallResult("rag-async", "SUCCEEDED", cloudpickle.dumps(saved))
+    )
+    ctx = _create_runner_context(journal, AgentConfiguration({"rag.async": rag_async}))
+    store = MagicMock()
+    store.query.return_value = VectorStoreQueryResult(documents=[])
+    ctx.get_resource = MagicMock(return_value=store)
+    ctx.send_event = MagicMock()
+    try:
+        _run_async(process_context_retrieval_request(request, ctx))
+    finally:
+        _close_runner_context(ctx)
+    store.query.assert_not_called()
+    ctx.send_event.assert_called_once()
+    assert ctx.send_event.call_args.args[0].documents == saved.documents
 
 
 def _drain(iterator: Any) -> object:

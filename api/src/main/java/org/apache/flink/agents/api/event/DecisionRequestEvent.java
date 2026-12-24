@@ -23,13 +23,15 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.Event;
+import org.apache.flink.agents.api.EventType;
 import org.apache.flink.agents.api.annotation.ApiVersions;
 import org.apache.flink.agents.api.annotation.Experimental;
-import org.apache.flink.agents.api.decision.DecisionJson;
 import org.apache.flink.agents.api.decision.DecisionRequest;
+import org.apache.flink.agents.api.utils.JsonValueCopy;
 
 import javax.annotation.Nullable;
 
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -39,7 +41,7 @@ import java.util.UUID;
 /** Requests a decision from a registered DecisionModel setup resource. */
 @Experimental(since = ApiVersions.V1_0_0)
 public class DecisionRequestEvent extends Event {
-    public static final String EVENT_TYPE = "_decision_request_event";
+    public static final String EVENT_TYPE = EventType.DecisionRequestEvent;
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final List<BuiltInAttribute> ATTRIBUTE_SCHEMA =
@@ -98,9 +100,11 @@ public class DecisionRequestEvent extends Event {
         return (DecisionRequest) getAttr("request");
     }
 
+    /** Returns a read-only map. Copy nested parameter values before modifying them. */
     @JsonIgnore
     public Map<String, Object> getRequestParams() {
-        return (Map<String, Object>) getAttr("request_params");
+        Map<String, Object> params = (Map<String, Object>) getAttr("request_params");
+        return params == null ? Collections.emptyMap() : Collections.unmodifiableMap(params);
     }
 
     /**
@@ -131,11 +135,11 @@ public class DecisionRequestEvent extends Event {
 
     private static Map<String, Object> normalizeRequestParams(@Nullable Object requestParams) {
         if (requestParams == null) {
-            return Map.of();
+            return new HashMap<>();
         }
         if (!(requestParams instanceof Map)) {
             throw new IllegalArgumentException("request_params must be a JSON object");
         }
-        return (Map<String, Object>) DecisionJson.copy(requestParams, "request_params");
+        return (Map<String, Object>) JsonValueCopy.copy(requestParams, "request_params", false);
     }
 }

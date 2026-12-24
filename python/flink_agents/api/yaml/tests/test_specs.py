@@ -25,7 +25,9 @@ import yaml
 from pydantic import ValidationError
 
 from flink_agents.api.chat_message import ImageBlock, TextBlock
+from flink_agents.api.resource import ResourceType
 from flink_agents.api.tools import InjectedArg
+from flink_agents.api.yaml.loader import build_agents
 from flink_agents.api.yaml.specs import (
     ActionSpec,
     AgentSpec,
@@ -43,38 +45,39 @@ from flink_agents.api.yaml.specs import (
 )
 
 
+@pytest.fixture(scope="module")
+def schema_validator() -> jsonschema.Draft202012Validator:
+    return jsonschema.Draft202012Validator(json.loads(export()))
+
+
 def test_agent_accepts_existing_tool_spec() -> None:
     tool = ToolSpec(name="search", function="example:search")
     assert AgentSpec(name="agent", tools=[tool]).tools == [tool]
-
-
-def test_null_tool_hooks_are_empty() -> None:
-    data = {"name": "search", "pre_hooks": None, "post_hooks": None}
-    tool = ToolSpec.model_validate(data)
-    assert tool.pre_hooks == tool.post_hooks == []
-    jsonschema.validate({"tools": [data]}, json.loads(export()))
 
 
 @pytest.mark.parametrize("names", [[3], [True], [None], [" "]])
 def test_invalid_tool_hook_names(names: list) -> None:
     for field in ("pre_hooks", "post_hooks"):
         with pytest.raises(ValidationError, match=field):
-            ToolSpec.model_validate({"name": "search", field: names})
+            ToolSpec.model_validate(
+                {"name": "search", "function": "pkg:search", field: names}
+            )
 
 
 @pytest.mark.parametrize("field", ["pre_hooks", "post_hooks"])
-def test_tool_bindings_are_agent_scoped(field: str) -> None:
-    tool = {"name": "search", field: ["audit"]}
-    schema = json.loads(export())
+def test_tool_bindings_are_agent_scoped(
+    field: str, schema_validator: jsonschema.Draft202012Validator
+) -> None:
+    tool = {"name": "search", "function": "pkg:search", field: ["audit"]}
     with pytest.raises(
         ValidationError, match="Top-level tool 'search' cannot bind hooks"
     ):
         YamlAgentsDocument.model_validate({"tools": [tool]})
     with pytest.raises(jsonschema.ValidationError):
-        jsonschema.validate({"tools": [tool]}, schema)
+        schema_validator.validate({"tools": [tool]})
 
     document = {"agents": [{"name": "agent", "tools": [tool]}]}
-    jsonschema.validate(document, schema)
+    schema_validator.validate(document)
     agent = YamlAgentsDocument.model_validate(document).agents[0]
     assert getattr(agent.tools[0], field) == ["audit"]
 
@@ -156,21 +159,6 @@ def test_tool_spec_defaults_injected_arg_source_to_sensory_memory() -> None:
     }
 
 
-def test_tool_spec_accepts_uppercase_injected_arg_source() -> None:
-    spec = ToolSpec.model_validate(
-        {
-            "name": "t",
-            "function": "pkg:fn",
-            "injected_args": {
-                "tenant_id": {"source": "SENSORY_MEMORY", "key": "request.tenant_id"}
-            },
-        }
-    )
-    assert spec.injected_args == {
-        "tenant_id": InjectedArg.from_sensory_memory("request.tenant_id"),
-    }
-
-
 def test_message_role_values() -> None:
     assert MessageRole.SYSTEM.value == "system"
     assert MessageRole.USER.value == "user"
@@ -245,13 +233,14 @@ def _document_with_content(content: object) -> dict:
 _IMAGE_URL = {"type": "url", "url": "https://example.com/cat.png"}
 
 
-def test_schema_accepts_content_blocks_with_discriminators() -> None:
-    schema = json.loads(export())
+def test_schema_accepts_content_blocks_with_discriminators(
+    schema_validator: jsonschema.Draft202012Validator,
+) -> None:
     content = [
         {"type": "text", "text": "hi"},
         {"type": "image", "media_type": "image/png", "source": _IMAGE_URL},
     ]
-    jsonschema.validate(_document_with_content(content), schema)
+    schema_validator.validate(_document_with_content(content))
 
 
 @pytest.mark.parametrize(
@@ -275,10 +264,11 @@ def test_schema_accepts_content_blocks_with_discriminators() -> None:
         ],
     ],
 )
-def test_schema_rejects_missing_block_or_source_type(content: object) -> None:
-    schema = json.loads(export())
+def test_schema_rejects_missing_block_or_source_type(
+    content: object, schema_validator: jsonschema.Draft202012Validator
+) -> None:
     with pytest.raises(jsonschema.ValidationError):
-        jsonschema.validate(_document_with_content(content), schema)
+        schema_validator.validate(_document_with_content(content))
 
 
 def test_prompt_spec_requires_text_xor_messages() -> None:
@@ -303,12 +293,6 @@ def test_prompt_spec_rejects_empty_text_or_messages() -> None:
         PromptSpec.model_validate({"name": "p1", "text": "", "messages": []})
 
 
-def test_tool_spec_name_only() -> None:
-    spec = ToolSpec.model_validate({"name": "t1"})
-    assert spec.name == "t1"
-    assert spec.function is None
-
-
 def test_tool_spec_with_function() -> None:
     spec = ToolSpec.model_validate({"name": "t1", "function": "m.f"})
     assert spec.function == "m.f"
@@ -316,12 +300,12 @@ def test_tool_spec_with_function() -> None:
 
 def test_tool_spec_forbids_extras() -> None:
     with pytest.raises(ValidationError):
-        ToolSpec.model_validate({"name": "t1", "unknown": 1})
+        ToolSpec.model_validate({"name": "t1", "function": "pkg:fn", "unknown": 1})
 
 
 def test_action_spec_requires_trigger_conditions() -> None:
     with pytest.raises(ValidationError):
-        ActionSpec.model_validate({"name": "a1"})
+        ActionSpec.model_validate({"name": "a1", "function": "pkg:fn"})
 
 
 def test_action_spec_rejects_empty_trigger_conditions() -> None:
@@ -329,65 +313,91 @@ def test_action_spec_rejects_empty_trigger_conditions() -> None:
     # action that never fires. The minimum-length constraint forces the
     # mistake to surface at YAML validation time.
     with pytest.raises(ValidationError):
-        ActionSpec.model_validate({"name": "a1", "trigger_conditions": []})
+        ActionSpec.model_validate(
+            {"name": "a1", "function": "pkg:fn", "trigger_conditions": []}
+        )
 
 
 def test_action_spec_rejects_blank_trigger_conditions() -> None:
     with pytest.raises(ValidationError):
-        ActionSpec.model_validate({"name": "a1", "trigger_conditions": [" "]})
+        ActionSpec.model_validate(
+            {"name": "a1", "function": "pkg:fn", "trigger_conditions": [" "]}
+        )
 
 
 def test_action_spec_defers_cel_validation() -> None:
     raw_entries = ["input", " attributes.ready == true ", "type =="]
-    spec = ActionSpec.model_validate({"name": "a1", "trigger_conditions": raw_entries})
+    spec = ActionSpec.model_validate(
+        {"name": "a1", "function": "pkg:fn", "trigger_conditions": raw_entries}
+    )
     assert spec.trigger_conditions == raw_entries
 
 
 def test_action_spec_rejects_non_string_trigger_condition() -> None:
     with pytest.raises(ValidationError):
-        ActionSpec.model_validate({"name": "a1", "trigger_conditions": ["input", 42]})
+        ActionSpec.model_validate(
+            {"name": "a1", "function": "pkg:fn", "trigger_conditions": ["input", 42]}
+        )
 
 
 def test_action_spec_defaults() -> None:
-    spec = ActionSpec.model_validate({"name": "a1", "trigger_conditions": ["input"]})
+    spec = ActionSpec.model_validate(
+        {"name": "a1", "function": "pkg:fn", "trigger_conditions": ["input"]}
+    )
     assert spec.trigger_conditions == ["input"]
-    assert spec.function is None
     assert spec.config is None
 
 
 def test_action_spec_with_config() -> None:
     spec = ActionSpec.model_validate(
-        {"name": "a1", "trigger_conditions": ["input"], "config": {"k": 1}}
+        {
+            "name": "a1",
+            "function": "pkg:fn",
+            "trigger_conditions": ["input"],
+            "config": {"k": 1},
+        }
     )
     assert spec.config == {"k": 1}
 
 
 def test_action_spec_accepts_type() -> None:
     spec = ActionSpec.model_validate(
-        {"name": "a1", "trigger_conditions": ["input"], "type": "java"}
+        {
+            "name": "a1",
+            "function": "pkg:fn",
+            "trigger_conditions": ["input"],
+            "type": "java",
+        }
     )
     assert spec.type == "java"
 
 
 def test_action_spec_type_defaults_to_none() -> None:
-    spec = ActionSpec.model_validate({"name": "a1", "trigger_conditions": ["input"]})
+    spec = ActionSpec.model_validate(
+        {"name": "a1", "function": "pkg:fn", "trigger_conditions": ["input"]}
+    )
     assert spec.type is None
 
 
 def test_action_spec_rejects_unknown_type() -> None:
     with pytest.raises(ValidationError):
         ActionSpec.model_validate(
-            {"name": "a1", "trigger_conditions": ["input"], "type": "rust"}
+            {
+                "name": "a1",
+                "function": "pkg:fn",
+                "trigger_conditions": ["input"],
+                "type": "rust",
+            }
         )
 
 
 def test_tool_spec_accepts_type() -> None:
-    spec = ToolSpec.model_validate({"name": "t1", "type": "java"})
+    spec = ToolSpec.model_validate({"name": "t1", "function": "pkg:fn", "type": "java"})
     assert spec.type == "java"
 
 
 def test_tool_spec_type_defaults_to_none() -> None:
-    spec = ToolSpec.model_validate({"name": "t1"})
+    spec = ToolSpec.model_validate({"name": "t1", "function": "pkg:fn"})
     assert spec.type is None
 
 
@@ -412,7 +422,7 @@ def test_agent_spec_action_can_be_string_reference() -> None:
             "name": "a",
             "actions": [
                 "shared_action1",
-                {"name": "x", "trigger_conditions": ["input"]},
+                {"name": "x", "function": "pkg:fn", "trigger_conditions": ["input"]},
             ],
         }
     )
@@ -441,7 +451,13 @@ def test_yaml_document_with_shared_resources_and_actions() -> None:
         {
             "agents": [{"name": "a"}],
             "chat_model_connections": [{"name": "c", "clazz": "x.Y"}],
-            "actions": [{"name": "shared", "trigger_conditions": ["input"]}],
+            "actions": [
+                {
+                    "name": "shared",
+                    "function": "pkg:fn",
+                    "trigger_conditions": ["input"],
+                }
+            ],
         }
     )
     assert doc.chat_model_connections[0].name == "c"
@@ -500,12 +516,12 @@ def test_url_skill_spec_rejects_non_boolean_allow_insecure_http(value: object) -
 @pytest.mark.parametrize(
     "field", ["paths", "urls", "url_sources", "classpath", "package"]
 )
-def test_skills_spec_treats_null_source_lists_as_empty(field: str) -> None:
+def test_skills_spec_rejects_null_source_lists(field: str) -> None:
     values: dict[str, object] = {"name": "s", "paths": ["./a"], field: None}
     if field == "paths":
         values["urls"] = ["https://example.com/skills.zip"]
-    spec = SkillsSpec.model_validate(values)
-    assert getattr(spec, field) == []
+    with pytest.raises(ValidationError, match=field):
+        SkillsSpec.model_validate(values)
 
 
 def test_skills_spec_forbids_extras() -> None:
@@ -557,6 +573,7 @@ def test_action_spec_rejects_parameter_types() -> None:
         ActionSpec.model_validate(
             {
                 "name": "a1",
+                "function": "pkg:fn",
                 "trigger_conditions": ["input"],
                 "type": "java",
                 "parameter_types": ["x.Y"],
@@ -578,10 +595,11 @@ def test_action_spec_rejects_parameter_types() -> None:
         ({"parameter_types": ["pkg.Context"]}, False),
     ],
 )
-def test_hook_parameter_types_schema(fields: dict, valid: bool) -> None:
+def test_hook_parameter_types_schema(
+    fields: dict, valid: bool, schema_validator: jsonschema.Draft202012Validator
+) -> None:
     document = {"hooks": [{"name": "check", "function": "pkg:check", **fields}]}
-    validator = jsonschema.Draft202012Validator(json.loads(export()))
-    assert validator.is_valid(document) == valid
+    assert schema_validator.is_valid(document) == valid
 
 
 @pytest.mark.parametrize(
@@ -597,12 +615,14 @@ def test_hook_parameter_types_schema(fields: dict, valid: bool) -> None:
         {"tools": "*", "tools_matching": ".*"},
     ],
 )
-def test_invalid_hook_target(target: dict) -> None:
+def test_invalid_hook_target(
+    target: dict, schema_validator: jsonschema.Draft202012Validator
+) -> None:
     binding = {"target": target, "hook_point": "pre_call", "hooks": ["audit"]}
     document = {"agents": [{"name": "test", "hook_bindings": [binding]}]}
     with pytest.raises(ValidationError, match="target"):
         YamlAgentsDocument.model_validate(document)
-    assert not jsonschema.Draft202012Validator(json.loads(export())).is_valid(document)
+    assert not schema_validator.is_valid(document)
 
 
 @pytest.mark.parametrize(
@@ -638,22 +658,81 @@ def test_invalid_hook_binding(binding: dict) -> None:
         HookBindingSpec.model_validate(binding)
 
 
-def test_null_hook_bindings_are_empty() -> None:
-    document = {"agents": [{"name": "agent", "hook_bindings": None}]}
-    jsonschema.validate(document, json.loads(export()))
-    assert YamlAgentsDocument.model_validate(document).agents[0].hook_bindings == []
+@pytest.mark.parametrize(
+    ("fields", "valid"),
+    [
+        ({"type": "java"}, False),
+        ({"type": "java", "parameter_types": None}, False),
+        ({"type": "java", "parameter_types": []}, True),
+        ({"type": "java", "parameter_types": ["int", "java.lang.String"]}, True),
+        ({"type": "python", "parameter_types": None}, True),
+        ({"type": "python", "parameter_types": []}, False),
+        ({}, True),
+        ({"parameter_types": ["int"]}, False),
+        ({"type": None, "parameter_types": []}, False),
+    ],
+)
+def test_tool_parameter_types_schema(
+    fields: dict, valid: bool, schema_validator: jsonschema.Draft202012Validator
+) -> None:
+    document = {"tools": [{"name": "search", "function": "pkg.Tools:search", **fields}]}
+    assert schema_validator.is_valid(document) == valid
 
 
 def test_tool_spec_accepts_parameter_types() -> None:
     spec = ToolSpec.model_validate(
-        {"name": "t1", "type": "java", "parameter_types": ["a.B", "a.C"]}
+        {
+            "name": "t1",
+            "function": "pkg:fn",
+            "type": "java",
+            "parameter_types": ["a.B", "a.C"],
+        }
     )
     assert spec.parameter_types == ["a.B", "a.C"]
 
 
 def test_tool_spec_parameter_types_defaults_to_none() -> None:
-    spec = ToolSpec.model_validate({"name": "t1"})
+    spec = ToolSpec.model_validate({"name": "t1", "function": "pkg:fn"})
     assert spec.parameter_types is None
+
+
+_PARITY_DIR = _REPO_ROOT / "api/src/test/resources/yaml/python-parity"
+
+
+def test_omitted_empty_and_nullable_fields(
+    schema_validator: jsonschema.Draft202012Validator,
+) -> None:
+    path = _PARITY_DIR / "optional_fields.yaml"
+    agents, _, _ = build_agents(path)
+    agent = agents["123"]
+    assert not agent.hook_bindings
+    assert agent.resources[ResourceType.PROMPT]["p"].template == "true"
+    hook = agent.resources[ResourceType.HOOK]["audit"]
+    assert hook.func.parameter_types == [
+        "org.apache.flink.agents.api.hooks.HookContext"
+    ]
+    tool = agent.resources[ResourceType.TOOL]["t"]
+    assert tool.injected_args == {
+        "tenant_id": InjectedArg.from_sensory_memory("tenant_id"),
+        "account": InjectedArg.from_config("account"),
+        "request": InjectedArg.from_sensory_memory("request"),
+        "history": InjectedArg.from_short_term_memory("history"),
+    }
+    schema_validator.validate(yaml.safe_load(path.read_text()))
+
+
+@pytest.mark.parametrize(
+    "document", yaml.safe_load((_PARITY_DIR / "invalid_declarations.yaml").read_text())
+)
+def test_invalid_yaml_declarations(
+    document: str, tmp_path: Path, schema_validator: jsonschema.Draft202012Validator
+) -> None:
+    path = tmp_path / "agent.yaml"
+    path.write_text(document)
+    with pytest.raises(ValidationError):
+        build_agents(path)
+    with pytest.raises(jsonschema.ValidationError):
+        schema_validator.validate(yaml.safe_load(document))
 
 
 def test_exported_schema_is_valid() -> None:

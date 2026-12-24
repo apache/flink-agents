@@ -54,7 +54,12 @@ class ImageGenerationAgent(Agent):
         )
         if isinstance(image_model, AsyncJobModel):
             job = await ctx.durable_execute_async(image_model.submit, request.prompt)
-            result = await ctx.durable_execute_async(image_model.wait, job, timeout=180)
+            result = await ctx.durable_execute_async(
+                image_model.wait,
+                job,
+                timeout=180,
+                durable_id=f"image-wait:{job.job_id}",
+            )
         else:
             result = await ctx.durable_execute_async(
                 image_model.generate, request.prompt, timeout=180

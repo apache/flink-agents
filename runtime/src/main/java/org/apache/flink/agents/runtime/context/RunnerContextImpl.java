@@ -73,6 +73,7 @@ import org.apache.flink.agents.runtime.subgraph.SubgraphFuture;
 import org.apache.flink.agents.runtime.subgraph.SubgraphInvocation;
 import org.apache.flink.agents.runtime.timer.TimerOperation;
 import org.apache.flink.agents.runtime.utils.DeterministicIdAllocator;
+import org.apache.flink.agents.runtime.utils.EventUtil;
 import org.apache.flink.agents.runtime.utils.IdAllocatorSource;
 import org.apache.flink.agents.runtime.utils.RuntimeIdentity;
 import org.apache.flink.annotation.Internal;
@@ -524,6 +525,12 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
     @Override
     public void sendEvent(Event event) {
         mailboxThreadChecker.run();
+        Preconditions.checkArgument(
+                !EventUtil.isInputEvent(event),
+                "Action '%s' cannot send an InputEvent. The framework creates an InputEvent for "
+                        + "each input record. To trigger another Action in the current run, send a "
+                        + "custom Event instead, for example new Event(\"retry\").",
+                actionName);
         if (subgraphInvocation != null && !(event instanceof SubgraphEvent)) {
             try {
                 EventAttachmentUtils.storeEventAttachments(event, this);

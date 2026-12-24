@@ -279,7 +279,10 @@ _CLAZZ_ALIAS_DEFINITIONS: dict[ResourceType, dict[str, dict[str, str | _Alias]]]
         },
         "java": {
             "elasticsearch": ResourceName.VectorStore.Java.ELASTICSEARCH_VECTOR_STORE,
-            "opensearch": ResourceName.VectorStore.Java.OPENSEARCH_VECTOR_STORE,
+            "opensearch": _Alias(
+                ResourceName.VectorStore.Java.OPENSEARCH_VECTOR_STORE,
+                Experimental(since=V1_0_0),
+            ),
             "s3_vectors": _Alias(
                 ResourceName.VectorStore.Java.S3_VECTORS_VECTOR_STORE,
                 Experimental(since=V1_0_0),
@@ -288,7 +291,10 @@ _CLAZZ_ALIAS_DEFINITIONS: dict[ResourceType, dict[str, dict[str, str | _Alias]]]
                 ResourceName.VectorStore.Java.MILVUS_VECTOR_STORE,
                 Experimental(since=V1_0_0),
             ),
-            "pgvector": ResourceName.VectorStore.Java.PGVECTOR_VECTOR_STORE,
+            "pgvector": _Alias(
+                ResourceName.VectorStore.Java.PGVECTOR_VECTOR_STORE,
+                Experimental(since=V1_0_0),
+            ),
         },
     },
     ResourceType.MCP_SERVER: {

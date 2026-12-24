@@ -40,7 +40,6 @@ import org.apache.flink.agents.api.chat.model.routing.RoutingStrategy;
 import org.apache.flink.agents.api.chat.model.routing.Strategies;
 import org.apache.flink.agents.api.event.ChatRequestEvent;
 import org.apache.flink.agents.api.event.ToolRequestEvent;
-import org.apache.flink.agents.api.event.ToolResponseEvent;
 import org.apache.flink.agents.api.prompt.Prompt;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.tools.Tool;
@@ -384,20 +383,20 @@ class ChatModelActionContextManagementTest {
     /** Answers the tool request the action sent with {@link #RESULT}. */
     private void respondToTheToolRequest(Event toolRequest) throws Exception {
         ChatModelAction.processChatRequestOrToolResponse(
-                new ToolResponseEvent(
-                        ToolRequestEvent.fromEvent(toolRequest).getId(),
-                        Map.of(CALL_ID, ToolResponse.text(RESULT)),
-                        Map.of(CALL_ID, true),
-                        Map.of()),
+                ChatFixtures.toolResponse(
+                        ToolRequestEvent.fromEvent(toolRequest),
+                        Map.of(CALL_ID, ToolResponse.text(RESULT))),
                 ctx);
     }
 
     /** The conversation the action keeps for a request while its tool loop runs. */
     @SuppressWarnings("unchecked")
     private List<ChatMessage> storedConversation(UUID requestId) throws Exception {
-        return ((Map<UUID, List<ChatMessage>>)
-                        ctx.getSensoryMemory().get("_TOOL_CALL_CONTEXT").getValue())
-                .get(requestId);
+        return (List<ChatMessage>)
+                ((Map<UUID, Map<String, Object>>)
+                                ctx.getSensoryMemory().get("_TOOL_CALL_CONTEXT").getValue())
+                        .get(requestId)
+                        .get("messages");
     }
 
     private static String result(ChatMessage toolMessage) {

@@ -61,6 +61,14 @@ public final class AnthropicConnectionConfiguration extends ResourceConfiguratio
                     .description("HTTP headers sent with every Anthropic request.")
                     .build();
 
+    @Experimental(since = ApiVersions.V1_0_0)
+    @SuppressWarnings("unchecked")
+    public static final ResourceOption<Map<String, String>> DEFAULT_QUERY =
+            ResourceOption.builder(
+                            "default_query", (Class<Map<String, String>>) (Class<?>) Map.class)
+                    .description("URL query parameters sent with every Anthropic request.")
+                    .build();
+
     public static final ResourceOption<Duration> TIMEOUT =
             ResourceOption.builder("timeout", Duration.class)
                     .description(
@@ -76,11 +84,24 @@ public final class AnthropicConnectionConfiguration extends ResourceConfiguratio
 
     private AnthropicConnectionConfiguration(Map<String, Object> arguments) {
         super(arguments);
-        Map<?, ?> headers = get(DEFAULT_HEADERS);
-        if (headers != null) {
-            validateDefaultHeaders(headers);
+        validateHeaders(DEFAULT_HEADERS.getKey(), get(DEFAULT_HEADERS));
+        validateQuery(DEFAULT_QUERY.getKey(), get(DEFAULT_QUERY));
+        validateTimeout(get(TIMEOUT));
+    }
+
+    static void validateQuery(String key, Map<?, ?> query) {
+        if (query != null) {
+            query.forEach(
+                    (name, value) -> {
+                        if (!(name instanceof String) || !(value instanceof String)) {
+                            throw new IllegalArgumentException(
+                                    key + ": expected string names and values");
+                        }
+                    });
         }
-        Duration timeout = get(TIMEOUT);
+    }
+
+    static void validateTimeout(Duration timeout) {
         if (timeout != null
                 && (timeout.isNegative()
                         || timeout.compareTo(Duration.ofMillis(Integer.MAX_VALUE)) > 0)) {
@@ -89,22 +110,25 @@ public final class AnthropicConnectionConfiguration extends ResourceConfiguratio
         }
     }
 
-    private static void validateDefaultHeaders(Map<?, ?> headers) {
+    static void validateHeaders(String key, Map<?, ?> headers) {
+        if (headers == null) {
+            return;
+        }
         Set<String> names = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
         for (Map.Entry<?, ?> entry : headers.entrySet()) {
             Object name = entry.getKey();
             if (!(name instanceof String) || !HEADER_NAME.matcher((String) name).matches()) {
-                throw new IllegalArgumentException("default_headers: invalid HTTP header name");
+                throw new IllegalArgumentException(key + ": invalid HTTP header name");
             }
             if (!names.add((String) name)) {
-                throw new IllegalArgumentException("default_headers: duplicate HTTP header name");
+                throw new IllegalArgumentException(key + ": duplicate HTTP header name");
             }
             Object value = entry.getValue();
             if (!(value instanceof String)
                     || ((String) value).contains("\r")
                     || ((String) value).contains("\n")) {
                 throw new IllegalArgumentException(
-                        "default_headers: expected string values without line breaks");
+                        key + ": expected string values without line breaks");
             }
         }
     }

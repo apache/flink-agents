@@ -59,7 +59,6 @@ def query_order(order_id: str) -> str:
 
 def _request(model, tool_calls) -> ToolRequestEvent:
     return ToolRequestEvent(
-        model,
         [
             ToolCallBlock(
                 call_id=c["id"],
@@ -68,6 +67,7 @@ def _request(model, tool_calls) -> ToolRequestEvent:
             )
             for c in tool_calls
         ],
+        model=model,
     )
 
 
@@ -424,13 +424,13 @@ def test_subagent_input_preserves_framework_parameter_names(
         ctx.with_parallel_tool_calls()
     inputs = [{field: "review the diff"}, {field: "review the tests"}]
     request = ToolRequestEvent(
-        "model",
         [
             ToolCallBlock(
                 call_id=f"call-{index}", name="_subagent_reviewer", input=prompt
             )
             for index, prompt in enumerate(inputs)
         ],
+        model="model",
     )
 
     asyncio.run(process_tool_request(request, ctx))

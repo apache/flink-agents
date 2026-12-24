@@ -19,7 +19,6 @@
 package org.apache.flink.agents.api.yaml.spec;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import org.apache.flink.agents.api.chat.messages.ImageBlock;
 import org.apache.flink.agents.api.chat.messages.MessageRole;
 import org.apache.flink.agents.api.chat.messages.TextBlock;
@@ -31,7 +30,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class PromptSpecTest {
 
-    private static final ObjectMapper M = new ObjectMapper(new YAMLFactory());
+    private static final ObjectMapper M = YamlMapper.create();
 
     @Test
     void promptMessageDefaultsToUser() throws Exception {

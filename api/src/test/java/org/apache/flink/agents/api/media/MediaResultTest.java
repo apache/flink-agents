@@ -78,4 +78,17 @@ class MediaResultTest {
         assertThat(first).isEqualTo(second).hasSameHashCodeAs(second);
         assertThat(first.getUsage()).containsEntry("cached_tokens", null);
     }
+
+    @Test
+    void collectionsAreReadOnly() {
+        MediaResult<TextBlock> result =
+                new MediaResult<>(List.of(new TextBlock("ok")), null, null, null, null);
+
+        assertThatThrownBy(() -> result.getContent().clear())
+                .isInstanceOf(UnsupportedOperationException.class);
+        assertThatThrownBy(() -> result.getUsage().put("tokens", 1))
+                .isInstanceOf(UnsupportedOperationException.class);
+        assertThatThrownBy(() -> result.getMetadata().put("seed", 1))
+                .isInstanceOf(UnsupportedOperationException.class);
+    }
 }
