@@ -20,7 +20,7 @@ import json
 import logging
 import os
 from collections.abc import Mapping
-from concurrent.futures import CancelledError, ThreadPoolExecutor
+from concurrent.futures import CancelledError
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from functools import partial
@@ -59,6 +59,7 @@ from flink_agents.runtime.async_future import (
     SingleDurableFuture,
     validate_futures,
 )
+from flink_agents.runtime.async_thread_pool import AsyncThreadPool
 from flink_agents.runtime.close_utils import failure_of, first_or_logged
 from flink_agents.runtime.durable_exception import (
     deserialize_durable_exception,
@@ -132,7 +133,7 @@ class FlinkRunnerContext(RunnerContext, ExecutionReporter):
         self,
         j_runner_context: Any,
         agent_plan_json: str,
-        executor: ThreadPoolExecutor,
+        executor: AsyncThreadPool,
         j_resource_adapter: Any,
     ) -> None:
         """Initialize a flink runner context with the given java runner context.
@@ -1244,7 +1245,7 @@ class FlinkRunnerContext(RunnerContext, ExecutionReporter):
 def create_flink_runner_context(
     j_runner_context: Any,
     agent_plan_json: str,
-    executor: ThreadPoolExecutor,
+    executor: AsyncThreadPool,
     j_resource_adapter: Any,
     job_identifier: str,
 ) -> FlinkRunnerContext:
@@ -1394,7 +1395,7 @@ _ASYNC_POOL_ID = itertools.count(1)
 """Process-unique pool ids keeping multiple async executors distinguishable."""
 
 
-def create_async_thread_pool(max_workers: int | None) -> ThreadPoolExecutor:
+def create_async_thread_pool(max_workers: int | None) -> AsyncThreadPool:
     """Used to create a thread pool to execute asynchronous
     code block in action.
 
@@ -1405,12 +1406,12 @@ def create_async_thread_pool(max_workers: int | None) -> ThreadPoolExecutor:
     logging.info(
         f"Initialize fixed thread pool for async task with {max_workers} threads"
     )
-    return ThreadPoolExecutor(
+    return AsyncThreadPool(
         max_workers=max_workers or os.cpu_count() * 2,
         thread_name_prefix=f"flink-agents-python-async-{next(_ASYNC_POOL_ID)}",
     )
 
 
-def close_async_thread_pool(executor: ThreadPoolExecutor) -> None:
+def close_async_thread_pool(executor: AsyncThreadPool) -> None:
     """Used to close the thread pool."""
     executor.shutdown(cancel_futures=True)

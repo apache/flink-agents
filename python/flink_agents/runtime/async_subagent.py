@@ -17,7 +17,7 @@
 ################################################################################
 """Runtime scheduling and durable recovery for remote asynchronous runs."""
 
-import time
+import threading
 from typing import Any
 
 from flink_agents.api.runner_context import RunnerContext
@@ -48,6 +48,7 @@ class AsyncSubagentExecutor(SubagentExecutor):
             self._await_until_terminal,
             session_id,
             call_id,
+            ctx.executor.closing,
             durable_id=f"{session_id}#{call_id}#await",
         )
         return SubagentFutureImpl(
@@ -60,11 +61,18 @@ class AsyncSubagentExecutor(SubagentExecutor):
             remote_cancel=lambda: self.setup.call_cancel_request(session_id, call_id),
         )
 
-    def _await_until_terminal(self, session_id: str, call_id: str) -> SubagentResult:
+    def _await_until_terminal(
+        self, session_id: str, call_id: str, closing: threading.Event
+    ) -> SubagentResult:
         while True:
             probe = self.setup.call_query_status(session_id, call_id)
             if probe.state == RunStatus.State.COMPLETED:
                 return self.setup.call_fetch_result(session_id, call_id)
             if probe.state == RunStatus.State.FAILED:
                 return SubagentResult.error(probe.error or "run failed")
-            time.sleep(self.setup.status_poll_interval.total_seconds())
+            # The run may outlive the job. Closing interrupts the wait, like the
+            # Java worker interrupt, so the attempt records no outcome and recovery
+            # resumes waiting for the same remote run.
+            if closing.wait(self.setup.status_poll_interval.total_seconds()):
+                msg = f"Stopped waiting for sub-agent run {session_id}#{call_id}."
+                raise InterruptedError(msg)

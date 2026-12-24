@@ -19,6 +19,7 @@
 
 from concurrent.futures import CancelledError
 from datetime import timedelta
+from threading import Event, Thread
 from typing import Any
 
 import pytest
@@ -29,6 +30,7 @@ from flink_agents.api.subagent import (
     RunStatus,
     SubagentResult,
 )
+from flink_agents.runtime.flink_runner_context import close_async_thread_pool
 from flink_agents.runtime.subagent_executor import SubagentExecutor
 from flink_agents.runtime.tests.future_test_utils import (  # noqa: F401
     RuntimeContext,
@@ -332,7 +334,7 @@ def test_replay_after_the_run_completed_takes_fewer_probes() -> None:
     original = _MockAsyncSetup(queries_until_complete=2)
     original.seed_run("sid-1", "call-1", "done:ping", None, 2)
     before = SubagentExecutor.create(original, "reviewer")._await_until_terminal(
-        "sid-1", "call-1"
+        "sid-1", "call-1", Event()
     )
     assert original.status_query_count() == 3
 
@@ -341,7 +343,7 @@ def test_replay_after_the_run_completed_takes_fewer_probes() -> None:
     replay = _MockAsyncSetup(queries_until_complete=2)
     replay.seed_run("sid-1", "call-1", "done:ping", None, 0)
     after = SubagentExecutor.create(replay, "reviewer")._await_until_terminal(
-        "sid-1", "call-1"
+        "sid-1", "call-1", Event()
     )
 
     assert after.success is True
@@ -487,3 +489,60 @@ def test_status_poll_interval_duration_roundtrip(value: Any) -> None:
 def test_invalid_status_poll_interval(value: Any) -> None:
     with pytest.raises(ValueError, match="status_poll_interval"):
         _PlainAsyncSetup(status_poll_interval=value)
+
+
+# ------------------------------------------------------------------------------------------
+# Shutdown: closing the async pool ends the wait; recovery resumes it
+# ------------------------------------------------------------------------------------------
+
+
+class _SlowPollingSetup(_MockAsyncSetup):
+    """A run that stays RUNNING for one long poll interval."""
+
+    _probed: Event = PrivateAttr(default_factory=Event)
+
+    def __init__(self) -> None:
+        super().__init__(queries_until_complete=1)
+        self.status_poll_interval = timedelta(seconds=30)
+
+    def call_query_status(self, session_id: str, call_id: str) -> RunStatus:
+        status = super().call_query_status(session_id, call_id)
+        self._probed.set()
+        return status
+
+
+def test_closing_the_pool_interrupts_the_await_and_recovery_resumes_it() -> None:
+    setup = _SlowPollingSetup()
+    ctx = _RecordingContext()
+    journal = ctx._j_runner_context
+
+    executor = SubagentExecutor.create(setup, "reviewer")
+    future = _run(executor.submit(ctx, "ping", "sid-1", "call-1"))
+    waiter = future.__await__()
+    next(waiter)
+    assert setup._probed.wait(timeout=5)
+
+    # The operator closes while the remote run is still RUNNING.
+    closer = Thread(target=close_async_thread_pool, args=(ctx.executor,))
+    closer.start()
+    closer.join(timeout=5)
+    assert not closer.is_alive()
+
+    with pytest.raises(InterruptedError):
+        next(waiter)
+    # Stopping is neither an outcome of the run nor a remote cancellation.
+    assert [(call.function_id, call.status) for call in journal.call_results] == [
+        ("sid-1#call-1", "SUCCEEDED"),
+        ("sid-1#call-1#await", "PENDING"),
+    ]
+    assert setup.cancel_count() == 0
+    assert setup.fetch_count() == 0
+
+    # Recovery replays the recorded submission and waits for the same run.
+    journal.current_call_index = 0
+    recovered = _RecordingContext(journal)
+    executor = SubagentExecutor.create(setup, "reviewer")
+    result = _run(_run(executor.submit(recovered, "ping", "sid-1", "call-1")))
+
+    assert result.result == "done:ping"
+    assert setup.post_count() == 1
