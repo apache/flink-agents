@@ -17,7 +17,9 @@
  */
 package org.apache.flink.agents.plan.resource.python;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import org.apache.flink.agents.api.metrics.FlinkAgentsMetricGroup;
+import org.apache.flink.agents.api.tools.MCPServerNameProvider;
 import org.apache.flink.agents.api.tools.Tool;
 import org.apache.flink.agents.api.tools.ToolExecutionMetadataProvider;
 import org.apache.flink.agents.api.tools.ToolMetadata;
@@ -34,7 +36,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 public class PythonMCPTool extends Tool
-        implements PythonResourceWrapper, ToolExecutionMetadataProvider {
+        implements PythonResourceWrapper, ToolExecutionMetadataProvider, MCPServerNameProvider {
     private static final String GET_JAVA_TOOL_META =
             "python_java_utils.get_java_tool_metadata_from_tool";
     private static final String INVOKE_PYTHON_TOOL =
@@ -111,6 +113,13 @@ public class PythonMCPTool extends Tool
     @Override
     public ToolType getToolType() {
         return ToolType.MCP;
+    }
+
+    @Override
+    @JsonIgnore
+    @Nullable
+    public String getMcpServerName() {
+        return mcpServerName;
     }
 
     @Override

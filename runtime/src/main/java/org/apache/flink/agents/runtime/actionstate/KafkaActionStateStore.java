@@ -41,6 +41,8 @@ import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.clients.producer.RecordMetadata;
 import org.apache.kafka.common.PartitionInfo;
 import org.apache.kafka.common.TopicPartition;
+import org.apache.kafka.common.errors.TopicExistsException;
+import org.apache.kafka.common.errors.UnknownTopicOrPartitionException;
 import org.apache.kafka.common.serialization.StringDeserializer;
 import org.apache.kafka.common.serialization.StringSerializer;
 import org.slf4j.Logger;
@@ -56,6 +58,7 @@ import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.function.IntPredicate;
@@ -85,6 +88,8 @@ public class KafkaActionStateStore implements ActionStateStore {
 
     private static final Duration CONSUMER_POLL_TIMEOUT = Duration.ofMillis(1000);
     private static final Duration REBUILD_PROGRESS_TIMEOUT = Duration.ofSeconds(30);
+    private static final Duration TOPIC_PROPAGATION_TIMEOUT = Duration.ofSeconds(10);
+    private static final Duration TOPIC_PROPAGATION_RETRY_INTERVAL = Duration.ofMillis(200);
     private static final Logger LOG = LoggerFactory.getLogger(KafkaActionStateStore.class);
     // A cold AdminClient's first metadata round-trip routinely exceeds 100ms even against a
     // local broker; 100ms made store initialization fail nondeterministically at startup.
@@ -185,7 +190,8 @@ public class KafkaActionStateStore implements ActionStateStore {
         maybeCreateTopic();
         this.topicMetadataLoader = this::loadTopicMetadata;
         try {
-            this.topicMetadata = topicMetadataLoader.load();
+            this.topicMetadata =
+                    loadInitialTopicMetadata(topicMetadataLoader, TOPIC_PROPAGATION_TIMEOUT);
         } catch (Exception e) {
             throw new RuntimeException("Failed to load Kafka topic metadata for " + topic, e);
         }
@@ -641,6 +647,24 @@ public class KafkaActionStateStore implements ActionStateStore {
         }
     }
 
+    @VisibleForTesting
+    static KafkaTopicMetadata loadInitialTopicMetadata(TopicMetadataLoader loader, Duration timeout)
+            throws Exception {
+        long deadline = System.nanoTime() + timeout.toNanos();
+        while (true) {
+            try {
+                return loader.load();
+            } catch (ExecutionException e) {
+                // The topic was just listed or created, but a broker may not know about it yet.
+                if (!(e.getCause() instanceof UnknownTopicOrPartitionException)
+                        || System.nanoTime() >= deadline) {
+                    throw e;
+                }
+            }
+            Thread.sleep(TOPIC_PROPAGATION_RETRY_INTERVAL.toMillis());
+        }
+    }
+
     private KafkaTopicMetadata loadTopicMetadata() throws Exception {
         try (AdminClient adminClient = AdminClient.create(createCommonKafkaConfig())) {
             DescribeTopicsResult result = adminClient.describeTopics(List.of(topic));
@@ -696,14 +720,28 @@ public class KafkaActionStateStore implements ActionStateStore {
                                 "cleanup.policy", "compact,delete",
                                 "retention.ms", "-1",
                                 "retention.bytes", "-1"));
-                adminClient.createTopics(List.of(newTopic)).all().get();
-                LOG.info("Created Kafka topic: {}", topic);
+                createTopic(adminClient, newTopic);
             } else {
                 LOG.info("Kafka topic {} already exists", topic);
             }
         } catch (Exception e) {
             LOG.error("Failed to create or verify Kafka topic: {}", topic, e);
             throw new RuntimeException("Failed to create or verify Kafka topic", e);
+        }
+    }
+
+    @VisibleForTesting
+    static void createTopic(AdminClient adminClient, NewTopic newTopic) throws Exception {
+        try {
+            adminClient.createTopics(List.of(newTopic)).all().get();
+            LOG.info("Created Kafka topic: {}", newTopic.name());
+        } catch (ExecutionException e) {
+            // Every parallel subtask opens its own store, so another one may create the topic
+            // first.
+            if (!(e.getCause() instanceof TopicExistsException)) {
+                throw e;
+            }
+            LOG.info("Kafka topic {} was created concurrently", newTopic.name());
         }
     }
 
@@ -777,7 +815,7 @@ public class KafkaActionStateStore implements ActionStateStore {
     }
 
     @FunctionalInterface
-    private interface TopicMetadataLoader {
+    interface TopicMetadataLoader {
         KafkaTopicMetadata load() throws Exception;
     }
 

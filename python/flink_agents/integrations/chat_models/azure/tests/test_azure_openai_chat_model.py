@@ -74,6 +74,7 @@ def test_azure_openai_chat_model() -> None:
         connection="azure_openai",
         resource_context=mock_ctx,
     )
+    chat_model.open()
     response = chat_model.chat([ChatMessage.of(MessageRole.USER, "Hello!")])
     assert response is not None
     assert str(response).strip() != ""
@@ -121,6 +122,7 @@ def test_azure_openai_chat_with_tools() -> None:
         tools=["add"],
         resource_context=mock_ctx,
     )
+    chat_model.open()
     response = chat_model.chat(
         [
             ChatMessage.of(
@@ -232,49 +234,68 @@ def test_required_options_are_non_blank_strings(key: str) -> None:
         ("max_retries", 1.0),
         ("max_retries", 2_147_483_648),
         ("max_retry", 1),
-        ("default_headers", {}),
+        ("default_headers", {"X-Test": 1}),
+        ("default_headers", {"X-Test": "one", "x-test": "two"}),
+        ("default_headers", {"Api-Key": "different"}),
+        ("default_headers", {"X-Test": "secret\t"}),
+        ("default_query", {"Api-Version": "old"}),
+        ("default_query", {1: "invalid"}),
     ],
 )
 def test_invalid_connection_option(argument: str, value: Any) -> None:
     with pytest.raises(ValidationError, match=argument) as error:
         AzureOpenAIChatModelConnection(**CONNECTION_OPTIONS, **{argument: value})
     assert "test-key" not in error.value.json()
+    assert "secret" not in error.value.json()
 
 
-def test_model_kwargs_nests_additional_kwargs() -> None:
-    """`additional_kwargs` is nested under its own key, not flattened.
-
-    Flattening would allow a colliding key (e.g. `temperature`) in
-    `additional_kwargs` to silently overwrite the field-validated value.
-    """
+def test_only_effective_parameters_are_validated() -> None:
+    """Setup extras can supply the deployment and replace invalid settings."""
+    extras = {
+        "model": "deployment",
+        "temperature": "0",
+        "max_completion_tokens": "1",
+        "user": "alice",
+    }
     setup = AzureOpenAIChatModelSetup(
         connection="conn",
-        model="my-deployment",
-        additional_kwargs={"seed": 42, "user": "user-123"},
+        temperature=5,
+        max_completion_tokens=-1,
+        additional_kwargs=extras,
     )
-    kwargs = setup.model_kwargs
-    assert kwargs["model"] == "my-deployment"
-    assert kwargs["additional_kwargs"] == {"seed": 42, "user": "user-123"}
-    assert "seed" not in kwargs
-    assert "user" not in kwargs
+    assert setup.model_kwargs == {
+        "model": "deployment",
+        "temperature": 0.0,
+        "max_completion_tokens": 1,
+        "user": "alice",
+    }
+    assert extras["temperature"] == "0"
 
 
-def test_chat_rejects_reserved_key_in_additional_kwargs() -> None:
-    """`additional_kwargs` containing a reserved typed key must raise.
+def test_setup_requires_deployment() -> None:
+    with pytest.raises(ValueError, match="model"):
+        AzureOpenAIChatModelSetup(connection="conn")
 
-    Without this check, `**kwargs, **additional_kwargs` would raise an opaque
-    TypeError, and (worse) leaves the door open for callers to bypass the
-    field-level validation on `temperature`, `max_completion_tokens`, etc.
-    """
-    connection = AzureOpenAIChatModelConnection(
-        api_key="fake-key",
-        azure_endpoint="https://example.openai.azure.com",
-        api_version="2024-02-01",
-    )
-    with pytest.raises(ValueError, match="additional_kwargs"):
-        connection.chat(
-            messages=[ChatMessage.of(MessageRole.USER, "hi")],
-            model="my-deployment",
-            temperature=0.3,
-            additional_kwargs={"temperature": 5.0},
+
+@pytest.mark.parametrize(
+    "key", ["messages", "tools", "output_schema", "additional_kwargs"]
+)
+def test_setup_rejects_request_fields_in_extras(key: str) -> None:
+    with pytest.raises(ValueError, match=key):
+        AzureOpenAIChatModelSetup(
+            connection="conn", model="deployment", additional_kwargs={key: []}
         )
+
+
+@pytest.mark.parametrize("extras", [None, {}, {"temperature": 0.5}])
+def test_additional_kwargs_are_only_for_setup(extras: Any) -> None:
+    connection = AzureOpenAIChatModelConnection(**CONNECTION_OPTIONS)
+    connection._client = MagicMock()
+    setup = AzureOpenAIChatModelSetup(connection="conn", model="deployment")
+    setup._resolved_connection = connection
+    messages = [ChatMessage.user("hi")]
+    with pytest.raises(ValueError, match="additional_kwargs"):
+        setup.chat(messages, tools=[], additional_kwargs=extras)
+    with pytest.raises(ValueError, match="additional_kwargs"):
+        connection.chat(messages, model="deployment", additional_kwargs=extras)
+    connection.client.chat.completions.create.assert_not_called()

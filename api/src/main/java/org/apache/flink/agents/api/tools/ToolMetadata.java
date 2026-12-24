@@ -21,6 +21,8 @@ package org.apache.flink.agents.api.tools;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Stable;
 
 import java.util.Objects;
 
@@ -29,6 +31,7 @@ import java.util.Objects;
  * interact with. Implementation logic for creating metadata from methods is handled in the plan
  * module.
  */
+@Stable(since = ApiVersions.V1_0_0)
 @JsonIgnoreProperties(ignoreUnknown = true)
 public class ToolMetadata {
     private static final String FIELD_NAME = "name";

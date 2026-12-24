@@ -20,6 +20,7 @@
 import base64
 import datetime
 import math
+from collections.abc import Mapping
 from typing import Any, ClassVar, Dict, List
 
 from pydantic import BaseModel, Field, PrivateAttr
@@ -32,6 +33,7 @@ from flink_agents.api.resource_configuration import ResourceConfiguration
 from flink_agents.api.resource_context import ResourceContext
 from flink_agents.api.resource_option import ResourceOption
 from flink_agents.api.stability import experimental
+from flink_agents.api.tools._argument_binding import _BoundToolArguments
 from flink_agents.api.tools.tool import Tool, ToolMetadata, ToolType
 from flink_agents.api.vector_stores.vector_store import (
     BaseVectorStore,
@@ -124,13 +126,17 @@ class VectorStoreSearchTool(Tool):
         self._resolved_store = store
 
     @override
+    def _bind_arguments(
+        self, args: tuple, kwargs: Mapping[str, Any]
+    ) -> _BoundToolArguments:
+        return _BoundToolArguments.single("query", args, kwargs)
+
+    @override
     def call(self, *args: Any, **kwargs: Any) -> List[Dict[str, Any]] | str:
         """Search the vector store and return the matching documents."""
-        parsed = (
-            VectorStoreSearchArgs(query=args[0], **kwargs)
-            if args
-            else VectorStoreSearchArgs(**kwargs)
-        )
+        if args:
+            kwargs = self._bind_arguments(args, kwargs).arguments
+        parsed = VectorStoreSearchArgs(**kwargs)
         if self._resolved_store is None:
             msg = (
                 f"Vector store '{self.vector_store}' has not been resolved. "

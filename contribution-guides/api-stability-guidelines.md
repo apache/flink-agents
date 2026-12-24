@@ -206,6 +206,10 @@ applies only to the declaration being retired. Keep its original classification
 and pass `deprecated=Deprecated(since=V1_2_0)` and, when available,
 `replacement="new_name"` to `_lifecycle_metadata` or `_Alias`.
 
+Declare YAML lifecycles for shared models and enums in
+`_DEFINITION_LIFECYCLES` in `specs.py`. These declarations are independent
+of Python API markers.
+
 In [aliases.py](../python/flink_agents/api/yaml/aliases.py), use `_Alias` for
 new and migrated entries. Classify each resource mapping by resource type,
 language and name, and each event alias by name. Classify aliases independently
@@ -213,9 +217,9 @@ of their targets and resource parameters.
 
 ```python
 # Inside a language bucket in _CLAZZ_ALIAS_DEFINITIONS
-{"ollama": _Alias(ResourceName.ChatModel.OLLAMA_SETUP, Experimental(since=V1_0_0))}
+{"ollama": _Alias(ResourceName.ChatModel.OLLAMA_SETUP, Stable(since=V1_0_0))}
 # In _EVENT_ALIAS_DEFINITIONS
-{"input": _Alias(EventType.InputEvent, Experimental(since=V1_0_0))}
+{"input": _Alias(EventType.InputEvent, Stable(since=V1_0_0))}
 ```
 
 Keep both alias tables in sync with Java. The schema exports classified

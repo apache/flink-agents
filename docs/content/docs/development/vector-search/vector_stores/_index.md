@@ -47,9 +47,8 @@ In Flink Agents, vector stores are essential for:
 
 ## How to use
 
-For semantic search, register a `VECTOR_STORE` Resource and the embedding model it
-uses, then query the store with structured queries. The store's `embedding_model`
-setting refers to the embedding model setup's registered Resource name. See
+For text queries, set `embedding_model` to the nonblank name of a registered embedding model setup.
+Java callers with precomputed vectors can omit `embedding_model` and use `queryEmbedding()`. See
 [Registering Resources]({{< ref "docs/development/create-agent/resources#registering-resources" >}})
 for registration methods and scopes.
 
@@ -679,6 +678,10 @@ class MyVectorStore(BaseVectorStore):
 
 {{< tab "Java" >}}
 
+The example below uses the descriptor constructor to validate `embedding_model`.
+To validate provider options too, extend `BaseVectorStoreConfiguration` and pass
+the parsed configuration to `super(config, resourceContext)` as Milvus does.
+
 ```java
 public class MyVectorStore extends BaseVectorStore {
 
@@ -690,11 +693,7 @@ public class MyVectorStore extends BaseVectorStore {
 
     @Override
     public Map<String, Object> getStoreKwargs() {
-        // Return vector store-specific configuration
-        // These parameters are merged with query-specific parameters
-        Map<String, Object> kwargs = new HashMap<>();
-        kwargs.put("index", "my_index");
-        return kwargs;
+        return Map.of();
     }
 
     /**

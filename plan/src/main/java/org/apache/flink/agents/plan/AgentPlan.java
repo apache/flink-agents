@@ -45,6 +45,9 @@ import org.apache.flink.agents.api.chat.model.routing.RoutingStrategy;
 import org.apache.flink.agents.api.chat.model.routing.RoutingStrategyType;
 import org.apache.flink.agents.api.chat.model.routing.Strategies;
 import org.apache.flink.agents.api.function.JavaFunctionUtils;
+import org.apache.flink.agents.api.hooks.HookBinding;
+import org.apache.flink.agents.api.hooks.HookTarget;
+import org.apache.flink.agents.api.hooks.ToolHookPoint;
 import org.apache.flink.agents.api.resource.PythonResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceName;
@@ -60,6 +63,7 @@ import org.apache.flink.agents.plan.actions.ChatModelAction;
 import org.apache.flink.agents.plan.actions.ContextRetrievalAction;
 import org.apache.flink.agents.plan.actions.DecisionModelAction;
 import org.apache.flink.agents.plan.actions.ToolCallAction;
+import org.apache.flink.agents.plan.hooks.Hook;
 import org.apache.flink.agents.plan.resourceprovider.JavaResourceProvider;
 import org.apache.flink.agents.plan.resourceprovider.JavaSerializableResourceProvider;
 import org.apache.flink.agents.plan.resourceprovider.PythonResourceProvider;
@@ -70,6 +74,7 @@ import org.apache.flink.agents.plan.subagent.InternalSubagentCompilationHelper;
 import org.apache.flink.agents.plan.subagent.InternalSubagentPlans;
 import org.apache.flink.agents.plan.subagent.SubagentConstants;
 import org.apache.flink.agents.plan.tools.FunctionTool;
+import org.apache.flink.agents.plan.tools.bash.BashTool;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -115,6 +120,9 @@ public class AgentPlan implements Serializable {
     /** Mapping from action name to action itself. */
     private Map<String, Action> actions;
 
+    /** Ordered hook bindings declared in this scope. */
+    private List<HookBinding> hookBindings = new ArrayList<>();
+
     /** Two-level mapping of resource type to resource name to resource provider. */
     private Map<ResourceType, Map<String, ResourceProvider>> resourceProviders;
 
@@ -157,6 +165,16 @@ public class AgentPlan implements Serializable {
         validateRoutingStrategies();
     }
 
+    public AgentPlan(
+            Map<String, Action> actions,
+            Map<ResourceType, Map<String, ResourceProvider>> providers,
+            AgentConfiguration config,
+            String agentName,
+            List<HookBinding> bindings) {
+        this(actions, providers, config, agentName);
+        this.hookBindings = List.copyOf(bindings);
+    }
+
     /**
      * Constructor that creates an AgentPlan from an Agent instance by scanning for all types of
      * annotations.
@@ -183,15 +201,26 @@ public class AgentPlan implements Serializable {
         try {
             extractActionsFromAgent(agent);
             extractResourceProvidersFromAgent(agent);
+            hookBindings.addAll(agent.getHookBindings());
             addBuiltInTools();
+            this.actions = Collections.unmodifiableMap(new LinkedHashMap<>(actions));
+            this.agentName = agentName != null ? agentName : defaultAgentName(agent);
+            validateRoutingStrategies();
+            if (owner) {
+                validateHookBindings(this);
+                for (AgentPlan child : InternalSubagentCompilationHelper.compiledPlans()) {
+                    child.validateHookBindings(this);
+                }
+            }
         } finally {
             if (owner) {
                 InternalSubagentCompilationHelper.end();
             }
         }
-        this.actions = Collections.unmodifiableMap(new LinkedHashMap<>(actions));
-        this.agentName = agentName != null ? agentName : defaultAgentName(agent);
-        validateRoutingStrategies();
+    }
+
+    public List<HookBinding> getHookBindings() {
+        return Collections.unmodifiableList(hookBindings);
     }
 
     public Map<String, Action> getActions() {
@@ -224,14 +253,15 @@ public class AgentPlan implements Serializable {
 
     private void writeObject(ObjectOutputStream out) throws IOException {
         String serializedStr = MAPPER.writeValueAsString(this);
-        out.writeUTF(serializedStr);
+        out.writeObject(serializedStr);
     }
 
     private void readObject(ObjectInputStream in) throws IOException, ClassNotFoundException {
-        String serializedStr = in.readUTF();
+        String serializedStr = (String) in.readObject();
         AgentPlan agentPlan = MAPPER.readValue(serializedStr, AgentPlan.class);
         this.actions = Collections.unmodifiableMap(new LinkedHashMap<>(agentPlan.getActions()));
         this.resourceProviders = agentPlan.getResourceProviders();
+        this.hookBindings = agentPlan.getHookBindings();
         this.agentName = agentPlan.getAgentName();
         this.config = agentPlan.getConfig();
     }
@@ -529,6 +559,7 @@ public class AgentPlan implements Serializable {
 
                 try {
                     registerTool(resourceName, field.get(agent));
+                    bindToolHooks(resourceName, field.getAnnotation(Tool.class));
                 } catch (IllegalAccessException e) {
                     throw new Exception(errMsg, e);
                 }
@@ -540,6 +571,12 @@ public class AgentPlan implements Serializable {
             if (method.isAnnotationPresent(Tool.class)
                     && Modifier.isStatic(method.getModifiers())) {
                 extractTool(method);
+                bindToolHooks(method.getName(), method.getAnnotation(Tool.class));
+            } else if (method.isAnnotationPresent(
+                    org.apache.flink.agents.api.annotation.Hook.class)) {
+                addResourceProvider(
+                        JavaSerializableResourceProvider.createResourceProvider(
+                                method.getName(), ResourceType.HOOK, Hook.fromMethod(method)));
             } else if (method.isAnnotationPresent(Prompt.class)) {
                 String promptName = method.getName();
                 SerializableResource prompt = (SerializableResource) method.invoke(null);
@@ -632,11 +669,16 @@ public class AgentPlan implements Serializable {
             ResourceType type = entry.getKey();
             if (type == PROMPT) {
                 for (Map.Entry<String, Object> kv : entry.getValue().entrySet()) {
-                    JavaSerializableResourceProvider provider =
+                    addResourceProvider(
                             JavaSerializableResourceProvider.createResourceProvider(
-                                    kv.getKey(), PROMPT, (SerializableResource) kv.getValue());
-
-                    addResourceProvider(provider);
+                                    kv.getKey(), PROMPT, (SerializableResource) kv.getValue()));
+                }
+            } else if (type == ResourceType.HOOK) {
+                for (Map.Entry<String, Object> kv : entry.getValue().entrySet()) {
+                    var hook = (org.apache.flink.agents.api.hooks.Hook) kv.getValue();
+                    addResourceProvider(
+                            JavaSerializableResourceProvider.createResourceProvider(
+                                    kv.getKey(), type, new Hook(toPlanFunction(hook.getFunc()))));
                 }
             } else if (type == TOOL) {
                 for (Map.Entry<String, Object> kv : entry.getValue().entrySet()) {
@@ -698,15 +740,15 @@ public class AgentPlan implements Serializable {
                         .anyMatch(
                                 descriptor -> {
                                     List<String> tools = descriptor.getArgument("tools");
-                                    return tools != null && tools.contains(Skills.BASH_TOOL);
+                                    return tools != null && tools.contains(BashTool.TOOL_NAME);
                                 });
         if (!needsBash) {
             return;
         }
-        if (!resourceProviders.getOrDefault(TOOL, Map.of()).containsKey(Skills.BASH_TOOL)) {
+        if (!resourceProviders.getOrDefault(TOOL, Map.of()).containsKey(BashTool.TOOL_NAME)) {
             addResourceProvider(
                     new JavaResourceProvider(
-                            Skills.BASH_TOOL,
+                            BashTool.TOOL_NAME,
                             TOOL,
                             new ResourceDescriptor(ResourceName.Tool.BASH, Map.of())));
         }
@@ -761,6 +803,12 @@ public class AgentPlan implements Serializable {
 
     /** Adds a resource provider to the resourceProviders map. */
     private void addResourceProvider(ResourceProvider provider) {
+        if (provider.getType() == ResourceType.HOOK
+                && resourceProviders
+                        .getOrDefault(ResourceType.HOOK, Map.of())
+                        .containsKey(provider.getName())) {
+            throw new IllegalArgumentException("Duplicate hook name: " + provider.getName());
+        }
         checkNoRouterModelNameClash(provider);
         checkToolNameNotReserved(provider);
         resourceProviders
@@ -809,6 +857,38 @@ public class AgentPlan implements Serializable {
                             provider.getName(),
                             ResourceType.CHAT_MODEL,
                             ResourceType.MODEL_ROUTER));
+        }
+    }
+
+    private void bindToolHooks(String name, Tool declaration) {
+        if (declaration.preHooks().length > 0) {
+            hookBindings.add(
+                    new HookBinding(
+                            HookTarget.tools(List.of(name)),
+                            ToolHookPoint.PRE_CALL,
+                            List.of(declaration.preHooks())));
+        }
+        if (declaration.postHooks().length > 0) {
+            hookBindings.add(
+                    new HookBinding(
+                            HookTarget.tools(List.of(name)),
+                            ToolHookPoint.POST_CALL,
+                            List.of(declaration.postHooks())));
+        }
+    }
+
+    /** Validate against the root resources also visible to each internal sub-agent. */
+    private void validateHookBindings(AgentPlan root) {
+        for (HookBinding binding : hookBindings) {
+            for (String hook : binding.getHooks()) {
+                if (!resourceProviders.getOrDefault(ResourceType.HOOK, Map.of()).containsKey(hook)
+                        && !root.resourceProviders
+                                .getOrDefault(ResourceType.HOOK, Map.of())
+                                .containsKey(hook)) {
+                    throw new IllegalArgumentException(
+                            "Unknown hook '" + hook + "' on agent " + agentName);
+                }
+            }
         }
     }
 

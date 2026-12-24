@@ -64,6 +64,8 @@ import static org.apache.flink.agents.integrations.chatmodels.openai.OpenAICompl
  *   <li><b>timeout</b> (optional): API request timeout (default: 60 seconds); zero disables
  *       timeouts. See {@link ResourceDescriptor#getDurationArgument(String, Duration)} for inputs.
  *   <li><b>max_retries</b> (optional): Maximum number of retry attempts (default: 3)
+ *   <li><b>default_query</b> (optional): URL query parameters for every request. {@code
+ *       extra_query} overrides matching keys.
  *   <li><b>default_headers</b> (optional): Map of default headers to include in all requests
  * </ul>
  *
@@ -249,7 +251,10 @@ public class OpenAICompletionsConnection extends BaseChatModelConnection {
             Object outputSchema) {
         ChatCompletionCreateParams params =
                 buildRequest(messages, tools, modelParams, outputSchema);
-        ChatCompletion completion = client.chat().completions().create(params);
+        ChatCompletion completion =
+                client.chat()
+                        .completions()
+                        .create(params, OpenAIChatCompletionsUtils.requestOptions(modelParams));
         ChatCompletion.Choice choice = completion.choicesOrThrow().get(0);
         ChatMessage response =
                 OpenAIChatCompletionsUtils.convertFromOpenAIMessage(choice.messageOrThrow());
@@ -289,6 +294,8 @@ public class OpenAICompletionsConnection extends BaseChatModelConnection {
                 ChatCompletionCreateParams.builder()
                         .model(ChatModel.of(modelName))
                         .messages(OpenAIChatCompletionsUtils.convertToOpenAIMessages(messages));
+        OpenAIChatCompletionsUtils.applyHttpParameters(
+                modelParams, builder::putAdditionalHeader, builder::putAdditionalQueryParam);
 
         if (tools != null && !tools.isEmpty()) {
             modelParams.remove("tools");

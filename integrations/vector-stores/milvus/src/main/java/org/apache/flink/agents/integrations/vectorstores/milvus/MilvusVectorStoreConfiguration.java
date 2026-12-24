@@ -29,10 +29,10 @@ import org.apache.flink.agents.api.annotation.Experimental;
 import org.apache.flink.agents.api.configuration.AllowedValues;
 import org.apache.flink.agents.api.configuration.NonBlank;
 import org.apache.flink.agents.api.configuration.NumericRange;
-import org.apache.flink.agents.api.configuration.ResourceConfiguration;
 import org.apache.flink.agents.api.configuration.ResourceOption;
 import org.apache.flink.agents.api.resource.ResourceName;
 import org.apache.flink.agents.api.utils.StringValidationUtils;
+import org.apache.flink.agents.api.vectorstores.BaseVectorStoreConfiguration;
 
 import javax.annotation.Nullable;
 
@@ -50,15 +50,9 @@ import java.util.regex.Pattern;
 
 /** Initialization parameters for {@link MilvusVectorStore}. */
 @Experimental(since = ApiVersions.V1_0_0)
-public final class MilvusVectorStoreConfiguration extends ResourceConfiguration {
+public final class MilvusVectorStoreConfiguration extends BaseVectorStoreConfiguration {
     public static final String RESOURCE_NAME = ResourceName.VectorStore.MILVUS_VECTOR_STORE;
 
-    public static final ResourceOption<String> EMBEDDING_MODEL =
-            ResourceOption.builder("embedding_model", String.class)
-                    .constraint(new NonBlank())
-                    .description(
-                            "Embedding model resource for text queries and documents without vectors.")
-                    .build();
     public static final ResourceOption<String> URI =
             ResourceOption.builder("uri", String.class)
                     .defaultValue("http://localhost:19530")

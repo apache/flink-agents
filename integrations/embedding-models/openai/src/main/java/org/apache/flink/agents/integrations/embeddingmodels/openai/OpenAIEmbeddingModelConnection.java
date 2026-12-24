@@ -22,12 +22,14 @@ import com.openai.client.okhttp.OpenAIOkHttpClient;
 import com.openai.core.JsonField;
 import com.openai.core.JsonString;
 import com.openai.core.JsonValue;
+import com.openai.core.RequestOptions;
 import com.openai.core.Timeout;
 import com.openai.models.embeddings.CreateEmbeddingResponse;
 import com.openai.models.embeddings.Embedding;
 import com.openai.models.embeddings.EmbeddingCreateParams;
 import com.openai.models.embeddings.EmbeddingValue;
 import org.apache.flink.agents.api.chat.messages.DataContentBlock;
+import org.apache.flink.agents.api.configuration.ResourceConfiguration;
 import org.apache.flink.agents.api.embedding.model.BaseEmbeddingModelConnection;
 import org.apache.flink.agents.api.embedding.model.EmbeddingModelUtils;
 import org.apache.flink.agents.api.embedding.model.EmbeddingResult;
@@ -49,7 +51,10 @@ import java.util.Set;
 
 import static org.apache.flink.agents.integrations.embeddingmodels.openai.OpenAIEmbeddingSetupConfiguration.DIMENSIONS;
 import static org.apache.flink.agents.integrations.embeddingmodels.openai.OpenAIEmbeddingSetupConfiguration.ENCODING_FORMAT;
+import static org.apache.flink.agents.integrations.embeddingmodels.openai.OpenAIEmbeddingSetupConfiguration.EXTRA_HEADERS;
+import static org.apache.flink.agents.integrations.embeddingmodels.openai.OpenAIEmbeddingSetupConfiguration.EXTRA_QUERY;
 import static org.apache.flink.agents.integrations.embeddingmodels.openai.OpenAIEmbeddingSetupConfiguration.MODEL;
+import static org.apache.flink.agents.integrations.embeddingmodels.openai.OpenAIEmbeddingSetupConfiguration.TIMEOUT;
 
 /**
  * Embedding model connection backed by the OpenAI Embeddings API or an OpenAI-compatible server.
@@ -70,6 +75,8 @@ import static org.apache.flink.agents.integrations.embeddingmodels.openai.OpenAI
  *       milliseconds and rounded up to whole milliseconds; 0 disables timeouts (default: 30 s)
  *   <li><b>max_retries</b> (optional): retries after a failed request attempt, at least 0 (default:
  *       3)
+ *   <li><b>default_query</b> (optional): URL query parameters for every request. {@code
+ *       extra_query} overrides matching keys.
  *   <li><b>default_headers</b> (optional): map of extra HTTP headers sent with every request, such
  *       as {@code OpenAI-Organization} and {@code OpenAI-Project}, or headers an OpenAI-compatible
  *       gateway needs. Names and values must be strings; HTTP rules for them are left to the SDK.
@@ -84,9 +91,9 @@ public class OpenAIEmbeddingModelConnection extends BaseEmbeddingModelConnection
             Set.of(
                     OpenAIEmbeddingConnectionConfiguration.API_KEY.getKey(),
                     OpenAIEmbeddingConnectionConfiguration.BASE_URL.getKey(),
-                    OpenAIEmbeddingConnectionConfiguration.TIMEOUT.getKey(),
                     OpenAIEmbeddingConnectionConfiguration.MAX_RETRIES.getKey(),
-                    OpenAIEmbeddingConnectionConfiguration.DEFAULT_HEADERS.getKey());
+                    OpenAIEmbeddingConnectionConfiguration.DEFAULT_HEADERS.getKey(),
+                    OpenAIEmbeddingConnectionConfiguration.DEFAULT_QUERY.getKey());
 
     private final OpenAIClient client;
 
@@ -120,34 +127,40 @@ public class OpenAIEmbeddingModelConnection extends BaseEmbeddingModelConnection
     }
 
     private static OpenAIClient buildClient(OpenAIEmbeddingConnectionConfiguration config) {
-        Duration timeout = ceilToMillis(config.get(OpenAIEmbeddingConnectionConfiguration.TIMEOUT));
         OpenAIOkHttpClient.Builder builder =
                 new OpenAIOkHttpClient.Builder()
                         .apiKey(config.get(OpenAIEmbeddingConnectionConfiguration.API_KEY))
                         .baseUrl(config.get(OpenAIEmbeddingConnectionConfiguration.BASE_URL))
                         .timeout(
-                                Timeout.builder()
-                                        .connect(timeout)
-                                        .read(timeout)
-                                        .write(timeout)
-                                        .request(timeout)
-                                        .build())
+                                toSdkTimeout(
+                                        config.get(OpenAIEmbeddingConnectionConfiguration.TIMEOUT)))
                         .maxRetries(config.get(OpenAIEmbeddingConnectionConfiguration.MAX_RETRIES));
         Map<String, String> headers =
                 config.get(OpenAIEmbeddingConnectionConfiguration.DEFAULT_HEADERS);
         if (headers != null) {
             headers.forEach(builder::putHeader);
         }
+        Map<String, String> query =
+                config.get(OpenAIEmbeddingConnectionConfiguration.DEFAULT_QUERY);
+        if (query != null) {
+            query.forEach(builder::putQueryParam);
+        }
         return builder.build();
     }
 
     /** Rounds a sub-millisecond remainder up, since the SDK applies whole milliseconds. */
-    private static Duration ceilToMillis(Duration duration) {
+    private static Timeout toSdkTimeout(Duration duration) {
         long millis = duration.toMillis();
         if (duration.getNano() % 1_000_000 != 0) {
             millis++;
         }
-        return Duration.ofMillis(millis);
+        Duration timeout = Duration.ofMillis(millis);
+        return Timeout.builder()
+                .connect(timeout)
+                .read(timeout)
+                .write(timeout)
+                .request(timeout)
+                .build();
     }
 
     /**
@@ -156,9 +169,9 @@ public class OpenAIEmbeddingModelConnection extends BaseEmbeddingModelConnection
      * <p>The setup validates and resolves its parameters, including per-call overrides, before
      * calling this method. A direct caller supplies resolved parameters: {@code model}, {@code
      * encoding_format} ({@code "float"} when null or omitted; base64 responses are decoded), {@code
-     * dimensions} (an integer; null or omitted sends none), and flat extra request body properties
-     * such as {@code user}. Null extras are omitted. Value rules are left to the SDK and OpenAI. An
-     * empty batch returns no embeddings without a request.
+     * dimensions} (an integer; null or omitted sends none), HTTP options, and extra request body
+     * properties such as {@code user}. Null extras are omitted. Value rules are left to the SDK and
+     * OpenAI. An empty batch returns no embeddings without a request.
      *
      * @throws IllegalArgumentException if a parameter cannot be converted for the request, or an
      *     input override or connection option is supplied
@@ -168,12 +181,17 @@ public class OpenAIEmbeddingModelConnection extends BaseEmbeddingModelConnection
             List<? extends DataContentBlock> blocks, Map<String, Object> parameters) {
         List<String> texts =
                 EmbeddingModelUtils.requireTextInputs(blocks, "OpenAIEmbeddingModelConnection");
-        EmbeddingCreateParams params =
-                buildParams(texts, parameters == null ? Collections.emptyMap() : parameters);
+        Map<String, Object> request = parameters == null ? Collections.emptyMap() : parameters;
+        EmbeddingCreateParams params = buildParams(texts, request);
         if (texts.isEmpty()) {
             return new EmbeddingResult<>(new ArrayList<>(), null);
         }
-        CreateEmbeddingResponse response = client.embeddings().create(params);
+        Duration timeout = ResourceConfiguration.parse(TIMEOUT, request.get(TIMEOUT.getKey()));
+        RequestOptions options =
+                timeout == null
+                        ? RequestOptions.none()
+                        : RequestOptions.builder().timeout(toSdkTimeout(timeout)).build();
+        CreateEmbeddingResponse response = client.embeddings().create(params, options);
 
         // A compatible server may answer 200 without `data`; the count check below reports it
         // instead of the SDK's required-field exception.
@@ -305,6 +323,17 @@ public class OpenAIEmbeddingModelConnection extends BaseEmbeddingModelConnection
         Map<String, Object> extras = new HashMap<>(parameters);
         EmbeddingCreateParams.Builder builder =
                 EmbeddingCreateParams.builder().inputOfArrayOfStrings(texts);
+        extras.remove(TIMEOUT.getKey());
+        Map<String, String> headers =
+                ResourceConfiguration.parse(EXTRA_HEADERS, extras.remove(EXTRA_HEADERS.getKey()));
+        Map<String, String> query =
+                ResourceConfiguration.parse(EXTRA_QUERY, extras.remove(EXTRA_QUERY.getKey()));
+        if (headers != null) {
+            headers.forEach(builder::putAdditionalHeader);
+        }
+        if (query != null) {
+            query.forEach(builder::putAdditionalQueryParam);
+        }
         Object model = extras.remove(MODEL.getKey());
         if (model != null) {
             builder.model(model.toString());

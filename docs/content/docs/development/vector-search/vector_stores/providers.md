@@ -72,17 +72,21 @@ Amazon OpenSearch implements `CollectionManageableVectorStore`, enabling [Long-T
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `embedding_model` | String | None     | Model resource for text queries and documents without embeddings |
-| `endpoint` | String | Required | OpenSearch endpoint URL (e.g. `https://my-domain.us-east-1.es.amazonaws.com` for a domain, or the `*.aoss.amazonaws.com` endpoint for Serverless) |
-| `index` | String | Required | Default index name for document operations |
+| `endpoint` | String | Required | HTTP(S) endpoint URL with an optional path prefix (e.g. `https://my-domain.us-east-1.es.amazonaws.com` for a domain, or the `*.aoss.amazonaws.com` endpoint for Serverless) |
+| `index` | String | Required | Single index or alias name to use when the caller omits the collection. Wildcards, comma-separated lists and characters that are not valid in a URI path are rejected |
 | `service_type` | String | `"serverless"` | OpenSearch flavor: `"serverless"` (AOSS) or `"domain"` (OpenSearch Service) |
-| `auth` | String | `"iam"` | Authentication method: `"iam"` (SigV4) or `"basic"`. Basic auth is supported on Service domains only |
-| `username` | String | None | Username for basic authentication (required if `auth=basic`) |
-| `password` | String | None | Password for basic authentication (required if `auth=basic`) |
+| `auth` | String | `"iam"` | Authentication method: `"iam"` (SigV4) or `"basic"`. Basic auth requires `service_type` `"domain"` |
+| `username` | String | None | Username for basic authentication. Required with `auth` `"basic"`, rejected with `"iam"` |
+| `password` | String | None | Password for basic authentication. Required with `auth` `"basic"`, rejected with `"iam"` |
 | `vector_field` | String | `"embedding"` | Name of the KNN vector field in the index |
 | `content_field` | String | `"content"` | Name of the text content field in the index |
-| `region` | String | `"us-east-1"` | AWS region |
-| `dims` | int | `1024` | Vector dimensionality used when this integration creates an index |
-| `max_bulk_mb` | int | `5` | Maximum bulk payload size in MB |
+| `region` | String | `"us-east-1"` | AWS region used to sign IAM requests |
+| `dims` | int | `1024` | Vector dimensionality used when this integration creates an index. Must equal the embedding dimension. Minimum: 1 |
+| `max_bulk_mb` | int | `5` | Bulk request size in MB at which a write is split into several requests. A single larger document is still sent. Minimum: 1 |
+
+**Collections.** The store uses the configured `index` unchanged, both by default and when a caller passes that name as the collection. It converts any other collection name to a valid index name: `Team.Docs` becomes `team-docs`.
+
+**Fields.** Document metadata is always stored in the `metadata` field, so `vector_field` and `content_field` cannot use that name. They must also differ from each other.
 
 {{< /tab >}}
 
@@ -186,20 +190,24 @@ Amazon S3 Vectors does **not** implement `CollectionManageableVectorStore`, so i
 
 #### S3VectorsVectorStore Parameters
 
-{{< tabs "S3VectorsVectorStore Parameters" >}}
-
-{{< tab "Java" >}}
-
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `embedding_model` | String | None     | Model resource for text queries and documents without embeddings |
-| `vector_bucket` | String | Required | S3 Vectors bucket name |
-| `vector_index` | String | Required | S3 Vectors index name within the bucket |
-| `region` | String | `"us-east-1"` | AWS region |
+| `embedding_model` | str | None | Model resource for text queries and documents without embeddings |
+| `vector_bucket` | str | Required | S3 Vectors vector bucket name. Must not be blank |
+| `vector_index` | str | Required | Vector index used when a call names no collection. Must not be blank |
+| `region` | str | AWS SDK default | AWS region of the S3 Vectors endpoint. When omitted, the AWS SDK resolves it from the `aws.region` system property, `AWS_REGION`, the AWS profile or instance metadata; if none of them sets a region, creating the store fails. Must not be blank |
+| `max_retries` | int | AWS SDK default | Number of retries the AWS SDK makes after the first attempt, so a request is attempted at most `max_retries + 1` times. Which errors are retried is decided by the retry mode. When omitted, the AWS SDK determines the maximum number of attempts. Must be at least 0 |
+| `retry_mode` | str | AWS SDK default | AWS SDK retry mode: `standard`, `adaptive` or `legacy`. When omitted, the AWS SDK resolves it from the `aws.retryMode` system property, `AWS_RETRY_MODE`, the AWS profile or `AWS_DEFAULTS_MODE` |
 
-{{< /tab >}}
+Unknown parameters are rejected when the store is created. Credentials come only from the AWS
+SDK default credentials chain.
 
-{{< /tabs >}}
+A call's collection selects another vector index in the same bucket for that call only. A query
+returns at most `limit` results; `limit` is the only result count, and the store ignores extra
+request arguments.
+
+The AWS SDK retries failed requests, including PutVectors throttling, according to its retry
+mode. For heavy bulk writes, raise `max_retries` or set `retry_mode` to `adaptive`.
 
 #### Usage Example
 
@@ -465,9 +473,9 @@ The Mem0 integration currently has a Python implementation only. To use it from 
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `embedding_model` | str | Required | Reference to embedding model resource name |
+| `embedding_model` | str | `None` | Model resource name for text queries and documents without vectors. |
 | `provider` | str | Required | Mem0 vector store provider name (e.g. `"chroma"`, `"qdrant"`, `"pgvector"`, `"milvus"`) |
-| `provider_config` | dict | `{}` | Provider-specific config dict passed to Mem0's `VectorStoreFactory` (e.g. host, port, credentials). `collection_name` is injected automatically and need not be set |
+| `provider_config` | dict | `{}` | Provider settings, such as `embedding_model_dims` for Qdrant. The selected collection overrides `collection_name` (`table_name` for Baidu). |
 | `collection` | str | `"flink_agents_mem0_vs"` | Default collection used when a caller does not specify one |
 
 #### Usage Example
@@ -479,7 +487,6 @@ The Mem0 integration currently has a Python implementation only. To use it from 
 ```python
 class MyAgent(Agent):
 
-    # Embedding model setup (required for vector store)
     @embedding_model_connection
     @staticmethod
     def openai_connection() -> ResourceDescriptor:

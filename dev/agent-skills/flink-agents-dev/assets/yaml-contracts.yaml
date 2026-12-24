@@ -13,7 +13,7 @@ contracts:
       repository: apache/flink-agents
       ref: main
       path: docs/yaml-schema.json
-      blob_sha: 982188708a438b44a42d35761ea4c79ce8e65057
+      blob_sha: 226c0727eab432f26d99d3d2792be1076a5c195a
 
 versions_without_yaml_api:
   - "0.2.1"

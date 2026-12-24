@@ -32,6 +32,7 @@ import org.apache.flink.agents.api.annotation.RerankModelSetup;
 import org.apache.flink.agents.api.annotation.Tool;
 import org.apache.flink.agents.api.context.RunnerContext;
 import org.apache.flink.agents.api.function.PythonFunction;
+import org.apache.flink.agents.api.prompt.Prompt;
 import org.apache.flink.agents.api.resource.PythonResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceName;
@@ -43,6 +44,7 @@ import org.apache.flink.agents.plan.resourceprovider.JavaResourceProvider;
 import org.apache.flink.agents.plan.resourceprovider.JavaSerializableResourceProvider;
 import org.apache.flink.agents.plan.resourceprovider.PythonResourceProvider;
 import org.apache.flink.agents.plan.resourceprovider.ResourceProvider;
+import org.apache.flink.util.InstantiationUtil;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -59,6 +61,24 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /** Test for {@link AgentPlan} constructor that takes an Agent. */
 public class AgentPlanTest {
+
+    @Test
+    void largePromptSurvivesPlanSerialization() throws Exception {
+        // Fewer than 65,535 characters, but more than 65,535 modified UTF-8 bytes.
+        String text = "订单".repeat(12000) + "{id}";
+        Agent agent =
+                new TestAgent()
+                        .addResource("instructions", ResourceType.PROMPT, Prompt.fromText(text));
+
+        AgentPlan restored = InstantiationUtil.clone(new AgentPlan(agent));
+        Prompt prompt =
+                (Prompt)
+                        restored.getResourceProviders()
+                                .get(ResourceType.PROMPT)
+                                .get("instructions")
+                                .provide(null);
+        assertThat(prompt.formatString(Map.of("id", "42"))).isEqualTo("订单".repeat(12000) + "42");
+    }
 
     /** Test event class for testing. */
     public static class TestEvent extends Event {

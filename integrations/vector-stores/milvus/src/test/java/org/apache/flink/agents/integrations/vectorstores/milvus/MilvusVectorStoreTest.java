@@ -41,7 +41,6 @@ import io.milvus.v2.service.vector.request.SearchReq;
 import io.milvus.v2.service.vector.response.QueryResp;
 import io.milvus.v2.service.vector.response.SearchResp;
 import org.apache.flink.agents.api.embedding.model.TestingEmbeddingModelSetup;
-import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceType;
@@ -75,6 +74,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 import static org.mockito.Mockito.any;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockConstruction;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -153,7 +153,7 @@ public class MilvusVectorStoreTest {
     @Test
     void yamlOptionsReachTheClient() throws Exception {
         try (var clients = mockClient()) {
-            var store = yamlStore();
+            var store = yamlStore(NOOP);
             String user = "Alice \"A\"\\team\n";
             store.get(null, null, Map.of("user name", user), null, Map.of());
             assertThat(connection.getUri()).isEqualTo("https://example.com:443/catalog");
@@ -177,20 +177,18 @@ public class MilvusVectorStoreTest {
         }
     }
 
-    private static MilvusVectorStore yamlStore() throws IOException {
+    private static MilvusVectorStore yamlStore(ResourceContext context) throws IOException {
         var yaml = MilvusVectorStoreTest.class.getResource("/milvus-store.yaml");
         var spec = new ObjectMapper(new YAMLFactory()).readValue(yaml, DescriptorSpec.class);
         var descriptor = YamlLoader.buildDescriptor(spec, ResourceType.VECTOR_STORE);
         assertThat(descriptor.getClazz()).isEqualTo(MilvusVectorStoreConfiguration.RESOURCE_NAME);
-        return new MilvusVectorStore(
-                descriptor,
-                TestResourceContexts.fromGetResource(MilvusVectorStoreTest::getResource));
+        return new MilvusVectorStore(descriptor, context);
     }
 
     @Test
     void collectionOverridesStayLocal() throws Exception {
         try (var clients = mockClient()) {
-            var store = yamlStore();
+            var store = yamlStore(NOOP);
             store.createCollectionIfNotExists(
                     "other",
                     Map.ofEntries(
@@ -300,6 +298,7 @@ public class MilvusVectorStoreTest {
         "db_name, catalog",
         "uri, ''",
         "embedding_model, ''",
+        "embedding_model, '  '",
         "id_field, content",
         "vector_field, bad-key",
         "collection, ''",
@@ -412,8 +411,12 @@ public class MilvusVectorStoreTest {
                             when(c.describeIndex(any())).thenReturn(response);
                             when(c.search(any())).thenReturn(searchHit(4f));
                         })) {
-            var store = yamlStore();
+            var context = mock(ResourceContext.class);
+            var model = embeddingModel();
+            when(context.getResource("model", ResourceType.EMBEDDING_MODEL)).thenReturn(model);
+            var store = yamlStore(context);
             store.open();
+            assertThat(store.getEmbeddingModel()).isSameAs(model);
             var hits = store.query(new VectorStoreQuery("Milvus is a vector database", 1));
             assertThat(hits.getDocuments()).extracting(Document::getScore).containsExactly(0.2f);
             assertThat(store.queryEmbedding(new float[] {1, 0}, 1, "other", null, Map.of()))
@@ -993,7 +996,7 @@ public class MilvusVectorStoreTest {
         var store =
                 new MilvusVectorStore(
                         descriptor.build(),
-                        TestResourceContexts.fromGetResource(MilvusVectorStoreTest::getResource));
+                        TestResourceContexts.fromGetResource((name, type) -> embeddingModel()));
         store.open();
         return store;
     }
@@ -1040,7 +1043,7 @@ public class MilvusVectorStoreTest {
         }
     }
 
-    private static Resource getResource(String name, ResourceType type) {
+    private static TestingEmbeddingModelSetup embeddingModel() {
         return new TestingEmbeddingModelSetup(
                 Map.of(
                         "Milvus is a vector database", new float[] {1.0f, 0.0f, 0.0f, 0.0f, 0.0f},

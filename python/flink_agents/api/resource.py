@@ -43,6 +43,7 @@ class ResourceType(Enum):
     CHAT_MODEL_CONNECTION = "chat_model_connection"
     DECISION_MODEL = "decision_model"
     DECISION_MODEL_CONNECTION = "decision_model_connection"
+    HOOK = "hook"
     TOOL = "tool"
     EMBEDDING_MODEL = "embedding_model"
     EMBEDDING_MODEL_CONNECTION = "embedding_model_connection"
@@ -63,6 +64,7 @@ class ResourceType(Enum):
         DECISION_MODEL_CONNECTION: Annotated[str, Experimental(since=V1_0_0)]
         MEDIA_MODEL: Annotated[str, Experimental(since=V1_0_0)]
         MEDIA_MODEL_CONNECTION: Annotated[str, Experimental(since=V1_0_0)]
+        HOOK: Annotated[str, Experimental(since=V1_0_0)]
         RERANK_MODEL: Annotated[str, Experimental(since=V1_0_0)]
         RERANK_MODEL_CONNECTION: Annotated[str, Experimental(since=V1_0_0)]
         MODEL_ROUTER: Annotated[str, Experimental(since=V1_0_0)]
@@ -294,7 +296,9 @@ class ResourceName:
         AZURE_OPENAI_CONNECTION: Annotated[str, Stable(since=V1_0_0)] = (
             "flink_agents.integrations.chat_models.azure.azure_openai_chat_model.AzureOpenAIChatModelConnection"
         )
-        AZURE_OPENAI_SETUP = "flink_agents.integrations.chat_models.azure.azure_openai_chat_model.AzureOpenAIChatModelSetup"
+        AZURE_OPENAI_SETUP: Annotated[str, Stable(since=V1_0_0)] = (
+            "flink_agents.integrations.chat_models.azure.azure_openai_chat_model.AzureOpenAIChatModelSetup"
+        )
 
         # Ollama
         OLLAMA_CONNECTION: Annotated[str, Stable(since=V1_0_0)] = (
@@ -390,7 +394,9 @@ class ResourceName:
             AZURE_OPENAI_CONNECTION: Annotated[str, Stable(since=V1_0_0)] = (
                 "org.apache.flink.agents.integrations.chatmodels.openai.AzureOpenAIChatModelConnection"
             )
-            AZURE_OPENAI_SETUP = "org.apache.flink.agents.integrations.chatmodels.openai.AzureOpenAIChatModelSetup"
+            AZURE_OPENAI_SETUP: Annotated[str, Stable(since=V1_0_0)] = (
+                "org.apache.flink.agents.integrations.chatmodels.openai.AzureOpenAIChatModelSetup"
+            )
 
             # vLLM (OpenAI-compatible)
             VLLM_CONNECTION: Annotated[str, Stable(since=V1_0_0)] = (
@@ -495,7 +501,9 @@ class ResourceName:
 
         # Mem0 (gateway to Mem0's native vector stores: pgvector, milvus, qdrant,
         # redis, ...)
-        MEM0_VECTOR_STORE = "flink_agents.integrations.vector_stores.mem0.mem0_vector_store.Mem0VectorStore"
+        MEM0_VECTOR_STORE: Annotated[str, Experimental(since=V1_0_0)] = (
+            "flink_agents.integrations.vector_stores.mem0.mem0_vector_store.Mem0VectorStore"
+        )
 
         class Java:
             """Java implementations of VectorStore."""
@@ -504,10 +512,14 @@ class ResourceName:
             ELASTICSEARCH_VECTOR_STORE = "org.apache.flink.agents.integrations.vectorstores.elasticsearch.ElasticsearchVectorStore"
 
             # Amazon OpenSearch (Serverless or Service domains)
-            OPENSEARCH_VECTOR_STORE = "org.apache.flink.agents.integrations.vectorstores.opensearch.OpenSearchVectorStore"
+            OPENSEARCH_VECTOR_STORE: Annotated[str, Experimental(since=V1_0_0)] = (
+                "org.apache.flink.agents.integrations.vectorstores.opensearch.OpenSearchVectorStore"
+            )
 
             # Amazon S3 Vectors
-            S3_VECTORS_VECTOR_STORE = "org.apache.flink.agents.integrations.vectorstores.s3vectors.S3VectorsVectorStore"
+            S3_VECTORS_VECTOR_STORE: Annotated[str, Experimental(since=V1_0_0)] = (
+                "org.apache.flink.agents.integrations.vectorstores.s3vectors.S3VectorsVectorStore"
+            )
 
             # Milvus
             MILVUS_VECTOR_STORE: Annotated[str, Experimental(since=V1_0_0)] = (

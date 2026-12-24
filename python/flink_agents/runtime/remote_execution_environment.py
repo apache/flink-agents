@@ -39,7 +39,7 @@ from flink_agents.api.execution_environment import (
     AgentsExecutionEnvironment,
 )
 from flink_agents.api.resource import ResourceType
-from flink_agents.plan.agent_plan import AgentPlan
+from flink_agents.plan.agent_plan import AgentPlan, _get_decorated_resource_type
 from flink_agents.plan.configuration import AgentConfiguration
 from flink_agents.runtime.agent_config_loader import load_agent_configuration
 from flink_agents.runtime.output_type_utils import (
@@ -149,6 +149,11 @@ class RemoteAgentBuilder(AgentBuilder):
                 for name, resource in name_to_resource.items()
                 if name not in agent_level
             }
+            if type == ResourceType.HOOK and merged:
+                # Annotated hooks enter the plan after the environment merge.
+                for name, member in agent.__class__.__dict__.items():
+                    if _get_decorated_resource_type(member) == ResourceType.HOOK:
+                        merged.pop(name, None)
             merged.update(agent_level)
             agent.resources[type] = merged
 

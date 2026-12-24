@@ -102,7 +102,7 @@ class SkillLimitsConfigIntegrationTest {
                 AgentConfiguration config = new AgentConfiguration();
                 config.set(SkillOptions.MAX_ARCHIVE_ENTRIES, maxEntries);
                 try (ResourceCache cache =
-                        new ResourceCache(new HashMap<>(), loader, () -> null, config)) {
+                        new ResourceCache(new HashMap<>(), List.of(), loader, () -> null, config)) {
                     cache.put(
                             Skills.SKILLS_CONFIG,
                             ResourceType.SKILLS,
@@ -139,6 +139,7 @@ class SkillLimitsConfigIntegrationTest {
         ResourceCache cache =
                 new ResourceCache(
                         new HashMap<>(),
+                        List.of(),
                         Thread.currentThread().getContextClassLoader(),
                         () -> null,
                         config);
@@ -311,6 +312,7 @@ class SkillLimitsConfigIntegrationTest {
                 ResourceCache child =
                         new ResourceCache(
                                 new HashMap<>(),
+                                List.of(),
                                 Thread.currentThread().getContextClassLoader(),
                                 root,
                                 null)) {
@@ -336,6 +338,7 @@ class SkillLimitsConfigIntegrationTest {
                 ResourceCache child =
                         new ResourceCache(
                                 new HashMap<>(),
+                                List.of(),
                                 Thread.currentThread().getContextClassLoader(),
                                 root,
                                 null,
@@ -356,6 +359,7 @@ class SkillLimitsConfigIntegrationTest {
                 ResourceCache child =
                         new ResourceCache(
                                 new HashMap<>(),
+                                List.of(),
                                 Thread.currentThread().getContextClassLoader(),
                                 root,
                                 null)) {

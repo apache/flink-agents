@@ -30,6 +30,7 @@ from flink_agents.api.chat_message import (
 from flink_agents.api.chat_models.chat_model import BaseChatModelConnection
 from flink_agents.api.chat_result import ChatResult
 from flink_agents.api.function import JavaFunction as ApiJavaFunction
+from flink_agents.api.hooks import Hook, HookTarget, ToolHookContext, ToolHookPoint
 from flink_agents.api.prompts.prompt import Prompt
 from flink_agents.api.resource import (
     JavaResourceDescriptor,
@@ -195,11 +196,21 @@ class LookupTool(Tool):
         return ToolType.FUNCTION
 
     def call(self, *, query: str) -> str:
-        return f"Found {query}"
+        return search(query)
+
+
+def search(query: str) -> str:
+    """Look up an item."""
+    return f"Found {query}"
+
+
+def tag_query(ctx: ToolHookContext) -> ToolHookContext:
+    ctx.request.kwargs["query"] += "-hooked"
+    return ctx
 
 
 def custom_tool_plan(model_class: str) -> str:
-    """Expose a custom Python tool to a Java chat model."""
+    """Bind the same hook to a custom tool and a callable Python function."""
     agent = Agent()
     agent.add_resource(
         "lookup",
@@ -216,16 +227,34 @@ def custom_tool_plan(model_class: str) -> str:
             )
         ),
     )
+    agent.add_resource("search", ResourceType.TOOL, Tool.from_callable(search))
+    agent.add_resource("tag_query", ResourceType.HOOK, Hook.from_callable(tag_query))
+    for name in ("lookup", "search"):
+        agent.add_hooks(
+            HookTarget.tools([name]),
+            hook_point=ToolHookPoint.PRE_CALL,
+            hooks=["tag_query"],
+        )
     agent.add_resource(
         "model",
         ResourceType.CHAT_MODEL,
         JavaResourceDescriptor(
-            clazz=model_class, connection="connection", tools=["lookup"]
+            clazz=model_class, connection="connection", tools=["lookup", "search"]
         ),
     )
-    return AgentPlan.from_agent(agent, AgentConfiguration()).model_dump_json(
+    payload = AgentPlan.from_agent(agent, AgentConfiguration()).model_dump_json(
         serialize_as_any=True
     )
+    plan = AgentPlan.model_validate_json(payload)
+    cache = ResourceCache(
+        plan.resource_providers, plan.config, hook_bindings=plan.hook_bindings
+    )
+    try:
+        lookup = cache.get_resource("lookup", ResourceType.TOOL)
+        assert lookup.call(query="flink") == "Found flink-hooked"
+    finally:
+        cache.close()
+    return payload
 
 
 class SearchStore(BaseVectorStore):

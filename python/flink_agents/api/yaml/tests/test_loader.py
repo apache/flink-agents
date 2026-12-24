@@ -27,6 +27,8 @@ from flink_agents.api.events.event import InputEvent
 from flink_agents.api.function import JavaFunction, PythonFunction
 from flink_agents.api.prompts.prompt import LocalPrompt
 from flink_agents.api.resource import ResourceDescriptor, ResourceName, ResourceType
+from flink_agents.api.resource_configuration import ResourceConfiguration
+from flink_agents.api.resource_option import ResourceOption
 from flink_agents.api.skills import Skills, SkillSourceSpec
 from flink_agents.api.tools import InjectedArg
 from flink_agents.api.tools.function_tool import FunctionTool
@@ -311,6 +313,48 @@ def test_descriptor_keeps_keys_named_like_constructor_parameters(
     }
 
 
+@pytest.mark.parametrize("language", ["python", "java"])
+def test_descriptor_reads_dates_and_base_60_integers_as_strings(
+    tmp_path: Path, language: str
+) -> None:
+    class Connection(ResourceConfiguration):
+        RESOURCE_NAME = "test_connection"
+        API_VERSION = ResourceOption("api_version", str, required=True)
+        RELEASED = ResourceOption("released", str)
+        WINDOW = ResourceOption("window", str)
+
+    path = tmp_path / "scalars.yaml"
+    path.write_text(
+        "chat_model_connections:\n"
+        "  - name: custom\n"
+        "    clazz: example.Custom\n"
+        f"    type: {language}\n"
+        "    api_version: 2024-02-01\n"
+        "    released: 2024-02-01T10:00:00Z\n"
+        "    window: 12:30\n"
+        "    count: 0x1F\n"
+        "    weight: 0.5\n"
+        "    enabled: true\n"
+    )
+
+    _, shared_resources, _ = build_agents(path)
+
+    arguments = shared_resources[ResourceType.CHAT_MODEL_CONNECTION]["custom"].arguments
+    assert arguments == {
+        "api_version": "2024-02-01",
+        "released": "2024-02-01T10:00:00Z",
+        "window": "12:30",
+        "count": 31,
+        "weight": 0.5,
+        "enabled": True,
+    }
+    string_options = {
+        key: arguments[key] for key in ("api_version", "released", "window")
+    }
+    connection = Connection.from_arguments(string_options)
+    assert connection.get(Connection.API_VERSION) == "2024-02-01"
+
+
 def test_build_agents_resolves_event_alias_and_clazz_alias() -> None:
     agents, _, _ = build_agents(_FIXTURES / "with_descriptors.yaml")
     agent = agents["chat_agent"]
@@ -336,6 +380,7 @@ def test_build_agents_resolves_event_alias_and_clazz_alias() -> None:
 def test_build_agents_loads_tools_and_prompts() -> None:
     agents, _, _ = build_agents(_FIXTURES / "with_tools_and_prompts.yaml")
     agent = agents["tool_agent"]
+    assert not agent.hook_bindings
 
     tool = agent.resources[ResourceType.TOOL]["notify"]
     assert isinstance(tool, FunctionTool)
@@ -466,8 +511,8 @@ def test_load_yaml_merges_shared_action_into_agents() -> None:
     load_yaml(env, _FIXTURES / "with_shared.yaml")
     a1 = env._agents["a1"]
     a2 = env._agents["a2"]
-    assert "shared_inc" in a1.actions
-    assert "shared_inc" in a2.actions
+    assert list(a1.actions) == ["shared_inc", "own_dec"]
+    assert list(a2.actions) == ["shared_inc"]
     events_a1, func_a1, _ = a1.actions["shared_inc"]
     events_a2, func_a2, _ = a2.actions["shared_inc"]
     assert events_a1 == [InputEvent.EVENT_TYPE]
@@ -478,10 +523,68 @@ def test_load_yaml_merges_shared_action_into_agents() -> None:
     assert func_a2.qualname == "increment"
 
 
+def test_load_yaml_preserves_interleaved_action_order(tmp_path: Path) -> None:
+    path = tmp_path / "interleaved.yaml"
+    path.write_text(
+        f"""agents:
+  - name: counter
+    actions:
+      - name: first
+        function: {_TARGETS_MODULE}:increment
+        trigger_conditions: [input]
+      - shared
+      - name: last
+        function: {_TARGETS_MODULE}:decrement
+        trigger_conditions: [input]
+actions:
+  - name: shared
+    function: {_TARGETS_MODULE}:Counter.bump
+    trigger_conditions: [input]
+"""
+    )
+    env = _registration_env()
+    env.load_yaml(path)
+    assert list(env._agents["counter"].actions) == ["first", "shared", "last"]
+
+
+def test_load_yaml_rejects_duplicate_action_reference_before_registration(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "duplicate.yaml"
+    path.write_text(
+        f"""agents:
+  - name: counter
+    actions: [shared, shared]
+actions:
+  - name: shared
+    function: {_TARGETS_MODULE}:increment
+    trigger_conditions: [input]
+"""
+    )
+    env = _registration_env()
+    with pytest.raises(ValueError, match="Action shared already defined"):
+        env.load_yaml(path)
+    assert "counter" not in env._agents
+
+
 def test_load_yaml_registers_shared_resources_on_env() -> None:
     env = _registration_env()
     load_yaml(env, _FIXTURES / "with_shared.yaml")
     assert "shared_conn" in env.resources[ResourceType.CHAT_MODEL_CONNECTION]
+
+
+def test_load_yaml_registers_shared_hook_and_rejects_duplicates(tmp_path: Path) -> None:
+    env = _registration_env()
+    path = tmp_path / "hooks.yaml"
+    hook = "  - {name: audit, type: python, function: 'example:audit'}\n"
+    path.write_text("hooks:\n" + hook + hook)
+    with pytest.raises(ValueError, match="Duplicate shared hook name 'audit'"):
+        load_yaml(env, path)
+    path.write_text("hooks:\n" + hook)
+    load_yaml(env, path)
+    assert set(env.resources[ResourceType.HOOK]) == {"audit"}
+    with pytest.raises(ValueError, match="Duplicate shared hook 'audit'"):
+        load_yaml(env, path)
 
 
 def test_load_yaml_string_ref_to_missing_shared_action_errors(tmp_path: Path) -> None:
@@ -540,8 +643,10 @@ def test_load_yaml_duplicate_shared_action_within_file_errors(tmp_path) -> None:
         "  - name: a\n"
         "actions:\n"
         "  - name: shared\n"
+        "    function: pkg:fn\n"
         "    trigger_conditions: [input]\n"
         "  - name: shared\n"
+        "    function: pkg:fn\n"
         "    trigger_conditions: [input]\n"
     )
     env = _registration_env()
@@ -886,7 +991,10 @@ agents:
         # implementation, because `type` already fixes the language.
         assert descriptor.language == "java"
         assert descriptor.target_module == ""
-        assert descriptor.target_clazz == "org.apache.flink.agents.integrations.mcp.MCPServer"
+        assert (
+            descriptor.target_clazz
+            == "org.apache.flink.agents.integrations.mcp.MCPServer"
+        )
 
 
 def test_build_agents_accepts_custom_java_mcp_class(tmp_path: Path) -> None:

@@ -25,6 +25,7 @@ import org.apache.flink.agents.api.InputEvent;
 import org.apache.flink.agents.api.OutputEvent;
 import org.apache.flink.agents.api.agents.ReActLoopBudget;
 import org.apache.flink.agents.api.chat.messages.ChatMessage;
+import org.apache.flink.agents.api.chat.messages.ChatResult;
 import org.apache.flink.agents.api.chat.messages.ImageBlock;
 import org.apache.flink.agents.api.chat.messages.MessageRole;
 import org.apache.flink.agents.api.chat.messages.TextBlock;
@@ -42,6 +43,7 @@ import org.apache.flink.agents.api.event.ToolRequestEvent;
 import org.apache.flink.agents.api.event.ToolResponseEvent;
 import org.apache.flink.agents.api.tools.ToolResponse;
 import org.apache.flink.agents.api.vectorstores.Document;
+import org.apache.flink.types.Row;
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
@@ -83,6 +85,89 @@ public class ActionStateSerdeTest {
                 ChatRequestEvent.fromEvent(restored.getOutputEvents().get(0))
                         .getBudget()
                         .getMaxTime());
+    }
+
+    @Test
+    void chatSchemaTagIsLocalToTheJournalAndLeavesUserDataUntouched() throws Exception {
+        Map<String, Object> context = Map.of("output_schema", Map.of("class", "example.User"));
+        ChatRequestEvent request =
+                occurrence(
+                        new ChatRequestEvent("model", List.of(ChatMessage.user("hi")))
+                                .withOutputSchema(String.class)
+                                .withUserContext(context));
+        ActionState state = new ActionState(request);
+        ActionState restored = ActionStateSerde.deserialize(ActionStateSerde.serialize(state));
+        ChatRequestEvent replayed = ChatRequestEvent.fromEvent(restored.getTaskEvent());
+
+        assertEquals(String.class, request.getOutputSchema());
+        assertEquals(String.class, replayed.getOutputSchema());
+        assertEquals(context, replayed.getUserContext());
+        assertEquals(request.getOccurrenceId(), replayed.getOccurrenceId());
+
+        String json = new ObjectMapper().writeValueAsString(request);
+        assertEquals(
+                String.class.getName(),
+                ChatRequestEvent.fromEvent(Event.fromJson(json)).getOutputSchema());
+    }
+
+    @Test
+    void untypedChatSchemasAreNotInterpretedAsJavaTypes() throws Exception {
+        Map<String, Object> pythonClass = Map.of("module", "example", "class", "Answer");
+        Map<String, Object> pythonRow =
+                Map.of("names", List.of("qty"), "types", List.of("Integer"));
+        Map<String, Object> javaRow =
+                Map.of("fieldNames", List.of("qty"), "types", List.of("java.lang.Integer"));
+        ObjectMapper mapper = new ObjectMapper();
+        for (Object raw :
+                List.of(
+                        "java.lang.String",
+                        Map.of("class", "java.lang.String"),
+                        Map.of("output_schema", pythonClass),
+                        Map.of("output_schema", pythonRow),
+                        javaRow)) {
+            ChatRequestEvent request =
+                    new ChatRequestEvent("model", List.of(ChatMessage.user("hi")))
+                            .withOutputSchema(raw);
+            Event decoded = Event.fromJson(mapper.writeValueAsString(request));
+            assertEquals(raw, ChatRequestEvent.fromEvent(decoded).getOutputSchema());
+            byte[] journal = ActionStateSerde.serialize(new ActionState(decoded));
+            assertEquals(
+                    mapper.valueToTree(raw),
+                    mapper.readTree(journal).at("/taskEvent/attributes/output_schema"));
+            Event replayed = ActionStateSerde.deserialize(journal).getTaskEvent();
+            assertEquals(raw, ChatRequestEvent.fromEvent(replayed).getOutputSchema());
+        }
+    }
+
+    @Test
+    void chatRequestCannotSupplyItsOwnJournalTag() {
+        ChatRequestEvent request =
+                new ChatRequestEvent("model", List.of(ChatMessage.user("hi")))
+                        .withOutputSchema("java.lang.String");
+        request.setAttr("@outputSchemaKind", "class");
+        RuntimeException error =
+                assertThrows(
+                        RuntimeException.class,
+                        () -> ActionStateSerde.serialize(new ActionState(request)));
+        assertTrue(error.getCause().getMessage().contains("@outputSchemaKind"));
+    }
+
+    @Test
+    void invalidTaggedChatSchemaFailsRecovery() throws Exception {
+        ChatRequestEvent request =
+                new ChatRequestEvent("model", List.of(ChatMessage.user("hi")))
+                        .withOutputSchema(String.class);
+        ObjectMapper mapper = new ObjectMapper();
+        JsonNode state = mapper.readTree(ActionStateSerde.serialize(new ActionState(request)));
+        ObjectNode attributes = (ObjectNode) state.at("/taskEvent/attributes");
+        attributes.put("output_schema", "missing.example.Answer");
+        byte[] unavailable = mapper.writeValueAsBytes(state);
+        assertThrows(RuntimeException.class, () -> ActionStateSerde.deserialize(unavailable));
+
+        attributes.put("output_schema", "java.lang.String");
+        attributes.put("@outputSchemaKind", "unknown");
+        byte[] unknown = mapper.writeValueAsBytes(state);
+        assertThrows(RuntimeException.class, () -> ActionStateSerde.deserialize(unknown));
     }
 
     @Test
@@ -578,6 +663,65 @@ public class ActionStateSerdeTest {
         public int hashCode() {
             return java.util.Objects.hash(name, count);
         }
+    }
+
+    @Test
+    void nullOutputSurvivesRoundTrip() {
+        assertNull(roundTripOutput(null));
+    }
+
+    @Test
+    void outputWithUnknownEnvelopeVersionIsRejected() {
+        ActionState state = new ActionState(new InputEvent(1L));
+        state.addEvent(new OutputEvent("a"));
+        String json = new String(ActionStateSerde.serialize(state), StandardCharsets.UTF_8);
+        assertTrue(json.contains("\"version\":1"));
+        byte[] unknown =
+                json.replace("\"version\":1", "\"version\":2").getBytes(StandardCharsets.UTF_8);
+
+        assertThrows(RuntimeException.class, () -> ActionStateSerde.deserialize(unknown));
+    }
+
+    @Test
+    void structuredOutputKeepsItsTypeAndOtherAttributesStayJson() {
+        ChatResponseEvent response =
+                ChatResponseEvent.success(
+                                UUID.randomUUID(), new ChatResult(ChatMessage.assistant("hi")))
+                        .withUserContext(Map.of("structured_output", "user data"))
+                        .withStructuredOutput(Row.of(7L, "x"));
+        ActionState state = new ActionState(new InputEvent(1L));
+        state.addEvent(response);
+        byte[] saved = ActionStateSerde.serialize(state);
+
+        ChatResponseEvent restored =
+                (ChatResponseEvent) ActionStateSerde.deserialize(saved).getOutputEvents().get(0);
+        assertEquals(Row.of(7L, "x"), restored.getStructuredOutput());
+        assertEquals("hi", restored.getResponse().getText());
+        assertEquals(response.getRequestId(), restored.getRequestId());
+        assertEquals(response.getUserContext(), restored.getUserContext());
+        assertEquals(Row.of(7L, "x"), response.getStructuredOutput());
+        assertTrue(new String(saved, StandardCharsets.UTF_8).contains("\"status\":\"SUCCESS\""));
+    }
+
+    @Test
+    void chatResponseWithoutStructuredOutputSurvivesRoundTrip() {
+        ActionState state = new ActionState(new InputEvent(1L));
+        state.addEvent(ChatResponseEvent.failed(UUID.randomUUID(), "boom"));
+
+        ChatResponseEvent restored =
+                (ChatResponseEvent)
+                        ActionStateSerde.deserialize(ActionStateSerde.serialize(state))
+                                .getOutputEvents()
+                                .get(0);
+        assertNull(restored.getStructuredOutput());
+        assertEquals("boom", restored.getError());
+    }
+
+    private static Object roundTripOutput(Object output) {
+        ActionState state = new ActionState(new InputEvent(1L));
+        state.addEvent(new OutputEvent(output));
+        ActionState restored = ActionStateSerde.deserialize(ActionStateSerde.serialize(state));
+        return ((OutputEvent) restored.getOutputEvents().get(0)).getOutput();
     }
 
     @Test

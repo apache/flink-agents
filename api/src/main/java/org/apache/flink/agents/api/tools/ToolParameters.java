@@ -20,12 +20,18 @@
 
 package org.apache.flink.agents.api.tools;
 
+import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Internal;
+import org.apache.flink.agents.api.annotation.Stable;
+import org.apache.flink.agents.api.utils.JsonValueCopy;
+
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
 /** Container for tool parameters with type-safe parameter retrieval. */
+@Stable(since = ApiVersions.V1_0_0)
 public class ToolParameters {
 
     private final Map<String, Object> parameters;
@@ -36,6 +42,20 @@ public class ToolParameters {
 
     public ToolParameters(Map<String, Object> parameters) {
         this.parameters = parameters != null ? new HashMap<>(parameters) : new HashMap<>();
+    }
+
+    /** Return an independent copy of the JSON arguments. */
+    @Internal
+    public ToolParameters jsonCopy(String path) {
+        ToolParameters copy = new ToolParameters();
+        for (String name : getParameterNames()) {
+            if (name == null) {
+                throw new IllegalArgumentException(path + " requires string argument names");
+            }
+            copy.addParameter(
+                    name, JsonValueCopy.copy(getParameter(name), path + "." + name, false));
+        }
+        return copy;
     }
 
     /** Check if a parameter exists. */

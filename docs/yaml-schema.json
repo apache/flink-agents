@@ -16,23 +16,21 @@
             }
           ],
           "default": null,
-          "title": "Config"
+          "title": "Config",
+          "x-since": "1.0.0",
+          "x-stability": "stable"
         },
         "function": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Function"
+          "title": "Function",
+          "type": "string",
+          "x-since": "1.0.0",
+          "x-stability": "stable"
         },
         "name": {
           "title": "Name",
-          "type": "string"
+          "type": "string",
+          "x-since": "1.0.0",
+          "x-stability": "stable"
         },
         "trigger_conditions": {
           "items": {
@@ -41,7 +39,9 @@
           },
           "minItems": 1,
           "title": "Trigger Conditions",
-          "type": "array"
+          "type": "array",
+          "x-since": "1.0.0",
+          "x-stability": "stable"
         },
         "type": {
           "anyOf": [
@@ -57,15 +57,20 @@
             }
           ],
           "default": null,
-          "title": "Type"
+          "title": "Type",
+          "x-since": "1.0.0",
+          "x-stability": "stable"
         }
       },
       "required": [
         "name",
+        "function",
         "trigger_conditions"
       ],
       "title": "ActionSpec",
-      "type": "object"
+      "type": "object",
+      "x-since": "1.0.0",
+      "x-stability": "stable"
     },
     "AgentSpec": {
       "additionalProperties": false,
@@ -83,35 +88,45 @@
             ]
           },
           "title": "Actions",
-          "type": "array"
+          "type": "array",
+          "x-since": "1.0.0",
+          "x-stability": "stable"
         },
         "chat_model_connections": {
           "items": {
             "$ref": "#/$defs/DescriptorSpec"
           },
           "title": "Chat Model Connections",
-          "type": "array"
+          "type": "array",
+          "x-since": "1.0.0",
+          "x-stability": "stable"
         },
         "chat_model_setups": {
           "items": {
             "$ref": "#/$defs/DescriptorSpec"
           },
           "title": "Chat Model Setups",
-          "type": "array"
+          "type": "array",
+          "x-since": "1.0.0",
+          "x-stability": "stable"
         },
         "decision_model_connections": {
           "items": {
             "$ref": "#/$defs/DescriptorSpec"
           },
           "title": "Decision Model Connections",
-          "type": "array"
+          "type": "array",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
         },
         "decision_model_setups": {
           "items": {
             "$ref": "#/$defs/DescriptorSpec"
           },
           "title": "Decision Model Setups",
-          "type": "array"
+          "type": "array",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
         },
         "description": {
           "anyOf": [
@@ -123,81 +138,123 @@
             }
           ],
           "default": null,
-          "title": "Description"
+          "title": "Description",
+          "x-since": "1.0.0",
+          "x-stability": "stable"
         },
         "embedding_model_connections": {
           "items": {
             "$ref": "#/$defs/DescriptorSpec"
           },
           "title": "Embedding Model Connections",
-          "type": "array"
+          "type": "array",
+          "x-since": "1.0.0",
+          "x-stability": "stable"
         },
         "embedding_model_setups": {
           "items": {
             "$ref": "#/$defs/DescriptorSpec"
           },
           "title": "Embedding Model Setups",
-          "type": "array"
+          "type": "array",
+          "x-since": "1.0.0",
+          "x-stability": "stable"
+        },
+        "hook_bindings": {
+          "items": {
+            "$ref": "#/$defs/HookBindingSpec"
+          },
+          "title": "Hook Bindings",
+          "type": "array",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
+        },
+        "hooks": {
+          "items": {
+            "$ref": "#/$defs/HookSpec"
+          },
+          "title": "Hooks",
+          "type": "array",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
         },
         "mcp_servers": {
           "items": {
             "$ref": "#/$defs/DescriptorSpec"
           },
           "title": "Mcp Servers",
-          "type": "array"
+          "type": "array",
+          "x-since": "1.0.0",
+          "x-stability": "stable"
         },
         "media_model_connections": {
           "items": {
             "$ref": "#/$defs/DescriptorSpec"
           },
           "title": "Media Model Connections",
-          "type": "array"
+          "type": "array",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
         },
         "media_model_setups": {
           "items": {
             "$ref": "#/$defs/DescriptorSpec"
           },
           "title": "Media Model Setups",
-          "type": "array"
+          "type": "array",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
         },
         "model_routers": {
           "items": {
             "$ref": "#/$defs/DescriptorSpec"
           },
           "title": "Model Routers",
-          "type": "array"
+          "type": "array",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
         },
         "name": {
           "title": "Name",
-          "type": "string"
+          "type": "string",
+          "x-since": "1.0.0",
+          "x-stability": "stable"
         },
         "prompts": {
           "items": {
             "$ref": "#/$defs/PromptSpec"
           },
           "title": "Prompts",
-          "type": "array"
+          "type": "array",
+          "x-since": "1.0.0",
+          "x-stability": "stable"
         },
         "rerank_model_connections": {
           "items": {
             "$ref": "#/$defs/DescriptorSpec"
           },
           "title": "Rerank Model Connections",
-          "type": "array"
+          "type": "array",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
         },
         "rerank_model_setups": {
           "items": {
             "$ref": "#/$defs/DescriptorSpec"
           },
           "title": "Rerank Model Setups",
-          "type": "array"
+          "type": "array",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
         },
         "skills": {
           "items": {
             "$ref": "#/$defs/SkillsSpec"
           },
           "title": "Skills",
-          "type": "array"
+          "type": "array",
+          "x-since": "1.0.0",
+          "x-stability": "stable"
         },
         "subagents": {
           "items": {
@@ -211,28 +268,36 @@
             ]
           },
           "title": "Subagents",
-          "type": "array"
+          "type": "array",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
         },
         "tools": {
           "items": {
             "$ref": "#/$defs/ToolSpec"
           },
           "title": "Tools",
-          "type": "array"
+          "type": "array",
+          "x-since": "1.0.0",
+          "x-stability": "stable"
         },
         "vector_stores": {
           "items": {
             "$ref": "#/$defs/DescriptorSpec"
           },
           "title": "Vector Stores",
-          "type": "array"
+          "type": "array",
+          "x-since": "1.0.0",
+          "x-stability": "stable"
         }
       },
       "required": [
         "name"
       ],
       "title": "AgentSpec",
-      "type": "object"
+      "type": "object",
+      "x-since": "1.0.0",
+      "x-stability": "stable"
     },
     "AudioBlock": {
       "additionalProperties": false,
@@ -241,7 +306,9 @@
         "media_type": {
           "minLength": 1,
           "title": "Media Type",
-          "type": "string"
+          "type": "string",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
         },
         "name": {
           "anyOf": [
@@ -253,7 +320,9 @@
             }
           ],
           "default": null,
-          "title": "Name"
+          "title": "Name",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
         },
         "sha256": {
           "anyOf": [
@@ -265,7 +334,9 @@
             }
           ],
           "default": null,
-          "title": "Sha256"
+          "title": "Sha256",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
         },
         "size_bytes": {
           "anyOf": [
@@ -279,7 +350,9 @@
             }
           ],
           "default": null,
-          "title": "Size Bytes"
+          "title": "Size Bytes",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
         },
         "source": {
           "discriminator": {
@@ -297,13 +370,17 @@
               "$ref": "#/$defs/UrlSource"
             }
           ],
-          "title": "Source"
+          "title": "Source",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
         },
         "type": {
           "const": "audio",
           "default": "audio",
           "title": "Type",
-          "type": "string"
+          "type": "string",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
         }
       },
       "required": [
@@ -312,7 +389,9 @@
         "type"
       ],
       "title": "AudioBlock",
-      "type": "object"
+      "type": "object",
+      "x-since": "1.0.0",
+      "x-stability": "experimental"
     },
     "Base64Source": {
       "additionalProperties": false,
@@ -321,13 +400,17 @@
         "data": {
           "minLength": 1,
           "title": "Data",
-          "type": "string"
+          "type": "string",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
         },
         "type": {
           "const": "base64",
           "default": "base64",
           "title": "Type",
-          "type": "string"
+          "type": "string",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
         }
       },
       "required": [
@@ -335,7 +418,9 @@
         "type"
       ],
       "title": "Base64Source",
-      "type": "object"
+      "type": "object",
+      "x-since": "1.0.0",
+      "x-stability": "experimental"
     },
     "DescriptorSpec": {
       "additionalProperties": true,
@@ -343,11 +428,15 @@
       "properties": {
         "clazz": {
           "title": "Clazz",
-          "type": "string"
+          "type": "string",
+          "x-since": "1.0.0",
+          "x-stability": "stable"
         },
         "name": {
           "title": "Name",
-          "type": "string"
+          "type": "string",
+          "x-since": "1.0.0",
+          "x-stability": "stable"
         },
         "type": {
           "anyOf": [
@@ -363,7 +452,9 @@
             }
           ],
           "default": null,
-          "title": "Type"
+          "title": "Type",
+          "x-since": "1.0.0",
+          "x-stability": "stable"
         }
       },
       "required": [
@@ -371,7 +462,9 @@
         "clazz"
       ],
       "title": "DescriptorSpec",
-      "type": "object"
+      "type": "object",
+      "x-since": "1.0.0",
+      "x-stability": "stable"
     },
     "DocumentBlock": {
       "additionalProperties": false,
@@ -380,7 +473,9 @@
         "media_type": {
           "minLength": 1,
           "title": "Media Type",
-          "type": "string"
+          "type": "string",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
         },
         "name": {
           "anyOf": [
@@ -392,7 +487,9 @@
             }
           ],
           "default": null,
-          "title": "Name"
+          "title": "Name",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
         },
         "sha256": {
           "anyOf": [
@@ -404,7 +501,9 @@
             }
           ],
           "default": null,
-          "title": "Sha256"
+          "title": "Sha256",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
         },
         "size_bytes": {
           "anyOf": [
@@ -418,7 +517,9 @@
             }
           ],
           "default": null,
-          "title": "Size Bytes"
+          "title": "Size Bytes",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
         },
         "source": {
           "discriminator": {
@@ -436,13 +537,17 @@
               "$ref": "#/$defs/UrlSource"
             }
           ],
-          "title": "Source"
+          "title": "Source",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
         },
         "type": {
           "const": "document",
           "default": "document",
           "title": "Type",
-          "type": "string"
+          "type": "string",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
         }
       },
       "required": [
@@ -451,7 +556,152 @@
         "type"
       ],
       "title": "DocumentBlock",
-      "type": "object"
+      "type": "object",
+      "x-since": "1.0.0",
+      "x-stability": "experimental"
+    },
+    "HookBindingSpec": {
+      "additionalProperties": false,
+      "description": "Agent-scoped hooks for a tool selection.",
+      "properties": {
+        "hook_point": {
+          "enum": [
+            "pre_call",
+            "post_call"
+          ],
+          "title": "Hook Point",
+          "type": "string",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
+        },
+        "hooks": {
+          "items": {
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Hooks",
+          "type": "array",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
+        },
+        "target": {
+          "$ref": "#/$defs/HookTargetSpec",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
+        }
+      },
+      "required": [
+        "target",
+        "hook_point",
+        "hooks"
+      ],
+      "title": "HookBindingSpec",
+      "type": "object",
+      "x-since": "1.0.0",
+      "x-stability": "experimental"
+    },
+    "HookSpec": {
+      "additionalProperties": false,
+      "description": "Named function implementing a hook.",
+      "if": {
+        "properties": {
+          "parameter_types": {
+            "type": "array"
+          }
+        },
+        "required": [
+          "parameter_types"
+        ]
+      },
+      "properties": {
+        "function": {
+          "title": "Function",
+          "type": "string",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
+        },
+        "parameter_types": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Parameter Types",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
+        },
+        "type": {
+          "anyOf": [
+            {
+              "enum": [
+                "python",
+                "java"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Type",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
+        }
+      },
+      "required": [
+        "name",
+        "function"
+      ],
+      "then": {
+        "properties": {
+          "parameter_types": {
+            "maxItems": 1,
+            "minItems": 1
+          },
+          "type": {
+            "const": "java"
+          }
+        },
+        "required": [
+          "type"
+        ]
+      },
+      "title": "HookSpec",
+      "type": "object",
+      "x-since": "1.0.0",
+      "x-stability": "experimental"
+    },
+    "HookTargetSpec": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/_Tools"
+        },
+        {
+          "$ref": "#/$defs/_MatchingTools"
+        },
+        {
+          "$ref": "#/$defs/_McpTools"
+        }
+      ],
+      "description": "A single YAML selector for a hook binding.",
+      "title": "HookTargetSpec",
+      "x-since": "1.0.0",
+      "x-stability": "experimental"
     },
     "ImageBlock": {
       "additionalProperties": false,
@@ -460,7 +710,9 @@
         "media_type": {
           "minLength": 1,
           "title": "Media Type",
-          "type": "string"
+          "type": "string",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
         },
         "name": {
           "anyOf": [
@@ -472,7 +724,9 @@
             }
           ],
           "default": null,
-          "title": "Name"
+          "title": "Name",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
         },
         "sha256": {
           "anyOf": [
@@ -484,7 +738,9 @@
             }
           ],
           "default": null,
-          "title": "Sha256"
+          "title": "Sha256",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
         },
         "size_bytes": {
           "anyOf": [
@@ -498,7 +754,9 @@
             }
           ],
           "default": null,
-          "title": "Size Bytes"
+          "title": "Size Bytes",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
         },
         "source": {
           "discriminator": {
@@ -516,13 +774,17 @@
               "$ref": "#/$defs/UrlSource"
             }
           ],
-          "title": "Source"
+          "title": "Source",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
         },
         "type": {
           "const": "image",
           "default": "image",
           "title": "Type",
-          "type": "string"
+          "type": "string",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
         }
       },
       "required": [
@@ -531,9 +793,12 @@
         "type"
       ],
       "title": "ImageBlock",
-      "type": "object"
+      "type": "object",
+      "x-since": "1.0.0",
+      "x-stability": "experimental"
     },
     "InjectedArg": {
+      "additionalProperties": false,
       "description": "Declarative source binding for a framework-injected tool parameter.",
       "properties": {
         "key": {
@@ -546,15 +811,21 @@
             }
           ],
           "default": null,
-          "title": "Key"
+          "title": "Key",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
         },
         "source": {
           "$ref": "#/$defs/ToolParameterSource",
-          "default": "sensory_memory"
+          "default": "sensory_memory",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
         }
       },
       "title": "InjectedArg",
-      "type": "object"
+      "type": "object",
+      "x-since": "1.0.0",
+      "x-stability": "experimental"
     },
     "InternalSubagentSpec": {
       "additionalProperties": false,
@@ -563,7 +834,9 @@
         "agent": {
           "pattern": "\\S",
           "title": "Agent",
-          "type": "string"
+          "type": "string",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
         },
         "description": {
           "anyOf": [
@@ -575,7 +848,9 @@
             }
           ],
           "default": null,
-          "title": "Description"
+          "title": "Description",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
         },
         "input_schema": {
           "anyOf": [
@@ -588,11 +863,15 @@
             }
           ],
           "default": null,
-          "title": "Input Schema"
+          "title": "Input Schema",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
         },
         "name": {
           "title": "Name",
-          "type": "string"
+          "type": "string",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
         }
       },
       "required": [
@@ -600,7 +879,9 @@
         "agent"
       ],
       "title": "InternalSubagentSpec",
-      "type": "object"
+      "type": "object",
+      "x-since": "1.0.0",
+      "x-stability": "experimental"
     },
     "MessageRole": {
       "description": "Role of a message in a chat conversation.",
@@ -611,7 +892,9 @@
         "tool"
       ],
       "title": "MessageRole",
-      "type": "string"
+      "type": "string",
+      "x-since": "1.0.0",
+      "x-stability": "stable"
     },
     "PackageSkillSpec": {
       "additionalProperties": false,
@@ -619,11 +902,15 @@
       "properties": {
         "package": {
           "title": "Package",
-          "type": "string"
+          "type": "string",
+          "x-since": "1.0.0",
+          "x-stability": "stable"
         },
         "resource": {
           "title": "Resource",
-          "type": "string"
+          "type": "string",
+          "x-since": "1.0.0",
+          "x-stability": "stable"
         }
       },
       "required": [
@@ -631,7 +918,9 @@
         "resource"
       ],
       "title": "PackageSkillSpec",
-      "type": "object"
+      "type": "object",
+      "x-since": "1.0.0",
+      "x-stability": "stable"
     },
     "PromptMessage": {
       "additionalProperties": false,
@@ -676,18 +965,24 @@
               "type": "array"
             }
           ],
-          "title": "Content"
+          "title": "Content",
+          "x-since": "1.0.0",
+          "x-stability": "stable"
         },
         "role": {
           "$ref": "#/$defs/MessageRole",
-          "default": "user"
+          "default": "user",
+          "x-since": "1.0.0",
+          "x-stability": "stable"
         }
       },
       "required": [
         "content"
       ],
       "title": "PromptMessage",
-      "type": "object"
+      "type": "object",
+      "x-since": "1.0.0",
+      "x-stability": "stable"
     },
     "PromptSpec": {
       "additionalProperties": false,
@@ -706,11 +1001,15 @@
             }
           ],
           "default": null,
-          "title": "Messages"
+          "title": "Messages",
+          "x-since": "1.0.0",
+          "x-stability": "stable"
         },
         "name": {
           "title": "Name",
-          "type": "string"
+          "type": "string",
+          "x-since": "1.0.0",
+          "x-stability": "stable"
         },
         "text": {
           "anyOf": [
@@ -722,14 +1021,18 @@
             }
           ],
           "default": null,
-          "title": "Text"
+          "title": "Text",
+          "x-since": "1.0.0",
+          "x-stability": "stable"
         }
       },
       "required": [
         "name"
       ],
       "title": "PromptSpec",
-      "type": "object"
+      "type": "object",
+      "x-since": "1.0.0",
+      "x-stability": "stable"
     },
     "SkillsSpec": {
       "additionalProperties": false,
@@ -740,46 +1043,60 @@
             "type": "string"
           },
           "title": "Classpath",
-          "type": "array"
+          "type": "array",
+          "x-since": "1.0.0",
+          "x-stability": "stable"
         },
         "name": {
           "title": "Name",
-          "type": "string"
+          "type": "string",
+          "x-since": "1.0.0",
+          "x-stability": "stable"
         },
         "package": {
           "items": {
             "$ref": "#/$defs/PackageSkillSpec"
           },
           "title": "Package",
-          "type": "array"
+          "type": "array",
+          "x-since": "1.0.0",
+          "x-stability": "stable"
         },
         "paths": {
           "items": {
             "type": "string"
           },
           "title": "Paths",
-          "type": "array"
+          "type": "array",
+          "x-since": "1.0.0",
+          "x-stability": "stable"
         },
         "url_sources": {
           "items": {
             "$ref": "#/$defs/UrlSkillSpec"
           },
           "title": "Url Sources",
-          "type": "array"
+          "type": "array",
+          "x-since": "1.0.0",
+          "x-stability": "stable"
         },
         "urls": {
           "items": {
             "type": "string"
           },
           "title": "Urls",
-          "type": "array"
+          "type": "array",
+          "x-since": "1.0.0",
+          "x-stability": "stable"
         }
       },
       "required": [
         "name"
       ],
       "title": "SkillsSpec",
-      "type": "object"
+      "type": "object",
+      "x-since": "1.0.0",
+      "x-stability": "stable"
     },
     "TextBlock": {
       "additionalProperties": false,
@@ -788,20 +1105,26 @@
         "text": {
           "default": "",
           "title": "Text",
-          "type": "string"
+          "type": "string",
+          "x-since": "1.0.0",
+          "x-stability": "stable"
         },
         "type": {
           "const": "text",
           "default": "text",
           "title": "Type",
-          "type": "string"
+          "type": "string",
+          "x-since": "1.0.0",
+          "x-stability": "stable"
         }
       },
       "required": [
         "type"
       ],
       "title": "TextBlock",
-      "type": "object"
+      "type": "object",
+      "x-since": "1.0.0",
+      "x-stability": "stable"
     },
     "ToolParameterSource": {
       "description": "Source for a framework-injected tool parameter.",
@@ -811,42 +1134,51 @@
         "short_term_memory"
       ],
       "title": "ToolParameterSource",
-      "type": "string"
+      "type": "string",
+      "x-since": "1.0.0",
+      "x-stability": "experimental"
     },
     "ToolSpec": {
       "additionalProperties": false,
       "description": "Points ``function:`` at a callable tool.\n\n``function`` is written as ``<module-or-class>:<qualname>`` \u2014 the\ncolon separates the Python module (or Java class FQN) from the\nattribute path inside it. For Python, the right side may be a\nnested ``Class.method``.\n\n``parameter_types`` is required when ``type: java`` and is forbidden\notherwise (Python tools are reflected from the callable signature).\nThe list contains one string per declared parameter of the Java\nmethod, in declaration order \u2014 the loader uses it to disambiguate\noverloaded methods on the Java class. Each string is one of:\n\n- A Java primitive name: one of ``boolean``, ``byte``, ``short``,\n  ``int``, ``long``, ``float``, ``double``, ``char``.\n- A fully-qualified Java reference type (including boxed\n  primitives), e.g. ``java.lang.Double``, ``java.lang.String``,\n  ``java.util.List``.\n\nGeneric type arguments are not part of the JVM method descriptor\nand must not be included (``java.util.List``, not\n``java.util.List<String>``).",
+      "else": {
+        "properties": {
+          "parameter_types": {
+            "type": "null"
+          }
+        }
+      },
+      "if": {
+        "properties": {
+          "type": {
+            "const": "java"
+          }
+        },
+        "required": [
+          "type"
+        ]
+      },
       "properties": {
         "function": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Function"
+          "title": "Function",
+          "type": "string",
+          "x-since": "1.0.0",
+          "x-stability": "stable"
         },
         "injected_args": {
           "additionalProperties": {
-            "anyOf": [
-              {
-                "$ref": "#/$defs/InjectedArg"
-              },
-              {
-                "additionalProperties": true,
-                "type": "object"
-              }
-            ]
+            "$ref": "#/$defs/InjectedArg"
           },
           "title": "Injected Args",
-          "type": "object"
+          "type": "object",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
         },
         "name": {
           "title": "Name",
-          "type": "string"
+          "type": "string",
+          "x-since": "1.0.0",
+          "x-stability": "stable"
         },
         "parameter_types": {
           "anyOf": [
@@ -861,7 +1193,29 @@
             }
           ],
           "default": null,
-          "title": "Parameter Types"
+          "title": "Parameter Types",
+          "x-since": "1.0.0",
+          "x-stability": "stable"
+        },
+        "post_hooks": {
+          "items": {
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "title": "Post Hooks",
+          "type": "array",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
+        },
+        "pre_hooks": {
+          "items": {
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "title": "Pre Hooks",
+          "type": "array",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
         },
         "type": {
           "anyOf": [
@@ -877,14 +1231,29 @@
             }
           ],
           "default": null,
-          "title": "Type"
+          "title": "Type",
+          "x-since": "1.0.0",
+          "x-stability": "stable"
         }
       },
       "required": [
-        "name"
+        "name",
+        "function"
       ],
+      "then": {
+        "properties": {
+          "parameter_types": {
+            "type": "array"
+          }
+        },
+        "required": [
+          "parameter_types"
+        ]
+      },
       "title": "ToolSpec",
-      "type": "object"
+      "type": "object",
+      "x-since": "1.0.0",
+      "x-stability": "stable"
     },
     "UrlSkillSpec": {
       "additionalProperties": false,
@@ -893,7 +1262,9 @@
         "allow_insecure_http": {
           "default": false,
           "title": "Allow Insecure Http",
-          "type": "boolean"
+          "type": "boolean",
+          "x-since": "1.0.0",
+          "x-stability": "stable"
         },
         "sha256": {
           "anyOf": [
@@ -905,18 +1276,24 @@
             }
           ],
           "default": null,
-          "title": "Sha256"
+          "title": "Sha256",
+          "x-since": "1.0.0",
+          "x-stability": "stable"
         },
         "url": {
           "title": "Url",
-          "type": "string"
+          "type": "string",
+          "x-since": "1.0.0",
+          "x-stability": "stable"
         }
       },
       "required": [
         "url"
       ],
       "title": "UrlSkillSpec",
-      "type": "object"
+      "type": "object",
+      "x-since": "1.0.0",
+      "x-stability": "stable"
     },
     "UrlSource": {
       "additionalProperties": false,
@@ -926,12 +1303,16 @@
           "const": "url",
           "default": "url",
           "title": "Type",
-          "type": "string"
+          "type": "string",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
         },
         "url": {
           "minLength": 1,
           "title": "Url",
-          "type": "string"
+          "type": "string",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
         }
       },
       "required": [
@@ -939,7 +1320,9 @@
         "type"
       ],
       "title": "UrlSource",
-      "type": "object"
+      "type": "object",
+      "x-since": "1.0.0",
+      "x-stability": "experimental"
     },
     "VideoBlock": {
       "additionalProperties": false,
@@ -948,7 +1331,9 @@
         "media_type": {
           "minLength": 1,
           "title": "Media Type",
-          "type": "string"
+          "type": "string",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
         },
         "name": {
           "anyOf": [
@@ -960,7 +1345,9 @@
             }
           ],
           "default": null,
-          "title": "Name"
+          "title": "Name",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
         },
         "sha256": {
           "anyOf": [
@@ -972,7 +1359,9 @@
             }
           ],
           "default": null,
-          "title": "Sha256"
+          "title": "Sha256",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
         },
         "size_bytes": {
           "anyOf": [
@@ -986,7 +1375,9 @@
             }
           ],
           "default": null,
-          "title": "Size Bytes"
+          "title": "Size Bytes",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
         },
         "source": {
           "discriminator": {
@@ -1004,13 +1395,17 @@
               "$ref": "#/$defs/UrlSource"
             }
           ],
-          "title": "Source"
+          "title": "Source",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
         },
         "type": {
           "const": "video",
           "default": "video",
           "title": "Type",
-          "type": "string"
+          "type": "string",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
         }
       },
       "required": [
@@ -1019,7 +1414,130 @@
         "type"
       ],
       "title": "VideoBlock",
-      "type": "object"
+      "type": "object",
+      "x-since": "1.0.0",
+      "x-stability": "experimental"
+    },
+    "_MatchingTools": {
+      "additionalProperties": false,
+      "properties": {
+        "tools_matching": {
+          "pattern": "\\S",
+          "title": "Tools Matching",
+          "type": "string",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
+        }
+      },
+      "required": [
+        "tools_matching"
+      ],
+      "title": "_MatchingTools",
+      "type": "object",
+      "x-since": "1.0.0",
+      "x-stability": "experimental"
+    },
+    "_McpTools": {
+      "additionalProperties": false,
+      "properties": {
+        "mcp_tools": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/_McpToolsByServer"
+            },
+            {
+              "$ref": "#/$defs/_McpToolsByServerAndPattern"
+            }
+          ],
+          "title": "Mcp Tools",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
+        }
+      },
+      "required": [
+        "mcp_tools"
+      ],
+      "title": "_McpTools",
+      "type": "object",
+      "x-since": "1.0.0",
+      "x-stability": "experimental"
+    },
+    "_McpToolsByServer": {
+      "additionalProperties": false,
+      "properties": {
+        "server": {
+          "pattern": "\\S",
+          "title": "Server",
+          "type": "string",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
+        }
+      },
+      "required": [
+        "server"
+      ],
+      "title": "_McpToolsByServer",
+      "type": "object",
+      "x-since": "1.0.0",
+      "x-stability": "experimental"
+    },
+    "_McpToolsByServerAndPattern": {
+      "additionalProperties": false,
+      "properties": {
+        "pattern": {
+          "pattern": "\\S",
+          "title": "Pattern",
+          "type": "string",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
+        },
+        "server": {
+          "pattern": "\\S",
+          "title": "Server",
+          "type": "string",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
+        }
+      },
+      "required": [
+        "server",
+        "pattern"
+      ],
+      "title": "_McpToolsByServerAndPattern",
+      "type": "object",
+      "x-since": "1.0.0",
+      "x-stability": "experimental"
+    },
+    "_Tools": {
+      "additionalProperties": false,
+      "properties": {
+        "tools": {
+          "anyOf": [
+            {
+              "const": "*",
+              "type": "string"
+            },
+            {
+              "items": {
+                "pattern": "\\S",
+                "type": "string"
+              },
+              "minItems": 1,
+              "type": "array"
+            }
+          ],
+          "title": "Tools",
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
+        }
+      },
+      "required": [
+        "tools"
+      ],
+      "title": "_Tools",
+      "type": "object",
+      "x-since": "1.0.0",
+      "x-stability": "experimental"
     }
   },
   "additionalProperties": false,
@@ -1030,137 +1548,554 @@
         "$ref": "#/$defs/ActionSpec"
       },
       "title": "Actions",
-      "type": "array"
+      "type": "array",
+      "x-since": "1.0.0",
+      "x-stability": "stable"
     },
     "agents": {
       "items": {
         "$ref": "#/$defs/AgentSpec"
       },
       "title": "Agents",
-      "type": "array"
+      "type": "array",
+      "x-since": "1.0.0",
+      "x-stability": "stable"
     },
     "chat_model_connections": {
       "items": {
         "$ref": "#/$defs/DescriptorSpec"
       },
       "title": "Chat Model Connections",
-      "type": "array"
+      "type": "array",
+      "x-since": "1.0.0",
+      "x-stability": "stable"
     },
     "chat_model_setups": {
       "items": {
         "$ref": "#/$defs/DescriptorSpec"
       },
       "title": "Chat Model Setups",
-      "type": "array"
+      "type": "array",
+      "x-since": "1.0.0",
+      "x-stability": "stable"
     },
     "decision_model_connections": {
       "items": {
         "$ref": "#/$defs/DescriptorSpec"
       },
       "title": "Decision Model Connections",
-      "type": "array"
+      "type": "array",
+      "x-since": "1.0.0",
+      "x-stability": "experimental"
     },
     "decision_model_setups": {
       "items": {
         "$ref": "#/$defs/DescriptorSpec"
       },
       "title": "Decision Model Setups",
-      "type": "array"
+      "type": "array",
+      "x-since": "1.0.0",
+      "x-stability": "experimental"
     },
     "embedding_model_connections": {
       "items": {
         "$ref": "#/$defs/DescriptorSpec"
       },
       "title": "Embedding Model Connections",
-      "type": "array"
+      "type": "array",
+      "x-since": "1.0.0",
+      "x-stability": "stable"
     },
     "embedding_model_setups": {
       "items": {
         "$ref": "#/$defs/DescriptorSpec"
       },
       "title": "Embedding Model Setups",
-      "type": "array"
+      "type": "array",
+      "x-since": "1.0.0",
+      "x-stability": "stable"
+    },
+    "hooks": {
+      "items": {
+        "$ref": "#/$defs/HookSpec"
+      },
+      "title": "Hooks",
+      "type": "array",
+      "x-since": "1.0.0",
+      "x-stability": "experimental"
     },
     "mcp_servers": {
       "items": {
         "$ref": "#/$defs/DescriptorSpec"
       },
       "title": "Mcp Servers",
-      "type": "array"
+      "type": "array",
+      "x-since": "1.0.0",
+      "x-stability": "stable"
     },
     "media_model_connections": {
       "items": {
         "$ref": "#/$defs/DescriptorSpec"
       },
       "title": "Media Model Connections",
-      "type": "array"
+      "type": "array",
+      "x-since": "1.0.0",
+      "x-stability": "experimental"
     },
     "media_model_setups": {
       "items": {
         "$ref": "#/$defs/DescriptorSpec"
       },
       "title": "Media Model Setups",
-      "type": "array"
+      "type": "array",
+      "x-since": "1.0.0",
+      "x-stability": "experimental"
     },
     "model_routers": {
       "items": {
         "$ref": "#/$defs/DescriptorSpec"
       },
       "title": "Model Routers",
-      "type": "array"
+      "type": "array",
+      "x-since": "1.0.0",
+      "x-stability": "experimental"
     },
     "prompts": {
       "items": {
         "$ref": "#/$defs/PromptSpec"
       },
       "title": "Prompts",
-      "type": "array"
+      "type": "array",
+      "x-since": "1.0.0",
+      "x-stability": "stable"
     },
     "rerank_model_connections": {
       "items": {
         "$ref": "#/$defs/DescriptorSpec"
       },
       "title": "Rerank Model Connections",
-      "type": "array"
+      "type": "array",
+      "x-since": "1.0.0",
+      "x-stability": "experimental"
     },
     "rerank_model_setups": {
       "items": {
         "$ref": "#/$defs/DescriptorSpec"
       },
       "title": "Rerank Model Setups",
-      "type": "array"
+      "type": "array",
+      "x-since": "1.0.0",
+      "x-stability": "experimental"
     },
     "skills": {
       "items": {
         "$ref": "#/$defs/SkillsSpec"
       },
       "title": "Skills",
-      "type": "array"
+      "type": "array",
+      "x-since": "1.0.0",
+      "x-stability": "stable"
     },
     "subagents": {
       "items": {
         "$ref": "#/$defs/DescriptorSpec"
       },
       "title": "Subagents",
-      "type": "array"
+      "type": "array",
+      "x-since": "1.0.0",
+      "x-stability": "experimental"
     },
     "tools": {
       "items": {
-        "$ref": "#/$defs/ToolSpec"
+        "$ref": "#/$defs/ToolSpec",
+        "properties": {
+          "post_hooks": {
+            "maxItems": 0
+          },
+          "pre_hooks": {
+            "maxItems": 0
+          }
+        }
       },
       "title": "Tools",
-      "type": "array"
+      "type": "array",
+      "x-since": "1.0.0",
+      "x-stability": "stable"
     },
     "vector_stores": {
       "items": {
         "$ref": "#/$defs/DescriptorSpec"
       },
       "title": "Vector Stores",
-      "type": "array"
+      "type": "array",
+      "x-since": "1.0.0",
+      "x-stability": "stable"
     }
   },
   "title": "YamlAgentsDocument",
   "type": "object",
-  "x-clazz-aliases": {},
-  "x-event-aliases": {}
+  "x-clazz-aliases": {
+    "chat_model": {
+      "java": {
+        "anthropic": {
+          "x-since": "1.0.0",
+          "x-stability": "stable"
+        },
+        "azure_openai": {
+          "x-since": "1.0.0",
+          "x-stability": "stable"
+        },
+        "bedrock": {
+          "x-since": "1.0.0",
+          "x-stability": "stable"
+        },
+        "gemini": {
+          "x-since": "1.0.0",
+          "x-stability": "stable"
+        },
+        "ollama": {
+          "x-since": "1.0.0",
+          "x-stability": "stable"
+        },
+        "openai_completions": {
+          "x-since": "1.0.0",
+          "x-stability": "stable"
+        },
+        "openai_responses": {
+          "x-since": "1.0.0",
+          "x-stability": "stable"
+        },
+        "vllm": {
+          "x-since": "1.0.0",
+          "x-stability": "stable"
+        },
+        "watsonx": {
+          "x-since": "1.0.0",
+          "x-stability": "stable"
+        }
+      },
+      "python": {
+        "anthropic": {
+          "x-since": "1.0.0",
+          "x-stability": "stable"
+        },
+        "azure_openai": {
+          "x-since": "1.0.0",
+          "x-stability": "stable"
+        },
+        "dashscope": {
+          "x-since": "1.0.0",
+          "x-stability": "stable"
+        },
+        "ollama": {
+          "x-since": "1.0.0",
+          "x-stability": "stable"
+        },
+        "openai": {
+          "x-since": "1.0.0",
+          "x-stability": "stable"
+        },
+        "vllm": {
+          "x-since": "1.0.0",
+          "x-stability": "stable"
+        },
+        "watsonx": {
+          "x-since": "1.0.0",
+          "x-stability": "stable"
+        }
+      }
+    },
+    "chat_model_connection": {
+      "java": {
+        "anthropic": {
+          "x-since": "1.0.0",
+          "x-stability": "stable"
+        },
+        "azure_openai": {
+          "x-since": "1.0.0",
+          "x-stability": "stable"
+        },
+        "bedrock": {
+          "x-since": "1.0.0",
+          "x-stability": "stable"
+        },
+        "gemini": {
+          "x-since": "1.0.0",
+          "x-stability": "stable"
+        },
+        "ollama": {
+          "x-since": "1.0.0",
+          "x-stability": "stable"
+        },
+        "openai_completions": {
+          "x-since": "1.0.0",
+          "x-stability": "stable"
+        },
+        "openai_responses": {
+          "x-since": "1.0.0",
+          "x-stability": "stable"
+        },
+        "vllm": {
+          "x-since": "1.0.0",
+          "x-stability": "stable"
+        },
+        "watsonx": {
+          "x-since": "1.0.0",
+          "x-stability": "stable"
+        }
+      },
+      "python": {
+        "anthropic": {
+          "x-since": "1.0.0",
+          "x-stability": "stable"
+        },
+        "azure_openai": {
+          "x-since": "1.0.0",
+          "x-stability": "stable"
+        },
+        "dashscope": {
+          "x-since": "1.0.0",
+          "x-stability": "stable"
+        },
+        "ollama": {
+          "x-since": "1.0.0",
+          "x-stability": "stable"
+        },
+        "openai": {
+          "x-since": "1.0.0",
+          "x-stability": "stable"
+        },
+        "vllm": {
+          "x-since": "1.0.0",
+          "x-stability": "stable"
+        },
+        "watsonx": {
+          "x-since": "1.0.0",
+          "x-stability": "stable"
+        }
+      }
+    },
+    "decision_model": {
+      "python": {
+        "openai": {
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
+        },
+        "typesafe": {
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
+        }
+      }
+    },
+    "decision_model_connection": {
+      "python": {
+        "openai": {
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
+        },
+        "typesafe": {
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
+        }
+      }
+    },
+    "embedding_model": {
+      "java": {
+        "bedrock": {
+          "x-since": "1.0.0",
+          "x-stability": "stable"
+        },
+        "ollama": {
+          "x-since": "1.0.0",
+          "x-stability": "stable"
+        },
+        "openai": {
+          "x-since": "1.0.0",
+          "x-stability": "stable"
+        }
+      },
+      "python": {
+        "dashscope": {
+          "x-since": "1.0.0",
+          "x-stability": "stable"
+        },
+        "ollama": {
+          "x-since": "1.0.0",
+          "x-stability": "stable"
+        },
+        "openai": {
+          "x-since": "1.0.0",
+          "x-stability": "stable"
+        }
+      }
+    },
+    "embedding_model_connection": {
+      "java": {
+        "bedrock": {
+          "x-since": "1.0.0",
+          "x-stability": "stable"
+        },
+        "ollama": {
+          "x-since": "1.0.0",
+          "x-stability": "stable"
+        },
+        "openai": {
+          "x-since": "1.0.0",
+          "x-stability": "stable"
+        }
+      },
+      "python": {
+        "dashscope": {
+          "x-since": "1.0.0",
+          "x-stability": "stable"
+        },
+        "ollama": {
+          "x-since": "1.0.0",
+          "x-stability": "stable"
+        },
+        "openai": {
+          "x-since": "1.0.0",
+          "x-stability": "stable"
+        }
+      }
+    },
+    "mcp_server": {
+      "java": {
+        "mcp": {
+          "x-since": "1.0.0",
+          "x-stability": "stable"
+        }
+      },
+      "python": {
+        "mcp": {
+          "x-since": "1.0.0",
+          "x-stability": "stable"
+        }
+      }
+    },
+    "media_model": {
+      "python": {
+        "dashscope_asr": {
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
+        },
+        "dashscope_image": {
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
+        },
+        "dashscope_tts": {
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
+        },
+        "dashscope_video": {
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
+        }
+      }
+    },
+    "media_model_connection": {
+      "python": {
+        "dashscope": {
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
+        }
+      }
+    },
+    "model_router": {
+      "java": {
+        "router": {
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
+        }
+      },
+      "python": {
+        "router": {
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
+        }
+      }
+    },
+    "rerank_model": {
+      "python": {
+        "dashscope": {
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
+        }
+      }
+    },
+    "rerank_model_connection": {
+      "python": {
+        "dashscope": {
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
+        }
+      }
+    },
+    "vector_store": {
+      "java": {
+        "milvus": {
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
+        },
+        "opensearch": {
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
+        },
+        "s3_vectors": {
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
+        }
+      },
+      "python": {
+        "mem0": {
+          "x-since": "1.0.0",
+          "x-stability": "experimental"
+        }
+      }
+    }
+  },
+  "x-event-aliases": {
+    "chat_request": {
+      "x-since": "1.0.0",
+      "x-stability": "stable"
+    },
+    "chat_response": {
+      "x-since": "1.0.0",
+      "x-stability": "stable"
+    },
+    "context_retrieval_request": {
+      "x-since": "1.0.0",
+      "x-stability": "stable"
+    },
+    "context_retrieval_response": {
+      "x-since": "1.0.0",
+      "x-stability": "stable"
+    },
+    "decision_request": {
+      "x-since": "1.0.0",
+      "x-stability": "experimental"
+    },
+    "decision_response": {
+      "x-since": "1.0.0",
+      "x-stability": "experimental"
+    },
+    "input": {
+      "x-since": "1.0.0",
+      "x-stability": "stable"
+    },
+    "output": {
+      "x-since": "1.0.0",
+      "x-stability": "stable"
+    },
+    "tool_request": {
+      "x-since": "1.0.0",
+      "x-stability": "stable"
+    },
+    "tool_response": {
+      "x-since": "1.0.0",
+      "x-stability": "stable"
+    }
+  },
+  "x-since": "1.0.0",
+  "x-stability": "stable"
 }

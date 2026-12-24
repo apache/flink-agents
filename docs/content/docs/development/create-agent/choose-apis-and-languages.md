@@ -44,7 +44,7 @@ Choose one of the three APIs to define the Agent:
 
 The language used to define the Agent does not require every Action and Resource to
 use the same language. A Java-defined Agent can use supported Python components, and
-a Python-defined Agent can use supported Java components. In YAML, Actions, Tools,
+a Python-defined Agent can use supported Java components. In YAML, Actions, Tools, Hooks,
 and Resources configured by implementation class accept `type: java` or
 `type: python`; an omitted `type` defaults to `python`. Prompts and Skills do not
 accept `type`. See [Selecting the implementation language]({{< ref "docs/development/create-agent/yaml#selecting-the-implementation-language" >}}).
@@ -55,6 +55,7 @@ Cross-language support is available for the following component APIs:
 |---|---|
 | Actions | [Cross-language Actions]({{< ref "docs/development/create-agent/actions#cross-language-actions" >}}) |
 | Function Tools | [YAML cross-language example]({{< ref "docs/development/create-agent/yaml#cross-language-agents" >}}) and [Tool Use]({{< ref "docs/development/calling-llms/tool_use" >}}) |
+| Hooks | [Hook declarations]({{< ref "docs/development/create-agent/yaml#hook-declarations" >}}) and [Hooks]({{< ref "docs/development/calling-llms/hooks" >}}) |
 | Chat models, embedding models, and vector stores | [Cross-Language Resources]({{< ref "docs/development/create-agent/resources#cross-language-resources" >}}) |
 | Decision models | [Decision Models]({{< ref "docs/development/decision_models" >}}) and [Cross-Language Resources]({{< ref "docs/development/create-agent/resources#cross-language-resources" >}}) |
 | Media models | [Media Models]({{< ref "docs/development/media_models" >}}) and [Cross-Language Resources]({{< ref "docs/development/create-agent/resources#cross-language-resources" >}}) |

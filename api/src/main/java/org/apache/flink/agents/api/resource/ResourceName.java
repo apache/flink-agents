@@ -104,6 +104,7 @@ public final class ResourceName {
         public static final String AZURE_OPENAI_CONNECTION =
                 "org.apache.flink.agents.integrations.chatmodels.openai.AzureOpenAIChatModelConnection";
 
+        @Stable(since = ApiVersions.V1_0_0)
         public static final String AZURE_OPENAI_SETUP =
                 "org.apache.flink.agents.integrations.chatmodels.openai.AzureOpenAIChatModelSetup";
 
@@ -142,6 +143,7 @@ public final class ResourceName {
             public static final String AZURE_OPENAI_CONNECTION =
                     "flink_agents.integrations.chat_models.azure.azure_openai_chat_model.AzureOpenAIChatModelConnection";
 
+            @Stable(since = ApiVersions.V1_0_0)
             public static final String AZURE_OPENAI_SETUP =
                     "flink_agents.integrations.chat_models.azure.azure_openai_chat_model.AzureOpenAIChatModelSetup";
 
@@ -314,10 +316,12 @@ public final class ResourceName {
                 "org.apache.flink.agents.integrations.vectorstores.elasticsearch.ElasticsearchVectorStore";
 
         // Amazon OpenSearch (Serverless or Service domains)
+        @Experimental(since = ApiVersions.V1_0_0)
         public static final String OPENSEARCH_VECTOR_STORE =
                 "org.apache.flink.agents.integrations.vectorstores.opensearch.OpenSearchVectorStore";
 
         // Amazon S3 Vectors
+        @Experimental(since = ApiVersions.V1_0_0)
         public static final String S3_VECTORS_VECTOR_STORE =
                 "org.apache.flink.agents.integrations.vectorstores.s3vectors.S3VectorsVectorStore";
 
@@ -338,6 +342,7 @@ public final class ResourceName {
                     "flink_agents.integrations.vector_stores.chroma.chroma_vector_store.ChromaVectorStore";
 
             // Mem0 (gateway to Mem0's native vector stores: pgvector, milvus, qdrant, redis, ...)
+            @Experimental(since = ApiVersions.V1_0_0)
             public static final String MEM0_VECTOR_STORE =
                     "flink_agents.integrations.vector_stores.mem0.mem0_vector_store.Mem0VectorStore";
 

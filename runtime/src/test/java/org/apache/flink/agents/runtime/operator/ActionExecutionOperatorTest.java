@@ -1210,6 +1210,105 @@ public class ActionExecutionOperatorTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    @Timeout(30)
+    void queuedInputEventSurvivesRepeatedRestore(boolean withStore) throws Exception {
+        // The parallel engine is off here, as it always is on JDK 21. Restored keys then resume
+        // only when their kick mails run, so nothing executes before the final drain.
+        AgentConfiguration config = new AgentConfiguration();
+        config.set(AgentExecutionOptions.PARALLEL_EXECUTION_ENABLED, false);
+        AgentPlan agentPlan = TestAgent.getAgentPlanWithConfig(config);
+        InMemoryActionStateStore store = withStore ? new InMemoryActionStateStore(false) : null;
+        TestAgent.ACTION1_CALL_COUNTER.set(0);
+        TestAgent.ACTION2_CALL_COUNTER.set(0);
+
+        OperatorSubtaskState snapshot;
+        try (KeyedOneInputStreamOperatorTestHarness<Long, Long, Object> original =
+                moduloTenKeyHarness(agentPlan, store)) {
+            original.open();
+            original.processElement(new StreamRecord<>(1L));
+            // Same key as 1, so it waits in pendingInputEvents behind 1's action task.
+            original.processElement(new StreamRecord<>(11L));
+            original.processElement(new StreamRecord<>(2L));
+            snapshot = original.snapshot(1L, 1L);
+        }
+        try (KeyedOneInputStreamOperatorTestHarness<Long, Long, Object> restored =
+                moduloTenKeyHarness(agentPlan, store)) {
+            restored.initializeState(snapshot);
+            restored.open();
+            // Checkpoint again before the restored kick mails run.
+            snapshot = restored.snapshot(2L, 2L);
+        }
+        assertThat(TestAgent.ACTION1_CALL_COUNTER.get()).isZero();
+
+        try (KeyedOneInputStreamOperatorTestHarness<Long, Long, Object> restored =
+                moduloTenKeyHarness(agentPlan, store)) {
+            restored.initializeState(snapshot);
+            restored.open();
+            ActionExecutionOperator<?, ?> operator =
+                    (ActionExecutionOperator<?, ?>) restored.getOperator();
+            operator.waitInFlightEventsFinished();
+
+            assertThat(restored.getRecordOutput())
+                    .extracting(StreamRecord::getValue)
+                    .containsExactlyInAnyOrder(4L, 24L, 6L)
+                    .containsSubsequence(4L, 24L);
+            assertThat(operator.getOperatorStateManager().getProcessingKeys()).isEmpty();
+        }
+        assertThat(TestAgent.ACTION1_CALL_COUNTER.get()).isEqualTo(3);
+        assertThat(TestAgent.ACTION2_CALL_COUNTER.get()).isEqualTo(3);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    @Timeout(30)
+    void pendingChainedActionSurvivesRestore(boolean withStore) throws Exception {
+        AgentConfiguration config = new AgentConfiguration();
+        config.set(AgentExecutionOptions.PARALLEL_EXECUTION_ENABLED, false);
+        AgentPlan agentPlan = TestAgent.getAgentPlanWithConfig(config);
+        InMemoryActionStateStore store = withStore ? new InMemoryActionStateStore(false) : null;
+        TestAgent.ACTION1_CALL_COUNTER.set(0);
+        TestAgent.ACTION2_CALL_COUNTER.set(0);
+
+        OperatorSubtaskState snapshot;
+        try (KeyedOneInputStreamOperatorTestHarness<Long, Long, Object> original =
+                moduloTenKeyHarness(agentPlan, store)) {
+            original.open();
+            original.processElement(new StreamRecord<>(1L));
+            // Run only action1. Its MiddleEvent leaves action2 queued and tmp in short-term memory.
+            original.getTaskMailbox().take(TaskMailbox.MIN_PRIORITY).run();
+            assertThat(TestAgent.ACTION1_CALL_COUNTER.get()).isEqualTo(1);
+            assertThat(TestAgent.ACTION2_CALL_COUNTER.get()).isZero();
+            assertThat(original.getRecordOutput()).isEmpty();
+            snapshot = original.snapshot(1L, 1L);
+        }
+
+        try (KeyedOneInputStreamOperatorTestHarness<Long, Long, Object> restored =
+                moduloTenKeyHarness(agentPlan, store)) {
+            restored.initializeState(snapshot);
+            restored.open();
+            ActionExecutionOperator<?, ?> operator =
+                    (ActionExecutionOperator<?, ?>) restored.getOperator();
+            operator.waitInFlightEventsFinished();
+
+            assertThat(restored.getRecordOutput())
+                    .extracting(StreamRecord::getValue)
+                    .containsExactly(4L);
+            assertThat(operator.getOperatorStateManager().getProcessingKeys()).isEmpty();
+        }
+        assertThat(TestAgent.ACTION1_CALL_COUNTER.get()).isEqualTo(1);
+        assertThat(TestAgent.ACTION2_CALL_COUNTER.get()).isEqualTo(1);
+    }
+
+    private static KeyedOneInputStreamOperatorTestHarness<Long, Long, Object> moduloTenKeyHarness(
+            AgentPlan agentPlan, InMemoryActionStateStore store) throws Exception {
+        return new KeyedOneInputStreamOperatorTestHarness<>(
+                new ActionExecutionOperatorFactory<>(agentPlan, true, store),
+                (KeySelector<Long, Long>) value -> value % 10,
+                TypeInformation.of(Long.class));
+    }
+
     @Test
     @Timeout(15)
     void defaultSingleActionPendingEventsDrainOncePerInput() throws Exception {

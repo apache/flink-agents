@@ -16,6 +16,7 @@
 # limitations under the License.
 #################################################################################
 import json
+from typing import get_args, get_type_hints
 
 import pytest
 
@@ -101,19 +102,40 @@ def test_alias_lifecycle_is_scoped_to_each_mapping(
     }
 
 
-def test_event_alias_lifecycle(monkeypatch: pytest.MonkeyPatch) -> None:
-    definitions = {
-        "sample": _Alias("sample.Event", Stable(since="1.0.0")),
-        "legacy": "legacy.Event",
+def test_azure_openai_alias_lifecycle() -> None:
+    metadata = json.loads(export())["x-clazz-aliases"]
+    for resource in ("chat_model_connection", "chat_model"):
+        for language in ("python", "java"):
+            assert metadata[resource][language]["azure_openai"] == {
+                "x-stability": "stable",
+                "x-since": "1.0.0",
+            }
+
+
+def test_opensearch_alias_lifecycle() -> None:
+    metadata = json.loads(export())["x-clazz-aliases"]
+    assert metadata["vector_store"]["java"]["opensearch"] == {
+        "x-stability": "experimental",
+        "x-since": "1.0.0",
     }
-    monkeypatch.setattr(aliases, "_EVENT_ALIAS_DEFINITIONS", definitions)
-    monkeypatch.setattr(aliases, "EVENT_ALIASES", aliases._targets(definitions))
-    assert resolve_event_type("sample") == "sample.Event"
-    assert resolve_event_type("legacy") == "legacy.Event"
-    assert resolve_event_type("custom") == "custom"
-    assert json.loads(export())["x-event-aliases"] == {
-        "sample": {"x-stability": "stable", "x-since": "1.0.0"}
+    hints = get_type_hints(ResourceName.VectorStore.Java, include_extras=True)
+    assert get_args(hints["OPENSEARCH_VECTOR_STORE"]) == (
+        str,
+        Experimental(since="1.0.0"),
+    )
+
+
+def test_s3_vectors_alias_lifecycle() -> None:
+    metadata = json.loads(export())["x-clazz-aliases"]
+    assert metadata["vector_store"]["java"]["s3_vectors"] == {
+        "x-stability": "experimental",
+        "x-since": "1.0.0",
     }
+    hints = get_type_hints(ResourceName.VectorStore.Java, include_extras=True)
+    assert get_args(hints["S3_VECTORS_VECTOR_STORE"]) == (
+        str,
+        Experimental(since="1.0.0"),
+    )
 
 
 @pytest.mark.parametrize(

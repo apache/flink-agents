@@ -20,6 +20,7 @@ package org.apache.flink.agents.integrations.chatmodels.openai;
 import com.openai.client.OpenAIClient;
 import com.openai.client.okhttp.OpenAIOkHttpClient;
 import org.apache.flink.agents.api.annotation.ApiVersions;
+import org.apache.flink.agents.api.annotation.Experimental;
 import org.apache.flink.agents.api.annotation.Stable;
 import org.apache.flink.agents.api.configuration.NumericRange;
 import org.apache.flink.agents.api.configuration.ResourceConfiguration;
@@ -53,6 +54,14 @@ public abstract class OpenAICompatibleConnectionConfiguration extends ResourceCo
                     .description("Extra HTTP headers included in every request.")
                     .build();
 
+    @Experimental(since = ApiVersions.V1_0_0)
+    @SuppressWarnings("unchecked")
+    public static final ResourceOption<Map<String, String>> DEFAULT_QUERY =
+            ResourceOption.builder(
+                            "default_query", (Class<Map<String, String>>) (Class<?>) Map.class)
+                    .description("URL query parameters for every request.")
+                    .build();
+
     private final String apiKey;
     private final String apiBaseUrl;
     private final Duration timeout;
@@ -65,13 +74,17 @@ public abstract class OpenAICompatibleConnectionConfiguration extends ResourceCo
         this.timeout = OpenAIChatCompletionsUtils.normalizeTimeout(get(TIMEOUT));
         this.apiKey = get(apiKeyOption);
         this.apiBaseUrl = get(baseUrlOption);
-        Map<?, ?> headers = get(DEFAULT_HEADERS);
-        if (headers != null) {
-            headers.forEach(
-                    (key, value) -> {
-                        if (!(key instanceof String) || !(value instanceof String)) {
+        validateStringMap(DEFAULT_HEADERS.getKey(), get(DEFAULT_HEADERS));
+        validateStringMap(DEFAULT_QUERY.getKey(), get(DEFAULT_QUERY));
+    }
+
+    static void validateStringMap(String key, Map<?, ?> values) {
+        if (values != null) {
+            values.forEach(
+                    (name, value) -> {
+                        if (!(name instanceof String) || !(value instanceof String)) {
                             throw new IllegalArgumentException(
-                                    "default_headers: expected string names and values");
+                                    key + ": expected string names and values");
                         }
                     });
         }
@@ -92,6 +105,9 @@ public abstract class OpenAICompatibleConnectionConfiguration extends ResourceCo
         }
         if (get(DEFAULT_HEADERS) != null) {
             get(DEFAULT_HEADERS).forEach(builder::putHeader);
+        }
+        if (get(DEFAULT_QUERY) != null) {
+            get(DEFAULT_QUERY).forEach(builder::putQueryParam);
         }
         return builder.build();
     }

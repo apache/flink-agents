@@ -189,6 +189,7 @@ def test_connection_resolves_and_forwards_options(monkeypatch) -> None:
         max_retries="0",
         timeout="1.5",
         default_headers={"X-Test": "test"},
+        default_query={"route": "shared"},
         reuse_client="false",
     )
     with patch(
@@ -203,6 +204,7 @@ def test_connection_resolves_and_forwards_options(monkeypatch) -> None:
             max_retries=0,
             timeout=1.5,
             default_headers={"X-Test": "test"},
+            default_query={"route": "shared"},
             http_client=None,
         )
     explicit = OpenAIChatModelConnection(
@@ -223,6 +225,7 @@ def test_connection_resolves_and_forwards_options(monkeypatch) -> None:
         ("max_retries", 1.5),
         ("max_retries", True),
         ("default_headers", {"X-Test": 3}),
+        ("default_query", {"version": 1}),
         ("model", "wrong-owner"),
         ("async_http_client", None),
         ("reuse_client", "maybe"),
