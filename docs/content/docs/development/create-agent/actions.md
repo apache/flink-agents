@@ -238,8 +238,6 @@ For supported names, attribute access, and evaluation failures, see the
 
 Use `ctx.send_event(...)` in Python or `ctx.sendEvent(...)` in Java to send an Event.
 The Event's type and attributes determine which Actions react to it.
-An `InputEvent` cannot be sent, because the framework creates one for each input record. To
-trigger another Action in the current run, send a custom Event.
 
 To split the text cleanup example into two steps, have the first Action send a
 `review_ready` Event carrying the cleaned text. A second Action listens for that type
