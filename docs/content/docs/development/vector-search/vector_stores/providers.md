@@ -72,17 +72,21 @@ Amazon OpenSearch implements `CollectionManageableVectorStore`, enabling [Long-T
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `embedding_model` | String | None     | Model resource for text queries and documents without embeddings |
-| `endpoint` | String | Required | OpenSearch endpoint URL (e.g. `https://my-domain.us-east-1.es.amazonaws.com` for a domain, or the `*.aoss.amazonaws.com` endpoint for Serverless) |
-| `index` | String | Required | Default index name for document operations |
+| `endpoint` | String | Required | HTTP(S) endpoint URL with an optional path prefix (e.g. `https://my-domain.us-east-1.es.amazonaws.com` for a domain, or the `*.aoss.amazonaws.com` endpoint for Serverless) |
+| `index` | String | Required | Single index or alias name to use when the caller omits the collection. Wildcards, comma-separated lists and characters that are not valid in a URI path are rejected |
 | `service_type` | String | `"serverless"` | OpenSearch flavor: `"serverless"` (AOSS) or `"domain"` (OpenSearch Service) |
-| `auth` | String | `"iam"` | Authentication method: `"iam"` (SigV4) or `"basic"`. Basic auth is supported on Service domains only |
-| `username` | String | None | Username for basic authentication (required if `auth=basic`) |
-| `password` | String | None | Password for basic authentication (required if `auth=basic`) |
+| `auth` | String | `"iam"` | Authentication method: `"iam"` (SigV4) or `"basic"`. Basic auth requires `service_type` `"domain"` |
+| `username` | String | None | Username for basic authentication. Required with `auth` `"basic"`, rejected with `"iam"` |
+| `password` | String | None | Password for basic authentication. Required with `auth` `"basic"`, rejected with `"iam"` |
 | `vector_field` | String | `"embedding"` | Name of the KNN vector field in the index |
 | `content_field` | String | `"content"` | Name of the text content field in the index |
-| `region` | String | `"us-east-1"` | AWS region |
-| `dims` | int | `1024` | Vector dimensionality used when this integration creates an index |
-| `max_bulk_mb` | int | `5` | Maximum bulk payload size in MB |
+| `region` | String | `"us-east-1"` | AWS region used to sign IAM requests |
+| `dims` | int | `1024` | Vector dimensionality used when this integration creates an index. Must equal the embedding dimension. Minimum: 1 |
+| `max_bulk_mb` | int | `5` | Bulk request size in MB at which a write is split into several requests. A single larger document is still sent. Minimum: 1 |
+
+**Collections.** The store uses the configured `index` unchanged, both by default and when a caller passes that name as the collection. It converts any other collection name to a valid index name: `Team.Docs` becomes `team-docs`.
+
+**Fields.** Document metadata is always stored in the `metadata` field, so `vector_field` and `content_field` cannot use that name. They must also differ from each other.
 
 {{< /tab >}}
 
