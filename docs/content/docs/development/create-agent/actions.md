@@ -1103,9 +1103,8 @@ while approval is pending.
   internal sub-agents, or `ctx.chat(...)` invocations.
   Registering a timer fails the job in `BATCH` execution mode with Flink's batch
   state backend (`execution.batch-state-backend.enabled`, the default).
-- **Bounded inputs.** Processing-time timers follow Flink's semantics: a job does not
-  wait for them once its input ends. A pending `TRIGGER_AFTER_CURRENT_RUN` timer may
-  therefore never fire before a bounded job finishes.
+- **Bounded inputs.** Pending `TRIGGER_AFTER_CURRENT_RUN` processing-time timers may
+  never fire before a bounded job finishes.
 
 ## Appendix
 

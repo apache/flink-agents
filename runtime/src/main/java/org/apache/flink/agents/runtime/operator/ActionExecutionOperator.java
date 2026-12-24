@@ -476,13 +476,8 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
                         : this::checkMailboxThread,
                 jobIdentifier,
                 getRuntimeContext().getUserCodeClassLoader(),
-                eventSerializer);
-
-        if (pythonBridge.getPythonRunnerContext() != null) {
-            pythonBridge
-                    .getPythonRunnerContext()
-                    .setUsesBatchStateBackend(usesBatchExecutionKeyedStateBackend);
-        }
+                eventSerializer,
+                usesBatchExecutionKeyedStateBackend);
 
         if (parallelExecutionWithoutCoroutineEnabled) {
             executionCoordinator =
@@ -520,7 +515,8 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
                         numAsyncThreads,
                         pythonBridge::releaseCurrentThreadInterpreter,
                         parallelExecutionLock,
-                        eventSerializer);
+                        eventSerializer,
+                        usesBatchExecutionKeyedStateBackend);
 
         mailboxProcessor = getMailboxProcessor();
 
@@ -1970,10 +1966,6 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
      * lifecycle pairing survives a handoff to another worker or to the mailbox. The task keeps its
      * contexts; only its claim on the shared runner context is given up.
      */
-    boolean usesBatchExecutionKeyedStateBackend() {
-        return usesBatchExecutionKeyedStateBackend;
-    }
-
     void suspendParallelAction(ActionTask task) {
         parallelExecutionLock.checkReentrant();
         checkState(contextManager.isLifecycleActive(task), "Action is not active.");

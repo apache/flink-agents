@@ -233,7 +233,13 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
     private RuntimeIdentity.OutputIdentityAllocator outputIdentities;
 
     @Nullable private SubgraphInvocation<?> subgraphInvocation;
-    private boolean usesBatchStateBackend;
+
+    /**
+     * Whether the operator uses Flink's batch state backend, which fires and discards every timer
+     * of a key as soon as the input switches to the next key. Timer registration is rejected then.
+     */
+    private final boolean usesBatchStateBackend;
+
     private SubgraphCallManager subgraphCalls = new SubgraphCallManager();
 
     /**
@@ -272,8 +278,10 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
             AgentPlan agentPlan,
             ResourceCache resourceCache,
             String jobIdentifier,
-            TypeSerializer<Event> eventSerializer) {
+            TypeSerializer<Event> eventSerializer,
+            boolean usesBatchStateBackend) {
         this.eventSerializer = eventSerializer;
+        this.usesBatchStateBackend = usesBatchStateBackend;
         this.agentMetricGroup = agentMetricGroup;
         this.mailboxThreadChecker = mailboxThreadChecker;
         this.agentPlan = agentPlan;
@@ -291,14 +299,6 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
                         || memoryEventSettings.generate(MemoryEventSettings.MemoryOp.LONG_TERM_GET)
                         || memoryEventSettings.generate(
                                 MemoryEventSettings.MemoryOp.LONG_TERM_SEARCH);
-    }
-
-    /**
-     * Rejects timer registration when the operator uses Flink's batch state backend, which fires
-     * and discards every timer of a key as soon as the input switches to the next key.
-     */
-    public void setUsesBatchStateBackend(boolean usesBatchStateBackend) {
-        this.usesBatchStateBackend = usesBatchStateBackend;
     }
 
     public void setLongTermMemory(InteranlBaseLongTermMemory ltm) {

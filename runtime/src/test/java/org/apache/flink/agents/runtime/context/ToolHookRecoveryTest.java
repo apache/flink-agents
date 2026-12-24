@@ -109,7 +109,8 @@ class ToolHookRecoveryTest {
                             resources,
                             "job",
                             TypeInformation.of(Event.class)
-                                    .createSerializer(new SerializerConfigImpl()));
+                                    .createSerializer(new SerializerConfigImpl()),
+                            false);
             ctx.setOutputIdentities(new RuntimeIdentity.OutputIdentityAllocator("execution"));
             ctx.actionName = "tool_call_action";
             ctx.durableExecutionContext =
