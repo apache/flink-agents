@@ -22,6 +22,7 @@ import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import org.apache.flink.agents.api.Event;
+import org.apache.flink.agents.api.EventType;
 import org.apache.flink.agents.api.annotation.ApiVersions;
 import org.apache.flink.agents.api.annotation.Experimental;
 
@@ -46,7 +47,7 @@ import java.util.UUID;
 @Experimental(since = ApiVersions.V1_0_0)
 public class ModelRoutingEvent extends Event {
 
-    public static final String EVENT_TYPE = "_model_routing_event";
+    public static final String EVENT_TYPE = EventType.ModelRoutingEvent;
 
     /** Where the final selected model came from. */
     public static final String SOURCE_STRATEGY = "strategy";
