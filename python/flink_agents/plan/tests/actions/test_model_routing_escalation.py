@@ -24,6 +24,7 @@ from uuid import uuid4
 
 import pytest
 from pydantic import BaseModel
+from pyflink.common.typeinfo import RowTypeInfo, Types
 
 from flink_agents.api.agents.react_agent import OutputSchema
 from flink_agents.api.chat_message import ChatMessage, ToolCallBlock
@@ -312,6 +313,17 @@ def test_unshapeable_answer_is_a_structural_rejection():
     )
     # The gated tier is called once: the schema failure is not a retry.
     assert models["small"].chat.call_count == 1
+
+
+def test_incompatible_row_field_escalates_before_the_response_is_emitted():
+    ctx, events, models, _ = setup(Escalation.tiers("small", "big"))
+    models["small"].chat.return_value = result('{"qty": "7"}')
+    models["big"].chat.return_value = result('{"qty": 7}')
+    run(ctx, schema=OutputSchema(output_schema=RowTypeInfo([Types.LONG()], ["qty"])))
+    response = events[-1]
+    assert response.structured_output.qty == 7
+    assert response.routing_metadata["escalations"][0]["signal"] == "structural"
+    assert models["small"].chat.call_count == models["big"].chat.call_count == 1
 
 
 def test_native_schema_finalizes_a_gated_answer():

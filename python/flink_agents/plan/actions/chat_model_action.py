@@ -27,7 +27,6 @@ from typing import TYPE_CHECKING, Any, Callable, Dict, List, Sequence, cast
 from uuid import UUID
 
 from pydantic import BaseModel
-from pyflink.common import Row
 from pyflink.common.typeinfo import RowTypeInfo
 
 from flink_agents.api.agents.agent import STRUCTURED_OUTPUT
@@ -51,6 +50,7 @@ from flink_agents.api.trace import (
 )
 from flink_agents.plan.actions import chat_retry_stats
 from flink_agents.plan.actions import react_loop_budget_utils as budget_utils
+from flink_agents.plan.actions._json_to_row import json_to_row
 from flink_agents.plan.actions.action import Action
 from flink_agents.plan.actions.chat_retry_stats import RETRY_STATS_CONTEXT
 from flink_agents.plan.actions.utils import support_async
@@ -465,16 +465,12 @@ def _generate_structured_output(
 ) -> Any:
     """Deserialize output to expected output schema."""
     output_schema = output_schema.output_schema
-    output = json.loads(_clean_llm_response(response.text))
-
+    text = _clean_llm_response(response.text)
+    if isinstance(output_schema, RowTypeInfo):
+        return json_to_row(text, output_schema)
+    output = json.loads(text)
     if isinstance(output_schema, type) and issubclass(output_schema, BaseModel):
         output = output_schema.model_validate(output)
-    elif isinstance(output_schema, RowTypeInfo):
-        field_names = output_schema.get_field_names()
-        values = {}
-        for field_name in field_names:
-            values[field_name] = output[field_name]
-        output = Row(**values)
     return output
 
 
