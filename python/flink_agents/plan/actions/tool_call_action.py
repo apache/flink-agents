@@ -145,6 +145,7 @@ async def process_tool_request(event: Event, ctx: RunnerContext) -> None:
             success=success,
             error=error,
             user_context=event.user_context,
+            chat_request_id=event.chat_request_id,
         )
     )
 
@@ -157,8 +158,13 @@ def _build_tool_call_executions(
     error: dict,
 ) -> list[_ToolCallExecution]:
     executions = []
-    model = ctx.get_resource(event.model, ResourceType.CHAT_MODEL)
-    allowed_tool_names = set(model.get_tool_names())
+    allowed_tool_names = None
+    if event.model is not None:
+        model = ctx.get_resource(event.model, ResourceType.CHAT_MODEL)
+        allowed_tool_names = set(model.get_tool_names())
+    elif event.chat_request_id is not None:
+        msg = "A chat tool request requires a model."
+        raise ValueError(msg)
     for tool_call in event.tool_calls:
         call_id = tool_call.call_id
         name = tool_call.name
@@ -177,7 +183,7 @@ def _build_tool_call_executions(
         # raises when the name is absent and would otherwise have to be attempted for
         # every plain tool call.
         delegated = name.startswith(TOOL_NAME_PREFIX)
-        enabled = name in allowed_tool_names
+        enabled = allowed_tool_names is None or name in allowed_tool_names
         if not enabled:
             preparation_error = ValueError(
                 f"Tool '{name}' is not enabled for model '{event.model}'."

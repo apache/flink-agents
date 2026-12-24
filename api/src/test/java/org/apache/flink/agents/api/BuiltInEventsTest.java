@@ -816,16 +816,87 @@ class BuiltInEventsTest {
                 .hasMessageContaining("Malformed built-in event of type '_tool_request_event'");
     }
 
-    @Test
-    void fromJsonRejectsToolResponseWithNonUuidRequestId() {
+    private static Stream<String> eventsWithRequestId() {
+        return validAttributesByType().entrySet().stream()
+                .filter(entry -> entry.getValue().containsKey("request_id"))
+                .map(Map.Entry::getKey);
+    }
+
+    @ParameterizedTest
+    @MethodSource("eventsWithRequestId")
+    void fromJsonRejectsNonCanonicalRequestId(String type) throws Exception {
+        Map<String, Object> attributes = validAttributesByType().get(type);
+        attributes.put("request_id", "1-2-3-4-5");
+        String json = eventJson(type, attributes);
+        assertThatThrownBy(() -> Event.fromJson(json))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining(type)
+                .cause()
+                .hasMessageContaining("request_id")
+                .hasMessageContaining("canonical UUID");
+    }
+
+    @ParameterizedTest
+    @MethodSource("malformedChatRequestIds")
+    void fromJsonRejectsToolEventsWithMalformedChatRequestId(String type, String attributes) {
         assertThatThrownBy(
                         () ->
                                 Event.fromJson(
-                                        "{\"type\":\"_tool_response_event\",\"attributes\":"
-                                                + "{\"request_id\":\"not-a-uuid\","
-                                                + "\"responses\":{}}}"))
+                                        "{\"type\":\""
+                                                + type
+                                                + "\",\"attributes\":{"
+                                                + attributes
+                                                + "}}"))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("Malformed built-in event of type '_tool_response_event'");
+                .hasMessageContaining("Malformed built-in event of type '" + type + "'")
+                .hasRootCauseInstanceOf(IllegalArgumentException.class)
+                .rootCause()
+                .hasMessageContaining("chat_request_id");
+    }
+
+    private static Stream<Arguments> malformedChatRequestIds() {
+        Stream.Builder<Arguments> cases = Stream.builder();
+        for (String value :
+                List.of(
+                        "\"bad\"",
+                        "\"\"",
+                        "5",
+                        "\"1-2-3-4-5\"",
+                        "\"0123456789abcdef0123456789abcdef\"")) {
+            cases.add(
+                    Arguments.of(
+                            "_tool_request_event",
+                            "\"model\":\"m\",\"tool_calls\":[],\"chat_request_id\":" + value));
+            cases.add(
+                    Arguments.of(
+                            "_tool_response_event",
+                            "\"request_id\":\""
+                                    + UUID.randomUUID()
+                                    + "\",\"responses\":{},\"chat_request_id\":"
+                                    + value));
+        }
+        return cases.build();
+    }
+
+    @Test
+    void fromJsonOmitsNullModelAndChatRequestId() throws Exception {
+        ToolRequestEvent request =
+                (ToolRequestEvent)
+                        Event.fromJson(
+                                "{\"type\":\"_tool_request_event\",\"attributes\":"
+                                        + "{\"model\":null,\"tool_calls\":[],"
+                                        + "\"chat_request_id\":null}}");
+        ToolResponseEvent response =
+                (ToolResponseEvent)
+                        Event.fromJson(
+                                "{\"type\":\"_tool_response_event\",\"attributes\":"
+                                        + "{\"request_id\":\""
+                                        + UUID.randomUUID()
+                                        + "\",\"responses\":{},\"chat_request_id\":null}}");
+        assertThat(request.getChatRequestId()).isNull();
+        assertThat(response.getChatRequestId()).isNull();
+        assertThat(request.getAttributes()).doesNotContainKeys("model", "chat_request_id");
+        assertThat(response.getAttributes()).doesNotContainKey("chat_request_id");
     }
 
     @Test

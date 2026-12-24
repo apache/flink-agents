@@ -19,21 +19,15 @@
 package org.apache.flink.agents.api.decision;
 
 import org.apache.flink.agents.api.annotation.Internal;
-import org.apache.flink.agents.api.utils.JsonValueCopy;
 
 import javax.annotation.Nullable;
 
 import java.math.BigInteger;
 
-/** Validates and snapshots JSON content used by decision requests and results. */
+/** Validates JSON fields used by decision requests and results. */
 @Internal
-public final class DecisionJson {
+final class DecisionJson {
     private DecisionJson() {}
-
-    @Nullable
-    public static Object copy(@Nullable Object value, String path) {
-        return JsonValueCopy.copy(value, path, true);
-    }
 
     static String string(@Nullable Object value, String field) {
         if (!(value instanceof String)) {

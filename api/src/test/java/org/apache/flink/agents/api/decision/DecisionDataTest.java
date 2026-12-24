@@ -138,6 +138,9 @@ class DecisionDataTest {
                         () -> new DecisionRequest(Map.of("nested", List.of(Double.NaN)), questions))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("input.nested[0]");
+        assertThatThrownBy(() -> Question.predicate(Map.of("steps", List.of(Double.NaN))))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("instructions.steps[0]");
         assertThatThrownBy(() -> new PredicateCriteria(Double.POSITIVE_INFINITY, null))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> Question.choice(Map.of("a", Double.NaN), "Choose."))
@@ -155,13 +158,39 @@ class DecisionDataTest {
     }
 
     @Test
-    void criteriaAreIndependentSnapshotsOfJsonContent() {
-        List<Object> description = new ArrayList<>(List.of("before"));
-        ChoiceQuestion choice = Question.choice(Map.of("a", description), "Choose.");
-        ScoreQuestion score = Question.score(List.of(description), "Rate severity.");
-        description.add("after");
-        assertThat(choice.getCriteria().get("a")).isEqualTo(List.of("before"));
-        assertThat(score.getCriteria()).isEqualTo(List.of(List.of("before")));
+    void requestAndQuestionsSnapshotJsonAtConstruction() {
+        List<Object> examples = new ArrayList<>(Arrays.asList(null, Map.of(), List.of()));
+        Map<String, Object> description = Map.of("examples", examples);
+        PredicateQuestion predicate =
+                Question.predicate(description, new PredicateCriteria(description, description));
+        ChoiceQuestion choice = Question.choice(Map.of("a", description), null);
+        ScoreQuestion score = Question.score(Arrays.asList(description, null), null);
+        Map<String, Question> questions = new LinkedHashMap<>();
+        questions.put("check", predicate);
+        questions.put("route", choice);
+        questions.put("rate", score);
+        DecisionRequest request = new DecisionRequest(description, questions);
+        questions.clear();
+        examples.clear();
+
+        assertThat(request.getQuestions().keySet()).containsExactly("check", "route", "rate");
+        assertThatThrownBy(request.getQuestions()::clear)
+                .isInstanceOf(UnsupportedOperationException.class);
+        assertDescription(request.getInput());
+        assertDescription(predicate.getInstructions());
+        assertDescription(predicate.getCriteria().getTrue());
+        assertDescription(predicate.getCriteria().getFalse());
+        assertThatThrownBy(choice.getCriteria()::clear)
+                .isInstanceOf(UnsupportedOperationException.class);
+        assertDescription(choice.getCriteria().get("a"));
+        assertThatThrownBy(score.getCriteria()::clear)
+                .isInstanceOf(UnsupportedOperationException.class);
+        assertDescription(score.getCriteria().get(0));
+        assertThat(score.getCriteria().get(1)).isNull();
+    }
+
+    private static void assertDescription(Object value) {
+        assertThat(value).isEqualTo(Map.of("examples", Arrays.asList(null, Map.of(), List.of())));
     }
 
     @Test
@@ -262,6 +291,46 @@ class DecisionDataTest {
                         new DecisionResult.ScoreAnswer(0, Map.of(0, 1.0), nullableLegend, null)
                                 .getLegend())
                 .containsEntry(0, null);
+    }
+
+    @Test
+    void resultAndScoreMapsPreserveOrderAndRejectTopLevelWrites() {
+        List<Object> examples = new ArrayList<>(Arrays.asList(null, Map.of(), List.of()));
+        Map<Integer, Object> legend = new LinkedHashMap<>();
+        legend.put(1, Map.of("examples", examples));
+        legend.put(0, null);
+        Map<Integer, Double> probabilities = new LinkedHashMap<>();
+        probabilities.put(1, 0.75);
+        probabilities.put(0, 0.25);
+        DecisionResult.ScoreAnswer score =
+                new DecisionResult.ScoreAnswer(0.75, probabilities, legend, null);
+        Map<String, DecisionResult.Answer> answers = new LinkedHashMap<>();
+        answers.put("rate", score);
+        answers.put("check", new DecisionResult.PredicateAnswer(0.5));
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        metadata.put("trace", null);
+        metadata.put("attempt", 1);
+        DecisionResult result = new DecisionResult(answers, null, null, metadata);
+        answers.clear();
+        metadata.clear();
+        probabilities.clear();
+        legend.clear();
+        examples.clear();
+
+        assertThat(result.getAnswers().keySet()).containsExactly("rate", "check");
+        assertThat(result.getMetadata().keySet()).containsExactly("trace", "attempt");
+        assertThat(result.getMetadata()).containsEntry("trace", null);
+        assertThat(score.getProbabilities().keySet()).containsExactly(1, 0);
+        assertThat(score.getLegend().keySet()).containsExactly(1, 0);
+        assertDescription(score.getLegend().get(1));
+        assertThatThrownBy(result.getAnswers()::clear)
+                .isInstanceOf(UnsupportedOperationException.class);
+        assertThatThrownBy(result.getMetadata()::clear)
+                .isInstanceOf(UnsupportedOperationException.class);
+        assertThatThrownBy(score.getProbabilities()::clear)
+                .isInstanceOf(UnsupportedOperationException.class);
+        assertThatThrownBy(score.getLegend()::clear)
+                .isInstanceOf(UnsupportedOperationException.class);
     }
 
     @Test

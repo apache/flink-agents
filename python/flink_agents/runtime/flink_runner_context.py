@@ -34,7 +34,7 @@ from flink_agents.api.chat_message import ChatMessage
 from flink_agents.api.chat_result import ChatResult
 from flink_agents.api.configuration import ReadableConfiguration
 from flink_agents.api.events.chat_event import ChatRequestEvent
-from flink_agents.api.events.event import Event
+from flink_agents.api.events.event import Event, InputEvent
 from flink_agents.api.memory.long_term_memory import (
     BaseLongTermMemory,
     LongTermMemoryOptions,
@@ -301,6 +301,17 @@ class FlinkRunnerContext(RunnerContext, ExecutionReporter):
         event : Event
             The event to be processed by the agent system.
         """
+        if event.get_type() == InputEvent.EVENT_TYPE:
+            # Java rejects this as well, but its error would reach the caller only as
+            # the cause of the RuntimeError raised below.
+            action_name = self._j_runner_context.getActionName()
+            msg = (
+                f"Action '{action_name}' cannot send an InputEvent. The framework "
+                "creates an InputEvent for each input record. To trigger another Action "
+                "in the current run, send a custom Event instead, for example "
+                'Event(type="retry").'
+            )
+            raise ValueError(msg)
         store_event_attachments(event, self)
         event_json = event.model_dump_json()
         try:

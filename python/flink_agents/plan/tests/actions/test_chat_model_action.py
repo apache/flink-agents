@@ -38,12 +38,10 @@ from flink_agents.api.tools.tool_response import ToolResponse
 from flink_agents.api.trace import ExecutionReporter
 from flink_agents.plan.actions.chat_model_action import (
     _TOOL_CALL_CONTEXT,
-    _TOOL_REQUEST_EVENT_CONTEXT,
     _clean_llm_response,
     _generate_structured_output_with_report,
     _get_tool_request_event_context,
     _save_tool_request_event_context,
-    _update_tool_call_context,
     process_chat_request_or_tool_response,
 )
 from flink_agents.runtime.tests.local_memory_object import LocalMemoryObject
@@ -108,47 +106,34 @@ def test_clean_llm_response(response: str, expected: str) -> None:
     assert _clean_llm_response(response) == expected
 
 
-def test_update_tool_call_context_stores_primitives_and_returns_messages():
-    mem = _memory()
-    initial = [ChatMessage.of(MessageRole.USER, "hi")]
-    added = [ChatMessage.of(MessageRole.ASSISTANT, "hello")]
-    result = _update_tool_call_context(mem, uuid4(), initial, added)
-    _assert_primitive(mem.get(_TOOL_CALL_CONTEXT))
-    assert all(isinstance(message, ChatMessage) for message in result)
-    assert [(m.role, m.text) for m in result] == [
-        (MessageRole.USER, "hi"),
-        (MessageRole.ASSISTANT, "hello"),
-    ]
-
-
 def test_tool_request_event_context_stores_primitive_only():
     mem = _memory()
     _save_tool_request_event_context(
         mem,
         uuid4(),
+        [ChatMessage.user("hi")],
         uuid4(),
         "ollama",
         {"k": "v"},
         OutputSchema(output_schema=_Result),
     )
-    _assert_primitive(mem.get(_TOOL_REQUEST_EVENT_CONTEXT))
+    _assert_primitive(mem.get(_TOOL_CALL_CONTEXT))
 
 
 def test_tool_request_event_context_round_trip():
     mem = _memory()
     event_id = uuid4()
-    initial_request_id = uuid4()
+    chat_id = uuid4()
     _save_tool_request_event_context(
         mem,
         event_id,
-        initial_request_id,
+        [],
+        chat_id,
         "ollama",
         None,
         OutputSchema(output_schema=_Result),
     )
-    context = _get_tool_request_event_context(mem, event_id)
-    assert context["initial_request_id"] == initial_request_id
-    assert isinstance(context["initial_request_id"], type(initial_request_id))
+    context = _get_tool_request_event_context(mem, event_id, chat_id, [])
     assert isinstance(context["output_schema"], OutputSchema)
     assert context["output_schema"].output_schema is _Result
     assert context["model"] == "ollama"
@@ -157,30 +142,24 @@ def test_tool_request_event_context_round_trip():
 def test_get_context_none_output_schema():
     mem = _memory()
     event_id = uuid4()
-    _save_tool_request_event_context(mem, event_id, uuid4(), "ollama", None, None)
-    assert mem.get(_TOOL_REQUEST_EVENT_CONTEXT)[str(event_id)]["output_schema"] is None
-    context = _get_tool_request_event_context(mem, event_id)
+    chat_id = uuid4()
+    _save_tool_request_event_context(mem, event_id, [], chat_id, "ollama", None, None)
+    assert mem.get(_TOOL_CALL_CONTEXT)[str(chat_id)]["output_schema"] is None
+    context = _get_tool_request_event_context(mem, event_id, chat_id, [])
     assert context["output_schema"] is None
 
 
-def test_request_event_key_match_after_normalization():
+def test_tool_round_preserves_message_order_after_normalization():
     mem = _memory()
-    event_id = uuid4()
-    _save_tool_request_event_context(mem, event_id, uuid4(), "ollama", None, None)
-    context = _get_tool_request_event_context(mem, event_id)
-    assert context != {}
-    assert context["model"] == "ollama"
-
-
-def test_tool_call_context_key_match_after_normalization():
-    mem = _memory()
-    request_id = uuid4()
-    initial = [ChatMessage.of(MessageRole.USER, "hi")]
-    _update_tool_call_context(mem, request_id, initial, [])
+    event_id, chat_id = uuid4(), uuid4()
+    initial = ChatMessage.user("hi")
+    _save_tool_request_event_context(
+        mem, event_id, [initial], chat_id, "ollama", None, None
+    )
     extra = ChatMessage.tool(ToolResponse.text("result").to_result_block("call"))
-    result = _update_tool_call_context(mem, request_id, None, [extra])
-    assert len(result) == 2
-    assert len(mem.get(_TOOL_CALL_CONTEXT)[str(request_id)]) == 2
+    context = _get_tool_request_event_context(mem, event_id, chat_id, [extra])
+    assert context["messages"] == [initial, extra]
+    assert _get_tool_request_event_context(mem, event_id, chat_id, []) is None
 
 
 def test_output_schema_rowtypeinfo_round_trip():
@@ -192,8 +171,9 @@ def test_output_schema_rowtypeinfo_round_trip():
             ["result"],
         )
     )
-    _save_tool_request_event_context(mem, event_id, uuid4(), "ollama", None, schema)
-    context = _get_tool_request_event_context(mem, event_id)
+    chat_id = uuid4()
+    _save_tool_request_event_context(mem, event_id, [], chat_id, "ollama", None, schema)
+    context = _get_tool_request_event_context(mem, event_id, chat_id, [])
     assert isinstance(context["output_schema"], OutputSchema)
     assert context["output_schema"].output_schema.get_field_names() == ["result"]
 
@@ -202,10 +182,11 @@ def test_save_get_preserves_model_and_prompt_args():
     mem = _memory()
     event_id = uuid4()
     prompt_args = {"a": 1, "b": "x"}
+    chat_id = uuid4()
     _save_tool_request_event_context(
-        mem, event_id, uuid4(), "ollama", prompt_args, None
+        mem, event_id, [], chat_id, "ollama", prompt_args, None
     )
-    context = _get_tool_request_event_context(mem, event_id)
+    context = _get_tool_request_event_context(mem, event_id, chat_id, [])
     assert context["model"] == "ollama"
     assert context["prompt_args"] == prompt_args
 

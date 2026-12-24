@@ -290,12 +290,7 @@ class ChatModelActionRetryTest {
         ChatModelAction.processChatRequestOrToolResponse(request, mockCtx);
         var batch = ToolRequestEvent.fromEvent(sentEvents.get(0));
         ChatModelAction.processChatRequestOrToolResponse(
-                new ToolResponseEvent(
-                        batch.getId(),
-                        Map.of("a", ToolResponse.text("42")),
-                        Map.of("a", true),
-                        Map.of()),
-                mockCtx);
+                ChatFixtures.toolResponse(batch, Map.of("a", ToolResponse.text("42"))), mockCtx);
         var end = ChatResponseEvent.fromEvent(sentEvents.get(1));
         if (override) assertThat(end.isSuccess()).isTrue();
         else assertThat(end.getError()).contains("TURN_BUDGET_EXCEEDED");
@@ -498,12 +493,7 @@ class ChatModelActionRetryTest {
         ChatModelAction.processChatRequestOrToolResponse(request, mockCtx);
         ToolRequestEvent batch = ToolRequestEvent.fromEvent(sentEvents.get(0));
         ChatModelAction.processChatRequestOrToolResponse(
-                new ToolResponseEvent(
-                        batch.getId(),
-                        Map.of("a", ToolResponse.text("42")),
-                        Map.of("a", true),
-                        Map.of()),
-                mockCtx);
+                ChatFixtures.toolResponse(batch, Map.of("a", ToolResponse.text("42"))), mockCtx);
         ChatResponseEvent end = ChatResponseEvent.fromEvent(sentEvents.get(1));
         assertThat(end.getStructuredOutput()).isEqualTo(Map.of("answer", "42"));
         verify(mockChatModel).chat(any(), any(), any());
@@ -527,11 +517,8 @@ class ChatModelActionRetryTest {
         ToolRequestEvent batch = ToolRequestEvent.fromEvent(sentEvents.get(0));
         assertThat(batch.getToolCalls()).containsExactly(first, second);
         ChatModelAction.processChatRequestOrToolResponse(
-                new ToolResponseEvent(
-                        batch.getId(),
-                        Map.of("a", ToolResponse.text("A"), "b", ToolResponse.text("B")),
-                        Map.of("a", true, "b", true),
-                        Map.of()),
+                ChatFixtures.toolResponse(
+                        batch, Map.of("a", ToolResponse.text("A"), "b", ToolResponse.text("B"))),
                 mockCtx);
         assertThat(sentEvents).hasSize(2);
         ChatResponseEvent end = ChatResponseEvent.fromEvent(sentEvents.get(1));
@@ -563,10 +550,12 @@ class ChatModelActionRetryTest {
 
         ChatModelAction.processChatRequestOrToolResponse(request, mockCtx);
 
-        Map<UUID, List<ChatMessage>> context =
-                (Map<UUID, List<ChatMessage>>) sensoryMemory.get("_TOOL_CALL_CONTEXT").getValue();
-        assertThat(context.get(request.getId())).containsExactly(user, response.getMessage());
-        ChatMessage assistant = context.get(request.getId()).get(1);
+        Map<UUID, Map<String, Object>> context =
+                (Map<UUID, Map<String, Object>>) sensoryMemory.get("_TOOL_CALL_CONTEXT").getValue();
+        List<ChatMessage> history =
+                (List<ChatMessage>) context.get(request.getId()).get("messages");
+        assertThat(history).containsExactly(user, response.getMessage());
+        ChatMessage assistant = history.get(1);
         assertThat(assistant.getMetadata())
                 .containsExactlyEntriesOf(Map.of("message_key", "value"));
         assertThat(assistant.getToolCalls()).containsExactly(call);
@@ -1033,33 +1022,29 @@ class ChatModelActionRetryTest {
         String toolCallId = "call-1";
         Map<String, Object> savedPromptArgs = Map.of("k", "v");
 
-        // Pre-seed sensory memory with the tool-request-event context that
-        // processToolResponse will look up. This simulates a prior chat round
-        // that produced a tool call.
-        Map<UUID, Object> toolRequestEventContext = new HashMap<>();
-        Map<String, Object> contextEntry = new HashMap<>();
-        contextEntry.put("initialRequestId", initialRequestId);
-        contextEntry.put("model", "test-model");
-        contextEntry.put("prompt_args", savedPromptArgs);
-        toolRequestEventContext.put(toolRequestEventId, contextEntry);
-        sensoryMemory.set("_TOOL_REQUEST_EVENT_CONTEXT", toolRequestEventContext);
-
-        // Pre-seed the tool-call context with the initial messages so
-        // updateToolCallContext can extend them with the tool response.
-        Map<UUID, Object> toolCallContext = new HashMap<>();
-        toolCallContext.put(
-                initialRequestId,
-                new ArrayList<>(List.of(new ChatMessage(MessageRole.USER, "hi"))));
-        sensoryMemory.set("_TOOL_CALL_CONTEXT", toolCallContext);
+        sensoryMemory.set(
+                "_TOOL_CALL_CONTEXT",
+                Map.of(
+                        initialRequestId,
+                        Map.of(
+                                "tool_request_id",
+                                toolRequestEventId,
+                                "model",
+                                "test-model",
+                                "prompt_args",
+                                savedPromptArgs,
+                                "messages",
+                                List.of(ChatMessage.user("hi")))));
 
         when(mockChatModel.chat(any(), any(), any())).thenReturn(ChatFixtures.response("done"));
 
         ToolResponseEvent toolResponseEvent =
                 new ToolResponseEvent(
-                        toolRequestEventId,
-                        Map.of(toolCallId, ToolResponse.text("42")),
-                        Map.of(toolCallId, true),
-                        Map.of());
+                                toolRequestEventId,
+                                Map.of(toolCallId, ToolResponse.text("42")),
+                                Map.of(toolCallId, true),
+                                Map.of())
+                        .withChatRequestId(initialRequestId);
 
         ChatModelAction.processChatRequestOrToolResponse(toolResponseEvent, mockCtx);
 
@@ -1747,28 +1732,20 @@ class ChatModelActionRetryTest {
 
         @SuppressWarnings("unchecked")
         Map<UUID, Map<String, Object>> parked =
-                (Map<UUID, Map<String, Object>>)
-                        sensoryMemory.get("_TOOL_REQUEST_EVENT_CONTEXT").getValue();
+                (Map<UUID, Map<String, Object>>) sensoryMemory.get("_TOOL_CALL_CONTEXT").getValue();
         Object checkpointed =
                 MAPPER.readValue(
-                        MAPPER.writeValueAsBytes(parked.get(toolB.getId()).get("user_context")),
+                        MAPPER.writeValueAsBytes(
+                                parked.get(toolB.getChatRequestId()).get("user_context")),
                         Object.class);
-        parked.get(toolB.getId()).put("user_context", checkpointed);
+        parked.get(toolB.getChatRequestId()).put("user_context", checkpointed);
 
         // Finish B before A. Each final response keeps its own request context.
         ChatModelAction.processChatRequestOrToolResponse(
-                new ToolResponseEvent(
-                        toolB.getId(),
-                        Map.of("call-1", ToolResponse.text("b")),
-                        Map.of("call-1", true),
-                        Map.of()),
+                ChatFixtures.toolResponse(toolB, Map.of("call-1", ToolResponse.text("b"))),
                 mockCtx);
         ChatModelAction.processChatRequestOrToolResponse(
-                new ToolResponseEvent(
-                        toolA.getId(),
-                        Map.of("call-1", ToolResponse.text("a")),
-                        Map.of("call-1", true),
-                        Map.of()),
+                ChatFixtures.toolResponse(toolA, Map.of("call-1", ToolResponse.text("a"))),
                 mockCtx);
 
         ChatResponseEvent responseB = ChatResponseEvent.fromEvent(sentEvents.get(2));

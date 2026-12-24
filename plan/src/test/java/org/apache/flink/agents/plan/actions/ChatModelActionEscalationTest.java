@@ -32,7 +32,6 @@ import org.apache.flink.agents.api.event.ChatRequestEvent;
 import org.apache.flink.agents.api.event.ChatResponseEvent;
 import org.apache.flink.agents.api.event.ModelRoutingEvent;
 import org.apache.flink.agents.api.event.ToolRequestEvent;
-import org.apache.flink.agents.api.event.ToolResponseEvent;
 import org.apache.flink.agents.api.metrics.FlinkAgentsMetricGroup;
 import org.apache.flink.agents.api.prompt.Prompt;
 import org.apache.flink.agents.api.tools.Tool;
@@ -997,11 +996,7 @@ class ChatModelActionEscalationTest {
         assertThat(ctx.hasChatResponse()).isFalse();
 
         ChatModelAction.processChatRequestOrToolResponse(
-                new ToolResponseEvent(
-                        toolRequest.getId(),
-                        Map.of("call-1", ToolResponse.text("42")),
-                        Map.of("call-1", true),
-                        Map.of()),
+                ChatFixtures.toolResponse(toolRequest, Map.of("call-1", ToolResponse.text("42"))),
                 ctx);
 
         ChatResponseEvent response = ctx.chatResponse();
@@ -1068,12 +1063,7 @@ class ChatModelActionEscalationTest {
         assertThat(parked).hasSize(1);
 
         ChatModelAction.processChatRequestOrToolResponse(
-                new ToolResponseEvent(
-                        first.getId(),
-                        Map.of("call-1", ToolResponse.text("42")),
-                        Map.of("call-1", true),
-                        Map.of()),
-                ctx);
+                ChatFixtures.toolResponse(first, Map.of("call-1", ToolResponse.text("42"))), ctx);
         ToolRequestEvent second = lastToolRequest(ctx);
         assertThat(second).isNotNull();
         assertThat(second.getId()).isNotEqualTo(first.getId());
@@ -1088,12 +1078,7 @@ class ChatModelActionEscalationTest {
         assertThat((List<?>) inFlight.get("escalations")).hasSize(1);
 
         ChatModelAction.processChatRequestOrToolResponse(
-                new ToolResponseEvent(
-                        second.getId(),
-                        Map.of("call-1", ToolResponse.text("43")),
-                        Map.of("call-1", true),
-                        Map.of()),
-                ctx);
+                ChatFixtures.toolResponse(second, Map.of("call-1", ToolResponse.text("43"))), ctx);
 
         ChatResponseEvent response = ctx.chatResponse();
         assertThat(response.isFailed()).isFalse();
@@ -1255,11 +1240,7 @@ class ChatModelActionEscalationTest {
         ToolRequestEvent toolRequest = ctx.toolRequestEvent();
         assertThat(toolRequest).isNotNull();
         ChatModelAction.processChatRequestOrToolResponse(
-                new ToolResponseEvent(
-                        toolRequest.getId(),
-                        Map.of("call-1", ToolResponse.text("42")),
-                        Map.of("call-1", true),
-                        Map.of()),
+                ChatFixtures.toolResponse(toolRequest, Map.of("call-1", ToolResponse.text("42"))),
                 ctx);
 
         ChatResponseEvent response = ctx.chatResponse();
@@ -1508,12 +1489,7 @@ class ChatModelActionEscalationTest {
         send(ctx, "find it");
         ToolRequestEvent tool = ctx.toolRequestEvent();
         ChatModelAction.processChatRequestOrToolResponse(
-                new ToolResponseEvent(
-                        tool.getId(),
-                        Map.of("call-1", ToolResponse.text("42")),
-                        Map.of("call-1", true),
-                        Map.of()),
-                ctx);
+                ChatFixtures.toolResponse(tool, Map.of("call-1", ToolResponse.text("42"))), ctx);
         assertThat(ctx.chatResponse().getResponse().getText()).isEqualTo("final");
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> hops =
@@ -1546,11 +1522,7 @@ class ChatModelActionEscalationTest {
         assertThat(ctx.durableCallIds).containsExactly("route:router", "chat:router:small");
 
         ChatModelAction.processChatRequestOrToolResponse(
-                new ToolResponseEvent(
-                        toolRequest.getId(),
-                        Map.of("call-1", ToolResponse.text("42")),
-                        Map.of("call-1", true),
-                        Map.of()),
+                ChatFixtures.toolResponse(toolRequest, Map.of("call-1", ToolResponse.text("42"))),
                 ctx);
 
         assertThat(dm.callCount).isEqualTo(1);

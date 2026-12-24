@@ -816,6 +816,55 @@ public class ActionStateSerdeTest {
     }
 
     @Test
+    void testToolEventsKeepTheirChatRequestIdAsUuidAcrossSerde() throws Exception {
+        UUID chatRequestId = UUID.randomUUID();
+        UUID requestId = UUID.randomUUID();
+        org.apache.flink.agents.api.chat.messages.ToolCallBlock call =
+                new org.apache.flink.agents.api.chat.messages.ToolCallBlock(
+                        "call-1", "myTool", Map.of());
+        ToolRequestEvent withId =
+                new ToolRequestEvent("myModel", List.of(call)).withChatRequestId(chatRequestId);
+
+        // The tool Action's trigger is the request; its outputs are the response and a direct one.
+        ActionState originalState = new ActionState(withId);
+        originalState.addEvent(
+                new ToolResponseEvent(
+                                requestId,
+                                Map.of("call-1", ToolResponse.text("result")),
+                                Map.of("call-1", true),
+                                Map.of())
+                        .withChatRequestId(chatRequestId));
+        originalState.addEvent(
+                new ToolResponseEvent(
+                        requestId,
+                        Map.of("call-1", ToolResponse.text("result")),
+                        Map.of("call-1", true),
+                        Map.of()));
+        originalState.addEvent(
+                new ToolRequestEvent("myModel", List.of(call))
+                        .withChatRequestId(chatRequestId)
+                        .withChatRequestId(null));
+
+        ActionState restored =
+                ActionStateSerde.deserialize(ActionStateSerde.serialize(originalState));
+
+        ToolRequestEvent restoredTrigger = (ToolRequestEvent) restored.getTaskEvent();
+        assertEquals(withId.getId(), restoredTrigger.getId());
+        assertEquals(chatRequestId, restoredTrigger.getChatRequestId());
+        assertEquals(chatRequestId, restoredTrigger.getAttr("chat_request_id"));
+        List<Event> outputs = restored.getOutputEvents();
+        assertEquals(chatRequestId, ((ToolResponseEvent) outputs.get(0)).getChatRequestId());
+        assertEquals(
+                chatRequestId, ((ToolResponseEvent) outputs.get(0)).getAttr("chat_request_id"));
+        ToolResponseEvent direct = (ToolResponseEvent) outputs.get(1);
+        assertNull(direct.getChatRequestId());
+        assertFalse(direct.getAttributes().containsKey("chat_request_id"));
+        ToolRequestEvent cleared = (ToolRequestEvent) outputs.get(2);
+        assertNull(cleared.getChatRequestId());
+        assertFalse(cleared.getAttributes().containsKey("chat_request_id"));
+    }
+
+    @Test
     void testChatMessageWithMediaBlocksRoundTrip() throws Exception {
         // Content blocks are polymorphic Jackson types; the durable-execution path must
         // round-trip them without interference from the serde's own type handling.
