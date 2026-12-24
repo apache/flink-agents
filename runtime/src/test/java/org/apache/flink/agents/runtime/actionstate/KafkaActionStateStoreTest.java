@@ -22,6 +22,9 @@ import org.apache.flink.agents.api.InputEvent;
 import org.apache.flink.agents.api.configuration.ActionStateStoreOptions;
 import org.apache.flink.agents.plan.AgentConfiguration;
 import org.apache.flink.agents.plan.actions.Action;
+import org.apache.kafka.clients.admin.AdminClient;
+import org.apache.kafka.clients.admin.CreateTopicsResult;
+import org.apache.kafka.clients.admin.NewTopic;
 import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
@@ -33,6 +36,10 @@ import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.clients.producer.RecordMetadata;
 import org.apache.kafka.common.PartitionInfo;
 import org.apache.kafka.common.TopicPartition;
+import org.apache.kafka.common.errors.TopicAuthorizationException;
+import org.apache.kafka.common.errors.TopicExistsException;
+import org.apache.kafka.common.errors.UnknownTopicOrPartitionException;
+import org.apache.kafka.common.internals.KafkaFutureImpl;
 import org.apache.kafka.common.serialization.StringSerializer;
 import org.apache.logging.log4j.Level;
 import org.apache.logging.log4j.LogManager;
@@ -48,6 +55,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.InOrder;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -67,6 +75,7 @@ import static org.apache.flink.agents.runtime.actionstate.ActionStateTestUtils.g
 import static org.apache.flink.agents.runtime.utils.TestEvents.occurrence;
 import static org.apache.kafka.clients.consumer.internals.AutoOffsetResetStrategy.EARLIEST;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.assertj.core.api.Assertions.entry;
@@ -104,6 +113,98 @@ public class KafkaActionStateStoreTest {
                     .hasMessageContaining("action-state-store.kafka.replication-factor")
                     .hasMessageContaining(Integer.toString(value));
         }
+    }
+
+    @Test
+    void createTopicAcceptsTopicCreatedByAnotherSubtask() {
+        AdminClient adminClient =
+                adminClientFailingTopicCreation(new TopicExistsException("already exists"));
+
+        assertThatCode(
+                        () ->
+                                KafkaActionStateStore.createTopic(
+                                        adminClient, new NewTopic(TEST_TOPIC, 1, (short) 1)))
+                .doesNotThrowAnyException();
+    }
+
+    @Test
+    void createTopicPropagatesOtherFailures() {
+        TopicAuthorizationException failure = new TopicAuthorizationException("not authorized");
+        AdminClient adminClient = adminClientFailingTopicCreation(failure);
+
+        assertThatThrownBy(
+                        () ->
+                                KafkaActionStateStore.createTopic(
+                                        adminClient, new NewTopic(TEST_TOPIC, 1, (short) 1)))
+                .isInstanceOf(ExecutionException.class)
+                .hasCause(failure);
+    }
+
+    @Test
+    void initialTopicMetadataLookupRetriesUntilNewTopicIsVisible() throws Exception {
+        KafkaActionStateStore.KafkaTopicMetadata expected =
+                new KafkaActionStateStore.KafkaTopicMetadata("topic-id", Set.of(0));
+        AtomicInteger attempts = new AtomicInteger();
+
+        KafkaActionStateStore.KafkaTopicMetadata actual =
+                KafkaActionStateStore.loadInitialTopicMetadata(
+                        () -> {
+                            if (attempts.incrementAndGet() < 3) {
+                                throw new ExecutionException(
+                                        new UnknownTopicOrPartitionException("not visible yet"));
+                            }
+                            return expected;
+                        },
+                        Duration.ofSeconds(10));
+
+        assertThat(actual).isSameAs(expected);
+        assertThat(attempts).hasValue(3);
+    }
+
+    @Test
+    void initialTopicMetadataLookupFailsWhenTopicStaysUnknown() {
+        ExecutionException failure =
+                new ExecutionException(new UnknownTopicOrPartitionException("missing"));
+        AtomicInteger attempts = new AtomicInteger();
+
+        assertThatThrownBy(
+                        () ->
+                                KafkaActionStateStore.loadInitialTopicMetadata(
+                                        () -> {
+                                            attempts.incrementAndGet();
+                                            throw failure;
+                                        },
+                                        Duration.ofMillis(300)))
+                .isSameAs(failure);
+        assertThat(attempts).hasValueGreaterThan(1);
+    }
+
+    @Test
+    void initialTopicMetadataLookupDoesNotRetryOtherFailures() {
+        ExecutionException failure =
+                new ExecutionException(new TopicAuthorizationException("not authorized"));
+        AtomicInteger attempts = new AtomicInteger();
+
+        assertThatThrownBy(
+                        () ->
+                                KafkaActionStateStore.loadInitialTopicMetadata(
+                                        () -> {
+                                            attempts.incrementAndGet();
+                                            throw failure;
+                                        },
+                                        Duration.ofSeconds(10)))
+                .isSameAs(failure);
+        assertThat(attempts).hasValue(1);
+    }
+
+    private static AdminClient adminClientFailingTopicCreation(Exception failure) {
+        KafkaFutureImpl<Void> future = new KafkaFutureImpl<>();
+        future.completeExceptionally(failure);
+        CreateTopicsResult result = mock(CreateTopicsResult.class);
+        when(result.all()).thenReturn(future);
+        AdminClient adminClient = mock(AdminClient.class);
+        when(adminClient.createTopics(any())).thenReturn(result);
+        return adminClient;
     }
 
     @Test
