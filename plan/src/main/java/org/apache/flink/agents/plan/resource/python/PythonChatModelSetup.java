@@ -25,6 +25,7 @@ import org.apache.flink.agents.api.metrics.FlinkAgentsMetricGroup;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.tools.Tool;
+import org.apache.flink.agents.plan.chat.HookedChatModelSetup;
 import pemja.core.object.PyObject;
 
 import javax.annotation.Nullable;
@@ -57,6 +58,11 @@ public class PythonChatModelSetup extends BaseChatModelSetup implements PythonRe
         super(descriptor, resourceContext, extractCommonConfiguration(descriptor));
         this.chatModelSetup = chatModelSetup;
         this.adapter = adapter;
+    }
+
+    /** Whether the underlying chat model runs in Python. */
+    public static boolean isPythonChatModel(BaseChatModelSetup model) {
+        return HookedChatModelSetup.unwrap(model) instanceof PythonChatModelSetup;
     }
 
     @Override

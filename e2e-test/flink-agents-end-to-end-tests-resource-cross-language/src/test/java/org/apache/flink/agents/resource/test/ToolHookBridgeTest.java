@@ -229,7 +229,7 @@ public class ToolHookBridgeTest {
             interpreter.exec("from flink_agents.runtime.tests import tool_hook_bridge as bridge");
             PythonMCPResourceDiscovery.discoverPythonMCPResources(
                     plan.getResourceProviders(), adapter, cache);
-            cache.validateToolHookBindings();
+            cache.validateHookBindings();
             for (boolean positional : List.of(false, true)) {
                 assertThat(
                                 interpreter.invoke(
@@ -315,7 +315,7 @@ public class ToolHookBridgeTest {
                                     "bridge.invalid_java_hook_plan", getClass().getName());
             AgentPlan plan = new ObjectMapper().readValue(json, AgentPlan.class);
             try (ResourceCache cache = createCache(plan)) {
-                assertThatThrownBy(cache::validateToolHookBindings)
+                assertThatThrownBy(cache::validateHookBindings)
                         .hasMessageContaining("bad")
                         .hasRootCauseInstanceOf(NoSuchMethodException.class);
                 assertThat(cache.materializedResources(ResourceType.TOOL)).isEmpty();
@@ -360,7 +360,7 @@ public class ToolHookBridgeTest {
                             new PythonResourceAdapterImpl(null, manager, null)) {
                 PythonMCPResourceDiscovery.discoverPythonMCPResources(
                         plan.getResourceProviders(), adapter, cache);
-                cache.validateToolHookBindings();
+                cache.validateHookBindings();
                 assertThat(cache.materializedResources(ResourceType.TOOL)).isEmpty();
                 Tool tool = (Tool) cache.getResource("echo", ResourceType.TOOL);
                 assertThatThrownBy(() -> tool.call(parameters("deny"))).hasMessage("blocked");

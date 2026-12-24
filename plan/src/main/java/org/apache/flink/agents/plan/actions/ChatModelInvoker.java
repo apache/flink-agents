@@ -33,9 +33,7 @@ import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.trace.ExecutionReporter;
 import org.apache.flink.agents.api.trace.ExecutionReporters;
 import org.apache.flink.agents.api.trace.LLMExecutionMetadataKeys;
-import org.apache.flink.agents.plan.chat.HookedChatModelSetup;
 import org.apache.flink.agents.plan.exceptions.UncapturableException;
-import org.apache.flink.agents.plan.resource.python.PythonChatModelSetup;
 import org.apache.flink.agents.plan.routing.ModelRoutingResolver;
 import org.apache.flink.agents.plan.utils.CancellationUtils;
 import org.slf4j.Logger;
@@ -54,6 +52,7 @@ import java.util.Set;
 import java.util.UUID;
 
 import static org.apache.flink.agents.plan.actions.Utils.supportAsync;
+import static org.apache.flink.agents.plan.resource.python.PythonChatModelSetup.isPythonChatModel;
 
 /**
  * Invokes one concrete chat model with the engine's durable-call and retry machinery. One call =
@@ -361,11 +360,7 @@ public final class ChatModelInvoker {
         // A gated attempt (its schema deferred to the quality gate) renders its prompt for the
         // gate inside the durable call and records it with the outcome, so recovery replays it
         // instead of rendering again. A Python setup renders on the Python side.
-        boolean recordRendered =
-                deferOutputSchema
-                        && !finalTurn
-                        && !(HookedChatModelSetup.unwrap(chatModel)
-                                instanceof PythonChatModelSetup);
+        boolean recordRendered = deferOutputSchema && !finalTurn && !isPythonChatModel(chatModel);
 
         int actualRetryCount = 0;
         long totalWaitTimeMs = 0;
@@ -652,8 +647,7 @@ public final class ChatModelInvoker {
     /** Chat calls run asynchronously when configured, except for a Python setup that cannot. */
     private static boolean chatAsync(RunnerContext ctx, BaseChatModelSetup chatModel) {
         boolean chatAsync = ctx.getConfig().get(AgentExecutionOptions.CHAT_ASYNC);
-        if ((HookedChatModelSetup.unwrap(chatModel) instanceof PythonChatModelSetup)
-                && !supportAsync()) {
+        if (isPythonChatModel(chatModel) && !supportAsync()) {
             return false;
         }
         return chatAsync;

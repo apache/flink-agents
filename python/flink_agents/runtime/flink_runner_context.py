@@ -157,8 +157,7 @@ class FlinkRunnerContext(RunnerContext, ExecutionReporter):
         try:
             discover_mcp_resources(self.__resource_cache)
             if j_resource_adapter is None:
-                self.__resource_cache.validate_chat_hooks()
-                self.__resource_cache.validate_tool_hooks()
+                self.__resource_cache.validate_hook_bindings()
         except Exception as failure:
             first_or_logged(
                 failure_of(self.__resource_cache.close), failure, "MCP startup cleanup"
@@ -444,8 +443,7 @@ class FlinkRunnerContext(RunnerContext, ExecutionReporter):
         try:
             discover_mcp_resources(cache)
             if j_resource_adapter is None:
-                cache.validate_chat_hooks()
-                cache.validate_tool_hooks()
+                cache.validate_hook_bindings()
         except Exception as failure:
             first_or_logged(failure_of(cache.close), failure, "MCP scope cleanup")
             raise

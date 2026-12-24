@@ -30,11 +30,17 @@ from flink_agents.api.chat_models.chat_model import (
 from flink_agents.api.chat_result import ChatResult
 from flink_agents.api.resource import ResourceType
 from flink_agents.api.tools.tool import Tool
+from flink_agents.plan.chat.hooked_chat_model import unwrap_chat_model
 from flink_agents.plan.resource.java.conversions import (
     from_java_chat_message,
     from_java_chat_result,
 )
 from flink_agents.plan.resource.java.java_resource_adapter import JavaResourceAdapter
+
+
+def is_java_chat_model(model: BaseChatModelSetup) -> bool:
+    """Return whether the underlying chat model runs in Java."""
+    return isinstance(unwrap_chat_model(model), JavaChatModelSetup)
 
 
 def _to_java_chat_message(

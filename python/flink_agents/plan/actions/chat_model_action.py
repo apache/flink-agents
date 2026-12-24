@@ -55,10 +55,9 @@ from flink_agents.plan.actions._json_to_row import json_to_row
 from flink_agents.plan.actions.action import Action
 from flink_agents.plan.actions.chat_retry_stats import RETRY_STATS_CONTEXT
 from flink_agents.plan.actions.utils import support_async
-from flink_agents.plan.chat.hooked_chat_model import unwrap_chat_model
 from flink_agents.plan.exceptions import raise_if_framework_fault_or_cancellation
 from flink_agents.plan.function import PythonFunction
-from flink_agents.plan.resource.java.java_chat_model import JavaChatModelSetup
+from flink_agents.plan.resource.java.java_chat_model import is_java_chat_model
 from flink_agents.plan.routing import escalation_evaluator
 from flink_agents.plan.routing import executor as routing_executor
 from flink_agents.plan.routing.escalation_evaluator import EscalationDecision
@@ -587,10 +586,7 @@ def _accept_model_response(
 
 
 def _chat_async(ctx: RunnerContext, chat_model: "BaseChatModelSetup") -> bool:
-    if (
-        isinstance(unwrap_chat_model(chat_model), JavaChatModelSetup)
-        and not support_async()
-    ):
+    if is_java_chat_model(chat_model) and not support_async():
         return False
     return ctx.config.get(AgentExecutionOptions.CHAT_ASYNC)
 
@@ -671,11 +667,7 @@ async def _chat_with_retries(
     # A gated Python candidate renders its prompt inside its durable call and
     # journals the messages for the gate so recovery skips rendering. A Java
     # candidate renders its prompt on the Java side.
-    render_in_call = (
-        gated
-        and not final_turn
-        and not isinstance(unwrap_chat_model(chat_model), JavaChatModelSetup)
-    )
+    render_in_call = gated and not final_turn and not is_java_chat_model(chat_model)
 
     @wraps(chat_model.chat)
     def invoke(

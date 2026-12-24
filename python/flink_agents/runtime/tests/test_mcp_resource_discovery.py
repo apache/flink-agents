@@ -194,7 +194,7 @@ def test_discovered_mcp_tool_runs_bound_hooks(
     cache = _cache(agent)
     try:
         discover_mcp_resources(cache)
-        cache.validate_tool_hooks()
+        cache.validate_hook_bindings()
         result = cache.get_resource("lookup", ResourceType.TOOL).call()
         assert result.get_text() == "cached result"
         assert isinstance(cache.get_resource("search", ResourceType.TOOL), MCPTool)
@@ -228,7 +228,7 @@ def test_mcp_target_respects_server_shadowing(monkeypatch: pytest.MonkeyPatch) -
             child = ResourceCache(
                 plan.resource_providers, parent=parent, hook_bindings=plan.hook_bindings
             )
-            child.validate_tool_hooks()
+            child.validate_hook_bindings()
             tool = child.get_resource("lookup", ResourceType.TOOL)
             if shadow:
                 assert tool is parent.get_resource("lookup", ResourceType.TOOL)

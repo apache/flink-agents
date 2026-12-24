@@ -60,6 +60,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import pemja.core.PythonInterpreter;
 import pemja.core.PythonInterpreterConfig;
 
+import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -128,7 +129,7 @@ public class ChatHookBridgeTest {
                 .toDataStream()
                 .print();
         assertThatThrownBy(agents::execute)
-                .hasStackTraceContaining("Invalid chat hook 'audit'")
+                .hasStackTraceContaining("Invalid chat model hook 'audit'")
                 .hasStackTraceContaining("Incompatible context type for chat hook tool_post");
     }
 
@@ -149,8 +150,8 @@ public class ChatHookBridgeTest {
                             getClass().getClassLoader(),
                             () -> null,
                             plan.getConfig())) {
-                assertThatThrownBy(cache::validateChatHookBindings)
-                        .hasMessageContaining("Invalid chat hook 'audit'")
+                assertThatThrownBy(cache::validateHookBindings)
+                        .hasMessageContaining("Invalid chat model hook 'audit'")
                         .hasRootCauseInstanceOf(NoSuchMethodException.class);
                 assertThat(cache.materializedResources(ResourceType.CHAT_MODEL)).isEmpty();
             }
@@ -247,6 +248,14 @@ public class ChatHookBridgeTest {
                                                         schema)
                                                 .getText())
                                 .isEqualTo("prepared-python-python-post");
+                        HookedChatModelSetup postOnly =
+                                new HookedChatModelSetup(model, List.of(), List.of(post));
+                        ChatResult decimalResult =
+                                postOnly.chat(
+                                        List.of(ChatMessage.user("decimal")),
+                                        Map.of(),
+                                        Map.of("temperature", new BigDecimal("0.25")));
+                        assertThat(decimalResult.getText()).isEqualTo("decimal-python-post");
                         Map<String, Object> pythonResult =
                                 (Map<String, Object>)
                                         manager.invoke(

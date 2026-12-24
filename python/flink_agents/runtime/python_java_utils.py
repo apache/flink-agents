@@ -69,7 +69,6 @@ from flink_agents.plan.hook import (
     decode_tool_hook_context,
     encode_tool_hook_context,
 )
-from flink_agents.plan.hooks import _ChatHookContext
 from flink_agents.plan.resource.java.conversions import (
     from_java_chat_message as from_java_chat_message,
 )
@@ -798,16 +797,11 @@ def validate_python_chat_hook(module: str, qualname: str) -> None:
 def invoke_python_chat_hook(module: str, qualname: str, data: dict) -> dict:
     """Invoke a Python hook from Java without returning Python object handles."""
     from flink_agents.plan.chat.hook_context_codec import decode_context, encode_context
-    from flink_agents.plan.chat.hooked_chat_model import snapshot_request
     from flink_agents.plan.exceptions import is_cancellation, raise_if_uncapturable
 
     try:
         context = decode_context(data)
         post = context.result is not None
-        if post:
-            context = _ChatHookContext(
-                snapshot_request(context.request), context.result
-            )
         updated = _compiled_python_hook(module, qualname).call_chat(context)
         encoded = encode_context(updated)
     except BaseException as error:

@@ -40,7 +40,11 @@ import org.apache.flink.agents.api.tools.ToolParameters;
 import org.apache.flink.agents.api.tools.ToolResponse;
 import org.apache.flink.agents.api.tools.ToolType;
 import org.apache.flink.agents.plan.actions.ChatAttemptResults;
+import org.apache.flink.agents.plan.chat.HookedChatModelSetup;
+import org.apache.flink.agents.plan.resource.python.PythonChatModelSetup;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -154,6 +158,12 @@ class EscalationEvaluatorTest {
     /** Runs the evaluator on a round answered by {@code small}, the first of two tiers. */
     private static Optional<EscalationDecision> evaluate(
             Escalation policy, ChatResult response, RunnerContext ctx) throws Exception {
+        return evaluate(policy, new ToolingSetup(), response, ctx);
+    }
+
+    private static Optional<EscalationDecision> evaluate(
+            Escalation policy, BaseChatModelSetup model, ChatResult response, RunnerContext ctx)
+            throws Exception {
         return EscalationEvaluator.evaluate(
                 policy,
                 UUID.randomUUID(),
@@ -162,7 +172,7 @@ class EscalationEvaluatorTest {
                 0,
                 List.of(ChatMessage.user("find it")),
                 Map.of(),
-                ChatAttemptResults.of("small", new ToolingSetup(), response),
+                ChatAttemptResults.of("small", model, response),
                 ctx);
     }
 
@@ -264,23 +274,24 @@ class EscalationEvaluatorTest {
                 .isFalse();
     }
 
-    @Test
-    void theToolChecksAreSkippedWhenTheCandidatesToolsAreNotVisible() {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void pythonCandidatesSkipLocalPromptRenderingAndToolChecks(boolean hooked) throws Exception {
         // A Python-declared candidate binds its tools on the Python side, so a call to a tool the
         // Java setup cannot see is not held against it; the other checks still apply.
-        QualityContext unknownTool =
-                context(
-                        List.of(ChatMessage.user("find it")),
-                        toolCall("search", Map.of("q", "x")),
-                        List.of());
-        assertThat(EscalationEvaluator.structural(unknownTool, false).isEscalate()).isFalse();
-        assertThat(EscalationEvaluator.structural(unknownTool, true).isEscalate()).isTrue();
-        QualityContext empty =
-                context(
-                        List.of(ChatMessage.user("hi")),
-                        new ChatResult(ChatMessage.assistant("")),
-                        List.of());
-        assertThat(EscalationEvaluator.structural(empty, false).isEscalate()).isTrue();
+        PythonChatModelSetup model = mock(PythonChatModelSetup.class);
+        when(model.getConnectionName()).thenReturn("server");
+        BaseChatModelSetup candidate =
+                hooked ? new HookedChatModelSetup(model, List.of(ctx -> ctx), List.of()) : model;
+        Escalation policy = Escalation.tiers("small", "big");
+        RunnerContext ctx = mock(RunnerContext.class);
+        ChatResult call = toolCall("search", Map.of("q", "x"));
+        ChatResult empty = new ChatResult(ChatMessage.assistant(""));
+
+        assertThat(evaluate(policy, candidate, call, ctx)).isEmpty();
+        assertThat(evaluate(policy, candidate, empty, ctx)).isPresent();
+        verify(model, never()).prepareRequestMessages(any(), any());
+        verify(model, never()).getTools();
     }
 
     @Test

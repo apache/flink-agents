@@ -181,9 +181,9 @@ public class ToolHooksTest {
                                 ToolHookPoint.POST_CALL,
                                 List.of("named"));
         try (ResourceCache cache = open(agent, null)) {
-            assertThatThrownBy(cache::validateToolHookBindings).hasMessageContaining("other");
+            assertThatThrownBy(cache::validateHookBindings).hasMessageContaining("other");
             cache.put("other", ResourceType.TOOL, searchTool());
-            cache.validateToolHookBindings();
+            cache.validateHookBindings();
             Tool search = (Tool) cache.getResource("search", ResourceType.TOOL);
             assertThat(search.call(args("q")).getText()).isEqualTo("q!:tag:all:tag:named");
             Tool other = (Tool) cache.getResource("other", ResourceType.TOOL);
@@ -207,7 +207,7 @@ public class ToolHooksTest {
         try (ResourceCache cache = open(agent, null)) {
             cache.put("remote", ResourceType.MCP_SERVER, mock(Resource.class));
             cache.put("lookup", ResourceType.TOOL, mcpTool("remote"));
-            cache.validateToolHookBindings();
+            cache.validateHookBindings();
             Tool original = (Tool) cache.getResource("lookup", ResourceType.TOOL);
             assertThat(original.call(args("q")).getText()).isEqualTo("q:tag:named");
             cache.put("lookup", ResourceType.TOOL, searchTool());
@@ -227,15 +227,15 @@ public class ToolHooksTest {
                                 List.of("local"));
         try (ResourceCache parent = open(new Agent(), null);
                 ResourceCache cache = open(child, parent)) {
-            assertThatThrownBy(cache::validateToolHookBindings).hasMessageContaining("remote");
+            assertThatThrownBy(cache::validateHookBindings).hasMessageContaining("remote");
             parent.put("remote", ResourceType.MCP_SERVER, mock(Resource.class));
             parent.put("lookup", ResourceType.TOOL, mcpTool("remote"));
             parent.put("look_up", ResourceType.TOOL, mcpTool("another"));
             parent.put("search", ResourceType.TOOL, mcpTool("remote"));
-            cache.validateToolHookBindings();
+            cache.validateHookBindings();
             try (ResourceCache sibling = open(child, parent)) {
                 sibling.put("remote", ResourceType.MCP_SERVER, mock(Resource.class));
-                sibling.validateToolHookBindings();
+                sibling.validateHookBindings();
                 assertThat(sibling.getResource("lookup", ResourceType.TOOL))
                         .isNotInstanceOf(HookedTool.class);
             }
@@ -293,7 +293,7 @@ public class ToolHooksTest {
         try (ResourceCache cache = open(agent, null)) {
             PythonResourceAdapter adapter = mock(PythonResourceAdapter.class);
             cache.setPythonResourceAdapter(adapter);
-            cache.validateToolHookBindings();
+            cache.validateHookBindings();
             assertThat(cache.materializedResources(ResourceType.TOOL)).isEmpty();
             cache.getResource("search", ResourceType.TOOL);
             verify(adapter).validatePythonToolHook("example", "audit");
@@ -317,7 +317,7 @@ public class ToolHooksTest {
                                 restored.getConfig());
                 TemporaryClassLoaderContext ignored =
                         TemporaryClassLoaderContext.of(ClassLoader.getPlatformClassLoader())) {
-            cache.validateToolHookBindings();
+            cache.validateHookBindings();
             Tool tool = (Tool) cache.getResource("search", ResourceType.TOOL);
             assertThat(Thread.currentThread().getContextClassLoader())
                     .isSameAs(ClassLoader.getPlatformClassLoader());
@@ -517,10 +517,10 @@ public class ToolHooksTest {
         agent.addHooks(
                 HookTarget.tools(List.of("remote")), ToolHookPoint.POST_CALL, List.of("invalid"));
         try (ResourceCache cache = open(agent, null)) {
-            assertThatThrownBy(cache::validateToolHookBindings).hasMessageContaining("remote");
+            assertThatThrownBy(cache::validateHookBindings).hasMessageContaining("remote");
             Tool raw = searchTool();
             cache.put("remote", ResourceType.TOOL, raw);
-            cache.validateToolHookBindings();
+            cache.validateHookBindings();
             Tool view = (Tool) cache.getResource("remote", ResourceType.TOOL);
             assertThatThrownBy(() -> view.call(args("q")))
                     .isInstanceOf(HookExecutionException.class)
@@ -552,7 +552,7 @@ public class ToolHooksTest {
             SubagentSetup setup = mock(SubagentSetup.class);
             when(setup.getInputSchema()).thenReturn("{}");
             parent.put("reviewer", ResourceType.AGENT, setup);
-            nested.validateToolHookBindings();
+            nested.validateHookBindings();
             AsyncTool tool = (AsyncTool) nested.getResource(target, ResourceType.TOOL);
             assertThat(nested.getResourceContext().getSubagentTool("reviewer")).isSameAs(tool);
             assertThat(((Tool) tool).getResourceContext()).isSameAs(nested.getResourceContext());

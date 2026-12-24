@@ -385,7 +385,9 @@ visible setups or `HookTarget.chat_models_matching("support_.*")` (Java:
   replace all three. Changes reach later pre-hooks and the model without
   modifying the caller's input.
 - Each post-hook receives an independent snapshot of the effective request
-  and can only replace the result.
+  and can only replace the result. When changing only the response content,
+  preserve the original `ChatResult`'s usage and finish reason for token
+  accounting and response completeness checks.
 - For routed requests, [quality checks]({{< ref "docs/development/calling-llms/model_routing#quality-triggered-escalation" >}})
   use the request prepared before pre-hooks run and the result returned
   after post-hooks run.

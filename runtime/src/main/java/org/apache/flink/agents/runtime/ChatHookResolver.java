@@ -28,69 +28,37 @@ import org.apache.flink.agents.plan.chat.HookedChatModelSetup;
 import org.apache.flink.agents.plan.hooks.Hook;
 
 import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import java.util.function.UnaryOperator;
 
 /** Resolves and caches chat hook chains for one resource scope. */
-final class ChatHookResolver {
-    private final ResourceCache cache;
-    private final List<HookBinding> chatBindings = new ArrayList<>();
-    private final Map<String, BaseChatModelSetup> chatViews = new HashMap<>();
-
+final class ChatHookResolver extends HookResolver {
     ChatHookResolver(ResourceCache cache, List<HookBinding> hookBindings) {
-        this.cache = cache;
-        for (HookBinding binding : hookBindings) {
-            if (binding.getTarget().targetType() != ResourceType.CHAT_MODEL) {
-                continue;
-            }
-            String point = binding.getHookPoint();
-            if (!ChatHookPoint.PRE_CHAT.equals(point) && !ChatHookPoint.POST_CHAT.equals(point)) {
-                throw new IllegalArgumentException(
-                        String.format(
-                                "Unsupported chat hook point '%s' for '%s'",
-                                point, binding.getTarget()));
-            }
-            chatBindings.add(binding);
-        }
+        super(
+                cache,
+                hookBindings,
+                ResourceType.CHAT_MODEL,
+                Set.of(ChatHookPoint.PRE_CHAT, ChatHookPoint.POST_CHAT));
     }
 
-    void validateBindings() {
-        Set<String> hooks = new LinkedHashSet<>();
-        for (HookBinding binding : chatBindings) {
-            for (String name : binding.getTarget().getNames()) {
-                if (!cache.hasResource(name, ResourceType.CHAT_MODEL)) {
-                    throw new IllegalArgumentException("Unknown chat hook target: " + name);
-                }
-            }
-            hooks.addAll(binding.getHooks());
-        }
-        for (String hook : hooks) {
-            try {
-                ((Hook) cache.getResource(hook, ResourceType.HOOK)).validateForChat();
-            } catch (Exception e) {
-                throw new IllegalArgumentException(
-                        "Invalid chat hook '" + hook + "': " + e.getMessage(), e);
-            }
-        }
+    @Override
+    protected void validateHook(Hook hook) {
+        hook.validateForChat();
     }
 
-    Resource resolve(String name) throws Exception {
-        BaseChatModelSetup view = chatViews.get(name);
-        if (view != null) {
-            return view;
-        }
-        Resource resource = cache.resolveResource(name, ResourceType.CHAT_MODEL);
-        List<HookBinding> bindings = new ArrayList<>();
-        for (HookBinding binding : chatBindings) {
-            if (binding.getTarget().matches(name, null)) {
-                bindings.add(binding);
-            }
-        }
+    @Override
+    protected Resource createView(String name, Resource resource) throws Exception {
         if (bindings.isEmpty()) {
+            return resource;
+        }
+        List<HookBinding> matches = new ArrayList<>();
+        for (HookBinding binding : bindings) {
+            if (binding.getTarget().matches(name, null)) {
+                matches.add(binding);
+            }
+        }
+        if (matches.isEmpty()) {
             return resource;
         }
         BaseChatModelSetup delegate = (BaseChatModelSetup) resource;
@@ -102,23 +70,10 @@ final class ChatHookResolver {
             post.addAll(inherited.getPostHooks());
             delegate = inherited.getDelegate();
         }
-        for (HookBinding binding : bindings) {
-            for (String hook : binding.getHooks()) {
-                Hook hookResource = (Hook) cache.getResource(hook, ResourceType.HOOK);
-                (ChatHookPoint.PRE_CHAT.equals(binding.getHookPoint()) ? pre : post)
-                        .add(hookResource.forChat());
-            }
-        }
-        view = new HookedChatModelSetup(delegate, pre, post);
-        chatViews.put(name, view);
-        return view;
-    }
-
-    void invalidate(String name) {
-        chatViews.remove(name);
-    }
-
-    void clear() {
-        chatViews.clear();
+        forEachHook(
+                matches,
+                (point, hook) ->
+                        (ChatHookPoint.PRE_CHAT.equals(point) ? pre : post).add(hook.forChat()));
+        return new HookedChatModelSetup(delegate, pre, post);
     }
 }

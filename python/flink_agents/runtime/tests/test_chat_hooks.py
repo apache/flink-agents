@@ -37,9 +37,11 @@ from flink_agents.api.hooks import (
     HookBinding,
     HookExecutionError,
     HookTarget,
+    ToolHookContext,
 )
 from flink_agents.api.resource import ResourceDescriptor, ResourceType
 from flink_agents.api.tools.tool import Tool
+from flink_agents.api.tools.tool_response import ToolResponse
 from flink_agents.api.yaml.loader import _build_agent
 from flink_agents.api.yaml.specs import AgentSpec, YamlAgentsDocument
 from flink_agents.plan.agent_plan import AgentPlan
@@ -56,6 +58,10 @@ def _append(ctx: ChatHookContext, suffix: str) -> ChatHookContext:
     args = ctx.request.arguments
     message = ChatMessage.user(args.messages[-1].text + suffix)
     return ctx.replace_arguments(replace(args, messages=[message]))
+
+
+def tool_hook(ctx: ToolHookContext) -> ToolHookContext:
+    return ctx.set_result(ToolResponse.text("from-tool-hook"))
 
 
 def append_root(ctx: ChatHookContext) -> ChatHookContext:
@@ -91,7 +97,7 @@ def test_context_cannot_be_constructed_by_callers() -> None:
         ChatHookContext(request=None)
 
 
-def test_mixed_bindings_select_only_the_matching_resource_type():
+def test_mixed_bindings_keep_same_named_tool_and_model_views_independent():
     cache = ResourceCache(
         {},
         hook_bindings=[
@@ -119,18 +125,31 @@ def test_mixed_bindings_select_only_the_matching_resource_type():
                 ResourceType.HOOK,
                 Hook(function=PythonFunction.from_callable(func)),
             )
+        tool = MagicMock(spec=Tool, metadata=None, resource_context=None)
+        cache.put("m", ResourceType.TOOL, tool)
         for name in ("m", "more"):
             cache.put(name, ResourceType.CHAT_MODEL, setup())
-        cache.validate_chat_hooks()
-        messages = [ChatMessage.user("hello")]
-        assert (
-            cache.get_resource("m", ResourceType.CHAT_MODEL).chat(messages).text
-            == "hello-root-child"
+        with pytest.raises(KeyError, match="tool_hook"):
+            cache.validate_hook_bindings()
+        cache.put(
+            "tool_hook",
+            ResourceType.HOOK,
+            Hook(function=PythonFunction.from_callable(tool_hook)),
         )
+        cache.validate_hook_bindings()
+        messages = [ChatMessage.user("hello")]
+        matched = cache.get_resource("m", ResourceType.CHAT_MODEL)
+        assert matched.chat(messages).text == "hello-root-child"
         assert (
             cache.get_resource("more", ResourceType.CHAT_MODEL).chat(messages).text
             == "hello-root"
         )
+
+        wrapped = cache.get_resource("m", ResourceType.TOOL)
+        assert wrapped.call().get_text() == "from-tool-hook"
+        cache.put("m", ResourceType.CHAT_MODEL, setup())
+        assert cache.get_resource("m", ResourceType.CHAT_MODEL) is not matched
+        assert cache.get_resource("m", ResourceType.TOOL) is wrapped
     finally:
         cache.close()
 
@@ -512,8 +531,8 @@ def test_unsupported_chat_hook_point_fails_at_initialization():
 
 def test_unknown_chat_hook_target_fails_validation():
     cache = ResourceCache({}, hook_bindings=[bind("model", ["audit"])])
-    with pytest.raises(ValueError, match="target"):
-        cache.validate_chat_hooks()
+    with pytest.raises(ValueError, match="Unknown chat model hook target: model"):
+        cache.validate_hook_bindings()
 
 
 @pytest.mark.parametrize("pre", [False, True])

@@ -29,9 +29,13 @@ import org.apache.flink.agents.api.hooks.ChatHookContext;
 import org.apache.flink.agents.api.hooks.HookBinding;
 import org.apache.flink.agents.api.hooks.HookExecutionException;
 import org.apache.flink.agents.api.hooks.HookTarget;
+import org.apache.flink.agents.api.hooks.ToolHookContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.tools.Tool;
+import org.apache.flink.agents.api.tools.ToolMetadata;
+import org.apache.flink.agents.api.tools.ToolParameters;
+import org.apache.flink.agents.api.tools.ToolResponse;
 import org.apache.flink.agents.plan.PythonFunction;
 import org.apache.flink.agents.plan.chat.HookedChatModelSetup;
 import org.apache.flink.agents.plan.hooks.Hook;
@@ -48,6 +52,7 @@ import java.util.function.UnaryOperator;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 public class ChatHooksTest {
     public static class Model extends BaseChatModelSetup {
@@ -112,6 +117,10 @@ public class ChatHooksTest {
         return List.of(new ChatMessage(MessageRole.USER, "hello"));
     }
 
+    public static ToolHookContext toolHook(ToolHookContext ctx) {
+        return ctx.setResult(ToolResponse.text("from-tool-hook"));
+    }
+
     public static ChatHookContext root(ChatHookContext ctx) {
         return append(ctx, "-root");
     }
@@ -146,7 +155,7 @@ public class ChatHooksTest {
     }
 
     @Test
-    void mixedBindingsSelectOnlyTheMatchingResourceType() throws Exception {
+    void mixedBindingsKeepSameNamedToolAndModelViewsIndependent() throws Exception {
         try (ResourceCache scoped =
                 cache(
                         null,
@@ -158,9 +167,17 @@ public class ChatHooksTest {
                                 List.of("child")))) {
             scoped.put("root", ResourceType.HOOK, chatHook("root"));
             scoped.put("child", ResourceType.HOOK, chatHook("child"));
+            Tool tool = mock(Tool.class);
+            when(tool.getMetadata()).thenReturn(new ToolMetadata("m", "Tool", "{}"));
+            scoped.put("m", ResourceType.TOOL, tool);
             scoped.put("m", ResourceType.CHAT_MODEL, new Model());
             scoped.put("more", ResourceType.CHAT_MODEL, new Model());
-            scoped.validateChatHookBindings();
+            assertThatThrownBy(scoped::validateHookBindings).hasMessageContaining("toolHook");
+            scoped.put(
+                    "toolHook",
+                    ResourceType.HOOK,
+                    Hook.fromMethod(getClass().getMethod("toolHook", ToolHookContext.class)));
+            scoped.validateHookBindings();
             BaseChatModelSetup matched =
                     (BaseChatModelSetup) scoped.getResource("m", ResourceType.CHAT_MODEL);
             BaseChatModelSetup other =
@@ -168,6 +185,12 @@ public class ChatHooksTest {
             assertThat(matched.chat(input(), Map.of(), Map.of()).getText())
                     .isEqualTo("hello-root-child");
             assertThat(other.chat(input(), Map.of(), Map.of()).getText()).isEqualTo("hello-root");
+
+            Tool wrapped = (Tool) scoped.getResource("m", ResourceType.TOOL);
+            assertThat(wrapped.call(new ToolParameters()).getText()).isEqualTo("from-tool-hook");
+            scoped.put("m", ResourceType.CHAT_MODEL, new Model());
+            assertThat(scoped.getResource("m", ResourceType.CHAT_MODEL)).isNotSameAs(matched);
+            assertThat(scoped.getResource("m", ResourceType.TOOL)).isSameAs(wrapped);
         }
     }
 
@@ -510,8 +533,8 @@ public class ChatHooksTest {
     @Test
     void unknownChatHookTargetFailsValidation() {
         ResourceCache cache = cache(null, binding("m", "pre_chat", "audit"));
-        assertThatThrownBy(cache::validateChatHookBindings)
+        assertThatThrownBy(cache::validateHookBindings)
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("target");
+                .hasMessageContaining("Unknown chat model hook target: m");
     }
 }
