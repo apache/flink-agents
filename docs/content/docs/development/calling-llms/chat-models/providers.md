@@ -446,6 +446,7 @@ Anthropic provides cloud-based chat models featuring the Claude family, known fo
 | `api_key` | str | Required | Non-blank Anthropic API key |
 | `base_url` | str | SDK default | Optional non-blank endpoint for this connection, for example a proxy URL. |
 | `default_headers` | dict[str, str] | SDK defaults | HTTP headers sent with every request on this connection. |
+| `default_query` | dict[str, str] | Empty | URL query parameters sent with every request on this connection. |
 | `max_retries` | int | `3` | SDK retries after the first attempt. Set to `0` to disable SDK retries. |
 | `timeout` | float | `60.0` | Non-negative timeout in seconds. Set to `0` to disable timeouts. |
 
@@ -458,6 +459,7 @@ Anthropic provides cloud-based chat models featuring the Claude family, known fo
 | `api_key` | String | Required | Non-blank Anthropic API key |
 | `base_url` | String | SDK default | Optional non-blank endpoint for this connection, for example a proxy URL. |
 | `default_headers` | Map&lt;String, String&gt; | SDK defaults | HTTP headers sent with every request on this connection. |
+| `default_query` | Map&lt;String, String&gt; | Empty | URL query parameters sent with every request on this connection. |
 | `timeout` | Duration / String / Number | SDK default | Request timeout in [duration format]({{< ref "docs/operations/configuration#duration-values" >}}). Unitless integers are milliseconds. Use `0` to disable timeouts. |
 | `max_retries` | int | `2` | SDK retries after the first attempt. Set to `0` to disable SDK retries. |
 
@@ -502,6 +504,9 @@ Java accepts timeouts up to `2147483647 ms` and rounds a positive fractional mil
 | `effort` | str | Model default | [Reasoning effort](https://platform.claude.com/docs/en/build-with-claude/effort). Choose `low`, `medium`, `high`, `xhigh` or `max` where supported by the model. |
 | `stop_sequences` | list[str] | Omitted | Stop generating when the model emits one of these strings. |
 | `strict_tools` | bool | `False` | Set `strict` on each tool to enforce its input schema. |
+| `extra_headers` | dict[str, str] | Empty | HTTP headers that override matching connection defaults. |
+| `extra_query` | dict[str, str] | Empty | URL query parameters that override matching connection defaults. |
+| `timeout` | float | Connection timeout | Override the timeout in seconds. Set to `0` to disable timeouts. |
 | `additional_kwargs` | dict | `{}` | Extra Messages API body fields, such as `thinking` or `cache_control`. |
 
 {{< /tab >}}
@@ -516,11 +521,33 @@ Java accepts timeouts up to `2147483647 ms` and rounds a positive fractional mil
 | `effort` | String | Model default | [Reasoning effort](https://platform.claude.com/docs/en/build-with-claude/effort). Choose `low`, `medium`, `high`, `xhigh` or `max` where supported by the model. |
 | `stop_sequences` | List&lt;String&gt; | Omitted | Stop generating when the model emits one of these strings. |
 | `strict_tools` | boolean | `false` | Set `strict` on each tool to enforce its input schema. |
+| `extra_headers` | Map&lt;String, String&gt; | Empty | HTTP headers that override matching connection defaults. |
+| `extra_query` | Map&lt;String, String&gt; | Empty | URL query parameters that override matching connection defaults. |
+| `timeout` | Duration / String / Number | Connection timeout | Use the connection duration format. Unitless integers are milliseconds. Set to `0` to disable timeouts. |
 | `additional_kwargs` | Map&lt;String, Object&gt; | `{}` | Extra Messages API body fields, such as `thinking` or `cache_control`. |
 
 {{< /tab >}}
 
 {{< /tabs >}}
+
+**Request overrides.** Both languages accept flat body fields in `additional_kwargs` and
+as overrides on `chat()`. For example, use the following setup options for a gateway
+that routes requests by query parameter.
+
+```yaml
+extra_query:
+  route: standard
+additional_kwargs:
+  thinking:
+    type: adaptive
+```
+
+The URL includes `route=standard` and the JSON body contains `"thinking": {"type": "adaptive"}`.
+Pass `extra_query` with a different route to change it for one call. Header and query maps
+require string keys and values. A call replaces the whole setup map for that option.
+The SDK retains any connection defaults with different keys. Passing `null` (Python `None`)
+for a request HTTP option restores the connection default for that call.
+At setup, an entry in `additional_kwargs` wins over the same named option.
 
 **Combining options.** When you supply an output schema and `effort="high"`, the request carries
 both `output_config.effort` and the generated `output_config.format`. Supplying your own
@@ -532,6 +559,13 @@ with `additionalProperties: false` on each object. The connector preserves the t
 
 **Upgrading an existing descriptor**
 
+- Java now treats `extra_headers`, `extra_query` and `timeout` as HTTP options.
+  These keys previously appeared in the JSON body. Python now validates them as setup
+  and call options. Use `0` to disable the timeout.
+- Both languages now send a caller-supplied `extra_body` as a literal JSON field.
+  If you used the Python SDK wrapper to send custom fields, move them up one level.
+  For example, replace `additional_kwargs={"extra_body": {"thinking": {"type": "adaptive"}}}`
+  with `additional_kwargs={"thinking": {"type": "adaptive"}}`.
 - Remove `temperature` and `json_prefill` from the setup. In Python, also remove any fourth positional
   argument to `AnthropicChatModelSetup`. Use an [output schema]({{< ref "docs/development/calling-llms/structured-output" >}})
   for structured responses. The connector no longer adds an opening brace to requests or responses.

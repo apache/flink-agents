@@ -313,6 +313,13 @@ class AnthropicConnectionConfiguration(ResourceConfiguration):
             description="HTTP headers sent with every Anthropic request.",
         )
     )
+    DEFAULT_QUERY: Annotated[ResourceOption[dict], Experimental(since=V1_0_0)] = (
+        ResourceOption(
+            "default_query",
+            dict,
+            description="URL query parameters sent with every Anthropic request.",
+        )
+    )
     MAX_RETRIES: ClassVar[ResourceOption[int]] = ResourceOption(
         "max_retries",
         int,
@@ -330,8 +337,8 @@ class AnthropicConnectionConfiguration(ResourceConfiguration):
 
     def __init__(self, arguments: Mapping[str, Any]) -> None:
         """Validate connection arguments and HTTP headers."""
-        if arguments.get("default_headers") is not None:
-            _validate_default_headers(arguments["default_headers"])
+        _validate_headers("default_headers", arguments.get("default_headers"))
+        _validate_query("default_query", arguments.get("default_query"))
         super().__init__(arguments)
 
 
@@ -375,11 +382,45 @@ class AnthropicSetupConfiguration(BaseChatModelSetupConfiguration):
         )
     )
 
-    OPTIONS = ("model", "max_tokens", "effort", "stop_sequences", "strict_tools")
+    EXTRA_HEADERS: Annotated[ResourceOption[dict], Experimental(since=V1_0_0)] = (
+        ResourceOption(
+            "extra_headers",
+            dict,
+            description="HTTP headers overriding matching connection defaults.",
+        )
+    )
+    EXTRA_QUERY: Annotated[ResourceOption[dict], Experimental(since=V1_0_0)] = (
+        ResourceOption(
+            "extra_query",
+            dict,
+            description="URL query parameters overriding matching connection defaults.",
+        )
+    )
+    TIMEOUT: Annotated[ResourceOption[float], Experimental(since=V1_0_0)] = (
+        ResourceOption(
+            "timeout",
+            float,
+            constraint=NumericRange.at_least(0.0),
+            description="Override the connection timeout in seconds. Zero disables timeouts.",
+        )
+    )
+
+    OPTIONS = (
+        "model",
+        "max_tokens",
+        "effort",
+        "stop_sequences",
+        "strict_tools",
+        "extra_headers",
+        "extra_query",
+        "timeout",
+    )
 
     def __init__(self, arguments: Mapping[str, Any]) -> None:
         """Validate the effective Anthropic request options."""
         super().__init__(arguments)
+        _validate_headers("extra_headers", self.get(self.EXTRA_HEADERS))
+        _validate_query("extra_query", self.get(self.EXTRA_QUERY))
         _validate_stops(self.get(self.STOP_SEQUENCES))
         _validate_body(self.get(self.ADDITIONAL_KWARGS))
 
@@ -387,6 +428,8 @@ class AnthropicSetupConfiguration(BaseChatModelSetupConfiguration):
     def parse_parameters(cls, arguments: Mapping[str, Any]) -> dict[str, Any]:
         """Validate per-call overrides, including stop sequences and body fields."""
         overrides = super().parse_parameters(arguments)
+        _validate_headers("extra_headers", overrides.get("extra_headers"))
+        _validate_query("extra_query", overrides.get("extra_query"))
         _validate_stops(overrides.get("stop_sequences"))
         _validate_body(overrides)
         return overrides
@@ -408,19 +451,30 @@ def _require_string_keys(key: str, value: Any) -> None:
         raise ValueError(msg)
 
 
-def _validate_default_headers(headers: Any) -> None:
-    _require_string_keys("default_headers", headers)
+def _validate_query(key: str, query: Any) -> None:
+    if query is None:
+        return
+    _require_string_keys(key, query)
+    if any(not isinstance(value, str) for value in query.values()):
+        msg = f"{key}: expected string values"
+        raise ValueError(msg)
+
+
+def _validate_headers(key: str, headers: Any) -> None:
+    if headers is None:
+        return
+    _require_string_keys(key, headers)
     seen = set()
     for name, value in headers.items():
         if not re.fullmatch(r"[A-Za-z0-9!#$%&'*+.^_`|~-]+", name):
-            msg = "default_headers: invalid HTTP header name"
+            msg = f"{key}: invalid HTTP header name"
             raise ValueError(msg)
         if name.lower() in seen:
-            msg = "default_headers: duplicate HTTP header name"
+            msg = f"{key}: duplicate HTTP header name"
             raise ValueError(msg)
         seen.add(name.lower())
         if not isinstance(value, str) or "\r" in value or "\n" in value:
-            msg = "default_headers: expected string values without line breaks"
+            msg = f"{key}: expected string values without line breaks"
             raise ValueError(msg)
 
 
@@ -435,14 +489,8 @@ def _validate_body(body: Mapping[str, Any]) -> None:
 
 def _has_output_format(options: Mapping[str, Any] | None) -> bool:
     """Only an explicit format conflicts with a derived schema."""
-    if options is None:
-        return False
-    for source in (options, options.get("extra_body")):
-        if isinstance(source, Mapping):
-            config = source.get("output_config")
-            if isinstance(config, Mapping) and "format" in config:
-                return True
-    return False
+    config = options.get("output_config") if options else None
+    return isinstance(config, Mapping) and "format" in config
 
 
 def _request_options(options: Mapping[str, Any]) -> Dict[str, Any]:
@@ -451,46 +499,32 @@ def _request_options(options: Mapping[str, Any]) -> Dict[str, Any]:
     if kwargs.get("model") is None:
         msg = "model is required for Anthropic Messages"
         raise ValueError(msg)
-    body = kwargs.pop("extra_body", None)
-    if body is not None:
-        _require_string_keys("extra_body", body)
-        _validate_body(body)
-        if "effort" in body and "effort" not in kwargs:
-            AnthropicSetupConfiguration.EFFORT.validate(body["effort"])
-        if "stop_sequences" in body and "stop_sequences" not in kwargs:
-            _validate_stops(body["stop_sequences"])
-        for key in ("model", "max_tokens", "strict_tools", "messages", "tools"):
-            if key in body:
-                msg = f"extra_body cannot override {key}"
-                raise ValueError(msg)
-    extras = dict(body or {})
-
-    # Send a single output_config so the SDK cannot overwrite a derived format.
-    output = {**kwargs.pop("output_config", {}), **extras.pop("output_config", {})}
-    effort = kwargs.pop("effort", extras.pop("effort", None))
+    output = dict(kwargs.pop("output_config", {}))
+    effort = kwargs.pop("effort", None)
     if effort is not None:
         output["effort"] = effort
-    stops = kwargs.pop("stop_sequences", extras.pop("stop_sequences", None))
+    stops = kwargs.pop("stop_sequences", None)
 
-    # Keep SDK controls separate from arbitrary Messages API body fields.
     request = {
         key: kwargs.pop(key)
-        for key in (
-            "model",
-            "max_tokens",
-            "strict_tools",
-            "extra_headers",
-            "extra_query",
-            "timeout",
-        )
+        for key in ("model", "max_tokens", "strict_tools")
         if key in kwargs
     }
+    # An omitted HTTP option inherits the client default. The SDK interprets
+    # an explicit timeout of None as disabling the timeout.
+    for key in ("extra_headers", "extra_query", "timeout"):
+        value = kwargs.pop(key, None)
+        if value is not None:
+            request[key] = value
+    if request.get("timeout") == 0:
+        request["timeout"] = None
     if output:
         request["output_config"] = output
     if stops is not None:
         request["stop_sequences"] = stops
-    if kwargs or extras:
-        request["extra_body"] = {**kwargs, **extras}
+    if kwargs:
+        # A caller's literal "extra_body" is itself a field in the Messages body.
+        request["extra_body"] = kwargs
     return request
 
 
@@ -507,6 +541,11 @@ class AnthropicChatModelConnection(BaseChatModelConnection):
     default_headers: Dict[str, str] | None = Field(
         default=None,
         description=AnthropicConnectionConfiguration.DEFAULT_HEADERS.get_description(),
+        repr=False,
+    )
+    default_query: Dict[str, str] | None = Field(
+        default=None,
+        description=AnthropicConnectionConfiguration.DEFAULT_QUERY.get_description(),
         repr=False,
     )
     max_retries: int = Field(
@@ -526,6 +565,7 @@ class AnthropicChatModelConnection(BaseChatModelConnection):
         *,
         base_url: str | None = None,
         default_headers: Mapping[str, str] | None = None,
+        default_query: Mapping[str, str] | None = None,
         **kwargs: Any,
     ) -> None:
         """Initialize the Anthropic chat model connection."""
@@ -535,6 +575,7 @@ class AnthropicChatModelConnection(BaseChatModelConnection):
                 "api_key": api_key,
                 "base_url": base_url,
                 "default_headers": default_headers,
+                "default_query": default_query,
                 "max_retries": max_retries,
                 "timeout": timeout,
                 **kwargs,
@@ -552,6 +593,7 @@ class AnthropicChatModelConnection(BaseChatModelConnection):
                 api_key=self.api_key,
                 base_url=self.base_url,
                 default_headers=self.default_headers,
+                default_query=self.default_query,
                 max_retries=self.max_retries,
                 timeout=None if self.timeout == 0 else self.timeout,
             )
@@ -717,6 +759,21 @@ class AnthropicChatModelSetup(BaseChatModelSetup):
         description=AnthropicSetupConfiguration.STRICT_TOOLS.get_description(),
     )
 
+    extra_headers: Dict[str, str] | None = Field(
+        default=None,
+        description=AnthropicSetupConfiguration.EXTRA_HEADERS.get_description(),
+        repr=False,
+    )
+    extra_query: Dict[str, str] | None = Field(
+        default=None,
+        description=AnthropicSetupConfiguration.EXTRA_QUERY.get_description(),
+        repr=False,
+    )
+    timeout: float | None = Field(
+        default=None,
+        description=AnthropicSetupConfiguration.TIMEOUT.get_description(),
+    )
+
     def __init__(
         self,
         connection: str,
@@ -726,6 +783,9 @@ class AnthropicChatModelSetup(BaseChatModelSetup):
         effort: str | None = None,
         stop_sequences: List[str] | None = None,
         strict_tools: bool = AnthropicSetupConfiguration.STRICT_TOOLS.get_default_value(),
+        extra_headers: Mapping[str, str] | None = None,
+        extra_query: Mapping[str, str] | None = None,
+        timeout: float | None = None,
         additional_kwargs: Mapping[str, Any] = _EMPTY_KWARGS,
         **kwargs: Any,
     ) -> None:
@@ -737,6 +797,9 @@ class AnthropicChatModelSetup(BaseChatModelSetup):
             effort=effort,
             stop_sequences=stop_sequences,
             strict_tools=strict_tools,
+            extra_headers=extra_headers,
+            extra_query=extra_query,
+            timeout=timeout,
             additional_kwargs=additional_kwargs,
             **kwargs,
         )

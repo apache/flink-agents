@@ -638,16 +638,18 @@ def test_query_follows_the_caller_output_config() -> None:
     )
 
 
-def test_nested_output_format_wins_without_rendering_the_schema():
-    options = {"extra_body": {"output_config": _CALLER_OUTPUT_CONFIG}}
-    schema = OutputSchema(output_schema=_Unrenderable)
+def test_literal_extra_body_does_not_override_native_output():
+    options = {
+        "model": _CAPABLE_MODEL,
+        "extra_body": {"output_config": _CALLER_OUTPUT_CONFIG},
+    }
+    schema = OutputSchema(output_schema=_Answer)
     support = _connection().supports_native_structured_output(schema, [], options)
-    assert support is NativeStructuredOutputSupport.INFEASIBLE
-    sent = _request_kwargs(
-        model=_CAPABLE_MODEL, output_schema=schema, effort="high", **options
-    )
-    assert sent["output_config"] == {**_CALLER_OUTPUT_CONFIG, "effort": "high"}
-    assert "effort" not in _CALLER_OUTPUT_CONFIG
+    assert support is NativeStructuredOutputSupport.NATIVE_RECOMMENDED
+    sent = _request_kwargs(output_schema=schema, effort="high", **options)
+    assert sent["extra_body"] == {"extra_body": options["extra_body"]}
+    assert sent["output_config"]["effort"] == "high"
+    assert "verdict" in sent["output_config"]["format"]["schema"]["properties"]
 
 
 @pytest.mark.parametrize(
@@ -655,7 +657,6 @@ def test_nested_output_format_wins_without_rendering_the_schema():
     [
         {"effort": "high"},
         {"output_config": {"effort": "high"}},
-        {"extra_body": {"output_config": {"effort": "high"}}},
     ],
 )
 def test_effort_does_not_prevent_native_output(options):

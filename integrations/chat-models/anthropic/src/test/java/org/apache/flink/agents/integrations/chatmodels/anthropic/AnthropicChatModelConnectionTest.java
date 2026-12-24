@@ -20,6 +20,7 @@ package org.apache.flink.agents.integrations.chatmodels.anthropic;
 
 import com.anthropic.core.ClientOptions;
 import com.anthropic.core.ObjectMappers;
+import com.anthropic.core.RequestOptions;
 import com.anthropic.core.Timeout;
 import com.anthropic.models.messages.ContentBlockParam;
 import com.anthropic.models.messages.Message;
@@ -63,6 +64,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.NullSource;
+import org.mockito.ArgumentCaptor;
 
 import java.io.IOException;
 import java.io.OutputStream;
@@ -82,6 +84,10 @@ import java.util.stream.Stream;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowable;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 
 /** Tests for Anthropic request construction, structured output and response conversion. */
 class AnthropicChatModelConnectionTest {
@@ -188,6 +194,8 @@ class AnthropicChatModelConnectionTest {
         for (Object retries : List.of(-1, 1.5, true, (long) Integer.MAX_VALUE + 1)) {
             assertInvalidConnectionOption("max_retries", retries);
         }
+        assertInvalidConnectionOption("default_query", Map.of("route", 1));
+        assertInvalidConnectionOption("default_query", Map.of(1, "route"));
         assertInvalidConnectionOption("base_url", " ");
         assertInvalidConnectionOption("base_url", 42);
         assertInvalidConnectionOption("default_headers", "X-Gateway: test");
@@ -348,6 +356,118 @@ class AnthropicChatModelConnectionTest {
             assertThat(body.get().has("top_k")).isFalse();
         } finally {
             connection.close();
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void httpOptionsAndBodyFieldsAreRequestLocal() throws Exception {
+        AtomicReference<Headers> headers = new AtomicReference<>();
+        AtomicReference<String> query = new AtomicReference<>();
+        AtomicReference<JsonNode> body = new AtomicReference<>();
+        HttpServer server =
+                messagesServer(
+                        exchange -> {
+                            headers.set(exchange.getRequestHeaders());
+                            query.set(exchange.getRequestURI().getQuery());
+                            body.set(MAPPER.readTree(exchange.getRequestBody()));
+                        });
+        String url = "http://127.0.0.1:" + server.getAddress().getPort() + "/proxy";
+        var descriptor =
+                new ResourceDescriptor(
+                        AnthropicChatModelConnection.class.getName(),
+                        Map.of(
+                                "api_key",
+                                "test-key",
+                                "base_url",
+                                url,
+                                "max_retries",
+                                0,
+                                "timeout",
+                                "10 s",
+                                "default_headers",
+                                Map.of("X-Route", "default", "X-Keep", "yes"),
+                                "default_query",
+                                Map.of("route", "default", "keep", "yes")));
+        var client = AnthropicChatModelConnection.createClient(descriptor);
+        var transport = spy(client.options().httpClient());
+        var connection =
+                new AnthropicChatModelConnection(
+                        descriptor,
+                        NOOP,
+                        client.withOptions(options -> options.httpClient(transport)));
+        var setup =
+                new AnthropicChatModelSetup(
+                        new ResourceDescriptor(
+                                AnthropicChatModelSetup.class.getName(),
+                                Map.of(
+                                        "connection",
+                                        "conn",
+                                        "extra_headers",
+                                        Map.of("X-Route", "ignored"),
+                                        "extra_query",
+                                        Map.of("route", "setup", "local", "yes"),
+                                        "timeout",
+                                        "5 s",
+                                        "additional_kwargs",
+                                        Map.of(
+                                                "extra_headers",
+                                                Map.of("X-Route", "setup", "X-Local", "yes"),
+                                                "extra_body",
+                                                Map.of("custom", "literal"),
+                                                "custom",
+                                                Map.of("nested", List.of(1))))),
+                        TestResourceContexts.fromGetResource((name, type) -> connection));
+        server.start();
+        try {
+            setup.open();
+            setup.chat(
+                    userMessage(),
+                    List.of(),
+                    Map.of(
+                            "extra_headers",
+                            Map.of("x-route", "call"),
+                            "extra_query",
+                            Map.of("route", "call"),
+                            "timeout",
+                            0,
+                            "custom",
+                            Map.of("nested", List.of(2))),
+                    null);
+            assertThat(headers.get().get("X-Route")).containsExactly("call");
+            assertThat(headers.get().getFirst("X-Keep")).isEqualTo("yes");
+            assertThat(headers.get().getFirst("X-Local")).isNull();
+            assertThat(query.get().split("&")).containsExactlyInAnyOrder("route=call", "keep=yes");
+            assertThat(body.get().at("/custom/nested/0").asInt()).isEqualTo(2);
+            assertThat(body.get().at("/extra_body/custom").asText()).isEqualTo("literal");
+            assertThat(body.get().has("extra_headers")).isFalse();
+            assertThat(body.get().has("extra_query")).isFalse();
+            assertThat(body.get().has("timeout")).isFalse();
+
+            Map<String, Object> cleared = new HashMap<>();
+            cleared.put("extra_headers", null);
+            cleared.put("extra_query", null);
+            cleared.put("timeout", null);
+            setup.chat(userMessage(), List.of(), cleared, null);
+            assertThat(headers.get().get("X-Route")).containsExactly("default");
+            assertThat(query.get().split("&"))
+                    .containsExactlyInAnyOrder("route=default", "keep=yes");
+
+            setup.chat(userMessage(), List.of(), Map.of(), null);
+            assertThat(headers.get().get("X-Route")).containsExactly("setup");
+            assertThat(headers.get().getFirst("X-Local")).isEqualTo("yes");
+            assertThat(query.get().split("&"))
+                    .containsExactlyInAnyOrder("route=setup", "keep=yes", "local=yes");
+            assertThat(body.get().at("/custom/nested/0").asInt()).isEqualTo(1);
+
+            var options = ArgumentCaptor.forClass(RequestOptions.class);
+            verify(transport, times(3)).execute(any(), options.capture());
+            assertThat(options.getAllValues())
+                    .extracting(o -> o.timeout().orElseThrow().read())
+                    .containsExactly(Duration.ZERO, Duration.ofSeconds(10), Duration.ofSeconds(5));
+        } finally {
+            connection.close();
+            client.close();
             server.stop(0);
         }
     }
