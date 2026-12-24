@@ -2627,10 +2627,7 @@ public class ActionExecutionOperatorTest {
 
     @Test
     @Timeout(10)
-    void runBeginForActionProducedInputReferencesTheInput() throws Exception {
-        AgentConfiguration config = traceEnabledConfig();
-        config.set(AgentExecutionOptions.PARALLEL_EXECUTION_ENABLED, false);
-        config.set(AgentExecutionOptions.AGENT_RUN_BEGIN_EVENT, true);
+    void actionCannotSendInputEvent() throws Exception {
         Action action =
                 new Action(
                         "emitChildInputOnce",
@@ -2639,8 +2636,7 @@ public class ActionExecutionOperatorTest {
                                 "emitChildInputOnce",
                                 new Class<?>[] {Event.class, RunnerContext.class}),
                         List.of(InputEvent.EVENT_TYPE));
-        AgentPlan agentPlan =
-                new AgentPlan(Map.of(action.getName(), action), new HashMap<>(), config);
+        AgentPlan agentPlan = new AgentPlan(Map.of(action.getName(), action), new HashMap<>());
 
         try (KeyedOneInputStreamOperatorTestHarness<Long, Long, Object> harness =
                 new KeyedOneInputStreamOperatorTestHarness<>(
@@ -2649,79 +2645,15 @@ public class ActionExecutionOperatorTest {
                         TypeInformation.of(Long.class))) {
             harness.open();
             harness.processElement(new StreamRecord<>(1L));
-            ((ActionExecutionOperator<Long, Object>) harness.getOperator())
-                    .waitInFlightEventsFinished();
-            List<StreamRecord<Object>> output =
-                    (List<StreamRecord<Object>>) harness.getRecordOutput();
-            assertThat(output).extracting(StreamRecord::getValue).containsExactly(2L);
+            assertThatThrownBy(
+                            () ->
+                                    ((ActionExecutionOperator<?, ?>) harness.getOperator())
+                                            .waitInFlightEventsFinished())
+                    .rootCause()
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageStartingWith(
+                            "Action 'emitChildInputOnce' cannot send an InputEvent.");
         }
-
-        Map<Object, TraceRecord> inputsByValue =
-                RecordingTraceLogger.records().stream()
-                        .filter(
-                                record ->
-                                        InputEvent.EVENT_TYPE.equals(
-                                                record.getContext().getEntityName()))
-                        .collect(
-                                Collectors.toMap(
-                                        record -> record.getAttributes().get("input"),
-                                        record -> record));
-        assertThat(inputsByValue).containsOnlyKeys(1L, 2L);
-        TraceRecord rootInput = inputsByValue.get(1L);
-        TraceRecord childInput = inputsByValue.get(2L);
-        String rootInputId = (String) rootInput.getContext().getEntityMetadata().get("eventId");
-        String childInputId = (String) childInput.getContext().getEntityMetadata().get("eventId");
-        assertThat(rootInputId).isNotBlank().isNotEqualTo(childInputId);
-        assertThat(childInputId).isNotBlank();
-
-        Map<Object, TraceRecord> markersByUpstream =
-                RecordingTraceLogger.records().stream()
-                        .filter(
-                                record ->
-                                        AgentRunBeginEvent.EVENT_TYPE.equals(
-                                                record.getContext().getEntityName()))
-                        .collect(
-                                Collectors.toMap(
-                                        record ->
-                                                record.getContext()
-                                                        .getEntityMetadata()
-                                                        .get("upstreamEventId"),
-                                        record -> record));
-        assertThat(markersByUpstream).containsOnlyKeys(rootInputId, childInputId);
-        TraceRecord rootMarker = markersByUpstream.get(rootInputId);
-        TraceRecord childMarker = markersByUpstream.get(childInputId);
-        TraceRecord producer =
-                RecordingTraceLogger.records().stream()
-                        .filter(record -> TraceRecord.Statuses.STARTED.equals(record.getStatus()))
-                        .filter(
-                                record ->
-                                        rootInputId.equals(
-                                                record.getContext()
-                                                        .getEntityMetadata()
-                                                        .get("triggerEventId")))
-                        .findFirst()
-                        .orElseThrow(() -> new AssertionError("Missing child InputEvent producer"));
-
-        assertThat(producer.getContext().getEntityName()).isEqualTo("emitChildInputOnce");
-        assertThat(childInput.getContext().getEntityMetadata())
-                .containsEntry("producerExecutionId", producer.getContext().getExecutionId())
-                .containsEntry("upstreamEventId", rootInputId)
-                .containsEntry("upstreamActionName", "emitChildInputOnce");
-        assertThat(childMarker.getContext().getEntityMetadata())
-                .containsEntry("upstreamEventId", childInputId)
-                .containsEntry("upstreamActionName", "agent_run_begin_action")
-                .doesNotContainKey("producerExecutionId");
-        assertThat(rootMarker.getContext().getEntityMetadata())
-                .containsEntry("upstreamEventId", rootInputId)
-                .doesNotContainKey("producerExecutionId");
-        assertThat(rootInput.getContext().getInputRunId()).isNotBlank();
-        assertThat(List.of(rootInput, childInput, rootMarker, childMarker))
-                .allSatisfy(
-                        record -> {
-                            assertThat(record.getContext().getInputRunId())
-                                    .isEqualTo(rootInput.getContext().getInputRunId());
-                            assertThat(record.getContext().getExecutionId()).isNull();
-                        });
     }
 
     @Test
@@ -4444,7 +4376,7 @@ public class ActionExecutionOperatorTest {
             context.sendEvent(new MiddleEvent(inputData + 1));
         }
 
-        /** Emits one child input, whose invocation produces an output and stops the chain. */
+        /** Sends an InputEvent for input 1 and an OutputEvent for any other input. */
         public static void emitChildInputOnce(Event event, RunnerContext context) {
             Long input = (Long) InputEvent.fromEvent(event).getInput();
             if (input == 1L) {
