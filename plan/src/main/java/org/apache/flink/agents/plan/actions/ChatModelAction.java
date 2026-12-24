@@ -584,7 +584,6 @@ public class ChatModelAction {
      */
     public static void processChatRequestOrToolResponse(Event event, RunnerContext ctx)
             throws Exception {
-        MemoryObject sensoryMem = ctx.getSensoryMemory();
         // Built-in events reach an action as their concrete subclass: the runtime restores them at
         // the JSON boundary (Event.fromJson) and passes in-process events by reference, so each
         // type-string check below guarantees the corresponding cast.
