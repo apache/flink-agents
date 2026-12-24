@@ -46,7 +46,7 @@ public class ToolRequestEvent extends Event {
 
     private static final List<BuiltInAttribute> ATTRIBUTE_SCHEMA =
             List.of(
-                    BuiltInAttribute.required("model", String.class),
+                    BuiltInAttribute.optional("model", String.class),
                     BuiltInAttribute.requiredList(
                             "tool_calls", "a tool call", Map.class, ToolCallBlock.class),
                     BuiltInAttribute.optional(UserDefinedContext.ATTRIBUTE, Map.class),
@@ -54,10 +54,18 @@ public class ToolRequestEvent extends Event {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
-    public ToolRequestEvent(String model, List<ToolCallBlock> toolCalls) {
+    /** Invokes registered tools directly without a chat model. */
+    @Experimental(since = ApiVersions.V1_0_0)
+    public ToolRequestEvent(List<ToolCallBlock> toolCalls) {
         super(EVENT_TYPE);
-        setAttr("model", model);
         setAttr("tool_calls", validate(toolCalls));
+    }
+
+    public ToolRequestEvent(@Nullable String model, List<ToolCallBlock> toolCalls) {
+        this(toolCalls);
+        if (model != null) {
+            setAttr("model", model);
+        }
     }
 
     @JsonCreator
@@ -97,7 +105,9 @@ public class ToolRequestEvent extends Event {
         return this;
     }
 
+    /** Returns the model restricting the allowed tools, or null for a direct invocation. */
     @JsonIgnore
+    @Nullable
     public String getModel() {
         return (String) getAttr("model");
     }
@@ -168,8 +178,9 @@ public class ToolRequestEvent extends Event {
                     new ToolCallBlock(
                             call.getCallId(),
                             call.getName(),
-                            (Map<String, Object>) UserDefinedContext.snapshot(call.getInput()),
-                            (Map<String, Object>) UserDefinedContext.snapshot(call.getMetadata())));
+                            (Map<String, Object>) EventAttributeUtils.snapshot(call.getInput()),
+                            (Map<String, Object>)
+                                    EventAttributeUtils.snapshot(call.getMetadata())));
         }
         return copies;
     }

@@ -598,7 +598,6 @@ chat model. `chat_model_action` ignores the response, so handle it in your own A
 @staticmethod
 def request_tool(event: Event, ctx: RunnerContext) -> None:
     ctx.send_event(ToolRequestEvent(
-        model="review_analysis_model",
         tool_calls=[ToolCallBlock(
             call_id="notify",
             name="notify_shipping_manager",
@@ -626,7 +625,7 @@ public static void requestTool(Event event, RunnerContext ctx) {
             "notify",
             "notifyShippingManager",
             Map.of("id", "item-42", "review", "The box was damaged."));
-    ctx.sendEvent(new ToolRequestEvent("reviewAnalysisModel", List.of(call))
+    ctx.sendEvent(new ToolRequestEvent(List.of(call))
             .withUserContext(Map.of("item_id", "item-42")));
 }
 
@@ -642,8 +641,9 @@ public static void handleToolResponse(Event event, RunnerContext ctx) {
 
 {{< /tabs >}}
 
-- `model` must name a registered chat model setup whose `tools` list includes the
-  requested tools. The model itself is not called. An unknown name or the name of a
+- Omit `model` to invoke registered tools without configuring a chat model. If you
+  supply `model`, its `tools` list limits which tools the request can invoke.
+  The model itself is not called. An unknown name or the name of a
   model router fails the job; a tool that is not in the list is reported as a failed call.
 - The response's `request_id` is the ID of the `ToolRequestEvent`, and its results are
   keyed by the tool call IDs you chose.

@@ -54,8 +54,6 @@ from flink_agents.e2e_tests.e2e_tests_integration.internal_subagent_test import 
     InputKeySelector,
 )
 
-os.environ["PYTHONPATH"] = sysconfig.get_paths()["purelib"]
-
 
 class Model(BaseChatModelSetup):
     """Asks for the echo tool once, then reports what it was shown."""
@@ -99,7 +97,7 @@ class StandaloneToolAgent(Agent):
     @chat_model_setup
     @staticmethod
     def model() -> ResourceDescriptor:
-        """Declare the deterministic model, which lists the tools a request may use."""
+        """Declare the deterministic model for the chat loop."""
         return ResourceDescriptor(
             clazz=f"{Model.__module__}.{Model.__name__}",
             model="fake",
@@ -131,7 +129,6 @@ class StandaloneToolAgent(Agent):
         tool_name = "missing" if mode == "failing" else "echo"
         ctx.send_event(
             ToolRequestEvent(
-                model="model",
                 tool_calls=[
                     ToolCallBlock(
                         call_id="direct-call",
@@ -180,6 +177,12 @@ class StandaloneToolAgent(Agent):
 
 def _run(mode: str, tmp_path: Path) -> list[str]:
     config = Configuration()
+    config.set_string(
+        "python.pythonpath",
+        os.pathsep.join(
+            (str(Path(__file__).parents[3]), sysconfig.get_paths()["purelib"])
+        ),
+    )
     config.set_string("restart-strategy.type", "disable")
     env = StreamExecutionEnvironment.get_execution_environment(config)
     env.set_parallelism(1)

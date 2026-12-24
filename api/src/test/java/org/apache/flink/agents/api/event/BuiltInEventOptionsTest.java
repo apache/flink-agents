@@ -193,6 +193,13 @@ class BuiltInEventOptionsTest {
     }
 
     @Test
+    void directToolRequestRoundTripsWithoutModel() throws Exception {
+        ToolRequestEvent restored = (ToolRequestEvent) roundTrip(new ToolRequestEvent(List.of()));
+        assertThat(restored.getModel()).isNull();
+        assertThat(restored.getAttributes()).doesNotContainKey("model");
+    }
+
+    @Test
     void toolEventsCarryAnOptionalChatRequestIdThatSurvivesJson() throws Exception {
         UUID chatRequestId = UUID.randomUUID();
         ToolRequestEvent request =
@@ -262,6 +269,7 @@ class BuiltInEventOptionsTest {
         ToolCallBlock stored = request.getToolCalls().get(0);
         assertThat(stored.getInput()).isEqualTo(input);
         assertThat(stored.getMetadata()).isEqualTo(metadata);
+        ((List<Object>) request.getAttr("tool_calls")).add(stored);
         // Kryo restores queued events from state; it cannot rebuild unmodifiable collections.
         stored.getInput().put("added", 1);
         stored.getMetadata().put("added", 1);

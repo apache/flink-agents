@@ -76,7 +76,6 @@ import static org.mockito.Mockito.when;
  */
 class ChatModelActionContextRecoveryTest {
 
-    private static final String TOOL_REQUEST_EVENT_CONTEXT = "_TOOL_REQUEST_EVENT_CONTEXT";
     private static final String TOOL_CALL_CONTEXT = "_TOOL_CALL_CONTEXT";
 
     /** What the tool returns after the recovery: 1,000 characters. */
@@ -213,7 +212,7 @@ class ChatModelActionContextRecoveryTest {
 
         ToolRequestEvent toolRequest = ToolRequestEvent.fromEvent(sentEvents.get(0));
         assertThat(toolRequest.getUserContext()).isNull();
-        Object liveParked = sensory.get(TOOL_REQUEST_EVENT_CONTEXT).getValue();
+        Object liveParked = sensory.get(TOOL_CALL_CONTEXT).getValue();
 
         ActionState state = new ActionState(request);
         for (MemoryUpdate update : updates) {
@@ -224,14 +223,14 @@ class ChatModelActionContextRecoveryTest {
 
         MemoryUpdate parked =
                 restored.getSensoryMemoryUpdates().stream()
-                        .filter(update -> TOOL_REQUEST_EVENT_CONTEXT.equals(update.getPath()))
+                        .filter(update -> TOOL_CALL_CONTEXT.equals(update.getPath()))
                         .reduce((first, second) -> second)
                         .orElseThrow();
         assertThat(parked.getValue()).isEqualTo(liveParked);
         assertThat(parked.getValue()).isNotSameAs(liveParked);
         // The request's policy is restored as the policy it was parked as.
         Map<?, ?> parkedContext = (Map<?, ?>) parked.getValue();
-        assertThat(((Map<?, ?>) parkedContext.get(toolRequest.getId())).get("context_management"))
+        assertThat(((Map<?, ?>) parkedContext.get(request.getId())).get("context_management"))
                 .isEqualTo(requestPolicy)
                 .isNotSameAs(requestPolicy);
         // So is the policy on the restored request event.
@@ -270,8 +269,10 @@ class ChatModelActionContextRecoveryTest {
     @SuppressWarnings("unchecked")
     private static List<ChatMessage> storedConversation(MemoryObject sensory, UUID requestId)
             throws Exception {
-        return ((Map<UUID, List<ChatMessage>>) sensory.get(TOOL_CALL_CONTEXT).getValue())
-                .get(requestId);
+        return (List<ChatMessage>)
+                ((Map<UUID, Map<String, Object>>) sensory.get(TOOL_CALL_CONTEXT).getValue())
+                        .get(requestId)
+                        .get("messages");
     }
 
     private static String result(ChatMessage toolMessage) {

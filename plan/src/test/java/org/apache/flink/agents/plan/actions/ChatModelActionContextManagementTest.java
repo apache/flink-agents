@@ -392,9 +392,11 @@ class ChatModelActionContextManagementTest {
     /** The conversation the action keeps for a request while its tool loop runs. */
     @SuppressWarnings("unchecked")
     private List<ChatMessage> storedConversation(UUID requestId) throws Exception {
-        return ((Map<UUID, List<ChatMessage>>)
-                        ctx.getSensoryMemory().get("_TOOL_CALL_CONTEXT").getValue())
-                .get(requestId);
+        return (List<ChatMessage>)
+                ((Map<UUID, Map<String, Object>>)
+                                ctx.getSensoryMemory().get("_TOOL_CALL_CONTEXT").getValue())
+                        .get(requestId)
+                        .get("messages");
     }
 
     private static String result(ChatMessage toolMessage) {

@@ -406,8 +406,6 @@ class Event(BaseModel, extra="allow"):
         type_name: str,
         attributes: Dict[str, Any],
         name: str,
-        *,
-        canonical: bool = False,
     ) -> None:
         """Assert a built-in attribute is a UUID or a UUID string.
 
@@ -423,12 +421,11 @@ class Event(BaseModel, extra="allow"):
             except ValueError:
                 pass
             else:
-                if not canonical or str(parsed) == value.lower():
+                if str(parsed) == value.lower():
                     return
-        expected = "canonical UUID string" if canonical else "UUID string"
         msg = (
             f"Attribute '{name}' of built-in event type '{type_name}' must be a "
-            f"UUID or {expected}, but was {type(value).__name__}."
+            f"UUID or canonical UUID string, but was {type(value).__name__}."
         )
         raise TypeError(msg)
 
@@ -484,7 +481,6 @@ class Event(BaseModel, extra="allow"):
                     type_name,
                     attributes,
                     attribute.name,
-                    canonical=not attribute.is_required,
                 )
 
     @classmethod

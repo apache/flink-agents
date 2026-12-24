@@ -115,8 +115,8 @@ public class ChatModelAction {
     private static final Logger LOG = LoggerFactory.getLogger(ChatModelAction.class);
 
     private static final String TOOL_CALL_CONTEXT = "_TOOL_CALL_CONTEXT";
-    private static final String TOOL_REQUEST_EVENT_CONTEXT = "_TOOL_REQUEST_EVENT_CONTEXT";
-    private static final String INITIAL_REQUEST_ID = "initialRequestId";
+    private static final String TOOL_REQUEST_ID = "tool_request_id";
+    private static final String MESSAGES = "messages";
     private static final String MODEL = "model";
     /** Sensory-memory key for the chat request's user context. Matches the event attribute. */
     private static final String USER_CONTEXT = "user_context";
@@ -142,60 +142,30 @@ public class ChatModelAction {
                 List.of(ChatRequestEvent.EVENT_TYPE, ToolResponseEvent.EVENT_TYPE));
     }
 
-    /**
-     * Appends messages to the stored conversation of a chat request, starting it from {@code
-     * initialMessages} when there is none. Returns {@code null} when there is neither.
-     */
-    @Nullable
     @SuppressWarnings("unchecked")
-    private static List<ChatMessage> updateToolCallContext(
-            MemoryObject sensoryMem,
-            UUID initialRequestId,
-            @Nullable List<ChatMessage> initialMessages,
-            List<ChatMessage> addedMessages)
+    private static Map<UUID, Map<String, Object>> toolContexts(MemoryObject memory)
             throws Exception {
-
-        Map<UUID, Object> toolCallContext;
-        if (sensoryMem.isExist(TOOL_CALL_CONTEXT)) {
-            toolCallContext = (Map<UUID, Object>) sensoryMem.get(TOOL_CALL_CONTEXT).getValue();
-        } else {
-            toolCallContext = new HashMap<>();
-        }
-        if (!toolCallContext.containsKey(initialRequestId)) {
-            if (initialMessages == null) {
-                return null;
-            }
-            toolCallContext.put(initialRequestId, initialMessages);
-        }
-        List<ChatMessage> messageContext =
-                new ArrayList<>((List<ChatMessage>) toolCallContext.get(initialRequestId));
-
-        messageContext.addAll(addedMessages);
-        toolCallContext.put(initialRequestId, messageContext);
-        sensoryMem.set(TOOL_CALL_CONTEXT, toolCallContext);
-        return messageContext;
+        return memory.isExist(TOOL_CALL_CONTEXT)
+                ? new HashMap<>(
+                        (Map<UUID, Map<String, Object>>) memory.get(TOOL_CALL_CONTEXT).getValue())
+                : new HashMap<>();
     }
 
-    @SuppressWarnings("unchecked")
     private static void saveToolRequestEventContext(
             MemoryObject sensoryMem,
             UUID toolRequestEventId,
             UUID initialRequestId,
+            List<ChatMessage> messages,
             String model,
             Map<String, Object> promptArgs,
             Object outputSchema,
             @Nullable Map<String, Object> userContext,
             @Nullable ContextManagementPolicy requestPolicy)
             throws Exception {
-        Map<UUID, Object> toolRequestEventContext;
-        if (sensoryMem.isExist(TOOL_REQUEST_EVENT_CONTEXT)) {
-            toolRequestEventContext =
-                    (Map<UUID, Object>) sensoryMem.get(TOOL_REQUEST_EVENT_CONTEXT).getValue();
-        } else {
-            toolRequestEventContext = new HashMap<>();
-        }
+        Map<UUID, Map<String, Object>> contexts = toolContexts(sensoryMem);
         Map<String, Object> context = new HashMap<>();
-        context.put(INITIAL_REQUEST_ID, initialRequestId);
+        context.put(TOOL_REQUEST_ID, toolRequestEventId);
+        context.put(MESSAGES, messages);
         context.put(MODEL, model);
         context.put(PROMPT_ARGS, promptArgs != null ? promptArgs : Collections.emptyMap());
         if (outputSchema != null) {
@@ -207,28 +177,8 @@ public class ChatModelAction {
         if (requestPolicy != null) {
             context.put(CONTEXT_MANAGEMENT, requestPolicy);
         }
-        toolRequestEventContext.put(toolRequestEventId, context);
-        sensoryMem.set(TOOL_REQUEST_EVENT_CONTEXT, toolRequestEventContext);
-    }
-
-    /** Consumes a pending tool request only when it belongs to the responding chat. */
-    @Nullable
-    @SuppressWarnings("unchecked")
-    private static Map<String, Object> getToolRequestEventContext(
-            MemoryObject sensoryMem, UUID requestId, UUID initialRequestId) throws Exception {
-        if (!sensoryMem.isExist(TOOL_REQUEST_EVENT_CONTEXT)) {
-            return null;
-        }
-        Map<UUID, Object> toolRequestEventContext =
-                new HashMap<>(
-                        (Map<UUID, Object>) sensoryMem.get(TOOL_REQUEST_EVENT_CONTEXT).getValue());
-        Map<String, Object> result = (Map<String, Object>) toolRequestEventContext.get(requestId);
-        if (result == null || !initialRequestId.equals(result.get(INITIAL_REQUEST_ID))) {
-            return null;
-        }
-        toolRequestEventContext.remove(requestId);
-        sensoryMem.set(TOOL_REQUEST_EVENT_CONTEXT, toolRequestEventContext);
-        return result;
+        contexts.put(initialRequestId, context);
+        sensoryMem.set(TOOL_CALL_CONTEXT, contexts);
     }
 
     private static void handleToolCalls(
@@ -243,11 +193,8 @@ public class ChatModelAction {
             @Nullable ContextManagementPolicy requestPolicy,
             RunnerContext ctx)
             throws Exception {
-        updateToolCallContext(
-                ctx.getSensoryMemory(),
-                initialRequestId,
-                messages,
-                Collections.singletonList(response.getMessage()));
+        List<ChatMessage> history = new ArrayList<>(messages);
+        history.add(response.getMessage());
 
         ToolRequestEvent toolRequestEvent =
                 new ToolRequestEvent(model, injectBashToolArgs(response.getToolCalls(), chatModel))
@@ -257,6 +204,7 @@ public class ChatModelAction {
                 ctx.getSensoryMemory(),
                 toolRequestEvent.getId(),
                 initialRequestId,
+                history,
                 model,
                 promptArgs,
                 outputSchema,
@@ -572,25 +520,24 @@ public class ChatModelAction {
         }
         MemoryObject sensoryMem = ctx.getSensoryMemory();
 
-        List<ChatMessage> toolResponseMessages = new ArrayList<>();
-        for (Map.Entry<String, ToolResponse> entry : event.getResponses().entrySet()) {
-            toolResponseMessages.add(
-                    ChatMessage.tool(entry.getValue().toResultBlock(entry.getKey())));
-        }
-
-        Map<String, Object> context =
-                getToolRequestEventContext(sensoryMem, event.getRequestId(), initialRequestId);
-        List<ChatMessage> messages =
-                context == null
-                        ? null
-                        : updateToolCallContext(
-                                sensoryMem, initialRequestId, null, toolResponseMessages);
-        if (messages == null) {
+        Map<UUID, Map<String, Object>> contexts = toolContexts(sensoryMem);
+        Map<String, Object> context = contexts.get(initialRequestId);
+        if (context == null
+                || !event.getRequestId().equals(context.get(TOOL_REQUEST_ID))
+                || context.get(MESSAGES) == null) {
             throw new IllegalStateException(
                     String.format(
                             "Missing chat context for tool request %s of chat request %s.",
                             event.getRequestId(), initialRequestId));
         }
+
+        List<ChatMessage> messages = new ArrayList<>((List<ChatMessage>) context.get(MESSAGES));
+        for (Map.Entry<String, ToolResponse> entry : event.getResponses().entrySet()) {
+            messages.add(ChatMessage.tool(entry.getValue().toResultBlock(entry.getKey())));
+        }
+        // Retain the full history during the model call, but consume this round only once.
+        contexts.put(initialRequestId, Collections.singletonMap(MESSAGES, messages));
+        sensoryMem.set(TOOL_CALL_CONTEXT, contexts);
 
         String model = (String) context.get(MODEL);
         Map<String, Object> promptArgs =

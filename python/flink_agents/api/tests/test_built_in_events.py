@@ -544,16 +544,24 @@ def test_from_json_rejects_tool_request_with_non_dict_tool_call_element() -> Non
         )
 
 
-def test_from_json_rejects_tool_response_with_non_uuid_request_id() -> None:
+@pytest.mark.parametrize("bad", ["not-a-uuid", "0123456789abcdef0123456789abcdef"])
+def test_from_json_rejects_tool_response_with_non_uuid_request_id(bad: str) -> None:
     """A ``request_id`` that is not a UUID or UUID string is rejected."""
     with pytest.raises(
         ValueError,
         match="Malformed built-in event of type '_tool_response_event'",
     ):
         Event.from_json(
-            '{"type": "_tool_response_event", '
-            '"attributes": {"request_id": "not-a-uuid", "responses": {}}}'
+            _event_json(
+                EventType.ToolResponseEvent, {"request_id": bad, "responses": {}}
+            )
         )
+
+
+def test_direct_tool_request_round_trip_without_model() -> None:
+    restored = Event.from_json(ToolRequestEvent(tool_calls=[]).model_dump_json())
+    assert restored.model is None
+    assert "model" not in restored.attributes
 
 
 def test_from_json_rejects_context_retrieval_request_with_non_int_max_results() -> None:

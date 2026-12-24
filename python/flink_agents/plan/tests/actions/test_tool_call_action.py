@@ -263,7 +263,7 @@ def test_tool_response_echoes_context_on_success_and_failure() -> None:
     context = {"task": "lookup", "item_id": "42"}
     ctx = _Context()
     event = _request(
-        model="model",
+        model=None,
         tool_calls=[
             {
                 "id": "call-1",
@@ -283,6 +283,7 @@ def test_tool_response_echoes_context_on_success_and_failure() -> None:
 
     response = ToolResponseEvent.from_event(ctx.sent_events[0])
     assert response.user_context == context
+    assert "chat_request_id" not in response.attributes
     assert response.request_id == event.id
     assert response.responses["call-1"].get_text() == "tenant-1:order-1"
     assert response.attachments == {}
@@ -305,6 +306,7 @@ def test_tool_response_echoes_context_on_success_and_failure() -> None:
     failure = ToolResponseEvent.from_event(failed_ctx.sent_events[0])
     assert failure.success["call-1"] is False
     assert failure.user_context == context
+    assert "chat_request_id" not in failure.attributes
     assert failure.attachments == {}
 
 
@@ -344,37 +346,12 @@ def test_tool_response_copies_the_chat_request_id_on_success_and_failure() -> No
     assert failure.chat_request_id == chat_request_id
 
 
-def test_direct_tool_response_has_no_chat_request_id_on_success_and_failure() -> None:
-    context = {"task": "lookup"}
-    direct = tool_request()
-    direct = ToolRequestEvent(
-        model=direct.model, tool_calls=direct.tool_calls, user_context=context
+def test_chat_requests_cannot_omit_the_model() -> None:
+    request = ToolRequestEvent(
+        tool_calls=tool_request().tool_calls, chat_request_id=uuid4()
     )
-    ctx = _Context()
-    asyncio.run(process_tool_request(direct, ctx))
-    response = ToolResponseEvent.from_event(ctx.sent_events[0])
-    assert response.chat_request_id is None
-    assert "chat_request_id" not in response.attributes
-    assert response.request_id == direct.id
-    assert response.user_context == context
-    assert response.responses["call-1"].get_text() == "tenant-1:order-1"
-
-    missing = ToolRequestEvent(
-        model="model",
-        tool_calls=[
-            ToolCallBlock(
-                call_id="call-1", name="missing_tool", input={"order_id": "order-1"}
-            )
-        ],
-        user_context=context,
-    )
-    failed_ctx = _Context()
-    asyncio.run(process_tool_request(missing, failed_ctx))
-    failure = ToolResponseEvent.from_event(failed_ctx.sent_events[0])
-    assert failure.success["call-1"] is False
-    assert failure.request_id == missing.id
-    assert failure.user_context == context
-    assert "chat_request_id" not in failure.attributes
+    with pytest.raises(ValueError, match="requires a model"):
+        asyncio.run(process_tool_request(request, _Context()))
 
 
 def test_tool_call_action_injects_args_from_config_without_mutating_request() -> None:

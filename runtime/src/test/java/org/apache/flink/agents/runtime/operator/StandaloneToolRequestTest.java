@@ -37,8 +37,6 @@ import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.tools.Tool;
 import org.apache.flink.agents.plan.AgentPlan;
-import org.apache.flink.agents.plan.actions.Action;
-import org.apache.flink.agents.plan.actions.ToolCallAction;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.api.java.functions.KeySelector;
 import org.apache.flink.runtime.state.hashmap.HashMapStateBackend;
@@ -54,7 +52,6 @@ import org.junit.jupiter.params.provider.ValueSource;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -137,7 +134,7 @@ public class StandaloneToolRequestTest {
     }
 
     private static ToolRequestEvent direct(String call, String tool, Map<String, Object> input) {
-        return new ToolRequestEvent("model", List.of(new ToolCallBlock(call, tool, input)))
+        return new ToolRequestEvent(List.of(new ToolCallBlock(call, tool, input)))
                 .withUserContext(Map.of("who", "app"));
     }
 
@@ -156,13 +153,6 @@ public class StandaloneToolRequestTest {
                 ctx.sendEvent(request);
                 ctx.sendEvent(direct("d1", "echo", Map.of("value", "direct")));
                 break;
-            case "chat":
-            case "lost-conversation":
-                ChatRequestEvent only =
-                        new ChatRequestEvent("model", List.of(ChatMessage.user("tool")));
-                chatRequestId = only.getId();
-                ctx.sendEvent(only);
-                break;
             case "immutable":
                 Map<String, Object> input = new HashMap<>();
                 input.put("items", Collections.unmodifiableList(List.of("a", "b")));
@@ -171,7 +161,6 @@ public class StandaloneToolRequestTest {
                 metadata.put("nested", Collections.unmodifiableMap(Map.of("k", List.of("v"))));
                 ctx.sendEvent(
                         new ToolRequestEvent(
-                                        "model",
                                         Collections.unmodifiableList(
                                                 List.of(
                                                         new ToolCallBlock(
@@ -220,22 +209,17 @@ public class StandaloneToolRequestTest {
                                 + ChatResponseEvent.fromEvent(event).getResponse().getText()));
     }
 
-    /** A sibling action could clear the conversation after the tool response was processed. */
-    public static void loseConversationThenCallTool(Event event, RunnerContext ctx)
-            throws Exception {
-        ctx.getSensoryMemory().set("_TOOL_CALL_CONTEXT", new HashMap<UUID, Object>());
-        ToolCallAction.processToolRequest(event, ctx);
-    }
-
-    private static AgentPlan plan(boolean loseConversation) throws Exception {
+    private static AgentPlan plan(boolean withModel) throws Exception {
         Agent agent = new Agent();
-        agent.addResource(
-                "model",
-                ResourceType.CHAT_MODEL,
-                ResourceDescriptor.Builder.newBuilder(Model.class.getName())
-                        .addInitialArgument("connection", "test")
-                        .addInitialArgument("tools", List.of("echo", "boom", "join"))
-                        .build());
+        if (withModel) {
+            agent.addResource(
+                    "model",
+                    ResourceType.CHAT_MODEL,
+                    ResourceDescriptor.Builder.newBuilder(Model.class.getName())
+                            .addInitialArgument("connection", "test")
+                            .addInitialArgument("tools", List.of("echo", "boom", "join"))
+                            .build());
+        }
         agent.addResource(
                 "echo",
                 ResourceType.TOOL,
@@ -260,26 +244,13 @@ public class StandaloneToolRequestTest {
                 new String[] {ChatResponseEvent.EVENT_TYPE},
                 StandaloneToolRequestTest.class.getMethod(
                         "onChatResponse", Event.class, RunnerContext.class));
-        if (loseConversation) {
-            agent.addAction(
-                    new String[] {ToolRequestEvent.EVENT_TYPE},
-                    StandaloneToolRequestTest.class.getMethod(
-                            "loseConversationThenCallTool", Event.class, RunnerContext.class));
-        }
-        AgentPlan compiled = new AgentPlan(agent);
-        if (!loseConversation) {
-            return compiled;
-        }
-        Map<String, Action> actions = new LinkedHashMap<>(compiled.getActions());
-        actions.remove("tool_call_action");
-        return new AgentPlan(actions, compiled.getResourceProviders(), compiled.getConfig());
+        return new AgentPlan(agent);
     }
 
-    private static List<Object> run(String input, boolean rocksDb, boolean loseConversation)
-            throws Exception {
+    private static List<Object> run(String input, boolean rocksDb) throws Exception {
         try (KeyedOneInputStreamOperatorTestHarness<String, String, Object> harness =
                 new KeyedOneInputStreamOperatorTestHarness<>(
-                        new ActionExecutionOperatorFactory<>(plan(loseConversation), true),
+                        new ActionExecutionOperatorFactory<>(plan(input.equals("mixed")), true),
                         (KeySelector<String, String>) value -> "key",
                         TypeInformation.of(String.class))) {
             harness.setStateBackend(
@@ -296,7 +267,7 @@ public class StandaloneToolRequestTest {
     }
 
     private static List<Object> run(String input) throws Exception {
-        return run(input, false, false);
+        return run(input, false);
     }
 
     @Test
@@ -324,19 +295,6 @@ public class StandaloneToolRequestTest {
         assertThat(response.getError().get("d1").toString()).contains("boom failed");
         assertThat(response.getChatRequestId()).isNull();
         assertThat(response.getUserContext()).isEqualTo(Map.of("who", "app"));
-    }
-
-    @Test
-    void aChatStillRunsItsToolLoopAndCarriesItsRequestId() throws Exception {
-        assertThat(run("chat"))
-                .containsExactlyInAnyOrder("chat:echo:chat", "chat-answer:answer:tool");
-
-        assertThat(MODEL_CALLS.get()).isEqualTo(2);
-        assertThat(RESPONSES)
-                .singleElement()
-                .satisfies(
-                        response ->
-                                assertThat(response.getChatRequestId()).isEqualTo(chatRequestId));
     }
 
     @Test
@@ -369,7 +327,7 @@ public class StandaloneToolRequestTest {
     @ValueSource(booleans = {false, true})
     void aRequestBuiltWithUnmodifiableNestedCollectionsSurvivesTheStateBackend(boolean rocksDb)
             throws Exception {
-        assertThat(run("immutable", rocksDb, false)).containsExactly("direct:joined:a,b");
+        assertThat(run("immutable", rocksDb)).containsExactly("direct:joined:a,b");
 
         assertThat(MODEL_CALLS.get()).isZero();
         assertThat(RESPONSES)
@@ -388,19 +346,6 @@ public class StandaloneToolRequestTest {
                                         .contains(foreignChatRequestId.toString()));
 
         assertThat(MODEL_CALLS.get()).isZero();
-    }
-
-    @Test
-    void aChatResponseWhoseConversationWasLostFailsTheJobWithoutAnotherModelCall() {
-        assertThatThrownBy(() -> run("lost-conversation", false, true))
-                .satisfies(
-                        error ->
-                                assertThat(stackOf(error))
-                                        .contains("Missing chat context for tool request")
-                                        .contains(chatRequestId.toString()));
-
-        // The model answered the first turn only; it never saw the tool result.
-        assertThat(MODEL_CALLS.get()).isEqualTo(1);
     }
 
     private static String stackOf(Throwable error) {

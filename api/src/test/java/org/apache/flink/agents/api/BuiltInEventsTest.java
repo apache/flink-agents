@@ -822,7 +822,7 @@ class BuiltInEventsTest {
                         () ->
                                 Event.fromJson(
                                         "{\"type\":\"_tool_response_event\",\"attributes\":"
-                                                + "{\"request_id\":\"not-a-uuid\","
+                                                + "{\"request_id\":\"1-2-3-4-5\","
                                                 + "\"responses\":{}}}"))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Malformed built-in event of type '_tool_response_event'");

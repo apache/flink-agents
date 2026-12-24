@@ -818,7 +818,7 @@ class TestChatModelActionFinishReason:
         assert isinstance(sent_events[0], ToolRequestEvent)
         assert sent_events[0].tool_calls[0].call_id == "call-1"
         assert sent_events[0].tool_calls[0].name == "f"
-        history = next(iter(memory.get("_TOOL_CALL_CONTEXT").values()))
+        history = next(iter(memory.get("_TOOL_CALL_CONTEXT").values()))["messages"]
         assistant = ChatMessage.model_validate(history[-1])
         assert assistant.role == MessageRole.ASSISTANT
         assert assistant.blocks == response.message.blocks
@@ -955,25 +955,15 @@ class TestProcessToolResponsePromptArgsForwarding:
         # Pre-seed the tool-request-event context with saved prompt args so
         # _process_tool_response can look them up.
         sensory_memory.set(
-            "_TOOL_REQUEST_EVENT_CONTEXT",
+            "_TOOL_CALL_CONTEXT",
             {
-                str(tool_request_event_id): {
-                    "initial_request_id": str(initial_request_id),
+                str(initial_request_id): {
+                    "tool_request_id": str(tool_request_event_id),
+                    "messages": [ChatMessage.user("hi").model_dump(mode="json")],
                     "model": "test-model",
                     "prompt_args": saved_prompt_args,
                     "output_schema": None,
                 }
-            },
-        )
-
-        # Pre-seed the tool-call context with prior messages so
-        # _update_tool_call_context can extend them with the tool response.
-        sensory_memory.set(
-            "_TOOL_CALL_CONTEXT",
-            {
-                str(initial_request_id): [
-                    ChatMessage.of(MessageRole.USER, "hi").model_dump(mode="json")
-                ]
             },
         )
 
@@ -1008,22 +998,15 @@ class TestProcessToolResponsePromptArgsForwarding:
             chat_model, max_retries=0, retry_wait_interval_sec=0
         )
         sensory_memory.set(
-            "_TOOL_REQUEST_EVENT_CONTEXT",
+            "_TOOL_CALL_CONTEXT",
             {
-                str(tool_request_event_id): {
-                    "initial_request_id": str(initial_request_id),
+                str(initial_request_id): {
+                    "tool_request_id": str(tool_request_event_id),
+                    "messages": [ChatMessage.user("hi").model_dump(mode="json")],
                     "model": "test-model",
                     "prompt_args": {},
                     "output_schema": None,
                 }
-            },
-        )
-        sensory_memory.set(
-            "_TOOL_CALL_CONTEXT",
-            {
-                str(initial_request_id): [
-                    ChatMessage.of(MessageRole.USER, "hi").model_dump(mode="json")
-                ]
             },
         )
 

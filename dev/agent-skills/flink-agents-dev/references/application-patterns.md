@@ -380,8 +380,8 @@ A custom Action can also call tools without a chat by emitting `ToolRequestEvent
 ToolRequestEvent -> tool_call_action -> ToolResponseEvent -> custom Action
 ```
 
-`chat_model_action` ignores the response. The request's `model` must name a chat model
-setup whose `tools` list includes the tool, although the model is not called. Match only
+`chat_model_action` ignores the response. Omit `model` to invoke a registered tool
+directly, or supply a model setup to restrict calls to its `tools` list. Match only
 these responses with
 `type == EventType.ToolResponseEvent && !has(attributes.chat_request_id)`; responses in
 a chat's tool loop carry `chat_request_id`.

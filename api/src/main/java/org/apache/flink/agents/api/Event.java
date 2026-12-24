@@ -342,7 +342,7 @@ public class Event {
      * @throws IllegalArgumentException if the attribute is missing or not a UUID / UUID string
      */
     private static void requireUuidBuiltInAttribute(
-            String type, Map<String, Object> attributes, String name, boolean canonical) {
+            String type, Map<String, Object> attributes, String name) {
         Object value = attributes.get(name);
         if (value instanceof UUID) {
             return;
@@ -350,7 +350,7 @@ public class Event {
         if (value instanceof String) {
             try {
                 UUID parsed = UUID.fromString((String) value);
-                if (!canonical || parsed.toString().equalsIgnoreCase((String) value)) {
+                if (parsed.toString().equalsIgnoreCase((String) value)) {
                     return;
                 }
             } catch (IllegalArgumentException ignored) {
@@ -362,9 +362,7 @@ public class Event {
                         + name
                         + "' of built-in event type '"
                         + type
-                        + "' must be a UUID or "
-                        + (canonical ? "canonical UUID string" : "UUID string")
-                        + ", but was "
+                        + "' must be a UUID or canonical UUID string, but was "
                         + (value == null ? "null" : value.getClass().getSimpleName())
                         + ".");
     }
@@ -438,7 +436,7 @@ public class Event {
                     break;
                 case UUID:
                     if (attribute.required || attributes.get(name) != null) {
-                        requireUuidBuiltInAttribute(type, attributes, name, !attribute.required);
+                        requireUuidBuiltInAttribute(type, attributes, name);
                     }
                     break;
             }

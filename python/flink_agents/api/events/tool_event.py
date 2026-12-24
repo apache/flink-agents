@@ -38,8 +38,8 @@ class ToolRequestEvent(Event):
 
     Attributes:
     ----------
-    model: str
-        name of the chat model setup whose tools the calls may use.
+    model: str | None
+        Restrict calls to this model's tools. Omit for direct tool invocation.
     tool_calls : List[ToolCallBlock]
         tool calls that should be executed in batch.
     user_context : dict[str, Any] | None
@@ -53,7 +53,7 @@ class ToolRequestEvent(Event):
     EVENT_TYPE: ClassVar[str] = EventType.ToolRequestEvent
 
     _ATTRIBUTE_SCHEMA: ClassVar[Tuple[BuiltInAttribute, ...]] = (
-        BuiltInAttribute.required("model", str),
+        BuiltInAttribute.optional("model", str),
         BuiltInAttribute.required_list(
             "tool_calls", "a tool call", (dict, ToolCallBlock)
         ),
@@ -63,22 +63,25 @@ class ToolRequestEvent(Event):
 
     def __init__(
         self,
-        model: str,
-        tool_calls: List[ToolCallBlock],
+        model: str | None = None,
+        tool_calls: List[ToolCallBlock] | None = None,
         user_context: Annotated[
             dict[str, Any] | None, Experimental(since=V1_0_0)
         ] = None,
         chat_request_id: Annotated[UUID | None, Internal()] = None,
     ) -> None:
         """Create a ToolRequestEvent."""
+        if tool_calls is None:
+            msg = "tool_calls is required"
+            raise TypeError(msg)
         tool_calls = [ToolCallBlock.model_validate(c) for c in tool_calls]
         if len({c.call_id for c in tool_calls}) != len(tool_calls):
             msg = "Duplicate tool call ID in one request"
             raise ValueError(msg)
-        attributes: Dict[str, Any] = {
-            "model": model,
-            "tool_calls": tool_calls,
-        }
+        attributes: Dict[str, Any] = {}
+        if model is not None:
+            attributes["model"] = model
+        attributes["tool_calls"] = tool_calls
         if user_context is not None:
             attributes["user_context"] = copy_user_context(user_context)
         if chat_request_id is not None:
@@ -95,7 +98,7 @@ class ToolRequestEvent(Event):
             cls.EVENT_TYPE, event.attributes, cls._ATTRIBUTE_SCHEMA
         )
         result = ToolRequestEvent(
-            model=event.attributes["model"],
+            model=event.attributes.get("model"),
             tool_calls=event.attributes["tool_calls"],
             user_context=event.attributes.get("user_context"),
             chat_request_id=event.attributes.get("chat_request_id"),
@@ -103,7 +106,7 @@ class ToolRequestEvent(Event):
         return result.reconstruct_from(event)
 
     @property
-    def model(self) -> str:
+    def model(self) -> str | None:
         """Return the model name."""
         return self.get_attr("model")
 

@@ -43,8 +43,6 @@ from flink_agents.plan.tests.actions.test_chat_model_action_retry import (
     _create_mock_runner_context,
 )
 
-_MEMORY_KEYS = ("_TOOL_CALL_CONTEXT", "_TOOL_REQUEST_EVENT_CONTEXT")
-
 
 def _tool_call_result(call_id: str) -> ChatResult:
     return ChatResult(
@@ -84,8 +82,8 @@ def _answer(request: ToolRequestEvent, text: str = "ok") -> ToolResponseEvent:
     )
 
 
-def _memory_state(memory: Any) -> dict[str, Any]:
-    return copy.deepcopy({key: memory.get(key) for key in _MEMORY_KEYS})
+def _memory_state(memory: Any) -> dict[str, Any] | None:
+    return copy.deepcopy(memory.get("_TOOL_CALL_CONTEXT"))
 
 
 def _seen_by_model(model: MagicMock) -> str:
@@ -186,7 +184,7 @@ def test_a_chat_response_with_no_saved_context_raises_naming_both_ids() -> None:
     assert str(chat_request_id) in str(raised.value)
     assert events == []
     assert model.chat.call_count == 0
-    assert _memory_state(memory) == dict.fromkeys(_MEMORY_KEYS)
+    assert _memory_state(memory) is None
 
 
 def test_a_chat_response_for_another_request_raises_and_keeps_the_pending_chat() -> (
@@ -250,7 +248,9 @@ def test_a_chat_response_whose_conversation_was_lost_raises() -> None:
     _run(request, ctx)
     pending = events[-1]
     assert isinstance(pending, ToolRequestEvent)
-    memory.set("_TOOL_CALL_CONTEXT", {})
+    memory.set(
+        "_TOOL_CALL_CONTEXT", {str(request.id): {"tool_request_id": str(pending.id)}}
+    )
     sent = len(events)
 
     with pytest.raises(RuntimeError) as raised:

@@ -116,10 +116,15 @@ public class ToolCallAction {
             Map<String, ToolResponse> responses)
             throws Exception {
         List<ToolCallExecution> executions = new ArrayList<>();
-        BaseChatModelSetup model =
-                (BaseChatModelSetup)
-                        ctx.getResource(toolRequest.getModel(), ResourceType.CHAT_MODEL);
-        Set<String> allowedToolNames = new HashSet<>(model.getToolNames());
+        Set<String> allowedToolNames = null;
+        if (toolRequest.getModel() != null) {
+            BaseChatModelSetup model =
+                    (BaseChatModelSetup)
+                            ctx.getResource(toolRequest.getModel(), ResourceType.CHAT_MODEL);
+            allowedToolNames = new HashSet<>(model.getToolNames());
+        } else if (toolRequest.getChatRequestId() != null) {
+            throw new IllegalArgumentException("A chat tool request requires a model.");
+        }
         for (ToolCallBlock toolCall : toolRequest.getToolCalls()) {
             String id = toolCall.getCallId();
             String name = toolCall.getName();
@@ -128,7 +133,7 @@ public class ToolCallAction {
 
             Tool tool = null;
             Exception preparationError = null;
-            boolean enabled = allowedToolNames.contains(name);
+            boolean enabled = allowedToolNames == null || allowedToolNames.contains(name);
             if (!enabled) {
                 preparationError =
                         new IllegalArgumentException(

@@ -47,7 +47,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  */
 class ChatModelActionStandaloneToolRequestTest {
     private static final String TOOL_CALL_CONTEXT = "_TOOL_CALL_CONTEXT";
-    private static final String TOOL_REQUEST_EVENT_CONTEXT = "_TOOL_REQUEST_EVENT_CONTEXT";
 
     /** A model that records every conversation it was shown. */
     private static final class RecordingModel extends FakeChatModel {
@@ -119,15 +118,15 @@ class ChatModelActionStandaloneToolRequestTest {
     private static String memoryState(FakeRunnerContext ctx) throws Exception {
         Map<String, Object> fields = ctx.getSensoryMemory().getFields();
         StringBuilder state = new StringBuilder();
-        Map<UUID, List<ChatMessage>> conversations =
-                (Map<UUID, List<ChatMessage>>) fields.get(TOOL_CALL_CONTEXT);
-        if (conversations != null) {
-            conversations.forEach(
-                    (id, messages) -> state.append(id).append('=').append(describe(messages)));
-        }
-        Map<UUID, Object> parked = (Map<UUID, Object>) fields.get(TOOL_REQUEST_EVENT_CONTEXT);
-        if (parked != null) {
-            state.append(parked.keySet());
+        Map<UUID, Map<String, Object>> contexts =
+                (Map<UUID, Map<String, Object>>) fields.get(TOOL_CALL_CONTEXT);
+        if (contexts != null) {
+            contexts.forEach(
+                    (id, context) ->
+                            state.append(id)
+                                    .append('=')
+                                    .append(context.get("tool_request_id"))
+                                    .append(describe((List<ChatMessage>) context.get("messages"))));
         }
         return state.toString();
     }
@@ -292,8 +291,10 @@ class ChatModelActionStandaloneToolRequestTest {
         ChatRequestEvent request = new ChatRequestEvent("m", List.of(ChatMessage.user("hi")));
         ChatModelAction.processChatRequestOrToolResponse(request, ctx);
         ToolRequestEvent pending = lastToolRequest(ctx);
-        assertThat(ctx.getSensoryMemory().isExist(TOOL_REQUEST_EVENT_CONTEXT)).isTrue();
-        ctx.getSensoryMemory().set(TOOL_CALL_CONTEXT, new java.util.HashMap<UUID, Object>());
+        ctx.getSensoryMemory()
+                .set(
+                        TOOL_CALL_CONTEXT,
+                        Map.of(request.getId(), Map.of("tool_request_id", pending.getId())));
         int sent = ctx.sentEvents.size();
 
         assertThatThrownBy(
