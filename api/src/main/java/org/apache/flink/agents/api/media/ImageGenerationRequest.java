@@ -22,6 +22,7 @@ import org.apache.flink.agents.api.annotation.ApiVersions;
 import org.apache.flink.agents.api.annotation.Experimental;
 import org.apache.flink.agents.api.chat.messages.ImageBlock;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -43,11 +44,12 @@ public final class ImageGenerationRequest {
     private ImageGenerationRequest(
             String prompt, List<ImageBlock> images, Map<String, Object> modelParameters) {
         this.prompt = Objects.requireNonNull(prompt, "prompt");
-        this.images = images == null ? List.of() : List.copyOf(images);
+        // Kryo restores collections by adding entries, so the fields must stay mutable.
+        this.images = images == null ? new ArrayList<>() : new ArrayList<>(List.copyOf(images));
         this.modelParameters =
-                modelParameters == null || modelParameters.isEmpty()
-                        ? Map.of()
-                        : Collections.unmodifiableMap(new LinkedHashMap<>(modelParameters));
+                modelParameters == null
+                        ? new LinkedHashMap<>()
+                        : new LinkedHashMap<>(modelParameters);
     }
 
     public static ImageGenerationRequest of(String prompt) {
@@ -63,11 +65,11 @@ public final class ImageGenerationRequest {
     }
 
     public List<ImageBlock> getImages() {
-        return images;
+        return Collections.unmodifiableList(images);
     }
 
     public Map<String, Object> getModelParameters() {
-        return modelParameters;
+        return Collections.unmodifiableMap(modelParameters);
     }
 
     @Override

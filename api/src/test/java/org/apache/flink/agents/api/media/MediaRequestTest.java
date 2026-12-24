@@ -148,6 +148,25 @@ class MediaRequestTest {
     }
 
     @Test
+    void requestCollectionsAreReadOnly() {
+        AudioBlock audio = AudioBlock.fromUrl("audio/mp3", "https://example.test/in.mp3");
+        ImageGenerationRequest image = ImageGenerationRequest.of("A notebook.");
+        VideoGenerationRequest video = VideoGenerationRequest.of("A notebook.");
+        TranscriptionRequest transcription = TranscriptionRequest.of(audio);
+
+        assertThatThrownBy(() -> image.getImages().add(null))
+                .isInstanceOf(UnsupportedOperationException.class);
+        assertThatThrownBy(() -> image.getModelParameters().put("extra", 1))
+                .isInstanceOf(UnsupportedOperationException.class);
+        assertThatThrownBy(() -> video.getMedia().add(audio))
+                .isInstanceOf(UnsupportedOperationException.class);
+        assertThatThrownBy(() -> video.getModelParameters().put("extra", 1))
+                .isInstanceOf(UnsupportedOperationException.class);
+        assertThatThrownBy(() -> transcription.getModelParameters().put("extra", 1))
+                .isInstanceOf(UnsupportedOperationException.class);
+    }
+
+    @Test
     void capabilitySetupsAreOrthogonalToAsyncJobModel() {
         assertThat(AsyncJobModel.class.isAssignableFrom(BaseSpeechSynthesisModelSetup.class))
                 .isFalse();
