@@ -18,9 +18,12 @@
 package org.apache.flink.agents.plan.actions;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import org.apache.flink.api.common.serialization.SerializerConfigImpl;
 import org.apache.flink.api.common.typeinfo.BasicTypeInfo;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.api.java.typeutils.RowTypeInfo;
+import org.apache.flink.core.memory.DataInputDeserializer;
+import org.apache.flink.core.memory.DataOutputSerializer;
 import org.apache.flink.types.Row;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -71,6 +74,7 @@ class RowJsonCodecTest {
                 Arguments.of(
                         BasicTypeInfo.INSTANT_TYPE_INFO,
                         Instant.parse("2026-01-01T12:34:56.123456789Z")),
+                Arguments.of(BasicTypeInfo.INSTANT_TYPE_INFO, null),
                 Arguments.of(BasicTypeInfo.VOID_TYPE_INFO, null));
     }
 
@@ -92,6 +96,21 @@ class RowJsonCodecTest {
         assertThatThrownBy(() -> codec.deserialize("{\"qty\":7}"))
                 .isInstanceOf(JsonProcessingException.class)
                 .hasMessageContaining("label");
+    }
+
+    @Test
+    void hybridRowsUseFieldNamesWhenPositionsDifferFromTheSchema() throws Exception {
+        TypeInformation<?>[] types = {BasicTypeInfo.LONG_TYPE_INFO, BasicTypeInfo.LONG_TYPE_INFO};
+        RowTypeInfo source = new RowTypeInfo(types, new String[] {"b", "a"});
+        var serializer = source.createSerializer(new SerializerConfigImpl());
+        var out = new DataOutputSerializer(32);
+        serializer.serialize(Row.of(2L, 1L), out);
+        Row hybrid = serializer.deserialize(new DataInputDeserializer(out.getCopyOfBuffer()));
+        assertThat(hybrid.getField(0)).isEqualTo(2L);
+        assertThat(hybrid.getField("a")).isEqualTo(1L);
+
+        RowJsonCodec codec = new RowJsonCodec(new RowTypeInfo(types, new String[] {"a", "b"}));
+        assertThat(codec.serialize(hybrid)).isEqualTo("{\"a\":1,\"b\":2}");
     }
 
     @Test
@@ -137,6 +156,11 @@ class RowJsonCodecTest {
 
     static Stream<Arguments> invalidFields() {
         return Stream.of(
+                Arguments.of(BasicTypeInfo.DATE_TYPE_INFO, "\"2025-02-29\""),
+                Arguments.of(BasicTypeInfo.INSTANT_TYPE_INFO, "1e100"),
+                Arguments.of(BasicTypeInfo.INSTANT_TYPE_INFO, "-1.5"),
+                Arguments.of(BasicTypeInfo.INSTANT_TYPE_INFO, "\"-1.5\""),
+                Arguments.of(BasicTypeInfo.INSTANT_TYPE_INFO, "\"2025-02-29T00:00:00Z\""),
                 Arguments.of(BasicTypeInfo.INSTANT_TYPE_INFO, Long.toString(Long.MAX_VALUE)),
                 Arguments.of(BasicTypeInfo.INSTANT_TYPE_INFO, Long.toString(Long.MIN_VALUE)),
                 Arguments.of(BasicTypeInfo.BYTE_TYPE_INFO, "128"),

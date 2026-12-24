@@ -770,10 +770,20 @@ class ChatModelActionEscalationTest {
     }
 
     @Test
-    void outOfRangeInstantEscalatesToTheNextTier() throws Exception {
+    void invalidCalendarDateEscalatesToTheNextTier() throws Exception {
+        assertRowEscalation(
+                BasicTypeInfo.DATE_TYPE_INFO,
+                "{\"answer\":\"2025-02-29\"}",
+                "{\"answer\":\"2024-02-29\"}",
+                java.util.Date.from(Instant.parse("2024-02-29T00:00:00Z")));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"9223372036854775807", "1e100", "-1.5", "\"123\"", "\"invalid\""})
+    void invalidInstantEscalatesToTheNextTier(String value) throws Exception {
         assertRowEscalation(
                 BasicTypeInfo.INSTANT_TYPE_INFO,
-                "{\"answer\":9223372036854775807}",
+                "{\"answer\":" + value + "}",
                 "{\"answer\":\"1970-01-01T00:00:00Z\"}",
                 Instant.EPOCH);
     }

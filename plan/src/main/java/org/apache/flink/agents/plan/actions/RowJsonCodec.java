@@ -30,7 +30,8 @@ import org.apache.flink.api.java.typeutils.RowTypeInfo;
 import org.apache.flink.types.Row;
 
 import java.io.IOException;
-import java.time.DateTimeException;
+import java.time.Instant;
+import java.time.format.DateTimeParseException;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -40,6 +41,7 @@ import java.util.Set;
 final class RowJsonCodec {
     private static final ObjectMapper MAPPER =
             JacksonMapperFactory.builder()
+                    .defaultLeniency(false)
                     .disable(DeserializationFeature.ACCEPT_FLOAT_AS_INT)
                     .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS)
                     .build();
@@ -96,6 +98,19 @@ final class RowJsonCodec {
         if (token == JsonToken.VALUE_NULL) {
             return null;
         }
+        if (type == Instant.class) {
+            // Jackson also accepts numeric timestamps, even inside JSON strings.
+            if (token != JsonToken.VALUE_STRING) {
+                throw invalidField(name, type);
+            }
+            try {
+                return Instant.parse(parser.getText());
+            } catch (DateTimeParseException e) {
+                MismatchedInputException failure = invalidField(name, type);
+                failure.initCause(e);
+                throw failure;
+            }
+        }
         // Direct numeric parsing preserves decimal precision and signed zero.
         if (Number.class.isAssignableFrom(type)) {
             if (!token.isNumeric()) {
@@ -114,15 +129,7 @@ final class RowJsonCodec {
                 || type == Void.class) {
             throw invalidField(name, type);
         }
-        Object value;
-        try {
-            value = parser.readValueAs(type);
-        } catch (DateTimeException e) {
-            // Jackson can let an out-of-range epoch second escape the schema failure path.
-            MismatchedInputException failure = invalidField(name, type);
-            failure.initCause(e);
-            throw failure;
-        }
+        Object value = parser.readValueAs(type);
         if (value == null || !isFinite(value)) {
             throw invalidField(name, type);
         }
@@ -139,7 +146,7 @@ final class RowJsonCodec {
             throw new IllegalArgumentException("Row arity does not match the output schema.");
         }
         Map<String, Object> values = new LinkedHashMap<>();
-        Set<String> names = row.getFieldNames(false);
+        Set<String> names = row.getFieldNames(true);
         int index = 0;
         for (Map.Entry<String, Class<?>> field : fields.entrySet()) {
             String name = field.getKey();
