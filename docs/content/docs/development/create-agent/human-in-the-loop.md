@@ -98,10 +98,15 @@ later run.
 
 #### 1. Save the Pending Proposal {#save-proposal}
 
-Assign each proposal a unique `request_id` and reuse it when retrying the same request.
-In the scaling examples, the upstream system deduplicates metric events. Each event has
-a unique numeric `event_id` within its deployment and produces at most one proposal, so
-the Agent can use `event_id` as `request_id`.
+Give each proposal a unique `request_id` within its business key. Reuse it when retrying
+the same proposal. If the operation or any of its arguments change, request approval
+again with a new ID.
+
+In the scaling examples, each metric event has a unique numeric `event_id` within its
+deployment. The Agent combines it with the operation and target parallelism to form a
+string `request_id`. For event 42, a proposal to scale to 8 has the ID
+`42:update_parallelism:8`. If the model recommends 12 on replay, the new proposal gets
+`42:update_parallelism:12` and requires separate approval.
 
 Save the ID and the context needed to resume the operation in
 [Short-Term Memory]({{< ref "docs/development/memory/sensory_and_short_term_memory" >}}).
@@ -112,10 +117,12 @@ set the deadline to 30 minutes after the Agent first requests approval and store
 {{< tabs "approval-memory" >}}
 {{< tab "Python" >}}
 ```python
+request_id = f"{event_id}:update_parallelism:{target_parallelism}"
 ctx.short_term_memory.set("pending_approval", {
+    "deployment_id": deployment_id,
     "request_id": request_id,
     "operation": "update_parallelism",
-    "arguments": {"job_id": job_id, "parallelism": 8},
+    "arguments": {"parallelism": target_parallelism},
     "deadline_ms": deadline_ms,
 })
 ```
@@ -123,10 +130,12 @@ ctx.short_term_memory.set("pending_approval", {
 
 {{< tab "Java" >}}
 ```java
+String requestId = eventId + ":update_parallelism:" + targetParallelism;
 Map<String, Object> proposal = new HashMap<>();
+proposal.put("deployment_id", deploymentId);
 proposal.put("request_id", requestId);
 proposal.put("operation", "update_parallelism");
-proposal.put("arguments", new HashMap<>(Map.of("job_id", jobId, "parallelism", 8)));
+proposal.put("arguments", new HashMap<>(Map.of("parallelism", targetParallelism)));
 proposal.put("deadline_ms", deadlineMs);
 ctx.getShortTermMemory().set("pending_approval", proposal);
 ```
@@ -208,8 +217,8 @@ public static void onTimeout(Event event, RunnerContext ctx) throws Exception {
     var memory = ctx.getShortTermMemory();
     Map<?, ?> pending = memory.isExist("pending_approval")
             ? (Map<?, ?>) memory.get("pending_approval").getValue() : null;
-    long id = ((Number) event.getAttributes().get("request_id")).longValue();
-    if (pending == null || ((Number) pending.get("request_id")).longValue() != id) {
+    String requestId = (String) event.getAttributes().get("request_id");
+    if (pending == null || !pending.get("request_id").equals(requestId)) {
         return;
     }
 
@@ -224,8 +233,8 @@ public static void onTimeout(Event event, RunnerContext ctx) throws Exception {
 #### 4. Match the Response to the Original Proposal
 
 When an `APPROVED` or `DENIED` reply arrives, read `pending_approval` for the current key.
-Ignore the reply if no request is pending or the `request_id` differs. This prevents a
-late or duplicate reply from authorizing a different operation.
+Ignore the reply if no request is pending or the `request_id` differs. In the scaling
+example, an approval for `42:update_parallelism:8` cannot authorize a change to 12.
 Use the same data type for `request_id` in the approval request and the reply.
 
 For a matching reply, check the deadline, cancel the timer, and clear the pending state.
@@ -262,8 +271,8 @@ public static void onReply(Event event, RunnerContext ctx) throws Exception {
     var memory = ctx.getShortTermMemory();
     Map<?, ?> pending = memory.isExist("pending_approval")
             ? (Map<?, ?>) memory.get("pending_approval").getValue() : null;
-    long id = ((Number) reply.get("request_id")).longValue();
-    if (pending == null || ((Number) pending.get("request_id")).longValue() != id) {
+    String requestId = (String) reply.get("request_id");
+    if (pending == null || !pending.get("request_id").equals(requestId)) {
         return;
     }
 
@@ -273,7 +282,7 @@ public static void onReply(Event event, RunnerContext ctx) throws Exception {
         status = "EXPIRED";
     }
 
-    ctx.cancelTimer("approval:" + id);
+    ctx.cancelTimer("approval:" + requestId);
     memory.set("pending_approval", null);
     ctx.sendEvent(new OutputEvent(
             new HashMap<>(Map.of("status", status, "proposal", pending))));
@@ -301,7 +310,7 @@ with the following fields.
 | Input stream | `deployment_id` | `kind` | Other fields |
 | --- | --- | --- | --- |
 | Business events | `orders` | `BUSINESS_EVENT` | `event_id=42`, `current_parallelism=4`, `backpressure_ratio=0.9` |
-| Approval results | `orders` | `APPROVED` or `DENIED` | `request_id=42` |
+| Approval results | `orders` | `APPROVED` or `DENIED` | `request_id="42:update_parallelism:8"` |
 
 Merge the streams and use `deployment_id` as the key. This example uses an existing
 [AgentsExecutionEnvironment]({{< ref "docs/development/integrate_with_flink" >}})
@@ -407,7 +416,9 @@ class JobOperationsAgent(Agent):
         if advice.target_parallelism <= metrics["current_parallelism"]:
             return
 
-        request_id = metrics["event_id"]
+        request_id = (
+            f"{metrics['event_id']}:update_parallelism:{advice.target_parallelism}"
+        )
         # Recomputing the deadline on replay can extend the approval window.
         # See Practical Considerations.
         deadline_ms = time_ns() // 1_000_000 + 30 * 60 * 1000
@@ -518,20 +529,21 @@ public class JobOperationsAgent extends Agent {
             return;
         }
 
-        long id = ((Number) metrics.get("event_id")).longValue();
+        String requestId = metrics.get("event_id") + ":update_parallelism:"
+                + advice.targetParallelism;
         // Recomputing the deadline on replay can extend the approval window.
         // See Practical Considerations.
         long deadline = System.currentTimeMillis() + 30 * 60 * 1000L;
         Map<String, Object> proposal = new HashMap<>();
         proposal.put("deployment_id", metrics.get("deployment_id"));
-        proposal.put("request_id", id);
+        proposal.put("request_id", requestId);
         proposal.put("operation", "update_parallelism");
         proposal.put("arguments", new HashMap<>(Map.of("parallelism", advice.targetParallelism)));
         proposal.put("reason", advice.reason);
         proposal.put("deadline_ms", deadline);
         ctx.getShortTermMemory().set("pending_approval", proposal);
-        ctx.registerTimerAt("approval:" + id, Instant.ofEpochMilli(deadline),
-                new Event("approval_timeout", Map.of("request_id", id)),
+        ctx.registerTimerAt("approval:" + requestId, Instant.ofEpochMilli(deadline),
+                new Event("approval_timeout", Map.of("request_id", requestId)),
                 TimerMode.TRIGGER_AFTER_CURRENT_RUN);
         ctx.sendEvent(new OutputEvent(
                 new HashMap<>(Map.of("status", "PENDING", "proposal", proposal))));
@@ -543,8 +555,8 @@ public class JobOperationsAgent extends Agent {
         var memory = ctx.getShortTermMemory();
         Map<?, ?> pending = memory.isExist("pending_approval")
                 ? (Map<?, ?>) memory.get("pending_approval").getValue() : null;
-        long id = ((Number) reply.get("request_id")).longValue();
-        if (pending == null || ((Number) pending.get("request_id")).longValue() != id) {
+        String requestId = (String) reply.get("request_id");
+        if (pending == null || !pending.get("request_id").equals(requestId)) {
             return;
         }
 
@@ -554,7 +566,7 @@ public class JobOperationsAgent extends Agent {
             status = "EXPIRED";
         }
 
-        ctx.cancelTimer("approval:" + id);
+        ctx.cancelTimer("approval:" + requestId);
         memory.set("pending_approval", null);
         ctx.sendEvent(new OutputEvent(
                 new HashMap<>(Map.of("status", status, "proposal", pending))));
@@ -565,8 +577,8 @@ public class JobOperationsAgent extends Agent {
         var memory = ctx.getShortTermMemory();
         Map<?, ?> pending = memory.isExist("pending_approval")
                 ? (Map<?, ?>) memory.get("pending_approval").getValue() : null;
-        long id = ((Number) event.getAttributes().get("request_id")).longValue();
-        if (pending == null || ((Number) pending.get("request_id")).longValue() != id) {
+        String requestId = (String) event.getAttributes().get("request_id");
+        if (pending == null || !pending.get("request_id").equals(requestId)) {
             return;
         }
 
@@ -628,11 +640,11 @@ def schedule_check(ctx, proposal):
 {{< tab "Java" >}}
 ```java
 private static void scheduleCheck(RunnerContext ctx, Map<?, ?> proposal) {
-    long id = ((Number) proposal.get("request_id")).longValue();
+    String requestId = (String) proposal.get("request_id");
     long deadline = ((Number) proposal.get("deadline_ms")).longValue();
     long next = Math.min(System.currentTimeMillis() + POLL_INTERVAL_MS, deadline);
-    ctx.registerTimerAt("approval-check:" + id, Instant.ofEpochMilli(next),
-            new Event("check_approval", Map.of("request_id", id)),
+    ctx.registerTimerAt("approval-check:" + requestId, Instant.ofEpochMilli(next),
+            new Event("check_approval", Map.of("request_id", requestId)),
             TimerMode.TRIGGER_AFTER_CURRENT_RUN);
 }
 ```
@@ -681,8 +693,8 @@ public static void checkApproval(Event event, RunnerContext ctx) throws Exceptio
     var memory = ctx.getShortTermMemory();
     Map<?, ?> pending = memory.isExist("pending_approval")
             ? (Map<?, ?>) memory.get("pending_approval").getValue() : null;
-    long id = ((Number) event.getAttributes().get("request_id")).longValue();
-    if (pending == null || ((Number) pending.get("request_id")).longValue() != id) {
+    String requestId = (String) event.getAttributes().get("request_id");
+    if (pending == null || !pending.get("request_id").equals(requestId)) {
         return;
     }
 
@@ -764,11 +776,12 @@ DataStream<Object> outputs = agentsEnv.fromDataStream(businessEvents, key)
 Your application provides two functions in the Python `approval_service` module or the
 Java `ApprovalService` class.
 
-- `submit_approval` (`submitApproval` in Java) submits the proposal. Reuse the original
-  ticket for repeated submissions with the same `deployment_id` and `request_id`.
-- `get_approval_status` (`getApprovalStatus` in Java) looks up the ticket and returns
-  `PENDING`, `APPROVED`, or `DENIED`. Raise an exception if the query fails or the status
-  is unknown.
+- `submit_approval` (`submitApproval` in Java) submits the proposal. For the same
+  `deployment_id` and `request_id`, reuse the existing ticket only if the operation
+  and arguments match the original proposal. Reject conflicting submissions.
+- `get_approval_status` (`getApprovalStatus` in Java) looks up the ticket by
+  `deployment_id` and `request_id` and returns `PENDING`, `APPROVED`, or `DENIED`.
+  Raise an exception if the query fails or the status is unknown.
 
 Reusing a ticket alone does not restore the Agent's original deadline. See
 [Practical Considerations](#practical-considerations).
@@ -846,7 +859,9 @@ class JobOperationsAgent(Agent):
         if advice.target_parallelism <= metrics["current_parallelism"]:
             return
 
-        request_id = metrics["event_id"]
+        request_id = (
+            f"{metrics['event_id']}:update_parallelism:{advice.target_parallelism}"
+        )
         # Recomputing the deadline on replay can extend the approval window.
         # See Practical Considerations.
         deadline_ms = time_ns() // 1_000_000 + TIMEOUT_MS
@@ -949,13 +964,14 @@ public class JobOperationsAgent extends Agent {
             return;
         }
 
-        long id = ((Number) metrics.get("event_id")).longValue();
+        String requestId = metrics.get("event_id") + ":update_parallelism:"
+                + advice.targetParallelism;
         // Recomputing the deadline on replay can extend the approval window.
         // See Practical Considerations.
         long deadline = System.currentTimeMillis() + TIMEOUT_MS;
         Map<String, Object> proposal = new HashMap<>();
         proposal.put("deployment_id", metrics.get("deployment_id"));
-        proposal.put("request_id", id);
+        proposal.put("request_id", requestId);
         proposal.put("operation", "update_parallelism");
         proposal.put("arguments", new HashMap<>(Map.of("parallelism", advice.targetParallelism)));
         proposal.put("reason", advice.reason);
@@ -970,8 +986,8 @@ public class JobOperationsAgent extends Agent {
         var memory = ctx.getShortTermMemory();
         Map<?, ?> pending = memory.isExist("pending_approval")
                 ? (Map<?, ?>) memory.get("pending_approval").getValue() : null;
-        long id = ((Number) event.getAttributes().get("request_id")).longValue();
-        if (pending == null || ((Number) pending.get("request_id")).longValue() != id) {
+        String requestId = (String) event.getAttributes().get("request_id");
+        if (pending == null || !pending.get("request_id").equals(requestId)) {
             return;
         }
 
@@ -993,11 +1009,11 @@ public class JobOperationsAgent extends Agent {
     }
 
     private static void scheduleCheck(RunnerContext ctx, Map<?, ?> proposal) {
-        long id = ((Number) proposal.get("request_id")).longValue();
+        String requestId = (String) proposal.get("request_id");
         long deadline = ((Number) proposal.get("deadline_ms")).longValue();
         long next = Math.min(System.currentTimeMillis() + POLL_INTERVAL_MS, deadline);
-        ctx.registerTimerAt("approval-check:" + id, Instant.ofEpochMilli(next),
-                new Event("check_approval", Map.of("request_id", id)),
+        ctx.registerTimerAt("approval-check:" + requestId, Instant.ofEpochMilli(next),
+                new Event("check_approval", Map.of("request_id", requestId)),
                 TimerMode.TRIGGER_AFTER_CURRENT_RUN);
     }
 }
@@ -1029,7 +1045,8 @@ expiring the request. Alternatively, let the approval system determine the final
 
 | Scenario | Recommendation |
 | --- | --- |
-| The 30-minute approval window may restart if the checkpoint lacks the pending proposal. | Before calling the model again, look up the ticket by business key and `request_id`. If it exists, restore the original proposal and use its `deadline_ms` for both the timer and the deadline check. |
+| The model may recommend a different change when the same event is replayed. | Include the operation and its arguments in the [request ID](#save-proposal). If the model now recommends scaling to 12, request a new approval even if a human already approved scaling to 8. |
+| The 30-minute approval window may restart if the checkpoint lacks the pending proposal. | When retrying the same proposal, look up the original ticket by business key and `request_id`. Use its original `deadline_ms` for both the timer and the deadline check. |
 | The job recovers after the deadline, even though a human approved the request on time. | An overdue timer may fire before the approval result is replayed. Even if the result arrives first, the processing-time check will treat it as expired. If the decision time matters, check the recorded decision before acting on either event. |
 | The approval result is replayed before the original business event. | In the input stream example, `union` does not guarantee ordering across streams. The Agent ignores replies without a matching pending request. Buffer unmatched replies or retrieve the decision from the approval system after restoring the proposal. |
 
@@ -1038,7 +1055,7 @@ expiring the request. Alternatively, let the approval system determine the final
 | Scenario | Recommendation |
 | --- | --- |
 | Pending approval state may expire before the Agent processes the decision. | If you enable Short-Term Memory TTL, set it long enough to cover the approval window plus expected downtime and recovery time. |
-| An approval request may be submitted more than once. | The approval system should reuse the same ticket for submissions with the same business key and `request_id`, preserving the original proposal and deadline. |
+| An approval request may be submitted more than once. | For the same business key and `request_id`, the approval system should check that the operation and arguments match. If they match, reuse the ticket and preserve its original deadline. Otherwise, reject the submission. |
 | The downstream operator may receive the same approved change more than once. | The operator should ensure that applying the same approved change again has no additional effect. |
 
 When an Action submits requests directly, [Durable Execution]({{< ref "docs/development/create-agent/actions#durable-execution" >}})
