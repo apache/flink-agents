@@ -29,12 +29,16 @@ import org.apache.flink.api.common.serialization.SerializerConfigImpl;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.runtime.metrics.groups.UnregisteredMetricGroups;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /** Tests the per-task pending-event isolation contract. */
 class RunnerContextPendingEventsContractTest {
@@ -100,7 +104,7 @@ class RunnerContextPendingEventsContractTest {
         RunnerContextImpl.MemoryContext memoryB = new RunnerContextImpl.MemoryContext(null, null);
         List<Event> bufferA = new ArrayList<>();
         List<Event> bufferB = new ArrayList<>();
-        Event eventA = new InputEvent(1L);
+        Event eventA = new Event("event-a");
 
         context.switchActionContext(
                 "action-a", memoryA, bufferA, null, "key-a", "obs-a", false, null);
@@ -116,6 +120,45 @@ class RunnerContextPendingEventsContractTest {
                 "action-a", memoryA, bufferA, null, "key-a", "obs-a", false, null);
         assertThat(context.drainEventsAtActionFinish(null)).containsExactly(eventA);
         context.checkNoPendingEvents();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void inputEventCannotBeSent(boolean insideSubgraph) {
+        RunnerContextImpl context = newContext();
+        List<Event> buffer = new ArrayList<>();
+        context.switchActionContext(
+                "answer",
+                new RunnerContextImpl.MemoryContext(null, null),
+                buffer,
+                null,
+                "key",
+                "obs",
+                false,
+                null);
+        if (insideSubgraph) {
+            context.setSubgraphInvocation(
+                    new SubgraphInvocation<>(
+                            "child-call",
+                            "key",
+                            org.mockito.Mockito.mock(SubgraphDefinition.class),
+                            null));
+        }
+
+        // A generic Event with the InputEvent type is rejected as well.
+        for (Event event :
+                List.of(
+                        new InputEvent(1L),
+                        new Event(InputEvent.EVENT_TYPE, Map.of("input", 1L)))) {
+            assertThatThrownBy(() -> context.sendEvent(event))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessage(
+                            "Action 'answer' cannot send an InputEvent. The framework creates an "
+                                    + "InputEvent for each input record. To trigger another Action "
+                                    + "in the current run, send a custom Event instead, for "
+                                    + "example new Event(\"retry\").");
+        }
+        assertThat(buffer).isEmpty();
     }
 
     private static RunnerContextImpl newContext() {
