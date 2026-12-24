@@ -84,6 +84,7 @@ import org.apache.flink.agents.runtime.operator.parallel.ParallelExecutionCoordi
 import org.apache.flink.agents.runtime.operator.parallel.ParallelExecutionLock;
 import org.apache.flink.agents.runtime.operator.parallel.ParallelExecutionTask;
 import org.apache.flink.agents.runtime.python.utils.PythonInterpreterManager;
+import org.apache.flink.agents.runtime.subgraph.SubgraphEvent;
 import org.apache.flink.agents.runtime.tracelog.FileTraceLogger;
 import org.apache.flink.agents.runtime.tracelog.Slf4jTraceLogger;
 import org.apache.flink.agents.runtime.tracelog.TraceLogWriter;
@@ -277,6 +278,41 @@ public class ActionExecutionOperatorTest {
                     (List<StreamRecord<Object>>) testHarness.getRecordOutput();
             assertThat(recordOutput).hasSize(1);
             assertThat(recordOutput.get(0).getValue()).isEqualTo(Map.of("value", 1L));
+        }
+    }
+
+    @Test
+    @Timeout(30)
+    void bootstrapDispatchFailureFailsTheUnfinishedCallerOnce() throws Exception {
+        AgentPlan plan = SubgraphParallelExecutionTest.chatPlan();
+        try (var harness =
+                new KeyedOneInputStreamOperatorTestHarness<>(
+                        new ActionExecutionOperatorFactory<String, Object>(plan, true),
+                        (KeySelector<String, String>) value -> value,
+                        TypeInformation.of(String.class))) {
+            harness.open();
+            ActionExecutionOperator<?, ?> operator =
+                    (ActionExecutionOperator<?, ?>) harness.getOperator();
+            List<String> failures = new CopyOnWriteArrayList<>();
+            operator.addTaskLifecycleListener(
+                    new TaskLifecycleListener() {
+                        @Override
+                        public void onActionFailed(ActionTask task, Throwable error) {
+                            failures.add(task.getAction().getName());
+                        }
+                    });
+            operator.getEventRouter()
+                    .addEventListener(
+                            (context, event) -> {
+                                if (event instanceof SubgraphEvent
+                                        && ((SubgraphEvent) event).isBootstrap()) {
+                                    throw new IllegalStateException("bootstrap failed");
+                                }
+                            });
+            harness.processElement(new StreamRecord<>("hello"));
+            assertThatThrownBy(operator::waitInFlightEventsFinished)
+                    .hasRootCauseMessage("bootstrap failed");
+            assertThat(failures).containsExactly("chatCaller");
         }
     }
 

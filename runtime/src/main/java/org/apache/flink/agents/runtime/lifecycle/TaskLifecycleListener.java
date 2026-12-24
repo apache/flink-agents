@@ -73,7 +73,7 @@ public interface TaskLifecycleListener {
 
     /**
      * An action execution is about to run for the first time. Fires at most once per action
-     * execution: re-preparations of a suspended or resumed task do not emit it again.
+     * execution, after attaching the durable context when a durable store is configured.
      *
      * @param task the action task whose first invocation is imminent.
      */
@@ -110,7 +110,8 @@ public interface TaskLifecycleListener {
 
     /**
      * A replayed already-completed action had its persisted result applied and its invocation
-     * skipped. This is the sole terminal callback on the reuse path.
+     * skipped. The operator removes the task's contexts record before this callback. If a reuse
+     * listener throws, the operator reports that failure through {@link #onActionFailed}.
      *
      * @param task the reused action task.
      */
@@ -120,9 +121,8 @@ public interface TaskLifecycleListener {
      * Processing an action task failed. Purely observational: listeners perceive the failure for
      * logging, metrics, or bookkeeping cleanup, but must not compensate or decide on rethrowing.
      *
-     * <p>Not a phase exit, and it does not imply an open phase: a task that failed after a transfer
-     * arrives here with no {@code onActionPrepared} in between, so cleanup must tolerate a task it
-     * already unbound.
+     * <p>This includes failures in {@link #onActionPrepared}. A failure can follow a transfer
+     * directly, so cleanup must tolerate a task it already unbound.
      *
      * @param task the failed action task.
      * @param error the task processing failure.

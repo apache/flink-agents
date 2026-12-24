@@ -167,7 +167,8 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
     }
 
     private static boolean isInternalNoopInputAction(Action action) {
-        return INTERNAL_NOOP_INPUT_ACTION_NAME.equals(action.getName());
+        // Match the name, function and triggers across checkpoint restores.
+        return INTERNAL_NOOP_INPUT_ACTION.equals(action);
     }
 
     public static final class InternalNoopInputAction {
@@ -1042,21 +1043,31 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
         processEvent(key, contextKey, beginEvent, beginTraceContext);
     }
 
-    /** Kick mail used only on the normal engine to drive queued-task processing for a key. */
+    /** Drives one serial task or resumes a recovered key waiting only for timers. */
     private void tryProcessActionTaskForKey(
             Object key, String contextKey, @Nullable String inputRunId) {
         try {
-            processActionTaskForKey(key, contextKey, inputRunId);
+            setCurrentKey(key);
+            ActionTask actionTask = pollNextActionTask();
+            if (actionTask == null) {
+                maybeFinishCurrentInput(key, inputRunId);
+                return;
+            }
+            inputRunId = actionTask.getTraceContext().getInputRunId();
+            processActionTask(key, contextKey, actionTask);
         } catch (Throwable t) {
             // MailboxExecutor.submit() stores task failures in its Future. Catch Throwable and
             // rethrow via execute() so Errors fail the task instead of leaving the key in-flight.
+            ActionTaskExecutionException failure = inputRunFailure(inputRunId, t);
             mailboxExecutor.execute(
-                    () ->
-                            ExceptionUtils.rethrow(
-                                    new ActionTaskExecutionException(
-                                            "Failed to execute action task", t)),
-                    "throw exception in mailbox");
+                    () -> ExceptionUtils.rethrow(failure), "throw exception in mailbox");
         }
+    }
+
+    private ActionTaskExecutionException inputRunFailure(
+            @Nullable String inputRunId, Throwable failure) {
+        builtInMetrics.markInputRunFailed(inputRunId);
+        return new ActionTaskExecutionException("Failed to execute action task", failure);
     }
 
     private void maybeFinishCurrentInput(Object key, @Nullable String inputRunId) throws Exception {
@@ -1100,30 +1111,8 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
         processPendingWatermarks();
     }
 
-    private void processActionTaskForKey(Object key, String contextKey, @Nullable String inputRunId)
-            throws Exception {
-        String currentInputRunId = inputRunId;
-        try {
-            // 1. Get an action task for the key.
-            setCurrentKey(key);
-
-            ActionTask actionTask = pollNextActionTask();
-            if (actionTask == null) {
-                maybeFinishCurrentInput(key, currentInputRunId);
-                return;
-            }
-            currentInputRunId = actionTask.getTraceContext().getInputRunId();
-            processActionTask(key, contextKey, actionTask);
-        } catch (Exception e) {
-            builtInMetrics.markInputRunFailed(currentInputRunId);
-            throw e;
-        }
-    }
-
     private void processActionTask(Object key, String contextKey, ActionTask actionTask)
             throws Exception {
-        // 2. Invoke the action task.
-        long sequenceNumber = stateManager.getSequenceNumber();
         // A resumed Action keeps its first-dispatch priority for queued async work.
         boolean firstDispatch =
                 !contextManager.hasContexts(actionTask)
@@ -1150,56 +1139,42 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
                 continuationContext.setPriority(activeRun.recordIndex, activeRun.nextTaskIndex++);
             }
         }
-        notifyActionPrepared(actionTask);
 
-        boolean isFinished;
-        List<Event> outputEvents;
-        Optional<ActionTask> generatedActionTaskOpt = Optional.empty();
-        ActionState actionState =
-                durableExecManager.maybeGetActionState(
-                        key, sequenceNumber, actionTask.action, actionTask.event);
-
-        // Check if action is already completed
-        if (actionState != null && actionState.isCompleted()) {
-            // Action has completed, skip execution and replay memory/events
-            LOG.debug(
-                    "Skipping already completed action: {} for key: {}",
-                    actionTask.action.getName(),
-                    key);
-            isFinished = true;
-            outputEvents =
-                    actionTask.validateOutputEvents(
-                            completedActionOutputEvents(actionTask, actionState));
-            MemoryUpdateReplayer.replay(
-                    actionTask.getRunnerContext().getShortTermMemory(),
-                    actionState.getShortTermMemoryUpdates());
-            MemoryUpdateReplayer.replay(
-                    actionTask.getRunnerContext().getSensoryMemory(),
-                    actionState.getSensoryMemoryUpdates());
-            actionTask
-                    .getRunnerContext()
-                    .getTimerOperations()
-                    .addAll(actionState.getTimerOperations());
-            notifyActionReused(actionTask);
-            contextManager.removeContexts(actionTask);
-        } else {
-            // Initialize ActionState if not exists, or use existing one for recovery
-            if (actionState == null) {
-                durableExecManager.maybeInitActionState(
-                        key, sequenceNumber, actionTask.action, actionTask.event);
-                actionState =
-                        durableExecManager.maybeGetActionState(
-                                key, sequenceNumber, actionTask.action, actionTask.event);
+        boolean reportsLifecycle = !isInternalNoopInputAction(actionTask.action);
+        ActionTask.ActionTaskResult actionTaskResult;
+        try {
+            if (reportsLifecycle) {
+                notifyActionPrepared(actionTask);
             }
-
-            try {
-                notifyActionStarted(actionTask);
-                // Set up durable execution context for fine-grained recovery
+            long sequenceNumber = stateManager.getSequenceNumber();
+            ActionState actionState =
+                    durableExecManager.maybeGetActionState(
+                            key, sequenceNumber, actionTask.action, actionTask.event);
+            if (actionState != null && actionState.isCompleted()) {
+                LOG.debug(
+                        "Skipping already completed action: {} for key: {}",
+                        actionTask.action.getName(),
+                        key);
+                actionTaskResult = replayCompletedAction(actionTask, actionState);
+                contextManager.removeContexts(actionTask);
+                durableExecManager.removeDurableContext(actionTask);
+                if (reportsLifecycle) {
+                    notifyActionReused(actionTask);
+                }
+            } else {
+                if (actionState == null) {
+                    durableExecManager.maybeInitActionState(
+                            key, sequenceNumber, actionTask.action, actionTask.event);
+                    actionState =
+                            durableExecManager.maybeGetActionState(
+                                    key, sequenceNumber, actionTask.action, actionTask.event);
+                }
                 durableExecManager.setupDurableExecutionContext(
                         actionTask, actionState, sequenceNumber);
                 durableContext = actionTask.getRunnerContext().getDurableExecutionContext();
-
-                ActionTask.ActionTaskResult actionTaskResult;
+                if (reportsLifecycle) {
+                    notifyActionStarted(actionTask);
+                }
                 try {
                     if (actionTask instanceof JavaActionTask) {
                         ((JavaActionTask) actionTask).setEventSerializer(eventSerializer);
@@ -1241,8 +1216,7 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
                                 actionFailure.addSuppressed(discardFailure);
                             }
                         }
-                        ExceptionUtils.rethrowException(actionFailure);
-                        throw new AssertionError("Unreachable after rethrowing action failure");
+                        throw actionFailure;
                     }
                 }
 
@@ -1251,7 +1225,9 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
                 if (actionTaskResult.isFinished()) {
                     // Notify before persisting the result, so listeners observe the task
                     // before its completion becomes durable.
-                    notifyActionFinishing(actionTask);
+                    if (reportsLifecycle) {
+                        notifyActionFinishing(actionTask);
+                    }
                     actionTask
                             .getRunnerContext()
                             .resolveTimerOperations(
@@ -1273,69 +1249,75 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
                         actionTask.event,
                         actionTask.getRunnerContext(),
                         actionTaskResult);
-                isFinished = actionTaskResult.isFinished();
-                outputEvents = actionTaskResult.getOutputEvents();
-                generatedActionTaskOpt = actionTaskResult.getGeneratedActionTask();
-                if (isFinished) {
+                if (actionTaskResult.isFinished() && reportsLifecycle) {
                     notifyActionFinished(actionTask);
                 }
-            } catch (Throwable t) {
-                notifyActionFailed(actionTask, t);
-                ExceptionUtils.rethrowException(t);
-                // Unreachable; required for Java definite-assignment analysis.
-                return;
+            }
+        } catch (Throwable failure) {
+            if (reportsLifecycle) {
+                notifyActionFailed(actionTask, failure);
+            }
+            throw failure;
+        }
+
+        if (actionTaskResult.isFinished()) {
+            for (Event actionOutputEvent : actionTaskResult.getOutputEvents()) {
+                processActionOutputEvent(key, contextKey, actionOutputEvent, actionTask);
+            }
+            if (actionTask.isSubgraphEvent()) {
+                contextManager
+                        .getSubgraphCalls()
+                        .get(((SubgraphEvent) actionTask.event).getInvocationId())
+                        .completeAction();
+            }
+            if (reportsLifecycle) {
+                actionTask
+                        .getRunnerContext()
+                        .getBuiltInMetrics()
+                        .markActionExecuted(actionTask.action.getName());
+            }
+            applyActionStateUpdates(actionTask);
+        } else {
+            try {
+                // Bootstraps dispatched on yield are part of the caller's invocation.
+                for (Event actionOutputEvent : actionTaskResult.getOutputEvents()) {
+                    processActionOutputEvent(key, contextKey, actionOutputEvent, actionTask);
+                }
+                Optional<ActionTask> generatedTask = actionTaskResult.getGeneratedActionTask();
+                checkState(generatedTask.isPresent(), "Action task yielded without a successor.");
+                ActionTask successor = generatedTask.get();
+                contextManager.transferContexts(actionTask, successor, contexts, durableContext);
+                notifyActionTransferred(actionTask, successor);
+                enqueueActionTask(successor);
+            } catch (Throwable failure) {
+                if (reportsLifecycle) {
+                    notifyActionFailed(actionTask, failure);
+                }
+                throw failure;
             }
         }
 
-        for (Event actionOutputEvent : outputEvents) {
-            processActionOutputEvent(key, contextKey, actionOutputEvent, actionTask);
-        }
-        if (isFinished && actionTask.isSubgraphEvent()) {
-            contextManager
-                    .getSubgraphCalls()
-                    .get(((SubgraphEvent) actionTask.event).getInvocationId())
-                    .completeAction();
-        }
-
-        boolean currentInputEventFinished = false;
-        if (isFinished) {
-            actionTask
-                    .getRunnerContext()
-                    .getBuiltInMetrics()
-                    .markActionExecuted(actionTask.action.getName());
-            // Apply all effects before deciding whether this run can finish.
-            applyActionStateUpdates(actionTask);
-            currentInputEventFinished = !stateManager.hasMoreActionTasks();
-        } else {
-            checkState(
-                    generatedActionTaskOpt.isPresent(),
-                    "ActionTask not finished, but the generated action task is null.");
-
-            // If the action task is not finished, we should get a new action task to continue the
-            // execution.
-            ActionTask generatedActionTask = generatedActionTaskOpt.get();
-
-            // If the action task is not finished, we keep the contexts in memory for the
-            // next generated ActionTask to be invoked.
-            contextManager.transferContexts(
-                    actionTask, generatedActionTask, contexts, durableContext);
-            notifyActionTransferred(actionTask, generatedActionTask);
-
-            enqueueActionTask(generatedActionTask);
-        }
-
-        // 3. Process the next InputEvent or next action task
-        if (currentInputEventFinished) {
-            maybeFinishCurrentInput(key, actionTask.getTraceContext().getInputRunId());
-        } else if (stateManager.hasMoreActionTasks()) {
-            // If the current key has additional action tasks remaining, we should submit a new mail
-            // to continue processing them.
+        if (stateManager.hasMoreActionTasks()) {
             mailboxExecutor.submit(
                     () ->
                             tryProcessActionTaskForKey(
                                     key, contextKey, actionTask.getTraceContext().getInputRunId()),
                     "process action task");
+        } else if (actionTaskResult.isFinished()) {
+            maybeFinishCurrentInput(key, actionTask.getTraceContext().getInputRunId());
         }
+    }
+
+    private ActionTask.ActionTaskResult replayCompletedAction(ActionTask task, ActionState state)
+            throws Exception {
+        ActionTask.ActionTaskResult result =
+                task.new ActionTaskResult(true, completedActionOutputEvents(task, state), null);
+        RunnerContextImpl context = task.getRunnerContext();
+        MemoryUpdateReplayer.replay(
+                context.getShortTermMemory(), state.getShortTermMemoryUpdates());
+        MemoryUpdateReplayer.replay(context.getSensoryMemory(), state.getSensoryMemoryUpdates());
+        context.getTimerOperations().addAll(state.getTimerOperations());
+        return result;
     }
 
     private List<Event> completedActionOutputEvents(
@@ -1696,6 +1678,10 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
         for (TaskLifecycleListener listener : taskLifecycleListeners) {
             listener.onActionPrepared(task);
         }
+        // A listener can change the event and invalidate its task's map entry.
+        checkState(
+                contextManager.hasContexts(task),
+                "Action task lost its context during preparation.");
     }
 
     private void notifyActionTransferred(ActionTask from, ActionTask to) {
@@ -1853,9 +1839,13 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
                     // quiesces), so the root is always retained here to drive the replay.
                     state.update(rootTasks);
                     for (ActionTask actionTask : rootTasks) {
-                        builtInMetrics.restoreActionTask(
-                                actionTask.getTraceContext(),
-                                actionTask.isExecutionStartedNotified());
+                        if (isInternalNoopInputAction(actionTask.action)) {
+                            builtInMetrics.restoreInputRun(actionTask.getTraceContext());
+                        } else {
+                            builtInMetrics.restoreActionTask(
+                                    actionTask.getTraceContext(),
+                                    actionTask.isExecutionStartedNotified());
+                        }
                     }
                 });
 
@@ -2120,6 +2110,15 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
 
                 reportsLifecycle = !isInternalNoopInputAction(task.action);
                 contexts.workerContextActive = true;
+                ContinuationContext context =
+                        checkNotNull(
+                                contextManager.getContinuationContext(task),
+                                "Missing continuation context for action task");
+                context.setKey(key);
+                context.setActionTask(task);
+                context.setPriority(recordIndex, taskIndex);
+                installParallelSubgraphBootstrap(task, context);
+
                 if (reportsLifecycle) {
                     notifyActionPrepared(task);
                 }
@@ -2139,36 +2138,15 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
                     durableContext = task.getRunnerContext().getDurableExecutionContext();
                 }
 
-                // Recording the key and action task on the continuation context uses its
-                // JDK<21-only
-                // internals, so it lives on the operator's JDK<21 parallel MVP path and is never
-                // reached on JDK 21.
-                ContinuationContext context =
-                        checkNotNull(
-                                contextManager.getContinuationContext(task),
-                                "Missing continuation context for action task");
-                context.setKey(key);
-                context.setActionTask(task);
-                context.setPriority(recordIndex, taskIndex);
-                // Bound after the priority, so a call this action issues dispatches its graph at
-                // this work's priority.
-                installParallelSubgraphBootstrap(task, context);
-
                 this.sequenceNumber = seq;
                 this.replayCompletedAction = replay;
 
                 if (replay) {
-                    task.getRunnerContext().getTimerOperations().addAll(state.getTimerOperations());
-                    MemoryUpdateReplayer.replay(
-                            task.getRunnerContext().getShortTermMemory(),
-                            state.getShortTermMemoryUpdates());
-                    MemoryUpdateReplayer.replay(
-                            task.getRunnerContext().getSensoryMemory(),
-                            state.getSensoryMemoryUpdates());
-                    result =
-                            task
-                            .new ActionTaskResult(
-                                    true, completedActionOutputEvents(task, state), null);
+                    LOG.debug(
+                            "Skipping already completed action: {} for key: {}",
+                            task.action.getName(),
+                            key);
+                    result = replayCompletedAction(task, state);
                 } else {
                     if (reportsLifecycle) {
                         notifyActionStarted(task);
@@ -2267,78 +2245,26 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
         @Override
         public void commit() throws Exception {
             parallelExecutionLock.checkReentrant();
+            if (actionTask == null) {
+                // Polling failed before there was a task to identify the input run.
+                throw new ActionTaskExecutionException("Failed to execute action task", failure);
+            }
             try {
-                // A preceding FIFO commit can rebind the runner even if this worker failed.
-                if (contexts != null) {
-                    try {
-                        contextManager.restore(key, actionTask, contexts, durableContext);
-                    } catch (Throwable restoreFailure) {
-                        recordFailure(restoreFailure);
-                    }
-                }
-                if (failure != null) {
-                    if (actionTask != null) {
-                        builtInMetrics.markInputRunFailed(
-                                actionTask.getTraceContext().getInputRunId());
-                    }
+                if (contexts == null) {
                     throw failure;
                 }
-                checkState(result != null, "Action task completion result must not be null.");
-                // On this engine an action always finishes in one invoke (the base executor runs
-                // durableExecuteAsync inline); an unfinished result would mean the Loom overlay or
-                // a non-Java task leaked in — fail fast rather than run an untested branch.
-                checkState(
-                        result.isFinished(),
-                        "Parallel-engine action did not finish in one invoke: %s",
-                        actionTask.action.getName());
-
-                contextManager.removeContexts(actionTask);
-                durableExecManager.removeDurableContext(actionTask);
-
-                if (!replayCompletedAction) {
-                    if (reportsLifecycle) {
-                        notifyActionFinishing(actionTask);
-                    }
-                    for (Event emitted : result.getOutputEvents()) {
-                        if (emitted.getOccurrenceId() == null) {
-                            actionTask.getRunnerContext().assignOutputIdentity(emitted);
-                        }
-                    }
-                    actionTask
-                            .getRunnerContext()
-                            .resolveTimerOperations(
-                                    timerService.currentProcessingTime(),
-                                    actionTask.getTraceContext(),
-                                    actionTask.event.getSourceTimestamp(),
-                                    RuntimeIdentity.deriveActionExecutionId(
-                                            actionTask.event, actionTask.action.getName()));
-                    durableExecManager.maybePersistTaskResult(
-                            key,
-                            sequenceNumber,
-                            actionTask.action,
-                            actionTask.event,
-                            actionTask.getRunnerContext(),
-                            result);
-                    if (reportsLifecycle) {
-                        notifyActionFinished(actionTask);
-                    }
-                } else if (reportsLifecycle) {
-                    notifyActionReused(actionTask);
-                }
-
-            } catch (Throwable t) {
-                if (reportsLifecycle && actionTask != null) {
-                    notifyActionFailed(actionTask, t);
-                }
-                throw new ActionTaskExecutionException("Failed to execute action task", t);
-            }
-
-            for (Event actionOutputEvent : result.getOutputEvents()) {
                 try {
+                    restoreAndSettle();
+                } catch (Throwable error) {
+                    if (reportsLifecycle) {
+                        notifyActionFailed(actionTask, error);
+                    }
+                    throw error;
+                }
+                for (Event actionOutputEvent : result.getOutputEvents()) {
                     if (actionOutputEvent instanceof SubgraphEvent) {
-                        // A call event goes to its own graph over the independent dependent
-                        // channel: the root FIFO would let this task's waiting caller block the
-                        // very commits that complete the graph it is waiting for.
+                        // Dependents can finish the graph while the root FIFO is blocked by its
+                        // waiting caller.
                         dispatchParallelSubgraphEvent(
                                 actionTask,
                                 (SubgraphEvent) actionOutputEvent,
@@ -2347,31 +2273,76 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
                     } else {
                         processActionOutputEvent(key, contextKey, actionOutputEvent, actionTask);
                     }
-                } catch (Throwable t) {
-                    // Mirror the serial kick-mail wrapper (tryProcessActionTaskForKey): surface
-                    // output-event processing failures as ActionTaskExecutionException so callers
-                    // observe a uniform cause. The action itself already finished, so it is not
-                    // reported failed.
-                    throw new ActionTaskExecutionException("Failed to execute action task", t);
                 }
+                if (actionTask.isSubgraphEvent()) {
+                    contextManager
+                            .getSubgraphCalls()
+                            .get(((SubgraphEvent) actionTask.event).getInvocationId())
+                            .completeAction();
+                }
+                if (reportsLifecycle) {
+                    // Scope-aware: an action inside a graph call reports to that call's metrics.
+                    actionTask
+                            .getRunnerContext()
+                            .getBuiltInMetrics()
+                            .markActionExecuted(actionTask.action.getName());
+                }
+                applyActionStateUpdates(actionTask);
+                if (submittedTask == null) {
+                    stateManager.removeInFlightActionTask(taskIndex);
+                }
+            } catch (Throwable t) {
+                throw inputRunFailure(actionTask.getTraceContext().getInputRunId(), t);
             }
+        }
 
-            if (actionTask.isSubgraphEvent()) {
-                contextManager
-                        .getSubgraphCalls()
-                        .get(((SubgraphEvent) actionTask.event).getInvocationId())
-                        .completeAction();
+        private void restoreAndSettle() throws Exception {
+            // An earlier FIFO commit may have rebound the shared runner. Use the worker's
+            // original bindings even if a failing transfer listener changed the task's hash.
+            try {
+                contextManager.restore(key, actionTask, contexts, durableContext);
+            } catch (Throwable restoreFailure) {
+                recordFailure(restoreFailure);
             }
-            if (reportsLifecycle) {
-                // Scope-aware: an action inside a graph call reports to that call's metrics.
+            if (failure != null) {
+                ExceptionUtils.rethrowException(failure);
+            }
+            checkState(
+                    result.isFinished(),
+                    "Parallel-engine action did not finish in one invoke: %s",
+                    actionTask.action.getName());
+            contextManager.removeContexts(actionTask);
+            durableExecManager.removeDurableContext(actionTask);
+
+            if (!replayCompletedAction) {
+                if (reportsLifecycle) {
+                    notifyActionFinishing(actionTask);
+                }
                 actionTask
                         .getRunnerContext()
-                        .getBuiltInMetrics()
-                        .markActionExecuted(actionTask.action.getName());
-            }
-            applyActionStateUpdates(actionTask);
-            if (submittedTask == null) {
-                stateManager.removeInFlightActionTask(taskIndex);
+                        .resolveTimerOperations(
+                                timerService.currentProcessingTime(),
+                                actionTask.getTraceContext(),
+                                actionTask.event.getSourceTimestamp(),
+                                RuntimeIdentity.deriveActionExecutionId(
+                                        actionTask.event, actionTask.action.getName()));
+                for (Event emitted : result.getOutputEvents()) {
+                    if (emitted.getOccurrenceId() == null) {
+                        actionTask.getRunnerContext().assignOutputIdentity(emitted);
+                    }
+                }
+                durableExecManager.maybePersistTaskResult(
+                        key,
+                        sequenceNumber,
+                        actionTask.action,
+                        actionTask.event,
+                        actionTask.getRunnerContext(),
+                        result);
+                if (reportsLifecycle) {
+                    notifyActionFinished(actionTask);
+                }
+            } else if (reportsLifecycle) {
+                notifyActionReused(actionTask);
             }
         }
 
@@ -2379,8 +2350,12 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
         public void finishGroup(@Nullable ParallelExecutionTask lastCommitted) throws Exception {
             if (lastCommitted != null) {
                 Work committed = (Work) lastCommitted;
-                maybeFinishCurrentInput(
-                        key, committed.actionTask.getTraceContext().getInputRunId());
+                String inputRunId = committed.actionTask.getTraceContext().getInputRunId();
+                try {
+                    maybeFinishCurrentInput(key, inputRunId);
+                } catch (Throwable t) {
+                    throw inputRunFailure(inputRunId, t);
+                }
             }
         }
     }

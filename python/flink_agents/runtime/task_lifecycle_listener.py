@@ -67,7 +67,11 @@ class TaskLifecycleListener:
         """
 
     def on_action_started(self, task: Any) -> None:
-        """An action execution is about to run for the first time."""
+        """An action execution is about to run for the first time.
+
+        The operator attaches the durable context before this callback when
+        a durable store is configured.
+        """
 
     def on_action_transferred(self, from_task: Any, to_task: Any) -> None:
         """A task is yielding execution.
@@ -94,7 +98,9 @@ class TaskLifecycleListener:
     def on_action_reused(self, task: Any) -> None:
         """A replayed already-completed action skipped its invocation.
 
-        This is the sole terminal callback on the reuse path.
+        The operator removes the task's contexts record before this callback.
+        If a reuse listener raises, the operator reports that failure through
+        ``on_action_failed``.
         """
 
     def on_action_failed(self, task: Any, error: Any) -> None:
@@ -103,9 +109,8 @@ class TaskLifecycleListener:
         Purely observational: perceive the failure for logging, metrics, or
         bookkeeping cleanup, but never compensate or decide on rethrowing.
 
-        Not a phase exit, and it does not imply an open phase: a task that
-        failed after a transfer arrives here with no ``on_action_prepared`` in
-        between, so cleanup must tolerate a task it already unbound.
+        This includes failures in ``on_action_prepared``. A failure can follow
+        a transfer directly, so cleanup must tolerate a task it already unbound.
         """
 
     def on_record_finished(self, key: Any) -> None:
