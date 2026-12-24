@@ -276,3 +276,24 @@ def test_format_messages_without_variables() -> None:
     assert Prompt.from_text("hello").format_messages() == [
         ChatMessage.of(MessageRole.SYSTEM, "hello")
     ]
+
+
+def test_format_messages_keeps_text_block_metadata() -> None:
+    metadata = {"tag": "keep"}
+    prompt = Prompt.from_messages(
+        [
+            ChatMessage.user([TextBlock(text="Hello {name}", metadata=metadata)]),
+            ChatMessage.tool(
+                ToolResultBlock(
+                    call_id="call", blocks=[TextBlock(text="plain", metadata=metadata)]
+                )
+            ),
+        ]
+    )
+
+    user, tool = prompt.format_messages(
+        role=MessageRole.USER, variables={"name": "World"}
+    )
+
+    assert user.blocks[0] == TextBlock(text="Hello World", metadata=metadata)
+    assert tool.blocks[0].blocks[0].metadata == metadata

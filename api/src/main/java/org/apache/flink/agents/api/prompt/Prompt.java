@@ -244,9 +244,11 @@ public abstract class Prompt extends SerializableResource {
 
         private DataContentBlock formatDataBlock(
                 DataContentBlock block, Map<String, String> kwargs) {
-            return block instanceof TextBlock
-                    ? new TextBlock(format(((TextBlock) block).getText(), kwargs))
-                    : block;
+            if (!(block instanceof TextBlock)) {
+                return block;
+            }
+            TextBlock text = (TextBlock) block;
+            return new TextBlock(format(text.getText(), kwargs), text.getMetadata());
         }
 
         @Override
