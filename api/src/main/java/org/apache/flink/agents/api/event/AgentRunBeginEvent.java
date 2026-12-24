@@ -22,6 +22,7 @@ import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import org.apache.flink.agents.api.Event;
+import org.apache.flink.agents.api.EventType;
 import org.apache.flink.agents.api.annotation.ApiVersions;
 import org.apache.flink.agents.api.annotation.Experimental;
 
@@ -42,7 +43,7 @@ import java.util.UUID;
 @Experimental(since = ApiVersions.V1_0_0)
 public class AgentRunBeginEvent extends Event {
 
-    public static final String EVENT_TYPE = "_agent_run_begin_event";
+    public static final String EVENT_TYPE = EventType.AgentRunBeginEvent;
 
     private static final List<BuiltInAttribute> ATTRIBUTE_SCHEMA =
             List.of(

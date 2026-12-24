@@ -32,7 +32,7 @@ import java.util.UUID;
 @Stable(since = ApiVersions.V1_0_0)
 public class InputEvent extends Event {
 
-    public static final String EVENT_TYPE = "_input_event";
+    public static final String EVENT_TYPE = EventType.InputEvent;
 
     private static final List<BuiltInAttribute> ATTRIBUTE_SCHEMA =
             List.of(BuiltInAttribute.requiredUntyped("input"));

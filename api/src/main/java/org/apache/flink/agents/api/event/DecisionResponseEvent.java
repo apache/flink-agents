@@ -23,6 +23,7 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.Event;
+import org.apache.flink.agents.api.EventType;
 import org.apache.flink.agents.api.annotation.ApiVersions;
 import org.apache.flink.agents.api.annotation.Experimental;
 import org.apache.flink.agents.api.decision.DecisionResult;
@@ -38,7 +39,7 @@ import java.util.UUID;
 @Experimental(since = ApiVersions.V1_0_0)
 public class DecisionResponseEvent extends Event {
 
-    public static final String EVENT_TYPE = "_decision_response_event";
+    public static final String EVENT_TYPE = EventType.DecisionResponseEvent;
     public static final String SUCCESS = "SUCCESS";
     public static final String FAILED = "FAILED";
 
