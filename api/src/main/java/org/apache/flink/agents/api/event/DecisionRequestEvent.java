@@ -30,6 +30,7 @@ import org.apache.flink.agents.api.decision.DecisionRequest;
 
 import javax.annotation.Nullable;
 
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -98,9 +99,11 @@ public class DecisionRequestEvent extends Event {
         return (DecisionRequest) getAttr("request");
     }
 
+    /** Returns a read-only map. Copy nested parameter values before modifying them. */
     @JsonIgnore
     public Map<String, Object> getRequestParams() {
-        return (Map<String, Object>) DecisionJson.copy(getAttr("request_params"), "request_params");
+        Map<String, Object> params = (Map<String, Object>) getAttr("request_params");
+        return params == null ? Collections.emptyMap() : Collections.unmodifiableMap(params);
     }
 
     /**

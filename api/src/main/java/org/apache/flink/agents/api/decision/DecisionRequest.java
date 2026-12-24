@@ -38,6 +38,9 @@ import java.util.Objects;
 /**
  * Shared JSON evidence and named independent questions. Strings remain text, including strings
  * containing JSON. Providers validate supported content and convert questions before making calls.
+ *
+ * <p>Input, instructions and criteria are copied at construction. Treat the returned JSON values as
+ * read-only. Copy them before making changes, since a retry can reuse the same request.
  */
 @Experimental(since = ApiVersions.V1_0_0)
 public final class DecisionRequest implements Serializable {
@@ -64,7 +67,7 @@ public final class DecisionRequest implements Serializable {
 
     @Nullable
     public Object getInput() {
-        return DecisionJson.copy(input, "input");
+        return input;
     }
 
     public Map<String, Question> getQuestions() {
@@ -110,7 +113,7 @@ public final class DecisionRequest implements Serializable {
 
         @Nullable
         public Object getInstructions() {
-            return DecisionJson.copy(instructions, "instructions");
+            return instructions;
         }
     }
 
@@ -155,13 +158,13 @@ public final class DecisionRequest implements Serializable {
         @Nullable
         @JsonProperty("true")
         public Object getTrue() {
-            return DecisionJson.copy(whenTrue, "criteria.true");
+            return whenTrue;
         }
 
         @Nullable
         @JsonProperty("false")
         public Object getFalse() {
-            return DecisionJson.copy(whenFalse, "criteria.false");
+            return whenFalse;
         }
     }
 
@@ -191,7 +194,7 @@ public final class DecisionRequest implements Serializable {
         }
 
         public Map<String, Object> getCriteria() {
-            return DecisionJson.readOnlyDescriptions(criteria);
+            return Collections.unmodifiableMap(criteria);
         }
     }
 
@@ -212,7 +215,7 @@ public final class DecisionRequest implements Serializable {
         }
 
         public List<?> getCriteria() {
-            return (List<?>) DecisionJson.copy(criteria, "criteria");
+            return Collections.unmodifiableList(criteria);
         }
     }
 }

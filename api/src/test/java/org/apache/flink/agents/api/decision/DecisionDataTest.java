@@ -158,7 +158,7 @@ class DecisionDataTest {
     }
 
     @Test
-    void requestAndQuestionDescriptionsAreReadOnlySnapshots() {
+    void requestAndQuestionsSnapshotJsonAtConstruction() {
         List<Object> examples = new ArrayList<>(Arrays.asList(null, Map.of(), List.of()));
         Map<String, Object> description = Map.of("examples", examples);
         PredicateQuestion predicate =
@@ -176,25 +176,21 @@ class DecisionDataTest {
         assertThat(request.getQuestions().keySet()).containsExactly("check", "route", "rate");
         assertThatThrownBy(request.getQuestions()::clear)
                 .isInstanceOf(UnsupportedOperationException.class);
-        assertReadOnlyDescription(request.getInput());
-        assertReadOnlyDescription(predicate.getInstructions());
-        assertReadOnlyDescription(predicate.getCriteria().getTrue());
-        assertReadOnlyDescription(predicate.getCriteria().getFalse());
+        assertDescription(request.getInput());
+        assertDescription(predicate.getInstructions());
+        assertDescription(predicate.getCriteria().getTrue());
+        assertDescription(predicate.getCriteria().getFalse());
         assertThatThrownBy(choice.getCriteria()::clear)
                 .isInstanceOf(UnsupportedOperationException.class);
-        assertReadOnlyDescription(choice.getCriteria().get("a"));
+        assertDescription(choice.getCriteria().get("a"));
         assertThatThrownBy(score.getCriteria()::clear)
                 .isInstanceOf(UnsupportedOperationException.class);
-        assertReadOnlyDescription(score.getCriteria().get(0));
+        assertDescription(score.getCriteria().get(0));
         assertThat(score.getCriteria().get(1)).isNull();
     }
 
-    private static void assertReadOnlyDescription(Object value) {
-        Map<?, ?> description = (Map<?, ?>) value;
-        List<?> examples = (List<?>) description.get("examples");
-        assertThat(examples).isEqualTo(Arrays.asList(null, Map.of(), List.of()));
-        assertThatThrownBy(description::clear).isInstanceOf(UnsupportedOperationException.class);
-        assertThatThrownBy(examples::clear).isInstanceOf(UnsupportedOperationException.class);
+    private static void assertDescription(Object value) {
+        assertThat(value).isEqualTo(Map.of("examples", Arrays.asList(null, Map.of(), List.of())));
     }
 
     @Test
@@ -298,7 +294,7 @@ class DecisionDataTest {
     }
 
     @Test
-    void resultAndScoreMapsPreserveOrderAndRejectMutation() {
+    void resultAndScoreMapsPreserveOrderAndRejectTopLevelWrites() {
         List<Object> examples = new ArrayList<>(Arrays.asList(null, Map.of(), List.of()));
         Map<Integer, Object> legend = new LinkedHashMap<>();
         legend.put(1, Map.of("examples", examples));
@@ -326,7 +322,7 @@ class DecisionDataTest {
         assertThat(result.getMetadata()).containsEntry("trace", null);
         assertThat(score.getProbabilities().keySet()).containsExactly(1, 0);
         assertThat(score.getLegend().keySet()).containsExactly(1, 0);
-        assertReadOnlyDescription(score.getLegend().get(1));
+        assertDescription(score.getLegend().get(1));
         assertThatThrownBy(result.getAnswers()::clear)
                 .isInstanceOf(UnsupportedOperationException.class);
         assertThatThrownBy(result.getMetadata()::clear)

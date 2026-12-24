@@ -24,9 +24,6 @@ import org.apache.flink.agents.api.utils.JsonValueCopy;
 import javax.annotation.Nullable;
 
 import java.math.BigInteger;
-import java.util.Collections;
-import java.util.LinkedHashMap;
-import java.util.Map;
 
 /** Validates and snapshots JSON content used by decision requests and results. */
 @Internal
@@ -43,13 +40,6 @@ public final class DecisionJson {
     @Nullable
     public static Object copy(@Nullable Object value, String path) {
         return JsonValueCopy.copy(value, path, true);
-    }
-
-    // Choice descriptions have string keys, but score legends have integer keys.
-    static <K> Map<K, Object> readOnlyDescriptions(Map<K, Object> descriptions) {
-        Map<K, Object> result = new LinkedHashMap<>();
-        descriptions.forEach((key, value) -> result.put(key, copy(value, "description")));
-        return Collections.unmodifiableMap(result);
     }
 
     static String string(@Nullable Object value, String field) {

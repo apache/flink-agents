@@ -286,9 +286,12 @@ public final class DecisionResult implements Serializable {
             return Collections.unmodifiableMap(probabilities);
         }
 
-        /** Original request descriptions keyed by zero-based level indices. */
+        /**
+         * Original request descriptions keyed by zero-based level indices. The map is read-only.
+         * Copy nested descriptions before modifying them.
+         */
         public Map<Integer, Object> getLegend() {
-            return DecisionJson.readOnlyDescriptions(legend);
+            return Collections.unmodifiableMap(legend);
         }
 
         @Nullable

@@ -79,24 +79,23 @@ public class DecisionEventStateTest {
             assertThatThrownBy(() -> restored.getRequestParams().put("x", 1))
                     .isInstanceOf(UnsupportedOperationException.class);
             if (withParams) {
-                assertReadOnlyList(restored.getRequestParams().get("options"), "strict");
+                assertThat(restored.getRequestParams().get("options")).isEqualTo(List.of("strict"));
             } else {
                 assertThat(restored.getRequestParams()).isEmpty();
             }
 
             var actual = restored.getRequest();
             assertThat(actual.getInput()).isEqualTo(input);
-            assertReadOnlyList(((Map<?, ?>) actual.getInput()).get("items"), "invoice");
             assertThat(actual.getQuestions().keySet()).containsExactly("ok", "route", "risk");
             var ok = (PredicateQuestion) actual.getQuestions().get("ok");
-            assertReadOnlyList(ok.getCriteria().getTrue(), "paid");
+            assertThat(ok.getCriteria().getTrue()).isEqualTo(List.of("paid"));
             assertThat(ok.getCriteria().getFalse()).isNull();
             var route = (ChoiceQuestion) actual.getQuestions().get("route");
             assertThat(route.getInstructions()).isEqualTo(Map.of("limit", 1));
-            assertReadOnlyList(route.getCriteria().get("review"), "manual");
+            assertThat(route.getCriteria().get("review")).isEqualTo(List.of("manual"));
             var risk = (ScoreQuestion) actual.getQuestions().get("risk");
             assertThat(risk.getCriteria()).isEqualTo(List.of("low", Map.of("label", "high")));
-            assertThatThrownBy(() -> ((Map<?, ?>) risk.getCriteria().get(1)).clear())
+            assertThatThrownBy(risk.getCriteria()::clear)
                     .isInstanceOf(UnsupportedOperationException.class);
         }
     }
@@ -141,7 +140,7 @@ public class DecisionEventStateTest {
             assertThat(risk.getProbabilities()).containsEntry(0, 1.0);
             if (withDetails) {
                 assertThat(actual.getMetadata()).containsEntry("source", "rule");
-                assertReadOnlyList(risk.getLegend().get(0), "low");
+                assertThat(risk.getLegend().get(0)).isEqualTo(List.of("low"));
             } else {
                 assertThat(actual.getMetadata()).isEmpty();
                 assertThat(risk.getLegend()).isEmpty();
@@ -150,12 +149,6 @@ public class DecisionEventStateTest {
     }
 
     public static void onResponse(Event event, RunnerContext context) {}
-
-    private static void assertReadOnlyList(Object value, String expected) {
-        assertThat(value).isEqualTo(List.of(expected));
-        assertThatThrownBy(() -> ((List<?>) value).clear())
-                .isInstanceOf(UnsupportedOperationException.class);
-    }
 
     private static List<Event> pollAndRestore(boolean rocksDb, Action action, Event event)
             throws Exception {

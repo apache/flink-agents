@@ -25,6 +25,7 @@ import org.apache.flink.agents.api.decision.DecisionResult;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -67,12 +68,10 @@ class DecisionEventTest {
                 .isEqualTo(MAPPER.readTree("[0.4,null]"));
         for (DecisionRequestEvent copy : List.of(event, reconstructed, restored)) {
             Map<String, Object> options = copy.getRequestParams();
-            Map<?, ?> body = (Map<?, ?>) options.get("extra_body");
-            List<?> values = (List<?>) body.get("thresholds");
+            assertThat(options.get("extra_body"))
+                    .isEqualTo(Map.of("thresholds", Arrays.asList(0.4, null)));
             assertThatThrownBy(() -> options.put("timeout", 10.0))
                     .isInstanceOf(UnsupportedOperationException.class);
-            assertThatThrownBy(body::clear).isInstanceOf(UnsupportedOperationException.class);
-            assertThatThrownBy(values::clear).isInstanceOf(UnsupportedOperationException.class);
         }
         assertThat(MAPPER.<JsonNode>valueToTree(restored.getRequest()))
                 .isEqualTo(MAPPER.valueToTree(request));
@@ -89,6 +88,7 @@ class DecisionEventTest {
         DecisionRequestEvent event = new DecisionRequestEvent("registered-model", request);
         assertThat(event.getRequestParams()).isEmpty();
         event.getAttributes().remove("request_params");
+        assertThat(event.getRequestParams()).isEmpty();
         DecisionRequestEvent restored =
                 (DecisionRequestEvent) Event.fromJson(MAPPER.writeValueAsString(event));
         assertThat(restored.getRequestParams()).isEmpty();
