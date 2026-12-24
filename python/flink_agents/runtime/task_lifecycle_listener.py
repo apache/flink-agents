@@ -35,12 +35,18 @@ class TaskLifecycleListener:
     The phase ends with ``on_action_finishing`` followed by
     ``on_action_finished`` on normal completion, ``on_action_reused`` when a
     replay skips an already-completed action, or ``on_action_transferred``
-    when the task yields execution. A transfer may retain the same task,
-    including a worker-to-mailbox handoff. ``on_action_failed`` reports a task
-    processing failure; it is not a phase exit and does not imply an open
-    phase. ``on_action_started`` fires at most once per action execution; the
-    gate is checkpointed with the task, so a failover
-    replay re-emits ``on_record_start`` but not ``on_action_started``.
+    when the task yields execution. Both engines report
+    ``on_action_prepared`` when a suspended task resumes.
+
+    At mailbox handoff, a worker reports one transfer to the same task.
+    The mailbox restores the bindings and proceeds directly to completion,
+    reuse, or failure.
+
+    ``on_action_failed`` reports a task processing failure. It is not a phase
+    exit and does not imply an open phase. ``on_action_started`` fires at most
+    once per action execution. The gate is checkpointed with the task. A
+    failover replay re-emits ``on_record_start`` for the resumed round and
+    preserves each restored task's started flag.
 
     Exception contract: the framework allows a listener to inspect state and
     raise when necessary; a listener that only observes should avoid raising.
@@ -55,10 +61,9 @@ class TaskLifecycleListener:
         """
 
     def on_action_prepared(self, task: Any) -> None:
-        """A task's contexts are fully bound for the phase it is entering.
+        """A task's contexts are bound for the phase it is entering.
 
-        Fires again after a handoff or suspension; the phase need not invoke
-        the action body again.
+        Fires again when the task resumes after suspension.
         """
 
     def on_action_started(self, task: Any) -> None:
@@ -69,8 +74,8 @@ class TaskLifecycleListener:
 
         Unbind the current task and move bookkeeping from ``from_task`` to
         ``to_task``, preserving it unchanged when both identify the same task.
-        What comes next is either ``on_action_prepared`` for a further phase
-        or ``on_action_failed``.
+        Resumption triggers ``on_action_prepared``. A worker-to-mailbox handoff
+        leads directly to finishing, reuse, or failure.
         """
 
     def on_action_finishing(self, task: Any) -> None:

@@ -1963,11 +1963,7 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
         }
     }
 
-    /**
-     * Closes the task's execution phase before its worker releases the lock, so the phase's
-     * lifecycle pairing survives a handoff to another worker or to the mailbox. The task keeps its
-     * contexts; only its claim on the shared runner context is given up.
-     */
+    /** Reports the transfer while the worker still holds the execution lock. */
     void suspendParallelAction(ActionTask task, ActionTaskContexts contexts) {
         parallelExecutionLock.checkReentrant();
         checkState(contexts.workerContextActive, "Action is not active.");
@@ -1975,23 +1971,12 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
         notifyActionTransferred(task, task);
     }
 
-    /**
-     * Reopens the task's execution phase after ownership is re-acquired: rebinds the shared context
-     * to the task, then re-emits preparation for the phase about to run.
-     */
+    /** Restores the task's bindings before announcing that the worker can resume. */
     void resumeParallelAction(Object key, ActionTask task) {
         parallelExecutionLock.checkReentrant();
-        prepareParallelAction(task, contextManager.restore(key, task));
-    }
-
-    private void prepareParallelAction(ActionTask task, ActionTaskContexts contexts) {
-        // The synthetic noop input action stays lifecycle-silent.
-        if (!isInternalNoopInputAction(task.action)) {
-            // Framework state first, then the announcement: onActionPrepared says this task's
-            // execution phase is open, so the flag suspend/resume check must already say so.
-            contexts.workerContextActive = true;
-            notifyActionPrepared(task);
-        }
+        ActionTaskContexts contexts = contextManager.restore(key, task);
+        contexts.workerContextActive = true;
+        notifyActionPrepared(task);
     }
 
     /**
@@ -2080,7 +2065,7 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
         /**
          * Whether this work's action reports lifecycle callbacks (the noop input action does not).
          */
-        private boolean lifecyclePrepared;
+        private boolean reportsLifecycle;
 
         @Nullable private ActionTask.ActionTaskResult result;
         @Nullable private Throwable failure;
@@ -2133,8 +2118,11 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
                                 ltm,
                                 ActionExecutionOperator.this::createExecutionReportingContext);
 
-                lifecyclePrepared = !isInternalNoopInputAction(task.action);
-                prepareParallelAction(task, contexts);
+                reportsLifecycle = !isInternalNoopInputAction(task.action);
+                contexts.workerContextActive = true;
+                if (reportsLifecycle) {
+                    notifyActionPrepared(task);
+                }
 
                 long seq = stateManager.getSequenceNumber();
                 ActionState state =
@@ -2169,9 +2157,6 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
                 this.sequenceNumber = seq;
                 this.replayCompletedAction = replay;
 
-                // Run: replay a durably-completed action from its persisted state, or invoke it.
-                // A failure is reported by commit(), not here: the suspend below closes this
-                // worker's phase, and the failure belongs to the mailbox phase that surfaces it.
                 if (replay) {
                     task.getRunnerContext().getTimerOperations().addAll(state.getTimerOperations());
                     MemoryUpdateReplayer.replay(
@@ -2185,7 +2170,7 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
                             .new ActionTaskResult(
                                     true, completedActionOutputEvents(task, state), null);
                 } else {
-                    if (lifecyclePrepared) {
+                    if (reportsLifecycle) {
                         notifyActionStarted(task);
                         if (submittedTask == null) {
                             // RocksDB serializes on put: persist the started flag before an async
@@ -2252,10 +2237,9 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
                     Thread.currentThread().interrupt();
                 }
             } finally {
-                // Close this work's execution phase before the lock is handed back, so it pairs
-                // with the preparation commit() re-emits instead of leaking into it.
+                // A work item reports a single transfer when the worker hands it to the mailbox.
                 if (parallelExecutionLock.isHeldByCurrentThread()
-                        && lifecyclePrepared
+                        && reportsLifecycle
                         && contexts != null
                         && contexts.workerContextActive) {
                     try {
@@ -2299,7 +2283,6 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
                     }
                     throw failure;
                 }
-                prepareParallelAction(actionTask, contexts);
                 checkState(result != null, "Action task completion result must not be null.");
                 // On this engine an action always finishes in one invoke (the base executor runs
                 // durableExecuteAsync inline); an unfinished result would mean the Loom overlay or
@@ -2313,7 +2296,7 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
                 durableExecManager.removeDurableContext(actionTask);
 
                 if (!replayCompletedAction) {
-                    if (lifecyclePrepared) {
+                    if (reportsLifecycle) {
                         notifyActionFinishing(actionTask);
                     }
                     for (Event emitted : result.getOutputEvents()) {
@@ -2336,18 +2319,15 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
                             actionTask.event,
                             actionTask.getRunnerContext(),
                             result);
-                    if (lifecyclePrepared) {
+                    if (reportsLifecycle) {
                         notifyActionFinished(actionTask);
                     }
-                } else if (lifecyclePrepared) {
-                    // Reported here rather than where execute() detects the replay: that phase was
-                    // closed by its suspend, and the resume above reopened the one this terminal
-                    // callback belongs to, which would otherwise get none.
+                } else if (reportsLifecycle) {
                     notifyActionReused(actionTask);
                 }
 
             } catch (Throwable t) {
-                if (lifecyclePrepared && actionTask != null) {
+                if (reportsLifecycle && actionTask != null) {
                     notifyActionFailed(actionTask, t);
                 }
                 throw new ActionTaskExecutionException("Failed to execute action task", t);
@@ -2382,7 +2362,7 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
                         .get(((SubgraphEvent) actionTask.event).getInvocationId())
                         .completeAction();
             }
-            if (lifecyclePrepared) {
+            if (reportsLifecycle) {
                 // Scope-aware: an action inside a graph call reports to that call's metrics.
                 actionTask
                         .getRunnerContext()

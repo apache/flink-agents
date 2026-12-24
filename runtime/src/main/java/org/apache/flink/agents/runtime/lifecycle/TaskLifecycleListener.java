@@ -37,14 +37,15 @@ import org.apache.flink.agents.runtime.operator.ActionTask;
  *       are bound, not necessarily another invocation of its body. The phase ends with {@code
  *       onActionFinishing} followed by {@code onActionFinished} on normal completion, {@code
  *       onActionReused} when a replay skips an already-completed action, or {@code
- *       onActionTransferred} when the task yields execution. A transfer may retain the same task,
- *       including a worker-to-mailbox handoff.
+ *       onActionTransferred} when the task yields execution. Both engines report {@code
+ *       onActionPrepared} when a suspended task resumes.
+ *   <li>At mailbox handoff, a worker reports one transfer to the same task. The mailbox restores
+ *       the bindings and proceeds directly to completion, reuse, or failure.
  *   <li>{@code onActionFailed} reports that processing a task failed. It is not a phase exit and
  *       does not imply an open phase.
  *   <li>{@code onActionStarted} fires at most once per action execution, before the first real
- *       invocation and never on a re-preparation; the gate is checkpointed with the task, so a
- *       failover replay re-emits {@code onRecordStart} for the resumed round but not {@code
- *       onActionStarted}.
+ *       invocation. The gate is checkpointed with the task. A failover replay re-emits {@code
+ *       onRecordStart} for the resumed round and preserves each restored task's started flag.
  * </ul>
  *
  * <p>Exception contract: the framework allows a listener to inspect state and throw when necessary;
@@ -63,8 +64,8 @@ public interface TaskLifecycleListener {
     default void onRecordStart(Object key) {}
 
     /**
-     * An action task's contexts are fully bound for the execution phase it is entering. Fires again
-     * after a handoff or suspension; the phase need not invoke the action body again.
+     * An action task's contexts are bound for the execution phase it is entering. Fires again when
+     * the task resumes after suspension.
      *
      * @param task the prepared action task.
      */
@@ -80,11 +81,12 @@ public interface TaskLifecycleListener {
 
     /**
      * A task is yielding execution. Listeners unbind it and move per-task bookkeeping from {@code
-     * from} to {@code to}, preserving it unchanged when both are the same task. What comes next is
-     * {@code onActionPrepared} for a further phase, or {@code onActionFailed}.
+     * from} to {@code to}, preserving it unchanged when both are the same task. Resumption triggers
+     * {@link #onActionPrepared}. A worker-to-mailbox handoff leads directly to finishing, reuse, or
+     * failure.
      *
      * @param from the task yielding execution.
-     * @param to the task retaining the contexts for its next execution phase.
+     * @param to the task retaining the contexts for resumption or mailbox commit.
      */
     default void onActionTransferred(ActionTask from, ActionTask to) {}
 
