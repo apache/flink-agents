@@ -1066,7 +1066,7 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
         processEvent(key, contextKey, beginEvent, beginTraceContext);
     }
 
-    /** Drives one serial task or resumes a recovered key waiting only for timers. */
+    /** Drives one serial task on the mailbox. */
     private void tryProcessActionTaskForKey(
             Object key, String contextKey, @Nullable String inputRunId) {
         try {
@@ -1081,10 +1081,14 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
         } catch (Throwable t) {
             // MailboxExecutor.submit() stores task failures in its Future. Catch Throwable and
             // rethrow via execute() so Errors fail the task instead of leaving the key in-flight.
-            ActionTaskExecutionException failure = inputRunFailure(inputRunId, t);
-            mailboxExecutor.execute(
-                    () -> ExceptionUtils.rethrow(failure), "throw exception in mailbox");
+            rethrowInputRunFailureInMailbox(inputRunId, t);
         }
+    }
+
+    private void rethrowInputRunFailureInMailbox(@Nullable String inputRunId, Throwable cause) {
+        ActionTaskExecutionException failure = inputRunFailure(inputRunId, cause);
+        mailboxExecutor.execute(
+                () -> ExceptionUtils.rethrow(failure), "throw exception in mailbox");
     }
 
     private ActionTaskExecutionException inputRunFailure(
@@ -1913,14 +1917,10 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
                         executionCoordinator.addTask(key);
                     }
                     if (queued == 0) {
-                        // A checkpoint can capture a run waiting only for timers.
-                        // Guard its keyed-state access against other keys' worker Actions.
                         mailboxExecutor.execute(
                                 () ->
                                         runWithParallelExecutionLock(
-                                                () ->
-                                                        tryProcessActionTaskForKey(
-                                                                key, resolveContextKey(key), null)),
+                                                () -> resumeWaitingRunForParallelEngine(key)),
                                 "resume waiting run");
                     }
                 } else {
@@ -1982,6 +1982,15 @@ public class ActionExecutionOperator<IN, OUT> extends AbstractStreamOperator<OUT
             if (acquired) {
                 parallelExecutionLock.release();
             }
+        }
+    }
+
+    /** Resumes a recovered input waiting for timers under the execution lock. */
+    private void resumeWaitingRunForParallelEngine(Object key) {
+        try {
+            maybeFinishCurrentInput(key, null);
+        } catch (Throwable t) {
+            rethrowInputRunFailureInMailbox(null, t);
         }
     }
 
