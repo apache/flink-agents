@@ -819,14 +819,6 @@ class BaseChatModelSetup(Resource):
             messages = list(messages[:index]) + injected + list(messages[index:])
         return messages
 
-    def _request_parameters(
-        self, overrides: Mapping[str, Any], *, has_tools: bool
-    ) -> Dict[str, Any]:
-        """Build the effective parameters for a single model request."""
-        parameters = self.model_kwargs
-        parameters.update(overrides)
-        return parameters if has_tools else _without_tool_only_params(parameters)
-
     def chat(
         self,
         messages: Sequence[ChatMessage],
@@ -884,8 +876,11 @@ class BaseChatModelSetup(Resource):
         config = self._setup_configuration
         if kwargs and config is not None and config.OPTIONS:
             kwargs = config.parse_parameters(kwargs)
-        merged_kwargs = self._request_parameters(kwargs, has_tools=bool(tools))
+        merged_kwargs = self.model_kwargs
+        merged_kwargs.update(kwargs)
         connection = self._get_connection()
+        if not tools:
+            merged_kwargs = _without_tool_only_params(merged_kwargs)
         if output_schema is None:
             return connection.chat(messages, tools=tools, **merged_kwargs)
         return connection.chat(
@@ -942,7 +937,7 @@ class BaseChatModelSetup(Resource):
             )
             raise TypeError(msg)
         support = connection.supports_native_structured_output(
-            output_schema, [], self._request_parameters({}, has_tools=False)
+            output_schema, [], _without_tool_only_params(self.model_kwargs)
         )
         if (
             support == NativeStructuredOutputSupport.INFEASIBLE

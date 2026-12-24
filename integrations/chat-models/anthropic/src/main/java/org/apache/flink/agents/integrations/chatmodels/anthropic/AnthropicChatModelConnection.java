@@ -91,8 +91,18 @@ public class AnthropicChatModelConnection extends BaseChatModelConnection {
 
     public AnthropicChatModelConnection(
             ResourceDescriptor descriptor, ResourceContext resourceContext) {
-        super(descriptor, resourceContext);
+        this(descriptor, resourceContext, createClient(descriptor));
+    }
 
+    AnthropicChatModelConnection(
+            ResourceDescriptor descriptor,
+            ResourceContext resourceContext,
+            AnthropicClient client) {
+        super(descriptor, resourceContext);
+        this.client = client;
+    }
+
+    static AnthropicClient createClient(ResourceDescriptor descriptor) {
         AnthropicConnectionConfiguration config =
                 AnthropicConnectionConfiguration.fromArguments(descriptor.getInitialArguments());
         AnthropicOkHttpClient.Builder builder =
@@ -117,7 +127,7 @@ public class AnthropicChatModelConnection extends BaseChatModelConnection {
         if (maxRetries != null) {
             builder.maxRetries(maxRetries);
         }
-        this.client = builder.build();
+        return builder.build();
     }
 
     private static Timeout sdkTimeout(Duration timeout) {
@@ -135,7 +145,7 @@ public class AnthropicChatModelConnection extends BaseChatModelConnection {
                 .build();
     }
 
-    static RequestOptions requestOptions(Map<String, Object> parameters) {
+    private static RequestOptions requestOptions(Map<String, Object> parameters) {
         Object raw =
                 parameters == null
                         ? null

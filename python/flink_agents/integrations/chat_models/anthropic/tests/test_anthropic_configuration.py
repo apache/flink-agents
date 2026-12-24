@@ -148,27 +148,11 @@ def test_rejects_invalid_call_options_before_connection(key, value):
     connection.chat.assert_not_called()
 
 
-@pytest.mark.parametrize(
-    ("key", "options"),
-    [
-        ("model", {"model": None}),
-        ("model", {"extra_body": {"model": "claude-opus-4-7"}}),
-        ("max_tokens", {"extra_body": {"max_tokens": 0}}),
-        ("json_prefill", {"extra_body": {"json_prefill": True}}),
-        ("messages", {"extra_body": {"messages": []}}),
-        ("tools", {"extra_body": {"tools": []}}),
-        ("effort", {"extra_body": {"effort": "unknown"}}),
-        ("stop_sequences", {"extra_body": {"stop_sequences": [1]}}),
-        ("output_config", {"extra_body": {"output_config": {0: "invalid"}}}),
-    ],
-)
-def test_rejects_invalid_request_options(key, options):
+def test_rejects_missing_request_model():
     connection = AnthropicChatModelConnection("test-key")
     connection._client = MagicMock()
-    with pytest.raises(ValueError, match=key):
-        connection.chat(
-            [ChatMessage.user("hi")], **{"model": "claude-sonnet-4-6", **options}
-        )
+    with pytest.raises(ValueError, match="model"):
+        connection.chat([ChatMessage.user("hi")], model=None)
     connection.client.messages.create.assert_not_called()
 
 
@@ -469,90 +453,36 @@ def test_default_headers_and_legacy_body_parameters(endpoint):
     assert not extras.keys() & second.keys()
 
 
-def test_setup_extra_body_respects_flat_call_overrides(endpoint):
+def test_extra_body_is_a_literal_field_at_setup_and_call(endpoint, request_paths):
     url, sent = endpoint
     connection = AnthropicChatModelConnection("test-key", base_url=url, max_retries=0)
-    options = {
-        "extra_body": {
-            "thinking": {"type": "adaptive"},
-            "cache_control": {"type": "ephemeral"},
-        }
+    nested = {
+        "model": "nested",
+        "extra_headers": {"X-Nested": "body"},
+        "extra_query": {"route": "nested"},
+        "timeout": 0,
+        "output_config": {"effort": "low"},
     }
-    before = deepcopy(options)
-    setup = AnthropicChatModelSetup("server", additional_kwargs=options)
-    setup._resolved_connection = connection
-    messages = [ChatMessage.user("hi")]
-    try:
-        setup.chat(messages, tools=[], thinking={"type": "disabled"})
-        setup.chat(messages, tools=[])
-    finally:
-        connection.close()
-
-    (_, first), (_, second) = sent
-    assert first["thinking"] == {"type": "disabled"}
-    assert second["thinking"] == {"type": "adaptive"}
-    for body in (first, second):
-        assert body["cache_control"] == {"type": "ephemeral"}
-        assert "extra_body" not in body
-    assert setup.additional_kwargs == options == before
-
-
-@pytest.mark.parametrize("at_setup", [True, False])
-def test_extra_body_tool_choice_only_sent_with_tools(endpoint, at_setup):
-    url, sent = endpoint
-    connection = AnthropicChatModelConnection("test-key", base_url=url, max_retries=0)
-    choice = {"type": "tool", "name": _add.__name__}
-    options = {"extra_body": {"tool_choice": choice, "custom_option": True}}
-    before = deepcopy(options)
     setup = AnthropicChatModelSetup(
-        "server", additional_kwargs=options if at_setup else {}
+        "server", additional_kwargs={"extra_body": nested, "custom": "default"}
     )
     setup._resolved_connection = connection
     messages = [ChatMessage.user("hi")]
-    tools = [FunctionTool(func=PythonFunction.from_callable(_add))]
-    overrides = {} if at_setup else options
     try:
-        setup.chat(messages, tools=[], **overrides)
-        setup.chat(messages, tools=tools, **overrides)
+        setup.chat(messages, tools=[], extra_body={"custom": "literal"}, custom="call")
+        setup.chat(messages, tools=[], output_config={"effort": "high"})
     finally:
         connection.close()
 
-    (_, first), (_, second) = sent
-    assert "tools" not in first
-    assert "tool_choice" not in first
-    assert second["tool_choice"] == choice
-    assert second["tools"][0]["name"] == choice["name"]
-    assert first["custom_option"] is second["custom_option"] is True
-    assert options == before
-
-
-def test_call_extra_body_and_sdk_controls_remain_request_local(endpoint, request_paths):
-    url, sent = endpoint
-    connection = AnthropicChatModelConnection("test-key", base_url=url, max_retries=0)
-    setup = AnthropicChatModelSetup("server", additional_kwargs={"custom_option": 1})
-    setup._resolved_connection = connection
-    messages = [ChatMessage.user("hi")]
-    try:
-        setup.chat(
-            messages,
-            tools=[],
-            custom_option=2,
-            extra_body={"custom_option": 3},
-            extra_headers={"X-Gateway": "tenant"},
-            extra_query={"route": "fast"},
-        )
-        setup.chat(messages, tools=[])
-    finally:
-        connection.close()
-
-    (headers, first), (defaults, second) = sent
-    assert first["custom_option"] == 3
-    assert second["custom_option"] == 1
-    assert headers["X-Gateway"] == "tenant"
-    assert "X-Gateway" not in defaults
-    assert request_paths == ["/v1/messages?route=fast", "/v1/messages"]
-    for body in (first, second):
-        assert not {"extra_body", "extra_headers", "extra_query"} & body.keys()
+    (_, first), (headers, second) = sent
+    assert first["custom"] == "call"
+    assert first["extra_body"] == {"custom": "literal"}
+    assert second["extra_body"] == nested
+    assert second["model"] == setup.model
+    assert second["custom"] == "default"
+    assert second["output_config"] == {"effort": "high"}
+    assert "X-Nested" not in headers
+    assert request_paths == ["/v1/messages", "/v1/messages"]
 
 
 def test_http_options_and_body_fields_are_request_local(endpoint, request_paths):
@@ -616,15 +546,3 @@ def test_http_options_and_body_fields_are_request_local(endpoint, request_paths)
             not {"extra_headers", "extra_query", "timeout", "default_query"}
             & body.keys()
         )
-
-
-def test_native_output_probe_uses_tool_free_request_parameters():
-    body = {"tool_choice": {"type": "auto"}, "custom_option": True}
-    setup = AnthropicChatModelSetup("server", additional_kwargs={"extra_body": body})
-    connection = MagicMock(spec=AnthropicChatModelConnection)
-    setup._resolved_connection = connection
-    schema = OutputSchema(output_schema=_Answer)
-    setup.will_apply_native_structured_output(schema)
-    probed = connection.supports_native_structured_output.call_args.args[2]
-    assert probed["extra_body"] == {"custom_option": True}
-    assert setup.model_kwargs["extra_body"]["tool_choice"] == {"type": "auto"}

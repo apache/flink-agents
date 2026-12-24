@@ -54,7 +54,6 @@ from flink_agents.api.chat_models.chat_model import (
     BaseChatModelSetup,
     BaseChatModelSetupConfiguration,
     NativeStructuredOutputSupport,
-    _without_tool_only_params,
 )
 from flink_agents.api.chat_result import ChatResult, TokenUsage
 from flink_agents.api.configuration import AllowedValues, NonBlank, NumericRange
@@ -490,24 +489,8 @@ def _validate_body(body: Mapping[str, Any]) -> None:
 
 def _has_output_format(options: Mapping[str, Any] | None) -> bool:
     """Only an explicit format conflicts with a derived schema."""
-    if options is None:
-        return False
-    for source in (options, options.get("extra_body")):
-        if isinstance(source, Mapping):
-            config = source.get("output_config")
-            if isinstance(config, Mapping) and "format" in config:
-                return True
-    return False
-
-
-_SDK_REQUEST_KEYS = (
-    "model",
-    "max_tokens",
-    "strict_tools",
-    "extra_headers",
-    "extra_query",
-    "timeout",
-)
+    config = options.get("output_config") if options else None
+    return isinstance(config, Mapping) and "format" in config
 
 
 def _request_options(options: Mapping[str, Any]) -> Dict[str, Any]:
@@ -516,42 +499,32 @@ def _request_options(options: Mapping[str, Any]) -> Dict[str, Any]:
     if kwargs.get("model") is None:
         msg = "model is required for Anthropic Messages"
         raise ValueError(msg)
-    body = kwargs.pop("extra_body", None)
-    if body is not None:
-        _require_string_keys("extra_body", body)
-        _validate_body(body)
-        if "effort" in body and "effort" not in kwargs:
-            AnthropicSetupConfiguration.EFFORT.validate(body["effort"])
-        if "stop_sequences" in body and "stop_sequences" not in kwargs:
-            _validate_stops(body["stop_sequences"])
-        for key in ("model", "max_tokens", "strict_tools", "messages", "tools"):
-            if key in body:
-                msg = f"extra_body cannot override {key}"
-                raise ValueError(msg)
-    extras = dict(body or {})
-
-    # Send a single output_config so the SDK cannot overwrite a derived format.
-    output = {**kwargs.pop("output_config", {}), **extras.pop("output_config", {})}
-    effort = kwargs.pop("effort", extras.pop("effort", None))
+    output = dict(kwargs.pop("output_config", {}))
+    effort = kwargs.pop("effort", None)
     if effort is not None:
         output["effort"] = effort
-    stops = kwargs.pop("stop_sequences", extras.pop("stop_sequences", None))
+    stops = kwargs.pop("stop_sequences", None)
 
-    # Keep SDK controls separate from arbitrary Messages API body fields.
-    request = {key: kwargs.pop(key) for key in _SDK_REQUEST_KEYS if key in kwargs}
-    # Omit cleared HTTP options so the SDK inherits client defaults. The SDK
-    # interprets an explicit timeout of None as disabling the timeout.
+    request = {
+        key: kwargs.pop(key)
+        for key in ("model", "max_tokens", "strict_tools")
+        if key in kwargs
+    }
+    # An omitted HTTP option inherits the client default. The SDK interprets
+    # an explicit timeout of None as disabling the timeout.
     for key in ("extra_headers", "extra_query", "timeout"):
-        if request.get(key) is None:
-            request.pop(key, None)
+        value = kwargs.pop(key, None)
+        if value is not None:
+            request[key] = value
     if request.get("timeout") == 0:
         request["timeout"] = None
     if output:
         request["output_config"] = output
     if stops is not None:
         request["stop_sequences"] = stops
-    if kwargs or extras:
-        request["extra_body"] = {**kwargs, **extras}
+    if kwargs:
+        # A caller's literal "extra_body" is itself a field in the Messages body.
+        request["extra_body"] = kwargs
     return request
 
 
@@ -830,25 +803,3 @@ class AnthropicChatModelSetup(BaseChatModelSetup):
             additional_kwargs=additional_kwargs,
             **kwargs,
         )
-
-    @override
-    def _request_parameters(
-        self, overrides: Mapping[str, Any], *, has_tools: bool
-    ) -> Dict[str, Any]:
-        params = super()._request_parameters(overrides, has_tools=has_tools)
-        body = params.get("extra_body")
-        if not isinstance(body, Mapping):
-            return params
-
-        # The SDK merges extra_body last. A setup default there must not mask a
-        # flat call override. Explicit call-level extra_body keeps its precedence.
-        if overrides and "extra_body" not in overrides:
-            body = {
-                key: value
-                for key, value in body.items()
-                if key not in overrides
-                or key in _SDK_REQUEST_KEYS
-                or key in ("output_config", "effort", "stop_sequences")
-            }
-        params["extra_body"] = body if has_tools else _without_tool_only_params(body)
-        return params

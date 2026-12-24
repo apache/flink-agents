@@ -560,11 +560,10 @@ with `additionalProperties: false` on each object. The connector preserves the t
 - Java now treats `extra_headers`, `extra_query` and `timeout` as HTTP options.
   These keys previously appeared in the JSON body. Python now validates them as setup
   and call options. Use `0` to disable the timeout.
-- For portable settings, pass body fields directly. Java sends an explicit `extra_body`
-  as a literal JSON field. Python still accepts the SDK wrapper for existing callers.
-  A flat call override such as `thinking` wins over a wrapped setup default.
-  An explicit call-level `extra_body` retains precedence for custom fields at that level.
-
+- Both languages now send a caller-supplied `extra_body` as a literal JSON field.
+  If you used the Python SDK wrapper to send custom fields, move them up one level.
+  For example, replace `additional_kwargs={"extra_body": {"thinking": {"type": "adaptive"}}}`
+  with `additional_kwargs={"thinking": {"type": "adaptive"}}`.
 - Remove `temperature` and `json_prefill` from the setup. In Python, also remove any fourth positional
   argument to `AnthropicChatModelSetup`. Use an [output schema]({{< ref "docs/development/calling-llms/structured-output" >}})
   for structured responses. The connector no longer adds an opening brace to requests or responses.
