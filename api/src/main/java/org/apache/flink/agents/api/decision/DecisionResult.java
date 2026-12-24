@@ -27,6 +27,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.annotation.ApiVersions;
 import org.apache.flink.agents.api.annotation.Experimental;
+import org.apache.flink.agents.api.utils.JsonValueCopy;
 
 import javax.annotation.Nullable;
 
@@ -235,7 +236,7 @@ public final class DecisionResult implements Serializable {
                 int index = DecisionJson.index(entry.getKey());
                 descriptions.put(
                         index,
-                        DecisionJson.copyForState(entry.getValue(), "legend[" + index + "]"));
+                        JsonValueCopy.copy(entry.getValue(), "legend[" + index + "]", false));
             }
             this.legend = descriptions;
             if (providerConfidence != null) {

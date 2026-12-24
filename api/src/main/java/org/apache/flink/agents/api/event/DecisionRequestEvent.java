@@ -25,8 +25,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.Event;
 import org.apache.flink.agents.api.annotation.ApiVersions;
 import org.apache.flink.agents.api.annotation.Experimental;
-import org.apache.flink.agents.api.decision.DecisionJson;
 import org.apache.flink.agents.api.decision.DecisionRequest;
+import org.apache.flink.agents.api.utils.JsonValueCopy;
 
 import javax.annotation.Nullable;
 
@@ -139,6 +139,6 @@ public class DecisionRequestEvent extends Event {
         if (!(requestParams instanceof Map)) {
             throw new IllegalArgumentException("request_params must be a JSON object");
         }
-        return (Map<String, Object>) DecisionJson.copyForState(requestParams, "request_params");
+        return (Map<String, Object>) JsonValueCopy.copy(requestParams, "request_params", false);
     }
 }
