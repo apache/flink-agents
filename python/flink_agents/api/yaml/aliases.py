@@ -291,7 +291,10 @@ _CLAZZ_ALIAS_DEFINITIONS: dict[ResourceType, dict[str, dict[str, str | _Alias]]]
                 ResourceName.VectorStore.Java.MILVUS_VECTOR_STORE,
                 Experimental(since=V1_0_0),
             ),
-            "pgvector": ResourceName.VectorStore.Java.PGVECTOR_VECTOR_STORE,
+            "pgvector": _Alias(
+                ResourceName.VectorStore.Java.PGVECTOR_VECTOR_STORE,
+                Experimental(since=V1_0_0),
+            ),
         },
     },
     ResourceType.MCP_SERVER: {

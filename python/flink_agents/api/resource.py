@@ -527,7 +527,9 @@ class ResourceName:
             )
 
             # PostgreSQL pgvector
-            PGVECTOR_VECTOR_STORE = "org.apache.flink.agents.integrations.vectorstores.pgvector.PgVectorVectorStore"
+            PGVECTOR_VECTOR_STORE: Annotated[str, Experimental(since=V1_0_0)] = (
+                "org.apache.flink.agents.integrations.vectorstores.pgvector.PgVectorVectorStore"
+            )
 
     @experimental(since=V1_0_0)
     class ModelRouter:
