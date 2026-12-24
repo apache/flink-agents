@@ -814,6 +814,7 @@ class ActionTaskContextManagerTest {
                 metricGroup,
                 "job",
                 () -> {},
+                /* subgraphBootstrapDispatcher */ null,
                 sensoryMem,
                 shortTermMem,
                 /* pythonRunnerContext */ null,

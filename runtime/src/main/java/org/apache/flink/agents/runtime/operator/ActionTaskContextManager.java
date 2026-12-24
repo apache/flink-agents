@@ -47,6 +47,7 @@ import org.apache.flink.api.common.state.MapState;
 import org.apache.flink.api.common.typeutils.TypeSerializer;
 import org.apache.flink.util.ExceptionUtils;
 import org.apache.flink.util.Preconditions;
+import org.apache.flink.util.function.ThrowingRunnable;
 
 import javax.annotation.Nullable;
 
@@ -132,12 +133,13 @@ class ActionTaskContextManager implements AutoCloseable {
                         new ParallelExecutionContextLifecycle() {
                             @Override
                             public void suspend(Object key, ActionTask task) {
-                                operator.suspendParallelAction(task, requireContexts(task));
+                                operator.suspendActionForParallelEngine(
+                                        task, requireContexts(task));
                             }
 
                             @Override
                             public void resume(Object key, ActionTask task) {
-                                operator.resumeParallelAction(key, task);
+                                operator.resumeActionForParallelEngine(key, task);
                             }
                         });
     }
@@ -180,9 +182,15 @@ class ActionTaskContextManager implements AutoCloseable {
         private final List<TimerOperation> timerOperations = new ArrayList<>();
         @Nullable private ExecutionReportingContext executionReportingContext;
         @Nullable private String contextKey;
+        @Nullable private ThrowingRunnable<Exception> subgraphBootstrapDispatcher;
 
         /** Whether the task currently owns the shared context on a parallel worker. */
         boolean workerContextActive;
+
+        ContinuationContext requireContinuationContext() {
+            return Preconditions.checkNotNull(
+                    continuationContext, "Missing continuation context for Java action task");
+        }
     }
 
     boolean hasContexts(ActionTask actionTask) {
@@ -306,6 +314,7 @@ class ActionTaskContextManager implements AutoCloseable {
      *       from an async suspend, fresh otherwise).
      *   <li>For Python contexts, attaches the per-task awaitable reference (or {@code null} if the
      *       awaitable was lost across a checkpoint restore — the action will then re-execute).
+     *   <li>For parallel workers, installs the subgraph bootstrap dispatcher for this task.
      * </ol>
      *
      * @param actionTask the task to be set up before execution.
@@ -315,6 +324,7 @@ class ActionTaskContextManager implements AutoCloseable {
      * @param metricGroup the agent metric group.
      * @param jobIdentifier the job identifier.
      * @param mailboxThreadChecker hook used to assert mailbox-thread access from runner contexts.
+     * @param subgraphBootstrapDispatcher starts a graph call immediately on a worker.
      * @param sensoryMemState keyed map state backing sensory memory.
      * @param shortTermMemState keyed map state backing short-term memory.
      * @param pythonRunnerContext the Python runner context, or {@code null} when no Python runtime
@@ -329,6 +339,7 @@ class ActionTaskContextManager implements AutoCloseable {
             FlinkAgentsMetricGroupImpl metricGroup,
             String jobIdentifier,
             Runnable mailboxThreadChecker,
+            @Nullable ThrowingRunnable<Exception> subgraphBootstrapDispatcher,
             MapState<String, MemoryObjectImpl.MemoryItem> sensoryMemState,
             MapState<String, MemoryObjectImpl.MemoryItem> shortTermMemState,
             PythonRunnerContextImpl pythonRunnerContext,
@@ -402,6 +413,7 @@ class ActionTaskContextManager implements AutoCloseable {
                             new CachedMemoryStore(shortTermMemState));
         }
         taskContexts.contextKey = contextKey;
+        taskContexts.subgraphBootstrapDispatcher = subgraphBootstrapDispatcher;
         if (taskContexts.executionReportingContext == null
                 && executionReportingContextFactory != null) {
             taskContexts.executionReportingContext =
@@ -415,6 +427,7 @@ class ActionTaskContextManager implements AutoCloseable {
                 context,
                 taskContexts,
                 durableExecManager.getDurableContext(actionTask));
+        context.setSubgraphBootstrapDispatcher(subgraphBootstrapDispatcher);
         return taskContexts;
     }
 
@@ -426,6 +439,9 @@ class ActionTaskContextManager implements AutoCloseable {
         ActionTaskContexts contexts = requireContexts(actionTask);
         Preconditions.checkState(!contexts.workerContextActive, "Action is already active.");
         restore(key, actionTask, contexts, durableExecManager.getDurableContext(actionTask));
+        actionTask
+                .getRunnerContext()
+                .setSubgraphBootstrapDispatcher(contexts.subgraphBootstrapDispatcher);
         return contexts;
     }
 
@@ -440,11 +456,9 @@ class ActionTaskContextManager implements AutoCloseable {
                 Preconditions.checkNotNull(
                         actionTask.getRunnerContext(), "Missing runner context for action task");
         bindRunnerContext(actionTask, context, contexts, durableContext);
-        // The dispatcher captures the restored runner bindings.
-        operator.installParallelSubgraphBootstrap(actionTask, contexts.continuationContext);
     }
 
-    /** Binds all task-scoped fields on both dispatch and restoration. */
+    /** Binds the fields shared by action execution and mailbox settlement. */
     private void bindRunnerContext(
             ActionTask task,
             RunnerContextImpl context,
@@ -468,10 +482,7 @@ class ActionTaskContextManager implements AutoCloseable {
         context.setSubgraphInvocation(contexts.subgraphInvocation);
         if (context instanceof JavaRunnerContextImpl) {
             ((JavaRunnerContextImpl) context)
-                    .setContinuationContext(
-                            Preconditions.checkNotNull(
-                                    contexts.continuationContext,
-                                    "Missing continuation context for Java action task"));
+                    .setContinuationContext(contexts.requireContinuationContext());
         } else if (context instanceof PythonRunnerContextImpl) {
             // A null reference after checkpoint recovery triggers replay of the Python action.
             ((PythonRunnerContextImpl) context).setPythonAwaitableRef(contexts.pythonAwaitableRef);
