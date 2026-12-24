@@ -59,14 +59,16 @@ def test_agent_accepts_existing_tool_spec() -> None:
 def test_invalid_tool_hook_names(names: list) -> None:
     for field in ("pre_hooks", "post_hooks"):
         with pytest.raises(ValidationError, match=field):
-            ToolSpec.model_validate({"name": "search", field: names})
+            ToolSpec.model_validate(
+                {"name": "search", "function": "pkg:search", field: names}
+            )
 
 
 @pytest.mark.parametrize("field", ["pre_hooks", "post_hooks"])
 def test_tool_bindings_are_agent_scoped(
     field: str, schema_validator: jsonschema.Draft202012Validator
 ) -> None:
-    tool = {"name": "search", field: ["audit"]}
+    tool = {"name": "search", "function": "pkg:search", field: ["audit"]}
     with pytest.raises(
         ValidationError, match="Top-level tool 'search' cannot bind hooks"
     ):
@@ -291,12 +293,6 @@ def test_prompt_spec_rejects_empty_text_or_messages() -> None:
         PromptSpec.model_validate({"name": "p1", "text": "", "messages": []})
 
 
-def test_tool_spec_name_only() -> None:
-    spec = ToolSpec.model_validate({"name": "t1"})
-    assert spec.name == "t1"
-    assert spec.function is None
-
-
 def test_tool_spec_with_function() -> None:
     spec = ToolSpec.model_validate({"name": "t1", "function": "m.f"})
     assert spec.function == "m.f"
@@ -304,12 +300,12 @@ def test_tool_spec_with_function() -> None:
 
 def test_tool_spec_forbids_extras() -> None:
     with pytest.raises(ValidationError):
-        ToolSpec.model_validate({"name": "t1", "unknown": 1})
+        ToolSpec.model_validate({"name": "t1", "function": "pkg:fn", "unknown": 1})
 
 
 def test_action_spec_requires_trigger_conditions() -> None:
     with pytest.raises(ValidationError):
-        ActionSpec.model_validate({"name": "a1"})
+        ActionSpec.model_validate({"name": "a1", "function": "pkg:fn"})
 
 
 def test_action_spec_rejects_empty_trigger_conditions() -> None:
@@ -317,65 +313,91 @@ def test_action_spec_rejects_empty_trigger_conditions() -> None:
     # action that never fires. The minimum-length constraint forces the
     # mistake to surface at YAML validation time.
     with pytest.raises(ValidationError):
-        ActionSpec.model_validate({"name": "a1", "trigger_conditions": []})
+        ActionSpec.model_validate(
+            {"name": "a1", "function": "pkg:fn", "trigger_conditions": []}
+        )
 
 
 def test_action_spec_rejects_blank_trigger_conditions() -> None:
     with pytest.raises(ValidationError):
-        ActionSpec.model_validate({"name": "a1", "trigger_conditions": [" "]})
+        ActionSpec.model_validate(
+            {"name": "a1", "function": "pkg:fn", "trigger_conditions": [" "]}
+        )
 
 
 def test_action_spec_defers_cel_validation() -> None:
     raw_entries = ["input", " attributes.ready == true ", "type =="]
-    spec = ActionSpec.model_validate({"name": "a1", "trigger_conditions": raw_entries})
+    spec = ActionSpec.model_validate(
+        {"name": "a1", "function": "pkg:fn", "trigger_conditions": raw_entries}
+    )
     assert spec.trigger_conditions == raw_entries
 
 
 def test_action_spec_rejects_non_string_trigger_condition() -> None:
     with pytest.raises(ValidationError):
-        ActionSpec.model_validate({"name": "a1", "trigger_conditions": ["input", 42]})
+        ActionSpec.model_validate(
+            {"name": "a1", "function": "pkg:fn", "trigger_conditions": ["input", 42]}
+        )
 
 
 def test_action_spec_defaults() -> None:
-    spec = ActionSpec.model_validate({"name": "a1", "trigger_conditions": ["input"]})
+    spec = ActionSpec.model_validate(
+        {"name": "a1", "function": "pkg:fn", "trigger_conditions": ["input"]}
+    )
     assert spec.trigger_conditions == ["input"]
-    assert spec.function is None
     assert spec.config is None
 
 
 def test_action_spec_with_config() -> None:
     spec = ActionSpec.model_validate(
-        {"name": "a1", "trigger_conditions": ["input"], "config": {"k": 1}}
+        {
+            "name": "a1",
+            "function": "pkg:fn",
+            "trigger_conditions": ["input"],
+            "config": {"k": 1},
+        }
     )
     assert spec.config == {"k": 1}
 
 
 def test_action_spec_accepts_type() -> None:
     spec = ActionSpec.model_validate(
-        {"name": "a1", "trigger_conditions": ["input"], "type": "java"}
+        {
+            "name": "a1",
+            "function": "pkg:fn",
+            "trigger_conditions": ["input"],
+            "type": "java",
+        }
     )
     assert spec.type == "java"
 
 
 def test_action_spec_type_defaults_to_none() -> None:
-    spec = ActionSpec.model_validate({"name": "a1", "trigger_conditions": ["input"]})
+    spec = ActionSpec.model_validate(
+        {"name": "a1", "function": "pkg:fn", "trigger_conditions": ["input"]}
+    )
     assert spec.type is None
 
 
 def test_action_spec_rejects_unknown_type() -> None:
     with pytest.raises(ValidationError):
         ActionSpec.model_validate(
-            {"name": "a1", "trigger_conditions": ["input"], "type": "rust"}
+            {
+                "name": "a1",
+                "function": "pkg:fn",
+                "trigger_conditions": ["input"],
+                "type": "rust",
+            }
         )
 
 
 def test_tool_spec_accepts_type() -> None:
-    spec = ToolSpec.model_validate({"name": "t1", "type": "java"})
+    spec = ToolSpec.model_validate({"name": "t1", "function": "pkg:fn", "type": "java"})
     assert spec.type == "java"
 
 
 def test_tool_spec_type_defaults_to_none() -> None:
-    spec = ToolSpec.model_validate({"name": "t1"})
+    spec = ToolSpec.model_validate({"name": "t1", "function": "pkg:fn"})
     assert spec.type is None
 
 
@@ -400,7 +422,7 @@ def test_agent_spec_action_can_be_string_reference() -> None:
             "name": "a",
             "actions": [
                 "shared_action1",
-                {"name": "x", "trigger_conditions": ["input"]},
+                {"name": "x", "function": "pkg:fn", "trigger_conditions": ["input"]},
             ],
         }
     )
@@ -429,7 +451,13 @@ def test_yaml_document_with_shared_resources_and_actions() -> None:
         {
             "agents": [{"name": "a"}],
             "chat_model_connections": [{"name": "c", "clazz": "x.Y"}],
-            "actions": [{"name": "shared", "trigger_conditions": ["input"]}],
+            "actions": [
+                {
+                    "name": "shared",
+                    "function": "pkg:fn",
+                    "trigger_conditions": ["input"],
+                }
+            ],
         }
     )
     assert doc.chat_model_connections[0].name == "c"
@@ -545,6 +573,7 @@ def test_action_spec_rejects_parameter_types() -> None:
         ActionSpec.model_validate(
             {
                 "name": "a1",
+                "function": "pkg:fn",
                 "trigger_conditions": ["input"],
                 "type": "java",
                 "parameter_types": ["x.Y"],
@@ -652,13 +681,18 @@ def test_tool_parameter_types_schema(
 
 def test_tool_spec_accepts_parameter_types() -> None:
     spec = ToolSpec.model_validate(
-        {"name": "t1", "type": "java", "parameter_types": ["a.B", "a.C"]}
+        {
+            "name": "t1",
+            "function": "pkg:fn",
+            "type": "java",
+            "parameter_types": ["a.B", "a.C"],
+        }
     )
     assert spec.parameter_types == ["a.B", "a.C"]
 
 
 def test_tool_spec_parameter_types_defaults_to_none() -> None:
-    spec = ToolSpec.model_validate({"name": "t1"})
+    spec = ToolSpec.model_validate({"name": "t1", "function": "pkg:fn"})
     assert spec.parameter_types is None
 
 

@@ -59,7 +59,10 @@ class YamlAgentsDocumentTest {
 
     @Test
     void emptyToolHooksAreAllowed() throws Exception {
-        ToolSpec tool = M.readValue("name: search\npre_hooks: []\npost_hooks: []", ToolSpec.class);
+        ToolSpec tool =
+                M.readValue(
+                        "name: search\nfunction: pkg:search\npre_hooks: []\npost_hooks: []",
+                        ToolSpec.class);
         assertThat(tool.getPreHooks()).isEmpty();
         assertThat(tool.getPostHooks()).isEmpty();
     }
@@ -67,7 +70,7 @@ class YamlAgentsDocumentTest {
     @ParameterizedTest
     @ValueSource(strings = {"pre_hooks", "post_hooks"})
     void rejectsNullToolHookName(String field) {
-        String yaml = "name: search\n" + field + ": [null]";
+        String yaml = "name: search\nfunction: pkg:search\n" + field + ": [null]";
         assertThatThrownBy(() -> M.readValue(yaml, ToolSpec.class))
                 .isInstanceOf(JsonMappingException.class);
     }
@@ -75,7 +78,8 @@ class YamlAgentsDocumentTest {
     @ParameterizedTest
     @ValueSource(strings = {"pre_hooks", "post_hooks"})
     void sharedToolCannotBindHooks(String field) {
-        String yaml = "tools:\n  - name: search\n    " + field + ": [audit]\n";
+        String yaml =
+                "tools:\n  - name: search\n    function: pkg:search\n    " + field + ": [audit]\n";
         assertThatThrownBy(() -> M.readValue(yaml, YamlAgentsDocument.class))
                 .hasRootCauseInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Top-level tool 'search' cannot bind hooks");

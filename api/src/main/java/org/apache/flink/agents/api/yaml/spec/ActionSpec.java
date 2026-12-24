@@ -47,7 +47,7 @@ public final class ActionSpec {
     @JsonCreator
     private ActionSpec(
             @JsonProperty(value = "name", required = true) String name,
-            @JsonProperty("function") String function,
+            @JsonProperty(value = "function", required = true) String function,
             @JsonProperty(value = "trigger_conditions", required = true)
                     JsonNode triggerConditionsNode,
             @JsonProperty("config") Map<String, Object> config,

@@ -57,6 +57,7 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -115,6 +116,17 @@ class SchemaParityTest {
                     "DocumentBlock", DocumentBlock.class,
                     "Base64Source", Base64Source.class,
                     "UrlSource", UrlSource.class);
+
+    // Custom readers enforce nullability for these fields. Keep a corresponding explicit-null
+    // case in python-parity/invalid_declarations.yaml for both loaders and the schema.
+    private static final Set<String> CUSTOM_VALIDATED_FIELDS =
+            Set.of(
+                    "ActionSpec.trigger_conditions",
+                    "HookBindingSpec.target",
+                    "InjectedArg.source",
+                    "PromptMessage.content",
+                    "ToolSpec.injected_args",
+                    "UrlSkillSpec.allow_insecure_http");
 
     // HookTargetSpec parses the selector union with a delegating creator. Its variants
     // have no separate Java DTOs. YamlAgentsDocumentTest exercises each wire form.
@@ -237,13 +249,28 @@ class SchemaParityTest {
             JavaType type = MAPPER.constructType(parameter.getParameterizedType());
             String path = defName + "." + name;
             JsonNode property = propsNode.get(name);
-            if (type.getRawClass() == List.class) {
-                JsonSetter setter = parameter.getAnnotation(JsonSetter.class);
-                assertThat(property.path("anyOf").findValuesAsText("type").contains("null"))
-                        .as("%s allows explicit null", path)
-                        .isEqualTo(setter != null && setter.nulls() == Nulls.SET);
+            Class<?> raw = type.getRawClass();
+            if (!supportsNullabilityCheck(raw)) {
+                if (!CUSTOM_VALIDATED_FIELDS.contains(path)) {
+                    throw new AssertionError("Missing nullability validation for " + path);
+                }
+                assertWireType(path, nullableValue(path, property).orElse(property), type);
+                continue;
             }
-            assertWireType(path, property, type);
+            JsonSetter setter = parameter.getAnnotation(JsonSetter.class);
+            boolean nullable =
+                    !YamlMapper.rejectsExplicitNull(
+                            raw, parameter.getAnnotation(JsonProperty.class), setter);
+            JsonNode value = assertNullability(path, property, nullable);
+            if (raw == List.class) {
+                assertThat(value.path("type").asText()).as(path).isEqualTo("array");
+                boolean nullableItems = nullable && setter.contentNulls() != Nulls.FAIL;
+                String itemPath = path + "[]";
+                JsonNode items = assertNullability(itemPath, value.path("items"), nullableItems);
+                assertWireType(itemPath, items, type.getContentType());
+            } else {
+                assertWireType(path, value, type);
+            }
         }
 
         Set<String> schemaRequired = new HashSet<>();
@@ -270,21 +297,36 @@ class SchemaParityTest {
                 .isEqualTo(schemaAllowsExtra);
     }
 
-    private static void assertWireType(String path, JsonNode schema, JavaType type) {
-        // Unwrap nullable fields. The two non-null unions below have custom Java readers.
-        if (schema.has("anyOf") && schema.get("anyOf").size() == 2) {
-            JsonNode choices = schema.get("anyOf");
-            if ("null".equals(choices.get(0).path("type").asText())) {
-                schema = choices.get(1);
-            } else if ("null".equals(choices.get(1).path("type").asText())) {
-                schema = choices.get(0);
+    private static boolean supportsNullabilityCheck(Class<?> type) {
+        return type == String.class
+                || type == List.class
+                || type == Map.class
+                || type == Language.class;
+    }
+
+    private static JsonNode assertNullability(String path, JsonNode schema, boolean nullable) {
+        Optional<JsonNode> value = nullableValue(path, schema);
+        assertThat(value.isPresent())
+                .as("%s: schema allows explicit null", path)
+                .isEqualTo(nullable);
+        return value.orElse(schema);
+    }
+
+    private static Optional<JsonNode> nullableValue(String path, JsonNode schema) {
+        // Only inspect direct alternatives. A nullable list item does not make its list nullable.
+        JsonNode choices = schema.path("anyOf");
+        for (int i = 0; i < choices.size(); i++) {
+            if ("null".equals(choices.get(i).path("type").asText())) {
+                assertThat(choices.size()).as(path).isEqualTo(2);
+                return Optional.of(choices.get(1 - i));
             }
         }
+        return Optional.empty();
+    }
+
+    private static void assertWireType(String path, JsonNode schema, JavaType type) {
         Class<?> raw = type.getRawClass();
-        if (raw == List.class) {
-            assertThat(schema.path("type").asText()).as(path).isEqualTo("array");
-            assertWireType(path + "[]", schema.path("items"), type.getContentType());
-        } else if (raw == Map.class) {
+        if (raw == Map.class) {
             assertThat(schema.path("type").asText()).as(path).isEqualTo("object");
             assertThat(type.getKeyType().getRawClass()).as(path).isEqualTo(String.class);
             assertThat(type.getContentType().getRawClass()).as(path).isEqualTo(Object.class);

@@ -72,7 +72,7 @@ public final class ToolSpec {
     @JsonCreator
     public ToolSpec(
             @JsonProperty(value = "name", required = true) String name,
-            @JsonProperty("function") String function,
+            @JsonProperty(value = "function", required = true) String function,
             @JsonProperty("type") Language type,
             @JsonProperty("parameter_types")
                     @JsonSetter(nulls = Nulls.SET, contentNulls = Nulls.FAIL)

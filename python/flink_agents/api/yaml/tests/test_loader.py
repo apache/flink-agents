@@ -643,8 +643,10 @@ def test_load_yaml_duplicate_shared_action_within_file_errors(tmp_path) -> None:
         "  - name: a\n"
         "actions:\n"
         "  - name: shared\n"
+        "    function: pkg:fn\n"
         "    trigger_conditions: [input]\n"
         "  - name: shared\n"
+        "    function: pkg:fn\n"
         "    trigger_conditions: [input]\n"
     )
     env = _registration_env()

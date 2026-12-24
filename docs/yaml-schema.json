@@ -21,16 +21,8 @@
           "x-stability": "stable"
         },
         "function": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
           "title": "Function",
+          "type": "string",
           "x-since": "1.0.0",
           "x-stability": "stable"
         },
@@ -72,6 +64,7 @@
       },
       "required": [
         "name",
+        "function",
         "trigger_conditions"
       ],
       "title": "ActionSpec",
@@ -1167,16 +1160,8 @@
       },
       "properties": {
         "function": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
           "title": "Function",
+          "type": "string",
           "x-since": "1.0.0",
           "x-stability": "stable"
         },
@@ -1252,7 +1237,8 @@
         }
       },
       "required": [
-        "name"
+        "name",
+        "function"
       ],
       "then": {
         "properties": {

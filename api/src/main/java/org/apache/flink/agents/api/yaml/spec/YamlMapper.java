@@ -53,6 +53,14 @@ public final class YamlMapper {
         return mapper;
     }
 
+    static boolean rejectsExplicitNull(Class<?> type, JsonProperty property, JsonSetter setter) {
+        if (type == List.class) {
+            // Jackson handles nullable lists and their content null policy.
+            return setter == null || setter.nulls() != Nulls.SET;
+        }
+        return type == String.class && (property.required() || !property.defaultValue().isEmpty());
+    }
+
     private static final class SpecProperties extends JacksonAnnotationIntrospector {
         @Override
         public Object findDeserializer(Annotated member) {
@@ -64,19 +72,10 @@ public final class YamlMapper {
             if (property == null) {
                 return null;
             }
-            if (member.getRawType() == List.class) {
-                JsonSetter setter = member.getAnnotation(JsonSetter.class);
-                if (setter != null && setter.nulls() == Nulls.SET) {
-                    // Let Jackson handle nullable lists and their element null policy.
-                    return null;
-                }
-                return new SpecValue(member.getType());
-            }
-            if (member.getRawType() == String.class
-                    && (property.required() || !property.defaultValue().isEmpty())) {
-                return new SpecValue(member.getType());
-            }
-            return null;
+            return rejectsExplicitNull(
+                            member.getRawType(), property, member.getAnnotation(JsonSetter.class))
+                    ? new SpecValue(member.getType())
+                    : null;
         }
     }
 

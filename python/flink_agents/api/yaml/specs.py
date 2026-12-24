@@ -206,7 +206,7 @@ class ToolSpec(BaseModel):
     )
 
     name: str
-    function: str | None = None
+    function: str
     type: Language | None = None
     parameter_types: List[str] | None = None
     injected_args: Dict[str, InjectedArg] = Field(
@@ -330,7 +330,7 @@ class ActionSpec(BaseModel):
     )
 
     name: str
-    function: str | None = None
+    function: str
     trigger_conditions: List[Annotated[str, Field(pattern=r"\S")]] = Field(min_length=1)
     config: Dict[str, Any] | None = None
     type: Language | None = None
