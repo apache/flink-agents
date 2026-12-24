@@ -40,10 +40,11 @@ public final class SpeechSynthesisRequest {
 
     private SpeechSynthesisRequest(String text, Map<String, Object> modelParameters) {
         this.text = Objects.requireNonNull(text, "text");
+        // Kryo restores collections by adding entries, so the fields must stay mutable.
         this.modelParameters =
-                modelParameters == null || modelParameters.isEmpty()
-                        ? Map.of()
-                        : Collections.unmodifiableMap(new LinkedHashMap<>(modelParameters));
+                modelParameters == null
+                        ? new LinkedHashMap<>()
+                        : new LinkedHashMap<>(modelParameters);
     }
 
     public static SpeechSynthesisRequest of(String text) {
@@ -59,7 +60,7 @@ public final class SpeechSynthesisRequest {
     }
 
     public Map<String, Object> getModelParameters() {
-        return modelParameters;
+        return Collections.unmodifiableMap(modelParameters);
     }
 
     @Override

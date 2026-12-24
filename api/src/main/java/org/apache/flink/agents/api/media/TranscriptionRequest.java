@@ -40,10 +40,11 @@ public final class TranscriptionRequest {
 
     private TranscriptionRequest(MediaBlock audio, Map<String, Object> modelParameters) {
         this.audio = Objects.requireNonNull(audio, "audio");
+        // Kryo restores collections by adding entries, so the fields must stay mutable.
         this.modelParameters =
-                modelParameters == null || modelParameters.isEmpty()
-                        ? Map.of()
-                        : Collections.unmodifiableMap(new LinkedHashMap<>(modelParameters));
+                modelParameters == null
+                        ? new LinkedHashMap<>()
+                        : new LinkedHashMap<>(modelParameters);
     }
 
     public static TranscriptionRequest of(MediaBlock audio) {
@@ -59,7 +60,7 @@ public final class TranscriptionRequest {
     }
 
     public Map<String, Object> getModelParameters() {
-        return modelParameters;
+        return Collections.unmodifiableMap(modelParameters);
     }
 
     @Override
