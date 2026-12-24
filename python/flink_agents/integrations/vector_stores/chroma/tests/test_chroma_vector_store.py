@@ -20,41 +20,195 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier, Lock
 from typing import Any, Dict, List
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, Mock, patch
 
 import pytest
-from chromadb.errors import NotFoundError
 
-from flink_agents.api.embedding_models.embedding_model import (
+chromadb = pytest.importorskip("chromadb")
+from chromadb.config import Settings  # noqa: E402
+from chromadb.errors import NotFoundError  # noqa: E402
+
+from flink_agents.api.embedding_models.embedding_model import (  # noqa: E402
+    BaseEmbeddingModelSetup,
     EmbeddingContent,
     EmbeddingResult,
     _text_embedding_input,
 )
-from flink_agents.api.resource_context import ResourceContext
-
-try:
-    import chromadb
-
-    chromadb_available = True
-except ImportError:
-    chromadb_available = False
-
-from flink_agents.api.embedding_models.embedding_model import BaseEmbeddingModelSetup
-from flink_agents.api.resource import Resource, ResourceType
-from flink_agents.api.vector_stores.vector_store import (
+from flink_agents.api.resource import Resource, ResourceName, ResourceType  # noqa: E402
+from flink_agents.api.resource_context import ResourceContext  # noqa: E402
+from flink_agents.api.stability import Experimental  # noqa: E402
+from flink_agents.api.vector_stores.vector_store import (  # noqa: E402
     Document,
     VectorStoreQuery,
 )
-from flink_agents.integrations.vector_stores.chroma.chroma_vector_store import (
+from flink_agents.integrations.vector_stores.chroma.chroma_vector_store import (  # noqa: E402
+    DEFAULT_COLLECTION,
     ChromaVectorStore,
+    ChromaVectorStoreConfiguration,
     _translate_filters_to_chroma_where,
 )
-
-pytestmark = pytest.mark.integration
 
 api_key = os.environ.get("TEST_API_KEY")
 tenant = os.environ.get("TEST_TENANT")
 database = os.environ.get("TEST_DATABASE")
+
+
+# ---------------------------------------------------------------------------
+# Configuration, defaults, validation, and client forwarding unit tests
+# ---------------------------------------------------------------------------
+def test_chroma_defaults() -> None:
+    store = ChromaVectorStore()
+    other = ChromaVectorStore()
+    assert store.embedding_model is None
+    assert store.persist_directory is None
+    assert store.host is None
+    assert store.port == 8000
+    assert store.api_key is None
+    assert store.client_settings is None
+    assert store.tenant == "default_tenant"
+    assert store.database == "default_database"
+    assert store.default_collection == DEFAULT_COLLECTION
+    assert store.collection_metadata == {}
+    assert store.collection_metadata is not other.collection_metadata
+    assert store.auto_create_collection is True
+
+
+def test_chroma_configuration_metadata() -> None:
+    assert (
+        ChromaVectorStoreConfiguration.RESOURCE_NAME
+        == ResourceName.VectorStore.CHROMA_VECTOR_STORE
+    )
+    assert vars(ChromaVectorStoreConfiguration)[
+        "__flink_agents_stability__"
+    ] == Experimental(since="1.0.0")
+
+
+def test_chroma_resolves_only_named_embedding_models() -> None:
+    context = Mock(spec=ResourceContext)
+    model = Mock(spec=BaseEmbeddingModelSetup)
+    context.get_resource.return_value = model
+
+    unconfigured = ChromaVectorStore(resource_context=context)
+    unconfigured.open()
+    assert unconfigured.embedding_model is None
+    context.get_resource.assert_not_called()
+
+    for source in ("encoder", model):
+        store = ChromaVectorStore(embedding_model=source, resource_context=context)
+        store.open()
+        assert store.embedding_model is model
+    context.get_resource.assert_called_once_with(
+        "encoder", ResourceType.EMBEDDING_MODEL
+    )
+
+
+def test_chroma_client_modes_forward_options() -> None:
+    settings = Settings(anonymized_telemetry=False)
+
+    with patch.object(chromadb, "EphemeralClient") as ephemeral:
+        store = ChromaVectorStore(client_settings=settings, tenant="t1", database="d1")
+        _ = store.client
+        ephemeral.assert_called_once_with(settings=settings, tenant="t1", database="d1")
+
+    with patch.object(chromadb, "PersistentClient") as persistent:
+        store = ChromaVectorStore(
+            persist_directory="/tmp/chroma-dir",
+            client_settings={"anonymized_telemetry": False},
+            tenant="t2",
+            database="d2",
+        )
+        _ = store.client
+        persistent.assert_called_once()
+        kwargs = persistent.call_args.kwargs
+        assert kwargs["path"] == "/tmp/chroma-dir"
+        assert kwargs["tenant"] == "t2"
+        assert kwargs["database"] == "d2"
+        assert isinstance(kwargs["settings"], Settings)
+        assert kwargs["settings"].anonymized_telemetry is False
+
+    with patch.object(chromadb, "HttpClient") as http_client:
+        store = ChromaVectorStore(
+            host="chroma.internal",
+            port="9000",
+            client_settings=settings,
+            tenant="t3",
+            database="d3",
+        )
+        _ = store.client
+        http_client.assert_called_once_with(
+            host="chroma.internal",
+            port=9000,
+            settings=settings,
+            tenant="t3",
+            database="d3",
+        )
+
+    with patch(
+        "flink_agents.integrations.vector_stores.chroma.chroma_vector_store.CloudClient"
+    ) as cloud_client:
+        store = ChromaVectorStore(
+            api_key="cloud-secret-key",
+            client_settings=settings,
+            tenant="t4",
+            database="d4",
+        )
+        _ = store.client
+        cloud_client.assert_called_once_with(
+            tenant="t4",
+            database="d4",
+            api_key="cloud-secret-key",
+            settings=settings,
+        )
+
+
+@pytest.mark.parametrize(
+    ("options", "match"),
+    [
+        ({"embedding_model": " "}, "embedding_model"),
+        ({"persist_directory": " "}, "persist_directory"),
+        ({"host": " "}, "host"),
+        ({"api_key": " "}, "api_key"),
+        ({"tenant": " "}, "tenant"),
+        ({"tenant": None}, "tenant"),
+        ({"database": " "}, "database"),
+        ({"database": None}, "database"),
+        ({"collection": " "}, "collection"),
+        ({"collection": None}, "collection"),
+        ({"collection_metadata": []}, "collection_metadata"),
+        ({"collection_metadata": None}, "collection_metadata"),
+        ({"auto_create_collection": "not-a-bool"}, "auto_create_collection"),
+        ({"auto_create_collection": None}, "auto_create_collection"),
+        ({"client_settings": "not-settings"}, "client_settings"),
+        ({"host": "localhost", "port": 0}, "port"),
+        ({"host": "localhost", "port": 65536}, "port"),
+        ({"host": "localhost", "port": True}, "port"),
+        ({"host": "localhost", "port": None}, "port"),
+        ({"port": 8000}, "port requires host"),
+        ({"persist_directory": "/tmp/db", "port": 8000}, "port requires host"),
+        ({"api_key": "k", "port": 8000}, "port requires host"),
+        ({"api_key": "k", "host": "localhost"}, "Conflicting Chroma client modes"),
+        (
+            {"api_key": "k", "persist_directory": "/tmp/db"},
+            "Conflicting Chroma client modes",
+        ),
+        (
+            {"host": "localhost", "persist_directory": "/tmp/db"},
+            "Conflicting Chroma client modes",
+        ),
+        ({"name": "unexpected"}, "name"),
+        ({"collection_name": "docs"}, "collection_name"),
+    ],
+)
+def test_chroma_rejects_invalid_options(options: Dict[str, Any], match: str) -> None:
+    with pytest.raises(ValueError, match=match):
+        ChromaVectorStore(**options)
+
+
+def test_chroma_validation_errors_do_not_expose_api_key() -> None:
+    secret = "super-secret-chroma-api-key"
+    with pytest.raises(ValueError, match="Conflicting Chroma client modes") as exc_info:
+        ChromaVectorStore(api_key=secret, host="localhost")
+    assert secret not in str(exc_info.value)
 
 
 class MockEmbeddingModel(BaseEmbeddingModelSetup):
@@ -124,7 +278,6 @@ def test_client_is_initialized_once_under_concurrent_access(
 
     monkeypatch.setattr(chromadb, "PersistentClient", create_client)
     vector_store = ChromaVectorStore(
-        name="chroma_vector_store",
         embedding_model="mock_embeddings",
         persist_directory="/tmp/chroma-concurrent-client-test",
     )
@@ -140,7 +293,7 @@ def test_client_is_initialized_once_under_concurrent_access(
     assert call_count == 1
 
 
-@pytest.mark.skipif(not chromadb_available, reason="ChromaDB is not available")
+@pytest.mark.integration
 def test_local_chroma_vector_store() -> None:
     """Test ChromaDB vector store with embedding model integration."""
     embedding_model = MockEmbeddingModel(name="mock_embeddings")
@@ -156,7 +309,6 @@ def test_local_chroma_vector_store() -> None:
     mock_ctx.get_resource = get_resource
 
     vector_store = ChromaVectorStore(
-        name="chroma_vector_store",
         embedding_model="mock_embeddings",
         collection="test_collection",
         resource_context=mock_ctx,
@@ -174,7 +326,7 @@ def test_local_chroma_vector_store() -> None:
     assert result.documents[0].id == "doc2"
 
 
-@pytest.mark.skipif(not chromadb_available, reason="ChromaDB is not available")
+@pytest.mark.integration
 def test_collection_management() -> None:
     """Test ChromaDB vector store with embedding model integration."""
     embedding_model = MockEmbeddingModel(name="mock_embeddings")
@@ -190,7 +342,6 @@ def test_collection_management() -> None:
     mock_ctx.get_resource = get_resource
 
     vector_store = ChromaVectorStore(
-        name="chroma_vector_store",
         embedding_model="mock_embeddings",
         collection="test_collection",
         resource_context=mock_ctx,
@@ -210,10 +361,10 @@ def test_collection_management() -> None:
         vector_store.get(collection_name="collection_management")
 
 
-@pytest.mark.skipif(not chromadb_available, reason="ChromaDB is not available")
+@pytest.mark.integration
 @pytest.mark.parametrize("filters", [None, {"category": "b"}])
 def test_empty_ids_match_nothing(tmp_path, filters: Dict[str, Any] | None) -> None:
-    vs = ChromaVectorStore(embedding_model="unused", persist_directory=str(tmp_path))
+    vs = ChromaVectorStore(persist_directory=str(tmp_path))
     vs.add(
         Document(
             id="doc1", content="alpha", metadata={"category": "b"}, embedding=[1.0]
@@ -225,7 +376,7 @@ def test_empty_ids_match_nothing(tmp_path, filters: Dict[str, Any] | None) -> No
     assert [doc.id for doc in vs.get()] == ["doc1"]
 
 
-@pytest.mark.skipif(not chromadb_available, reason="ChromaDB is not available")
+@pytest.mark.integration
 def test_document_management() -> None:
     """Test ChromaDB vector store with embedding model integration."""
     embedding_model = MockEmbeddingModel(name="mock_embeddings")
@@ -241,7 +392,6 @@ def test_document_management() -> None:
     mock_ctx.get_resource = get_resource
 
     vector_store = ChromaVectorStore(
-        name="chroma_vector_store",
         embedding_model="mock_embeddings",
         collection="test_collection",
         resource_context=mock_ctx,
@@ -352,7 +502,6 @@ def _filter_test_store(collection: str) -> ChromaVectorStore:
     mock_ctx.get_resource = get_resource
 
     vector_store = ChromaVectorStore(
-        name="chroma_vector_store",
         embedding_model="mock_embeddings",
         collection=collection,
         resource_context=mock_ctx,
@@ -385,7 +534,7 @@ def _filter_test_store(collection: str) -> ChromaVectorStore:
     return vector_store
 
 
-@pytest.mark.skipif(not chromadb_available, reason="ChromaDB is not available")
+@pytest.mark.integration
 def test_query_with_shorthand_equality_filter(filter_store: ChromaVectorStore) -> None:
     vs = filter_store
     result = vs.query(
@@ -399,7 +548,7 @@ def test_query_with_shorthand_equality_filter(filter_store: ChromaVectorStore) -
     assert sorted(d.id for d in result.documents) == ["doc1", "doc2"]
 
 
-@pytest.mark.skipif(not chromadb_available, reason="ChromaDB is not available")
+@pytest.mark.integration
 def test_query_with_multi_key_implicit_and_filter(
     filter_store: ChromaVectorStore,
 ) -> None:
@@ -416,7 +565,7 @@ def test_query_with_multi_key_implicit_and_filter(
     assert [d.id for d in result.documents] == ["doc2"]
 
 
-@pytest.mark.skipif(not chromadb_available, reason="ChromaDB is not available")
+@pytest.mark.integration
 def test_query_with_native_where_kwarg(filter_store: ChromaVectorStore) -> None:
     # Callers needing ChromaDB-native operators bypass the unified DSL by
     # passing `where=` through extra_args; the translator leaves it alone.
@@ -432,7 +581,7 @@ def test_query_with_native_where_kwarg(filter_store: ChromaVectorStore) -> None:
     assert sorted(d.id for d in result.documents) == ["doc2", "doc3"]
 
 
-@pytest.mark.skipif(not chromadb_available, reason="ChromaDB is not available")
+@pytest.mark.integration
 def test_query_scores_populated(filter_store: ChromaVectorStore) -> None:
     vs = filter_store
     result = vs.query(
@@ -447,18 +596,16 @@ def test_query_scores_populated(filter_store: ChromaVectorStore) -> None:
     assert scores == pytest.approx({"doc1": 1.0, "doc2": 1 / 3, "doc3": 1 / 3})
 
 
-@pytest.mark.skipif(not chromadb_available, reason="ChromaDB is not available")
+@pytest.mark.integration
 def test_get_with_filter(filter_store: ChromaVectorStore) -> None:
     vs = filter_store
     got = vs.get(collection_name="filter_tests", filters={"category": "b"})
     assert [d.id for d in got] == ["doc3"]
 
 
-@pytest.mark.skipif(not chromadb_available, reason="ChromaDB is not available")
+@pytest.mark.integration
 def test_get_limits_and_explicit_ids(tmp_path) -> None:
     vs = ChromaVectorStore(
-        name="chroma_vector_store",
-        embedding_model="unused",
         collection="explicit_ids",
         persist_directory=str(tmp_path),
     )
@@ -481,7 +628,7 @@ def test_get_limits_and_explicit_ids(tmp_path) -> None:
     assert {d.id for d in vs.get(limit=None)} == set(ids)
 
 
-@pytest.mark.skipif(not chromadb_available, reason="ChromaDB is not available")
+@pytest.mark.integration
 def test_get_by_ids_ignores_filters_and_limit_and_skips_missing_ids(
     filter_store: ChromaVectorStore,
 ) -> None:
@@ -494,14 +641,14 @@ def test_get_by_ids_ignores_filters_and_limit_and_skips_missing_ids(
     assert {d.id for d in got} == {"doc1", "doc3"}
 
 
-@pytest.mark.skipif(not chromadb_available, reason="ChromaDB is not available")
+@pytest.mark.integration
 def test_delete_by_id_ignores_filters() -> None:
     vs = _filter_test_store("delete_by_id")
     vs.delete(ids="doc3", filters={"category": "a"})
     assert {doc.id for doc in vs.get()} == {"doc1", "doc2"}
 
 
-@pytest.mark.skipif(not chromadb_available, reason="ChromaDB is not available")
+@pytest.mark.integration
 def test_delete_with_filter() -> None:
     vs = _filter_test_store("delete_filter")
     vs.delete(collection_name="delete_filter", filters={"category": "a"})
@@ -509,7 +656,7 @@ def test_delete_with_filter() -> None:
     assert [d.id for d in remaining] == ["doc3"]
 
 
-@pytest.mark.skipif(not chromadb_available, reason="ChromaDB is not available")
+@pytest.mark.integration
 def test_query_raises_on_operator_filter(filter_store: ChromaVectorStore) -> None:
     vs = filter_store
     with pytest.raises(NotImplementedError, match=r"equality shorthand"):
@@ -526,7 +673,7 @@ def test_query_raises_on_operator_filter(filter_store: ChromaVectorStore) -> Non
 # ---------------------------------------------------------------------------
 # Update + collection discovery (other newly-added surface).
 # ---------------------------------------------------------------------------
-@pytest.mark.skipif(not chromadb_available, reason="ChromaDB is not available")
+@pytest.mark.integration
 def test_update_document() -> None:
     vs = _filter_test_store("update_document")
     updated = Document(
@@ -543,6 +690,7 @@ def test_update_document() -> None:
     assert got[0].metadata["score"] == 99
 
 
+@pytest.mark.integration
 @pytest.mark.skipif(api_key is None, reason="TEST_API_KEY is not set")
 def test_cloud_chroma_vector_store() -> None:
     """Test cloud ChromaDB vector store with embedding model integration."""
@@ -558,15 +706,18 @@ def test_cloud_chroma_vector_store() -> None:
     mock_ctx = MagicMock(spec=ResourceContext)
     mock_ctx.get_resource = get_resource
 
-    vector_store = ChromaVectorStore(
-        name="chroma_vector_store",
-        embedding_model="mock_embeddings",
-        collection="test_collection",
-        api_key=api_key,
-        tenant=tenant,
-        database=database,
-        resource_context=mock_ctx,
-    )
+    cloud_kwargs: Dict[str, Any] = {
+        "embedding_model": "mock_embeddings",
+        "collection": "test_collection",
+        "api_key": api_key,
+        "resource_context": mock_ctx,
+    }
+    if tenant is not None:
+        cloud_kwargs["tenant"] = tenant
+    if database is not None:
+        cloud_kwargs["database"] = database
+
+    vector_store = ChromaVectorStore(**cloud_kwargs)
 
     vector_store.open()
 
