@@ -47,6 +47,7 @@ import org.apache.flink.agents.plan.actions.ChatModelActionRoutingTest.FakeRunne
 import org.apache.flink.agents.plan.routing.EscalationEvaluator;
 import org.apache.flink.agents.plan.routing.ModelRouter;
 import org.apache.flink.agents.plan.utils.CancellationUtils;
+import org.apache.flink.api.common.typeinfo.BasicTypeInfo;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.api.common.typeinfo.Types;
 import org.apache.flink.api.java.typeutils.RowTypeInfo;
@@ -58,6 +59,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -761,14 +763,40 @@ class ChatModelActionEscalationTest {
                 .hasSize(1);
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"null", "{\"answer\":42}"})
+    void invalidRowOutputEscalatesToTheNextTier(String invalidAnswer) throws Exception {
+        assertRowEscalation(Types.STRING, invalidAnswer, "{\"answer\":\"42\"}", "42");
+    }
+
     @Test
-    void aJsonNullAnswerUnderARowSchemaIsRejectedAndEscalates() throws Exception {
+    void invalidCalendarDateEscalatesToTheNextTier() throws Exception {
+        assertRowEscalation(
+                BasicTypeInfo.DATE_TYPE_INFO,
+                "{\"answer\":\"2025-02-29\"}",
+                "{\"answer\":\"2024-02-29\"}",
+                java.util.Date.from(Instant.parse("2024-02-29T00:00:00Z")));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"9223372036854775807", "1e100", "-1.5", "\"123\"", "\"invalid\""})
+    void invalidInstantEscalatesToTheNextTier(String value) throws Exception {
+        assertRowEscalation(
+                BasicTypeInfo.INSTANT_TYPE_INFO,
+                "{\"answer\":" + value + "}",
+                "{\"answer\":\"1970-01-01T00:00:00Z\"}",
+                Instant.EPOCH);
+    }
+
+    private static void assertRowEscalation(
+            TypeInformation<?> fieldType, String invalidAnswer, String validAnswer, Object expected)
+            throws Exception {
         OutputSchema schema =
                 new OutputSchema(
                         new RowTypeInfo(
-                                new TypeInformation<?>[] {Types.STRING}, new String[] {"answer"}));
-        FakeChatModel small = new FakeChatModel(ChatFixtures.response("null"));
-        FakeChatModel big = new FakeChatModel(ChatFixtures.response("{\"answer\":\"42\"}"));
+                                new TypeInformation<?>[] {fieldType}, new String[] {"answer"}));
+        FakeChatModel small = new FakeChatModel(ChatFixtures.response(invalidAnswer));
+        FakeChatModel big = new FakeChatModel(ChatFixtures.response(validAnswer));
         FakeRunnerContext ctx =
                 new FakeRunnerContext(decisionTiers())
                         .registerDecision("dm", new FakeDecisionModel(verdict(0.99)))
@@ -782,7 +810,7 @@ class ChatModelActionEscalationTest {
 
         ChatResponseEvent response = ctx.chatResponse();
         assertThat(response.isFailed()).isFalse();
-        assertThat(((Row) response.getStructuredOutput()).getField("answer")).isEqualTo("42");
+        assertThat(((Row) response.getStructuredOutput()).getField("answer")).isEqualTo(expected);
         assertThat(hops(response)).hasSize(1);
         assertThat((String) hops(response).get(0).get("reason")).contains("output schema");
         assertThat(big.callCount).isEqualTo(1);
