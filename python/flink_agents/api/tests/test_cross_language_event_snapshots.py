@@ -453,11 +453,13 @@ def test_python_can_deserialize_chat_response_event_with_context_from_java_snaps
 # ── ToolRequestEvent ────────────────────────────────────────────────────
 
 
-def _build_tool_request_event() -> ToolRequestEvent:
+def _build_tool_request_event(chat_request_id: UUID | None = None) -> ToolRequestEvent:
     tool_call = ToolCallBlock(
         call_id=_FIXED_TOOL_CALL_ID, name="echo", input={"value": "ping"}
     )
-    event = ToolRequestEvent(model="test-model", tool_calls=[tool_call])
+    event = ToolRequestEvent(
+        model="test-model", tool_calls=[tool_call], chat_request_id=chat_request_id
+    )
     return _force_id(event, _FIXED_EVENT_ID)
 
 
@@ -476,21 +478,11 @@ def test_tool_request_event_python_snapshot_is_stable() -> None:
 def test_python_can_deserialize_tool_request_event_from_java_snapshot() -> None:
     base = _read_java_snapshot("tool_request_event.json")
     typed = ToolRequestEvent.from_event(base)
+    assert "chat_request_id" not in base.attributes
+    assert typed.chat_request_id is None
     assert typed.model == "test-model"
     assert len(typed.tool_calls) == 1
     assert typed.tool_calls[0].call_id == _FIXED_TOOL_CALL_ID
-
-
-def _build_tool_request_event_with_chat_request_id() -> ToolRequestEvent:
-    tool_call = ToolCallBlock(
-        call_id=_FIXED_TOOL_CALL_ID, name="echo", input={"value": "ping"}
-    )
-    event = ToolRequestEvent(
-        model="test-model",
-        tool_calls=[tool_call],
-        chat_request_id=_FIXED_CHAT_REQUEST_ID,
-    )
-    return _force_id(event, _FIXED_EVENT_ID)
 
 
 def test_regenerate_tool_request_event_with_chat_request_id_python_snapshot() -> None:
@@ -498,14 +490,14 @@ def test_regenerate_tool_request_event_with_chat_request_id_python_snapshot() ->
         pytest.skip("Set REGENERATE_SNAPSHOTS=1 to refresh.")
     _write_python_snapshot(
         "tool_request_event_with_chat_request_id.json",
-        _build_tool_request_event_with_chat_request_id(),
+        _build_tool_request_event(_FIXED_CHAT_REQUEST_ID),
     )
 
 
 def test_tool_request_event_with_chat_request_id_python_snapshot_is_stable() -> None:
     _assert_python_snapshot_stable(
         "tool_request_event_with_chat_request_id.json",
-        _build_tool_request_event_with_chat_request_id(),
+        _build_tool_request_event(_FIXED_CHAT_REQUEST_ID),
     )
 
 
@@ -518,24 +510,6 @@ def test_python_can_deserialize_tool_request_event_with_chat_request_id_from_jav
     assert typed.chat_request_id == _FIXED_CHAT_REQUEST_ID
     assert isinstance(typed.chat_request_id, UUID)
     assert typed.tool_calls[0].call_id == _FIXED_TOOL_CALL_ID
-
-
-def test_base_tool_event_snapshots_omit_the_chat_request_id() -> None:
-    for name in ("tool_request_event.json", "tool_response_event.json"):
-        base = _read_java_snapshot(name)
-        assert "chat_request_id" not in base.attributes
-    assert (
-        ToolRequestEvent.from_event(
-            _read_java_snapshot("tool_request_event.json")
-        ).chat_request_id
-        is None
-    )
-    assert (
-        ToolResponseEvent.from_event(
-            _read_java_snapshot("tool_response_event.json")
-        ).chat_request_id
-        is None
-    )
 
 
 # ── ToolResponseEvent ───────────────────────────────────────────────────
@@ -579,6 +553,8 @@ def test_python_can_deserialize_java_tool_response_event_status_fields() -> None
     base = _read_java_snapshot("tool_response_event.json")
     typed = ToolResponseEvent.from_event(base)
 
+    assert "chat_request_id" not in base.attributes
+    assert typed.chat_request_id is None
     assert typed.request_id == _FIXED_REQUEST_ID
     assert typed.success[_FIXED_TOOL_CALL_ID] is True
     assert typed.error == {}

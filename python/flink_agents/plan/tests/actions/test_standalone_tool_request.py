@@ -98,11 +98,16 @@ def test_chat_tool_requests_carry_the_chat_request_id_in_every_round() -> None:
     request = ChatRequestEvent("m", [ChatMessage.user("hi")])
 
     _run(request, ctx)
-    first = events[-1]
+    # The Java bridge passes both events through JSON between actions.
+    first = Event.from_json(events[-1].model_dump_json())
     assert isinstance(first, ToolRequestEvent)
+    assert isinstance(first.chat_request_id, UUID)
     assert first.chat_request_id == request.id
 
-    _run(_answer(first), ctx)
+    response = Event.from_json(_answer(first).model_dump_json())
+    assert isinstance(response, ToolResponseEvent)
+    assert response.chat_request_id == request.id
+    _run(response, ctx)
     second = events[-1]
     assert isinstance(second, ToolRequestEvent)
     assert second.id != first.id
@@ -166,11 +171,17 @@ def test_a_standalone_response_leaves_a_pending_chat_undisturbed() -> None:
     assert "STANDALONE" not in seen
 
 
-def test_a_chat_response_with_no_saved_context_raises_naming_both_ids() -> None:
-    """The context entry does not exist at all."""
+@pytest.mark.parametrize("missing", ["context", "messages"])
+def test_missing_chat_state_raises_naming_both_ids(missing: str) -> None:
     ctx, events, model, memory = _setup()
     chat_request_id = uuid4()
     tool_request_id = uuid4()
+    if missing == "messages":
+        memory.set(
+            "_TOOL_CALL_CONTEXT",
+            {str(chat_request_id): {"tool_request_id": str(tool_request_id)}},
+        )
+    before = _memory_state(memory)
     lost = ToolResponseEvent(
         request_id=tool_request_id,
         responses={"c": ToolResponse.text("x")},
@@ -184,7 +195,7 @@ def test_a_chat_response_with_no_saved_context_raises_naming_both_ids() -> None:
     assert str(chat_request_id) in str(raised.value)
     assert events == []
     assert model.chat.call_count == 0
-    assert _memory_state(memory) is None
+    assert _memory_state(memory) == before
 
 
 def test_a_chat_response_for_another_request_raises_and_keeps_the_pending_chat() -> (
@@ -239,43 +250,3 @@ def test_crossed_ids_leave_both_pending_chats_intact() -> None:
     assert model.chat.call_count == 2
     _run(_answer(first), ctx)
     assert events[-1].request_id == first.chat_request_id
-
-
-def test_a_chat_response_whose_conversation_was_lost_raises() -> None:
-    """The request context is there, the stored conversation is not."""
-    ctx, events, model, memory = _setup(_tool_call_result("a"), _text_result("done"))
-    request = ChatRequestEvent("m", [ChatMessage.user("hi")])
-    _run(request, ctx)
-    pending = events[-1]
-    assert isinstance(pending, ToolRequestEvent)
-    memory.set(
-        "_TOOL_CALL_CONTEXT", {str(request.id): {"tool_request_id": str(pending.id)}}
-    )
-    sent = len(events)
-
-    with pytest.raises(RuntimeError) as raised:
-        _run(_answer(pending), ctx)
-
-    assert str(pending.id) in str(raised.value)
-    assert str(request.id) in str(raised.value)
-    assert len(events) == sent
-    assert model.chat.call_count == 1
-
-
-def test_the_chat_request_id_is_a_uuid_after_the_json_hop_between_actions() -> None:
-    """The id the chat Action reads is a UUID, not a string."""
-    ctx, events, _, _ = _setup(_tool_call_result("a"), _text_result("done"))
-    request = ChatRequestEvent("m", [ChatMessage.user("hi")])
-    _run(request, ctx)
-    # The Java bridge hands both events over as JSON.
-    pending = Event.from_json(events[-1].model_dump_json())
-    assert isinstance(pending, ToolRequestEvent)
-    assert isinstance(pending.chat_request_id, UUID)
-    response = Event.from_json(_answer(pending).model_dump_json())
-    assert isinstance(response, ToolResponseEvent)
-    assert response.chat_request_id == request.id
-
-    _run(response, ctx)
-
-    assert isinstance(events[-1], ChatResponseEvent)
-    assert events[-1].request_id == request.id

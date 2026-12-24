@@ -210,20 +210,11 @@ class BuiltInEventOptionsTest {
                         Map.of("c", ToolResponse.text("ok")),
                         Map.of("c", true),
                         Map.of());
-        // Unset: the key is absent, not a null value.
-        assertThat(request.getChatRequestId()).isNull();
-        assertThat(response.getChatRequestId()).isNull();
-        assertThat(roundTrip(request).getAttributes()).doesNotContainKey("chat_request_id");
-        assertThat(roundTrip(response).getAttributes()).doesNotContainKey("chat_request_id");
-
         assertThat(request.withChatRequestId(chatRequestId)).isSameAs(request);
         assertThat(response.withChatRequestId(chatRequestId)).isSameAs(response);
-        // After JSON the attribute is a string; the typed reader still returns a UUID.
-        assertThat(((ToolRequestEvent) roundTrip(request)).getChatRequestId())
-                .isEqualTo(chatRequestId);
-        assertThat(((ToolResponseEvent) roundTrip(response)).getChatRequestId())
-                .isEqualTo(chatRequestId);
         assertThat(ToolRequestEvent.fromEvent(roundTrip(request)).getChatRequestId())
+                .isEqualTo(chatRequestId);
+        assertThat(ToolResponseEvent.fromEvent(roundTrip(response)).getChatRequestId())
                 .isEqualTo(chatRequestId);
 
         request.withChatRequestId(null);

@@ -542,6 +542,8 @@ class CrossLanguageEventSnapshotTest {
         Event base = readPythonSnapshot("tool_request_event.json");
         ToolRequestEvent typed = ToolRequestEvent.fromEvent(base);
 
+        assertNull(typed.getChatRequestId());
+        assertFalse(base.getAttributes().containsKey("chat_request_id"));
         assertEquals(FIXED_EVENT_ID, typed.getId());
         assertEquals(ToolRequestEvent.EVENT_TYPE, typed.getType());
         assertEquals("test-model", typed.getModel());
@@ -578,23 +580,6 @@ class CrossLanguageEventSnapshotTest {
         assertEquals(FIXED_CHAT_REQUEST_ID, typed.getChatRequestId());
         assertEquals("test-model", typed.getModel());
         assertEquals(FIXED_TOOL_CALL_ID, typed.getToolCalls().get(0).getCallId());
-    }
-
-    @Test
-    void baseToolEventSnapshotsOmitTheChatRequestId() throws Exception {
-        for (String file : List.of("tool_request_event.json", "tool_response_event.json")) {
-            assertFalse(
-                    MAPPER.readTree(Files.readString(snapshotDir.resolve("java/" + file)))
-                            .path("attributes")
-                            .has("chat_request_id"),
-                    file);
-        }
-        assertNull(
-                ToolRequestEvent.fromEvent(readPythonSnapshot("tool_request_event.json"))
-                        .getChatRequestId());
-        assertNull(
-                ToolResponseEvent.fromEvent(readPythonSnapshot("tool_response_event.json"))
-                        .getChatRequestId());
     }
 
     // ── ToolResponseEvent ──────────────────────────────────────────────────
@@ -652,6 +637,8 @@ class CrossLanguageEventSnapshotTest {
         Event base = readPythonSnapshot("tool_response_event.json");
         ToolResponseEvent typed = ToolResponseEvent.fromEvent(base);
 
+        assertNull(typed.getChatRequestId());
+        assertFalse(base.getAttributes().containsKey("chat_request_id"));
         assertEquals(FIXED_REQUEST_ID, typed.getRequestId());
 
         ToolResponse stringResp = typed.getResponses().get(FIXED_TOOL_CALL_ID);

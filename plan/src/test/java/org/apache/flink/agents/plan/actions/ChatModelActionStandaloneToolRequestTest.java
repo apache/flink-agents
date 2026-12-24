@@ -30,6 +30,8 @@ import org.apache.flink.agents.plan.ChatFixtures;
 import org.apache.flink.agents.plan.actions.ChatModelActionRoutingTest.FakeChatModel;
 import org.apache.flink.agents.plan.actions.ChatModelActionRoutingTest.FakeRunnerContext;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -204,12 +206,19 @@ class ChatModelActionStandaloneToolRequestTest {
         assertThat(model.seen.get(1)).contains("chat-result").doesNotContain("STANDALONE");
     }
 
-    @Test
-    void aChatResponseWithNoSavedContextRaisesNamingBothIds() throws Exception {
+    @ParameterizedTest(name = "missing {0}")
+    @ValueSource(strings = {"context", "messages"})
+    void missingChatStateRaisesNamingBothIds(String missing) throws Exception {
         RecordingModel model = new RecordingModel();
         FakeRunnerContext ctx = context(model);
         UUID chatRequestId = UUID.randomUUID();
         UUID toolRequestId = UUID.randomUUID();
+        if (missing.equals("messages")) {
+            ctx.getSensoryMemory()
+                    .set(
+                            TOOL_CALL_CONTEXT,
+                            Map.of(chatRequestId, Map.of("tool_request_id", toolRequestId)));
+        }
         ToolResponseEvent lost =
                 new ToolResponseEvent(
                                 toolRequestId,
@@ -225,7 +234,8 @@ class ChatModelActionStandaloneToolRequestTest {
 
         assertThat(ctx.sentEvents).isEmpty();
         assertThat(model.callCount).isZero();
-        assertThat(ctx.getSensoryMemory().getFields()).isEmpty();
+        assertThat(ctx.getSensoryMemory().isExist(TOOL_CALL_CONTEXT))
+                .isEqualTo(missing.equals("messages"));
     }
 
     @Test
@@ -282,30 +292,5 @@ class ChatModelActionStandaloneToolRequestTest {
         assertThat(model.callCount).isEqualTo(2);
         ChatModelAction.processChatRequestOrToolResponse(answer(first, "ok"), ctx);
         assertThat(ctx.chatResponse().getRequestId()).isEqualTo(first.getChatRequestId());
-    }
-
-    @Test
-    void aChatResponseWhoseConversationWasLostRaises() throws Exception {
-        RecordingModel model = new RecordingModel(toolCall("a"), ChatFixtures.response("done"));
-        FakeRunnerContext ctx = context(model);
-        ChatRequestEvent request = new ChatRequestEvent("m", List.of(ChatMessage.user("hi")));
-        ChatModelAction.processChatRequestOrToolResponse(request, ctx);
-        ToolRequestEvent pending = lastToolRequest(ctx);
-        ctx.getSensoryMemory()
-                .set(
-                        TOOL_CALL_CONTEXT,
-                        Map.of(request.getId(), Map.of("tool_request_id", pending.getId())));
-        int sent = ctx.sentEvents.size();
-
-        assertThatThrownBy(
-                        () ->
-                                ChatModelAction.processChatRequestOrToolResponse(
-                                        answer(pending, "ok"), ctx))
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining(pending.getId().toString())
-                .hasMessageContaining(request.getId().toString());
-
-        assertThat(ctx.sentEvents).hasSize(sent);
-        assertThat(model.callCount).isEqualTo(1);
     }
 }

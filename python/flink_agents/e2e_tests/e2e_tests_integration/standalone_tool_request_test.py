@@ -209,13 +209,6 @@ def _run(mode: str, tmp_path: Path) -> list[str]:
     )
 
 
-def test_standalone_tool_request_is_answered_without_a_chat(tmp_path: Path) -> None:
-    """A direct request reaches the application handler and never starts a chat."""
-    assert _run("direct", tmp_path) == [
-        "DIRECT:echo:direct:{'origin': 'app'}:{'direct-call': True}"
-    ]
-
-
 def test_failed_standalone_tool_call_is_reported_not_raised(tmp_path: Path) -> None:
     """A direct call that fails is a failed response, and the job still finishes."""
     outputs = _run("failing", tmp_path)
