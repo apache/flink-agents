@@ -874,6 +874,11 @@ class FlinkRunnerContext(RunnerContext, ExecutionReporter):
                     if exception is not None
                     else None,
                 )
+            logger.warning(
+                "Durable call ID mismatch at index %d. "
+                "Discarding this and all subsequent journal entries.",
+                java.getCurrentCallIndex(),
+            )
             java.clearCallResultsFromCurrentIndexAndPersist()
 
         if reserve:
