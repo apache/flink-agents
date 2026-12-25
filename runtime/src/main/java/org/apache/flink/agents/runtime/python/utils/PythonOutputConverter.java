@@ -37,7 +37,10 @@ import org.apache.flink.types.Row;
 
 import java.io.IOException;
 import java.lang.reflect.Array;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
+import java.time.DateTimeException;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -146,6 +149,12 @@ public final class PythonOutputConverter {
                         }
                         throw mismatch(value, type);
                     };
+        } else if (type.equals(Types.CHAR)) {
+            conversion = PythonOutputConverter::character;
+        } else if (type.equals(Types.BIG_DEC)) {
+            conversion = PythonOutputConverter::decimal;
+        } else if (type.equals(Types.INSTANT)) {
+            conversion = PythonOutputConverter::instant;
         } else if (type instanceof BasicTypeInfo) {
             conversion =
                     value -> {
@@ -173,13 +182,60 @@ public final class PythonOutputConverter {
                             }
                             return (byte) number;
                         }
-                        // Jackson checks other integer bounds and rejects fractional coercion.
+                        // Jackson checks integer bounds, rejects fractions and preserves BIG_INT.
                         return MAPPER.convertValue(value, type.getTypeClass());
                     };
         } else {
             throw new IllegalArgumentException("Unsupported Python output type: " + type);
         }
         return value -> value == null ? null : conversion.apply(value);
+    }
+
+    private static Character character(Object value) {
+        if (value instanceof String) {
+            String text = (String) value;
+            if (text.length() == 1 && !Character.isSurrogate(text.charAt(0))) {
+                return text.charAt(0);
+            }
+        }
+        throw mismatch(value, Types.CHAR);
+    }
+
+    private static BigDecimal decimal(Object value) {
+        // Python Event JSON stores Decimal as text to retain precision and scale.
+        if (value instanceof String || value instanceof Number) {
+            try {
+                return new BigDecimal(value.toString());
+            } catch (NumberFormatException ignored) {
+                // Report the type without including the supplied value.
+            }
+        }
+        throw mismatch(value, Types.BIG_DEC);
+    }
+
+    private static Instant instant(Object value) {
+        try {
+            if (value instanceof String) {
+                return Instant.parse((String) value);
+            }
+            // A Python Row encodes an Instant as [epoch seconds, nanoseconds].
+            if (value instanceof List) {
+                List<?> parts = (List<?>) value;
+                if (parts.size() == 2
+                        && parts.get(0) instanceof Number
+                        && parts.get(1) instanceof Number) {
+                    long seconds = MAPPER.convertValue(parts.get(0), Long.class);
+                    int nanos = MAPPER.convertValue(parts.get(1), Integer.class);
+                    // ofEpochSecond would silently normalize out-of-range nanos.
+                    if (nanos >= 0 && nanos < 1_000_000_000) {
+                        return Instant.ofEpochSecond(seconds, nanos);
+                    }
+                }
+            }
+        } catch (DateTimeException | IllegalArgumentException ignored) {
+            // Report the type without including the supplied value.
+        }
+        throw mismatch(value, Types.INSTANT);
     }
 
     private static List<Function<Object, Object>> fieldConverters(TypeInformation<?>[] types) {
@@ -235,7 +291,11 @@ public final class PythonOutputConverter {
     }
 
     private static Object mapKey(Object value, TypeInformation<?> type) {
-        if (!(value instanceof String) || type.equals(Types.STRING)) {
+        if (!(value instanceof String)
+                || type.equals(Types.STRING)
+                || type.equals(Types.CHAR)
+                || type.equals(Types.BIG_DEC)
+                || type.equals(Types.INSTANT)) {
             return value;
         }
         // JSON object keys are strings even when the Python dictionary uses numeric keys.
