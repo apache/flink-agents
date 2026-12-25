@@ -315,13 +315,22 @@ def test_unshapeable_answer_is_a_structural_rejection():
     assert models["small"].chat.call_count == 1
 
 
-def test_incompatible_row_field_escalates_before_the_response_is_emitted():
+@pytest.mark.parametrize(
+    ("field_type", "invalid", "valid", "expected"),
+    [
+        (Types.LONG(), '"7"', "7", 7),
+        (Types.STRING(), r'"\ud800"', '"ok"', "ok"),
+    ],
+)
+def test_incompatible_row_field_escalates_before_the_response_is_emitted(
+    field_type, invalid, valid, expected
+):
     ctx, events, models, _ = setup(Escalation.tiers("small", "big"))
-    models["small"].chat.return_value = result('{"qty": "7"}')
-    models["big"].chat.return_value = result('{"qty": 7}')
-    run(ctx, schema=OutputSchema(output_schema=RowTypeInfo([Types.LONG()], ["qty"])))
+    models["small"].chat.return_value = result('{"value":' + invalid + "}")
+    models["big"].chat.return_value = result('{"value":' + valid + "}")
+    run(ctx, schema=OutputSchema(output_schema=RowTypeInfo([field_type], ["value"])))
     response = events[-1]
-    assert response.structured_output.qty == 7
+    assert response.structured_output.value == expected
     assert response.routing_metadata["escalations"][0]["signal"] == "structural"
     assert models["small"].chat.call_count == models["big"].chat.call_count == 1
 

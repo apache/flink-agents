@@ -60,6 +60,9 @@ def _convert(value: Any, kind: BasicType) -> Any:
     if kind == BasicType.BOOLEAN and isinstance(value, bool):
         return value
     if isinstance(value, str):
+        # JSON escapes can leave unpaired surrogates. Reject them while the
+        # model response can still be retried or escalated, before event encoding.
+        value.encode("utf-8")
         if kind == BasicType.STRING:
             return value
         if kind == BasicType.CHAR and len(value) == 1 and ord(value) <= 0xFFFF:
