@@ -20,9 +20,11 @@
 import json
 import os
 import sysconfig
+from decimal import Decimal
 from pathlib import Path
 
-from pyflink.common import Configuration, Encoder, WatermarkStrategy
+from pyflink.common import Configuration, Encoder, Row, WatermarkStrategy
+from pyflink.common.time import Instant
 from pyflink.common.typeinfo import Types
 from pyflink.datastream import (
     RuntimeExecutionMode,
@@ -34,18 +36,71 @@ from pyflink.datastream.connectors.file_system import (
     StreamingFileSink,
 )
 
+from flink_agents.api.agents.react_agent import ReActAgent
 from flink_agents.api.execution_environment import AgentsExecutionEnvironment
+from flink_agents.api.resource import ResourceDescriptor, ResourceType
 from flink_agents.e2e_tests.e2e_tests_integration.mock_chat_model_agent import (
     BuiltInActionAgent,
     GetResourceAgent,
+    MockChatModel,
     MockChatModelInput,
     MockChatModelKeySelector,
+    RowOutputConnection,
 )
 from flink_agents.e2e_tests.test_utils import check_result
 
 current_dir = Path(__file__).parent
 
 os.environ["PYTHONPATH"] = sysconfig.get_paths()["purelib"]
+
+
+def test_structured_row_survives_event_bridge_and_flink_serialization() -> None:
+    """Round-trip typed fields through the Java runtime and a typed DataStream."""
+    config = Configuration()
+    config.set_string("restart-strategy.type", "disable")
+    env = StreamExecutionEnvironment.get_execution_environment(config)
+    env.set_parallelism(1)
+    agents_env = AgentsExecutionEnvironment.get_execution_environment(env)
+    agents_env.add_resource(
+        "quotes",
+        ResourceType.CHAT_MODEL_CONNECTION,
+        ResourceDescriptor(
+            clazz=f"{RowOutputConnection.__module__}.{RowOutputConnection.__name__}"
+        ),
+    )
+    schema = Types.ROW_NAMED(["price", "time"], [Types.BIG_DEC(), Types.INSTANT()])
+    agent = ReActAgent(
+        chat_model=ResourceDescriptor(
+            clazz=f"{MockChatModel.__module__}.{MockChatModel.__name__}",
+            connection="quotes",
+            model="mock-model",
+        ),
+        output_schema=schema,
+    )
+
+    def check_bridge_types(row: Row) -> Row:
+        # The decimal coder accepts strings too. Check the event round trip
+        # before the coder can mask a lost type.
+        assert isinstance(row, Row)
+        assert isinstance(row[0], Decimal)
+        assert isinstance(row[1], Instant)
+        return row
+
+    source = env.from_collection(["Get the latest quote"])
+    # Use RowTypeInfo directly. The to_datastream(schema) fallback wraps it in
+    # ExternalTypeInfo, which cannot infer precision for BIG_DEC on Flink 2.3.
+    output = (
+        agents_env.from_datastream(source, key_selector=lambda _: "key")
+        .apply(agent)
+        .to_datastream()
+        .map(check_bridge_types, output_type=schema)
+    )
+    # Break chaining so Flink serializes the declared Row before a Python
+    # consumer reads it. Collect the consumer's result without another typed cast.
+    with output.rebalance().map(lambda row: row).execute_and_collect() as results:
+        (row,) = list(results)
+    assert row[0].as_tuple() == Decimal("12345678901234567890.123400").as_tuple()
+    assert row[1] == Instant(-1, 123456789)
 
 
 def test_built_in_chat_tool_action_content(tmp_path: Path) -> None:
