@@ -51,6 +51,7 @@ import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -503,7 +504,19 @@ public class ChatModelAction {
         }
 
         List<ChatMessage> messages = new ArrayList<>((List<ChatMessage>) context.get(MESSAGES));
-        for (Map.Entry<String, ToolResponse> entry : event.getResponses().entrySet()) {
+        // The response map can lose call order during execution or event restoration.
+        Map<String, ToolResponse> remaining = new LinkedHashMap<>(event.getResponses());
+        if (!messages.isEmpty()) {
+            ChatMessage assistant = messages.get(messages.size() - 1);
+            for (ToolCallBlock call : assistant.getToolCalls()) {
+                ToolResponse response = remaining.remove(call.getCallId());
+                if (response != null) {
+                    messages.add(ChatMessage.tool(response.toResultBlock(call.getCallId())));
+                }
+            }
+        }
+        // Preserve responses without a matching call in their original iteration order.
+        for (Map.Entry<String, ToolResponse> entry : remaining.entrySet()) {
             messages.add(ChatMessage.tool(entry.getValue().toResultBlock(entry.getKey())));
         }
         // Retain the full history during the model call, but consume this round only once.

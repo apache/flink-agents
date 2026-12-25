@@ -503,6 +503,45 @@ class ChatModelActionRetryTest {
     }
 
     @Test
+    void followUpUsesAssistantToolCallOrderAfterEventRestore() throws Exception {
+        configureRetryStrategy(0, 0);
+        ChatMessage assistant =
+                ChatMessage.assistant(
+                        List.of(
+                                new ToolCallBlock("b", "lookup", Map.of()),
+                                new ToolCallBlock("a", "lookup", Map.of())));
+        when(mockChatModel.chat(any(), any(), any()))
+                .thenReturn(new ChatResult(assistant), ChatFixtures.response("done"));
+        ChatModelAction.processChatRequestOrToolResponse(
+                new ChatRequestEvent("test-model", List.of(ChatMessage.user("hi"))), mockCtx);
+        ToolRequestEvent request = ToolRequestEvent.fromEvent(sentEvents.get(0));
+        ToolResponse first = ToolResponse.text("found");
+        ToolResponse second = ToolResponse.error("missing");
+        Map<String, ToolResponse> responses = new LinkedHashMap<>();
+        responses.put("a", second);
+        responses.put("b", first);
+        ToolResponseEvent reply =
+                new ToolResponseEvent(
+                                request.getId(),
+                                responses,
+                                Map.of("a", false, "b", true),
+                                Map.of("a", "missing"))
+                        .withChatRequestId(request.getChatRequestId());
+
+        ChatModelAction.processChatRequestOrToolResponse(
+                Event.fromJson(MAPPER.writeValueAsString(reply)), mockCtx);
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<ChatMessage>> messages = ArgumentCaptor.forClass(List.class);
+        verify(mockChatModel, times(2)).chat(messages.capture(), any(), any());
+        assertThat(messages.getValue())
+                .endsWith(
+                        assistant,
+                        ChatMessage.tool(first.toResultBlock("b")),
+                        ChatMessage.tool(second.toResultBlock("a")));
+    }
+
+    @Test
     void hardTurnLimitAllowsLastToolBatchButStopsNextNormalTurn() throws Exception {
         configureRetryStrategy(3, 0);
         ChatRequestEvent request =

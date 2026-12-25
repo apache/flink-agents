@@ -121,6 +121,30 @@ def test_chat_tool_requests_carry_the_chat_request_id_in_every_round() -> None:
     assert model.chat.call_count == 3
 
 
+def test_follow_up_uses_assistant_tool_call_order_after_event_restore() -> None:
+    assistant = ChatMessage.assistant(
+        [ToolCallBlock(call_id=k, name="lookup", input={}) for k in ("b", "a")]
+    )
+    ctx, events, model, _ = _setup(ChatResult(message=assistant), _text_result("done"))
+    _run(ChatRequestEvent("m", [ChatMessage.user("hi")]), ctx)
+    request = events[-1]
+    first = ToolResponse.text("found")
+    second = ToolResponse.error("missing")
+    reply = ToolResponseEvent(
+        request_id=request.id,
+        responses={"a": second, "b": first},
+        chat_request_id=request.chat_request_id,
+    )
+
+    _run(Event.from_json(reply.model_dump_json()), ctx)
+
+    assert model.chat.call_args.args[0][-3:] == [
+        assistant,
+        ChatMessage.tool(first.to_result_block("b")),
+        ChatMessage.tool(second.to_result_block("a")),
+    ]
+
+
 def test_a_standalone_response_is_skipped_without_touching_memory() -> None:
     """No chat is pending, so nothing is sent, called or stored."""
     ctx, events, model, _ = _setup()
