@@ -190,12 +190,7 @@ class SingleDurableFuture(SingleAsyncFuture, DurableFuture[Any]):
             return super().prepare()
         java = self._ctx._j_runner_context
         index = java.getCurrentCallIndex()
-        saved = self._ctx._read_call_result_at(index)
-        if saved is not None and saved.function_id != self._durable_id:
-            java.clearCallResultsFromAndPersist(index)
-            saved = None
-        if saved is None:
-            java.appendPendingCall(self._durable_id)
+        saved = self._ctx._prepare_durable_call(self._durable_id, reserve=True)
         java.advanceCallIndexBy(1)
         self._slot = index
         if saved is not None and saved.status != "PENDING":

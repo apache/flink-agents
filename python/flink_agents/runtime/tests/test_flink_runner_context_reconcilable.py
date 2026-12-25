@@ -16,11 +16,15 @@
 # limitations under the License.
 #################################################################################
 import asyncio
+import os
+import subprocess
+import sys
 import threading
 import time
 import uuid
 from dataclasses import dataclass
 from datetime import timedelta
+from pathlib import Path
 from typing import Any, Callable, Dict, List, Sequence
 from unittest.mock import MagicMock
 
@@ -92,18 +96,6 @@ class _FakeJavaRunnerContext:
     def getCurrentCallIndex(self) -> int:
         return self.current_call_index
 
-    def getCallResultFieldsAt(self, index: int) -> list[Any] | None:
-        self.operations.append(f"read_at:{index}")
-        if index < len(self.call_results):
-            current = self.call_results[index]
-            return [
-                current.function_id,
-                current.status,
-                current.result_payload,
-                current.exception_payload,
-            ]
-        return None
-
     def getCurrentCallResultFields(self) -> list[Any] | None:
         self.operations.append("peek")
         if self.current_call_index < len(self.call_results):
@@ -114,20 +106,6 @@ class _FakeJavaRunnerContext:
                 current.result_payload,
                 current.exception_payload,
             ]
-        return None
-
-    def matchNextOrClearSubsequentCallResult(
-        self, function_id: str
-    ) -> list[Any] | None:
-        self.operations.append("match")
-        if self.current_call_index < len(self.call_results):
-            current = self.call_results[self.current_call_index]
-            if current.function_id == function_id:
-                if current.status == "PENDING":
-                    return None
-                self.current_call_index += 1
-                return [True, current.result_payload, current.exception_payload]
-            self.call_results = self.call_results[: self.current_call_index]
         return None
 
     def recordCallCompletion(
@@ -287,6 +265,90 @@ def test_retrieval_replays_saved_documents(rag_async: bool) -> None:
     store.query.assert_not_called()
     ctx.send_event.assert_called_once()
     assert ctx.send_event.call_args.args[0].documents == saved.documents
+
+
+def test_default_ids_survive_worker_restart(tmp_path: Path) -> None:
+    """Record both calls in one interpreter and replay them under a different seed."""
+    worker = (
+        "from flink_agents.runtime.tests.test_flink_runner_context_reconcilable "
+        "import _run_set_calls\n_run_set_calls()"
+    )
+    for seed in ("1", "2"):
+        subprocess.run(
+            [sys.executable, "-c", worker, str(tmp_path / "calls.pkl")],
+            cwd=Path(__file__).resolve().parents[3],
+            env={**os.environ, "PYTHONHASHSEED": seed},
+            check=True,
+            timeout=30,
+        )
+
+
+def _run_set_calls() -> None:
+    path = Path(sys.argv[1])
+    replay = path.exists()
+    store = _FakeJavaRunnerContext()
+    if replay:
+        store.call_results = cloudpickle.loads(path.read_bytes())
+
+    def query(filters) -> list[str]:
+        if replay:
+            pytest.fail("repeated a saved call")
+        return sorted(filters["tags"])
+
+    ctx = _create_runner_context(store)
+    try:
+        filters = {"tags": {"red", "blue"}}
+        result = ctx.durable_execute(query, filters)
+        assert result == ["blue", "red"]
+        result = _run_async(ctx.durable_execute_async(query, filters=filters))
+        assert result == ["blue", "red"]
+        if not replay:
+            path.write_bytes(cloudpickle.dumps(store.call_results))
+    finally:
+        _close_runner_context(ctx)
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+def test_unsupported_argument_requires_id_before_journal_access(asynchronous):
+    store = _FakeJavaRunnerContext()
+    ctx = _create_runner_context(store)
+    call = MagicMock(return_value="ok")
+    items = [ChatMessage.user("hello")]
+    execute = ctx.durable_execute_async if asynchronous else ctx.durable_execute
+    try:
+        with pytest.raises(TypeError, match="ChatMessage.*durable_id"):
+            execute(call, items)
+        call.assert_not_called()
+        assert store.operations == []
+
+        for _ in range(2):
+            store.current_call_index = 0
+            result = execute(call, items, durable_id="chat")
+            assert (_run_async(result) if asynchronous else result) == "ok"
+        call.assert_called_once_with(items)
+        assert store.call_results[0].function_id == "chat"
+    finally:
+        _close_runner_context(ctx)
+
+
+@pytest.mark.parametrize("reconciler", [None, lambda: "unexpected"])
+def test_sync_call_keeps_id_when_callable_mutates_arguments(reconciler):
+    """Replay starts with the original list even though the first call emptied it."""
+    store = _FakeJavaRunnerContext()
+    ctx = _create_runner_context(store)
+    calls = []
+
+    def consume(items) -> str:
+        calls.append(items.pop())
+        return "ok"
+
+    try:
+        for _ in range(2):
+            store.current_call_index = 0
+            assert ctx.durable_execute(consume, [1], reconciler=reconciler) == "ok"
+        assert calls == [1]
+    finally:
+        _close_runner_context(ctx)
 
 
 def _drain(iterator: Any) -> object:
@@ -548,49 +610,42 @@ def test_flink_runner_context_sync_reconciler_exception_persists_failure() -> No
     assert j_runner_context.current_call_index == 1
 
 
-def test_flink_runner_context_sync_reconciler_mismatch_clears_and_executes() -> None:
-    """Clear mismatched persisted state before executing the original call."""
-    j_runner_context = _FakeJavaRunnerContext()
-    stale_result_payload = cloudpickle.dumps("stale")
-    j_runner_context.call_results.extend(
+@pytest.mark.parametrize("mode", ["sync", "reconcile", "async"])
+def test_mismatch_discards_stale_calls_before_execution(mode: str) -> None:
+    """A mismatched call invalidates the entire suffix, including saved results."""
+    store = _FakeJavaRunnerContext()
+    store.call_results.extend(
         [
-            _StoredCallResult(
-                function_id="wrong.expected.function_id",
-                status="PENDING",
-            ),
-            _StoredCallResult(
-                function_id="stale.different_function",
-                status="SUCCEEDED",
-                result_payload=stale_result_payload,
-            ),
+            _StoredCallResult("wrong-id", "PENDING"),
+            _StoredCallResult("later", "SUCCEEDED", cloudpickle.dumps("stale")),
         ]
     )
-    ctx = _create_runner_context(j_runner_context)
-    reconciler_called = False
+    ctx = _create_runner_context(store)
+    reconciler = MagicMock() if mode == "reconcile" else None
 
-    def reconciler() -> str:
-        nonlocal reconciler_called
-        reconciler_called = True
-        return "reconciled:order-1"
+    def call() -> str:
+        assert [slot.function_id for slot in store.call_results] == (
+            [] if mode == "sync" else ["new-id"]
+        )
+        return "fresh"
 
     try:
-        result = ctx.durable_execute(_call_value, "order-1", reconciler=reconciler)
+        if mode == "async":
+            result = _run_async(ctx.durable_execute_async(call, durable_id="new-id"))
+        else:
+            result = ctx.durable_execute(
+                call, durable_id="new-id", reconciler=reconciler
+            )
+        assert result == "fresh"
+        assert ctx.durable_execute(lambda: "next", durable_id="later") == "next"
     finally:
         _close_runner_context(ctx)
-
-    assert result == "call:order-1"
-    assert reconciler_called is False
-    assert j_runner_context.operations == [
-        "peek",
-        "clear",
-        "append_pending",
-        "finalize",
+    if reconciler is not None:
+        reconciler.assert_not_called()
+    assert [(slot.function_id, slot.status) for slot in store.call_results] == [
+        ("new-id", "SUCCEEDED"),
+        ("later", "SUCCEEDED"),
     ]
-    assert len(j_runner_context.call_results) == 1
-    assert j_runner_context.call_results[0].function_id == durable_identity_for_call(
-        _call_value, ("order-1",), None
-    )
-    assert j_runner_context.call_results[0].status == "SUCCEEDED"
 
 
 def test_flink_runner_context_durable_execute_reexecutes_pending_after_batch_reservation() -> (
@@ -673,7 +728,7 @@ def test_flink_runner_context_durable_execute_async_reexecutes_pending_after_bat
     assert j_runner_context.current_call_index == 1
     assert len(j_runner_context.call_results) == 1
     assert j_runner_context.call_results[0].status == "SUCCEEDED"
-    assert j_runner_context.operations == ["read_at:0", "advance:1", "finalize_at:0"]
+    assert j_runner_context.operations == ["peek", "advance:1", "finalize_at:0"]
 
 
 def test_flink_runner_context_async_writes_pending_on_await() -> None:
@@ -702,7 +757,7 @@ def test_flink_runner_context_async_writes_pending_on_await() -> None:
     assert result == "call:order-1"
     assert reconciler_called is False
     assert j_runner_context.operations == [
-        "read_at:0",
+        "peek",
         "append_pending",
         "advance:1",
         "finalize_at:0",
@@ -1038,7 +1093,7 @@ def test_flink_runner_context_async_reconciler_success() -> None:
 
     assert result == "reconciled:order-1"
     assert call_count == 0
-    assert j_runner_context.operations == ["read_at:0", "advance:1", "finalize_at:0"]
+    assert j_runner_context.operations == ["peek", "advance:1", "finalize_at:0"]
 
 
 def test_flink_runner_context_async_reconciler_exception_persists_failure() -> None:
@@ -1070,7 +1125,7 @@ def test_flink_runner_context_async_reconciler_exception_persists_failure() -> N
         _close_runner_context(ctx)
 
     assert call_count == 0
-    assert j_runner_context.operations == ["read_at:0", "advance:1", "finalize_at:0"]
+    assert j_runner_context.operations == ["peek", "advance:1", "finalize_at:0"]
     assert j_runner_context.call_results[0].status == "FAILED"
     persisted_exception = deserialize_durable_exception(
         j_runner_context.call_results[0].exception_payload
@@ -1923,6 +1978,25 @@ def _durable_call(ctx: FlinkRunnerContext, asynchronous: bool, func: Any) -> Any
     if asynchronous:
         return _run_async(ctx.durable_execute_async(func))
     return ctx.durable_execute(func)
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+def test_failed_journal_truncation_stops_execution(asynchronous: bool) -> None:
+    """A replacement call can start only after the stale records are discarded."""
+    store = _FakeJavaRunnerContext()
+    store.call_results.append(_StoredCallResult("stale", "PENDING"))
+    store.clearCallResultsFromCurrentIndexAndPersist = MagicMock(
+        side_effect=RuntimeError("journal unavailable")
+    )
+    ctx = _create_runner_context(store)
+    call = MagicMock()
+    try:
+        with pytest.raises(RuntimeError, match="journal unavailable"):
+            _durable_call(ctx, asynchronous, call)
+    finally:
+        _close_runner_context(ctx)
+    call.assert_not_called()
+    assert store.current_call_index == 0
 
 
 @pytest.mark.parametrize("asynchronous", [False, True])

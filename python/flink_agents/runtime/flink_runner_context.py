@@ -24,7 +24,7 @@ from concurrent.futures import CancelledError
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from functools import partial
-from typing import Any, Callable, Dict, Literal
+from typing import Any, Callable, Dict
 
 import cloudpickle
 from typing_extensions import override
@@ -54,9 +54,7 @@ from flink_agents.api.subagent import SubagentFuture, SubagentSetup
 from flink_agents.api.trace import ExecutionReporter
 from flink_agents.plan.exceptions import (
     UncapturableException,
-    is_cancellation,
     raise_if_framework_fault_or_cancellation,
-    raise_if_uncapturable,
 )
 from flink_agents.runtime.async_future import (
     GatherAsyncFuture,
@@ -73,7 +71,6 @@ from flink_agents.runtime.durable_exception import (
 from flink_agents.runtime.durable_execution import (
     _validate_reconciler_callable,
     durable_identity_for_call,
-    with_durable_id,
 )
 from flink_agents.runtime.flink_memory_object import FlinkMemoryObject
 from flink_agents.runtime.flink_metric_group import FlinkMetricGroup
@@ -110,18 +107,9 @@ def _root_cause(error: BaseException) -> BaseException:
 
 @dataclass(frozen=True)
 class _PersistedCallResult:
-    function_id: str
     status: str
     result_payload: bytes | None
     exception_payload: bytes | None
-
-
-@dataclass(frozen=True)
-class _ReconcilerExecutionPlan:
-    mode: Literal["replay", "execute"]
-    callable: Callable[[], Any] | None = None
-    needs_clear: bool = False
-    needs_append_pending: bool = False
 
 
 class FlinkRunnerContext(RunnerContext, ExecutionReporter):
@@ -785,104 +773,69 @@ class FlinkRunnerContext(RunnerContext, ExecutionReporter):
     def _entity_metadata_json(entity_metadata: Mapping[str, Any] | None) -> str:
         return json.dumps(dict(entity_metadata or {}))
 
-    def _try_get_cached_result(
+    def _execute_sync_call(
         self,
-        func: Callable,
-        args: tuple,
-        kwargs: dict,
-    ) -> tuple[bool, Any]:
-        """Try to get a cached result from a previous execution.
+        function_id: str,
+        call: Callable[[], Any],
+        *,
+        pending: bool,
+    ) -> Any:
+        """Run the function or its reconciler and record the terminal outcome.
 
-        Returns:
-        -------
-        tuple[bool, Any]
-            A tuple of (is_hit, result_or_exception). If is_hit is True,
-            the second element is the cached result or an exception to re-raise.
+        A pending call already owns a journal entry. A completion-only call
+        gets an entry when it finishes. The caller sees a recorded application
+        exception both on the initial attempt and on replay.
         """
-        function_id = durable_identity_for_call(func, args, kwargs)
-
-        cached_exception: BaseException | None = None
+        result = None
+        exception = None
         try:
-            cached = self._j_runner_context.matchNextOrClearSubsequentCallResult(
-                function_id
-            )
-            if cached is not None:
-                is_hit, result_payload, exception_payload = cached
-                if is_hit:
-                    if exception_payload is not None:
-                        # Store cached exception to re-raise outside try block
-                        cached_exception = deserialize_durable_exception(
-                            exception_payload
-                        )
-                    elif result_payload is not None:
-                        return True, cloudpickle.loads(bytes(result_payload))
-                    else:
-                        return True, None
-        except Exception as e:
-            # If Java method doesn't exist (not supported), fall through to execute
-            if "matchNextOrClearSubsequentCallResult" in str(e):
-                logger.debug("Durable execution not supported, executing directly")
-            else:
-                raise
+            result = call()
+        except BaseException as error:
+            # Cancellation and framework faults leave the call open for recovery.
+            raise_if_framework_fault_or_cancellation(error)
+            exception = error
 
-        # Re-raise cached exception outside try block
-        if cached_exception is not None:
-            raise cached_exception
-
-        return False, None
+        self._record_call_completion(function_id, result, exception, pending=pending)
+        if exception is not None:
+            raise exception
+        return result
 
     def _record_call_completion(
         self,
-        func: Callable,
-        args: tuple,
-        kwargs: dict,
+        function_id: str,
         result: Any,
         exception: BaseException | None,
+        *,
+        pending: bool,
     ) -> None:
-        """Record the completion of a call for durable execution.
+        """Complete a reserved entry or append the outcome of a synchronous call.
 
-        Parameters
-        ----------
-        func : Callable
-            The function that was executed.
-        args : tuple
-            Positional arguments passed to the function.
-        kwargs : dict
-            Keyword arguments passed to the function.
-        result : Any
-            The result of the function (None if exception occurred).
-        exception : BaseException | None
-            The exception raised by the function (None if successful).
+        A result that cannot be serialized fails the call. A reserved entry
+        stays pending on any serialization failure. For a completion-only call,
+        the caller still receives the original exception if encoding it fails.
+
+        Journal write failures propagate in both cases.
         """
-        raise_if_uncapturable(exception)
-        if is_cancellation(exception):
-            # The attempt was cancelled: record nothing, so recovery executes the
-            # call again instead of replaying the interruption.
-            return
-
-        function_id = durable_identity_for_call(func, args, kwargs)
         try:
-            result_payload, exception_payload = self._serialize_call_payloads(
-                result, exception
-            )
+            payloads = self._serialize_call_payloads(result, exception)
         except Exception as e:
-            if exception is None:
+            if pending or exception is None:
                 raise
             # Preserve the original call failure if its exception cannot be recorded.
             logger.warning("Failed to record call completion: %s", e)
             return
 
-        # A failed write must reach the caller: returning normally would let the
-        # action proceed although recovery could execute the call again.
-        self._j_runner_context.recordCallCompletion(
-            function_id, result_payload, exception_payload
-        )
+        if pending:
+            self._j_runner_context.finalizeCurrentCall(function_id, *payloads)
+        else:
+            self._j_runner_context.recordCallCompletion(function_id, *payloads)
 
     @staticmethod
     def _serialize_call_payloads(
         result: Any,
         exception: BaseException | None,
     ) -> tuple[bytes | None, bytes | None]:
+        """Encode either a successful return value or a recorded exception."""
         if exception is not None:
             return None, serialize_durable_exception(exception)
 
@@ -897,200 +850,42 @@ class FlinkRunnerContext(RunnerContext, ExecutionReporter):
             )
             raise UncapturableException(msg) from error
 
-    def _read_call_result_at(self, index: int) -> _PersistedCallResult | None:
-        current = self._j_runner_context.getCallResultFieldsAt(index)
-        if current is None:
-            return None
+    def _prepare_durable_call(
+        self, function_id: str, *, reserve: bool
+    ) -> _PersistedCallResult | None:
+        """Match the next journal entry without advancing the cursor.
 
-        function_id, status, result_payload, exception_payload = current
-        return _PersistedCallResult(
-            function_id=function_id,
-            status=status,
-            result_payload=bytes(result_payload)
-            if result_payload is not None
-            else None,
-            exception_payload=(
-                bytes(exception_payload) if exception_payload is not None else None
-            ),
-        )
+        A different ID invalidates the entire suffix. Persist that decision
+        before running user code, including when the new call is interrupted.
 
-    def _peek_current_call_result(self) -> _PersistedCallResult | None:
-        current = self._j_runner_context.getCurrentCallResultFields()
-        if current is None:
-            return None
+        Async and reconcilable calls reserve a slot on a miss. Only an entry
+        found during recovery can trigger reconciliation, so a new reservation
+        returns None just like a completion-only miss.
+        """
+        java = self._j_runner_context
+        saved = java.getCurrentCallResultFields()
+        if saved is not None:
+            saved_id, status, result, exception = saved
+            if saved_id == function_id:
+                return _PersistedCallResult(
+                    status=status,
+                    result_payload=bytes(result) if result is not None else None,
+                    exception_payload=bytes(exception)
+                    if exception is not None
+                    else None,
+                )
+            java.clearCallResultsFromCurrentIndexAndPersist()
 
-        function_id, status, result_payload, exception_payload = current
-        return _PersistedCallResult(
-            function_id=function_id,
-            status=status,
-            result_payload=bytes(result_payload)
-            if result_payload is not None
-            else None,
-            exception_payload=(
-                bytes(exception_payload) if exception_payload is not None else None
-            ),
-        )
-
-    def _append_pending_call(self, func: Callable, args: tuple, kwargs: dict) -> None:
-        self._j_runner_context.appendPendingCall(
-            durable_identity_for_call(func, args, kwargs),
-        )
-
-    def _finalize_current_call(
-        self,
-        func: Callable,
-        args: tuple,
-        kwargs: dict,
-        result: Any,
-        exception: BaseException | None,
-    ) -> None:
-        raise_if_uncapturable(exception)
-        if is_cancellation(exception):
-            # The attempt was cancelled: leave the slot pending, so recovery
-            # executes or reconciles the call instead of replaying the interruption.
-            return
-
-        function_id = durable_identity_for_call(func, args, kwargs)
-        result_payload, exception_payload = self._serialize_call_payloads(
-            result,
-            exception,
-        )
-        self._j_runner_context.finalizeCurrentCall(
-            function_id,
-            result_payload,
-            exception_payload,
-        )
-
-    def _clear_call_results_from_current_index_and_persist(self) -> None:
-        self._j_runner_context.clearCallResultsFromCurrentIndexAndPersist()
-
-    def _replay_terminal_call(self, func: Callable, args: tuple, kwargs: dict) -> Any:
-        is_hit, cached_result = self._try_get_cached_result(func, args, kwargs)
-        if not is_hit:
-            err_msg = "Expected a terminal durable call result but replay did not hit"
-            raise RuntimeError(err_msg)
-        return cached_result
-
-    def _plan_reconciler_execution(
-        self,
-        func: Callable,
-        args: tuple,
-        reconciler: Callable[[], Any],
-        kwargs: dict,
-    ) -> _ReconcilerExecutionPlan:
-        function_id = durable_identity_for_call(func, args, kwargs)
-        current = self._peek_current_call_result()
-        durable_call = partial(func, *args, **kwargs)
-
-        if current is None:
-            return _ReconcilerExecutionPlan(
-                "execute",
-                callable=durable_call,
-                needs_append_pending=True,
-            )
-
-        if current.function_id != function_id:
-            return _ReconcilerExecutionPlan(
-                "execute",
-                callable=durable_call,
-                needs_clear=True,
-                needs_append_pending=True,
-            )
-
-        if current.status != "PENDING":
-            return _ReconcilerExecutionPlan("replay")
-
-        return _ReconcilerExecutionPlan(
-            "execute",
-            callable=reconciler,
-        )
-
-    def _prepare_reconciler_execution(
-        self,
-        plan: _ReconcilerExecutionPlan,
-        func: Callable,
-        args: tuple,
-        kwargs: dict,
-    ) -> None:
-        if plan.needs_clear:
-            self._clear_call_results_from_current_index_and_persist()
-        if plan.needs_append_pending:
-            self._append_pending_call(func, args, kwargs)
-
-    def _matches_current_pending_call(
-        self,
-        func: Callable,
-        args: tuple,
-        kwargs: dict,
-    ) -> bool:
-        function_id = durable_identity_for_call(func, args, kwargs)
-        current = self._peek_current_call_result()
-        return (
-            current is not None
-            and current.function_id == function_id
-            and current.status == "PENDING"
-        )
-
-    def _execute_current_pending_call(
-        self,
-        execution_callable: Callable[[], Any],
-        func: Callable,
-        args: tuple,
-        kwargs: dict,
-    ) -> Any:
-        exception = None
-        result = None
-        try:
-            result = execution_callable()
-        except BaseException as e:
-            exception = e
-
-        self._finalize_current_call(func, args, kwargs, result, exception)
-
-        if exception is not None:
-            raise exception
-        return result
-
-    def _execute_and_record_completion_only(
-        self,
-        func: Callable,
-        args: tuple,
-        kwargs: dict,
-    ) -> Any:
-        exception = None
-        result = None
-        try:
-            result = func(*args, **kwargs)
-        except BaseException as e:
-            exception = e
-
-        self._record_call_completion(func, args, kwargs, result, exception)
-
-        if exception is not None:
-            raise exception
-        return result
-
-    def _run_completion_only_durable_execute(
-        self,
-        func: Callable,
-        args: tuple,
-        kwargs: dict,
-    ) -> Any:
-        if self._matches_current_pending_call(func, args, kwargs):
-            return self._execute_current_pending_call(
-                partial(func, *args, **kwargs),
-                func,
-                args,
-                kwargs,
-            )
-
-        is_hit, cached_result = self._try_get_cached_result(func, args, kwargs)
-        if is_hit:
-            return cached_result
-
-        return self._execute_and_record_completion_only(func, args, kwargs)
+        if reserve:
+            java.appendPendingCall(function_id)
+        return None
 
     def _read_terminal_outcome(self, current: _PersistedCallResult) -> Outcome:
+        """Decode a completed call for synchronous or asynchronous replay.
+
+        A completed entry with no payload represents a successful None result.
+        A decoding error belongs to this entry and surfaces as a failed outcome.
+        """
         try:
             if current.exception_payload is not None:
                 return Outcome.failure(
@@ -1116,39 +911,38 @@ class FlinkRunnerContext(RunnerContext, ExecutionReporter):
         durable_id: str | None = None,
         **kwargs: Any,
     ) -> Any:
-        """Synchronously execute the provided function with durable execution support.
-        Access to memory is prohibited within the function.
+        """Run a blocking call at the current position in the Action's journal.
 
-        The result of the function will be stored and returned when the same
-        durable_execute call is made again during job recovery. The arguments and the
-        result must be serializable.
+        A matching completed entry supplies the return value or exception.
+        A matching pending entry resumes through the reconciler if supplied,
+        or runs the function again. A different ID invalidates this entry
+        and all subsequent entries in the Action.
 
-        The function is executed synchronously in the current thread, blocking
-        the operator until completion.
+        Calls with a reconciler reserve an entry before invoking the function.
+        Other calls normally record only their final outcome.
         """
-        validated_reconciler = _validate_reconciler_callable(reconciler)
-        if durable_id is not None:
-            func = with_durable_id(func, durable_id)
+        reconciler = _validate_reconciler_callable(reconciler)
+        function_id = durable_identity_for_call(
+            func, args, kwargs, durable_id=durable_id
+        )
+        saved = self._prepare_durable_call(function_id, reserve=reconciler is not None)
+        if saved is not None and saved.status != "PENDING":
+            # A replayed exception consumes its position just like a return value.
+            self._j_runner_context.advanceCallIndexBy(1)
+            outcome = self._read_terminal_outcome(saved)
+            if outcome.error is not None:
+                raise outcome.error
+            return outcome.value
 
-        if validated_reconciler is not None:
-            plan = self._plan_reconciler_execution(
-                func,
-                args,
-                validated_reconciler,
-                kwargs,
-            )
-            if plan.mode == "replay":
-                return self._replay_terminal_call(func, args, kwargs)
-
-            self._prepare_reconciler_execution(plan, func, args, kwargs)
-            return self._execute_current_pending_call(
-                plan.callable,
-                func,
-                args,
-                kwargs,
-            )
-
-        return self._run_completion_only_durable_execute(func, args, kwargs)
+        # An interrupted async batch can leave a pending entry even when
+        # this invocation has no reconciler.
+        if saved is not None and reconciler is not None:
+            call = reconciler
+        else:
+            call = partial(func, *args, **kwargs)
+        return self._execute_sync_call(
+            function_id, call, pending=saved is not None or reconciler is not None
+        )
 
     @override
     def execute_async(
@@ -1190,25 +984,24 @@ class FlinkRunnerContext(RunnerContext, ExecutionReporter):
         durable_id: str | None = None,
         **kwargs: Any,
     ) -> DurableFuture[Any]:
-        """Asynchronously execute the provided function with durable execution support.
-        Access to memory is prohibited within the function.
+        """Create a durable future for a call on the worker pool.
 
-        The result of the function will be stored and returned when the same
-        durable_execute_async call is made again during job recovery. The arguments
-        and the result must be serializable.
+        The call ID is fixed when the future is created. The first await,
+        either directly or through gather, reserves the call's position or
+        replays its saved outcome. A future that is never awaited creates
+        no journal entry.
 
-        Important: The result is only recorded when the returned DurableFuture
-        is awaited. Fire-and-forget calls (not awaiting the result) will NOT be
-        recorded and cannot be recovered.
+        Keep argument values stable until the call runs. The worker receives
+        the original objects.
         """
-        validated_reconciler = _validate_reconciler_callable(reconciler)
-        if durable_id is not None:
-            func = with_durable_id(func, durable_id)
-
+        reconciler = _validate_reconciler_callable(reconciler)
+        function_id = durable_identity_for_call(
+            func, args, kwargs, durable_id=durable_id
+        )
         return SingleDurableFuture(
             self,
-            durable_identity_for_call(func, args, kwargs),
-            lambda: (partial(func, *args, **kwargs), validated_reconciler),
+            function_id,
+            lambda: (partial(func, *args, **kwargs), reconciler),
         )
 
     @property
