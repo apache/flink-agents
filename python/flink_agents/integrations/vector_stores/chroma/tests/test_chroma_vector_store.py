@@ -71,6 +71,61 @@ def test_chroma_defaults() -> None:
     assert store.collection_metadata == {}
     assert store.collection_metadata is not other.collection_metadata
     assert store.auto_create_collection is True
+    assert store.store_kwargs == {
+        "auto_create_collection": True,
+        "collection_metadata": {},
+    }
+
+
+def test_chroma_collection_overrides_stay_local() -> None:
+    store = ChromaVectorStore(
+        collection="docs",
+        collection_metadata={"source": "default"},
+        embedding_model=MockEmbeddingModel(name="mock"),
+    )
+    doc = Document(content="text", embedding=[1.0])
+    with patch.object(chromadb, "EphemeralClient") as factory:
+        client = factory.return_value
+        store.add(doc, collection_name="existing", auto_create_collection="false")
+        client.get_collection.assert_called_once_with(name="existing")
+        client.get_or_create_collection.assert_not_called()
+
+        where = {"category": "book"}
+        query = VectorStoreQuery(
+            query_text="text",
+            extra_args={"auto_create_collection": "FALSE", "where": where},
+        )
+        collection = client.get_collection.return_value
+        collection.query.return_value = {"documents": [[]]}
+        store.query(query)
+        client.get_collection.assert_called_with(name="docs")
+        assert collection.query.call_args.kwargs["where"] == where
+
+        store.add(doc, collection_metadata={"rank": 1})
+        client.get_or_create_collection.assert_called_once_with(
+            name="docs", metadata={"rank": 1}
+        )
+        store.add(doc)
+        client.get_or_create_collection.assert_called_with(
+            name="docs", metadata={"source": "default"}
+        )
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("auto_create_collection", "no"),
+        ("auto_create_collection", None),
+        ("collection_metadata", []),
+        ("collection_metadata", None),
+    ],
+)
+def test_chroma_rejects_invalid_collection_overrides(key: str, value: Any) -> None:
+    store = ChromaVectorStore()
+    with patch.object(chromadb, "EphemeralClient") as factory:
+        with pytest.raises(ValueError, match=key):
+            store.add(Document(content="text", embedding=[1.0]), **{key: value})
+        factory.assert_not_called()
 
 
 def test_chroma_configuration_metadata() -> None:
