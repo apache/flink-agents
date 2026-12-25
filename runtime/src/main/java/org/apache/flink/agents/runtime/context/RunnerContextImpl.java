@@ -1627,8 +1627,12 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
         return durableExecutionContext.getCurrentCallIndex();
     }
 
-    public Object[] getCallResultFieldsAt(int index) {
-        CallResult current = getCallResultAt(index);
+    /**
+     * Returns the current durable call result as an array of fields for bridge consumers, or null
+     * if no persisted slot exists at the current call index.
+     */
+    public Object[] getCurrentCallResultFields() {
+        CallResult current = getCurrentCallResult();
         if (current == null) {
             return null;
         }
@@ -1638,17 +1642,6 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
             current.getResultPayload(),
             current.getExceptionPayload()
         };
-    }
-
-    /**
-     * Returns the current durable call result as an array of fields for bridge consumers, or null
-     * if no persisted slot exists at the current call index.
-     */
-    public Object[] getCurrentCallResultFields() {
-        if (durableExecutionContext == null) {
-            return null;
-        }
-        return getCallResultFieldsAt(durableExecutionContext.getCurrentCallIndex());
     }
 
     protected <T> Outcome<T> readTerminalOutcomeAt(
