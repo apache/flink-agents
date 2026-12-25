@@ -744,7 +744,8 @@ a final outcome, the reconciler must implement the appropriate waiting or retry 
   produce the same result every time. Replaying the persisted result is what allows a
   model call or external query to be reused.
 - Results must support the runtime's serialization: Java uses JSON and the declared result
-  class; Python uses pickle-compatible results. Keep inputs serializable and stable.
+  class; Python uses pickle-compatible results. A result that cannot be serialized fails
+  the call after the function has run. Keep inputs serializable and stable.
 - Read and write Sensory/Short-term Memory and send Events in the Action body, outside
   the durable function and reconciler. Obtain Resources and Long-term Memory sets there
   too; operations on an already obtained `MemorySet` may be performed in a durable call.

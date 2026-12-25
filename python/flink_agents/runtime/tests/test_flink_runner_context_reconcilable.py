@@ -1948,22 +1948,19 @@ def test_call_result_persistence_failure_reaches_the_caller(
 
 
 @pytest.mark.parametrize("asynchronous", [False, True])
-def test_unserializable_result_leaves_async_slot_pending(
-    asynchronous: bool,
-) -> None:
-    lock = threading.Lock()
-
+def test_unserializable_result_fails_the_call(asynchronous: bool) -> None:
+    # Recovery matches calls by position, so returning the result unrecorded would
+    # make every later call in the Action, including recorded ones, execute again.
     def call() -> Any:
-        return lock
+        return {"session": threading.Lock()}
 
     store = _FakeJavaRunnerContext()
     ctx = _create_runner_context(store)
     try:
-        if asynchronous:
-            with pytest.raises(TypeError, match="pickle"):
-                _durable_call(ctx, asynchronous, call)
-        else:
-            assert _durable_call(ctx, asynchronous, call) is lock
+        with pytest.raises(
+            TypeError, match=r"result of type dict cannot be pickled .*_thread\.lock"
+        ):
+            _durable_call(ctx, asynchronous, call)
     finally:
         _close_runner_context(ctx)
 
