@@ -118,6 +118,11 @@ def test_opensearch_alias_lifecycle() -> None:
         "x-stability": "experimental",
         "x-since": "1.0.0",
     }
+    hints = get_type_hints(ResourceName.VectorStore.Java, include_extras=True)
+    assert get_args(hints["OPENSEARCH_VECTOR_STORE"]) == (
+        str,
+        Experimental(since="1.0.0"),
+    )
 
 
 def test_chroma_alias_lifecycle() -> None:
@@ -126,8 +131,8 @@ def test_chroma_alias_lifecycle() -> None:
         "x-stability": "experimental",
         "x-since": "1.0.0",
     }
-    hints = get_type_hints(ResourceName.VectorStore.Java, include_extras=True)
-    assert get_args(hints["OPENSEARCH_VECTOR_STORE"]) == (
+    hints = get_type_hints(ResourceName.VectorStore, include_extras=True)
+    assert get_args(hints["CHROMA_VECTOR_STORE"]) == (
         str,
         Experimental(since="1.0.0"),
     )

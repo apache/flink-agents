@@ -274,7 +274,7 @@ The Chroma integration currently has a Python implementation only. To use Chroma
 | `host` | str | `None` | Host for ChromaDB server connection. Mutually exclusive with `persist_directory` and `api_key` |
 | `port` | int | `8000` | Port for ChromaDB server connection (`1`–`65535`). Requires `host` to be set |
 | `api_key` | str | `None` | API key for Chroma Cloud connection. Mutually exclusive with `persist_directory` and `host` |
-| `client_settings` | Settings | `None` | ChromaDB `Settings` (or dict of settings fields) forwarded to the client in all modes |
+| `client_settings` | dict | `None` | Dict of `chromadb.config.Settings` fields used to build a fresh `Settings` instance per client in all modes |
 | `tenant` | str | `"default_tenant"` | ChromaDB tenant for multi-tenancy support |
 | `database` | str | `"default_database"` | ChromaDB database name |
 | `collection` | str | `"flink_agents_chroma_collection"` | Default collection used when a caller does not specify one |

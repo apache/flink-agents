@@ -103,62 +103,78 @@ def test_chroma_resolves_only_named_embedding_models() -> None:
 
 
 def test_chroma_client_modes_forward_options() -> None:
-    settings = Settings(anonymized_telemetry=False)
+    settings_dict = {"anonymized_telemetry": False}
 
     with patch.object(chromadb, "EphemeralClient") as ephemeral:
-        store = ChromaVectorStore(client_settings=settings, tenant="t1", database="d1")
-        _ = store.client
-        ephemeral.assert_called_once_with(settings=settings, tenant="t1", database="d1")
+        first = ChromaVectorStore(
+            client_settings=settings_dict, tenant="t1", database="d1"
+        )
+        second = ChromaVectorStore(
+            client_settings=settings_dict, tenant="t1", database="d1"
+        )
+        settings_dict["anonymized_telemetry"] = True
+        _ = first.client
+        _ = second.client
+        assert ephemeral.call_count == 2
+        first_kwargs = ephemeral.call_args_list[0].kwargs
+        second_kwargs = ephemeral.call_args_list[1].kwargs
+        assert first_kwargs["tenant"] == "t1"
+        assert first_kwargs["database"] == "d1"
+        assert isinstance(first_kwargs["settings"], Settings)
+        assert isinstance(second_kwargs["settings"], Settings)
+        assert first_kwargs["settings"] is not second_kwargs["settings"]
+        assert first_kwargs["settings"].anonymized_telemetry is False
+        assert second_kwargs["settings"].anonymized_telemetry is False
 
     with patch.object(chromadb, "PersistentClient") as persistent:
         store = ChromaVectorStore(
             persist_directory="/tmp/chroma-dir",
-            client_settings={"anonymized_telemetry": False},
             tenant="t2",
             database="d2",
         )
         _ = store.client
-        persistent.assert_called_once()
-        kwargs = persistent.call_args.kwargs
-        assert kwargs["path"] == "/tmp/chroma-dir"
-        assert kwargs["tenant"] == "t2"
-        assert kwargs["database"] == "d2"
-        assert isinstance(kwargs["settings"], Settings)
-        assert kwargs["settings"].anonymized_telemetry is False
+        persistent.assert_called_once_with(
+            path="/tmp/chroma-dir",
+            settings=None,
+            tenant="t2",
+            database="d2",
+        )
 
     with patch.object(chromadb, "HttpClient") as http_client:
         store = ChromaVectorStore(
             host="chroma.internal",
             port="9000",
-            client_settings=settings,
+            client_settings={"anonymized_telemetry": False},
             tenant="t3",
             database="d3",
         )
         _ = store.client
-        http_client.assert_called_once_with(
-            host="chroma.internal",
-            port=9000,
-            settings=settings,
-            tenant="t3",
-            database="d3",
-        )
+        http_client.assert_called_once()
+        kwargs = http_client.call_args.kwargs
+        assert kwargs["host"] == "chroma.internal"
+        assert kwargs["port"] == 9000
+        assert kwargs["tenant"] == "t3"
+        assert kwargs["database"] == "d3"
+        assert isinstance(kwargs["settings"], Settings)
+        assert kwargs["settings"].anonymized_telemetry is False
 
     with patch(
         "flink_agents.integrations.vector_stores.chroma.chroma_vector_store.CloudClient"
     ) as cloud_client:
         store = ChromaVectorStore(
             api_key="cloud-secret-key",
-            client_settings=settings,
+            client_settings={"anonymized_telemetry": False},
             tenant="t4",
             database="d4",
         )
         _ = store.client
-        cloud_client.assert_called_once_with(
-            tenant="t4",
-            database="d4",
-            api_key="cloud-secret-key",
-            settings=settings,
-        )
+        cloud_client.assert_called_once()
+        kwargs = cloud_client.call_args.kwargs
+        assert kwargs["tenant"] == "t4"
+        assert kwargs["database"] == "d4"
+        assert kwargs["api_key"] == "cloud-secret-key"
+        assert isinstance(kwargs["settings"], Settings)
+        assert kwargs["settings"].anonymized_telemetry is False
 
 
 @pytest.mark.parametrize(
@@ -179,6 +195,14 @@ def test_chroma_client_modes_forward_options() -> None:
         ({"auto_create_collection": "not-a-bool"}, "auto_create_collection"),
         ({"auto_create_collection": None}, "auto_create_collection"),
         ({"client_settings": "not-settings"}, "client_settings"),
+        (
+            {"client_settings": Settings(anonymized_telemetry=False)},
+            "client_settings",
+        ),
+        (
+            {"client_settings": {"chroma_server_http_port": "not-an-int"}},
+            "client_settings",
+        ),
         ({"host": "localhost", "port": 0}, "port"),
         ({"host": "localhost", "port": 65536}, "port"),
         ({"host": "localhost", "port": True}, "port"),

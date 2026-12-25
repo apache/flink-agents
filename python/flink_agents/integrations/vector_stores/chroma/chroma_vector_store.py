@@ -17,8 +17,8 @@
 ################################################################################
 from __future__ import annotations
 
+import copy
 import uuid
-from collections.abc import Mapping
 from threading import Lock
 from typing import TYPE_CHECKING, Any, ClassVar, Dict, Generator, List
 
@@ -47,7 +47,7 @@ from flink_agents.api.vector_stores.vector_store import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
 
 DEFAULT_COLLECTION = "flink_agents_chroma_collection"
 
@@ -101,10 +101,12 @@ class ChromaVectorStoreConfiguration(BaseVectorStoreConfiguration):
             "persist_directory and host."
         ),
     )
-    CLIENT_SETTINGS: ClassVar[ResourceOption[Settings]] = ResourceOption(
+    CLIENT_SETTINGS: ClassVar[ResourceOption[dict]] = ResourceOption(
         "client_settings",
-        Settings,
-        description="ChromaDB client settings for advanced configuration.",
+        dict,
+        description=(
+            "ChromaDB client settings as a dict of chromadb.config.Settings fields."
+        ),
     )
     TENANT: ClassVar[ResourceOption[str]] = ResourceOption(
         "tenant",
@@ -145,9 +147,19 @@ class ChromaVectorStoreConfiguration(BaseVectorStoreConfiguration):
 
     def __init__(self, arguments: Mapping[str, Any]) -> None:
         """Convert and validate ChromaDB initialization arguments."""
-        remaining, parsed_settings = _extract_client_settings(arguments)
-        super().__init__(remaining)
-        self._values[self.CLIENT_SETTINGS] = parsed_settings
+        super().__init__(arguments)
+        client_settings = self.get(self.CLIENT_SETTINGS)
+        if client_settings is not None:
+            copied = copy.deepcopy(client_settings)
+            try:
+                Settings(**copied)
+            except (TypeError, ValueError):
+                err_msg = (
+                    f"{self.CLIENT_SETTINGS.get_key()}: invalid ChromaDB Settings "
+                    "options."
+                )
+                raise ValueError(err_msg) from None
+            self._values[self.CLIENT_SETTINGS] = copied
         modes = [
             option.get_key()
             for option in (self.API_KEY, self.HOST, self.PERSIST_DIRECTORY)
@@ -163,34 +175,6 @@ class ChromaVectorStoreConfiguration(BaseVectorStoreConfiguration):
         if self.PORT.get_key() in arguments and self.get(self.HOST) is None:
             err_msg = "port requires host to be set."
             raise ValueError(err_msg)
-
-
-def _extract_client_settings(
-    arguments: Mapping[str, Any],
-) -> tuple[Mapping[str, Any], Settings | None]:
-    """Validate and extract ``client_settings`` before Pydantic v2 validation.
-
-    ChromaDB 1.0.x defines ``Settings`` on Pydantic v1; passing a v1 ``Settings``
-    instance or mapping through Pydantic v2 model validation raises ``TypeError``.
-    """
-    key = ChromaVectorStoreConfiguration.CLIENT_SETTINGS.get_key()
-    if key not in arguments:
-        return arguments, None
-    raw = arguments[key]
-    remaining = {k: v for k, v in arguments.items() if k != key}
-    if raw is None:
-        return remaining, None
-    if isinstance(raw, Settings):
-        return remaining, raw
-    if isinstance(raw, Mapping):
-        try:
-            settings = Settings(**raw)
-        except (TypeError, ValueError):
-            err_msg = f"{key}: invalid ChromaDB Settings mapping."
-            raise ValueError(err_msg) from None
-        return remaining, settings
-    err_msg = f"{key}: expected a ChromaDB Settings instance or mapping."
-    raise ValueError(err_msg)
 
 
 class ChromaVectorStore(CollectionManageableVectorStore):
@@ -212,10 +196,7 @@ class ChromaVectorStore(CollectionManageableVectorStore):
     host: str | None = None
     port: int = _store_configuration.PORT.get_default_value()
     api_key: str | None = None
-    # Validated as ``chromadb.config.Settings | None`` by
-    # ``ChromaVectorStoreConfiguration``; typed as ``Any`` here because
-    # ChromaDB 1.0.x defines ``Settings`` on Pydantic v1.
-    client_settings: Any = None
+    client_settings: Dict[str, Any] | None = None
     tenant: str = _store_configuration.TENANT.get_default_value()
     database: str = _store_configuration.DATABASE.get_default_value()
 
@@ -243,31 +224,36 @@ class ChromaVectorStore(CollectionManageableVectorStore):
             if self.__client is not None:
                 return self.__client
 
+            settings = (
+                Settings(**self.client_settings)
+                if self.client_settings is not None
+                else None
+            )
             if self.api_key is not None:
                 self.__client = CloudClient(
                     tenant=self.tenant,
                     database=self.database,
                     api_key=self.api_key,
-                    settings=self.client_settings,
+                    settings=settings,
                 )
             elif self.host is not None:
                 self.__client = chromadb.HttpClient(
                     host=self.host,
                     port=self.port,
-                    settings=self.client_settings,
+                    settings=settings,
                     tenant=self.tenant,
                     database=self.database,
                 )
             elif self.persist_directory is not None:
                 self.__client = chromadb.PersistentClient(
                     path=self.persist_directory,
-                    settings=self.client_settings,
+                    settings=settings,
                     tenant=self.tenant,
                     database=self.database,
                 )
             else:
                 self.__client = chromadb.EphemeralClient(
-                    settings=self.client_settings,
+                    settings=settings,
                     tenant=self.tenant,
                     database=self.database,
                 )
