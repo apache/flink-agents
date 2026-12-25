@@ -52,7 +52,12 @@ from flink_agents.api.runner_context import (
 )
 from flink_agents.api.subagent import SubagentFuture, SubagentSetup
 from flink_agents.api.trace import ExecutionReporter
-from flink_agents.plan.exceptions import is_cancellation, raise_if_uncapturable
+from flink_agents.plan.exceptions import (
+    UncapturableException,
+    is_cancellation,
+    raise_if_framework_fault_or_cancellation,
+    raise_if_uncapturable,
+)
 from flink_agents.runtime.async_future import (
     GatherAsyncFuture,
     SingleAsyncFuture,
@@ -116,22 +121,6 @@ class _ReconcilerExecutionPlan:
     callable: Callable[[], Any] | None = None
     needs_clear: bool = False
     needs_append_pending: bool = False
-
-
-def _pickle_call_result(result: Any) -> bytes:
-    """Pickle a durable call result, or fail instead of leaving its slot unrecorded.
-
-    Recovery matches recorded calls by position, so a skipped record would make
-    every later call in the Action execute again.
-    """
-    try:
-        return cloudpickle.dumps(result)
-    except Exception as e:
-        msg = (
-            f"The durable call result of type {type(result).__qualname__} cannot be "
-            f"pickled ({e}). Return a pickle-compatible result."
-        )
-        raise TypeError(msg) from e
 
 
 class FlinkRunnerContext(RunnerContext, ExecutionReporter):
@@ -871,9 +860,16 @@ class FlinkRunnerContext(RunnerContext, ExecutionReporter):
             return
 
         function_id = durable_identity_for_call(func, args, kwargs)
-        result_payload, exception_payload = self._serialize_call_payloads(
-            result, exception
-        )
+        try:
+            result_payload, exception_payload = self._serialize_call_payloads(
+                result, exception
+            )
+        except Exception as e:
+            if exception is None:
+                raise
+            # Preserve the original call failure if its exception cannot be recorded.
+            logger.warning("Failed to record call completion: %s", e)
+            return
 
         # A failed write must reach the caller: returning normally would let the
         # action proceed although recovery could execute the call again.
@@ -886,11 +882,19 @@ class FlinkRunnerContext(RunnerContext, ExecutionReporter):
         result: Any,
         exception: BaseException | None,
     ) -> tuple[bytes | None, bytes | None]:
-        result_payload = None if exception else _pickle_call_result(result)
-        exception_payload = (
-            serialize_durable_exception(exception) if exception else None
-        )
-        return result_payload, exception_payload
+        if exception is not None:
+            return None, serialize_durable_exception(exception)
+
+        try:
+            return cloudpickle.dumps(result), None
+        except Exception as error:
+            raise_if_framework_fault_or_cancellation(error)
+            # A tool handler must not continue past a gap in the replay journal.
+            msg = (
+                f"The durable call result of type {type(result).__qualname__} "
+                "cannot be pickled. Return a pickle-compatible result."
+            )
+            raise UncapturableException(msg) from error
 
     def _read_call_result_at(self, index: int) -> _PersistedCallResult | None:
         current = self._j_runner_context.getCallResultFieldsAt(index)
