@@ -651,6 +651,14 @@ Java's `getResultClass()` provides the type needed to deserialize a saved result
 
 #### Recovery Behavior
 
+With an Action State Store enabled, the runtime persists both successful results and
+ordinary exceptions raised by the durable function. On recovery, if it finds a matching
+saved outcome, it replays the result or exception without executing the function again.
+
+The runtime propagates framework errors, such as failures to serialize or persist a
+result, without recording them as failures of the function. If no outcome was saved,
+the function may run again on recovery.
+
 See [Recovery flow]({{< ref "docs/operations/consistency#recovery-flow" >}}) for how recovery
 handles saved outcomes and in-flight calls, and
 [Known limitations]({{< ref "docs/operations/consistency#known-limitations" >}})
@@ -745,8 +753,6 @@ a final outcome, the reconciler must implement the appropriate waiting or retry 
   model call or external query to be reused.
 - Results must support the runtime's serialization: Java uses JSON and the declared result
   class; Python uses pickle-compatible results. Keep inputs serializable and stable.
-  If Python cannot pickle a result, let the Action fail rather than continuing with
-  another durable call. The function has already run and may run again on recovery.
 - Read and write Sensory/Short-term Memory and send Events in the Action body, outside
   the durable function and reconciler. Obtain Resources and Long-term Memory sets there
   too; operations on an already obtained `MemorySet` may be performed in a durable call.

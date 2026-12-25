@@ -1806,11 +1806,17 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
         return result;
     }
 
-    protected byte[] serializeDurableResult(Object result) throws JsonProcessingException {
+    protected byte[] serializeDurableResult(Object result) throws Exception {
         if (result == null) {
             return null;
         }
-        return OBJECT_MAPPER.writeValueAsBytes(result);
+        try {
+            return OBJECT_MAPPER.writeValueAsBytes(result);
+        } catch (Exception e) {
+            // A tool handler must not continue past a gap in the replay journal.
+            AsyncFutureImpl.rethrowFatal(e);
+            throw UncapturableException.wrap(e);
+        }
     }
 
     protected byte[] serializeDurableException(Exception exception) throws JsonProcessingException {
