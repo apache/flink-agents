@@ -278,8 +278,8 @@ The Chroma integration currently has a Python implementation only. To use Chroma
 | `tenant` | str | `"default_tenant"` | ChromaDB tenant for multi-tenancy support |
 | `database` | str | `"default_database"` | ChromaDB database name |
 | `collection` | str | `"flink_agents_chroma_collection"` | Default collection used when a caller does not specify one |
-| `collection_metadata` | dict | `{}` | Metadata for the collection (applied only when the read / write paths auto-create it) |
-| `auto_create_collection` | bool | `True` | Whether read / write paths auto-create the collection when it's missing |
+| `collection_metadata` | dict | `{}` | Metadata applied when the store automatically creates a collection |
+| `auto_create_collection` | bool | `True` | Whether `add()` and `query()` create a missing collection |
 
 Specify at most one of `persist_directory`, `host`, or `api_key`; omitting all three selects in-memory mode.
 

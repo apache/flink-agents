@@ -139,10 +139,7 @@ class ChromaVectorStoreConfiguration(BaseVectorStoreConfiguration):
         "auto_create_collection",
         bool,
         default=True,
-        description=(
-            "Whether read and write paths auto-create the collection when it "
-            "is missing."
-        ),
+        description="Whether add() and query() create a missing collection.",
     )
 
     def __init__(self, arguments: Mapping[str, Any]) -> None:
@@ -268,7 +265,6 @@ class ChromaVectorStore(CollectionManageableVectorStore):
     @override
     def store_kwargs(self) -> Dict[str, Any]:
         return {
-            "collection": self.collection,
             "collection_metadata": self.collection_metadata,
             "auto_create_collection": self.auto_create_collection,
         }
@@ -427,13 +423,17 @@ class ChromaVectorStore(CollectionManageableVectorStore):
         overridden via kwargs) and attaches ``collection_metadata`` only when
         creating.
         """
+        # Java calls the embedding hooks directly, without merging the store defaults.
+        options = self._store_configuration._parse_partial_arguments(
+            {key: kwargs.get(key, value) for key, value in self.store_kwargs.items()}
+        )
         name = collection_name or self.collection
-        create = kwargs.get("auto_create_collection", self.auto_create_collection)
-        if not create:
+        if not options["auto_create_collection"]:
             return self.client.get_collection(name=name)
         # ChromaDB rejects empty metadata dicts — pass None instead.
-        metadata = kwargs.get("collection_metadata", self.collection_metadata) or None
-        return self.client.get_or_create_collection(name=name, metadata=metadata)
+        return self.client.get_or_create_collection(
+            name=name, metadata=options["collection_metadata"] or None
+        )
 
 
 # =============================================================================
