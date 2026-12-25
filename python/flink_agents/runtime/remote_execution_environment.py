@@ -19,11 +19,7 @@ import os
 from typing import Any, Callable, Dict
 
 import cloudpickle
-from pyflink.common.typeinfo import (
-    ExternalTypeInfo,
-    PickledBytesTypeInfo,
-    RowTypeInfo,
-)
+from pyflink.common.typeinfo import PickledBytesTypeInfo, RowTypeInfo
 from pyflink.datastream import (
     DataStream,
     KeyedStream,
@@ -222,13 +218,15 @@ class RemoteAgentBuilder(AgentBuilder):
         return self.__output_stream
 
     def _row_stream(self, row_type_info: RowTypeInfo) -> DataStream:
-        """Emit physical rows converted directly from the Java Event payload."""
+        """Emit rows with the declared DataStream type on both conversion paths."""
         if is_java_convertible_type(row_type_info):
             return self._agent_output_stream(row_type_info)
         shape = row_shape(row_type_info)
+        # Let from_data_stream apply the Table schema. Wrapping BIG_DEC in
+        # ExternalTypeInfo here would require precision and scale too early.
         return self._raw_output_stream().map(
             lambda b: to_row(cloudpickle.loads(b), shape),
-            output_type=ExternalTypeInfo(row_type_info),
+            output_type=row_type_info,
         )
 
     def to_datastream(self, output_type: Any = None) -> DataStream:

@@ -139,12 +139,7 @@ def infer_row_type_info(cls: Any) -> RowTypeInfo:
 
 
 def _unwrap_type_info(decl: Any) -> Any:
-    """Unwrap an ``ExternalTypeInfo`` to its inner ``TypeInformation``.
-
-    A Table terminal accepts an ``ExternalTypeInfo``-wrapped ``RowTypeInfo`` (the
-    form its Row serializer needs); resolution and canonicalization compare the
-    inner row type, so the wrapper is transparent to declaration equality.
-    """
+    """Accept caller-supplied ``ExternalTypeInfo`` by resolving its inner type."""
     if isinstance(decl, ExternalTypeInfo):
         return decl._type_info
     return decl

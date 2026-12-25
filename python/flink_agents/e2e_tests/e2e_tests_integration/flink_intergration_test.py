@@ -19,6 +19,7 @@ import json
 import os
 import sysconfig
 from collections import Counter
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -125,6 +126,33 @@ def test_scalar_output_to_single_column_table(
     table = builder.apply(ScalarOutputAgent()).to_table(schema=schema)
     with table.execute().collect() as results:
         assert Counter(row[0] for row in results) == Counter(values)
+
+
+@pytest.mark.parametrize("as_table", [False, True], ids=["datastream", "table"])
+def test_decimal_row_output(as_table: bool) -> None:
+    """Preserve decimal precision and scale through the Python Row conversion."""
+    config = Configuration()
+    config.set_string("restart-strategy.type", "disable")
+    env = StreamExecutionEnvironment.get_execution_environment(config)
+    env.set_parallelism(1)
+    agents_env = AgentsExecutionEnvironment.get_execution_environment(env)
+    price = Decimal("12345678901234567890.123400")
+    source = env.from_collection([{"value": Row(price=price)}])
+    builder = agents_env.from_datastream(source, key_selector=lambda _: "key").apply(
+        ScalarOutputAgent()
+    )
+    if as_table:
+        schema = Schema.new_builder().column("price", DataTypes.DECIMAL(26, 6)).build()
+        results = builder.to_table(schema=schema).execute().collect()
+    else:
+        row_type = Types.ROW_NAMED(["price"], [Types.BIG_DEC()])
+        output = builder.to_datastream(row_type)
+        assert output.get_type() == row_type
+        # Force the Row serializer to run before collecting the Python value.
+        results = output.rebalance().map(lambda row: row).execute_and_collect()
+    with results:
+        (row,) = list(results)
+    assert row[0].as_tuple() == price.as_tuple()
 
 
 @pytest.mark.parametrize(
