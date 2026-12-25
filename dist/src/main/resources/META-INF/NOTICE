@@ -191,9 +191,10 @@ Copyright 2010-2012 CS Systèmes d'Information
 Jackson JSON processor
 Copyright 2007-, Tatu Saloranta (tatu.saloranta@iki.fi)
 
-Jackson Core includes FastDoubleParser under the MIT license.
+Jackson Core 2.15.3 in Fluss bundles FastDoubleParser 0.9.0 under the MIT license.
 Copyright © 2023 Werner Randelshofer, Switzerland.
-See META-INF/FastDoubleParser-LICENSE and META-INF/FastDoubleParser-NOTICE.
+See licenses/LICENSE.fluss-fastdoubleparser and
+licenses/NOTICE.fluss-fastdoubleparser.
 
 Apache Arrow Vectors, Format, Memory - Core and Memory - Netty
 Copyright 2024 The Apache Software Foundation
