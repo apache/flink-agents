@@ -74,6 +74,26 @@ class RunnerContextImplDurableExecuteTest {
     }
 
     @Test
+    void rejectsOffMailboxCallLookupWithoutDurableContext() {
+        IllegalStateException offMailbox = new IllegalStateException("Not on the mailbox thread");
+        RunnerContextImpl context =
+                new RunnerContextImpl(
+                        null,
+                        () -> {
+                            throw offMailbox;
+                        },
+                        new AgentPlan(Map.of()),
+                        null,
+                        "test-job",
+                        null,
+                        false);
+
+        assertSame(
+                offMailbox,
+                assertThrows(IllegalStateException.class, context::getCurrentCallResultFields));
+    }
+
+    @Test
     void testDurableExecuteLegacyCall() throws Exception {
         RunnerContextImpl context = createContext(new ActionState(null));
         TestDurableCallable<String> callable =
