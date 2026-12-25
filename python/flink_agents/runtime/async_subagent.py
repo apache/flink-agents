@@ -17,7 +17,7 @@
 ################################################################################
 """Runtime scheduling and durable recovery for remote asynchronous runs."""
 
-import time
+import threading
 from typing import Any
 
 from flink_agents.api.runner_context import RunnerContext
@@ -44,12 +44,21 @@ class AsyncSubagentExecutor(SubagentExecutor):
                 ),
             ),
         )
+        closing = ctx.executor.closing
         delegate = ctx.durable_execute_async(
             self._await_until_terminal,
             session_id,
             call_id,
+            closing,
             durable_id=f"{session_id}#{call_id}#await",
         )
+
+        def cancel_remote() -> None:
+            # Finalizing a suspended gather cancels its unfinished handles.
+            # During shutdown their remote runs must survive for recovery.
+            if not closing.is_set():
+                self.setup.call_cancel_request(session_id, call_id)
+
         return SubagentFutureImpl(
             session_id,
             call_id,
@@ -57,14 +66,22 @@ class AsyncSubagentExecutor(SubagentExecutor):
             self.pending_call_registry(),
             probe=lambda: self.setup.call_query_status(session_id, call_id).state
             in (RunStatus.State.COMPLETED, RunStatus.State.FAILED),
-            remote_cancel=lambda: self.setup.call_cancel_request(session_id, call_id),
+            remote_cancel=cancel_remote,
         )
 
-    def _await_until_terminal(self, session_id: str, call_id: str) -> SubagentResult:
-        while True:
+    def _await_until_terminal(
+        self, session_id: str, call_id: str, closing: threading.Event
+    ) -> SubagentResult:
+        while not closing.is_set():
             probe = self.setup.call_query_status(session_id, call_id)
+            if closing.is_set():
+                break
             if probe.state == RunStatus.State.COMPLETED:
                 return self.setup.call_fetch_result(session_id, call_id)
             if probe.state == RunStatus.State.FAILED:
                 return SubagentResult.error(probe.error or "run failed")
-            time.sleep(self.setup.status_poll_interval.total_seconds())
+            closing.wait(self.setup.status_poll_interval.total_seconds())
+
+        # An interrupt leaves the durable await pending for recovery.
+        msg = f"Stopped waiting for sub-agent run {session_id}#{call_id}."
+        raise InterruptedError(msg)

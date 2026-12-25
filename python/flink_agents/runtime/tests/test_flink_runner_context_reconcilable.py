@@ -19,7 +19,6 @@ import asyncio
 import threading
 import time
 import uuid
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any, Callable, Dict, List, Sequence
@@ -51,7 +50,10 @@ from flink_agents.runtime.durable_exception import deserialize_durable_exception
 from flink_agents.runtime.durable_execution import (
     durable_identity_for_call,
 )
-from flink_agents.runtime.flink_runner_context import FlinkRunnerContext
+from flink_agents.runtime.flink_runner_context import (
+    FlinkRunnerContext,
+    create_async_thread_pool,
+)
 
 
 @dataclass
@@ -221,7 +223,7 @@ def _create_runner_context(
 ) -> FlinkRunnerContext:
     ctx = FlinkRunnerContext.__new__(FlinkRunnerContext)
     ctx._j_runner_context = j_runner_context
-    ctx.executor = ThreadPoolExecutor(max_workers=executor_workers)
+    ctx.executor = create_async_thread_pool(executor_workers)
     ctx._FlinkRunnerContext__agent_plan = None
     ctx._FlinkRunnerContext__ltm = None
     ctx._FlinkRunnerContext__config = config or AgentConfiguration({})
