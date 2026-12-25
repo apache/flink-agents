@@ -28,8 +28,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -39,6 +41,87 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /** Tests reconstruction from Event JSON without an embedded Python interpreter. */
 class PythonOutputConverterTest {
+    @Test
+    void restoresBasicTypesFromNamedPythonRow() throws Exception {
+        BigInteger large = BigInteger.TEN.pow(30);
+        TypeInformation<Row> type =
+                Types.ROW_NAMED(
+                        new String[] {"qty", "letter", "price", "time", "seq"},
+                        Types.BIG_INT,
+                        Types.CHAR,
+                        Types.BIG_DEC,
+                        Types.INSTANT,
+                        Types.INT);
+        Map<String, Object> payload =
+                Map.of(
+                        "type", "Row",
+                        "fields", List.of("time", "price", "letter", "qty", "seq"),
+                        "values",
+                                List.of(
+                                        List.of(-1, 123456789),
+                                        "12345678901234567890.123400",
+                                        "€",
+                                        large,
+                                        99),
+                        "value_types", Map.of("0", "Instant", "1", "BigDecimal"));
+        assertThat(fromJson(type, payload))
+                .isEqualTo(
+                        Row.of(
+                                large,
+                                '€',
+                                new BigDecimal("12345678901234567890.123400"),
+                                Instant.ofEpochSecond(-1, 123456789),
+                                99));
+        assertThat(fromJson(type, Arrays.asList(7, null, null, null, 99)))
+                .isEqualTo(Row.of(BigInteger.valueOf(7), null, null, null, 99));
+    }
+
+    @Test
+    void convertsNestedValuesAndMapKeys() throws Exception {
+        assertThat(
+                        fromJson(
+                                Types.MAP(Types.CHAR, Types.LIST(Types.BIG_INT)),
+                                Map.of("A", List.of(7))))
+                .isEqualTo(Map.of('A', List.of(BigInteger.valueOf(7))));
+        assertThat(fromJson(Types.MAP(Types.BIG_INT, Types.BIG_DEC), Map.of("7", "0.1200")))
+                .isEqualTo(Map.of(BigInteger.valueOf(7), new BigDecimal("0.1200")));
+        assertThat(
+                        fromJson(
+                                Types.MAP(Types.BIG_DEC, Types.INSTANT),
+                                Map.of("1.20", List.of(-1, 42))))
+                .isEqualTo(Map.of(new BigDecimal("1.20"), Instant.ofEpochSecond(-1, 42)));
+        assertThat(
+                        fromJson(
+                                Types.MAP(Types.INSTANT, Types.BIG_DEC),
+                                Map.of("1970-01-01T00:00:00Z", 7)))
+                .isEqualTo(Map.of(Instant.EPOCH, BigDecimal.valueOf(7)));
+    }
+
+    @Test
+    void rejectsInvalidBasicValues() {
+        assertThatThrownBy(() -> fromJson(Types.BIG_INT, 1.5))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> fromJson(Types.BIG_DEC, "NaN"))
+                .isInstanceOf(IllegalArgumentException.class);
+        for (String value : List.of("", "ab", "😀", "\uD800")) {
+            assertThatThrownBy(() -> new PythonOutputConverter(Types.CHAR).convert(value))
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
+        for (Object value :
+                List.of(
+                        7,
+                        "123",
+                        List.of(1),
+                        List.of(1.5, 0),
+                        List.of(1, 0.5),
+                        List.of(1, -1),
+                        List.of(1, 1_000_000_000),
+                        List.of(Long.MAX_VALUE, 0))) {
+            assertThatThrownBy(() -> fromJson(Types.INSTANT, value))
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
+    }
+
     @Test
     void restoresRowFieldsByNameAndConvertsNumbers() throws Exception {
         Object result =
