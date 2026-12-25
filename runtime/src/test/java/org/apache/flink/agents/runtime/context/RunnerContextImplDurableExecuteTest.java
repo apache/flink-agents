@@ -18,6 +18,7 @@
 
 package org.apache.flink.agents.runtime.context;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.flink.agents.api.Event;
 import org.apache.flink.agents.api.vectorstores.Document;
@@ -270,6 +271,29 @@ class RunnerContextImplDurableExecuteTest {
         CallResult pending =
                 context.getDurableExecutionContext().getActionState().getCallResults().get(0);
         assertTrue(pending.isPending(), "interrupted pending slot should remain unfinalized");
+    }
+
+    @Test
+    void interruptionDuringResultSerializationLeavesTheCallPending() {
+        class InterruptedResult {
+            public String getValue() throws InterruptedException {
+                throw new InterruptedException();
+            }
+        }
+        ActionState state = new ActionState(null);
+        RunnerContextImpl context = createContext(state);
+        var call =
+                new TestReconcilableCallable<>(
+                        "call",
+                        InterruptedResult.class,
+                        InterruptedResult::new,
+                        () -> fail("a new call must not reconcile"));
+
+        JsonProcessingException failure =
+                assertThrows(JsonProcessingException.class, () -> context.durableExecute(call));
+        assertInstanceOf(InterruptedException.class, failure.getCause());
+        assertTrue(Thread.interrupted());
+        assertTrue(state.getCallResult(0).isPending());
     }
 
     @Test

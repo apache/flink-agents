@@ -46,6 +46,7 @@ from flink_agents.plan.actions.context_retrieval_action import (
     process_context_retrieval_request,
 )
 from flink_agents.plan.configuration import AgentConfiguration
+from flink_agents.plan.exceptions import UncapturableException
 from flink_agents.runtime.durable_exception import deserialize_durable_exception
 from flink_agents.runtime.durable_execution import (
     durable_identity_for_call,
@@ -1947,30 +1948,89 @@ def test_call_result_persistence_failure_reaches_the_caller(
     )
 
 
-@pytest.mark.parametrize("asynchronous", [False, True])
-def test_unserializable_result_leaves_async_slot_pending(
-    asynchronous: bool,
-) -> None:
-    lock = threading.Lock()
-
+@pytest.mark.parametrize("mode", ["sync", "reconciler", "async"])
+def test_unserializable_result_fails_the_call(mode: str) -> None:
     def call() -> Any:
-        return lock
+        return {"session": threading.Lock()}
+
+    store = _FakeJavaRunnerContext()
+    ctx = _create_runner_context(store)
+
+    def execute() -> None:
+        if mode == "reconciler":
+            ctx.durable_execute(call, reconciler=call)
+        else:
+            _durable_call(ctx, mode == "async", call)
+
+    try:
+        with pytest.raises(
+            UncapturableException, match="result of type dict cannot be pickled"
+        ) as caught:
+            execute()
+    finally:
+        _close_runner_context(ctx)
+
+    assert isinstance(caught.value.__cause__, TypeError)
+    assert "record" not in store.operations
+    assert [call.status for call in store.call_results] == (
+        [] if mode == "sync" else ["PENDING"]
+    )
+
+
+def test_result_pickling_preserves_cancellation() -> None:
+    class InterruptedResult:
+        def __reduce__(self) -> Any:
+            raise InterruptedError
 
     store = _FakeJavaRunnerContext()
     ctx = _create_runner_context(store)
     try:
-        if asynchronous:
-            with pytest.raises(TypeError, match="pickle"):
-                _durable_call(ctx, asynchronous, call)
-        else:
-            assert _durable_call(ctx, asynchronous, call) is lock
+        with pytest.raises(InterruptedError):
+            ctx.durable_execute(InterruptedResult)
     finally:
         _close_runner_context(ctx)
 
-    assert "record" not in store.operations
-    assert [call.status for call in store.call_results] == (
-        ["PENDING"] if asynchronous else []
+    assert not store.call_results
+
+
+def test_unserializable_tool_result_stops_later_calls_until_recovery() -> None:
+    from flink_agents.api.tools.tool import ToolType
+    from flink_agents.plan.actions.tool_call_action import process_tool_request
+    from flink_agents.plan.tests.actions.test_tool_call_action import (
+        parallel_trace_request,
+        trace_context,
     )
+
+    store = _FakeJavaRunnerContext()
+    request = parallel_trace_request()
+    calls = []
+
+    def search(query: str) -> Any:
+        calls.append(query)
+        if query == "call-2" and calls.count(query) == 1:
+            return threading.Lock()
+        return "ok"
+
+    tool = MagicMock()
+    tool.tool_type.return_value = ToolType.FUNCTION
+    tool.call.side_effect = search
+
+    def attempt() -> None:
+        store.current_call_index = 0
+        runner = _create_runner_context(store)
+        try:
+            ctx, _ = trace_context(tool)
+            ctx.durable_execute = runner.durable_execute
+            asyncio.run(process_tool_request(request, ctx))
+        finally:
+            _close_runner_context(runner)
+
+    with pytest.raises(UncapturableException):
+        attempt()
+    assert calls == ["call-1", "call-2"]
+
+    attempt()
+    assert calls == ["call-1", "call-2", "call-2", "call-3"]
 
 
 @pytest.mark.parametrize("asynchronous", [False, True])

@@ -651,6 +651,14 @@ Java's `getResultClass()` provides the type needed to deserialize a saved result
 
 #### Recovery Behavior
 
+With an Action State Store enabled, the runtime persists both successful results and
+ordinary exceptions raised by the durable function. On recovery, if it finds a matching
+saved outcome, it replays the result or exception without executing the function again.
+
+The runtime propagates framework errors, such as failures to serialize or persist a
+result, without recording them as failures of the function. If no outcome was saved,
+the function may run again on recovery.
+
 See [Recovery flow]({{< ref "docs/operations/consistency#recovery-flow" >}}) for how recovery
 handles saved outcomes and in-flight calls, and
 [Known limitations]({{< ref "docs/operations/consistency#known-limitations" >}})
