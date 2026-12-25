@@ -30,6 +30,7 @@ from flink_agents.api.subagent import (
     RunStatus,
     SubagentResult,
 )
+from flink_agents.plan.configuration import AgentConfiguration
 from flink_agents.runtime.flink_runner_context import close_async_thread_pool
 from flink_agents.runtime.subagent_executor import SubagentExecutor
 from flink_agents.runtime.tests.future_test_utils import (  # noqa: F401
@@ -546,3 +547,60 @@ def test_closing_the_pool_interrupts_the_await_and_recovery_resumes_it() -> None
 
     assert result.result == "done:ping"
     assert setup.post_count() == 1
+
+
+def test_finalizing_a_gather_after_shutdown_does_not_cancel_remote_runs() -> None:
+    setup = _SlowPollingSetup()
+    ctx = _RecordingContext(config=AgentConfiguration({"async.batch.parallelism": 1}))
+    executor = SubagentExecutor.create(setup, "reviewer")
+    first = _run(executor.submit(ctx, "a", "sid-1", "call-1"))
+    second = _run(executor.submit(ctx, "b", "sid-1", "call-2"))
+
+    waiter = ctx.gather(first, second).__await__()
+    next(waiter)
+    assert setup._probed.wait(timeout=5)
+    assert setup.post_count() == 2
+    assert setup.status_query_count() == 1
+
+    # PemJa finalizes the suspended gather after the operator closes the pool.
+    close_async_thread_pool(ctx.executor)
+    waiter.close()
+
+    assert setup.cancel_count() == 0
+    assert [call.status for call in ctx._j_runner_context.call_results] == [
+        "SUCCEEDED",
+        "SUCCEEDED",
+        "PENDING",
+        "PENDING",
+    ]
+
+
+@pytest.mark.parametrize(
+    "status",
+    [RunStatus.completed(), RunStatus.failed("remote failure")],
+    ids=["completed", "failed"],
+)
+def test_shutdown_during_a_terminal_probe_leaves_the_await_pending(
+    status: RunStatus,
+) -> None:
+    ctx = _RecordingContext()
+    probing = Event()
+
+    class _InFlightProbe(_MockAsyncSetup):
+        def call_query_status(self, session_id: str, call_id: str) -> RunStatus:
+            probing.set()
+            assert ctx.executor.closing.wait(timeout=5)
+            return status
+
+    setup = _InFlightProbe()
+    executor = SubagentExecutor.create(setup, "reviewer")
+    future = _run(executor.submit(ctx, "ping", "sid-1", "call-1"))
+    waiter = future.__await__()
+    next(waiter)
+    assert probing.wait(timeout=5)
+    close_async_thread_pool(ctx.executor)
+
+    with pytest.raises(InterruptedError):
+        next(waiter)
+    assert setup.fetch_count() == 0
+    assert ctx._j_runner_context.call_results[-1].status == "PENDING"
