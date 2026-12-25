@@ -1101,6 +1101,10 @@ while approval is pending.
 - **Supported contexts.** Use timers in streaming jobs. Registration and cancellation
   are not supported inside functions submitted to `execute_async` / `executeAsync`,
   internal sub-agents, or `ctx.chat(...)` invocations.
+  Registering a timer fails the job in `BATCH` execution mode with Flink's batch
+  state backend (`execution.batch-state-backend.enabled`, the default).
+- **Bounded inputs.** Pending `TRIGGER_AFTER_CURRENT_RUN` processing-time timers may
+  never fire before a bounded job finishes.
 
 ## Appendix
 

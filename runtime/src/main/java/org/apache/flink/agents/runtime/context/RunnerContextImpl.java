@@ -233,6 +233,13 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
     private RuntimeIdentity.OutputIdentityAllocator outputIdentities;
 
     @Nullable private SubgraphInvocation<?> subgraphInvocation;
+
+    /**
+     * Whether the operator uses Flink's batch state backend, which fires and discards every timer
+     * of a key as soon as the input switches to the next key. Timer registration is rejected then.
+     */
+    private final boolean usesBatchStateBackend;
+
     private SubgraphCallManager subgraphCalls = new SubgraphCallManager();
 
     /**
@@ -271,8 +278,10 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
             AgentPlan agentPlan,
             ResourceCache resourceCache,
             String jobIdentifier,
-            TypeSerializer<Event> eventSerializer) {
+            TypeSerializer<Event> eventSerializer,
+            boolean usesBatchStateBackend) {
         this.eventSerializer = eventSerializer;
+        this.usesBatchStateBackend = usesBatchStateBackend;
         this.agentMetricGroup = agentMetricGroup;
         this.mailboxThreadChecker = mailboxThreadChecker;
         this.agentPlan = agentPlan;
@@ -544,7 +553,7 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
 
     @Override
     public void registerTimer(String timerId, Duration delay, Event event, TimerMode mode) {
-        checkTimerAccess(timerId);
+        checkTimerRegistration(timerId);
         checkTimerEvent(event, mode);
         Preconditions.checkNotNull(delay, "delay");
         Preconditions.checkArgument(!delay.isNegative(), "Timer delay must be non-negative");
@@ -555,7 +564,7 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
 
     @Override
     public void registerTimerAt(String timerId, Instant deadline, Event event, TimerMode mode) {
-        checkTimerAccess(timerId);
+        checkTimerRegistration(timerId);
         checkTimerEvent(event, mode);
         Preconditions.checkNotNull(deadline, "deadline");
         long millis =
@@ -566,7 +575,7 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
 
     @Override
     public void registerEventTimeTimer(String timerId, Instant timestamp, Event event) {
-        checkTimerAccess(timerId);
+        checkTimerRegistration(timerId);
         checkTimerEvent(event, TimerMode.TRIGGER_AFTER_CURRENT_RUN);
         Preconditions.checkNotNull(timestamp, "timestamp");
         long millis =
@@ -595,6 +604,15 @@ public class RunnerContextImpl implements RunnerContext, ExecutionReporter {
         Preconditions.checkState(
                 subgraphInvocation == null,
                 "Timers cannot outlive an internal subagent or chat invocation");
+    }
+
+    private void checkTimerRegistration(String timerId) {
+        checkTimerAccess(timerId);
+        Preconditions.checkState(
+                !usesBatchStateBackend,
+                "Timers are not supported in BATCH execution mode with the batch state backend "
+                        + "(execution.batch-state-backend.enabled). Run the job in STREAMING "
+                        + "execution mode to use timers.");
     }
 
     private static void checkTimerEvent(Event event, TimerMode mode) {

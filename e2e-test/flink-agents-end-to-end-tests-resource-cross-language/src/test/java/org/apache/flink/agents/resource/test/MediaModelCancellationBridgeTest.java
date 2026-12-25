@@ -1036,7 +1036,8 @@ public class MediaModelCancellationBridgeTest {
                         null,
                         "test",
                         TypeInformation.of(Event.class)
-                                .createSerializer(new SerializerConfigImpl()));
+                                .createSerializer(new SerializerConfigImpl()),
+                        false);
         Action action =
                 new Action(
                         "noop",

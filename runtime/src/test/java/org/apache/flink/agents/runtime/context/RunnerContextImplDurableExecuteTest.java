@@ -692,7 +692,8 @@ class RunnerContextImplDurableExecuteTest {
                         null,
                         "test-job",
                         TypeInformation.of(Event.class)
-                                .createSerializer(new SerializerConfigImpl()));
+                                .createSerializer(new SerializerConfigImpl()),
+                        false);
         ActionStatePersister persister =
                 (key, sequenceNumber, action, event, state) -> {
                     persistCallCount.incrementAndGet();

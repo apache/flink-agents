@@ -81,7 +81,8 @@ public class DeferredSubagentSubmitTest {
                         null,
                         "job",
                         TypeInformation.of(Event.class)
-                                .createSerializer(new SerializerConfigImpl()));
+                                .createSerializer(new SerializerConfigImpl()),
+                        false);
 
         assertThatThrownBy(() -> executor.submit(withoutIds, "ping", "sid-1", null))
                 .isInstanceOf(NullPointerException.class)

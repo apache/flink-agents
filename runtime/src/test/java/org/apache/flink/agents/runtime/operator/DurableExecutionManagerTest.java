@@ -170,7 +170,8 @@ class DurableExecutionManagerTest {
                         null,
                         "job",
                         TypeInformation.of(Event.class)
-                                .createSerializer(new SerializerConfigImpl()));
+                                .createSerializer(new SerializerConfigImpl()),
+                        false);
         task.setRunnerContext(runnerContext);
 
         manager.setupDurableExecutionContext(task, new ActionState(event), 0L);

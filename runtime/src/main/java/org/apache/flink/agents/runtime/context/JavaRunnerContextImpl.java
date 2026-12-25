@@ -50,14 +50,16 @@ public class JavaRunnerContextImpl extends RunnerContextImpl {
             ResourceCache resourceCache,
             String jobIdentifier,
             ContinuationActionExecutor continuationExecutor,
-            TypeSerializer<Event> eventSerializer) {
+            TypeSerializer<Event> eventSerializer,
+            boolean usesBatchStateBackend) {
         super(
                 agentMetricGroup,
                 mailboxThreadChecker,
                 agentPlan,
                 resourceCache,
                 jobIdentifier,
-                eventSerializer);
+                eventSerializer,
+                usesBatchStateBackend);
         this.continuationExecutor = continuationExecutor;
     }
 

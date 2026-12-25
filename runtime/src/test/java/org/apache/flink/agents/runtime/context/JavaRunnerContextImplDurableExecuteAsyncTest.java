@@ -1260,7 +1260,8 @@ class JavaRunnerContextImplDurableExecuteAsyncTest {
                         "test-job",
                         executor,
                         TypeInformation.of(Event.class)
-                                .createSerializer(new SerializerConfigImpl()));
+                                .createSerializer(new SerializerConfigImpl()),
+                        false);
         context.setContinuationContext(new ContinuationContext());
         TestDurableCallable<String> first =
                 new TestDurableCallable<>("batch-1", String.class, () -> "one");
@@ -1833,7 +1834,8 @@ class JavaRunnerContextImplDurableExecuteAsyncTest {
                         "test-job",
                         executor,
                         TypeInformation.of(Event.class)
-                                .createSerializer(new SerializerConfigImpl()));
+                                .createSerializer(new SerializerConfigImpl()),
+                        false);
         context.setContinuationContext(new ContinuationContext());
         ActionStatePersister persister =
                 (key, sequenceNumber, action, event, state) -> {
@@ -1978,7 +1980,8 @@ class JavaRunnerContextImplDurableExecuteAsyncTest {
                     resourceCache,
                     jobIdentifier,
                     continuationExecutor,
-                    TypeInformation.of(Event.class).createSerializer(new SerializerConfigImpl()));
+                    TypeInformation.of(Event.class).createSerializer(new SerializerConfigImpl()),
+                    false);
             this.failOnResult = failOnResult;
         }
 

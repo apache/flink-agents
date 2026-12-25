@@ -137,7 +137,30 @@ class RunnerContextTimerModeTest {
         assertThat(context.getTimerOperations()).isEmpty();
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void batchBackendRejectsTimersWithoutRecordingAnOperation(boolean absolute) throws Exception {
+        PythonRunnerContextImpl context = newContext(true);
+        String eventJson = new ObjectMapper().writeValueAsString(new Event("timeout"));
+        String mode = TimerMode.TRIGGER_AFTER_CURRENT_RUN.name();
+        assertThatThrownBy(
+                        () -> {
+                            if (absolute) {
+                                context.registerTimerAtJson("watch", 123L, eventJson, mode);
+                            } else {
+                                context.registerTimerJson("watch", 123L, eventJson, mode);
+                            }
+                        })
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Timers are not supported in BATCH execution mode");
+        assertThat(context.getTimerOperations()).isEmpty();
+    }
+
     private PythonRunnerContextImpl newContext() {
+        return newContext(false);
+    }
+
+    private PythonRunnerContextImpl newContext(boolean usesBatchStateBackend) {
         return new PythonRunnerContextImpl(
                 new FlinkAgentsMetricGroupImpl(
                         UnregisteredMetricGroups.createUnregisteredOperatorMetricGroup()),
@@ -145,7 +168,8 @@ class RunnerContextTimerModeTest {
                 new AgentPlan(new HashMap<>(), new HashMap<>()),
                 null,
                 "job",
-                eventSerializer);
+                eventSerializer,
+                usesBatchStateBackend);
     }
 
     @ParameterizedTest
