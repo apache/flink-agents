@@ -17,7 +17,7 @@
 #################################################################################
 from typing import Any
 
-from flink_agents.api.resource import Resource, ResourceDescriptor
+from flink_agents.api.resource import Resource, ResourceDescriptor, ResourceType
 from flink_agents.api.resource_context import ResourceContext
 from flink_agents.runtime.flink_metric_group import FlinkMetricGroup
 
@@ -54,6 +54,19 @@ class JavaResourceAdapterImpl:
         """Return the embedding model bound by the Java store."""
         return self._bridge.getVectorStoreEmbeddingModel(store)
 
+    def get_resource_proxy(self, name: str, resource_type: ResourceType) -> Resource:
+        """Wrap a custom Java tool or prompt that cannot be restored locally."""
+        from flink_agents.runtime.python_java_utils import (
+            from_java_prompt,
+            from_java_tool,
+        )
+
+        resource = self.getResource(name, resource_type.value)
+        if resource_type == ResourceType.PROMPT:
+            return from_java_prompt(resource, self._bridge)
+        adapter = self._bridge if self._bridge.canInvokeTool(resource) else None
+        return from_java_tool(resource, adapter)
+
     def formatPromptMessages(
         self, prompt: Any, role_value: str, variables: dict[str, str]
     ) -> list[dict]:
@@ -80,17 +93,17 @@ class JavaResourceAdapterImpl:
             content, metadata, document_id, embedding, score
         )
 
-    def generateAvailableSkillsPrompt(self, skill_names: list[str]) -> str:
-        """Generate the prompt for Java-hosted skills."""
-        return self._bridge.generateAvailableSkillsPrompt(skill_names)
+    def get_subagent_tool(self, name: str) -> Any:
+        """Expose metadata for a Java-owned external subagent."""
+        import json
 
-    def getSkillDirs(self, skill_names: list[str]) -> list[str]:
-        """Resolve the directories of Java-hosted skills."""
-        return list(self._bridge.getSkillDirs(skill_names) or [])
+        from flink_agents.plan.resource.java.java_resource_wrapper import (
+            JavaTool,
+            read_java_tool_metadata,
+        )
 
-    def resolveSkillNamesForSources(self, sources: list[dict]) -> list[str]:
-        """Resolve the names of Java-hosted skills declared by source specs."""
-        return list(self._bridge.resolveSkillNamesForSources(sources) or [])
+        metadata = json.loads(self._bridge.getSubagentToolMetadata(name))
+        return JavaTool(metadata=read_java_tool_metadata(metadata))
 
     def set_metric_group(self, resource: Any, metric_group: Any) -> None:
         """Forward the Java metric group without exposing runtime types to Plan."""

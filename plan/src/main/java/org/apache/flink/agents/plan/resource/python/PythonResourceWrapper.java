@@ -33,7 +33,7 @@ public interface PythonResourceWrapper {
     Object getPythonResource();
 
     /**
-     * Returns the adapter that owns the wrapped Python resource.
+     * Returns the adapter for the Python cache that owns the wrapped resource.
      *
      * @return the Python resource adapter, or null if metric forwarding is unsupported
      */

@@ -64,7 +64,7 @@ def test_open_mirrors_the_skills_resolved_on_the_java_side():
     wrapper = _wrapper(java_setup)
     wrapper.open()
 
-    assert java_setup.opened
+    assert not java_setup.opened
     assert wrapper.skills == ["demo", "extra"]
 
 

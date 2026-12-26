@@ -18,6 +18,8 @@
  */
 package org.apache.flink.agents.resource.test;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.apache.flink.agents.api.agents.Agent;
 import org.apache.flink.agents.api.chat.messages.DataContentBlock;
 import org.apache.flink.agents.api.chat.messages.ImageBlock;
 import org.apache.flink.agents.api.chat.messages.TextBlock;
@@ -31,9 +33,9 @@ import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.resource.TestResourceContexts;
 import org.apache.flink.agents.integrations.embeddingmodels.bedrock.BedrockEmbeddingModelSetup;
 import org.apache.flink.agents.integrations.embeddingmodels.ollama.OllamaEmbeddingModelSetup;
+import org.apache.flink.agents.plan.AgentPlan;
 import org.apache.flink.agents.plan.resource.python.PythonEmbeddingModelConnection;
 import org.apache.flink.agents.plan.resource.python.PythonEmbeddingModelSetup;
-import org.apache.flink.agents.plan.resourceprovider.JavaResourceProvider;
 import org.apache.flink.agents.runtime.ResourceCache;
 import org.apache.flink.agents.runtime.python.utils.JavaResourceAdapter;
 import org.apache.flink.agents.runtime.python.utils.PythonInterpreterManager;
@@ -83,27 +85,30 @@ public class EmbeddingResultBridgeTest {
                 new ResourceDescriptor(
                         ResourceName.VectorStore.MILVUS_VECTOR_STORE,
                         Map.of("embedding_model", "emb"));
-        var store = new JavaResourceProvider("docs", type, descriptor);
+        var plan = new AgentPlan(new Agent().addResource("docs", type, descriptor));
         var loader = getClass().getClassLoader();
         var config = interpreterConfig();
         try (var manager =
                         new PythonInterpreterManager(
                                 new PythonInterpreter(config),
                                 () -> new PythonInterpreter(config));
-                var parent = new ResourceCache(Map.of(type, Map.of("docs", store)));
+                var parent = new ResourceCache(plan.getResourceProviders());
+                var scope = new PythonResourceScope(manager, plan, parent);
                 var child = new ResourceCache(Map.of(), loader, parent);
                 var adapter =
-                        new PythonResourceAdapterImpl(
-                                child.getResourceContext(),
-                                manager,
-                                new JavaResourceAdapter(child.getResourceContext(), loader))) {
-            adapter.open();
+                        scope.executor.initializeResourceScope(
+                                "child",
+                                new ObjectMapper().writeValueAsString(new AgentPlan(new Agent())),
+                                child.getResourceContext())) {
             manager.exec(
                     "from flink_agents.runtime.tests import embedding_result_bridge as bridge");
             manager.exec("python_model = bridge.create_model(True)");
             var pythonModel =
                     new PythonEmbeddingModelSetup(
-                            adapter, (PyObject) manager.get("python_model"), DESCRIPTOR, null);
+                            scope.adapter,
+                            (PyObject) manager.get("python_model"),
+                            DESCRIPTOR,
+                            null);
             var javaModel =
                     new OllamaEmbeddingModelSetup(
                             DESCRIPTOR,
@@ -113,7 +118,7 @@ public class EmbeddingResultBridgeTest {
             parent.put("emb", ResourceType.EMBEDDING_MODEL, pythonParent ? pythonModel : javaModel);
             child.put("emb", ResourceType.EMBEDDING_MODEL, pythonParent ? javaModel : pythonModel);
 
-            try (PyObject wrapped = (PyObject) adapter.getResource("docs", type.getValue())) {
+            try (PyObject wrapped = adapter.getResource("docs", type.getValue())) {
                 manager.set("store", wrapped);
                 manager.exec("uses_python = store.embedding_model is python_model");
                 assertThat(manager.get("uses_python")).isEqualTo(pythonParent);

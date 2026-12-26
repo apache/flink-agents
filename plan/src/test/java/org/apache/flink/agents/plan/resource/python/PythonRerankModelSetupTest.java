@@ -41,6 +41,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
@@ -117,8 +118,8 @@ class PythonRerankModelSetupTest {
                                         TextBlock.of("query"), List.of(TextBlock.of("document"))))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessage("Rerank model is closed");
-        verify(adapter).callMethod(null, "open", Map.of());
-        verify(adapter).callMethod(null, "close", Map.of());
+        verify(adapter, never()).callMethod(null, "open", Map.of());
+        verify(adapter, never()).callMethod(null, "close", Map.of());
         verifyNoMoreInteractions(adapter);
     }
 

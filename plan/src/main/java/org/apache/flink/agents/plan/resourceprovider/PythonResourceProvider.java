@@ -38,18 +38,12 @@ import org.apache.flink.agents.plan.resource.python.PythonResourceAdapter;
 import org.apache.flink.util.ExceptionUtils;
 import pemja.core.object.PyObject;
 
-import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 
 import static org.apache.flink.util.Preconditions.checkState;
 
-/**
- * Python Resource provider that carries resource metadata to create Resource objects at runtime.
- *
- * <p>This provider is used for creating Python-based resources by carrying the necessary module,
- * class, and initialization arguments.
- */
+/** Creates Java proxies for resources owned by the corresponding Python cache. */
 public class PythonResourceProvider extends ResourceProvider {
     private final ResourceDescriptor descriptor;
 
@@ -125,13 +119,7 @@ public class PythonResourceProvider extends ResourceProvider {
                     "Unsupported python resource type: " + getType());
         }
 
-        HashMap<String, Object> kwargs = new HashMap<>(descriptor.getInitialArguments());
-        String pyModule = descriptor.getModule();
-        String pyClazz = descriptor.getClazz();
-
-        PyObject pyResource =
-                pythonResourceAdapter.initPythonResource(
-                        pyModule, pyClazz, kwargs, resourceContext);
+        PyObject pyResource = pythonResourceAdapter.getResource(getName(), getType().getValue());
         try {
             return factory.create(pythonResourceAdapter, pyResource, descriptor, resourceContext);
         } catch (Throwable constructionFailure) {

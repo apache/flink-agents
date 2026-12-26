@@ -32,10 +32,6 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyMap;
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -62,12 +58,15 @@ class PythonResourceProviderTest {
         PythonResourceAdapter adapter = mock(PythonResourceAdapter.class);
         PyObject pythonResource = mock(PyObject.class);
         ResourceDescriptor descriptor =
-                new PythonResourceDescriptor("example.module", "ExampleModel", argumentsFor(type));
+                type == ResourceType.MCP_SERVER
+                        ? new PythonResourceDescriptor(
+                                "custom.mcp", "CustomMCPServer", Map.of("endpoint", "http://mcp"))
+                        : new PythonResourceDescriptor(
+                                "example.module", "ExampleModel", argumentsFor(type));
         PythonResourceProvider provider = new PythonResourceProvider("model", type, descriptor);
         provider.setPythonResourceAdapter(adapter);
         ResourceContext context = mock(ResourceContext.class);
-        when(adapter.initPythonResource(anyString(), anyString(), anyMap(), any()))
-                .thenReturn(pythonResource);
+        when(adapter.getResource("model", type.getValue())).thenReturn(pythonResource);
 
         if (type == ResourceType.RERANK_MODEL) {
             when(adapter.invoke("python_java_utils.inspect_rerank_model", pythonResource))
@@ -75,11 +74,11 @@ class PythonResourceProviderTest {
         }
         Resource resource = provider.provide(context);
 
-        verify(adapter).initPythonResource(anyString(), anyString(), anyMap(), eq(context));
+        verify(adapter).getResource("model", type.getValue());
         verify(pythonResource, never()).close();
         resource.close();
         resource.close();
-        verify(adapter).callMethod(pythonResource, "close", Map.of());
+        verify(adapter, never()).callMethod(pythonResource, "close", Map.of());
         verify(pythonResource).close();
     }
 
@@ -111,35 +110,12 @@ class PythonResourceProviderTest {
     }
 
     @Test
-    void mcpServerUsesImplementationFromDescriptor() throws Exception {
-        PythonResourceAdapter adapter = mock(PythonResourceAdapter.class);
-        PyObject pythonResource = mock(PyObject.class);
-        ResourceDescriptor descriptor =
-                new PythonResourceDescriptor(
-                        "custom.mcp", "CustomMCPServer", Map.of("endpoint", "http://mcp"));
-        PythonResourceProvider provider =
-                new PythonResourceProvider("server", ResourceType.MCP_SERVER, descriptor);
-        provider.setPythonResourceAdapter(adapter);
-        ResourceContext context = mock(ResourceContext.class);
-        when(adapter.initPythonResource(
-                        "custom.mcp", "CustomMCPServer", Map.of("endpoint", "http://mcp"), context))
-                .thenReturn(pythonResource);
-
-        Resource resource = provider.provide(context);
-
-        verify(adapter)
-                .initPythonResource(
-                        "custom.mcp", "CustomMCPServer", Map.of("endpoint", "http://mcp"), context);
-        resource.close();
-    }
-
-    @Test
     void closesPythonHandleWhenWrapperConstructionFails() throws Exception {
         PythonResourceAdapter adapter = mock(PythonResourceAdapter.class);
         PyObject pythonResource = mock(PyObject.class);
         PythonResourceProvider provider = createProviderWithInvalidWrapperArgument(adapter);
         ResourceContext context = mock(ResourceContext.class);
-        when(adapter.initPythonResource(anyString(), anyString(), anyMap(), eq(context)))
+        when(adapter.getResource(provider.getName(), provider.getType().getValue()))
                 .thenReturn(pythonResource);
 
         Throwable failure = catchThrowable(() -> provider.provide(context));
@@ -157,7 +133,7 @@ class PythonResourceProviderTest {
         RuntimeException closeFailure = new RuntimeException("close failed");
         PythonResourceProvider provider = createProviderWithInvalidWrapperArgument(adapter);
         ResourceContext context = mock(ResourceContext.class);
-        when(adapter.initPythonResource(anyString(), anyString(), anyMap(), eq(context)))
+        when(adapter.getResource(provider.getName(), provider.getType().getValue()))
                 .thenReturn(pythonResource);
         doThrow(closeFailure).when(pythonResource).close();
 

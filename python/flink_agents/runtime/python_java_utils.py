@@ -15,7 +15,6 @@
 #  See the License for the specific language governing permissions and
 # limitations under the License.
 #################################################################################
-import importlib
 import json
 import typing
 from asyncio import CancelledError as AsyncCancelledError
@@ -82,14 +81,10 @@ from flink_agents.plan.resource.java.java_resource_wrapper import (
     CallableJavaMCPTool,
     CallableJavaTool,
     JavaPrompt,
-    JavaResourceContextWrapper,
     JavaTool,
 )
-from flink_agents.plan.resource_provider import (
-    JAVA_RESOURCE_MAPPING,
-    get_resource_class,
-)
 from flink_agents.runtime.memory.event_attachment_utils import load_event_attachments
+from flink_agents.runtime.resource_cache import ResourceCache
 
 if TYPE_CHECKING:
     from flink_agents.api.decision_models import (
@@ -169,24 +164,6 @@ def get_output_from_output_event(event_json: str) -> Any:
     return cloudpickle.dumps(event.output)
 
 
-def create_resource(
-    resource_module: str, resource_clazz: str, func_kwargs: Dict[str, Any]
-) -> Resource:
-    """Dynamically create a resource instance from module and class name.
-
-    Args:
-        resource_module: The module path containing the resource class
-        resource_clazz: The class name to instantiate
-        func_kwargs: Keyword arguments to pass to the class constructor
-
-    Returns:
-        Resource: An instance of the specified resource class
-    """
-    module = importlib.import_module(resource_module)
-    cls = getattr(module, resource_clazz)
-    return cls(**func_kwargs)
-
-
 def get_model_name(model_setup: Any) -> str:
     """Return the model name resolved by a Python setup."""
     return model_setup.model
@@ -204,19 +181,9 @@ def get_tool_names(model_setup: Any) -> list[str]:
     return model_setup.get_tool_names()
 
 
-def get_resource_context(j_resource_adapter: Any) -> JavaResourceContextWrapper:
-    """Create a ResourceContext wrapper for Java resource adapter.
-
-    Args:
-        j_resource_adapter: Java resource adapter object
-
-    Returns:
-        JavaResourceContextWrapper: A ResourceContext that wraps the
-        Java resource adapter
-    """
-    from flink_agents.runtime.java_resource_adapter import JavaResourceAdapterImpl
-
-    return JavaResourceContextWrapper(JavaResourceAdapterImpl(j_resource_adapter))
+def get_resource(cache: ResourceCache, name: str, resource_type: str) -> Resource:
+    """Look up an instance in the native cache that owns this scope."""
+    return cache.get_resource(name, ResourceType(resource_type))
 
 
 def from_java_tool(
@@ -350,32 +317,6 @@ def from_java_prompt(j_prompt: Any, j_resource_adapter: Any) -> JavaPrompt:
     )
 
 
-def from_java_resource(type_name: str, kwargs: Dict[str, Any]) -> Resource:
-    """Convert a Java resource object to a Python Resource instance.
-    This function is used to convert a Java resource object to a Python Resource
-    instance.
-
-    Args:
-        type_name: Java resource type name
-        kwargs: Keyword arguments
-    Returns:
-        Resource: Python wrapper for the Java resource
-    """
-    class_path = JAVA_RESOURCE_MAPPING.get(ResourceType(type_name))
-    if not class_path:
-        err_msg = f"No Java resource mapping found for {type_name}"
-        raise ValueError(err_msg)
-
-    module_path, class_name = class_path.rsplit(".", 1)
-    cls = get_resource_class(module_path, class_name)
-
-    from flink_agents.runtime.java_resource_adapter import JavaResourceAdapterImpl
-
-    kwargs = dict(kwargs)
-    kwargs["j_resource_adapter"] = JavaResourceAdapterImpl(kwargs["j_resource_adapter"])
-    return cls(**kwargs)
-
-
 def embedding_result_to_java(result: Any) -> Dict[str, Any]:
     """Convert an embedding result into Pemja-safe Python primitives."""
     usage = result.token_usage
@@ -447,14 +388,6 @@ def get_java_tool_metadata_from_tool(tool: Tool) -> typing.Dict[str, str]:
         "description": tool.metadata.description,
         "inputSchema": json.dumps(tool.metadata.args_schema),
     }
-
-
-def get_long_term_memory(ctx: Any) -> Any:
-    """Return ``ctx.long_term_memory`` (or ``None``). Used by the Java side to
-    avoid relying on Pemja's ``PyObject.getAttr`` semantics for attributes that
-    may be ``None`` or wrapped Pydantic BaseModel instances.
-    """
-    return ctx.long_term_memory
 
 
 def to_python_memory_set(

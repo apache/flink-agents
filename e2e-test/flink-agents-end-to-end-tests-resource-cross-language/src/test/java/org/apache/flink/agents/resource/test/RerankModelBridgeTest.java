@@ -28,10 +28,8 @@ import org.apache.flink.agents.api.resource.PythonResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceName;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.plan.AgentPlan;
-import org.apache.flink.agents.runtime.PythonMCPResourceDiscovery;
 import org.apache.flink.agents.runtime.ResourceCache;
 import org.apache.flink.agents.runtime.python.utils.PythonInterpreterManager;
-import org.apache.flink.agents.runtime.python.utils.PythonResourceAdapterImpl;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import pemja.core.PythonInterpreter;
@@ -131,12 +129,8 @@ class RerankModelBridgeTest {
                         new PythonInterpreterManager(
                                 new PythonInterpreter(config),
                                 () -> new PythonInterpreter(config));
-                PythonResourceAdapterImpl adapter =
-                        new PythonResourceAdapterImpl(cache.getResourceContext(), manager, null);
+                PythonResourceScope scope = new PythonResourceScope(manager, plan, cache);
                 cache) {
-            adapter.open();
-            PythonMCPResourceDiscovery.discoverPythonMCPResources(
-                    plan.getResourceProviders(), adapter, cache);
             for (String model : models) {
                 BaseRerankModelSetup setup =
                         (BaseRerankModelSetup) cache.getResource(model, ResourceType.RERANK_MODEL);

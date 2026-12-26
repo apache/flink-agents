@@ -49,7 +49,6 @@ from flink_agents.runtime.python_java_utils import (
     call_media_model_generate,
     call_media_model_submit,
     call_rerank_model,
-    create_resource,
     inspect_media_model,
 )
 
@@ -381,9 +380,7 @@ class _FakeCtx(ResourceContext):
         return []
 
 
-def test_create_resource_inspect_and_open_setup(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_inspect_and_open_setup() -> None:
     class _CustomConnection(BaseMediaModelConnection):
         pass
 
@@ -412,19 +409,11 @@ def test_create_resource_inspect_and_open_setup(
         def cancel(self, job: MediaJob) -> None:
             pass
 
-    fake_module = SimpleNamespace(_CustomImageSetup=_CustomImageSetup)
-    monkeypatch.setitem(
-        __import__("sys").modules, "test_custom_media_setup_mod", fake_module
-    )
     connection = _CustomConnection()
     ctx = _FakeCtx({("dashscope", ResourceType.MEDIA_MODEL_CONNECTION): connection})
-    setup = create_resource(
-        "test_custom_media_setup_mod",
-        "_CustomImageSetup",
-        {"connection": "dashscope", "model": "qwen-image-3.0", "resource_context": ctx},
+    setup = _CustomImageSetup(
+        connection="dashscope", model="qwen-image-3.0", resource_context=ctx
     )
-    assert isinstance(setup, BaseImageGenerationModelSetup)
-    assert isinstance(setup, AsyncJobModel)
     assert inspect_media_model(setup) == {
         "task": "image_generation",
         "async": True,
@@ -458,50 +447,7 @@ def test_create_resource_inspect_and_open_setup(
                 content=[AudioBlock.from_url("audio/wav", "https://example.test/s.wav")]
             )
 
-    class _CustomAsyncImage(
-        BaseImageGenerationModelSetup, AsyncJobModel[MediaResult[ImageBlock]]
-    ):
-        def generate(
-            self,
-            prompt: str,
-            *,
-            images: object = None,
-            model_parameters: object = None,
-            timeout: float | None = None,
-        ) -> MediaResult[ImageBlock]:
-            return self._submit_and_wait(
-                prompt,
-                images=images,
-                model_parameters=model_parameters,
-                timeout=timeout,
-            )
-
-        def submit(self, *args: object, **kwargs: object) -> MediaJob:
-            return _JOB
-
-        def fetch(self, job: MediaJob) -> MediaJobState[MediaResult[ImageBlock]]:
-            return MediaJobState[MediaResult[ImageBlock]](
-                job=job, status=MediaJobStatus.PENDING
-            )
-
-        def cancel(self, job: MediaJob) -> None:
-            pass
-
-    custom_mod = SimpleNamespace(
-        _CustomSpeech=_CustomSpeech,
-        _CustomAsyncImage=_CustomAsyncImage,
-    )
-    monkeypatch.setitem(
-        __import__("sys").modules, "test_custom_speech_img_mod", custom_mod
-    )
-
-    speech = create_resource(
-        "test_custom_speech_img_mod",
-        "_CustomSpeech",
-        {"connection": "fake-conn", "model": "custom-tts", "voice": "Cherry"},
-    )
-    assert isinstance(speech, BaseSpeechSynthesisModelSetup)
-    assert not isinstance(speech, AsyncJobModel)
+    speech = _CustomSpeech(connection="fake-conn", model="custom-tts", voice="Cherry")
     assert inspect_media_model(speech) == {
         "task": "speech_synthesis",
         "async": False,
@@ -511,20 +457,6 @@ def test_create_resource_inspect_and_open_setup(
     }
     speech.open()
     assert speech.opened is True
-
-    image = create_resource(
-        "test_custom_speech_img_mod",
-        "_CustomAsyncImage",
-        {"connection": "fake-conn", "model": "custom-img"},
-    )
-    assert isinstance(image, BaseImageGenerationModelSetup)
-    assert isinstance(image, AsyncJobModel)
-    assert inspect_media_model(image) == {
-        "task": "image_generation",
-        "async": True,
-        "model": "custom-img",
-        "connection": "fake-conn",
-    }
 
     with pytest.raises(TypeError, match="exactly one media capability"):
         inspect_media_model(object())

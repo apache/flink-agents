@@ -24,10 +24,10 @@ import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.api.tools.Tool;
 import org.apache.flink.agents.runtime.python.utils.JavaResourceAdapter;
 import org.apache.flink.agents.runtime.python.utils.PythonInterpreterManager;
-import org.apache.flink.agents.runtime.python.utils.PythonResourceAdapterImpl;
 import org.junit.jupiter.api.Test;
 import pemja.core.PythonInterpreter;
 import pemja.core.PythonInterpreterConfig;
+import pemja.core.object.PyObject;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -65,23 +65,25 @@ public class JavaPromptBridgeTest {
             manager.exec("from flink_agents.runtime.tests import java_prompt_bridge");
             SinglePromptContext context =
                     new SinglePromptContext("ask_sum", Prompt.fromText("sum {a} and {b}"));
-            PythonResourceAdapterImpl adapter =
-                    new PythonResourceAdapterImpl(
-                            context,
-                            manager,
-                            new JavaResourceAdapter(
-                                    context, Thread.currentThread().getContextClassLoader()));
+            JavaResourceAdapter adapter =
+                    new JavaResourceAdapter(
+                            context, Thread.currentThread().getContextClassLoader());
+            try (PyObject prompt =
+                    (PyObject)
+                            manager.invoke(
+                                    "python_java_utils.from_java_prompt",
+                                    adapter.getResource("ask_sum", "prompt"),
+                                    adapter)) {
+                List<Map<String, Object>> messages =
+                        formatMessages(manager, prompt, "user", Map.of("a", "3", "b", "4"));
 
-            Object prompt = adapter.getResource("ask_sum", "prompt");
-            List<Map<String, Object>> messages =
-                    formatMessages(manager, prompt, "user", Map.of("a", "3", "b", "4"));
-
-            assertThat(messages).hasSize(1);
-            assertThat(messages.get(0)).containsEntry("role", "user");
-            assertThat(messages.get(0).get("blocks").toString()).contains("sum 3 and 4");
-            // One lookup for getResource, none for formatting: the wrapper holds the
-            // instance instead of naming it again.
-            assertThat(context.lookups()).isEqualTo(1);
+                assertThat(messages).hasSize(1);
+                assertThat(messages.get(0)).containsEntry("role", "user");
+                assertThat(messages.get(0).get("blocks").toString()).contains("sum 3 and 4");
+                // One lookup for getResource, none for formatting: the wrapper holds the
+                // instance instead of naming it again.
+                assertThat(context.lookups()).isEqualTo(1);
+            }
         }
     }
 

@@ -44,8 +44,8 @@ import static org.apache.flink.agents.api.resource.ResourceType.TOOL;
  * Uses reflection throughout to preserve Java 11 compatibility (MCP classes are conditionally
  * compiled for Java 17+).
  *
- * <p>Each server is also put into the cache, so {@link ResourceCache#close()} closes it even when
- * discovery finds no tool or prompt. A server that stays unreachable after its own timeout and
+ * <p>Each server is resolved through the cache, so {@link ResourceCache#close()} closes it even
+ * when discovery finds no tool or prompt. A server that stays unreachable after its own timeout and
  * retries fails the operator start, and so does a discovered name that is reserved or taken.
  */
 public class JavaMCPResourceDiscovery {
@@ -74,31 +74,27 @@ public class JavaMCPResourceDiscovery {
             if (!(entry.getValue() instanceof JavaResourceProvider)) {
                 continue;
             }
-            discoverServer(entry.getKey(), entry.getValue(), cache, promptOwners);
+            discoverServer(
+                    entry.getKey(), (JavaResourceProvider) entry.getValue(), cache, promptOwners);
         }
     }
 
     private static void discoverServer(
             String serverName,
-            ResourceProvider provider,
+            JavaResourceProvider provider,
             ResourceCache cache,
             Map<String, String> promptOwners)
             throws Exception {
-        if (provider instanceof JavaResourceProvider) {
-            ResourceDescriptor descriptor = ((JavaResourceProvider) provider).getDescriptor();
-            if ("org.apache.flink.agents.integrations.mcp.MCPServer".equals(descriptor.getClazz())
-                    && Runtime.version().feature() < 17) {
-                throw new UnsupportedOperationException(
-                        "The built-in Java MCP server '"
-                                + serverName
-                                + "' requires JDK 17+. Run this job on JDK 17+ or declare a"
-                                + " Python MCP server.");
-            }
+        ResourceDescriptor descriptor = provider.getDescriptor();
+        if ("org.apache.flink.agents.integrations.mcp.MCPServer".equals(descriptor.getClazz())
+                && Runtime.version().feature() < 17) {
+            throw new UnsupportedOperationException(
+                    "The built-in Java MCP server '"
+                            + serverName
+                            + "' requires JDK 17+. Run this job on JDK 17+ or declare a"
+                            + " Python MCP server.");
         }
-        Object mcpServer = provider.provide(cache.getResourceContext());
-        // Cached before any network call: the cache closes it on operator close, whether discovery
-        // finds tools, finds nothing, or fails half way.
-        cache.put(serverName, MCP_SERVER, (Resource) mcpServer);
+        Object mcpServer = cache.getResource(serverName, MCP_SERVER);
 
         try {
             Method listToolsMethod = mcpServer.getClass().getMethod("listTools");

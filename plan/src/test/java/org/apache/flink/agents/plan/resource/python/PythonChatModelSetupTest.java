@@ -45,6 +45,7 @@ import static org.mockito.Mockito.anyMap;
 import static org.mockito.Mockito.argThat;
 import static org.mockito.Mockito.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -332,9 +333,9 @@ public class PythonChatModelSetupTest {
     }
 
     /**
-     * The wrapper's {@code open()} only delegates to Python, so the base implementation — the only
-     * place that expands the {@code skills_sources} marker — never runs for this instance. The
-     * resolved names still have to land on the wrapper, because the Java-side reader ({@code
+     * The Python cache has already opened the setup. The Java proxy still needs to expand the
+     * {@code skills_sources} marker for the local skill manager. The resolved names still have to
+     * land on the wrapper, because the Java-side reader ({@code
      * ChatModelAction.injectBashToolArgs}) builds the bash tool's {@code allowed_script_dirs} from
      * {@code getSkills()} and a source-only declaration carries no explicit {@code skills}
      * argument.
@@ -360,7 +361,7 @@ public class PythonChatModelSetupTest {
         setup.open();
 
         assertThat(setup.getSkills()).containsExactly("demo", "extra");
-        verify(mockAdapter).callMethod(eq(mockChatModelSetup), eq("open"), anyMap());
+        verify(mockAdapter, never()).callMethod(eq(mockChatModelSetup), eq("open"), anyMap());
     }
 
     @Test
@@ -393,6 +394,6 @@ public class PythonChatModelSetupTest {
         pythonChatModelSetup.open();
 
         assertThat(pythonChatModelSetup.getSkills()).isNull();
-        verify(mockAdapter).callMethod(eq(mockChatModelSetup), eq("open"), anyMap());
+        verify(mockAdapter, never()).callMethod(eq(mockChatModelSetup), eq("open"), anyMap());
     }
 }
