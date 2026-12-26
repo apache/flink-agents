@@ -46,6 +46,7 @@ import org.apache.flink.runtime.metrics.groups.UnregisteredMetricGroups;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -128,9 +129,12 @@ class ToolHookRecoveryTest {
                 new ToolRequestEvent(
                         "model",
                         List.of(
-                                new ToolCallBlock("1", "search", Map.of("query", "a")),
-                                new ToolCallBlock("2", "search", Map.of("query", "b")),
-                                new ToolCallBlock("3", "search", Map.of("query", "c"))));
+                                new ToolCallBlock(
+                                        "1", "search", new HashMap<>(Map.of("query", "a"))),
+                                new ToolCallBlock(
+                                        "2", "search", new HashMap<>(Map.of("query", "b"))),
+                                new ToolCallBlock(
+                                        "3", "search", new HashMap<>(Map.of("query", "c")))));
         RunnerContextImpl ctx = createContext(new ActionState(request), tool);
 
         assertThatThrownBy(() -> ToolCallAction.processToolRequest(request, ctx))

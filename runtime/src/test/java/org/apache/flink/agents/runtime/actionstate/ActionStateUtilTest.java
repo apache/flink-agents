@@ -17,6 +17,7 @@
  */
 package org.apache.flink.agents.runtime.actionstate;
 
+import com.fasterxml.jackson.annotation.JsonTypeInfo;
 import org.apache.flink.agents.api.Event;
 import org.apache.flink.agents.api.InputEvent;
 import org.apache.flink.agents.api.agents.ReActLoopBudget;
@@ -32,10 +33,13 @@ import org.junit.jupiter.params.provider.ValueSource;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 
 import static org.apache.flink.agents.runtime.actionstate.ActionStateTestUtils.KEY_SERIALIZER;
 import static org.apache.flink.agents.runtime.actionstate.ActionStateTestUtils.createKeyEncoder;
@@ -132,6 +136,35 @@ public class ActionStateUtilTest {
         String divergedKey = generateKey(businessKey, 1L, action, diverged, MAX_PARALLELISM);
 
         assertNotEquals(originalKey, divergedKey);
+    }
+
+    /** Payload whose set is written through Jackson's typed path. */
+    static class TypedPayload {
+        @JsonTypeInfo(use = JsonTypeInfo.Id.CLASS)
+        public Object values;
+
+        TypedPayload(Object values) {
+            this.values = values;
+        }
+    }
+
+    @Test
+    void equalSetsHaveTheSameKeyInAnyIterationOrder() throws Exception {
+        Action action = new NoOpAction("work-action");
+        Set<Integer> forward = new LinkedHashSet<>(List.of(1, 2));
+        Set<Integer> backward = new LinkedHashSet<>(List.of(2, 1));
+        Set<Integer> other = new LinkedHashSet<>(List.of(1, 3));
+
+        for (Function<Object, Object> wrap :
+                List.<Function<Object, Object>>of(value -> value, TypedPayload::new)) {
+            Event event = occurrence(new Event("step", Map.of("value", wrap.apply(forward))));
+            String key = generateKey("key", 1L, action, event, MAX_PARALLELISM);
+
+            event.setAttr("value", wrap.apply(backward));
+            assertEquals(key, generateKey("key", 1L, action, event, MAX_PARALLELISM));
+            event.setAttr("value", wrap.apply(other));
+            assertNotEquals(key, generateKey("key", 1L, action, event, MAX_PARALLELISM));
+        }
     }
 
     @Test

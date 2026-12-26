@@ -60,6 +60,7 @@ import org.apache.flink.agents.api.tools.ToolMetadata;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -289,6 +290,12 @@ final class AnthropicChatUtils {
                 "Unsupported Anthropic reasoning type: " + metadata.get(BLOCK_TYPE));
     }
 
+    private static Map<String, Object> reasoningMetadata(String type, String key, String value) {
+        // Kryo restores maps by adding entries; older versions cannot restore Map.of().
+        Map<String, Object> block = new HashMap<>(Map.of(BLOCK_TYPE, type, key, value));
+        return new HashMap<>(Map.of(ANTHROPIC_METADATA, block));
+    }
+
     static ChatResult convertResponse(Message response, String model) {
         if (response.content().isEmpty()) {
             throw new IllegalStateException("Anthropic response did not contain any content.");
@@ -307,24 +314,16 @@ final class AnthropicChatUtils {
                 blocks.add(
                         new ReasoningBlock(
                                 block.asThinking().thinking(),
-                                Map.of(
-                                        ANTHROPIC_METADATA,
-                                        Map.of(
-                                                BLOCK_TYPE,
-                                                THINKING,
-                                                SIGNATURE,
-                                                block.asThinking().signature()))));
+                                reasoningMetadata(
+                                        THINKING, SIGNATURE, block.asThinking().signature())));
             } else if (block.isRedactedThinking()) {
                 blocks.add(
                         new ReasoningBlock(
                                 null,
-                                Map.of(
-                                        ANTHROPIC_METADATA,
-                                        Map.of(
-                                                BLOCK_TYPE,
-                                                REDACTED_THINKING,
-                                                REDACTED_DATA,
-                                                block.asRedactedThinking().data()))));
+                                reasoningMetadata(
+                                        REDACTED_THINKING,
+                                        REDACTED_DATA,
+                                        block.asRedactedThinking().data())));
             } else {
                 throw new IllegalArgumentException("Unsupported Anthropic response content");
             }

@@ -907,6 +907,10 @@ class BedrockChatModelConnectionTest {
         ChatMessage message = BedrockChatUtils.convertResponse(response);
         assertThat(message.getBlocks()).hasSize(2);
         assertThat(message.getText()).isEmpty();
+        // Flink 1.20 restores the map by adding entries.
+        ((org.apache.flink.agents.api.chat.messages.ReasoningBlock) message.getBlocks().get(0))
+                .getMetadata()
+                .put("added", 1);
         message = ChatMessage.fromMap(message.toMap());
         ConverseRequest replay =
                 connection.buildRequest(
