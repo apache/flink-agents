@@ -87,6 +87,36 @@ class LlmJudgeRoutingExecutorTest {
     }
 
     @Test
+    void blockMetadataIsNotForwardedToTheStrategy() {
+        Map<String, Object> signature = Map.of("thought_signature", "c2ln");
+        ImageBlock image =
+                new ImageBlock(
+                        "image/png",
+                        ImageBlock.fromBase64("image/png", "aGk=").getSource(),
+                        "a.png",
+                        null,
+                        null,
+                        signature);
+        ChatMessage answer =
+                new ChatMessage(
+                        MessageRole.ASSISTANT, List.of(new TextBlock("drawn", signature), image));
+        ChatMessage tool =
+                ChatMessage.tool(
+                        new ToolResultBlock(
+                                "call", List.of(new TextBlock("result", signature)), false));
+
+        List<? extends ContentBlock> rendered =
+                RoutingInput.renderConversation(List.of(answer, tool));
+
+        assertTrue(rendered.stream().allMatch(block -> block.getMetadata().isEmpty()));
+        assertTrue(rendered.contains(new TextBlock("drawn")));
+        assertTrue(rendered.contains(new TextBlock("result")));
+        assertTrue(
+                rendered.contains(
+                        new ImageBlock("image/png", image.getSource(), "a.png", null, null)));
+    }
+
+    @Test
     void parseVerdictAcceptsOnlyCandidates() {
         assertEquals(
                 Optional.of("big"),

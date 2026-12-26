@@ -28,7 +28,6 @@ import org.apache.flink.agents.api.annotation.Stable;
 
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -51,7 +50,6 @@ public final class ToolResultBlock extends ContentBlock {
     private final String callId;
     private final List<DataContentBlock> blocks;
     private final boolean error;
-    private final Map<String, Object> metadata;
 
     @JsonCreator
     public ToolResultBlock(
@@ -60,7 +58,10 @@ public final class ToolResultBlock extends ContentBlock {
                     String callId,
             @JsonProperty(BLOCKS_FIELD) List<? extends DataContentBlock> blocks,
             @JsonProperty(IS_ERROR_FIELD) boolean error,
-            @JsonProperty(METADATA_FIELD) Map<String, Object> metadata) {
+            @JsonProperty(METADATA_FIELD)
+                    @JsonDeserialize(using = MediaFieldDeserializers.BlockMetadata.class)
+                    Map<String, Object> metadata) {
+        super(metadata);
         if (callId == null || callId.isEmpty()) {
             throw new IllegalArgumentException("call_id must not be empty");
         }
@@ -68,11 +69,10 @@ public final class ToolResultBlock extends ContentBlock {
         // Kryo restores collections by adding elements to the backing list.
         this.blocks = new ArrayList<>(List.copyOf(Objects.requireNonNull(blocks, BLOCKS_FIELD)));
         this.error = error;
-        this.metadata = metadata == null ? new HashMap<>() : metadata;
     }
 
     public ToolResultBlock(String callId, List<? extends DataContentBlock> blocks, boolean error) {
-        this(callId, blocks, error, null);
+        this(callId, blocks, error, Map.of());
     }
 
     @JsonProperty(CALL_ID_FIELD)
@@ -87,10 +87,6 @@ public final class ToolResultBlock extends ContentBlock {
     @JsonProperty(IS_ERROR_FIELD)
     public boolean isError() {
         return error;
-    }
-
-    public Map<String, Object> getMetadata() {
-        return metadata;
     }
 
     @JsonIgnore
@@ -119,7 +115,7 @@ public final class ToolResultBlock extends ContentBlock {
                 BLOCKS_FIELD,
                 blocks.stream().map(ContentBlock::sanitize).collect(Collectors.toList()),
                 METADATA_FIELD,
-                metadata);
+                getMetadata());
     }
 
     @Override
@@ -131,11 +127,11 @@ public final class ToolResultBlock extends ContentBlock {
         return callId.equals(b.callId)
                 && blocks.equals(b.blocks)
                 && error == b.error
-                && metadata.equals(b.metadata);
+                && getMetadata().equals(b.getMetadata());
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(callId, blocks, error, metadata);
+        return Objects.hash(callId, blocks, error, getMetadata());
     }
 }

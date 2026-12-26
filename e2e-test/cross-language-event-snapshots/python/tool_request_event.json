@@ -10,8 +10,7 @@
         "name": "echo",
         "input": {
           "value": "ping"
-        },
-        "metadata": {}
+        }
       }
     ]
   },

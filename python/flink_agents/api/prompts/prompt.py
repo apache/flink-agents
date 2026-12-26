@@ -123,7 +123,9 @@ class LocalPrompt(Prompt):
     ) -> DataContentBlock:
         """Substitute template text and preserve media as-is."""
         if isinstance(block, TextBlock):
-            return TextBlock(text=format_string(block.text, **kwargs))
+            return TextBlock(
+                text=format_string(block.text, **kwargs), metadata=block.metadata
+            )
         return block
 
     @classmethod
