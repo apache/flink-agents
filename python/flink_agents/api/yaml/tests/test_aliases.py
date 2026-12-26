@@ -112,14 +112,15 @@ def test_azure_openai_alias_lifecycle() -> None:
             }
 
 
-def test_opensearch_alias_lifecycle() -> None:
+@pytest.mark.parametrize("alias", ["elasticsearch", "opensearch"])
+def test_search_store_alias_lifecycle(alias: str) -> None:
     metadata = json.loads(export())["x-clazz-aliases"]
-    assert metadata["vector_store"]["java"]["opensearch"] == {
+    assert metadata["vector_store"]["java"][alias] == {
         "x-stability": "experimental",
         "x-since": "1.0.0",
     }
     hints = get_type_hints(ResourceName.VectorStore.Java, include_extras=True)
-    assert get_args(hints["OPENSEARCH_VECTOR_STORE"]) == (
+    assert get_args(hints[f"{alias.upper()}_VECTOR_STORE"]) == (
         str,
         Experimental(since="1.0.0"),
     )
@@ -388,6 +389,9 @@ def test_resolve_clazz_covers_chat_model_java_gemini_and_azure_openai() -> None:
 
 
 def test_resolve_clazz_covers_vector_store_java_and_python() -> None:
+    assert resolve_clazz("elasticsearch", ResourceType.VECTOR_STORE, "java") == (
+        ResourceName.VectorStore.Java.ELASTICSEARCH_VECTOR_STORE
+    )
     assert resolve_clazz("opensearch", ResourceType.VECTOR_STORE, "java").endswith(
         "OpenSearchVectorStore"
     )

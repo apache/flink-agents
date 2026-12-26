@@ -281,7 +281,10 @@ _CLAZZ_ALIAS_DEFINITIONS: dict[ResourceType, dict[str, dict[str, str | _Alias]]]
             ),
         },
         "java": {
-            "elasticsearch": ResourceName.VectorStore.Java.ELASTICSEARCH_VECTOR_STORE,
+            "elasticsearch": _Alias(
+                ResourceName.VectorStore.Java.ELASTICSEARCH_VECTOR_STORE,
+                Experimental(since=V1_0_0),
+            ),
             "opensearch": _Alias(
                 ResourceName.VectorStore.Java.OPENSEARCH_VECTOR_STORE,
                 Experimental(since=V1_0_0),

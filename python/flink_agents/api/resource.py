@@ -511,7 +511,9 @@ class ResourceName:
             """Java implementations of VectorStore."""
 
             # Elasticsearch
-            ELASTICSEARCH_VECTOR_STORE = "org.apache.flink.agents.integrations.vectorstores.elasticsearch.ElasticsearchVectorStore"
+            ELASTICSEARCH_VECTOR_STORE: Annotated[str, Experimental(since=V1_0_0)] = (
+                "org.apache.flink.agents.integrations.vectorstores.elasticsearch.ElasticsearchVectorStore"
+            )
 
             # Amazon OpenSearch (Serverless or Service domains)
             OPENSEARCH_VECTOR_STORE: Annotated[str, Experimental(since=V1_0_0)] = (
