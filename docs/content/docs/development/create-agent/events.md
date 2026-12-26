@@ -230,11 +230,11 @@ Whether you need to restore payload types depends on how the Event reaches an Ac
   their types. No payload reconstruction is needed.
 - **To or from Python Actions:** Events pass through JSON serialization. Flink runs on
   a Java runtime, so this also applies between two Python Actions.
-- **Replay from an ActionStateStore:** persisted Events are restored from JSON.
-  Application-defined payload objects may become `Map` values even in a Java-only Agent.
-  A Java Action's `OutputEvent.output` and `ChatResponseEvent.structured_output` keep
-  their original types, so with an ActionStateStore these values must be serializable by
-  Flink's Kryo serializer.
+- **Replay from an ActionStateStore:** attribute values that a Java Action sent keep their
+  original types, so with an ActionStateStore they must also be serializable by Flink's
+  Kryo serializer. Use mutable collections such as `ArrayList` and `HashMap` in your
+  payloads, including tool-call inputs. Recovery fails for wrappers such as
+  `Collections.unmodifiableList()` and, on Flink 1.20, for `List.of()` and `Map.of()`.
 
 ### Built-in Event attributes
 
@@ -336,8 +336,8 @@ Use `withUserContext(...)` in Java or the `user_context` constructor argument in
 Python. The value is copied when attached to the event,
 including nested maps, lists, and arrays, so a later change to the object you passed in
 does not change the event. `user_context` follows the same rules as other Event
-attributes; see [Serialization and Typed Values](#json-serialization). JSON transfer or
-replay may change runtime types, and callers restore application types when needed.
+attributes; see [Serialization and Typed Values](#json-serialization). JSON transfer may
+change runtime types, and callers restore application types when needed.
 Copying the mutable input and restoring types are separate: attaching the context copies the
 structure and does not normalize values.
 

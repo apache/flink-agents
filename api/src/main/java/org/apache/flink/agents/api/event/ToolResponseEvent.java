@@ -61,9 +61,10 @@ public class ToolResponseEvent extends Event {
             Map<String, String> error) {
         super(EVENT_TYPE);
         setAttr("request_id", requestId);
-        setAttr("responses", responses);
-        setAttr("success", success);
-        setAttr("error", error);
+        // Kryo restores maps by adding entries; older versions cannot restore Map.of().
+        setAttr("responses", new HashMap<>(responses));
+        setAttr("success", new HashMap<>(success));
+        setAttr("error", new HashMap<>(error));
     }
 
     @JsonCreator

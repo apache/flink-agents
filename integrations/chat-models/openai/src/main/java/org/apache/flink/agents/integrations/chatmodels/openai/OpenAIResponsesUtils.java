@@ -54,6 +54,7 @@ import org.apache.flink.agents.api.chat.messages.UrlSource;
 import org.apache.flink.agents.api.tools.ToolMetadata;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -296,9 +297,10 @@ final class OpenAIResponsesUtils {
                 blocks.add(
                         new ReasoningBlock(
                                 text.isEmpty() ? null : text,
-                                Map.of(
-                                        REASONING_METADATA,
-                                        MAPPER.convertValue(reasoning, MAP_TYPE))));
+                                new HashMap<>(
+                                        Map.of(
+                                                REASONING_METADATA,
+                                                MAPPER.convertValue(reasoning, MAP_TYPE)))));
             } else if (item.isFunctionCall()) {
                 ResponseFunctionToolCall call = item.asFunctionCall();
                 Map<String, Object> metadata = new LinkedHashMap<>();
@@ -320,7 +322,8 @@ final class OpenAIResponsesUtils {
 
     private static Map<String, Object> parseArguments(String arguments) {
         if (arguments == null || arguments.isBlank()) {
-            return Map.of();
+            // Kryo restores maps by adding entries; older versions cannot restore Map.of().
+            return new HashMap<>();
         }
         try {
             return MAPPER.readValue(arguments, MAP_TYPE);

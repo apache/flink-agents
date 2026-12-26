@@ -281,6 +281,7 @@ under the License.
                                               fork="true" failonerror="true" dir="${project.basedir}">
                                             <classpath refid="maven.test.classpath"/>
                                             <!-- Same flags as the surefire argLine in the root pom. -->
+                                            <jvmarg value="--add-opens=java.base/java.time=ALL-UNNAMED"/>
                                             <jvmarg value="--add-opens=java.base/java.util=ALL-UNNAMED"/>
                                             <jvmarg value="--add-opens=java.base/java.nio=ALL-UNNAMED"/>
                                             <jvmarg value="--add-exports=java.base/jdk.internal.vm=ALL-UNNAMED"/>

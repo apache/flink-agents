@@ -347,8 +347,17 @@ class OpenAIResponsesModelConnectionTest {
                                                 .callId("call_1")
                                                 .name("lookup")
                                                 .arguments("{\"key\":\"value\"}")
+                                                .build()),
+                                ResponseOutputItem.ofFunctionCall(
+                                        ResponseFunctionToolCall.builder()
+                                                .callId("call_2")
+                                                .name("noArguments")
+                                                .arguments("")
                                                 .build())));
         ChatMessage message = OpenAIResponsesUtils.convertResponse(response);
+        // Flink 1.20 restores the maps by adding entries.
+        ((ReasoningBlock) message.getBlocks().get(0)).getMetadata().put("added", 1);
+        message.getToolCalls().get(1).getInput().put("added", 1);
         assertThat(message.getBlocks().get(0)).isInstanceOf(ReasoningBlock.class);
         assertThat(((ReasoningBlock) message.getBlocks().get(0)).getText())
                 .isEqualTo("Think first");
@@ -356,7 +365,7 @@ class OpenAIResponsesModelConnectionTest {
         // Replay after framework JSON serialization, not just the SDK objects in memory.
         message = ChatMessage.fromMap(message.toMap());
         List<ResponseInputItem> items = OpenAIResponsesUtils.convertSingleMessage(message);
-        assertThat(items).hasSize(2);
+        assertThat(items).hasSize(3);
         assertThat(mapper.valueToTree(items.get(0).asReasoning()).toString())
                 .isEqualTo(mapper.valueToTree(reasoning).toString());
         assertThat(items.get(1).asFunctionCall().callId()).contains("call_1");

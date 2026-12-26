@@ -17,44 +17,72 @@
  */
 package org.apache.flink.agents.runtime.actionstate;
 
+import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.apache.flink.agents.api.Event;
+import org.apache.flink.agents.api.EventType;
 import org.apache.flink.agents.api.InputEvent;
 import org.apache.flink.agents.api.OutputEvent;
+import org.apache.flink.agents.api.agents.OutputSchema;
 import org.apache.flink.agents.api.agents.ReActLoopBudget;
+import org.apache.flink.agents.api.chat.contextmanagement.ContextManagementPolicy;
 import org.apache.flink.agents.api.chat.messages.ChatMessage;
 import org.apache.flink.agents.api.chat.messages.ChatResult;
 import org.apache.flink.agents.api.chat.messages.ImageBlock;
 import org.apache.flink.agents.api.chat.messages.MessageRole;
+import org.apache.flink.agents.api.chat.messages.ReasoningBlock;
 import org.apache.flink.agents.api.chat.messages.TextBlock;
+import org.apache.flink.agents.api.chat.messages.TokenUsage;
+import org.apache.flink.agents.api.chat.messages.ToolCallBlock;
+import org.apache.flink.agents.api.chat.messages.ToolResultBlock;
 import org.apache.flink.agents.api.context.MemoryObject;
 import org.apache.flink.agents.api.context.MemoryRef;
 import org.apache.flink.agents.api.context.MemoryUpdate;
+import org.apache.flink.agents.api.decision.DecisionRequest;
+import org.apache.flink.agents.api.decision.DecisionResult;
 import org.apache.flink.agents.api.event.AgentRunBeginEvent;
 import org.apache.flink.agents.api.event.ChatRequestEvent;
 import org.apache.flink.agents.api.event.ChatResponseEvent;
 import org.apache.flink.agents.api.event.ContextRetrievalRequestEvent;
 import org.apache.flink.agents.api.event.ContextRetrievalResponseEvent;
+import org.apache.flink.agents.api.event.DecisionRequestEvent;
+import org.apache.flink.agents.api.event.DecisionResponseEvent;
+import org.apache.flink.agents.api.event.LongTermGetEvent;
+import org.apache.flink.agents.api.event.LongTermSearchEvent;
+import org.apache.flink.agents.api.event.LongTermUpdateEvent;
 import org.apache.flink.agents.api.event.MemoryEvent;
+import org.apache.flink.agents.api.event.ModelRoutingEvent;
+import org.apache.flink.agents.api.event.SensoryReadEvent;
+import org.apache.flink.agents.api.event.SensoryWriteEvent;
+import org.apache.flink.agents.api.event.ShortTermReadEvent;
 import org.apache.flink.agents.api.event.ShortTermWriteEvent;
 import org.apache.flink.agents.api.event.ToolRequestEvent;
 import org.apache.flink.agents.api.event.ToolResponseEvent;
 import org.apache.flink.agents.api.tools.ToolResponse;
 import org.apache.flink.agents.api.vectorstores.Document;
+import org.apache.flink.api.common.typeinfo.BasicTypeInfo;
+import org.apache.flink.api.common.typeinfo.TypeInformation;
+import org.apache.flink.api.java.typeutils.RowTypeInfo;
 import org.apache.flink.types.Row;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 import static org.apache.flink.agents.runtime.utils.TestEvents.occurrence;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -88,7 +116,7 @@ public class ActionStateSerdeTest {
     }
 
     @Test
-    void chatSchemaTagIsLocalToTheJournalAndLeavesUserDataUntouched() throws Exception {
+    void chatSchemaDoesNotAffectUserData() throws Exception {
         Map<String, Object> context = Map.of("output_schema", Map.of("class", "example.User"));
         ChatRequestEvent request =
                 occurrence(
@@ -111,63 +139,26 @@ public class ActionStateSerdeTest {
     }
 
     @Test
-    void untypedChatSchemasAreNotInterpretedAsJavaTypes() throws Exception {
-        Map<String, Object> pythonClass = Map.of("module", "example", "class", "Answer");
-        Map<String, Object> pythonRow =
-                Map.of("names", List.of("qty"), "types", List.of("Integer"));
-        Map<String, Object> javaRow =
-                Map.of("fieldNames", List.of("qty"), "types", List.of("java.lang.Integer"));
-        ObjectMapper mapper = new ObjectMapper();
-        for (Object raw :
-                List.of(
-                        "java.lang.String",
-                        Map.of("class", "java.lang.String"),
-                        Map.of("output_schema", pythonClass),
-                        Map.of("output_schema", pythonRow),
-                        javaRow)) {
+    void chatSchemasKeepTheirForm() throws Exception {
+        Object rowSchema =
+                new OutputSchema(
+                        new RowTypeInfo(
+                                new TypeInformation<?>[] {BasicTypeInfo.INT_TYPE_INFO},
+                                new String[] {"qty"}));
+        // Python schemas reach Java as plain maps and strings and must not become Java types.
+        Object pythonClass = new HashMap<>(Map.of("module", "example", "class", "Answer"));
+        for (Object schema : List.of(String.class, rowSchema, "java.lang.String", pythonClass)) {
             ChatRequestEvent request =
                     new ChatRequestEvent("model", List.of(ChatMessage.user("hi")))
-                            .withOutputSchema(raw);
-            Event decoded = Event.fromJson(mapper.writeValueAsString(request));
-            assertEquals(raw, ChatRequestEvent.fromEvent(decoded).getOutputSchema());
-            byte[] journal = ActionStateSerde.serialize(new ActionState(decoded));
+                            .withOutputSchema(schema);
+
+            Object restored = ((ChatRequestEvent) roundTrip(request)).getOutputSchema();
+
+            assertEquals(schema.getClass(), restored.getClass());
             assertEquals(
-                    mapper.valueToTree(raw),
-                    mapper.readTree(journal).at("/taskEvent/attributes/output_schema"));
-            Event replayed = ActionStateSerde.deserialize(journal).getTaskEvent();
-            assertEquals(raw, ChatRequestEvent.fromEvent(replayed).getOutputSchema());
+                    new ObjectMapper().valueToTree(schema),
+                    new ObjectMapper().<JsonNode>valueToTree(restored));
         }
-    }
-
-    @Test
-    void chatRequestCannotSupplyItsOwnJournalTag() {
-        ChatRequestEvent request =
-                new ChatRequestEvent("model", List.of(ChatMessage.user("hi")))
-                        .withOutputSchema("java.lang.String");
-        request.setAttr("@outputSchemaKind", "class");
-        RuntimeException error =
-                assertThrows(
-                        RuntimeException.class,
-                        () -> ActionStateSerde.serialize(new ActionState(request)));
-        assertTrue(error.getCause().getMessage().contains("@outputSchemaKind"));
-    }
-
-    @Test
-    void invalidTaggedChatSchemaFailsRecovery() throws Exception {
-        ChatRequestEvent request =
-                new ChatRequestEvent("model", List.of(ChatMessage.user("hi")))
-                        .withOutputSchema(String.class);
-        ObjectMapper mapper = new ObjectMapper();
-        JsonNode state = mapper.readTree(ActionStateSerde.serialize(new ActionState(request)));
-        ObjectNode attributes = (ObjectNode) state.at("/taskEvent/attributes");
-        attributes.put("output_schema", "missing.example.Answer");
-        byte[] unavailable = mapper.writeValueAsBytes(state);
-        assertThrows(RuntimeException.class, () -> ActionStateSerde.deserialize(unavailable));
-
-        attributes.put("output_schema", "java.lang.String");
-        attributes.put("@outputSchemaKind", "unknown");
-        byte[] unknown = mapper.writeValueAsBytes(state);
-        assertThrows(RuntimeException.class, () -> ActionStateSerde.deserialize(unknown));
     }
 
     @Test
@@ -683,7 +674,7 @@ public class ActionStateSerdeTest {
     }
 
     @Test
-    void structuredOutputKeepsItsTypeAndOtherAttributesStayJson() {
+    void structuredOutputKeepsItsType() {
         ChatResponseEvent response =
                 ChatResponseEvent.success(
                                 UUID.randomUUID(), new ChatResult(ChatMessage.assistant("hi")))
@@ -700,7 +691,6 @@ public class ActionStateSerdeTest {
         assertEquals(response.getRequestId(), restored.getRequestId());
         assertEquals(response.getUserContext(), restored.getUserContext());
         assertEquals(Row.of(7L, "x"), response.getStructuredOutput());
-        assertTrue(new String(saved, StandardCharsets.UTF_8).contains("\"status\":\"SUCCESS\""));
     }
 
     @Test
@@ -715,6 +705,188 @@ public class ActionStateSerdeTest {
                                 .get(0);
         assertNull(restored.getStructuredOutput());
         assertEquals("boom", restored.getError());
+    }
+
+    /** Every registered built-in event, with the values its optional attributes can hold. */
+    static List<Event> builtInEvents() {
+        UUID id = UUID.randomUUID();
+        Map<String, Object> data = new HashMap<>();
+        data.put("price", new BigDecimal("1.10"));
+        data.put("items", new ArrayList<>(List.of(1L, "two")));
+        // Flink 1.20 cannot restore an immutable map, so events must not store these as they are.
+        // Message blocks do keep the given map, whose creator has to pass a mutable one.
+        Map<String, Object> immutable = Map.copyOf(data);
+        ToolCallBlock call = new ToolCallBlock("call-1", "tool", data);
+        ChatMessage assistant =
+                ChatMessage.assistant(
+                                List.of(new ReasoningBlock("why", data), new TextBlock("hi"), call))
+                        .withMetadata(data);
+        ChatMessage toolResult =
+                new ChatMessage(
+                        MessageRole.TOOL,
+                        List.of(
+                                new ToolResultBlock(
+                                        "call-1", List.of(new TextBlock("r")), false, data)));
+        TokenUsage usage = new TokenUsage(1L, 2L, Map.of("cached", 1L), Map.of("reasoning", 1L));
+        ChatResult chatResult = new ChatResult(assistant, "model", "r-1", usage, "stop", data);
+        DecisionRequest decision =
+                new DecisionRequest(
+                        Map.of("notes", List.of("first")),
+                        Map.of(
+                                "ok", DecisionRequest.Question.predicate("OK?"),
+                                "route",
+                                        DecisionRequest.Question.choice(
+                                                Map.of("a", "first", "b", List.of("second")),
+                                                "Route?"),
+                                "level",
+                                        DecisionRequest.Question.score(
+                                                List.of("low", Map.of("label", "high")),
+                                                "Level?")));
+        DecisionResult decided =
+                new DecisionResult(
+                        Map.of(
+                                "ok", new DecisionResult.PredicateAnswer(0.9),
+                                "route",
+                                        new DecisionResult.ChoiceAnswer(
+                                                "a", Map.of("a", 0.8, "b", 0.2), 0.7),
+                                "level",
+                                        new DecisionResult.ScoreAnswer(
+                                                0.75,
+                                                Map.of(0, 0.25, 1, 0.75),
+                                                Map.of(0, "low", 1, "high"),
+                                                null),
+                                "hidden", new DecisionResult.RefusalAnswer("no")),
+                        "model",
+                        new DecisionResult.TokenUsage(42L, null, null),
+                        immutable);
+        return List.of(
+                new InputEvent(data),
+                new OutputEvent(data),
+                new ChatRequestEvent(
+                        "model", List.of(ChatMessage.user("hi"), assistant, toolResult)),
+                new ChatRequestEvent("model", List.of(ChatMessage.user("hi")))
+                        .withPromptArgs(immutable)
+                        .withOutputSchema(String.class)
+                        .withUserContext(immutable)
+                        .withBudget(
+                                ReActLoopBudget.builder().maxTime(Duration.ofSeconds(1)).build())
+                        .withContextManagement(ContextManagementPolicy.disabled()),
+                ChatResponseEvent.success(id, chatResult)
+                        .withUserContext(immutable)
+                        .withStructuredOutput(Row.of(7L, "x")),
+                ChatResponseEvent.failed(id, "boom"),
+                new DecisionRequestEvent("model", decision)
+                        .withRequestParams(Map.of("timeout", 4.0))
+                        .withUserContext(immutable),
+                DecisionResponseEvent.success(id, decided).withUserContext(immutable),
+                DecisionResponseEvent.failed(id, "boom"),
+                new ToolRequestEvent("model", List.of(call))
+                        .withChatRequestId(id)
+                        .withUserContext(immutable),
+                new ToolResponseEvent(
+                                id,
+                                Map.of(
+                                        "call-1", ToolResponse.text("result"),
+                                        "call-2", ToolResponse.error("boom")),
+                                Map.of("call-1", true, "call-2", false),
+                                Map.of("call-2", "boom"))
+                        .withChatRequestId(id)
+                        .withUserContext(immutable),
+                new ContextRetrievalRequestEvent("query", "store").withUserContext(immutable),
+                new ContextRetrievalResponseEvent(
+                                id,
+                                "query",
+                                List.of(
+                                        new Document(
+                                                "content",
+                                                immutable,
+                                                "doc-1",
+                                                new float[] {0.5f},
+                                                0.9f)))
+                        .withUserContext(immutable),
+                new ModelRoutingEvent(id, "router", List.of("a", "b"), "a", "rule", true)
+                        .withReason("cheap")
+                        .withMetadata(immutable),
+                new AgentRunBeginEvent("key", immutable),
+                new ShortTermWriteEvent("key", immutable),
+                new ShortTermReadEvent("key", immutable),
+                new SensoryWriteEvent("key", immutable),
+                new SensoryReadEvent("key", immutable),
+                new LongTermUpdateEvent("key", immutable).withClearedSets(List.of("set")),
+                new LongTermGetEvent("key", immutable),
+                new LongTermSearchEvent("key", immutable));
+    }
+
+    @Test
+    void builtInEventSamplesCoverEveryType() {
+        assertEquals(
+                new HashSet<>(EventType.allConstants().values()),
+                builtInEvents().stream().map(Event::getType).collect(Collectors.toSet()));
+    }
+
+    @ParameterizedTest
+    @MethodSource("builtInEvents")
+    void builtInEventKeepsItsAttributeTypesAndKey(Event event) throws Exception {
+        event.setOccurrenceId("occurrence");
+        Event restored = roundTrip(event);
+
+        assertEquals(event.getClass(), restored.getClass());
+        assertEquals(event.getId(), restored.getId());
+        assertEquals(attributeTypes(event), attributeTypes(restored));
+        assertEquals(keyOf(event), keyOf(restored));
+    }
+
+    /** Jackson refuses to read strings above 20 million characters by default. */
+    @Test
+    void largeAttributeSurvivesRoundTrip() {
+        String media = "x".repeat(16_000_000);
+
+        assertEquals(media, roundTrip(new Event("media", Map.of("data", media))).getAttr("data"));
+    }
+
+    /** A user-defined event that lets Jackson restore it, as the event docs describe. */
+    public static class OrderEvent extends Event {
+        public OrderEvent(BigDecimal total) {
+            super("order");
+            setAttr("total", total);
+        }
+
+        @JsonCreator
+        public OrderEvent(
+                @JsonProperty("id") UUID id,
+                @JsonProperty("attributes") Map<String, Object> attributes) {
+            super(id, "order", attributes);
+        }
+    }
+
+    @Test
+    void customEventKeepsItsAttributeTypes() {
+        Event restored = roundTrip(new OrderEvent(new BigDecimal("1.10")));
+
+        assertInstanceOf(OrderEvent.class, restored);
+        assertEquals(new BigDecimal("1.10"), restored.getAttr("total"));
+    }
+
+    private static Map<String, Object> attributeTypes(Event event) {
+        Map<String, Object> types = new HashMap<>();
+        event.getAttributes()
+                .forEach((name, value) -> types.put(name, value == null ? null : value.getClass()));
+        return types;
+    }
+
+    private static String keyOf(Event event) throws Exception {
+        return ActionStateTestUtils.generateKey("key", 1L, new NoOpAction("action"), event, 128);
+    }
+
+    /**
+     * Restores the event as an action output, after checking that it also restores as a trigger.
+     */
+    private static Event roundTrip(Event event) {
+        ActionState state = new ActionState(event);
+        state.addEvent(event);
+        ActionState restored = ActionStateSerde.deserialize(ActionStateSerde.serialize(state));
+        assertEquals(event.getClass(), restored.getTaskEvent().getClass());
+        return restored.getOutputEvents().get(0);
     }
 
     private static Object roundTripOutput(Object output) {

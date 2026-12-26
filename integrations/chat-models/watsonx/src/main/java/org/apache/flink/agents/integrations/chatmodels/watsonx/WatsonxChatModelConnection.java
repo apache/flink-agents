@@ -55,6 +55,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -677,7 +678,8 @@ public class WatsonxChatModelConnection extends BaseChatModelConnection {
     @VisibleForTesting
     static Map<String, Object> parseToolArguments(JsonNode argumentsNode) {
         if (argumentsNode == null || argumentsNode.isNull()) {
-            return Map.of();
+            // Kryo restores maps by adding entries; older versions cannot restore Map.of().
+            return new HashMap<>();
         }
         if (argumentsNode.isObject()) {
             return MAPPER.convertValue(argumentsNode, new TypeReference<Map<String, Object>>() {});
@@ -685,7 +687,7 @@ public class WatsonxChatModelConnection extends BaseChatModelConnection {
         if (argumentsNode.isTextual()) {
             String text = argumentsNode.asText().trim();
             if (text.isEmpty()) {
-                return Map.of();
+                return new HashMap<>();
             }
             // Unwrap up to a few levels of string-encoding ("{\"a\": 1}" or "\"{\\\"a\\\": 1}\"").
             for (int i = 0; i < 3; i++) {

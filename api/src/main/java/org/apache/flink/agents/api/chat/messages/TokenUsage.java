@@ -30,6 +30,7 @@ import org.apache.flink.agents.api.annotation.Stable;
 
 import java.io.IOException;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 
@@ -86,7 +87,8 @@ public final class TokenUsage {
                     Objects.requireNonNull(key, "Token detail key");
                     check(Objects.requireNonNull(value, "Token detail count"));
                 });
-        return details;
+        // Kryo restores maps by adding entries; older versions cannot restore Map.of().
+        return new LinkedHashMap<>(details);
     }
 
     @JsonProperty(PROMPT_TOKENS_FIELD)
