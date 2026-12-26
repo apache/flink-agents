@@ -199,30 +199,44 @@ class OpenSearchVectorStoreConfigurationTest {
         assertThat(store.getDefaultCollection()).isEqualTo("Docs.v1");
         store.get(null, null, null, 1, Map.of());
         store.get(null, store.getDefaultCollection(), null, 1, Map.of());
-        store.queryEmbedding(new float[] {1}, 1, "Docs.v1", null, Map.of());
-        store.delete(null, "Docs.v1", null, Map.of());
-        store.addEmbedding(List.of(document("text")), "Docs.v1", Map.of());
-        store.createCollectionIfNotExists("Docs.v1", Map.of());
-        store.deleteCollection("Docs.v1");
-        assertThat(paths())
-                .filteredOn(path -> !path.equals("POST /_bulk"))
-                .allSatisfy(path -> assertThat(path).matches("[A-Z]+ /Docs\\.v1(/.*)?"));
-        assertThat(requests)
-                .filteredOn(request -> request.path.equals("/_bulk"))
-                .singleElement()
-                .satisfies(request -> assertThat(request.body).contains("\"_index\":\"Docs.v1\""));
-
-        requests.clear();
-        store.get(null, "Other.v1", null, 1, Map.of());
-        assertThat(paths()).containsExactly("POST /other-v1/_search");
+        assertThat(paths()).hasSize(2).containsOnly("POST /Docs.v1/_search");
     }
 
     @Test
-    void collectionManagementRequiresAName() throws Exception {
+    void usesExactCollectionNames() throws Exception {
+        var store = store(basicAuth("index", "docs-v1"));
+        store.get(null, "Other.v1", null, 1, Map.of());
+        store.queryEmbedding(new float[] {1}, 1, "docs.v1", null, Map.of());
+        store.delete(null, "docs.v1", null, Map.of());
+        var docs = List.of(document("text"));
+        store.addEmbedding(docs, "docs.v1", Map.of());
+        store.updateEmbedding(docs, "docs.v1", Map.of());
+        store.createCollectionIfNotExists("2026-docs", Map.of());
+        store.deleteCollection("docs.v1");
+
+        assertThat(paths())
+                .contains(
+                        "POST /Other.v1/_search",
+                        "POST /docs.v1/_search",
+                        "POST /docs.v1/_delete_by_query",
+                        "PUT /2026-docs",
+                        "DELETE /docs.v1");
+        assertThat(requests)
+                .filteredOn(request -> request.path.equals("/_bulk"))
+                .extracting(request -> MAPPER.readTree(request.body).at("/index/_index").asText())
+                .containsExactly("docs.v1", "docs.v1");
+    }
+
+    @Test
+    void rejectsInvalidCollectionsBeforeSendingRequests() throws Exception {
         var store = store(basicAuth());
         assertThatNullPointerException()
                 .isThrownBy(() -> store.createCollectionIfNotExists(null, Map.of()));
         assertThatNullPointerException().isThrownBy(() -> store.deleteCollection(null));
+        assertThatIllegalArgumentException().isThrownBy(() -> store.deleteCollection("docs*"));
+        assertThatIllegalArgumentException().isThrownBy(() -> store.deleteCollection("docs[1]"));
+        assertThatIllegalArgumentException()
+                .isThrownBy(() -> store.queryEmbedding(new float[] {1}, 5, "", null, Map.of()));
         assertThat(requests).isEmpty();
     }
 
@@ -263,20 +277,35 @@ class OpenSearchVectorStoreConfigurationTest {
     }
 
     @ParameterizedTest
-    @MethodSource("exactIntegers")
-    void queryAcceptsIntegersOfAnyType(Object value) throws Exception {
+    @MethodSource("neighborCounts")
+    void queryLimitCapsSizeWithoutChangingK(Object value, int expectedK, int expectedSize)
+            throws Exception {
         var store = store(basicAuth());
         store.queryEmbedding(
                 new float[] {1}, 5, null, null, Map.of("k", value, "ef_search", value));
         JsonNode body = MAPPER.readTree(requests.get(0).body);
-        assertThat(body.path("size").asInt()).isEqualTo(2);
+        assertThat(body.path("size").asInt()).isEqualTo(expectedSize);
         JsonNode knn = body.at("/query/knn/embedding");
-        assertThat(knn.path("k").asInt()).isEqualTo(2);
-        assertThat(knn.at("/method_parameters/ef_search").asInt()).isEqualTo(2);
+        assertThat(knn.path("k").asInt()).isEqualTo(expectedK);
+        assertThat(knn.at("/method_parameters/ef_search").asInt()).isEqualTo(expectedK);
     }
 
-    private static Stream<Object> exactIntegers() {
-        return Stream.of(2, 2L, "2");
+    private static Stream<Arguments> neighborCounts() {
+        return Stream.of(
+                arguments(2, 2, 2),
+                arguments(2L, 2, 2),
+                arguments("2", 2, 2),
+                arguments(100, 100, 5));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"0, 5", "-1, 5", "5, 0", "5, -1"})
+    void queryRejectsNonPositiveCounts(int limit, int k) throws Exception {
+        var store = store(basicAuth());
+        var args = Map.<String, Object>of("k", k);
+        assertThatIllegalArgumentException()
+                .isThrownBy(() -> store.queryEmbedding(new float[] {1}, limit, null, null, args));
+        assertThat(requests).isEmpty();
     }
 
     @Test
@@ -285,7 +314,9 @@ class OpenSearchVectorStoreConfigurationTest {
         args.put("k", null);
         args.put("ef_search", null);
         store(basicAuth()).queryEmbedding(new float[] {1}, 5, null, null, args);
-        JsonNode knn = MAPPER.readTree(requests.get(0).body).at("/query/knn/embedding");
+        JsonNode body = MAPPER.readTree(requests.get(0).body);
+        assertThat(body.path("size").asInt()).isEqualTo(5);
+        JsonNode knn = body.at("/query/knn/embedding");
         assertThat(knn.path("k").asInt()).isEqualTo(5);
         assertThat(knn.has("method_parameters")).isFalse();
     }
