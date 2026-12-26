@@ -286,6 +286,32 @@ class GeminiMultimodalTest {
     }
 
     @Test
+    @DisplayName("The thought signature of response text goes back with the same part")
+    void testResponseTextKeepsThoughtSignature() {
+        ChatMessage message =
+                response(
+                        "{\"text\":\"Here it is\",\"thoughtSignature\":\""
+                                + SIGNATURE
+                                + "\"},{\"text\":\" again\"},"
+                                + inlinePart("image/png"));
+
+        assertThat(message.getBlocks().get(0))
+                .isEqualTo(new TextBlock("Here it is", Map.of("thought_signature", SIGNATURE)));
+        assertThat(message.getBlocks().get(1)).isEqualTo(new TextBlock(" again"));
+        JsonNode parts = json(GeminiChatUtils.convertToContent(message, Map.of())).get("parts");
+        assertThat(parts.get(0).get("thoughtSignature").asText()).isEqualTo(SIGNATURE);
+        assertThat(parts.get(0).get("text").asText()).isEqualTo("Here it is");
+        assertThat(parts.get(1).has("thoughtSignature")).isFalse();
+
+        // Like media, signed text reused in a user message goes without its signature.
+        JsonNode user =
+                json(
+                        GeminiChatUtils.convertToContent(
+                                ChatMessage.user(List.of(message.getBlocks().get(0))), Map.of()));
+        assertThat(user.toString()).contains("Here it is").doesNotContain("thoughtSignature");
+    }
+
+    @Test
     @DisplayName("Signed media reused in a user message or tool result is sent without signature")
     void testSignatureStaysInModelTurn() {
         ImageBlock signed =

@@ -130,7 +130,8 @@ final class GeminiChatUtils {
                 if (part.thought().orElse(false)) {
                     blocks.add(new ReasoningBlock(part.text().get(), signatureMetadata(part)));
                 } else {
-                    blocks.add(new TextBlock(part.text().get()));
+                    // Gemini can sign a text part too, such as the first one after its thoughts.
+                    blocks.add(new TextBlock(part.text().get(), signatureMetadata(part)));
                 }
             }
             part.functionCall()
@@ -147,6 +148,20 @@ final class GeminiChatUtils {
             }
         }
         return ChatMessage.assistant(blocks);
+    }
+
+    /**
+     * The part with the block's thought signature, in a model turn. A signature belongs to the turn
+     * that Gemini returned it in, so a block reused in a user message is sent without it.
+     */
+    private static Part withSignature(Part part, ContentBlock block, MessageRole role) {
+        Object signature = block.getMetadata().get(THOUGHT_SIGNATURE);
+        if (signature == null || role != MessageRole.ASSISTANT) {
+            return part;
+        }
+        return part.toBuilder()
+                .thoughtSignature(Base64.getDecoder().decode(signature.toString()))
+                .build();
     }
 
     /** The part's thought signature as block metadata, empty if the part has none. */
@@ -233,11 +248,11 @@ final class GeminiChatUtils {
     /**
      * Converts a message to a Gemini turn. Media becomes inline data (Base64) or file data (URL)
      * with the block's media type. A user message, and an assistant message such as an earlier
-     * response with generated media, can carry image, audio, video and document blocks; media in an
-     * assistant message goes back with the thought signature Gemini returned for it. A tool result
-     * can carry PNG, JPEG or WebP images and PDF or plain-text documents, which become the parts of
-     * its function response, in block order, and its text stays in the response's {@code result}.
-     * Other media in a tool result throws {@link UnsupportedContentBlockException}.
+     * response with generated media, can carry image, audio, video and document blocks. Text and
+     * media in an assistant message go back with the thought signature Gemini returned for them. A
+     * tool result can carry PNG, JPEG or WebP images and PDF or plain-text documents, which become
+     * the parts of its function response, in block order, and its text stays in the response's
+     * {@code result}. Other media in a tool result throws {@link UnsupportedContentBlockException}.
      */
     // Package-visible for unit testing of the message conversion.
     static Content convertToContent(ChatMessage message, Map<String, String> toolCallIdToName) {
@@ -270,7 +285,11 @@ final class GeminiChatUtils {
         List<Part> parts = new ArrayList<>();
         for (ContentBlock block : message.getBlocks()) {
             if (block instanceof TextBlock) {
-                parts.add(Part.fromText(((TextBlock) block).getText()));
+                parts.add(
+                        withSignature(
+                                Part.fromText(((TextBlock) block).getText()),
+                                block,
+                                message.getRole()));
             } else if (block instanceof ToolCallBlock) {
                 parts.add(convertToolCallToPart((ToolCallBlock) block));
             } else if (block instanceof ReasoningBlock) {
@@ -282,18 +301,11 @@ final class GeminiChatUtils {
                     parts.add(part.build());
                 }
             } else if (block instanceof MediaBlock) {
-                MediaBlock media = (MediaBlock) block;
-                Part part = convertMedia(media, Part::fromUri, Part::fromBytes);
-                Object signature = media.getMetadata().get(THOUGHT_SIGNATURE);
-                // A signature belongs to the model turn that Gemini returned it in.
-                if (signature != null && message.getRole() == MessageRole.ASSISTANT) {
-                    part =
-                            part.toBuilder()
-                                    .thoughtSignature(
-                                            Base64.getDecoder().decode(signature.toString()))
-                                    .build();
-                }
-                parts.add(part);
+                parts.add(
+                        withSignature(
+                                convertMedia((MediaBlock) block, Part::fromUri, Part::fromBytes),
+                                block,
+                                message.getRole()));
             } else {
                 throw new IllegalArgumentException("Gemini cannot send block " + block.getType());
             }
