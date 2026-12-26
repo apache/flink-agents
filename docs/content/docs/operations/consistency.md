@@ -181,7 +181,14 @@ Store, Flink Agents handles each Action as follows:
 To match saved records to the correct work, replay must preserve the following:
 
 - **Preserve input order for each key.** Recovery must receive each key's inputs
-  in the same order as the original execution.
+  in the same order as the original execution. `keyBy` alone does not guarantee
+  this: Flink preserves order only between each pair of upstream and downstream
+  subtasks, and sources do not guarantee order across partitions. Inputs for one
+  key from different source partitions or upstream subtasks can therefore arrive
+  in a different order after a failure. From the first input that arrives out of
+  its original order, saved completions are not reused and Actions run again. To
+  avoid this, keep all inputs for a key in one source partition, and do not
+  redistribute or reorder them before `keyBy`.
 - **For custom Actions, keep the durable call sequence stable.** An unfinished
   Action must reach the same durable calls in the same order, with the same inputs.
   See [Durable Execution]({{< ref "docs/development/create-agent/actions#durable-execution" >}})
