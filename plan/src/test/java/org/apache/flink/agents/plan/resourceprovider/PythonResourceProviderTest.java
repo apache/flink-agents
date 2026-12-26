@@ -22,10 +22,13 @@ import org.apache.flink.agents.api.resource.Resource;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceType;
+import org.apache.flink.agents.api.vectorstores.BaseVectorStore;
+import org.apache.flink.agents.api.vectorstores.CollectionManageableVectorStore;
 import org.apache.flink.agents.plan.resource.python.PythonResourceAdapter;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import pemja.core.object.PyObject;
 
 import java.util.Map;
@@ -55,7 +58,6 @@ class PythonResourceProviderTest {
                 "MEDIA_MODEL_CONNECTION",
                 "RERANK_MODEL_CONNECTION",
                 "RERANK_MODEL",
-                "VECTOR_STORE",
                 "MCP_SERVER"
             })
     void providedResourceOwnsAndClosesPythonHandleOnce(ResourceType type) throws Exception {
@@ -76,6 +78,36 @@ class PythonResourceProviderTest {
         Resource resource = provider.provide(context);
 
         verify(adapter).initPythonResource(anyString(), anyString(), anyMap(), eq(context));
+        assertClosesPythonHandleOnce(resource, adapter, pythonResource);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void vectorStoreWrapperReflectsCollectionManagementSupport(boolean manageable)
+            throws Exception {
+        var adapter = mock(PythonResourceAdapter.class);
+        var store = mock(PyObject.class);
+        var context = mock(ResourceContext.class);
+        var provider =
+                new PythonResourceProvider(
+                        "docs",
+                        ResourceType.VECTOR_STORE,
+                        new PythonResourceDescriptor("example", "Store", Map.of()));
+        provider.setPythonResourceAdapter(adapter);
+        when(adapter.initPythonResource(anyString(), anyString(), anyMap(), eq(context)))
+                .thenReturn(store);
+        when(adapter.invoke("python_java_utils.supports_collection_management", store))
+                .thenReturn(manageable);
+
+        Resource resource = provider.provide(context);
+        assertThat(resource).isInstanceOf(BaseVectorStore.class);
+        assertThat(resource instanceof CollectionManageableVectorStore).isEqualTo(manageable);
+        assertClosesPythonHandleOnce(resource, adapter, store);
+    }
+
+    private static void assertClosesPythonHandleOnce(
+            Resource resource, PythonResourceAdapter adapter, PyObject pythonResource)
+            throws Exception {
         verify(pythonResource, never()).close();
         resource.close();
         resource.close();

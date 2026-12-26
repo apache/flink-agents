@@ -36,6 +36,7 @@ import org.apache.flink.agents.api.tools.ToolParameterInjection;
 import org.apache.flink.agents.api.tools.ToolParameters;
 import org.apache.flink.agents.api.tools.ToolResponse;
 import org.apache.flink.agents.api.vectorstores.BaseVectorStore;
+import org.apache.flink.agents.api.vectorstores.CollectionManageableVectorStore;
 import org.apache.flink.agents.api.vectorstores.Document;
 import org.apache.flink.agents.plan.hooks.Hook;
 import org.apache.flink.agents.plan.resource.python.PythonResourceWrapper;
@@ -117,6 +118,11 @@ public class JavaResourceAdapter {
      */
     public Resource getResource(String name, String typeValue) throws Exception {
         return resourceContext.getResource(name, ResourceType.fromValue(typeValue));
+    }
+
+    /** Whether the Java store supports creating and deleting collections. */
+    public boolean supportsCollectionManagement(BaseVectorStore store) {
+        return store instanceof CollectionManageableVectorStore;
     }
 
     /** Reuse the store's bound model, unwrapping a Python model for its original interpreter. */

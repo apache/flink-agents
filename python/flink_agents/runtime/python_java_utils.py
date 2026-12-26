@@ -85,10 +85,7 @@ from flink_agents.plan.resource.java.java_resource_wrapper import (
     JavaResourceContextWrapper,
     JavaTool,
 )
-from flink_agents.plan.resource_provider import (
-    JAVA_RESOURCE_MAPPING,
-    get_resource_class,
-)
+from flink_agents.plan.resource_provider import get_java_resource_wrapper
 from flink_agents.runtime.memory.event_attachment_utils import load_event_attachments
 
 if TYPE_CHECKING:
@@ -192,11 +189,14 @@ def get_model_name(model_setup: Any) -> str:
     return model_setup.model
 
 
-def get_default_collection(store: BaseVectorStore) -> str | None:
+def supports_collection_management(store: BaseVectorStore) -> bool:
+    """Return whether the Python store supports creating and deleting collections."""
+    return isinstance(store, CollectionManageableVectorStore)
+
+
+def get_default_collection(store: CollectionManageableVectorStore) -> str | None:
     """Return the Python store's default collection to the Java bridge."""
-    if isinstance(store, CollectionManageableVectorStore):
-        return store.default_collection
-    return None
+    return store.default_collection
 
 
 def get_tool_names(model_setup: Any) -> list[str]:
@@ -361,19 +361,14 @@ def from_java_resource(type_name: str, kwargs: Dict[str, Any]) -> Resource:
     Returns:
         Resource: Python wrapper for the Java resource
     """
-    class_path = JAVA_RESOURCE_MAPPING.get(ResourceType(type_name))
-    if not class_path:
-        err_msg = f"No Java resource mapping found for {type_name}"
-        raise ValueError(err_msg)
-
-    module_path, class_name = class_path.rsplit(".", 1)
-    cls = get_resource_class(module_path, class_name)
-
     from flink_agents.runtime.java_resource_adapter import JavaResourceAdapterImpl
 
     kwargs = dict(kwargs)
     kwargs["j_resource_adapter"] = JavaResourceAdapterImpl(kwargs["j_resource_adapter"])
-    return cls(**kwargs)
+    wrapper = get_java_resource_wrapper(
+        ResourceType(type_name), kwargs["j_resource"], kwargs["j_resource_adapter"]
+    )
+    return wrapper(**kwargs)
 
 
 def embedding_result_to_java(result: Any) -> Dict[str, Any]:

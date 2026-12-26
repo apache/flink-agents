@@ -24,7 +24,6 @@ import org.apache.flink.agents.api.resource.ResourceDescriptor;
 import org.apache.flink.agents.api.resource.ResourceType;
 import org.apache.flink.agents.plan.resource.python.PythonChatModelConnection;
 import org.apache.flink.agents.plan.resource.python.PythonChatModelSetup;
-import org.apache.flink.agents.plan.resource.python.PythonCollectionManageableVectorStore;
 import org.apache.flink.agents.plan.resource.python.PythonDecisionModelConnection;
 import org.apache.flink.agents.plan.resource.python.PythonDecisionModelSetup;
 import org.apache.flink.agents.plan.resource.python.PythonEmbeddingModelConnection;
@@ -35,6 +34,7 @@ import org.apache.flink.agents.plan.resource.python.PythonMediaModelSetup;
 import org.apache.flink.agents.plan.resource.python.PythonRerankModelConnection;
 import org.apache.flink.agents.plan.resource.python.PythonRerankModelSetup;
 import org.apache.flink.agents.plan.resource.python.PythonResourceAdapter;
+import org.apache.flink.agents.plan.resource.python.PythonVectorStore;
 import org.apache.flink.util.ExceptionUtils;
 import pemja.core.object.PyObject;
 
@@ -79,9 +79,7 @@ public class PythonResourceProvider extends ResourceProvider {
                         Map.entry(
                                 ResourceType.EMBEDDING_MODEL_CONNECTION,
                                 PythonEmbeddingModelConnection::new),
-                        Map.entry(
-                                ResourceType.VECTOR_STORE,
-                                PythonCollectionManageableVectorStore::new),
+                        Map.entry(ResourceType.VECTOR_STORE, PythonVectorStore::create),
                         Map.entry(ResourceType.MCP_SERVER, PythonMCPServer::new),
                         Map.entry(ResourceType.MEDIA_MODEL, PythonMediaModelSetup::create),
                         Map.entry(
