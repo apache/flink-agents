@@ -37,9 +37,11 @@ import org.apache.flink.agents.runtime.operator.ActionExecutionOperator;
 import org.apache.flink.agents.runtime.operator.ActionExecutionOperatorFactory;
 import org.apache.flink.agents.runtime.operator.ActionTask;
 import org.apache.flink.agents.runtime.operator.parallel.ParallelExecutionCoordinator;
+import org.apache.flink.api.common.ExecutionConfig;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.api.java.functions.KeySelector;
 import org.apache.flink.runtime.checkpoint.OperatorSubtaskState;
+import org.apache.flink.state.rocksdb.EmbeddedRocksDBStateBackend;
 import org.apache.flink.streaming.api.operators.StreamOperator;
 import org.apache.flink.streaming.api.operators.StreamOperatorParameters;
 import org.apache.flink.streaming.runtime.streamrecord.StreamRecord;
@@ -48,16 +50,19 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 /**
@@ -72,9 +77,34 @@ public class TaskLifecycleListenerNotificationTest {
         RecordingListener.EVENTS.clear();
     }
 
-    private static boolean usesParallelWorker(AgentPlan plan) {
-        return plan.getConfig().get(AgentExecutionOptions.PARALLEL_EXECUTION_ENABLED)
-                && !ContinuationActionExecutor.isContinuationSupported();
+    private static AgentPlan planForEngine(Agent agent, boolean parallel) throws Exception {
+        if (parallel) {
+            assumeFalse(ContinuationActionExecutor.isContinuationSupported());
+        }
+        AgentConfiguration config = new AgentConfiguration();
+        config.set(AgentExecutionOptions.PARALLEL_EXECUTION_ENABLED, parallel);
+        return new AgentPlan(agent, config);
+    }
+
+    private static FlinkAgentsMetricGroupImpl metrics(ActionExecutionOperator<?, ?> operator)
+            throws Exception {
+        Field field = ActionExecutionOperator.class.getDeclaredField("metricGroup");
+        field.setAccessible(true);
+        return (FlinkAgentsMetricGroupImpl) field.get(operator);
+    }
+
+    private static KeyedOneInputStreamOperatorTestHarness<Long, Long, Object> harnessFor(
+            AgentPlan plan, ActionStateStore store) throws Exception {
+        return new KeyedOneInputStreamOperatorTestHarness<>(
+                new TestableOperatorFactory(plan, store),
+                (KeySelector<Long, Long>) value -> value,
+                TypeInformation.of(Long.class));
+    }
+
+    private static void expectWorkerToMailboxHandoff(List<String> expected, boolean parallel) {
+        if (parallel) {
+            expected.add("transferred:handleInput->handleInput");
+        }
     }
 
     /** Plain listener that records every lifecycle notification it receives. */
@@ -188,13 +218,14 @@ public class TaskLifecycleListenerNotificationTest {
                                         }
                                     })
                             .await();
-            context.sendEvent(new OutputEvent(result));
+            context.sendEvent(new OutputEvent(context.executeAsync(() -> result).await()));
         }
     }
 
-    @Test
-    void recordStartAndFinishedPairAroundSyncTasks() throws Exception {
-        AgentPlan plan = new AgentPlan(new SyncAgent());
+    @ParameterizedTest(name = "parallel={0}")
+    @ValueSource(booleans = {false, true})
+    void recordStartAndFinishedPairAroundSyncTasks(boolean parallel) throws Exception {
+        AgentPlan plan = planForEngine(new SyncAgent(), parallel);
         try (KeyedOneInputStreamOperatorTestHarness<Long, Long, Object> testHarness =
                 new KeyedOneInputStreamOperatorTestHarness<>(
                         new ActionExecutionOperatorFactory(plan, true),
@@ -214,10 +245,7 @@ public class TaskLifecycleListenerNotificationTest {
                                     "recordStart:7",
                                     "prepared:handleInput",
                                     "started:handleInput"));
-            if (usesParallelWorker(plan)) {
-                expectedRound.addAll(
-                        List.of("transferred:handleInput->handleInput", "prepared:handleInput"));
-            }
+            expectWorkerToMailboxHandoff(expectedRound, parallel);
             expectedRound.addAll(
                     List.of("finishing:handleInput", "finished:handleInput", "recordFinished:7"));
             assertThat(RecordingListener.EVENTS).containsExactlyElementsOf(expectedRound);
@@ -229,6 +257,9 @@ public class TaskLifecycleListenerNotificationTest {
             List<String> expectedRecords = new ArrayList<>(expectedRound);
             expectedRecords.addAll(expectedRound);
             assertThat(RecordingListener.EVENTS).containsExactlyElementsOf(expectedRecords);
+            assertThat(testHarness.getRecordOutput())
+                    .extracting(StreamRecord::getValue)
+                    .containsExactly(14L, 14L);
         }
     }
 
@@ -280,12 +311,20 @@ public class TaskLifecycleListenerNotificationTest {
 
         private final InMemoryActionStateStore store;
         private final List<String> events = new CopyOnWriteArrayList<>();
+        private volatile boolean durableContextBoundAtStart;
         private volatile Integer stateCountAtFinishing = null;
         private volatile Boolean anyStateCompletedAtFinishing = null;
         private volatile Boolean anyStateCompletedAtFinished = null;
 
         CompletionStateObservingListener(InMemoryActionStateStore store) {
             this.store = store;
+        }
+
+        @Override
+        public void onActionStarted(ActionTask task) {
+            durableContextBoundAtStart =
+                    task.getRunnerContext().getDurableExecutionContext() != null;
+            events.add("started:" + task.getAction().getName());
         }
 
         @Override
@@ -310,9 +349,11 @@ public class TaskLifecycleListenerNotificationTest {
         }
     }
 
-    @Test
-    void actionFinishingIsNotifiedBeforeAndFinishedAfterCompletedStateIsDurable() throws Exception {
-        AgentPlan plan = new AgentPlan(new SyncAgent());
+    @ParameterizedTest(name = "parallel={0}")
+    @ValueSource(booleans = {false, true})
+    void actionFinishingIsNotifiedBeforeAndFinishedAfterCompletedStateIsDurable(boolean parallel)
+            throws Exception {
+        AgentPlan plan = planForEngine(new SyncAgent(), parallel);
         InMemoryActionStateStore actionStateStore = new InMemoryActionStateStore(false);
         try (KeyedOneInputStreamOperatorTestHarness<Long, Long, Object> testHarness =
                 new KeyedOneInputStreamOperatorTestHarness<>(
@@ -330,7 +371,9 @@ public class TaskLifecycleListenerNotificationTest {
             operator.waitInFlightEventsFinished();
 
             assertThat(listener.events)
-                    .containsExactly("finishing:handleInput", "finished:handleInput");
+                    .containsExactly(
+                            "started:handleInput", "finishing:handleInput", "finished:handleInput");
+            assertThat(listener.durableContextBoundAtStart).isTrue();
             // The action state was initialized before the invocation, but the finishing
             // notification must arrive before the completed state is persisted, so the
             // listener still sees an uncompleted state at notification time.
@@ -348,15 +391,18 @@ public class TaskLifecycleListenerNotificationTest {
         }
     }
 
-    @Test
-    void replayOfCompletedActionEmitsPreparedAndReusedPair() throws Exception {
-        AgentPlan plan = new AgentPlan(new SyncAgent());
+    @ParameterizedTest(name = "original parallel={0}, replay parallel={1}")
+    @CsvSource({"false, false", "false, true", "true, false", "true, true"})
+    void replayOfCompletedActionEmitsPreparedAndReusedPair(
+            boolean originalParallel, boolean replayParallel) throws Exception {
+        AgentPlan originalPlan = planForEngine(new SyncAgent(), originalParallel);
+        AgentPlan replayPlan = planForEngine(new SyncAgent(), replayParallel);
         InMemoryActionStateStore actionStateStore = new InMemoryActionStateStore(false);
 
         // First execution runs the action and persists its completed state.
         try (KeyedOneInputStreamOperatorTestHarness<Long, Long, Object> testHarness =
                 new KeyedOneInputStreamOperatorTestHarness<>(
-                        new TestableOperatorFactory(plan, actionStateStore),
+                        new TestableOperatorFactory(originalPlan, actionStateStore),
                         (KeySelector<Long, Long>) value -> value,
                         TypeInformation.of(Long.class))) {
             testHarness.open();
@@ -372,45 +418,56 @@ public class TaskLifecycleListenerNotificationTest {
         // that opened on preparation is closed on the reuse path as well.
         try (KeyedOneInputStreamOperatorTestHarness<Long, Long, Object> testHarness =
                 new KeyedOneInputStreamOperatorTestHarness<>(
-                        new TestableOperatorFactory(plan, actionStateStore),
+                        new TestableOperatorFactory(replayPlan, actionStateStore),
                         (KeySelector<Long, Long>) value -> value,
                         TypeInformation.of(Long.class))) {
             testHarness.open();
             ActionExecutionOperator<Long, Object> operator =
                     (ActionExecutionOperator<Long, Object>) testHarness.getOperator();
-            operator.addTaskLifecycleListener(new RecordingListener());
+            Field managerField = ActionExecutionOperator.class.getDeclaredField("contextManager");
+            managerField.setAccessible(true);
+            Object manager = managerField.get(operator);
+            Field contextsField = manager.getClass().getDeclaredField("actionTaskContexts");
+            contextsField.setAccessible(true);
+            Map<?, ?> contexts = (Map<?, ?>) contextsField.get(manager);
+            operator.addTaskLifecycleListener(
+                    new RecordingListener() {
+                        @Override
+                        public void onActionReused(ActionTask task) {
+                            assertThat(contexts.containsKey(task)).isFalse();
+                            super.onActionReused(task);
+                        }
+                    });
 
             testHarness.processElement(new StreamRecord<>(7L));
             operator.waitInFlightEventsFinished();
 
             List<String> expected =
                     new ArrayList<>(List.of("recordStart:7", "prepared:handleInput"));
-            if (usesParallelWorker(plan)) {
-                expected.addAll(
-                        List.of("transferred:handleInput->handleInput", "prepared:handleInput"));
-            }
+            expectWorkerToMailboxHandoff(expected, replayParallel);
             expected.addAll(List.of("reused:handleInput", "recordFinished:7"));
             assertThat(RecordingListener.EVENTS).containsExactlyElementsOf(expected);
+            assertThat(testHarness.getRecordOutput())
+                    .extracting(StreamRecord::getValue)
+                    .containsExactly(14L);
         }
     }
 
     /** Agent with no actions at all; input records trigger nothing. */
     public static class EmptyAgent extends Agent {}
 
-    @Test
-    void resumedInFlightRecordReEmitsRecordStart() throws Exception {
-        // Serial restore: the record is in flight because its task is still pending on the mailbox.
-        // The queued-task branch on the parallel engine has its own test below.
-        AgentConfiguration serialConfig = new AgentConfiguration();
-        serialConfig.set(AgentExecutionOptions.PARALLEL_EXECUTION_ENABLED, false);
-        AgentPlan plan = new AgentPlan(new SyncAgent(), serialConfig);
+    @ParameterizedTest(name = "restore parallel={0}")
+    @ValueSource(booleans = {false, true})
+    void restoresPendingMailboxTask(boolean restoreParallel) throws Exception {
+        AgentPlan originalPlan = planForEngine(new SyncAgent(), false);
+        AgentPlan restoredPlan = planForEngine(new SyncAgent(), restoreParallel);
         OperatorSubtaskState snapshot;
 
         // First execution: admit the record but snapshot before its tasks run, so the record
         // is in flight (processing key + pending task) at snapshot time.
         try (KeyedOneInputStreamOperatorTestHarness<Long, Long, Object> testHarness =
                 new KeyedOneInputStreamOperatorTestHarness<>(
-                        new ActionExecutionOperatorFactory<>(plan, true),
+                        new ActionExecutionOperatorFactory<>(originalPlan, true),
                         (KeySelector<Long, Long>) value -> value,
                         TypeInformation.of(Long.class))) {
             testHarness.open();
@@ -423,7 +480,7 @@ public class TaskLifecycleListenerNotificationTest {
         // paired bracket for the replayed round.
         try (KeyedOneInputStreamOperatorTestHarness<Long, Long, Object> testHarness =
                 new KeyedOneInputStreamOperatorTestHarness<>(
-                        new ListenerInjectingOperatorFactory(plan, new RecordingListener()),
+                        new ListenerInjectingOperatorFactory(restoredPlan, new RecordingListener()),
                         (KeySelector<Long, Long>) value -> value,
                         TypeInformation.of(Long.class))) {
             testHarness.initializeState(snapshot);
@@ -432,14 +489,19 @@ public class TaskLifecycleListenerNotificationTest {
                     (ActionExecutionOperator<Long, Object>) testHarness.getOperator();
             operator.waitInFlightEventsFinished();
 
-            assertThat(RecordingListener.EVENTS)
-                    .containsExactly(
-                            "recordStart:7",
-                            "prepared:handleInput",
-                            "started:handleInput",
-                            "finishing:handleInput",
-                            "finished:handleInput",
-                            "recordFinished:7");
+            List<String> expected =
+                    new ArrayList<>(
+                            List.of(
+                                    "recordStart:7",
+                                    "prepared:handleInput",
+                                    "started:handleInput"));
+            expectWorkerToMailboxHandoff(expected, restoreParallel);
+            expected.addAll(
+                    List.of("finishing:handleInput", "finished:handleInput", "recordFinished:7"));
+            assertThat(RecordingListener.EVENTS).containsExactlyElementsOf(expected);
+            assertThat(testHarness.getRecordOutput())
+                    .extracting(StreamRecord::getValue)
+                    .containsExactly(14L);
         }
     }
 
@@ -490,10 +552,66 @@ public class TaskLifecycleListenerNotificationTest {
         }
     }
 
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
+    @Test
     @Timeout(30)
-    void resumedInFlightRecordReEmitsRecordStartOnParallelRestore(boolean queued) throws Exception {
+    void replayDoesNotInheritDurableContextFromAParkedAction() throws Exception {
+        // A worker can park on JDK 11 and a serial continuation can yield on JDK 21.
+        boolean parallel = !ContinuationActionExecutor.isContinuationSupported();
+        AgentPlan plan = planForEngine(new ParkingAgent(), parallel);
+        InMemoryActionStateStore store = new InMemoryActionStateStore(false);
+        ParkingAgent.resetFixture(0);
+        ParkingAgent.allow.countDown();
+        try (var harness = harnessFor(plan, store)) {
+            harness.open();
+            harness.processElement(new StreamRecord<>(7L));
+            ((ActionExecutionOperator<?, ?>) harness.getOperator()).waitInFlightEventsFinished();
+        }
+
+        ParkingAgent.resetFixture(1);
+        try (var harness = harnessFor(plan, store)) {
+            harness.open();
+            ActionExecutionOperator<?, ?> operator =
+                    (ActionExecutionOperator<?, ?>) harness.getOperator();
+            List<Boolean> boundDuringReplay = new CopyOnWriteArrayList<>();
+            operator.addTaskLifecycleListener(
+                    new TaskLifecycleListener() {
+                        @Override
+                        public void onActionPrepared(ActionTask task) {
+                            if (task.getKey().equals(7L)) {
+                                boundDuringReplay.add(
+                                        task.getRunnerContext().getDurableExecutionContext()
+                                                != null);
+                            }
+                        }
+
+                        @Override
+                        public void onActionReused(ActionTask task) {
+                            boundDuringReplay.add(
+                                    task.getRunnerContext().getDurableExecutionContext() != null);
+                            ParkingAgent.allow.countDown();
+                        }
+                    });
+            try {
+                harness.processElement(new StreamRecord<>(1L));
+                if (parallel) {
+                    assertThat(ParkingAgent.waiting.await(5, TimeUnit.SECONDS)).isTrue();
+                }
+                harness.processElement(new StreamRecord<>(7L));
+                operator.waitInFlightEventsFinished();
+            } finally {
+                ParkingAgent.allow.countDown();
+            }
+            assertThat(boundDuringReplay).containsExactly(false, false);
+            assertThat(harness.getRecordOutput())
+                    .extracting(StreamRecord::getValue)
+                    .containsExactly(14L, 2L);
+        }
+    }
+
+    @ParameterizedTest(name = "queued={0}, restore parallel={1}")
+    @CsvSource({"false, false", "false, true", "true, false", "true, true"})
+    @Timeout(30)
+    void restoresParallelSnapshot(boolean queued, boolean restoreParallel) throws Exception {
         assumeFalse(ContinuationActionExecutor.isContinuationSupported());
         int numAsyncThreads = 1;
         // Park every worker so the snapshot contains both pulled and still-queued tasks.
@@ -501,10 +619,10 @@ public class TaskLifecycleListenerNotificationTest {
         long queuedKey = workers + 1L;
         long recordedKey = queued ? queuedKey : 1L;
         AgentConfiguration config = new AgentConfiguration();
+        config.set(AgentExecutionOptions.PARALLEL_EXECUTION_ENABLED, true);
         config.set(AgentExecutionOptions.NUM_ASYNC_THREADS, numAsyncThreads);
         config.set(AgentExecutionOptions.MAX_IN_FLIGHT_INPUT_RECORDS, workers + 2);
         AgentPlan plan = new AgentPlan(new ParkingAgent(), config);
-        assertThat(usesParallelWorker(plan)).isTrue();
 
         // Snapshot while all workers remain parked: every admitted record must be restored.
         OperatorSubtaskState snapshot;
@@ -535,7 +653,12 @@ public class TaskLifecycleListenerNotificationTest {
 
         // Phase 2: the restored round opens its bracket before dispatching, so the record start
         // precedes every action callback the resumed task emits and the bracket closes on it.
+        plan.getConfig().set(AgentExecutionOptions.PARALLEL_EXECUTION_ENABLED, restoreParallel);
         ParkingAgent.resetFixture(1);
+        if (!restoreParallel) {
+            // Open the latch before the JDK 11 mailbox waits for the async result.
+            ParkingAgent.allow.countDown();
+        }
         try (KeyedOneInputStreamOperatorTestHarness<Long, Long, Object> restored =
                 new KeyedOneInputStreamOperatorTestHarness<>(
                         new ListenerInjectingOperatorFactory(
@@ -546,9 +669,10 @@ public class TaskLifecycleListenerNotificationTest {
             restored.open();
             ActionExecutionOperator<Long, Object> operator =
                     (ActionExecutionOperator<Long, Object>) restored.getOperator();
-            // Wait for replay to reach the async stage before allowing it to finish.
-            assertThat(ParkingAgent.waiting.await(5, TimeUnit.SECONDS)).isTrue();
-            ParkingAgent.allow.countDown();
+            if (restoreParallel) {
+                assertThat(ParkingAgent.waiting.await(5, TimeUnit.SECONDS)).isTrue();
+                ParkingAgent.allow.countDown();
+            }
             operator.waitInFlightEventsFinished();
 
             List<String> prefix =
@@ -556,7 +680,8 @@ public class TaskLifecycleListenerNotificationTest {
             if (queued) {
                 prefix.add("started:handleInput");
             }
-            assertLifecycleWithTransfers(prefix, recordedKey);
+            // A restored call may complete before its worker needs to wait.
+            assertAsyncLifecycle(prefix, recordedKey, restoreParallel);
             List<StreamRecord<Object>> output =
                     (List<StreamRecord<Object>>) restored.getRecordOutput();
             List<Long> expectedOutput = new ArrayList<>();
@@ -597,10 +722,7 @@ public class TaskLifecycleListenerNotificationTest {
             testHarness.open();
             ActionExecutionOperator<Long, Object> operator =
                     (ActionExecutionOperator<Long, Object>) testHarness.getOperator();
-            Field metricGroupField = ActionExecutionOperator.class.getDeclaredField("metricGroup");
-            metricGroupField.setAccessible(true);
-            FlinkAgentsMetricGroupImpl metricGroup =
-                    (FlinkAgentsMetricGroupImpl) metricGroupField.get(operator);
+            FlinkAgentsMetricGroupImpl metricGroup = metrics(operator);
 
             assertThat(
                             ((Number) metricGroup.getGauge("numOfActiveInputRuns").getValue())
@@ -616,9 +738,82 @@ public class TaskLifecycleListenerNotificationTest {
         }
     }
 
-    @Test
-    void recordWithoutTriggeredActionsStillEmitsTheRecordBracket() throws Exception {
-        AgentPlan plan = new AgentPlan(new EmptyAgent());
+    public static class SameNameAgent extends Agent {
+        static final String NAME = "__flink_agents_internal_noop_input_action";
+
+        @org.apache.flink.agents.api.annotation.Action(name = NAME, value = EventType.InputEvent)
+        public static void handleInput(Event event, RunnerContext context) {
+            context.sendEvent(new OutputEvent(17L));
+        }
+    }
+
+    @ParameterizedTest(name = "parallel={0}")
+    @ValueSource(booleans = {false, true})
+    void userActionSharingTheNoopNameStillReportsItsLifecycle(boolean parallel) throws Exception {
+        AgentPlan plan = planForEngine(new SameNameAgent(), parallel);
+        try (KeyedOneInputStreamOperatorTestHarness<Long, Long, Object> harness =
+                new KeyedOneInputStreamOperatorTestHarness<>(
+                        new ActionExecutionOperatorFactory<>(plan, true),
+                        (KeySelector<Long, Long>) value -> value,
+                        TypeInformation.of(Long.class))) {
+            harness.open();
+            ActionExecutionOperator<Long, Object> operator =
+                    (ActionExecutionOperator<Long, Object>) harness.getOperator();
+            operator.addTaskLifecycleListener(new RecordingListener());
+            harness.processElement(new StreamRecord<>(7L));
+            operator.waitInFlightEventsFinished();
+
+            assertThat(harness.getRecordOutput())
+                    .extracting(StreamRecord::getValue)
+                    .containsExactly(17L);
+            assertThat(RecordingListener.EVENTS)
+                    .containsSubsequence(
+                            "prepared:" + SameNameAgent.NAME,
+                            "started:" + SameNameAgent.NAME,
+                            "finishing:" + SameNameAgent.NAME,
+                            "finished:" + SameNameAgent.NAME);
+            assertThat(metrics(operator).getCounter("numOfActionsExecuted").getCount()).isOne();
+        }
+    }
+
+    @ParameterizedTest(name = "parallel={0}")
+    @ValueSource(booleans = {false, true})
+    @Timeout(30)
+    void restoredNoopOnlyCountsTheInputRun(boolean parallel) throws Exception {
+        AgentPlan original = planForEngine(new EmptyAgent(), true);
+        OperatorSubtaskState snapshot;
+        try (var harness = harnessFor(original, new InMemoryActionStateStore(false))) {
+            harness.open();
+            harness.processElement(new StreamRecord<>(3L));
+            snapshot = harness.snapshot(1L, 1L);
+        }
+
+        AgentPlan restored = planForEngine(new EmptyAgent(), parallel);
+        try (var harness = harnessFor(restored, new InMemoryActionStateStore(false))) {
+            harness.initializeState(snapshot);
+            harness.open();
+            ActionExecutionOperator<?, ?> operator =
+                    (ActionExecutionOperator<?, ?>) harness.getOperator();
+            FlinkAgentsMetricGroupImpl group = metrics(operator);
+            assertThat(group.getGauge("numOfActiveInputRuns").getValue()).isEqualTo(1L);
+            operator.waitInFlightEventsFinished();
+            assertThat(group.getGauge("numOfActiveInputRuns").getValue()).isEqualTo(0L);
+            assertThat(group.getCounter("numOfActionsExecuted").getCount()).isZero();
+            assertThat(
+                            group.getSubGroup("action", SameNameAgent.NAME)
+                                    .getGauge("numOfPendingActionTasks")
+                                    .getValue())
+                    .isNull();
+        } finally {
+            snapshot.discardState();
+        }
+    }
+
+    @ParameterizedTest(name = "parallel={0}")
+    @ValueSource(booleans = {false, true})
+    void recordWithoutTriggeredActionsStillEmitsTheRecordBracket(boolean parallel)
+            throws Exception {
+        AgentPlan plan = planForEngine(new EmptyAgent(), parallel);
         try (KeyedOneInputStreamOperatorTestHarness<Long, Long, Object> testHarness =
                 new KeyedOneInputStreamOperatorTestHarness<>(
                         new ActionExecutionOperatorFactory(plan, true),
@@ -640,12 +835,13 @@ public class TaskLifecycleListenerNotificationTest {
         }
     }
 
-    @Test
-    void suspendedTaskEmitsTransferBeforeItsSuccessorIsPrepared() throws Exception {
-        AgentPlan plan = new AgentPlan(new AsyncAgent());
-        boolean suspends =
-                ContinuationActionExecutor.isContinuationSupported() || usesParallelWorker(plan);
-        AsyncAgent.allow = new CountDownLatch(suspends ? 1 : 0);
+    @ParameterizedTest(name = "parallel={0}")
+    @ValueSource(booleans = {false, true})
+    void asyncActionPairsEachSuspensionWithPreparationBeforeMailboxHandoff(boolean parallel)
+            throws Exception {
+        AgentPlan plan = planForEngine(new AsyncAgent(), parallel);
+        boolean cooperative = ContinuationActionExecutor.isContinuationSupported();
+        AsyncAgent.allow = new CountDownLatch(cooperative || parallel ? 1 : 0);
         try (KeyedOneInputStreamOperatorTestHarness<Long, Long, Object> testHarness =
                 new KeyedOneInputStreamOperatorTestHarness<>(
                         new ActionExecutionOperatorFactory(plan, true),
@@ -659,6 +855,7 @@ public class TaskLifecycleListenerNotificationTest {
                         @Override
                         public void onActionTransferred(ActionTask from, ActionTask to) {
                             super.onActionTransferred(from, to);
+                            // Keep the first call pending until the engine actually suspends.
                             AsyncAgent.allow.countDown();
                         }
                     });
@@ -671,31 +868,32 @@ public class TaskLifecycleListenerNotificationTest {
             assertThat(recordOutput.size()).isEqualTo(1);
             assertThat(recordOutput.get(0).getValue()).isEqualTo(10L);
 
-            if (suspends) {
-                assertLifecycleWithTransfers(
-                        List.of("recordStart:5", "prepared:handleInput", "started:handleInput"),
-                        5L);
-            } else {
-                // Serial fallback runs the action synchronously: no suspension, no transfer.
+            List<String> prefix =
+                    List.of("recordStart:5", "prepared:handleInput", "started:handleInput");
+            if (cooperative || parallel) {
                 assertThat(RecordingListener.EVENTS)
-                        .containsExactly(
-                                "recordStart:5",
-                                "prepared:handleInput",
-                                "started:handleInput",
-                                "finishing:handleInput",
-                                "finished:handleInput",
-                                "recordFinished:5");
+                        .containsSubsequence(
+                                "transferred:handleInput->handleInput", "prepared:handleInput");
             }
+            assertAsyncLifecycle(prefix, 5L, parallel);
+        } finally {
+            AsyncAgent.allow.countDown();
         }
     }
 
-    private static void assertLifecycleWithTransfers(List<String> prefix, long key) {
+    private static void assertAsyncLifecycle(List<String> prefix, long key, boolean parallel) {
         List<String> events = RecordingListener.EVENTS;
+        List<String> suffix = new ArrayList<>();
+        expectWorkerToMailboxHandoff(suffix, parallel);
+        suffix.addAll(
+                List.of("finishing:handleInput", "finished:handleInput", "recordFinished:" + key));
         assertThat(events)
                 .startsWith(prefix.toArray(new String[0]))
-                .endsWith("finishing:handleInput", "finished:handleInput", "recordFinished:" + key);
-        List<String> transfers = events.subList(prefix.size(), events.size() - 3);
-        assertThat(transfers).isNotEmpty();
+                .endsWith(suffix.toArray(new String[0]));
+        List<String> transfers = events.subList(prefix.size(), events.size() - suffix.size());
+        if (!parallel && !ContinuationActionExecutor.isContinuationSupported()) {
+            assertThat(transfers).isEmpty();
+        }
         assertThat(transfers.size() % 2).isZero();
         for (int i = 0; i < transfers.size(); i += 2) {
             assertThat(transfers.get(i)).isEqualTo("transferred:handleInput->handleInput");
@@ -712,9 +910,385 @@ public class TaskLifecycleListenerNotificationTest {
         }
     }
 
+    @ParameterizedTest(name = "parallel={0}, failure={1}")
+    @CsvSource({
+        "false, startedError", "true, startedError",
+        "false, finishing", "true, finishing",
+        "false, finished", "true, finished",
+        "false, reused", "true, reused",
+        "false, recordFinished", "true, recordFinished"
+    })
+    void lifecycleFailuresCountOnceForTheInputRun(boolean parallel, String phase) throws Exception {
+        AgentPlan plan = planForEngine(new SyncAgent(), parallel);
+        InMemoryActionStateStore store = new InMemoryActionStateStore(false);
+        if (phase.equals("reused")) {
+            try (var original = harnessFor(plan, store)) {
+                original.open();
+                original.processElement(new StreamRecord<>(7L));
+                ((ActionExecutionOperator<?, ?>) original.getOperator())
+                        .waitInFlightEventsFinished();
+            }
+        }
+        try (var harness = harnessFor(plan, store)) {
+            harness.open();
+            ActionExecutionOperator<?, ?> operator =
+                    (ActionExecutionOperator<?, ?>) harness.getOperator();
+            List<Throwable> actionFailures = new CopyOnWriteArrayList<>();
+            operator.addTaskLifecycleListener(
+                    new TaskLifecycleListener() {
+                        @Override
+                        public void onActionStarted(ActionTask task) {
+                            if (phase.equals("startedError")) {
+                                throw new AssertionError(phase);
+                            }
+                        }
+
+                        @Override
+                        public void onActionFinishing(ActionTask task) {
+                            if (phase.equals("finishing")) {
+                                throw new IllegalStateException(phase);
+                            }
+                        }
+
+                        @Override
+                        public void onActionFinished(ActionTask task) {
+                            if (phase.equals("finished")) {
+                                throw new IllegalStateException(phase);
+                            }
+                        }
+
+                        @Override
+                        public void onActionReused(ActionTask task) {
+                            throw new IllegalStateException("reused");
+                        }
+
+                        @Override
+                        public void onRecordFinished(Object key) {
+                            if (phase.equals("recordFinished")) {
+                                throw new IllegalStateException(phase);
+                            }
+                        }
+
+                        @Override
+                        public void onActionFailed(ActionTask task, Throwable error) {
+                            actionFailures.add(error);
+                        }
+                    });
+            assertThatThrownBy(
+                            () -> {
+                                harness.processElement(new StreamRecord<>(7L));
+                                operator.waitInFlightEventsFinished();
+                            })
+                    .hasRootCauseMessage(phase);
+            assertThat(actionFailures).hasSize(phase.equals("recordFinished") ? 0 : 1);
+            assertThat(metrics(operator).getCounter("numOfInputRunsFailed").getCount()).isOne();
+            assertThat(metrics(operator).getCounter("numOfInputRunsSucceeded").getCount()).isZero();
+        }
+    }
+
+    @ParameterizedTest(name = "parallel={0}")
+    @ValueSource(booleans = {false, true})
+    void outputDispatchFailureOnlyFailsTheInputRun(boolean parallel) throws Exception {
+        AgentPlan plan = planForEngine(new SyncAgent(), parallel);
+        ActionExecutionOperatorFactory<Long, String> factory =
+                new ActionExecutionOperatorFactory<>(plan, true);
+        // The action emits a Long. The output type check runs after action completion.
+        factory.setOutputType(TypeInformation.of(String.class), new ExecutionConfig());
+        try (var harness =
+                new KeyedOneInputStreamOperatorTestHarness<>(
+                        factory,
+                        (KeySelector<Long, Long>) value -> value,
+                        TypeInformation.of(Long.class))) {
+            harness.open();
+            ActionExecutionOperator<?, ?> operator =
+                    (ActionExecutionOperator<?, ?>) harness.getOperator();
+            operator.addTaskLifecycleListener(new RecordingListener());
+            harness.processElement(new StreamRecord<>(7L));
+            assertThatThrownBy(operator::waitInFlightEventsFinished)
+                    .rootCause()
+                    .hasMessageContaining("emitted an output of type java.lang.Long");
+            assertThat(RecordingListener.EVENTS)
+                    .contains("finished:handleInput")
+                    .doesNotContain("failed:handleInput", "recordFinished:7");
+            assertThat(metrics(operator).getCounter("numOfInputRunsFailed").getCount()).isOne();
+            assertThat(metrics(operator).getCounter("numOfInputRunsSucceeded").getCount()).isZero();
+        }
+    }
+
     @Test
-    void failedActionNotifiesFailureWithoutTerminalSuccessCallbacks() throws Exception {
-        AgentPlan plan = new AgentPlan(new FailingAgent());
+    @Timeout(30)
+    void transferFailureReachesTheActionAndTheInputRun() throws Exception {
+        boolean parallel = !ContinuationActionExecutor.isContinuationSupported();
+        // Exercise a continuation yield or the final worker-to-mailbox transfer.
+        AgentPlan plan = planForEngine(parallel ? new SyncAgent() : new AsyncAgent(), parallel);
+        AsyncAgent.allow = new CountDownLatch(1);
+        IllegalStateException failure = new IllegalStateException("transfer failed");
+        List<Throwable> reported = new CopyOnWriteArrayList<>();
+        try (var harness = harnessFor(plan, new InMemoryActionStateStore(false))) {
+            harness.open();
+            ActionExecutionOperator<?, ?> operator =
+                    (ActionExecutionOperator<?, ?>) harness.getOperator();
+            operator.addTaskLifecycleListener(
+                    new TaskLifecycleListener() {
+                        @Override
+                        public void onActionTransferred(ActionTask from, ActionTask to) {
+                            AsyncAgent.allow.countDown();
+                            // Failure reporting uses the bindings captured before this mutation.
+                            from.getEvent().getAttributes().put("transfer", "failed");
+                            throw failure;
+                        }
+
+                        @Override
+                        public void onActionFailed(ActionTask task, Throwable error) {
+                            reported.add(error);
+                        }
+                    });
+            assertThatThrownBy(
+                            () -> {
+                                harness.processElement(new StreamRecord<>(7L));
+                                operator.waitInFlightEventsFinished();
+                            })
+                    .hasRootCause(failure);
+            assertThat(reported).containsExactly(failure);
+            assertThat(failure.getSuppressed()).isEmpty();
+            assertThat(metrics(operator).getCounter("numOfInputRunsFailed").getCount()).isOne();
+            assertThat(harness.getRecordOutput()).isEmpty();
+        } finally {
+            AsyncAgent.allow.countDown();
+        }
+    }
+
+    @ParameterizedTest(name = "failOnResume={0}")
+    @ValueSource(booleans = {false, true})
+    @Timeout(30)
+    void workerWaitCallbackFailureReachesTheActionAndTheInputRun(boolean failOnResume)
+            throws Exception {
+        AgentPlan plan = planForEngine(new AsyncAgent(), true);
+        AsyncAgent.allow = new CountDownLatch(1);
+        IllegalStateException failure = new IllegalStateException("wait callback failed");
+        List<Throwable> reported = new CopyOnWriteArrayList<>();
+        try (var harness = harnessFor(plan, new InMemoryActionStateStore(false))) {
+            harness.open();
+            ActionExecutionOperator<?, ?> operator =
+                    (ActionExecutionOperator<?, ?>) harness.getOperator();
+            operator.addTaskLifecycleListener(
+                    new TaskLifecycleListener() {
+                        private boolean suspended;
+
+                        @Override
+                        public void onActionTransferred(ActionTask from, ActionTask to) {
+                            suspended = true;
+                            AsyncAgent.allow.countDown();
+                            if (!failOnResume) {
+                                throw failure;
+                            }
+                        }
+
+                        @Override
+                        public void onActionPrepared(ActionTask task) {
+                            if (suspended) {
+                                throw failure;
+                            }
+                        }
+
+                        @Override
+                        public void onActionFailed(ActionTask task, Throwable error) {
+                            reported.add(error);
+                        }
+                    });
+            assertThatThrownBy(
+                            () -> {
+                                harness.processElement(new StreamRecord<>(7L));
+                                operator.waitInFlightEventsFinished();
+                            })
+                    .hasRootCause(failure);
+            assertThat(reported).hasSize(1);
+            assertThat(reported.get(0)).hasRootCause(failure);
+            assertThat(metrics(operator).getCounter("numOfInputRunsFailed").getCount()).isOne();
+            assertThat(harness.getRecordOutput()).isEmpty();
+        } finally {
+            AsyncAgent.allow.countDown();
+        }
+    }
+
+    /** The first task parks until the next task for the same key runs. FIFO commits it first. */
+    public static class OverlappingAgent extends Agent {
+        static CountDownLatch second;
+        static boolean first;
+        static boolean failOnTransfer;
+
+        @org.apache.flink.agents.api.annotation.Action(EventType.InputEvent)
+        public static void one(Event event, RunnerContext context) throws Exception {
+            runAction(context);
+        }
+
+        @org.apache.flink.agents.api.annotation.Action(EventType.InputEvent)
+        public static void two(Event event, RunnerContext context) throws Exception {
+            runAction(context);
+        }
+
+        private static void runAction(RunnerContext context) throws Exception {
+            if (first) {
+                first = false;
+                assertThat(context.executeAsync(() -> second.await(10, TimeUnit.SECONDS)).await())
+                        .isTrue();
+            } else {
+                second.countDown();
+                if (!failOnTransfer) {
+                    throw new IllegalStateException("second task failed");
+                }
+            }
+        }
+    }
+
+    @ParameterizedTest(name = "failOnTransfer={0}")
+    @ValueSource(booleans = {false, true})
+    @Timeout(30)
+    void workerFailureRestoresItsOwnContextAfterAnEarlierCommit(boolean failOnTransfer)
+            throws Exception {
+        AgentPlan plan = planForEngine(new OverlappingAgent(), true);
+        OverlappingAgent.first = true;
+        OverlappingAgent.failOnTransfer = failOnTransfer;
+        OverlappingAgent.second = new CountDownLatch(1);
+        List<String> failedTask = new CopyOnWriteArrayList<>();
+        List<String> boundTask = new CopyOnWriteArrayList<>();
+        List<Object> durableContexts = new CopyOnWriteArrayList<>();
+        try (var harness = harnessFor(plan, new InMemoryActionStateStore(false))) {
+            if (failOnTransfer) {
+                // Each queued task gets its own event, so only the second task's hash changes.
+                harness.setStateBackend(new EmbeddedRocksDBStateBackend());
+            }
+            harness.open();
+            ActionExecutionOperator<?, ?> operator =
+                    (ActionExecutionOperator<?, ?>) harness.getOperator();
+            operator.addTaskLifecycleListener(
+                    new TaskLifecycleListener() {
+                        private ActionTask firstTask;
+
+                        @Override
+                        public void onActionStarted(ActionTask task) {
+                            if (firstTask == null) {
+                                firstTask = task;
+                            } else {
+                                durableContexts.add(
+                                        task.getRunnerContext().getDurableExecutionContext());
+                            }
+                        }
+
+                        @Override
+                        public void onActionTransferred(ActionTask from, ActionTask to) {
+                            if (failOnTransfer && from != firstTask) {
+                                from.getEvent().getAttributes().put("transfer", "failed");
+                                throw new IllegalStateException("second task failed");
+                            }
+                        }
+
+                        @Override
+                        public void onActionFailed(ActionTask task, Throwable error) {
+                            failedTask.add(task.getAction().getName());
+                            boundTask.add(task.getRunnerContext().getActionName());
+                            durableContexts.add(
+                                    task.getRunnerContext().getDurableExecutionContext());
+                        }
+                    });
+            assertThatThrownBy(
+                            () -> {
+                                harness.processElement(new StreamRecord<>(7L));
+                                operator.waitInFlightEventsFinished();
+                            })
+                    .hasRootCauseMessage("second task failed");
+            assertThat(failedTask).hasSize(1);
+            assertThat(boundTask).containsExactlyElementsOf(failedTask);
+            assertThat(durableContexts).hasSize(2).doesNotContainNull();
+            assertThat(durableContexts.get(1)).isSameAs(durableContexts.get(0));
+            assertThat(metrics(operator).getCounter("numOfInputRunsFailed").getCount()).isOne();
+        }
+    }
+
+    @ParameterizedTest(name = "parallel={0}")
+    @ValueSource(booleans = {false, true})
+    void losingTheTaskContextDuringPreparationStopsBeforeActionStart(boolean parallel)
+            throws Exception {
+        AgentPlan plan = planForEngine(new SyncAgent(), parallel);
+        InMemoryActionStateStore store = new InMemoryActionStateStore(false);
+        try (var harness = harnessFor(plan, store)) {
+            harness.open();
+            ActionExecutionOperator<?, ?> operator =
+                    (ActionExecutionOperator<?, ?>) harness.getOperator();
+            operator.addTaskLifecycleListener(
+                    new RecordingListener() {
+                        @Override
+                        public void onActionPrepared(ActionTask task) {
+                            super.onActionPrepared(task);
+                            task.getEvent().getAttributes().put("prepared", true);
+                        }
+                    });
+            assertThatThrownBy(
+                            () -> {
+                                harness.processElement(new StreamRecord<>(7L));
+                                operator.waitInFlightEventsFinished();
+                            })
+                    .hasRootCauseMessage("Action task lost its context during preparation.");
+            assertThat(RecordingListener.EVENTS)
+                    .containsSubsequence("prepared:handleInput", "failed:handleInput")
+                    .doesNotContain("started:handleInput", "finished:handleInput");
+            assertThat(store.getKeyedActionStates()).isEmpty();
+            assertThat(metrics(operator).getCounter("numOfInputRunsFailed").getCount()).isOne();
+            assertThat(harness.getRecordOutput()).isEmpty();
+        }
+    }
+
+    @ParameterizedTest(name = "parallel={0}")
+    @ValueSource(booleans = {false, true})
+    void preparationFailureNotifiesFailureWithoutInvokingAction(boolean parallel) throws Exception {
+        AgentPlan plan = planForEngine(new SyncAgent(), parallel);
+        IllegalStateException preparationFailure = new IllegalStateException("preparation failed");
+        try (KeyedOneInputStreamOperatorTestHarness<Long, Long, Object> testHarness =
+                new KeyedOneInputStreamOperatorTestHarness<>(
+                        new ActionExecutionOperatorFactory<>(plan, true),
+                        (KeySelector<Long, Long>) value -> value,
+                        TypeInformation.of(Long.class))) {
+            testHarness.open();
+            ActionExecutionOperator<Long, Object> operator =
+                    (ActionExecutionOperator<Long, Object>) testHarness.getOperator();
+            List<Throwable> reportedFailures = new CopyOnWriteArrayList<>();
+            operator.addTaskLifecycleListener(
+                    new RecordingListener() {
+                        @Override
+                        public void onActionPrepared(ActionTask task) {
+                            super.onActionPrepared(task);
+                            throw preparationFailure;
+                        }
+
+                        @Override
+                        public void onActionFailed(ActionTask task, Throwable error) {
+                            super.onActionFailed(task, error);
+                            reportedFailures.add(error);
+                        }
+                    });
+
+            org.assertj.core.api.Assertions.assertThatThrownBy(
+                            () -> {
+                                testHarness.processElement(new StreamRecord<>(7L));
+                                operator.waitInFlightEventsFinished();
+                            })
+                    .hasRootCauseMessage("preparation failed");
+
+            List<String> expected =
+                    new ArrayList<>(List.of("recordStart:7", "prepared:handleInput"));
+            expectWorkerToMailboxHandoff(expected, parallel);
+            expected.add("failed:handleInput");
+            assertThat(RecordingListener.EVENTS).containsExactlyElementsOf(expected);
+            assertThat(reportedFailures).containsExactly(preparationFailure);
+            assertThat(testHarness.getRecordOutput()).isEmpty();
+        }
+    }
+
+    @ParameterizedTest(name = "parallel={0}")
+    @ValueSource(booleans = {false, true})
+    void failedActionNotifiesFailureWithoutTerminalSuccessCallbacks(boolean parallel)
+            throws Exception {
+        AgentPlan plan = planForEngine(new FailingAgent(), parallel);
         try (KeyedOneInputStreamOperatorTestHarness<Long, Long, Object> testHarness =
                 new KeyedOneInputStreamOperatorTestHarness<>(
                         new ActionExecutionOperatorFactory(plan, true),
@@ -739,9 +1313,7 @@ public class TaskLifecycleListenerNotificationTest {
                                     "recordStart:7",
                                     "prepared:handleInput",
                                     "started:handleInput"));
-            if (usesParallelWorker(plan)) {
-                expected.add("transferred:handleInput->handleInput");
-            }
+            expectWorkerToMailboxHandoff(expected, parallel);
             expected.add("failed:handleInput");
             assertThat(RecordingListener.EVENTS).containsExactlyElementsOf(expected);
         }

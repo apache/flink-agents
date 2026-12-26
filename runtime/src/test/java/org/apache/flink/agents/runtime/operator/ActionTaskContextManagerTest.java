@@ -26,6 +26,7 @@ import org.apache.flink.agents.api.trace.ExecutionReporter;
 import org.apache.flink.agents.api.trace.TraceContext;
 import org.apache.flink.agents.api.trace.TraceRecord;
 import org.apache.flink.agents.plan.AgentPlan;
+import org.apache.flink.agents.plan.PythonFunction;
 import org.apache.flink.agents.plan.actions.Action;
 import org.apache.flink.agents.runtime.ResourceCache;
 import org.apache.flink.agents.runtime.actionstate.ActionState;
@@ -41,6 +42,9 @@ import org.apache.flink.agents.runtime.memory.IsolatedCachedMemoryStore;
 import org.apache.flink.agents.runtime.memory.MemoryObjectImpl;
 import org.apache.flink.agents.runtime.memory.MemoryScope;
 import org.apache.flink.agents.runtime.metrics.FlinkAgentsMetricGroupImpl;
+import org.apache.flink.agents.runtime.python.context.PythonRunnerContextImpl;
+import org.apache.flink.agents.runtime.python.operator.PythonActionTask;
+import org.apache.flink.agents.runtime.python.operator.PythonGeneratorActionTask;
 import org.apache.flink.agents.runtime.subgraph.SubgraphDefinition;
 import org.apache.flink.agents.runtime.subgraph.SubgraphEvent;
 import org.apache.flink.agents.runtime.subgraph.SubgraphInvocation;
@@ -64,13 +68,10 @@ import java.util.function.Function;
 import static org.apache.flink.agents.runtime.utils.TestEvents.occurrence;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 
 /** Contract tests for {@link ActionTaskContextManager}. */
@@ -338,8 +339,7 @@ class ActionTaskContextManagerTest {
             // A generated task may no longer carry the bootstrap event; keep the whole context.
             ActionTask continuation =
                     new JavaActionTask("k", occurrence(new Event("resume")), action, 2L);
-            mgr.removeContexts(chatTask);
-            mgr.transferContexts(chatTask, continuation, new DurableExecutionManager(null));
+            mgr.transferContexts(chatTask, continuation, mgr.removeContexts(chatTask), null);
             invokeCreateAndSetRunnerContext(mgr, continuation);
             assertThat(context.getIdAllocatorSource()).isSameAs(activeIds);
             assertThat(context.getSubgraphInvocation())
@@ -395,7 +395,7 @@ class ActionTaskContextManagerTest {
     }
 
     @Test
-    void transferContextsCopiesMemoryAndContinuationToNewTask() throws Exception {
+    void transferContextsPreservesMemoryAndContinuationForNewTask() throws Exception {
         try (ActionTaskContextManager mgr = newManager()) {
             Action action = TestActions.noopAction();
             ActionTask from = new JavaActionTask("k", occurrence(new InputEvent(1L)), action, 1L);
@@ -410,11 +410,8 @@ class ActionTaskContextManagerTest {
             from.getRunnerContext().sendEvent(bufferedBeforeYield);
             List<Event> liveBuffer = from.getRunnerContext().getPendingEvents();
 
-            // Mirrors the production order: the operator removes the source record before
-            // transferring (ActionExecutionOperator). transferContexts must therefore extract
-            // everything from the source's runner context, not from its already-removed record.
-            mgr.removeContexts(from);
-            mgr.transferContexts(from, to, new DurableExecutionManager(null));
+            var contexts = mgr.removeContexts(from);
+            mgr.transferContexts(from, to, contexts, null);
 
             // (a) Preparing `to` reuses the transferred MemoryContext instance.
             invokeCreateAndSetRunnerContext(mgr, to);
@@ -468,8 +465,7 @@ class ActionTaskContextManagerTest {
                     .reportExecutionCreated(
                             "call-1", ExecutionReporter.EntityTypes.TOOL, "slow-tool", Map.of());
 
-            mgr.removeContexts(from);
-            mgr.transferContexts(from, to, new DurableExecutionManager(null));
+            mgr.transferContexts(from, to, mgr.removeContexts(from), null);
             invokeCreateAndSetRunnerContext(mgr, to, factory);
             assertThat(to.getRunnerContext().getExecutionReportingContext())
                     .isSameAs(reportingContext);
@@ -665,7 +661,7 @@ class ActionTaskContextManagerTest {
             from.getRunnerContext().sendEvent(bufferedBeforeYield);
             List<Event> liveBuffer = from.getRunnerContext().getPendingEvents();
 
-            mgr.transferContexts(from, to, new DurableExecutionManager(null));
+            mgr.transferContexts(from, to, mgr.removeContexts(from), null);
             invokeCreateAndSetRunnerContext(mgr, to);
 
             assertThat(to.getRunnerContext().getPendingEvents()).isSameAs(liveBuffer);
@@ -678,7 +674,31 @@ class ActionTaskContextManagerTest {
     }
 
     @Test
-    void transferContextsRecreatesIdentityContinuationContextsAfterCleanup() throws Exception {
+    void transferCapturesTheAwaitableCreatedDuringPythonInvocation() throws Exception {
+        try (ActionTaskContextManager mgr = newManager()) {
+            Action action =
+                    new Action(
+                            "async",
+                            new PythonFunction("module", "run"),
+                            List.of(InputEvent.EVENT_TYPE));
+            Event event = occurrence(new InputEvent(1L));
+            ActionTask task = new PythonActionTask("k", event, action, 1L);
+            ActionTask successor =
+                    new PythonGeneratorActionTask("k", event, action, 1L, task.getObservationId());
+            PythonRunnerContextImpl runner =
+                    new PythonRunnerContextImpl(
+                            null, () -> {}, newEmptyAgentPlan(), null, "job", null, false);
+            task.setRunnerContext(runner);
+            mgr.createContexts(task);
+            runner.setPythonAwaitableRef("awaitable");
+            mgr.transferContexts(task, successor, mgr.removeContexts(task), null);
+            runner.setPythonAwaitableRef(null);
+            assertThat(mgr.getPythonAwaitableRef(successor)).isEqualTo("awaitable");
+        }
+    }
+
+    @Test
+    void transferToSelfPreservesTheOriginalContexts() throws Exception {
         DurableExecutionManager durableManager =
                 new DurableExecutionManager(new InMemoryActionStateStore(false));
         try (ActionTaskContextManager mgr = newManager(durableManager)) {
@@ -699,15 +719,16 @@ class ActionTaskContextManagerTest {
 
             // Python generator continuations return `this` as the generated task, so from==to.
             // Verify the remove-then-transfer-to-self cycle preserves all context instances.
-            mgr.removeContexts(task);
+            var contexts = mgr.removeContexts(task);
             durableManager.removeDurableContext(task);
-            mgr.transferContexts(task, task, durableManager);
+            mgr.transferContexts(task, task, contexts, durableContext);
             invokeCreateAndSetRunnerContext(mgr, task);
 
             assertThat(task.getRunnerContext().getMemoryContext()).isSameAs(memoryContext);
             assertThat(((JavaRunnerContextImpl) task.getRunnerContext()).getContinuationContext())
                     .isSameAs(continuationContext);
             assertThat(task.getRunnerContext().getPendingEvents()).isSameAs(pendingEvents);
+            assertThat(mgr.restore("k", task)).isSameAs(contexts);
             assertThat(durableManager.getDurableContext(task)).isSameAs(durableContext);
             assertThat(task.getRunnerContext().getDurableExecutionContext())
                     .isSameAs(durableContext);
@@ -716,38 +737,20 @@ class ActionTaskContextManagerTest {
 
     @Test
     void transferContextsRoutesDurableContextThroughManager() throws Exception {
-        try (ActionTaskContextManager mgr = newManager()) {
+        DurableExecutionManager durableManager =
+                new DurableExecutionManager(new InMemoryActionStateStore(false));
+        try (ActionTaskContextManager mgr = newManager(durableManager)) {
             Action action = TestActions.noopAction();
             InputEvent event = occurrence(new InputEvent(1L));
             ActionTask from = new JavaActionTask("k", event, action, 1L);
             ActionTask to = new JavaActionTask("k", occurrence(new InputEvent(2L)), action, 1L);
 
             invokeCreateAndSetRunnerContext(mgr, from);
-
-            // Spy on DEM backed by a real InMemoryActionStateStore so spied internals don't
-            // NPE. The store doesn't really need to be exercised — we only verify the
-            // putDurableContext call site at ActionTaskContextManager.java:271-273.
-            DurableExecutionManager spyDem =
-                    spy(new DurableExecutionManager(new InMemoryActionStateStore(false)));
-
-            // Attach a DurableExecutionContext to `from`'s runner context. The persister is
-            // the DEM itself (DurableExecutionManager implements ActionStatePersister at
-            // DurableExecutionManager.java:78). ActionState ctor needs an Event so getCallResults()
-            // returns a non-null list inside the DurableExecutionContext ctor.
-            ActionState actionState = new ActionState(event);
-            RunnerContextImpl.DurableExecutionContext durableCtx =
-                    new RunnerContextImpl.DurableExecutionContext(
-                            "k", 0L, action, event, actionState, spyDem);
-            from.getRunnerContext().setDurableExecutionContext(durableCtx);
-
-            mgr.transferContexts(from, to, spyDem);
-
-            // The durable-context branch routes via the DEM's putDurableContext, satisfying
-            // the no-manager-to-manager-references design constraint (DEM passed as a
-            // parameter, not held as a field).
-            verify(spyDem)
-                    .putDurableContext(
-                            eq(to), any(RunnerContextImpl.DurableExecutionContext.class));
+            durableManager.setupDurableExecutionContext(from, new ActionState(event), 1L);
+            var durableContext = durableManager.getDurableContext(from);
+            durableManager.removeDurableContext(from);
+            mgr.transferContexts(from, to, mgr.removeContexts(from), durableContext);
+            assertThat(durableManager.getDurableContext(to)).isNotNull().isSameAs(durableContext);
         }
     }
 
@@ -811,6 +814,7 @@ class ActionTaskContextManagerTest {
                 metricGroup,
                 "job",
                 () -> {},
+                /* subgraphBootstrapDispatcher */ null,
                 sensoryMem,
                 shortTermMem,
                 /* pythonRunnerContext */ null,

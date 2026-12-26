@@ -81,8 +81,7 @@ import static org.apache.flink.agents.runtime.utils.StateUtil.*;
  * owned by Flink.
  *
  * <p>Design constraint: package-private; no manager-to-manager held references. Cross-cutting data
- * flows via method parameters (see for example {@link ActionTaskContextManager#transferContexts}
- * which takes a {@link DurableExecutionManager} as an argument rather than holding one).
+ * flows via method parameters.
  */
 class OperatorStateManager {
     static final String MESSAGE_SEQUENCE_NUMBER_STATE_NAME = "messageSequenceNumber";

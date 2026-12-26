@@ -84,6 +84,7 @@ import org.apache.flink.agents.runtime.operator.parallel.ParallelExecutionCoordi
 import org.apache.flink.agents.runtime.operator.parallel.ParallelExecutionLock;
 import org.apache.flink.agents.runtime.operator.parallel.ParallelExecutionTask;
 import org.apache.flink.agents.runtime.python.utils.PythonInterpreterManager;
+import org.apache.flink.agents.runtime.subgraph.SubgraphEvent;
 import org.apache.flink.agents.runtime.tracelog.FileTraceLogger;
 import org.apache.flink.agents.runtime.tracelog.Slf4jTraceLogger;
 import org.apache.flink.agents.runtime.tracelog.TraceLogWriter;
@@ -131,9 +132,11 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -277,6 +280,105 @@ public class ActionExecutionOperatorTest {
                     (List<StreamRecord<Object>>) testHarness.getRecordOutput();
             assertThat(recordOutput).hasSize(1);
             assertThat(recordOutput.get(0).getValue()).isEqualTo(Map.of("value", 1L));
+        }
+    }
+
+    private static KeyedOneInputStreamOperatorTestHarness<String, String, Object> chatHarness(
+            boolean parallel) throws Exception {
+        AgentPlan plan = SubgraphParallelExecutionTest.chatPlan();
+        plan.getConfig().set(AgentExecutionOptions.PARALLEL_EXECUTION_ENABLED, parallel);
+        return new KeyedOneInputStreamOperatorTestHarness<>(
+                new ActionExecutionOperatorFactory<>(plan, true),
+                value -> value,
+                TypeInformation.of(String.class));
+    }
+
+    @Test
+    @Timeout(30)
+    void restoredCallerAndChatActionsBindTheirTaskKey() throws Exception {
+        OperatorSubtaskState snapshot;
+        try (var harness = chatHarness(false)) {
+            harness.open();
+            harness.processElement(new StreamRecord<>("hello"));
+            snapshot = harness.snapshot(1L, 1L);
+        }
+
+        try (var harness = chatHarness(true)) {
+            harness.initializeState(snapshot);
+            ActionExecutionOperator<?, ?> operator =
+                    (ActionExecutionOperator<?, ?>) harness.getOperator();
+            Set<String> preparedActions = ConcurrentHashMap.newKeySet();
+            operator.addTaskLifecycleListener(
+                    new TaskLifecycleListener() {
+                        @Override
+                        public void onActionPrepared(ActionTask task) {
+                            assertThat(task.getKey()).isEqualTo("hello");
+                            assertThat(task.getRunnerContext().getRecordKey())
+                                    .isSameAs(task.getKey());
+                            preparedActions.add(task.getAction().getName());
+                        }
+                    });
+            harness.open();
+            operator.waitInFlightEventsFinished();
+            assertThat(preparedActions).contains("chatCaller", "chat_model_action");
+            assertThat(harness.extractOutputValues()).containsExactly("answer:hello");
+        } finally {
+            snapshot.discardState();
+        }
+    }
+
+    @Test
+    @Timeout(30)
+    void idleRunnerReleasesSubgraphBootstrapDispatcher() throws Exception {
+        try (var harness = chatHarness(true)) {
+            harness.open();
+            ActionExecutionOperator<?, ?> operator =
+                    (ActionExecutionOperator<?, ?>) harness.getOperator();
+            AtomicReference<RunnerContextImpl> runner = new AtomicReference<>();
+            operator.addTaskLifecycleListener(
+                    new TaskLifecycleListener() {
+                        @Override
+                        public void onActionFinished(ActionTask task) {
+                            runner.set(task.getRunnerContext());
+                        }
+                    });
+
+            harness.processElement(new StreamRecord<>("hello"));
+            operator.waitInFlightEventsFinished();
+
+            assertThat(harness.extractOutputValues()).containsExactly("answer:hello");
+            assertThat(runner.get())
+                    .hasFieldOrPropertyWithValue("subgraphBootstrapDispatcher", null);
+        }
+    }
+
+    @Test
+    @Timeout(30)
+    void bootstrapDispatchFailureFailsTheUnfinishedCallerOnce() throws Exception {
+        try (var harness = chatHarness(true)) {
+            harness.open();
+            ActionExecutionOperator<?, ?> operator =
+                    (ActionExecutionOperator<?, ?>) harness.getOperator();
+            List<String> failures = new CopyOnWriteArrayList<>();
+            operator.addTaskLifecycleListener(
+                    new TaskLifecycleListener() {
+                        @Override
+                        public void onActionFailed(ActionTask task, Throwable error) {
+                            failures.add(task.getAction().getName());
+                        }
+                    });
+            operator.getEventRouter()
+                    .addEventListener(
+                            (context, event) -> {
+                                if (event instanceof SubgraphEvent
+                                        && ((SubgraphEvent) event).isBootstrap()) {
+                                    throw new IllegalStateException("bootstrap failed");
+                                }
+                            });
+            harness.processElement(new StreamRecord<>("hello"));
+            assertThatThrownBy(operator::waitInFlightEventsFinished)
+                    .hasRootCauseMessage("bootstrap failed");
+            assertThat(failures).containsExactly("chatCaller");
         }
     }
 

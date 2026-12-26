@@ -22,6 +22,7 @@ import org.apache.flink.agents.api.Event;
 import org.apache.flink.agents.api.InputEvent;
 import org.apache.flink.agents.api.OutputEvent;
 import org.apache.flink.agents.api.agents.Agent;
+import org.apache.flink.agents.api.agents.AgentExecutionOptions;
 import org.apache.flink.agents.api.context.RunnerContext;
 import org.apache.flink.agents.api.resource.ResourceContext;
 import org.apache.flink.agents.api.resource.ResourceDescriptor;
@@ -30,6 +31,7 @@ import org.apache.flink.agents.api.subagent.BaseDeferredSubagentSetup;
 import org.apache.flink.agents.api.subagent.SubagentCall;
 import org.apache.flink.agents.api.subagent.SubagentFuture;
 import org.apache.flink.agents.api.subagent.SubagentResult;
+import org.apache.flink.agents.api.subagent.SubagentSetup;
 import org.apache.flink.agents.plan.AgentConfiguration;
 import org.apache.flink.agents.plan.AgentPlan;
 import org.apache.flink.agents.plan.JavaFunction;
@@ -45,6 +47,7 @@ import org.apache.flink.streaming.runtime.streamrecord.StreamRecord;
 import org.apache.flink.streaming.util.KeyedOneInputStreamOperatorTestHarness;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -191,6 +194,41 @@ public class SubagentExecutorTest {
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("act-next")
                 .hasMessageContaining("sid#call-1");
+    }
+
+    public static void echo(Event event, RunnerContext ctx) {
+        ctx.sendEvent(new OutputEvent("done"));
+    }
+
+    public static void dropAfterResume(Event event, RunnerContext ctx) throws Exception {
+        SubagentSetup child = (SubagentSetup) ctx.getResource("child", ResourceType.AGENT);
+        child.submit(ctx, "first").await();
+        child.submit(ctx, "second", "session", "dropped");
+    }
+
+    @Test
+    @Timeout(30)
+    void resumedCallerTracksNewHandlesAfterTheChildUsedTheRunner() throws Exception {
+        Agent child = new Agent();
+        child.addAction(
+                new String[] {InputEvent.EVENT_TYPE},
+                SubagentExecutorTest.class.getMethod("echo", Event.class, RunnerContext.class));
+        Agent caller = new Agent();
+        caller.addResource("child", ResourceType.AGENT, child);
+        caller.addAction(
+                new String[] {InputEvent.EVENT_TYPE},
+                SubagentExecutorTest.class.getMethod(
+                        "dropAfterResume", Event.class, RunnerContext.class));
+        AgentPlan plan = new AgentPlan(caller);
+        plan.getConfig().set(AgentExecutionOptions.PARALLEL_EXECUTION_ENABLED, true);
+        try (KeyedOneInputStreamOperatorTestHarness<Long, Long, Object> harness = harness(plan)) {
+            harness.open();
+            assertThatThrownBy(() -> run(harness, 1L))
+                    .rootCause()
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("dropAfterResume")
+                    .hasMessageContaining("session#dropped");
+        }
     }
 
     private static ActionTask task(String actionName, long sequenceNumber) throws Exception {
